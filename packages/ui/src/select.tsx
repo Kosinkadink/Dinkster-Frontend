@@ -19,6 +19,7 @@ import Film from 'lucide-solid/icons/film'
 import Image from 'lucide-solid/icons/image'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
+import { placeButtonDropdown } from './dropdown-placement.js'
 import { semanticDesignTokens } from '@dinkster/core'
 import { useFieldFocus } from './field-focus.js'
 import { ProductButton, ProductIcon, ProductRetryButton, ProductTextInput } from './controls.js'
@@ -33,6 +34,7 @@ export interface ProductSelectOption {
   readonly label: string
   readonly labelContent?: JSX.Element
   readonly detail?: string
+  readonly path?: string
   readonly disabled?: boolean
 }
 
@@ -218,12 +220,14 @@ export function ProductSelect(
   const place = () => {
     if (!trigger || !surface || !list) return
     const rect = trigger.getBoundingClientRect()
-    const detailed = local.options.some((option) => option.detail !== undefined)
+    const detailed =
+      local.options.some((option) => option.detail !== undefined) &&
+      !local.options.some((option) => option.path !== undefined)
     if (detailed) surface.style.width = 'max-content'
     const width = detailed
       ? Math.max(rect.width, surface.offsetWidth)
       : rect.width
-    const placed = placeFloatingSurface({
+    const placed = (local.editable ? placeFloatingSurface : placeButtonDropdown.bind(null, trigger, surface))({
       anchor: rect,
       surface: {
         width,
@@ -239,8 +243,7 @@ export function ProductSelect(
       direction: 'block',
       margin: semanticDesignTokens.space[8],
       gap: semanticDesignTokens.space[4],
-      maxHeight: 280,
-      preferredHeight: 160,
+      ...(local.editable ? { maxHeight: 280, preferredHeight: 160 } : {}),
     })
     Object.assign(surface.style, {
       left: `${placed.left}px`,
@@ -517,6 +520,11 @@ export function ProductSelect(
             }}
             id={triggerId()}
             class="dinkster-input dinkster-select-trigger"
+            data-path={
+              (local.selectedValues ?? [value()]).some(
+                (selected) => optionsByValue().get(selected)?.path,
+              ) ? '' : undefined
+            }
             type="button"
             disabled={local.disabled}
             role="combobox"
@@ -635,6 +643,7 @@ export function ProductSelect(
                       data-option-id={optionValue}
                       role="option"
                       class="dinkster-canvas-list-option"
+                      data-path={option().path ? '' : undefined}
                       aria-selected={isSelected(optionValue)}
                       aria-disabled={
                         option().disabled === true || choicesPending()
@@ -650,6 +659,11 @@ export function ProductSelect(
                         <span class="dinkster-canvas-list-label">
                           {option().labelContent ?? option().label}
                         </span>
+                        <Show when={option().path}>{(path) =>
+                          <code class="dinkster-select-path dinkster-path-full" dir="ltr">
+                            <For each={path().match(/[^/\\]*[/\\]|[^/\\]+$/g)}>{(part) => <><span class="dinkster-path-component">{part}</span><wbr /></>}</For>
+                          </code>
+                        }</Show>
                       </span>
                       <Show when={option().detail}>
                         {(detail) => (

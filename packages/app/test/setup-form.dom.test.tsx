@@ -87,7 +87,7 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   expect(document.body.textContent).not.toContain('A WSL2 operation may have started.')
   expect(button('Set up')).toBeUndefined()
   statusReadFailed = false
-  button('Try again').click()
+  button('Retry').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain(status.detail)
   expect(button('Set up')).toBeUndefined()
@@ -175,7 +175,7 @@ it('keeps a cancelled model picker idle and observes copy progress, read recover
   expect(document.body.textContent).toContain("Could not read the copy's progress")
   expect(document.body.textContent).not.toContain('private native diagnostic')
   lost = false
-  button('Try again').click()
+  button('Retry').click()
   await vi.advanceTimersByTimeAsync(750)
   button('Cancel').click()
   await vi.advanceTimersByTimeAsync(0)
@@ -247,7 +247,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(button('Check again')).toBeUndefined()
-  expect(button('Try again')).toBeUndefined()
+  expect(button('Retry')).toBeUndefined()
   expect(document.body.textContent).not.toContain('private native diagnostic')
   if (operation === 'prepare') {
     expect(document.body.textContent).not.toContain('WSL2 is ready.')
@@ -754,25 +754,98 @@ it('keeps a failed setup error visible without a dismiss action and removes acti
   expect(document.querySelector('[role="alert"] button')).toBeNull()
   expect(document.querySelector('[role="alert"]')?.nextElementSibling).toBe(document.querySelector('.setup-actions'))
   expect(document.querySelector('[role="progressbar"]')).toBeNull()
-  expect(document.querySelector('.setup-job')?.textContent).toBe('Setup could not finish')
+  expect(document.querySelector('[data-testid="setup-job"]')?.textContent).toBe('Setup could not finish')
   expect(button('Set up').disabled).toBe(false)
 })
 
-it('delays the first loading sign and keeps it for the minimum before revealing facts', async () => {
+it.each(['browser', 'win32'])('keeps known setup boxes through delayed answers, local failure and retry without authorizing an unknown plan on %s', async (platform) => {
   vi.useFakeTimers()
+  const toolbar = document.createElement('div')
+  toolbar.className = 'dinkster-window-toolbar-host'
+  toolbar.dataset['platform'] = platform
+  document.body.append(toolbar)
+  if (platform === 'win32') vi.stubGlobal('dinksterDesktop', {
+    locale: async () => 'en', info: async () => ({}), wslStatus: async () => ({ available: false }),
+    prepareWsl: async () => {}, wslProjectRoot: async () => '', wslJob: async () => {}, cancelWslJob: async () => {},
+  })
   let resolve!: (response: Response) => void
-  vi.stubGlobal('fetch', (url: string) => url.includes('/folders/places') ? Promise.resolve(answer({ places: [] }))
-    : new Promise<Response>((done) => { resolve = done }))
+  const starts: string[] = []
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (url.includes('/folders/places')) return Promise.resolve(answer({ places: [] }))
+    if (init?.method === 'POST') starts.push(String(init.body))
+    return new Promise<Response>((done) => { resolve = done })
+  })
   dispose = render(() => <SetupForm surface="projects" />, document.body)
+  const title = document.querySelector('h2')!
+  const panels = [...document.querySelectorAll('.setup-facts .dinkster-panel')]
+  const folder = [...panels[0]!.querySelectorAll('label')].find((label) => label.textContent === 'Install to')!
+  const hostLabel = [...document.querySelectorAll('.setup-form label')].find((label) => label.textContent === 'Engine host')
+  const build = panels[1]!.querySelector('dt')!
+  const start = button('Set up')
+  expect(title.textContent).toBe('Set up Dinkster')
+  expect(folder.textContent).toBe('Install to')
+  expect(Boolean(hostLabel)).toBe(platform === 'win32')
+  expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
+  expect(build.textContent).toBe('Build')
+  expect(start.disabled).toBe(true)
   await vi.advanceTimersByTimeAsync(199)
-  expect(document.body.textContent).toBe('')
+  expect(document.querySelector('[role="status"]')).toBeNull()
   await vi.advanceTimersByTimeAsync(1)
-  expect(document.body.textContent).toBe('Checking this computer')
+  expect([...document.querySelectorAll('[role="status"]')].map((node) => node.textContent)).toEqual(['Checking...', 'Checking...'])
+  expect(document.body.textContent).not.toContain(plan.root)
+  expect(document.body.textContent).not.toContain('NVIDIA graphics card build')
   resolve(answer({ plan, activeJob: null }))
   await vi.advanceTimersByTimeAsync(299)
-  expect(document.body.textContent).toBe('Checking this computer')
+  expect(start.disabled).toBe(true)
+  expect(document.body.textContent).not.toContain('NVIDIA graphics card build')
   await vi.advanceTimersByTimeAsync(1)
+  expect(document.querySelector('h2')).toBe(title)
+  expect([...document.querySelectorAll('.setup-facts .dinkster-panel')]).toEqual(panels)
+  expect(folder.isConnected).toBe(true)
+  if (hostLabel) {
+    expect(hostLabel.isConnected).toBe(true)
+    expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).not.toBeNull()
+  }
+  expect(panels[1]!.querySelector('dt')).toBe(build)
+  expect(button('Set up')).toBe(start)
+  expect(start.disabled).toBe(false)
+  expect(document.querySelector('[role="status"]')).toBeNull()
   expect(document.body.textContent).toContain('NVIDIA graphics card build')
+  button('Change build').click()
+  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="CPU only"]')!.click()
+  await vi.advanceTimersByTimeAsync(200)
+  expect(button('Set up')).toBe(start)
+  expect(start.disabled).toBe(true)
+  expect(document.body.textContent).toContain('NVIDIA graphics card build')
+  expect(document.querySelector('[role="status"]')).toBeNull()
+  resolve(answer({ error: 'unavailable' }, 503))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('.setup-folder-value [role="alert"]')?.textContent).toBe('Could not checkRetry')
+  expect(document.body.textContent).toContain('NVIDIA graphics card build')
+  expect(start.disabled).toBe(true)
+  start.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  expect(starts).toEqual([])
+  button('Retry').click()
+  resolve(answer({ plan, activeJob: null }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(button('Set up')).toBe(start)
+  expect(start.disabled).toBe(false)
+
+  dispose()
+  document.body.replaceChildren()
+  dispose = render(() => <SetupForm surface="projects" />, document.body)
+  resolve(answer({ error: 'unavailable' }, 503))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelectorAll('.setup-facts [role="alert"]')).toHaveLength(2)
+  expect(document.querySelectorAll('.setup-facts .dinkster-panel')).toHaveLength(2)
+  expect(document.body.textContent).not.toContain('NVIDIA graphics card build')
+  expect(button('Set up').disabled).toBe(true)
+  button('Retry').click()
+  resolve(answer({ plan, activeJob: null }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(button('Set up').disabled).toBe(false)
 })
 
 it.each([true, false])('keeps the empty canvas hint, with no loading sign, until a slow first-run check offers setup (eligible %s)', async (eligible) => {

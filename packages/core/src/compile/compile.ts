@@ -141,6 +141,8 @@ import { boundaryItems } from '../format/document.js'
 import { fileRowLiteralType, isUpstreamSpec } from '../schema/model.js'
 import { findUpstreamSetting } from '../upstream-settings.js'
 import { fileTapOutput } from '../schema/type-relations.js'
+import { activeLocale } from '../i18n/index.js'
+import { noteWork, uncounted } from '../work-counts.js'
 
 // ---------------------------------------------------------------------------
 // Schema resolution over a document (backend types + '#<defId>' boundaries)
@@ -191,6 +193,32 @@ export type DocumentPrimitiveResolver = (
   instancePath?: readonly NodeId[],
 ) => EffectivePrimitiveSpec | undefined
 
+declare const __DINKSTER_COMPARE_INTERFACES__: boolean
+const comparingFedFields = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
+
+/**
+ * Everything outside `graphs` that the fed-fields query reads: three other
+ * members of the document, the locale, and what the catalog answered. The
+ * answers are held instead of the resolver, which is made anew for each document.
+ */
+interface KeptFedFields {
+  readonly root: WorkflowDocument['root']
+  readonly occurrenceTopologies: WorkflowDocument['occurrenceTopologies']
+  readonly occurrenceListCounts: WorkflowDocument['occurrenceListCounts']
+  readonly locale: string
+  readonly types: ReadonlyMap<string, NodeSchema | undefined>
+  readonly forEditorRole: SchemaResolver['forEditorRole']
+  readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
+  readonly typeAcceptance: unknown
+  readonly consumers: readonly FedConsumer[]
+}
+
+/**
+ * The fields primitives feed, kept for as long as the graphs are the same
+ * object. An edit that changes any node, wire or boundary replaces
+ * `graphs`; moving, resizing, folding or colouring a node does not.
+ */
+const fedFieldsByGraphs = new WeakMap<WorkflowDocument['graphs'], KeptFedFields[]>()
 const fedConsumers = new WeakMap<ReturnType<typeof occurrenceTypeSolver>, WeakMap<SchemaResolver, readonly FedConsumer[]>>()
 
 export function documentPrimitiveResolver(
@@ -199,13 +227,54 @@ export function documentPrimitiveResolver(
   typeSolver = occurrenceTypeSolver(doc, base),
 ): DocumentPrimitiveResolver {
   const resolve = documentResolver(doc, base)
-  // The fields primitives feed are found by compiling the whole workflow, once for all readers given the same solver.
+  // The fields primitives feed are found by walking the whole workflow.
+  const query = (asking: SchemaResolver, solver?: typeof typeSolver): readonly FedConsumer[] => {
+    noteWork('fedFieldWalks')
+    return compileImpl({ query: 'fedFields', document: doc, resolve: asking }, true, solver).consumers
+  }
   const fedFields = (): readonly FedConsumer[] => {
-    let known = fedConsumers.get(typeSolver)
-    if (known === undefined) fedConsumers.set(typeSolver, known = new WeakMap())
-    let found = known.get(base)
-    if (found === undefined) known.set(base, found = compileImpl({ query: 'fedFields', document: doc, resolve: base }, true, typeSolver).consumers)
-    return found
+    // A solver given file facts or held counts may answer differently for the same graphs.
+    if (!typeSolver.fromDocumentAlone) {
+      let known = fedConsumers.get(typeSolver)
+      if (known === undefined) fedConsumers.set(typeSolver, known = new WeakMap())
+      let found = known.get(base)
+      if (found === undefined) known.set(base, found = query(base, typeSolver))
+      return found
+    }
+    const locale = activeLocale.get().tag
+    let kept = fedFieldsByGraphs.get(doc.graphs)
+    if (kept === undefined) fedFieldsByGraphs.set(doc.graphs, kept = [])
+    const entry = kept.find((held) => held.root === doc.root && held.occurrenceTopologies === doc.occurrenceTopologies &&
+      held.occurrenceListCounts === doc.occurrenceListCounts && held.locale === locale &&
+      held.forEditorRole === base.forEditorRole && held.typeDisplayNames === base.typeDisplayNames &&
+      held.typeAcceptance === base.typeAcceptance?.() && [...held.types].every(([type, schema]) => base(type) === schema))
+    if (entry === undefined) {
+      // The solver asks the catalog for every node's type; the walk may ask for more.
+      const types = new Map<string, NodeSchema | undefined>()
+      for (const graph of Object.values(doc.graphs)) {
+        for (const node of Object.values(graph.nodes)) if (subgraphDefIdOf(node.type) === undefined) types.set(node.type, base(node.type))
+      }
+      const recording: SchemaResolver = Object.assign((type: string) => {
+        const schema = base(type)
+        if (subgraphDefIdOf(type) === undefined) types.set(type, schema)
+        return schema
+      }, {
+        ...(base.forEditorRole === undefined ? {} : { forEditorRole: base.forEditorRole }),
+        ...(base.typeDisplayNames === undefined ? {} : { typeDisplayNames: base.typeDisplayNames }),
+        ...(base.typeAcceptance === undefined ? {} : { typeAcceptance: base.typeAcceptance }),
+      })
+      // A resolver already made for this document answers for its subgraph types itself; the wrapper must not take that over.
+      if (resolverDocuments.get(base) === doc) resolverDocuments.set(recording, doc)
+      const consumers = query(recording, typeSolver)
+      if (kept.length >= 4) kept.shift()
+      kept.push({ root: doc.root, occurrenceTopologies: doc.occurrenceTopologies, occurrenceListCounts: doc.occurrenceListCounts, locale, types,
+        forEditorRole: base.forEditorRole, typeDisplayNames: base.typeDisplayNames, typeAcceptance: base.typeAcceptance?.(), consumers })
+      return consumers
+    }
+    if (comparingFedFields && uncounted(() => JSON.stringify(query(base))) !== JSON.stringify(entry.consumers)) {
+      throw new Error('The kept fields primitives feed differ from a fresh walk: a graph was edited in place, or the walk read something its keep does not name')
+    }
+    return entry.consumers
   }
   let consumers: readonly FedConsumer[] | undefined
   const cache = new Map<string, EffectivePrimitiveSpec | undefined>()
@@ -1073,7 +1142,7 @@ function compileImpl(
     return {
       isWidgetTapConnected: (port) => base.isWidgetTapConnected?.(port) ?? false,
       isInputConnected: (p) => inKeys.has(portAddressKey(p)) || base.isInputConnected(p),
-      isOutputConnected: (p) => outs?.has(p) === true || base.isOutputConnected(p),
+      isOutputConnected: (p, kind) => (kind !== 'tap' && outs?.has(p) === true) || base.isOutputConnected(p, kind),
       inputPorts: () => [
         ...(base.inputPorts?.() ?? []),
         ...(ins ?? []).map(({ address }) => address.port),

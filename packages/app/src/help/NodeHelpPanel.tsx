@@ -136,7 +136,8 @@ export function NodeHelpPanel(props: { readonly app: AppState; readonly locale: 
           </header>
           <Show when={loaded().blocks} fallback={<ProductEmptyState class="node-help-state"
             tone={loaded().pageError ? 'error' : 'loading'} title={loaded().pageError ?? message('nodeHelp.state.loading')} />}>
-            {(blocks) => <Markdown blocks={blocks()} assets={assets()} />}
+            {(blocks) => <Markdown blocks={blocks()} assets={assets()}
+              playback={(source) => props.app.videoPlayback.for(JSON.stringify(['help', loaded().descriptor.pack, loaded().descriptor.id, source]))} />}
           </Show>
         </article>
       )}</Show>

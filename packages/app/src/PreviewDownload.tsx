@@ -8,7 +8,7 @@ import type { LucideIcon } from 'lucide-solid'
 
 export function PreviewDownload(props: {
   readonly download: NonNullable<NodePreview['download']>
-  readonly class: string
+  readonly class?: string
   readonly label: string
   readonly testId?: string
   /** Draws only this icon; the label becomes the name and tooltip. */
@@ -63,7 +63,7 @@ export function PreviewDownload(props: {
       if (!controller.signal.aborted) setBusy(false)
     }
   }
-  const link = () => <a class={`dinkster-button ${props.class}`} data-fill="outline" data-role="neutral" data-testid={props.testId} href={props.download.src} download={props.download.name}
+  const link = () => <a class={`dinkster-button${props.class ? ` ${props.class}` : ''}`} data-fill="outline" data-role="neutral" data-testid={props.testId} href={props.download.src} download={props.download.name}
       data-download-error={failure.visible() ? '' : undefined}
       data-icon-only={props.icon === undefined ? undefined : ''}
       aria-label={props.icon === undefined ? undefined : busy() ? 'Downloading...' : props.label}

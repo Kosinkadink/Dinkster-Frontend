@@ -96,6 +96,61 @@ describe('Template collection', () => {
 })
 
 describe('TemplatesPage', () => {
+  it('shows installed and registry sources with registry names before declared names and raw ids', async () => {
+    const app = new AppState()
+    const backend = app.libraryBackend()!
+    backend.templatesEnabled.set(true)
+    app.settings.register({ id: 'templates.registryUrl', name: 'Registry', type: 'string', defaultValue: 'https://registry.example' })
+    backend.registry.set(buildDinksterRegistry(backend.id, {
+      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
+      nodes: {},
+      packs: {
+        'installed-images': { displayName: 'Declared images' },
+        'declared-tools': { displayName: 'Declared tools' },
+      },
+    }))
+    const template = (pack: string, name: string) => ({ pack, id: name, name, digest: 'sha256:a' })
+    vi.spyOn(backend.connection, 'listTemplates').mockResolvedValue({ templates: [
+      template('installed-images', 'Installed example'),
+      template('declared-tools', 'Declared example'),
+      template('unlisted-pack', 'Raw example'),
+    ] })
+    vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({
+      settings: { version: 1, locations: [], downloadLocation: null }, locations: [],
+      revision: 'r1', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input))
+      if (url.pathname === '/index/templates') return Response.json({ templates: [
+        { ...template('registry-images', 'Registry example'), version: '1.0.0' },
+      ] })
+      if (url.pathname === '/v1/packs') return Response.json(url.searchParams.has('cursor')
+        ? { items: [{ name: 'registry-images', displayName: 'Registry images' }] }
+        : { items: [{ name: 'installed-images', displayName: 'Published images' }], nextCursor: 'later' })
+      return new Response(null, { status: 404 })
+    })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = render(() => <TemplatesPage app={app} onOpen={async () => true}
+      onBlank={() => {}} onOpenStorage={() => {}} />, host)
+    try {
+      for (const [title, name, source] of [
+        ['Installed example', 'Published images', 'Installed pack'],
+        ['Declared example', 'Declared tools', 'Installed pack'],
+        ['Raw example', 'unlisted-pack', 'Installed pack'],
+        ['Registry example', 'Registry images', 'Registry'],
+      ]) {
+        await vi.waitFor(() => expect(host.querySelector('[aria-label="Templates"]')?.textContent).toContain(title))
+        ;[...host.querySelectorAll<HTMLElement>('[aria-label="Templates"] [role="option"]')]
+          .find((option) => option.textContent?.includes(title!))!.click()
+        const facts = host.querySelector('.dinkster-template-detail dl')!
+        expect(facts.textContent).toBe(`Pack${name}From${source}`)
+        expect(host.textContent).not.toContain('Built-in')
+      }
+    } finally { dispose(); app.dispose() }
+  })
+
   it('draws the catalog independently of folder settings and retains it through local failure and retry', async () => {
     const app = new AppState()
     const backend = app.libraryBackend()!
@@ -146,7 +201,7 @@ describe('TemplatesPage', () => {
       expect(host.textContent).toContain('Coordinated starter')
       expect(document.activeElement).toBe(search)
       vi.mocked(backend.connection.fetchModelSettings).mockResolvedValueOnce(settings)
-      host.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!.click()
+      host.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')!.click()
       await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toBeNull())
       expect(host.textContent).toContain('Coordinated starter')
       vi.mocked(backend.connection.listTemplates).mockResolvedValueOnce({ templates: [
@@ -360,21 +415,21 @@ describe('TemplatesPage', () => {
         <button onClick={() => { setVisible(false); empty = true; queueMicrotask(() => setVisible(true)) }}>Reload empty</button></>
     }, host)
     try {
-      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not load templates Try again'))
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not load templates. Retry'))
       expect(host.textContent).not.toContain('GET /api/')
       expect(host.textContent).not.toContain('No templates yet')
       expect(host.querySelector('.dinkster-template-filter')).toBeNull()
       expect(host.querySelector('.dinkster-template-detail')).toBeNull()
       expect(host.querySelector('input[type="search"]')).not.toBeNull()
       failure = 'settings'
-      ;[...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Try again')!.click()
+      ;[...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Retry')!.click()
       await vi.waitFor(() => expect(host.textContent).toContain('Starter'))
       refresh()
       await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not read model folders'))
       expect(host.textContent).toContain('Starter')
       expect(host.textContent).not.toContain('No templates yet')
       failure = undefined
-      host.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!.click()
+      host.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')!.click()
       await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toBeNull())
       await vi.waitFor(() => expect(host.textContent).toContain('No model folder yet'))
       expect(host.querySelector('form')).toBeNull()

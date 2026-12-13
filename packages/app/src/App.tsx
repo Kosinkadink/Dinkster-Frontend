@@ -79,7 +79,7 @@ import { CollabPanel } from './CollabPanel.js'
 import { ModalSurface } from './ModalSurface.js'
 import { attachDomTooltips, resolveCanvasTooltip, TooltipController, type DomTooltipTarget } from './tooltips.js'
 import { activateProblem, ProblemsPanel, type ProblemFixActions } from './ProblemsPanel.js'
-import { problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels, problemFixMessage } from './problem-fixes.js'
+import { problemFixDescription, problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels, problemFixMessage } from './problem-fixes.js'
 import { useSelectionContext } from './selection-context.js'
 import { stoppedRepeats } from './region-iteration.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -571,7 +571,6 @@ export function App(props: {
   const comparisonCompilesChanged = useSignal(app.comparisonCompilesChanged)
   const editFailure = useSignal(app.editFailure)
   const solveDiagnostics = useSignal(app.solveDiagnostics)
-  const solveDiagnosticsLoading = useSignal(app.solveDiagnosticsLoading)
   const logs = useSignal(app.logs)
   const overlayPins = useSignal(app.overlayPins)
   const lenses = useSignal(app.lenses)
@@ -1949,7 +1948,7 @@ export function App(props: {
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
       <Show when={props.projectOpening || activeTab()}>
-        <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
+        <div data-testid="runs-scope" data-selected-id={shownRunScope()}>
           <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
             options={(['workflow', 'all'] as const).map((scope) => ({
               value: scope,
@@ -2020,7 +2019,6 @@ export function App(props: {
   })
   // The indicator always counts the full list, regardless of the selection filter.
   const problemDiagnostics = createMemo((): readonly Diagnostic[] => {
-    if (solveDiagnosticsLoading()) return []
     boundaryStateTick()
     backendsTick()
     settingsTick()
@@ -2066,6 +2064,7 @@ export function App(props: {
         icon: problemFixIcon(fix),
         labels: problemFixLabels(fix, message),
         message: problemFixMessage(fix),
+        description: problemFixDescription(fix),
         intent: fix.offered.kind === 'import-join' && fix.state === 'offered' ? 'remove' : undefined,
         disabled: fix.state === 'storing',
         run: () => {
@@ -2105,7 +2104,8 @@ export function App(props: {
     const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')
     const tab = activeTab()
     const lines = tab === undefined ? list.map((diagnostic) => ({ kind: problemKindOf(diagnostic) }))
-      : groupNodeProblems(list, tab.store.doc, currentGraphId(tab), viewInstancePath(tab)).flatMap((group) => group.lines)
+      : groupNodeProblems(list, tab.store.doc, currentGraphId(tab), viewInstancePath(tab))
+        .flatMap((group) => group.members?.flatMap((member) => member.lines) ?? group.lines)
     const missingPackCount = new Set(importedNodes().filter((node) => node.status === 'installable').map((node) => node.pack)).size
     if (lines.length === 0 && missingPackCount === 0) return undefined
     const severity = lines.some((line) => line.kind === 'error')
@@ -2363,7 +2363,7 @@ export function App(props: {
       if (!tab || recovering()) return
       setRecovering(true)
       try {
-        const recovered = await app.recoverWorkflow(tab.id, message('shell.workflow.recovery.title', { title: tab.title }))
+        const recovered = await app.recoverWorkflow(tab.id)
         if (recovered && managedContext().kind === 'workflow') redockCurrentWindow()
       } finally {
         setRecovering(false)
@@ -2398,19 +2398,11 @@ export function App(props: {
     }
     return <div class="graph-editor-with-gallery">
       <div class="graph-editor-canvas">
-        <Show when={!sessionFailed()} fallback={
-          <ProductEmptyState tone="error" testId="workflow-session-recovery"
-            title={message('shell.workflow.recovery.failed')}
-            hint={message('shell.workflow.recovery.description')}
-            action={<ProductButton icon={Workflow} variant="primary" loading={recovering()} onClick={() => void recover()}>
-              {message('shell.workflow.recovery.action')}
-            </ProductButton>} />
-        }>
-          <Show when={empty() || nodeTablesReady()}>
-            <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
-              {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
-              />
-          </Show>
+        <Show when={empty() || nodeTablesReady()}>
+          <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
+            {...(sessionFailed() ? { stoppedSession: { pending: recovering(), onCopy: () => void recover() } } : {})}
+            {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
+            />
         </Show>
       </div>
       <Show when={empty() && !catalogSetupRequested()}>
@@ -3356,7 +3348,6 @@ export function App(props: {
     return (
       <section
         class="editor-group"
-        classList={{ focused: paneFocused() }}
         data-testid="editor-group"
         data-group-id={p.groupId}
         data-focused={paneFocused() ? 'true' : 'false'}
@@ -3503,7 +3494,7 @@ export function App(props: {
           <Show when={multiBackend() && paneTarget()}>
             {(target) => (
               <ProductSelect
-                class="tab-target"
+                context="tab-target"
                 testId="tab-target"
                 dataAttributes={{ 'data-tooltip-label': message('shell.workflow.queueBackend') }}
                 ariaLabel={message('shell.workflow.queueBackend')}
@@ -4319,6 +4310,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       {props.chosen}
       <Show when={viewerIndex() !== undefined}>
         <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} provenance={provenance()} tabs={props.app.pages} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl}
+          videoPlayback={props.app.videoPlayback}
           videoFacts={async (digest) => {
             const backend = props.app.backendFor(props.execution.ref.connection)
             await backend?.fileFacts.ensure(digest)

@@ -52,7 +52,8 @@ test('saves an inner subgraph as a detached blueprint from its frame menu', asyn
   expect(saved.graphs.atom).toEqual(before.graphs.atom)
   expect(saved.graphs.body).toBeUndefined()
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
-  await expect(page.locator('.dinkster-toast-subject')).toHaveText(name)
+  const toast = page.locator('.dinkster-toast-message').filter({ has: page.getByRole('button', { name: 'Show in Library', exact: true }) }).filter({ hasText: name })
+  await expect(toast.locator('.dinkster-toast-subject')).toHaveText(name)
   await page.screenshot({ path: testInfo.outputPath('inner-blueprint-saved.png') })
   expect((await page.request.delete(`${backend}/api/library/${record.id}?scope=local`)).ok()).toBe(true)
 })
@@ -99,7 +100,8 @@ test('imports independent project-owned blueprints without exposing foreign reco
     else await route.continue()
   })
   await row.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(row.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('alert')).toHaveText('Could not add this item. Try again.')
   await page.screenshot({ path: testInfo.outputPath('import-copy-refused.png') })
   await page.unroute('**/api/library')
   const copyResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/library' && res.request().method() === 'POST')
@@ -124,7 +126,8 @@ test('imports independent project-owned blueprints without exposing foreign reco
   const duplicateResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/library' && res.request().method() === 'POST')
   await row.getByRole('button', { name: 'Add', exact: true }).click()
   expect((await duplicateResponse).status()).toBe(400)
-  await expect(row.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('alert')).toHaveText('Could not add this item. Try again.')
   await page.screenshot({ path: testInfo.outputPath('import-duplicate-refused.png') })
   const secondName = `${name} second copy`
   const renamed = await page.request.patch(`${backend}/api/library/${source.id}`, { data: { scope: 'local', revision: source.revision, name: secondName } })
@@ -193,7 +196,8 @@ test('imports independent project-owned blueprints without exposing foreign reco
 test('served dev blueprint copies its graph independently and undoes as one insertion', async ({ page }, testInfo) => {
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()
-    .some((backend) => backend.registry.get()?.schemas.has('dev.features.slot')))).toBe(true)
+    .some((backend) => backend.registry.get()?.schemas.has('dev.features.slot') &&
+      (backend as unknown as { templatesEnabled: { get(): boolean } }).templatesEnabled.get()))).toBe(true)
   const openTemplate = () => page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const backend = app.backends.get().find((item) => item.registry.get()?.schemas.has('dev.features.slot'))!
@@ -309,7 +313,7 @@ test('a saved blueprint is detached, placeable, renameable and removable without
   expect(response.status()).toBe(201)
   const record = await response.json() as { id: string; digest: string; project: string }
   expect(record.project).toBe('default')
-  const toast = page.locator('.dinkster-toast-message').filter({ hasText: name })
+  const toast = page.locator('.dinkster-toast-message').filter({ has: page.getByRole('button', { name: 'Show in Library', exact: true }) }).filter({ hasText: name })
   await expect(toast.locator('.dinkster-message-copy > span').first()).toHaveText('Saved')
   await expect(toast.locator('.dinkster-toast-subject')).toHaveText(name)
   await expect(toast.getByRole('button', { name: 'Show in Library', exact: true })).toBeVisible()

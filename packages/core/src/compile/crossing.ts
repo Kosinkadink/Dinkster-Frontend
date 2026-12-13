@@ -123,14 +123,7 @@ export function innerConstructAddress(
   resolveNode: (node: NodeData) => NodeSchema | undefined,
 ): string | undefined {
   if (outerPort !== itemId && !outerPort.startsWith(`${itemId}.`)) return undefined
-  const rest = outerPort.slice(itemId.length)
-  const found = constructAt(child, binding, resolveNode)
-  if (found === undefined) return undefined
-  const { target, row } = found
-  if (row.kind !== 'group' || rest === '') return `${binding.port}${rest}`
-  const [, key, ...more] = rest.split('.')
-  const inner = innerMemberKey(row, interiorMembersOf(row, target, binding.port, child), key!)
-  return inner === undefined ? undefined : [binding.port, inner, ...more].join('.')
+  return constructAt(child, binding, resolveNode)?.inner(itemId, outerPort)
 }
 
 /**
@@ -146,26 +139,46 @@ export function outerConstructAddress(
   resolveNode: (node: NodeData) => NodeSchema | undefined,
 ): string | undefined {
   if (innerPort !== binding.port && !innerPort.startsWith(`${binding.port}.`)) return undefined
-  const rest = innerPort.slice(binding.port.length)
-  const found = constructAt(child, binding, resolveNode)
-  if (found === undefined) return undefined
-  const { target, row } = found
-  if (row.kind !== 'group' || rest === '') return `${itemId}${rest}`
-  const [, key, ...more] = rest.split('.')
-  const outer = outerMemberKey(row, interiorMembersOf(row, target, binding.port, child), key!)
-  return outer === undefined ? undefined : [itemId, outer, ...more].join('.')
+  return constructAt(child, binding, resolveNode)?.outer(itemId, innerPort)
 }
 
 function constructAt(
   child: GraphDef,
   binding: ConstructBoundaryBinding,
   resolveNode: (node: NodeData) => NodeSchema | undefined,
-): { readonly target: NodeData; readonly schema: NodeSchema; readonly row: NonNullable<ReturnType<typeof constructRowOf>> } | undefined {
+): {
+  readonly target: NodeData
+  readonly schema: NodeSchema
+  readonly row: NonNullable<ReturnType<typeof constructRowOf>>
+  readonly inner: (itemId: string, port: string) => string | undefined
+  readonly outer: (itemId: string, port: string) => string | undefined
+} | undefined {
   const target = child.nodes[binding.node]
   const schema = target && resolveNode(target)
   const route = schema && resolveBoundaryRoute(schema, binding, undefined, target.values, target.dynamic)
   const row = route?.ok ? constructRowOf(route.route) : undefined
-  return row === undefined ? undefined : { target: target!, schema: schema!, row }
+  if (row === undefined) return undefined
+  // Every address in one projection reads the same definition and member order.
+  const interior = row.kind === 'group' ? interiorMembersOf(row, target!, binding.port, child) : undefined
+  return {
+    target: target!, schema: schema!, row,
+    inner: (itemId, port) => {
+      if (port !== itemId && !port.startsWith(`${itemId}.`)) return undefined
+      const rest = port.slice(itemId.length)
+      if (row.kind !== 'group' || rest === '') return `${binding.port}${rest}`
+      const [, key, ...more] = rest.split('.')
+      const inner = innerMemberKey(row, interior!, key!)
+      return inner === undefined ? undefined : [binding.port, inner, ...more].join('.')
+    },
+    outer: (itemId, port) => {
+      if (port !== binding.port && !port.startsWith(`${binding.port}.`)) return undefined
+      const rest = port.slice(binding.port.length)
+      if (row.kind !== 'group' || rest === '') return `${itemId}${rest}`
+      const [, key, ...more] = rest.split('.')
+      const outer = outerMemberKey(row, interior!, key!)
+      return outer === undefined ? undefined : [itemId, outer, ...more].join('.')
+    },
+  }
 }
 
 export interface ConstructProjection {
@@ -192,7 +205,9 @@ export function projectConstructs(
   const dynamic = new Map<NodeId, Record<string, DynamicPortState>>()
   const values = new Map<NodeId, Record<string, Json>>()
   const owners = new Map<NodeId, Map<string, string>>()
-  const projectedConstructs: { target: NodeData; schema: NodeSchema; binding: ConstructBoundaryBinding; itemId: string }[] = []
+  const projectedConstructs: { target: NodeData; schema: NodeSchema; bindings: {
+    outer: (itemId: string, port: string) => string | undefined; itemId: string
+  }[] }[] = []
   const schema = deriveBoundarySchema(child, () => undefined, undefined, resolveNode).schema
   const unavailable = new Set(scopeRowsOf(schema?.body ?? []).flatMap((row) =>
     (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined && !row.unavailable.inactive ? [row.id] : []))
@@ -247,8 +262,8 @@ export function projectConstructs(
       if (found === undefined) continue
       const { target, schema, row } = found
       const interior = row.kind === 'group' ? interiorMembersOf(row, target, binding.port, child) : undefined
-      const map = (key: string): string | undefined => innerConstructAddress(child, binding, item.id, key, resolveNode)
-      const outerOf = (key: string): string | undefined => outerConstructAddress(child, binding, item.id, key, resolveNode)
+      const map = (key: string): string | undefined => found.inner(item.id, key)
+      const outerOf = (key: string): string | undefined => found.outer(item.id, key)
       if (row.kind === 'group' && typeof row.grows === 'string') {
         // A member the subgraph node owns starts empty: what the definition
         // stores at that place inside is not the subgraph node's.
@@ -289,21 +304,33 @@ export function projectConstructs(
       // Every row of the construct is the subgraph node's, stored there or
       // not: an edit inside writes it outside, never into the definition.
       if (row.kind !== 'group') own(target, binding.port, item.id)
-      projectedConstructs.push({ target, schema, binding, itemId: item.id })
+      const previous = projectedConstructs.at(-1)
+      const projected = { outer: found.outer, itemId: item.id }
+      if (previous?.target === target && previous.schema === schema) previous.bindings.push(projected)
+      else projectedConstructs.push({ target, schema, bindings: [projected] })
     }
   }
-  for (const { target, schema, binding, itemId } of projectedConstructs) {
-    const dynamicNow = dynamic.get(target.id) ?? base.get(target.id) ?? target.dynamic
-    const shown = elaborateInterface(schema, {
-      id: target.id,
-      values: values.get(target.id) ?? target.values,
-      ...(dynamicNow !== undefined ? { dynamic: dynamicNow } : {}),
-      ...(target.additionalInputs !== undefined ? { additionalInputs: target.additionalInputs } : {}),
-    })
-    for (const key of [...elabInputsOf(shown).map((input) => input.address.port), ...shown.constructs]) {
-      const outer = outerConstructAddress(child, binding, itemId, key, resolveNode)
-      if (outer !== undefined) own(target, key, outer)
+  let ownersResolved = false
+  return { dynamic, values, get owners() {
+    // Compilation needs projected state, not the editor's write-back addresses.
+    if (!ownersResolved) {
+      // Consecutive bindings read the same final node state; preserve their ownership order.
+      for (const { target, schema, bindings } of projectedConstructs) {
+        const dynamicNow = dynamic.get(target.id) ?? base.get(target.id) ?? target.dynamic
+        const shown = elaborateInterface(schema, {
+          id: target.id,
+          values: values.get(target.id) ?? target.values,
+          ...(dynamicNow !== undefined ? { dynamic: dynamicNow } : {}),
+          ...(target.additionalInputs !== undefined ? { additionalInputs: target.additionalInputs } : {}),
+        })
+        const keys = [...elabInputsOf(shown).map((input) => input.address.port), ...shown.constructs]
+        for (const { outer, itemId } of bindings) for (const key of keys) {
+          const address = outer(itemId, key)
+          if (address !== undefined) own(target, key, address)
+        }
+      }
+      ownersResolved = true
     }
-  }
-  return { dynamic, values, owners }
+    return owners
+  } }
 }

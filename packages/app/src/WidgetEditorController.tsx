@@ -170,6 +170,8 @@ export interface WidgetEditorState {
     readonly look: 'original' | 'flat-title'
     readonly nodeTop: number
     readonly nodeBottom: number
+    readonly nodeLeft?: number
+    readonly nodeRight?: number
     readonly sideEdges?: { readonly left: boolean; readonly right: boolean }
     readonly help?: string
     /** Deeper record choices edit the root selection and have no default of their own. */
@@ -481,7 +483,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
   const HostUiEditor = () => (
     <div
       ref={bindHostUiPopover}
-      class="widget-editor floating-surface widget-editor-popover widget-editor-host-ui"
+      class="widget-editor floating-surface widget-editor-popover"
       data-testid="widget-editor"
       data-editor-target={ed.target.kind}
       data-editor-mode={ed.spec?.widgetType ?? 'raw'}

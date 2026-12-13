@@ -121,6 +121,34 @@ function later<T>(): { promise: Promise<T>; settle: (value: T) => void } {
 }
 
 describe('one press is one undo step, or nothing', () => {
+  it('checks dependent numeric limits against the completed on-edit values without changing formula reads', async () => {
+    const type = 'test.crop-conversion-limits'
+    addSchema(type, [
+      { kind: 'input', id: 'left', type: { kind: 'concrete', types: ['FLOAT'] },
+        default: 0, widget: { type: 'NUMBER', min: 0, max: 99 } },
+      { kind: 'input', id: 'right', type: { kind: 'concrete', types: ['FLOAT'] },
+        default: 0, widget: { type: 'NUMBER', min: 0, max: { formula: '99 - left' } } },
+      { kind: 'input', id: 'remembered', type: { kind: 'concrete', types: ['FLOAT'] },
+        default: 0, widget: { type: 'NUMBER', step: 0.1 } },
+    ])
+    for (const left of [0, 95]) {
+      const session = sessionOf(documentOf({ n1: { type, values: { left: 90, right: 0, remembered: 0 } } }))
+      const outcome = await runSteps(session, [{ graphId: 'g0', nodeId: 'n1', prefix: '', steps: decodeSteps([
+        { step: 'set', field: 'left', value: { value: left } },
+        { step: 'set', field: 'right', value: { value: 80 } },
+        { step: 'set', field: 'remembered', value: { formula: 'left' } },
+      ]) }], hostOf(), { onEdit: true })
+      expect(outcome.kind).toBe(left === 0 ? 'done' : 'failed')
+      expect(valuesOf(session)).toEqual(left === 0
+        ? { left: 0, right: 80, remembered: 90 }
+        : { left: 90, right: 0, remembered: 0 })
+      if (left === 0) {
+        session.undo()
+        expect(valuesOf(session)).toEqual({ left: 90, right: 0, remembered: 0 })
+      }
+    }
+  })
+
   it('changes missing named save targets to Project default atomically, preserving names and refusing stale mounts', async () => {
     const type = 'test.save-target-fixes'
     const target = (id: string) => ({ kind: 'input' as const, id, optional: true,
@@ -197,6 +225,7 @@ describe('one press is one undo step, or nothing', () => {
         default: 0, ...(id === 'amount' ? { widget: { type: 'NUMBER', min: 0, max: 20, step: 4 } } : {}) })),
       validate: [
         { check: { formula: 'width <= cap' }, message: { formula: '"Width " + str(width) + " exceeds " + str(cap) + "."' }, fixLabel: 'Use less than the cap',
+          fixDescription: 'Keep the result below the current cap.',
           fix: [{ step: 'set', field: 'width', value: { formula: 'cap - 1' } }] },
         { check: { formula: 'width <= cap' }, message: 'Alternative width.', fixLabel: 'Use two less than the cap',
           fix: [{ step: 'set', field: 'width', value: { formula: 'cap - 2' } }] },
@@ -211,6 +240,7 @@ describe('one press is one undo step, or nothing', () => {
     const rules = storedRuleFixes(session.doc, target, host)
     const original = session.doc
     expect(rules.map((fix) => fix.label)).toEqual(['Use less than the cap', 'Use two less than the cap'])
+    expect(rules.map((fix) => fix.description)).toEqual(['Keep the result below the current cap.', undefined])
     expect(rules[0]!.message).toBe('Width 17 exceeds 9.')
     expect(await applyStoredProblemFixes(session, [...numeric, ...rules], host)).toMatchObject({ kind: 'failed' })
     expect(session.doc).toEqual(original)

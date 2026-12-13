@@ -1012,8 +1012,9 @@ export function frameShellInsertionCommand(
 }
 
 /** Grow every affected use around inserted items while retaining its body origin. */
-export function frameInsertionGrowthCommands(scene: Scene, next: Scene): CommandInvocation[] {
-  const frames = new Map(scene.nodes.filter((node) => node.frame !== undefined).map((node) => [node.id, node]))
+export function frameInsertionGrowthCommands(scene: Scene, next: Scene, movingFrames: ReadonlySet<string> = new Set()): CommandInvocation[] {
+  // A dragged frame and its contents already have their accepted position in next.
+  const frames = new Map(scene.nodes.filter((node) => node.frame !== undefined && !movingFrames.has(node.id)).map((node) => [node.id, node]))
   const translations = new Map<string, { dx: number; dy: number }>()
   for (const node of next.nodes.filter((node) => node.frame !== undefined).sort((a, b) => a.frame!.depth - b.frame!.depth)) {
     const before = frames.get(node.id)
@@ -1041,7 +1042,8 @@ export function frameInsertionGrowthCommands(scene: Scene, next: Scene): Command
     const after = next.nodes.find((node) => node.id === id)
     return before !== undefined && (box.x !== before.x || box.y !== before.y ||
       box.width !== before.layout.width || box.height !== before.layout.height ||
-      after !== undefined && (after.layout.width < box.width || after.layout.height < box.height))
+      after !== undefined && (after.layout.width < box.width || after.layout.height < box.height ||
+        after.frame!.offsetX !== before.frame!.offsetX || after.frame!.offsetY !== before.frame!.offsetY))
   }))
   return commandsForFrameBounds(scene, changed)
 }
@@ -1615,6 +1617,7 @@ export type CanvasHoverTarget =
   | { readonly kind: 'widgetTap'; readonly hit: Extract<Hit, { kind: 'widgetTap' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'widget'; readonly hit: Extract<Hit, { kind: 'widget' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'button'; readonly hit: Extract<Hit, { kind: 'button' }>; readonly x: number; readonly y: number }
+  | { readonly kind: 'lookupRetry'; readonly hit: Extract<Hit, { kind: 'lookupRetry' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'note'; readonly row: Extract<LayoutRow, { kind: 'note' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'memberRemove'; readonly hit: Extract<Hit, { kind: 'memberRemove' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'controller'; readonly hit: Extract<Hit, { kind: 'widget' }>; readonly x: number; readonly y: number }
@@ -1856,6 +1859,7 @@ type Gesture =
       readonly minH: number
       /** Difference between visible height and the document size request. */
       readonly heightOffset: number
+      readonly previewHeight?: number
       moved: boolean
     }
   | {
@@ -3219,6 +3223,7 @@ export class InteractionController {
           minW: l.minWidth,
           minH: l.minHeight,
           heightOffset: l.resizeHeightOffset ?? 0,
+          ...(l.preview === undefined ? {} : { previewHeight: l.preview.height - (l.resizeHeightOffset ?? 0) }),
           moved: false,
         }
         return
@@ -4907,7 +4912,7 @@ export class InteractionController {
         ? { kind: 'note', row: note, x: clientX, y: clientY }
       : framePin
         ? { kind: 'pin', hit: framePin, x: clientX, y: clientY }
-      : hit && (hit.kind === 'pin' || hit.kind === 'boundary-pin' && hit.item !== BOUNDARY_ADD_SLOT || hit.kind === 'widgetTap' || hit.kind === 'widget' && !hit.row.inert || hit.kind === 'button' || hit.kind === 'memberRemove' || hit.kind === 'header' || hit.kind === 'reroute' ||
+      : hit && (hit.kind === 'pin' || hit.kind === 'boundary-pin' && hit.item !== BOUNDARY_ADD_SLOT || hit.kind === 'widgetTap' || hit.kind === 'widget' && !hit.row.inert || hit.kind === 'button' || hit.kind === 'lookupRetry' || hit.kind === 'memberRemove' || hit.kind === 'header' || hit.kind === 'reroute' ||
         hit.kind === 'link' || hit.kind === 'preview-caption')
         ? { kind: hit.kind, hit, x: clientX, y: clientY } as CanvasHoverTarget
         : undefined)
@@ -5699,7 +5704,8 @@ export class InteractionController {
           const y = g.handle.includes('n') ? g.anchorY - visibleHeight : g.anchorY
           this.host.dispatch({
             command: 'view.setNodeSize',
-            params: { graphId: scene.graphId, nodeId: g.nodeId, size: { width, height }, position: { x, y } },
+            params: { graphId: scene.graphId, nodeId: g.nodeId, size: { width, height }, position: { x, y },
+              ...(g.previewHeight === undefined ? {} : { previewHeight: Math.max(1, Math.round(g.previewHeight + visibleHeight - g.start.height)) }) },
           })
         }
         this.idlePointer = { clientX, clientY }
@@ -7437,6 +7443,7 @@ export class InteractionController {
         graphId: scene.graphId,
         nodeId,
         size: { width: Math.round(l.width), height: Math.round(height - (l.resizeHeightOffset ?? 0)) },
+        ...(l.preview === undefined ? {} : { previewHeight: Math.round(l.preview.height + height - l.height) }),
       },
     })
   }

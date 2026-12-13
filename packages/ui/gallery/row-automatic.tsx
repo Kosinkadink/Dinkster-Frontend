@@ -221,7 +221,7 @@ const groups: readonly {
       {
         id: "open-stale",
         caption:
-          "Opened while the kept answer could not be refreshed: its 25 is the hint, an amber mark precedes ordinary Could not refresh text and Try again, and the default line reads automatic (25).",
+          "Opened while the kept answer could not be refreshed: its 25 is the hint, an amber mark precedes ordinary Could not refresh text and Retry, and the default line reads automatic (25).",
         automatic: STALE,
         open: { text: "" },
       },
@@ -470,8 +470,7 @@ function AutomaticExampleView(props: {
       { x: 0, y: 0, width: width(), height: Infinity },
       sideSize(),
       1,
-      node.y + node.layout.height - screen.y + MARGIN / 2,
-      screen.y - node.y + MARGIN / 2,
+      { left: node.x, right: node.x + node.layout.width },
     );
     return { row, rowWidth, screen, ...layout };
   });
@@ -505,7 +504,7 @@ function AutomaticExampleView(props: {
         })), {
           key: "",
           hidden: automatic.kept !== "stale",
-          value: <CanvasSideLink onClick={() => undefined}>Try again</CanvasSideLink>,
+          value: <CanvasSideLink onClick={() => undefined}>Retry</CanvasSideLink>,
         }]}
         help={RATE_HELP}
         messages={<>
@@ -560,6 +559,7 @@ function AutomaticExampleView(props: {
                 onStep={() => undefined}
                 place={current().place}
                 sideTop={current().sideTop}
+                {...(current().sideLeft === undefined ? {} : { sideLeft: current().sideLeft! })}
                 {...(current().sideMaxHeight !== undefined
                   ? { sideMaxHeight: current().sideMaxHeight! }
                   : {})}

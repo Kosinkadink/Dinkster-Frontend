@@ -46,8 +46,14 @@ test.beforeEach(async ({ page }) => {
         if (!String(url).includes('workflow-scenes-worker-entry')) return
         const pending = new Set<number>()
         const send = this.postMessage.bind(this)
-        this.postMessage = (data: { id: number; answers?: unknown; cancel?: boolean }) => {
-          if (!data.answers && !data.cancel && !pending.has(data.id)) { pending.add(data.id); progress.pending++ }
+        const terminate = this.terminate.bind(this)
+        this.terminate = () => {
+          progress.pending -= pending.size
+          pending.clear()
+          terminate()
+        }
+        this.postMessage = (data: { id: number; input?: unknown }) => {
+          if (data.input !== undefined && !pending.has(data.id)) { pending.add(data.id); progress.pending++ }
           send(data)
         }
         this.addEventListener('message', ({ data }) => {

@@ -7,11 +7,18 @@
  * suite proves malformed-but-typed frames are forwarded, not swallowed.
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { CollabConnectionEvent } from '@dinkster/core'
+import { asGraphDefId, asLineageId, asNodeId, connectSharedSession, coreCommandRegistry,
+  type CollabClientOp, type CollabConnectionEvent, type WorkflowDocument } from '@dinkster/core'
 import { CollabHttpConnection, closeCollabSession, createCollabSession, getCollabSession, listCollabSessions, type CollabHttpConnectionConfig, type WebSocketLike } from '../src/index.js'
 
 const jsonResponse = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+const sessionDocument = (): WorkflowDocument => ({
+  format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('d1'), root: asGraphDefId('g0'),
+  graphs: { g0: { id: asGraphDefId('g0'), name: 'g', nodes: { n1: { id: asNodeId('n1'), type: 'X', values: {} } },
+    links: {}, nets: {}, reroutes: {}, nextOrdinal: 100 } }, view: { graphs: {} },
+})
 
 const descriptor = {
   protocolVersion: 1,
@@ -269,11 +276,79 @@ describe('delegation transport', () => {
     connection.close()
   })
 
-  it.each([[403, 'capability-required', 'forbidden'], [409, 'actor-principal-mismatch', 'actor-principal-mismatch'], [429, 'rate-limited', 'rate-limited']] as const)('maps HTTP %s to a versioned denial', async (status, code, kind) => {
-    const { connection } = harness({ fetchFn: async () => jsonResponse(status, { error: code, retryAfterMs: 50 }) })
+  it.each([[403, 'capability-required', 'forbidden'], [409, 'actor-principal-mismatch', 'actor-principal-mismatch'], [429, 'actor-limit', 'rate-limited']] as const)('maps HTTP %s to a terminal versioned denial', async (status, code, kind) => {
+    const { connection } = harness({ fetchFn: async (url) => url.endsWith('/snapshot')
+      ? jsonResponse(200, { revision: 0, document: sessionDocument() })
+      : jsonResponse(status, { error: code }) })
     const outcome = await connection.postOp({ protocolVersion: 1, actorId: 'agent', opId: 'op', baseRevision: 0, patch: [] })
     expect(outcome).toMatchObject({ kind, diagnostic: { version: 1, type: 'collab.denial', code, status, sessionId: 's1', actorId: 'agent', opId: 'op' } })
-    connection.close()
+    const session = await connectSharedSession(connection, coreCommandRegistry(), { actorId: 'alice', onListenerError: () => {} })
+    try {
+      expect(session.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Denied' } }).ok).toBe(true)
+      await expect(session.settle()).rejects.toMatchObject({ diagnostic: { code, status } })
+      expect(session.status.get()).toBe('error')
+      expect(session.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Still denied' } }).ok).toBe(false)
+    } finally { session.close() }
+  })
+
+  it.each(['close', 'protocol'] as const)('waits out temporary throttling without losing queued edits or retry identity, and cancels on %s', async (terminal) => {
+    vi.useFakeTimers()
+    let throttle = true
+    let revision = 0
+    const posted: CollabClientOp[] = []
+    const committed: CollabClientOp[] = []
+    const { connection, sockets } = harness({ fetchFn: async (url, init) => {
+      if (url.endsWith('/snapshot')) return jsonResponse(200, { revision: 0, document: sessionDocument() })
+      const op = JSON.parse(String(init?.body)) as CollabClientOp
+      posted.push(op)
+      if (throttle) return jsonResponse(429, { error: 'rate-limited', retryAfterMs: 73 })
+      committed.push(op)
+      return jsonResponse(200, { ...op, sessionId: 's1', revision: ++revision, timestamp: 1 })
+    } })
+    const session = await connectSharedSession(connection, coreCommandRegistry(), { actorId: 'alice', onListenerError: () => {} })
+    const titles = () => session.doc.graphs['g0']!.nodes['n1']!.title
+    const rename = (title: string) => session.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title } })
+    const statuses: string[] = []
+    const unsubscribe = session.status.subscribe(value => statuses.push(value))
+    try {
+      expect(rename('First').ok).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(posted).toHaveLength(1)
+      expect(session.status.get()).toBe('live')
+      expect(rename('Second').ok).toBe(true)
+      const settling = session.settle()
+      await vi.advanceTimersByTimeAsync(72)
+      expect(posted).toHaveLength(1)
+      throttle = false
+      await vi.advanceTimersByTimeAsync(1)
+      await settling
+      expect(posted).toHaveLength(3)
+      expect(posted[1]).toEqual(posted[0])
+      expect(committed.map(op => op.opId)).toEqual([posted[0]!.opId, posted[2]!.opId])
+      expect(new Set(committed.map(op => op.opId)).size).toBe(2)
+      expect(titles()).toBe('Second')
+      expect(rename('Third').ok).toBe(true)
+      await session.settle()
+      expect(titles()).toBe('Third')
+      expect(committed).toHaveLength(3)
+      expect(statuses).not.toContain('error')
+      throttle = true
+      expect(rename('Waiting when closed').ok).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(posted).toHaveLength(5)
+      const closing = session.settle()
+      if (terminal === 'close') session.close()
+      else frame(sockets[0]!, { type: 'session', ...descriptor, protocolVersion: 999 })
+      await closing
+      expect(session.status.get()).toBe(terminal === 'close' ? 'closed' : 'error')
+      expect(vi.getTimerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(posted).toHaveLength(5)
+    } finally {
+      unsubscribe()
+      session.close()
+      vi.useRealTimers()
+    }
   })
 
   it('sends a bearer on HTTP and redeems a fresh ticket on every WebSocket connection', async () => {

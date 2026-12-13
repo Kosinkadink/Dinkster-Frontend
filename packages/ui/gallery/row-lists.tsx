@@ -315,26 +315,26 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'stale',
         title: 'Failed refresh, missing saved value',
-        caption: 'Could not refresh, under the list with Try again where Refresh stood: the earlier options stay selectable for these arguments. The saved value is missing from them and is never added as an option.',
+        caption: 'Could not refresh, under the list with Retry where Refresh stood: the earlier options stay selectable for these arguments. The saved value is missing from them and is never added as an option.',
         node: 'preset',
         values: { preset: 'portrait-old' },
         open: 'preset',
         list: {
           options: presets(null),
           highlight: 0,
-          status: { tone: 'warning', text: 'Could not refresh', action: 'Try again' },
+          status: { tone: 'warning', text: 'Could not refresh', action: 'Retry' },
         },
         side: missingSide,
       },
       {
         id: 'failed',
         title: 'Failed without an answer',
-        caption: 'A few words under the list and one sentence in the side part; the error itself goes to the doctor. Try again stands where Refresh stood, and no options come from other arguments.',
+        caption: 'A few words under the list and one sentence in the side part; the error itself goes to the doctor. Retry stands where Refresh stood, and no options come from other arguments.',
         node: 'preset',
         open: 'preset',
         list: {
           options: [],
-          status: { tone: 'error', text: 'Could not load options', action: 'Try again' },
+          status: { tone: 'error', text: 'Could not load options', action: 'Retry' },
         },
         side: { ...presetSide, problem: 'The pack could not provide this list.' },
       },
@@ -433,7 +433,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'up',
         title: 'Bottom edge, list above',
-        caption: 'The canvas ends just under the node, so the list opens upward. The field stays where it is and the side part still touches it.',
+        caption: 'The canvas ends just under the node, so the list opens upward. The field stays where it is and the facts stay outside the node.',
         node: 'preset',
         open: 'preset',
         canvas: { height: 'fit', nodeY: 150 },
@@ -443,7 +443,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'above-name',
         title: 'Long name above the field',
-        caption: 'Above the field, names start under their labels at the full column width. The arriving name grows upward, leaving Default next to the field.',
+        caption: 'The list opens above the field. Facts stay outside the node and slide upward to fit the canvas.',
         node: 'preset',
         open: 'preset',
         scale: 0.7,
@@ -458,7 +458,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'narrow',
         title: 'No side room',
-        caption: 'No room on either side of the node: the side part sits directly above the field and the list hangs below, inside one outline.',
+        caption: 'No room on either side of the node: facts sit above the field, and the list hangs below it.',
         node: 'preset',
         open: 'preset',
         place: 'narrow',
@@ -469,7 +469,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'zoom',
         title: '50 percent canvas zoom',
-        caption: 'The node is small; the filter and the list keep their normal size, with the side part under the list. The canvas does not pan.',
+        caption: 'The node is small; the filter, list and facts keep their normal size. The canvas does not pan.',
         node: 'preset',
         open: 'preset',
         scale: 0.5,
@@ -575,7 +575,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
 /** Every example on the page, in page order. */
 export const rowListExamples: readonly ListExample[] = groups.flatMap((group) => group.examples)
 
-const listActionIcons: Readonly<Record<string, LucideIcon>> = { 'Clear filter': X, Refresh: RotateCw, 'Try again': RotateCcw, 'Edit options': Pencil }
+const listActionIcons: Readonly<Record<string, LucideIcon>> = { 'Clear filter': X, Refresh: RotateCw, Retry: RotateCcw, 'Edit options': Pencil }
 
 function actionsOf(list: ListContent): CanvasListAction[] {
   return (list.actions ?? []).map((item) =>
@@ -707,12 +707,11 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
       height: example().canvas === undefined ? Infinity : canvas.clientHeight,
     }
     if (example().list !== undefined) screen = canvasListBox(screen, bounds, headingSize(), zoom)
-    const nodeBelow = ((node.y + node.layout.height) * s - screen.y) / zoom + MARGIN / 2
-    const nodeAbove = (screen.y - node.y * s) / zoom + MARGIN / 2
+    const nodeEdges = { left: node.x * s, right: (node.x + node.layout.width) * s }
     const layout: CanvasListLayout = example().list === undefined
-      ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeBelow, nodeAbove), sideHeight: sideSize().height, listPlace: 'below', listHeight: 0, sideMaxWidth: bounds.width / zoom }
-      : canvasListLayout(screen, bounds, listSize(), sideSize(), s)
-    return { row, rowWidth: screen.width / zoom, screen, ...layout }
+      ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeEdges), rowTop: screen.y, sideHeight: sideSize().height, listPlace: 'below', listHeight: 0, sideMaxWidth: bounds.width / zoom }
+      : canvasListLayout(screen, bounds, listSize(), sideSize(), s, nodeEdges)
+    return { row, rowWidth: screen.width / zoom, screen: { ...screen, y: layout.rowTop }, ...layout }
   }
   createEffect(() => {
     const current = placement()
@@ -740,6 +739,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
               rowWidth={current().rowWidth}
               place={current().place}
               sideTop={current().sideTop}
+              {...(current().sideLeft === undefined ? {} : { sideLeft: current().sideLeft! })}
               {...(current().sideMaxHeight !== undefined ? { sideMaxHeight: current().sideMaxHeight! } : {})}
               onSideSize={setSideSize}
               side={sidePart(
@@ -771,7 +771,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
                       text: list()!.status!.text,
                       ...(list()!.status!.action === undefined
                         ? {}
-                        : { action: { id: list()!.status!.action!, label: list()!.status!.action!, icon: listActionIcons[list()!.status!.action!] ?? RotateCcw, onClick: () => undefined } }),
+                        : { action: { id: list()!.status!.action!, label: list()!.status!.action!, retry: list()!.status!.action === 'Retry', icon: listActionIcons[list()!.status!.action!] ?? RotateCcw, onClick: () => undefined } }),
                     },
                   })}
               {...(list()!.empty === undefined ? {} : { empty: list()!.empty! })}
@@ -781,6 +781,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
               zoomed={scale() > 1}
               place={current().place}
               sideTop={current().sideTop}
+              sideHidden={current().sideHidden === true}
               {...(current().sideLeft === undefined ? {} : { sideLeft: current().sideLeft! })}
               sideMaxWidth={current().sideMaxWidth}
               {...(current().sideMaxHeight !== undefined ? { sideMaxHeight: current().sideMaxHeight! } : {})}

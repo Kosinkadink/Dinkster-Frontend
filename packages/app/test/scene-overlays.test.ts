@@ -3,6 +3,7 @@ import { buildScene, defaultTokens, DEPRECATED_BADGE, executionErrorBadge, LAST_
 import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { ExecutionStore } from '@dinkster/client'
+import { DinksterNormalizer, asPromptId } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, lastRunListCounts, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
@@ -360,6 +361,11 @@ describe('represented output previews', () => {
     expect(canRetainCompanionDisplay(previous, { ...refreshed, def: { ...previous.def!, nodes: {} } })).toBe(false)
     expect(canRetainCompanionDisplay(previous, { ...refreshed, instancePath: ['other'] })).toBe(false)
     expect(canRetainCompanionDisplay(previous, { ...refreshed, mirrorPreviews: false })).toBe(false)
+    // An edit elsewhere leaves the last answer in place until the next one arrives.
+    const held = deriveSceneOverlays({ ...representedBase(),
+      companionSources: () => ({ sources: new Map(), media: new Map(), pending: true }),
+    })
+    expect(held.previews['loader']).toEqual({ ...decoded, count: 1, state: 'estimate' })
     const ready = deriveSceneOverlays({ ...representedBase(),
       companionSources: () => ({ sources: new Map(), pending: false }),
     })
@@ -462,6 +468,42 @@ describe('selected image asset overlay', () => {
     })
     expect(ready.previews.video).toEqual({ ...decoded, count: 1 })
     expect(ready.selectedInputPreviews).toEqual({})
+  })
+})
+
+describe('Preview before an input can arrive', () => {
+  it('keeps missing picture, video and audio inputs idle while a real source loads and settles', () => {
+    const preview: NodeSchema = {
+      type: 'preview', displayName: 'Preview', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'value', type: { kind: 'variable', templateId: 'T' }, optional: false },
+        { kind: 'output', id: 'value', type: { kind: 'variable', templateId: 'T' }, preview: true },
+      ],
+    }
+    for (const kind of ['IMAGE', 'VIDEO', 'AUDIO']) {
+      const source: NodeSchema = {
+        type: 'source', displayName: 'Missing file', category: 'test', source: 'v3', isOutputNode: false,
+        body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: kind } }],
+      }
+      const resolve = (type: string) => type === 'preview' ? preview : source
+      const doc = loadDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'missing-input', root: 'root',
+        graphs: { root: { id: 'root', name: 'Root', nets: {}, reroutes: {}, nextOrdinal: 3,
+          nodes: { source: { id: 'source', type: 'source', values: {} }, preview: { id: 'preview', type: 'preview', values: {} } },
+          links: { wire: { id: 'wire', from: { node: 'source', port: 'out' }, to: { node: 'preview', port: 'value' } } },
+        } },
+        view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 0 } }, preview: { position: { x: 400, y: 0 } } } } } },
+      }).document!
+      const viewed = buildScene({ document: doc, graphId: 'root', resolve,
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const derive = (loader: PreviewLoader, execution?: ExecutionState) => deriveSceneOverlays({ ...base, scene: viewed, doc,
+        graphId: 'root', def: doc.graphs.root, resolveSchema: resolve, loader, exec: execution, exactProducer: () => true })
+      expect(derive(noLoader).previews.preview).toEqual({ statusMessage: 'nothing yet' })
+      const pending: PreviewSource = { key: `pending-${kind}`, typeId: kind, load: async () => ({}) }
+      const running = exec({ status: 'running', nodes: { preview: { state: 'running' } } })
+      expect(derive({ ...noLoader, sourceFor: () => pending }, running).previews.preview).toMatchObject({ status: 'loading' })
+      expect(derive({ ...noLoader, sourceFor: () => pending, unavailable: () => true }, running).previews.preview).toMatchObject({ status: 'unavailable' })
+    }
   })
 })
 
@@ -1656,6 +1698,30 @@ describe('deriveSceneOverlays', () => {
       .toEqual(['low vram', 'seed reused', 'loaded'])
     expect(m.runLogsByNode.get('n2')?.map((entry) => entry.message)).toEqual(['decoded'])
     expect(m.runLogsByNode.has('n3')).toBe(false)
+  })
+
+  it('keeps log-only information in the run without hiding ordinary node notices', () => {
+    const store = new ExecutionStore()
+    const connection = asConnectionId('local')
+    const normalizer = new DinksterNormalizer(connection)
+    const receive = (wire: Parameters<typeof normalizer.normalize>[0]): void => {
+      for (const event of normalizer.normalize(wire)) store.apply(event)
+    }
+    receive({ type: 'run_started', jobId: 'log-only' })
+    for (const [nodeId, level, logOnly, seq] of [
+      ['n1', 'info', true, 1], ['n2', 'info', undefined, 2], ['n3', 'warning', true, 3],
+    ] as const) {
+      receive({ type: 'node_event', jobId: 'log-only', nodeId, event: 'log', seq,
+        data: { level, message: `Recorded ${nodeId}`, ...(logOnly === undefined ? {} : { logOnly }) } })
+    }
+    const execution = store.get({ connection, prompt: asPromptId('log-only') })!
+    const overlays = deriveSceneOverlays({ ...base,
+      scene: scene([{ id: 'n1' }, { id: 'n2' }, { id: 'n3' }]), exec: execution })
+    expect(execution.logs.map((entry) => entry.message)).toEqual(['Recorded n1', 'Recorded n2', 'Recorded n3'])
+    expect(overlays.badges['n1']).toBeUndefined()
+    expect(overlays.runLogsByNode.has('n1')).toBe(false)
+    expect(overlays.badges['n2']).toEqual([LOG_INFO_BADGE])
+    expect(overlays.badges['n3']).toEqual([logWarningBadge(1)])
   })
 
   it('counts a coded warning only on Problems while preserving uncoded and captured warning tabs', () => {

@@ -1761,13 +1761,14 @@ function wireOnEdit(value: unknown, where: string): readonly StepSpec[] {
 
 function wireRule(value: unknown, where: string, diags: Diagnostic[]): RuleSpec {
   const data = wireObject(value, where)
-  const unknown = Object.keys(data).filter(key => !['check', 'message', 'fix', 'fixLabel', 'severity', 'automaticFix'].includes(key))
+  const unknown = Object.keys(data).filter(key => !['check', 'message', 'fix', 'fixLabel', 'fixDescription', 'severity', 'automaticFix'].includes(key))
   for (const key of unknown) {
     diags.push(diag('warning', 'schema', 'schema.rule.unknownField', `${where}: unknown field '${key}'; keeping the rule manual`))
   }
   const fix = wireSteps(data['fix'] ?? [], `${where}.fix`)
   const fixLabel = fix.length > 0 ? wireString(data['fixLabel'], `${where}.fixLabel`) : undefined
   if (fixLabel !== undefined && fixLabel.trim() === '') throw new Error(`${where}.fixLabel must label the fix`)
+  const fixDescription = data['fixDescription'] === undefined ? undefined : wireString(data['fixDescription'], `${where}.fixDescription`)
   const severity = data['severity']
   if (severity !== undefined && severity !== 'error' && severity !== 'warning') throw new Error(`${where}.severity must be error or warning`)
   const automatic = data['automaticFix']
@@ -1785,6 +1786,7 @@ function wireRule(value: unknown, where: string, diags: Diagnostic[]): RuleSpec 
     message: wireFormulated<string>(data['message'], `${where}.message`, 'string'),
     fix,
     ...(fixLabel === undefined ? {} : { fixLabel }),
+    ...(fixDescription === undefined ? {} : { fixDescription }),
     ...(severity === undefined ? {} : { severity }),
     ...(automaticFix === undefined ? {} : { automaticFix }),
   }
@@ -1819,9 +1821,12 @@ function wirePortCommon(entry: Record<string, unknown>, where: string): Pick<Inp
   }
 }
 
-function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[]): InputSpec {
+function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[], historicalInputIds = false): InputSpec {
   rejectUnknownFields(entry, INPUT_FIELDS, where)
-  const id = wireRowId(entry['id'], `${where}.id`)
+  // Saved source names can be model-key prefixes such as "input_blocks.0.".
+  // They are copied during import, never used as native formula identifiers.
+  const id = historicalInputIds ? wireString(entry['id'], `${where}.id`) : wireRowId(entry['id'], `${where}.id`)
+  if (id.length === 0) throw new Error(`${where}.id must not be empty`)
   const required = wireBoolean(entry['required'], `${where}.required`, true)
   const pinFirst = wireBoolean(entry['pinFirst'], `${where}.pinFirst`, false)
   const pin = wireBoolean(entry['pin'], `${where}.pin`, true)
@@ -2019,9 +2024,9 @@ function decodeUse(nodeType: string, entry: Record<string, unknown>, where: stri
   }
 }
 
-function decodeRows(nodeType: string, value: unknown, where: string, diags: Diagnostic[]): readonly BodyRow[] {
+function decodeRows(nodeType: string, value: unknown, where: string, diags: Diagnostic[], historicalInputIds = false): readonly BodyRow[] {
   return wireList(value, where).map((raw, index) => {
-    const row = decodeOptionRow(nodeType, raw, `${where}[${index}]`, diags, [])
+    const row = decodeOptionRow(nodeType, raw, `${where}[${index}]`, diags, [], historicalInputIds)
     if (row.kind === 'use') throw new Error(`${where}[${index}]: a Use belongs under a choice's option`)
     return row
   })
@@ -2032,13 +2037,13 @@ function decodeOptionRows(nodeType: string, value: unknown, where: string, diags
 }
 
 /** One body row (engine `body_row_from_wire`). */
-function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: Diagnostic[], scope: readonly OptionRow[]): OptionRow {
+function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: Diagnostic[], scope: readonly OptionRow[], historicalInputIds = false): OptionRow {
   const entry = wireObject(raw, where)
   switch (entry['kind']) {
     case 'use':
       return decodeUse(nodeType, entry, where, diags, scope)
     case 'input':
-      return decodeBodyInput(nodeType, entry, where, diags)
+      return decodeBodyInput(nodeType, entry, where, diags, historicalInputIds)
     case 'output':
       return decodeBodyOutput(nodeType, entry, where, diags)
     case 'state': {
@@ -2318,8 +2323,8 @@ function decodeTable(value: unknown, where: string): unknown {
 }
 
 /** The body and the node-level formula fields of a version 2 schema, checked as the engine checks them. */
-function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Diagnostic[]): Pick<NodeSchema, 'body' | 'tables' | 'derived' | 'validate' | 'titleSuffix' | 'menu' | 'mirrorBindings'> {
-  const body = decodeRows(nodeType, wire.body, 'body', diags)
+function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Diagnostic[], historicalInputIds = false): Pick<NodeSchema, 'body' | 'tables' | 'derived' | 'validate' | 'titleSuffix' | 'menu' | 'mirrorBindings'> {
+  const body = decodeRows(nodeType, wire.body, 'body', diags, historicalInputIds)
   const tables = wire.tables === undefined ? {} : Object.fromEntries(
     Object.entries(wireObject(wire.tables, 'tables')).map(([name, value]) => [wireRowId(name, `tables.${name}`), decodeTable(value, `tables.${name}`)]),
   )
@@ -2348,7 +2353,7 @@ function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Dia
   }
 }
 
-export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema): DinksterParseResult {
+export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, options: { historicalInputIds?: boolean } = {}): DinksterParseResult {
   const diags: Diagnostic[] = []
   try {
     if (wire.schemaVersion !== undefined && wire.schemaVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
@@ -2357,7 +2362,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     if (wire.interface !== undefined && (!Array.isArray(wire.interface) || wire.interface.length > 0)) {
       throw new Error('schema wire version 2 carries the node body, not an interface list')
     }
-    const bodySchema = decodeBodySchema(nodeType, wire, diags)
+    const bodySchema = decodeBodySchema(nodeType, wire, diags, options.historicalInputIds)
     const idempotent = wire.idempotent !== false
     const additionalInputs = wire.additionalInputs === undefined ? undefined : wireType(wire.additionalInputs, 'additionalInputs')
     const deprecation = decodeDeprecation(nodeType, wire.deprecation, diags)
@@ -2843,7 +2848,7 @@ function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]
   const importRules: ImportRule[] = []
   for (const [i, rule] of wire.entries()) {
     if (isImportRule(rule)) {
-      const source = parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema
+      const source = parseDinksterSchema(rule.from, { body: rule.sourceBody }, { historicalInputIds: true }).schema
       const open = rule.kind === 'repeat' ? parseDinksterSchema(rule.open, { body: rule.openBody }).schema : undefined
       if (source !== undefined && (rule.kind !== 'repeat' || open !== undefined) &&
         (rule.kind !== 'join' || rule.joins.every((join) =>
@@ -2853,7 +2858,7 @@ function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]
       }
     }
     if (isReplacementRule(rule) && (rule.sourceBody === undefined ||
-      parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema !== undefined)) rules.push(rule)
+      parseDinksterSchema(rule.from, { body: rule.sourceBody }, { historicalInputIds: true }).schema !== undefined)) rules.push(rule)
     else diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${nodeType}: replacements[${i}] is malformed`))
   }
   return {

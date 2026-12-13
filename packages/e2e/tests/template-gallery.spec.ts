@@ -13,6 +13,7 @@ test('reviews template models without opening or submitting a workflow and revok
   let jobId = 'template-job'
   let modelsPresent = false
   let notifyMountsChanged = (): void => { throw new Error('Events socket not connected') }
+  let notifyDownloadsChanged = (): void => { throw new Error('Events socket not connected') }
   const selection = {
     name: 'missing.safetensors', kind: 'model/vae', project: 'default', provider: 'huggingface',
     source: 'https://huggingface.co/example/models/resolve/main/missing.safetensors', repo: 'example/models',
@@ -26,6 +27,7 @@ test('reviews template models without opening or submitting a workflow and revok
   })
   await page.routeWebSocket('**/api/events*', (socket) => {
     notifyMountsChanged = () => socket.send(JSON.stringify({ type: 'mounts_changed' }))
+    notifyDownloadsChanged = () => socket.send(JSON.stringify({ type: 'model_downloads_changed' }))
   })
   await page.route('/api/settings', (route) => route.fulfill({ json: {
     features: { templates: { enabled: true } }, categories: { granted: [], available: [] }, settings: {},
@@ -140,12 +142,14 @@ test('reviews template models without opening or submitting a workflow and revok
   await captureProof(page, 'template-download-cancelled.png')
   jobId = 'external-retry'
   phase = 'downloading'
+  notifyDownloadsChanged()
   await expect(modelState).toHaveText('Downloading')
   phase = 'failed'
   await expect(modelState).toHaveText('Missing')
   await captureProof(page, 'template-download-failed.png')
   jobId = 'external-completion'
   phase = 'downloading'
+  notifyDownloadsChanged()
   await expect(modelState).toHaveText('Downloading')
   phase = 'completed'
   await expect(modelState).toHaveText('Here')

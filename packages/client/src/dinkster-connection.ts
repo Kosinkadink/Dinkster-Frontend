@@ -1521,6 +1521,7 @@ export interface ProjectNeeds {
 export interface AccountProjectLink {
   readonly issuer: string
   readonly id: string
+  readonly displayName?: string
 }
 
 export interface AccountProjectChoices {
@@ -1678,7 +1679,11 @@ function decodeLibraryProject(value: unknown): LibraryProject {
       typeof record['id'] !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(record['id'])) {
       throw new Error('Malformed library project account link')
     }
-    link = { issuer: record['issuer'], id: record['id'] }
+    const displayName = record['displayName']
+    if (displayName !== undefined && (typeof displayName !== 'string' || !displayName.trim() || displayName.length > 2048)) {
+      throw new Error('Malformed library project account link')
+    }
+    link = { issuer: record['issuer'], id: record['id'], ...(displayName !== undefined ? { displayName } : {}) }
   }
   const folder = row['folder']
   if (folder !== undefined && folder !== null && (typeof folder !== 'string' || folder.length === 0)) {
@@ -3970,6 +3975,18 @@ export class DinksterConnection {
       { 'Content-Type': 'application/x-comfy-latent' }, options)
     if (!res.ok) throw await requestFailure(res)
     return uploadedAssetRef(await res.json(), 'data/latent', 'POST /api/assets/latent')
+  }
+
+  async resolveAssetPath(path: string, scope: string): Promise<MediaAssetRef | undefined> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/resolve-path`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, scope, project: this.project ?? 'default' }),
+    })
+    if (!res.ok) throw await requestFailure(res)
+    const payload = await responsePayload(res)
+    if (payload?.['status'] === 'refused' && payload['reason'] === 'not-resolvable') return undefined
+    if (payload?.['status'] !== 'resolved') throw new Error('POST /api/mounts/resolve-path: malformed response')
+    return uploadedAssetRef(payload, undefined, 'POST /api/mounts/resolve-path')
   }
 
   /** Resolve legacy asset names without acquiring bytes or changing a document. */

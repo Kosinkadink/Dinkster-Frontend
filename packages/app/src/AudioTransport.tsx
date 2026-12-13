@@ -5,7 +5,7 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import Repeat from 'lucide-solid/icons/repeat'
-import { ProductAudioWaveform, ProductIconButton, ProductPanelMessage } from '@dinkster/ui'
+import { ProductAudioWaveform, ProductFieldError, ProductIconButton, ProductPanelMessage } from '@dinkster/ui'
 import { MediaVolume } from './MediaVolume.js'
 import { audioNumber } from './audio-preview.js'
 import { useAppMessage } from './locale.js'
@@ -244,8 +244,8 @@ export function AudioTransport(props: {
       onTimeUpdate={() => { if (!busy()) setTime(start + (element?.currentTime ?? 0)) }}
       onPlay={() => { setPlaying(true); active() }} onPause={() => { setPlaying(false); active() }} onEnded={ended} />
     <Show when={!empty() && !failure()} fallback={empty()
-      ? <ProductPanelMessage message={message('preview.value.nothing')} />
-      : <ProductPanelMessage tone="error" message={failure()} />}>
+      ? <ProductPanelMessage tone="empty" message={message('preview.value.nothing')} />
+      : <ProductFieldError>{failure()}</ProductFieldError>}>
       <Show when={!props.row}>{waveformView()}</Show>
       <div ref={playerRow} class="media-player-row">
         <Show when={props.interactive !== false}>
@@ -267,7 +267,7 @@ export function AudioTransport(props: {
               <ProductIconButton fill="outline" label={message('audioPreview.next')} icon={ChevronRight} disabled={batch() + 1 >= batches() || props.media.audio?.canSelectBatch !== true} onClick={() => { setBatch(batch() + 1); void load(0, batch(), false) }} />
             </div>
           </Show>
-          <ProductIconButton fill="outline" label={message('audioPreview.loop')} icon={Repeat} disabled={!src()} aria-pressed={loop()} onClick={() => setLoop(!loop())} />
+          <ProductIconButton data-toggle="" fill="outline" label={message('audioPreview.loop')} icon={Repeat} disabled={!src()} aria-pressed={loop()} onClick={() => setLoop(!loop())} />
           <MediaVolume value={gain()} disabled={!src()} onInput={(value) => { setGain(value); if (element) element.volume = value }} />
         </Show>
       </div>

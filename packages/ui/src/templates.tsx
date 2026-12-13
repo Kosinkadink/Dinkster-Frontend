@@ -205,7 +205,7 @@ export function ProductTemplatesPage<T>(props: {
     read: () => Promise<T>
   }
   /** Shown in place of the tiles when no template is in the group or matches the search. */
-  empty: string
+  empty: JSX.Element
   error?: JSX.Element
   onCancel?: () => void
   pending?: boolean
@@ -216,7 +216,6 @@ export function ProductTemplatesPage<T>(props: {
   let page!: HTMLDivElement
   let back: HTMLDivElement | undefined
   let groupsPanel!: HTMLDivElement
-  let detailPanel!: HTMLElement
   const select = (id: string) => {
     props.onSelect(id)
     setDetail(true)
@@ -271,7 +270,7 @@ export function ProductTemplatesPage<T>(props: {
           when={templates().length > 0}
           fallback={
             props.error ?? <Show when={!props.load?.page.error()}>
-              <ProductPanelMessage message={props.empty} />
+              {typeof props.empty === 'string' ? <ProductPanelMessage tone="empty" message={props.empty} /> : props.empty}
             </Show>
           }
         >
@@ -381,7 +380,7 @@ export function ProductTemplatesPage<T>(props: {
             props.children
           }
         >
-          <aside ref={detailPanel} class="dinkster-template-detail">
+          <aside class="dinkster-template-detail">
             <div class="dinkster-templates-back" ref={back}>
               <ProductButton
                 density="panel"
@@ -399,7 +398,6 @@ export function ProductTemplatesPage<T>(props: {
               )}
             </Show>
           </aside>
-          <ProductScrollbar target={() => detailPanel} />
         </Show>
       </div>
     </div>
@@ -445,6 +443,7 @@ export function ProductTemplateDetail(props: {
   actions: JSX.Element
 }) {
   const heading = createUniqueId()
+  let content!: HTMLDivElement
   const view = () => (props.template.picture ? props.view : 'workflow')
   const views = ['result', 'workflow'] as const
   const switchView = (event: KeyboardEvent) => {
@@ -458,115 +457,122 @@ export function ProductTemplateDetail(props: {
   }
   return (
     <>
-      <TemplatePicture
-        entry={
-          view() === 'workflow'
-            ? { ...props.template, picture: undefined }
-            : props.template
-        }
-        drawing={props.drawing}
-      />
-      <Show when={props.template.picture}>
-        <div
-          class="dinkster-template-views"
-          role="tablist"
-          aria-label={props.template.name}
-          onKeyDown={switchView}
-        >
-          <For each={views}>
-            {(option) => (
-              <span
-                class="dinkster-template-view"
-                role="tab"
-                data-view={option}
-                aria-selected={view() === option}
-                tabindex={view() === option ? 0 : -1}
-                onClick={() => props.onView(option)}
-              >
-                {props.viewLabels[option]}
-              </span>
+      <div ref={content} class="dinkster-template-content">
+        <TemplatePicture
+          entry={
+            view() === 'workflow'
+              ? { ...props.template, picture: undefined }
+              : props.template
+          }
+          drawing={props.drawing}
+        />
+        <Show when={props.template.picture}>
+          <div
+            class="dinkster-template-views"
+            role="tablist"
+            aria-label={props.template.name}
+            onKeyDown={switchView}
+          >
+            <For each={views}>
+              {(option) => (
+                <span
+                  class="dinkster-template-view"
+                  role="tab"
+                  data-view={option}
+                  aria-selected={view() === option}
+                  tabindex={view() === option ? 0 : -1}
+                  onClick={() => props.onView(option)}
+                >
+                  {props.viewLabels[option]}
+                </span>
+              )}
+            </For>
+          </div>
+        </Show>
+        <header class="dinkster-template-heading">
+          <h2 id={heading} class="dinkster-title">
+            {props.template.name}
+          </h2>
+          <span class="dinkster-description">{props.summary}</span>
+        </header>
+        <Show when={props.description}>
+          <p class="dinkster-description">{props.description}</p>
+        </Show>
+        <Show when={props.needs}>
+          {(needs) => (
+            <section class="dinkster-template-box" aria-label={needs().label}>
+              <header class="dinkster-template-box-header">
+                <span>{needs().label}</span>
+                <span>{needs().summary}</span>
+              </header>
+              <ul class="dinkster-template-models">
+                <For each={needs().models}>
+                  {(model) => (
+                    <li class="dinkster-template-model">
+                      <span
+                        class="dinkster-template-model-name"
+                        data-tooltip-label={model.name}
+                        data-tooltip-visible-label
+                      >
+                        {model.name}
+                      </span>
+                      <span class="dinkster-template-model-size">
+                        {model.size}
+                      </span>
+                      <span
+                        class="dinkster-template-model-state"
+                        data-state={
+                          model.pending
+                            ? 'pending'
+                            : model.downloading
+                              ? 'downloading'
+                              : model.here
+                                ? 'here'
+                                : 'missing'
+                        }
+                      >
+                        <Show
+                          when={
+                            !model.pending && model.here && !model.downloading
+                          }
+                        >
+                          <ProductIcon icon={Check} />
+                        </Show>
+                        {model.pending
+                          ? needs().pendingLabel
+                          : model.downloading
+                            ? needs().downloadingLabel
+                            : model.here
+                              ? needs().hereLabel
+                              : needs().missingLabel}
+                      </span>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </section>
+          )}
+        </Show>
+        <dl class="dinkster-template-box">
+          <For each={props.facts}>
+            {(fact) => (
+              <div class="dinkster-template-fact">
+                <dt>{fact.label}</dt>
+                <dd>
+                  {fact.value}
+                  <Show when={fact.detail}>
+                    <span class="dinkster-template-fact-detail">
+                      {' '}
+                      {fact.detail}
+                    </span>
+                  </Show>
+                </dd>
+              </div>
             )}
           </For>
-        </div>
-      </Show>
-      <header class="dinkster-template-heading">
-        <h2 id={heading} class="dinkster-title">
-          {props.template.name}
-        </h2>
-        <span class="dinkster-description">{props.summary}</span>
-      </header>
-      <Show when={props.description}>
-        <p class="dinkster-description">{props.description}</p>
-      </Show>
-      <Show when={props.needs}>
-        {(needs) => (
-          <section class="dinkster-template-box" aria-label={needs().label}>
-            <header class="dinkster-template-box-header">
-              <span>{needs().label}</span>
-              <span>{needs().summary}</span>
-            </header>
-            <ul class="dinkster-template-models">
-              <For each={needs().models}>
-                {(model) => (
-                  <li class="dinkster-template-model">
-                    <span
-                      class="dinkster-template-model-name"
-                      data-tooltip-label={model.name}
-                      data-tooltip-visible-label
-                    >
-                      {model.name}
-                    </span>
-                    <span class="dinkster-template-model-size">
-                      {model.size}
-                    </span>
-                    <span
-                      class="dinkster-template-model-state"
-                      data-state={
-                        model.pending
-                          ? 'pending'
-                          : model.downloading
-                          ? 'downloading'
-                          : model.here
-                            ? 'here'
-                            : 'missing'
-                      }
-                    >
-                      <Show when={!model.pending && model.here && !model.downloading}>
-                        <ProductIcon icon={Check} />
-                      </Show>
-                      {model.pending
-                        ? needs().pendingLabel
-                        : model.downloading
-                        ? needs().downloadingLabel
-                        : model.here
-                          ? needs().hereLabel
-                          : needs().missingLabel}
-                    </span>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </section>
-        )}
-      </Show>
-      <dl class="dinkster-template-box">
-        <For each={props.facts}>
-          {(fact) => (
-            <div class="dinkster-template-fact">
-              <dt>{fact.label}</dt>
-              <dd>
-                {fact.value}
-                <Show when={fact.detail}>
-                  <span class="dinkster-template-fact-detail">
-                    {' '}
-                    {fact.detail}
-                  </span>
-                </Show>
-              </dd>
-            </div>
-          )}
-        </For>
-      </dl>
+        </dl>
+      </div>
+      <ProductScrollbar target={() => content} />
       <div class="dinkster-template-actions">{props.actions}</div>
     </>
   )

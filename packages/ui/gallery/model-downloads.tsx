@@ -333,7 +333,7 @@ function DownloadExample(props: {
               ...files[0]!,
               state: 'failed',
               reason: 'The download was stopped.',
-              action: { label: 'Try again', icon: RotateCw, onClick: () => setStopped(false) },
+              action: { label: 'Retry', icon: RotateCw, onClick: () => setStopped(false) },
             }
           : {
               ...files[0]!,
@@ -352,7 +352,7 @@ function DownloadExample(props: {
           state: 'failed',
           reason: `The download stopped at ${formatByteSize(receivedBytes)}.`,
           action: {
-            label: 'Try again',
+            label: 'Retry',
             icon: RotateCw,
             onClick: () => setAction('Retry requested'),
           },

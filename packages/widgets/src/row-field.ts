@@ -16,7 +16,7 @@ import {
 export interface RowFieldFact {
   readonly key: 'range' | 'step' | 'default'
   readonly text: string
-  /** A lookup for this line is loading: the shared spinner goes before the text. */
+  /** A lookup for this line is loading: its value uses quiet progress text. */
   readonly busy?: true
   /** A dimmed line under the text, such as a lookup that could not refresh. */
   readonly note?: string

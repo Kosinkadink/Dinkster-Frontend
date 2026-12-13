@@ -201,7 +201,7 @@ export function CanvasViewControls(props: {
     })
   })
   return (
-    <div ref={controls} class="canvas-view-controls" classList={{ drilled: props.drilled }}>
+    <div ref={controls} class="canvas-view-controls">
       <Show when={!props.disabled}><div class="canvas-view-control">
         <ProductButton variant="ghost"
           type="button"
@@ -214,7 +214,7 @@ export function CanvasViewControls(props: {
           onClick={props.onToggleViewMenu}
         ><Icon icon={appActive() ? AppWindow : Workflow} /></ProductButton>
         <Show when={props.viewMenuOpen}>
-          <div class="lens-menu view-menu" role="menu">
+          <div class="lens-menu" role="menu" data-testid="view-menu">
             <div class="lens-menu-heading">{message('canvas.viewControls.heading.views')}</div>
             <ProductButton variant="ghost" role="menuitemradio" aria-checked={props.activeView === GRAPH_EDITOR_KIND} onClick={() => props.onSelectView(GRAPH_EDITOR_KIND)}><strong>{message('canvas.viewControls.active.graph')}</strong></ProductButton>
             <Show when={props.appViewEnabled}>

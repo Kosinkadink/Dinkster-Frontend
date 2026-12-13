@@ -185,7 +185,7 @@ function SceneCard(props: {
             {...(props.example.pick!.state === 'ready' ? { highlight: 0 } : {})}
             listMaxHeight={156}
             {...(props.example.pick!.state === 'empty' ? { empty: 'No options available' } : {})}
-            {...(props.example.pick!.state === 'failed' ? { status: { tone: 'error' as const, text: 'Could not load options', action: { id: 'retry', label: 'Try again', icon: RotateCcw, onClick: () => undefined } } } : {})}
+            {...(props.example.pick!.state === 'failed' ? { status: { tone: 'error' as const, text: 'Could not load options', action: { id: 'retry', label: 'Retry', retry: true, icon: RotateCcw, onClick: () => undefined } } } : {})}
           />
         )}</Show>
       </div>
@@ -222,9 +222,9 @@ const representationExample = (
 })
 
 const sameLineExamples: readonly RowExample[] = [
-  { id: 'middle-field', field: 'y', caption: 'Middle field open. Only y is outlined; its side part is a separate bordered box below the node, never a bridge across z.' },
-  { id: 'last-field', field: 'z', caption: 'Last field open. Its side part joins the exposed right edge when there is room; x and y stay untouched.' },
-  { id: 'first-field', field: 'x', caption: 'First field open. Its side part joins the exposed left edge when there is room; y and z stay untouched.' },
+  { id: 'middle-field', field: 'y', caption: 'Middle field open. Only y is outlined; its facts sit outside the node, never across z.' },
+  { id: 'last-field', field: 'z', caption: 'Last field open. Its separately outlined facts sit outside the right edge; x and y stay untouched.' },
+  { id: 'first-field', field: 'x', caption: 'First field open. Its facts sit outside the left edge when the right has no room; y and z stay untouched.' },
 ].map((example) => ({
   id: example.id, caption: example.caption, scale: 1,
   width: MARGIN + 600 + SIDE_ROOM, nodeWidth: 600,

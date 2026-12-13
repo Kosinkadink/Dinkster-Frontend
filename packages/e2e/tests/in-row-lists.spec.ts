@@ -83,6 +83,33 @@ const options = (page: Page) => page.locator('[data-editor-surface="in-row-list"
 const active = (page: Page) => page.locator('[data-editor-surface="in-row-list"] [role=option][data-active="true"]')
 const openLabel = (page: Page) => page.locator('.widget-in-row-field input').getAttribute('aria-label')
 
+test('at half zoom facts sit below the whole list and its outline stays complete while filtering', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
+  await openLists(page, {}, 390)
+  await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
+    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'style')!
+    renderer.setViewport({ x: 50, y: 40 - (node.y + row.y) * 0.5, scale: 0.5 })
+  })
+  const point = await rowPoint(page, 'style')
+  await page.mouse.click(point.x, point.y)
+  await expect(filter(page)).toBeFocused()
+  const frame = page.locator('[data-editor-surface="in-row-list"] > .dinkster-canvas-field')
+  const facts = frame.locator('.dinkster-canvas-field-side')
+  await expect(frame).toHaveAttribute('data-side-joined', 'true')
+  const box = (await facts.boundingBox())!
+  const last = (await options(page).last().boundingBox())!
+  expect(box.y).toBeGreaterThanOrEqual(last.y + last.height)
+  await page.screenshot({ path: testInfo.outputPath('list-protected-block-50-dark.png') })
+  await filter(page).fill('LINE')
+  await expect(options(page)).toHaveCount(1)
+  await expect.poll(() => facts.boundingBox()).toEqual(box)
+  const outline = (await frame.locator('.dinkster-canvas-field-outline-path').first().boundingBox())!
+  expect(outline.y + outline.height + 1).toBeGreaterThanOrEqual(box.y + box.height)
+  await page.keyboard.press('Escape')
+})
+
 test('leaving an editor removes inspection while open number steps retain the editor', async ({ page }, testInfo) => {
   await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
   await openLists(page)
@@ -205,9 +232,12 @@ test('walking with Tab and Shift+Tab through an open list never changes the choi
   await expect.poll(() => openLabel(page)).toBe('style')
   await page.keyboard.press('End')
   await page.keyboard.press('Shift+Tab')
-  // From the first stop Shift+Tab wraps to the last row, the sampler choice.
+  await expect.poll(() => openLabel(page)).toBe('caption')
+  await page.keyboard.press('Shift+Tab')
   await expect.poll(() => openLabel(page)).toBe('sampler')
   await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Tab')
+  await expect.poll(() => openLabel(page)).toBe('caption')
   await page.keyboard.press('Tab')
   await expect.poll(() => openLabel(page)).toBe('style')
   await page.keyboard.press('Escape')
@@ -216,7 +246,7 @@ test('walking with Tab and Shift+Tab through an open list never changes the choi
   expect(await canUndo(page)).toBe(false)
 })
 
-test('a saved value missing from the options is kept and marked, never offered as an option', async ({ page }) => {
+test('a saved value missing from the options is kept and marked, never offered as an option', async ({ page }, testInfo) => {
   await openLists(page, { style: 'style-retired' }, 390)
   const style = await rowPoint(page, 'style')
   await page.mouse.click(style.x, style.y)
@@ -226,20 +256,12 @@ test('a saved value missing from the options is kept and marked, never offered a
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-facts').filter({ has: page.locator('dt', { hasText: 'Saved' }) })).toContainText('style-retired')
   // No saved entry is visible, so the first option is the candidate.
   await expect(active(page)).toContainText('Portrait')
+  await page.screenshot({ path: testInfo.outputPath('missing-option-open-dark.png') })
   await page.keyboard.press('Escape')
   expect(await value(page, 'style')).toBe('style-retired')
   const closed = page.getByTestId('row-focus')
-  await expect(closed.locator('.dinkster-canvas-side-facts')).toContainText('style-retired')
-  await expect(closed.locator('.dinkster-canvas-side-problem')).toContainText('Not in the current list')
-  await expect(closed.locator('dt')).toHaveText(['Saved', 'Default'])
-  await expect.poll(async () => {
-    const canvas = await page.getByTestId('graph-canvas').boundingBox()
-    const row = await closed.getByTestId('canvas-row-focus').boundingBox()
-    const side = await closed.locator('.dinkster-canvas-field-side').boundingBox()
-    return !!canvas && !!row && !!side && row.x >= canvas.x && side.x >= canvas.x
-      && row.x + row.width <= canvas.x + canvas.width
-      && side.x + side.width <= canvas.x + canvas.width
-  }).toBe(true)
+  await expect(closed).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('missing-option-closed-dark.png') })
   await page.mouse.click(style.x, style.y)
   await options(page).nth(1).click()
   await expect.poll(() => value(page, 'style')).toBe('style-landscape')
@@ -257,7 +279,7 @@ test('Escape, Ctrl+Enter and composition never pick the highlight', async ({ pag
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Escape')
   await expect(filter(page)).toHaveCount(0)
-  await expect(page.getByTestId('row-focus')).toBeVisible()
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
   expect(await value(page, 'style')).toBe('style-portrait-a')
   await page.mouse.click(style.x, style.y)
   await page.keyboard.press('ArrowDown')
@@ -298,7 +320,7 @@ test('a long list reaches its last entry past the render window and stores its e
   await expect.poll(() => value(page, 'many')).toBe(9980)
 })
 
-test('zoomed in, an open list hangs from its magnified field at the field width inside one outline', async ({ page }) => {
+test('zoomed in, an open list hangs from its magnified field with separately outlined facts', async ({ page }) => {
   await openLists(page)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1.5 }))
   const many = await rowPoint(page, 'many')
@@ -312,8 +334,7 @@ test('zoomed in, an open list hangs from its magnified field at the field width 
   expect(list.x).toBeCloseTo(row.x, 0)
   expect(list.width).toBeCloseTo(row.width, 0)
   expect(list.y).toBeCloseTo(row.y + row.height, 0)
-  // The field, its list and its side part share one outline.
-  await expect(surface.locator('.dinkster-canvas-field-outline-path')).toHaveCount(1)
+  await expect(surface.locator('.dinkster-canvas-field-outline-path')).toHaveCount(2)
 })
 
 test('an open list\'s side part is only as tall as what it shows, and shows a cut name in full while it is highlighted', async ({ page }) => {

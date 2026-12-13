@@ -89,14 +89,14 @@ import { isCanonicalUnsafeInteger, numericStepConstraints, OFFSET_UNKNOWN } from
 
 /**
  * Structural connection facts for ONE node: "does a link or net endpoint
- * attach to this producer/consumer address?". Memberless output queries are
- * producer-kind agnostic (ordinary output or widget tap). Link EXISTENCE
+ * attach to this producer/consumer address?". Output queries without a kind
+ * include ordinary outputs and widget taps. Link EXISTENCE
  * only - whether the chain is driven or type-compatible is irrelevant here
  * by design.
  */
 export interface Connectivity {
   isInputConnected(port: string): boolean
-  isOutputConnected(port: string): boolean
+  isOutputConnected(port: string, kind?: 'port' | 'tap'): boolean
   /** A wire from this input's value, distinct from a same-named output. */
   isWidgetTapConnected?(port: string): boolean
   /** A definition input binding occupies a growing member even before a use is wired. */
@@ -183,8 +183,9 @@ function connectivityOf({ inputs, boundInputs, outputs, inputPorts }: ConnectedP
     c = {
       isInputConnected: (port) => ins?.has(portAddressKey(port)) ?? false,
       isInputBound: (port) => bound?.has(port) ?? false,
-      isOutputConnected: (port) =>
-        outs?.has(producerKey('port', port)) === true || outs?.has(producerKey('tap', port)) === true,
+      isOutputConnected: (port, kind) => kind === undefined
+        ? outs?.has(producerKey('port', port)) === true || outs?.has(producerKey('tap', port)) === true
+        : outs?.has(producerKey(kind, port)) === true,
       isWidgetTapConnected: (port) => outs?.has(producerKey('tap', port)) === true,
       inputPorts: () => [...(inputPorts.get(node) ?? [])],
       outputPorts: () => [...(outs ?? [])].map((key) => (JSON.parse(key) as [string, string])[1]),
@@ -859,6 +860,9 @@ export interface ElaborateOptions {
   /** Held media facts. Sizes are width x height text for each ordered list item. */
   readonly inputFacts?: (path: string) => (Readonly<Partial<Record<FileFactName, number>>> & {
     readonly sizes?: readonly string[]
+    readonly clipCount?: number
+    /** Picture frames covered by each temporal latent cell, including zero-frame guides. */
+    readonly frameSizes?: readonly number[]
     readonly kind?: string
     /** Facts deferred to execution, rather than unavailable or invalid file facts. */
     readonly pending?: readonly FileFactName[]
@@ -1964,7 +1968,8 @@ function elaboratePass(
       connectivity: {
         isWidgetTapConnected: (port: string) => inner.isWidgetTapConnected?.(port) ?? false,
         isInputConnected: (port: string) => inner.isInputConnected(port) || connected(port, 'inputs'),
-        isOutputConnected: (port: string) => inner.isOutputConnected(port) || connected(port, 'outputs'),
+        isOutputConnected: (port: string, kind?: 'port' | 'tap') =>
+          inner.isOutputConnected(port, kind) || (kind !== 'tap' && connected(port, 'outputs')),
       },
     }
     sourceNodes.set(source, projected)
@@ -2081,7 +2086,7 @@ function elaboratePass(
       const value = valueOf(name)
       return isAssetRefValue(value) ? value.digest : undefined
     })
-    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
+    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes', 'clip_count', 'frame_sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
       const value = valueOf(name)
       const path = where.get(name)
       const reference = fixed.get(name)
@@ -2089,6 +2094,10 @@ function elaboratePass(
       const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
       if (path !== undefined && reference === undefined && !linked(path) && value == null && held === undefined) readEmpty = path
       if (fact === 'sizes') return held?.sizes
+      if (fact === 'clip_count') return held?.clipCount !== undefined && Number.isSafeInteger(held.clipCount) && held.clipCount >= 0
+        ? BigInt(held.clipCount) : undefined
+      if (fact === 'frame_sizes') return held?.frameSizes?.every(size => Number.isSafeInteger(size) && size >= 0)
+        ? held.frameSizes.map(size => BigInt(size)) : undefined
       if (fact === 'kind' && held?.kind !== undefined) return held.kind
       if (fact !== 'filename' && fact !== 'kind') {
         const numeric = (held ?? (isAssetRefValue(value) ? options.fileFacts?.(value.digest) : undefined))?.[fact]
@@ -2572,7 +2581,7 @@ function elaboratePass(
       row = first === undefined ? resolved : { ...resolved, type: scopeType(row.type, `${typeFromFirst}.${first}`) }
     }
     if (scope.kept !== undefined &&
-      (emittedOutputs.has(path) || !connectivity.isOutputConnected(path))) return
+      (emittedOutputs.has(path) || !connectivity.isOutputConnected(path, 'port'))) return
     if (!claim(emittedOutputs, activeOutputs, path, scope)) {
       exhaust('elab.projectedNamespaceCollision', `projected output namespace collision at '${path}'`)
       return
@@ -3924,7 +3933,7 @@ function elaboratePass(
       let kept: string | undefined
       const type = project(item.spec.type, (message) => { if (message !== undefined) kept = message })
       items[index] = { ...item, spec: { ...item.spec, type,
-        ...(kept === undefined ? {} : { optional: true, ...(!connectivity.isOutputConnected(item.address.port) ? { hidden: true as const } : {}) }),
+        ...(kept === undefined ? {} : { optional: true, ...(!connectivity.isOutputConnected(item.address.port, 'port') ? { hidden: true as const } : {}) }),
       }, ...(kept === undefined ? {} : { kept }) }
     }
     else if (item.kind === 'input' && item.spec.type.kind === 'record_field') {

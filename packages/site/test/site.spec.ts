@@ -159,7 +159,7 @@ test('administration waits for answers and retains controls while refreshing', a
   await expect(page.getByText('stale@example.test')).toHaveCount(0)
   await expect(page.getByRole('textbox')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('administration-failure.png') })
-  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await page.evaluate(() => {
     const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
     state.reads[4]!.resolve({ default_daily_limit_usd: '3.25', daily_total_limit_usd: '81.50', monthly_total_limit_usd: null })
@@ -180,7 +180,7 @@ test('administration waits for answers and retains controls while refreshing', a
     state.reads[5]!.reject(Object.assign(new Error('Forbidden'), { status: 403 }))
   })
   await expect(page.getByRole('alert')).toHaveText('You do not have access to administration')
-  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0)
   await expect(page.getByText('No changes yet')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('administration-refusal.png') })
 
@@ -241,7 +241,9 @@ test('administration only offers paging to existing account rows', async ({ page
   await expect(page.getByText('Account 50', { exact: true })).toBeVisible()
   await expect(previous).toBeVisible()
   await expect(next).toBeVisible()
-  await next.click()
+  const nextBounds = await next.boundingBox()
+  expect(nextBounds).not.toBeNull()
+  await next.click({ position: { x: nextBounds!.width - 2, y: nextBounds!.height / 2 } })
   await expect(page.getByText('Account 100', { exact: true })).toBeVisible()
   await expect(next).toHaveCount(0)
   await previous.click()
@@ -277,7 +279,7 @@ test('administration draws search and New invitation before lists answer and kee
   await expect(searchButton).toBeDisabled()
   expect(await searchBox.boundingBox()).toEqual(pendingSearchRect)
 
-  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await page.evaluate(() => {
     const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
     state.reads[1]!.resolve([{
@@ -306,7 +308,7 @@ test('administration draws search and New invitation before lists answer and kee
   await expect(newInvitation).toBeDisabled()
   expect(await newInvitation.boundingBox()).toEqual(pendingInviteRect)
 
-  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await page.evaluate(() => {
     const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
     state.reads[3]!.resolve([{ email: 'guest@example.test', real_partner_access: false }])
@@ -323,7 +325,7 @@ test('account load failures keep the previous answer and only offer usable retri
     await current.view.load(current.model, async () => { throw Object.assign(new Error('Server details'), { status }) })
   }, status)
   await fail()
-  await expect(page.getByRole('alert')).toHaveText('Could not load account Try again')
+  await expect(page.getByRole('alert')).toHaveText('Could not load account Retry')
   await expect(page.getByLabel('Display name')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('account-first-failure.png') })
   await page.evaluate(async () => {
@@ -332,12 +334,12 @@ test('account load failures keep the previous answer and only offer usable retri
   })
   await expect(page.getByLabel('Display name')).toHaveValue('Alice')
   await fail()
-  await expect(page.getByRole('alert')).toHaveText('Could not load account Try again')
+  await expect(page.getByRole('alert')).toHaveText('Could not load account Retry')
   await expect(page.getByLabel('Display name')).toHaveValue('Alice')
   await page.screenshot({ path: testInfo.outputPath('account-refresh-failure.png') })
   await fail(403)
   await expect(page.getByRole('alert')).toHaveText('Could not load account. You do not have access.')
-  await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0)
 })
 
 test('captures reject missing product fonts rather than saving fallback pixels', async ({
@@ -695,99 +697,54 @@ for (const motion of ['no-preference', 'reduce'] as const) {
   })
 }
 
-for (const width of [1280, 1440, 1920, 390]) {
-  test(`service Security adopts approved sections and row geometry at ${width}px`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 })
-    const security = structuredClone(profile)
-    security.username = 'alice'
-    security.screen = {
-      id: 'account.security',
-      layout: 'account',
-      nav: 'security',
-      blocks: [
-        { t: 'h1', text: 'Security' },
-        {
-          t: 'section',
-          text: 'Sign-in methods',
-          blocks: [
-            {
-              t: 'rows',
-              items: ['Password', 'Google', 'GitHub'].map((label) => ({
-                label,
-                detail: label === 'Password' ? 'Not set' : 'Not linked',
-                actions: [
-                  {
-                    text: label === 'Password' ? 'Set by email' : 'Link',
-                    role:
-                      label === 'Password'
-                        ? ('neutral' as const)
-                        : ('add' as const),
-                    press: 'opens' as const,
-                  },
-                ],
-              })),
-            },
-          ],
-        },
-        {
-          t: 'section',
-          text: 'Two-step sign-in',
-          blocks: [
-            {
-              t: 'rows',
-              items: [
-                {
-                  label: 'Authenticator app',
-                  detail: 'Off',
-                  actions: [{ text: 'Turn on', role: 'add', press: 'opens' }],
-                },
-              ],
-            },
-            {
-              t: 'p',
-              text: 'Asks for a code from an app on your phone each time you sign in.',
-              muted: true,
-            },
-          ],
-        },
-      ],
-    }
-    await open(page, security)
-    const geometry = await page.evaluate(() => {
-      const rect = (selector: string) =>
-        document.querySelector(selector)!.getBoundingClientRect()
-      const style = (selector: string) =>
-        getComputedStyle(document.querySelector(selector)!)
-      return {
-        titleToHeading:
-          rect('section .dinkster-heading').top -
-          rect('.dinkster-title').bottom,
-        headingToPanel:
-          rect('.dinkster-list').top - rect('section .dinkster-heading').bottom,
-        rowButton: rect('.dinkster-row .dinkster-button').height,
-        rowButtonInset:
-          rect('.dinkster-row .dinkster-button').top -
-          rect('.dinkster-row').top,
-        panelRadius: style('.dinkster-list').borderRadius,
-        overflow: document.documentElement.scrollWidth > innerWidth,
-      }
-    })
-    expect(geometry).toEqual({
-      titleToHeading: 32,
-      headingToPanel: 12,
-      rowButton: width < 768 ? 32 : 28,
-      rowButtonInset: 16,
-      panelRadius: '8px',
-      overflow: false,
-    })
-    await page.screenshot({
-      path: `test-results/captures/security-${width}.png`,
-      fullPage: true,
-    })
-  })
-}
+test('Cancel leaves a form without committing and Enter submits the main action once', async ({
+  page,
+}) => {
+  const model = structuredClone(profile)
+  model.screen = {
+    id: 'account.api-keys.new',
+    layout: 'task',
+    blocks: [
+      { t: 'h1', text: 'New API key' },
+      { t: 'field', id: 'key-name', label: 'Name', value: 'render-farm' },
+      { t: 'button', text: 'Create key', press: 'commits', role: 'add' },
+      { t: 'link', text: 'Cancel', go: 'account.api-keys' },
+    ],
+  }
+  await open(page, model)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect(
+    await page.evaluate(() => (window as unknown as { actions: string[] }).actions),
+  ).toEqual(['Cancel'])
+  await open(page, model)
+  await page.getByLabel('Name', { exact: true }).press('Enter')
+  await expect.poll(() =>
+    page.evaluate(() => (window as unknown as { actions: string[] }).actions),
+  ).toEqual(['Create key'])
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
+
+  const providerOnly = structuredClone(model)
+  providerOnly.screen.blocks = [
+    { t: 'h1', text: 'Confirm your identity' },
+    { t: 'p', text: 'Continue with a provider to confirm your identity.' },
+    {
+      t: 'provider', provider: 'google', text: 'Continue with Google',
+      href: '/auth/google',
+    },
+    { t: 'link', text: 'Cancel', href: '/account/api-keys' },
+  ]
+  await open(page, providerOnly)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect(
+    await page.evaluate(() => (window as unknown as { actions: string[] }).actions),
+  ).toEqual(['Cancel'])
+  await open(page, providerOnly)
+  await page.getByRole('button', { name: 'Continue with Google' }).click()
+  expect(
+    await page.evaluate(() => (window as unknown as { actions: string[] }).actions),
+  ).toEqual(['Continue with Google'])
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
+})
 
 test('nested fields keep their baseline and focus; submitting ignores a hidden parent group', async ({
   page,

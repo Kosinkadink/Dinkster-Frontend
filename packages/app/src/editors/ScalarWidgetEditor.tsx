@@ -8,6 +8,7 @@ import {
   type Component,
 } from 'solid-js'
 import {
+  formatWidgetValue,
   isCanonicalUnsafeInteger,
   jsonSameValue,
   numericStepConstraints,
@@ -51,6 +52,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   const ed = host.ed
   const list = ed.spec?.widgetType === 'LIST'
   const text = ed.spec?.widgetType === 'STRING'
+  const numeric = ed.spec !== undefined && Object.hasOwn(scalarStrategies, ed.spec.widgetType)
   const spellingEnabled = useProductSpellcheck()
   const spellcheck = (): boolean => {
     if (!text || !spellingEnabled()) return false
@@ -60,7 +62,8 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     // An expression mirror's source is its declared expression input.
     return schema?.mirror?.kind !== 'expression' || ed.target.valueKey !== 'expression'
   }
-  const initialText = list ? JSON.stringify(ed.initial ?? []) : String(ed.initial ?? '')
+  const initialText = list ? JSON.stringify(ed.initial ?? [])
+    : numeric ? formatWidgetValue(ed.initial, ed.spec!, false) : String(ed.initial ?? '')
   const [draft, setDraft] = createSignal(initialText)
   const slider = ed.spec !== undefined && ed.spec.widgetType === floatKind.type && floatSliderView.isCompatible(ed.spec)
     && (ed.viewId ?? floatKind.defaultView(ed.spec)) === 'core.slider'
@@ -276,7 +279,6 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     </div>
   }
 
-  const numeric = ed.spec !== undefined && Object.hasOwn(scalarStrategies, ed.spec.widgetType)
   return <div ref={(el) => { popover = el; props.bindPopover(el) }} class="widget-editor floating-surface widget-editor-popover" data-testid="widget-editor" data-editor-target={ed.target.kind} data-editor-mode={ed.spec?.widgetType ?? 'raw'} data-editor-surface="popover" role="dialog" aria-label={`Edit ${ed.label} ${ed.spec?.widgetType ?? 'JSON'}`} style={props.popoverStyle}>
     <props.header type={ed.spec?.widgetType ?? 'JSON'} />
     <Show when={slider}>

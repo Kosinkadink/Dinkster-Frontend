@@ -34,7 +34,11 @@ test('in: filters by declared input type with residual text ranking', async ({ p
   await expect(page.locator('[data-key="entry:dinkster.latent.vae_decode"]')).toBeVisible()
   await expect(page.locator('[data-key="entry:dinkster.image.load_image"]')).not.toBeVisible()
   await search.fill('in:latent')
-  await expect(page.locator('[data-key="entry:dinkster.sampling.k_sampler"]')).toBeVisible()
+  const sampler = page.locator('[data-key="entry:dinkster.sampling.k_sampler"]')
+  const count = Number(await rows(page).first().getAttribute('aria-setsize'))
+  // Only near-visible results mount; navigate the list to reveal the matching node.
+  for (let index = 0; index < count && !await sampler.isVisible(); index++) await search.press('ArrowDown')
+  await expect(sampler).toBeVisible()
 })
 
 nativeTest('long node names do not overlap their row context or preview pack', async ({ page }) => {
@@ -151,6 +155,10 @@ test('closing the palette resets kind filters', async ({ page }) => {
 })
 
 test('type menus are independent, keyboard complete, and mutation free', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await openPalette(page)
   const palette = page.getByTestId('node-palette')
   const search = page.getByTestId('palette-search')
@@ -188,8 +196,9 @@ test('type menus are independent, keyboard complete, and mutation free', async (
   await page.keyboard.press('Escape')
   await expect(inputTrigger).toBeFocused()
   await inputTrigger.click()
-  await search.click()
+  await palette.click({ position: { x: 4, y: 4 } })
   await expect(menu).toHaveCount(0)
+  await search.click()
   await expect(search).toBeFocused()
   await outputTrigger.focus()
   await outputTrigger.press('Enter')
@@ -205,6 +214,37 @@ test('type menus are independent, keyboard complete, and mutation free', async (
   await expect(palette.getByRole('button', { name: 'Inputs', exact: true })).toHaveAttribute('aria-expanded', 'false')
   await search.press('Escape')
   await expect(palette).not.toBeVisible()
+})
+
+nativeTest('long type menus scroll below their button without covering the palette search', async ({ page }, testInfo) => {
+  for (const height of [640, 950]) {
+    await page.setViewportSize({ width: 1440, height })
+    const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
+    await page.mouse.dblclick(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2)
+    const palette = page.getByTestId('node-palette')
+    const search = page.getByTestId('palette-search')
+    const trigger = palette.getByRole('button', { name: 'Inputs', exact: true })
+    await trigger.click()
+    const surface = palette.locator('.dinkster-menu-popover')
+    await expect(surface).toBeVisible()
+    expect(await surface.getByRole('menuitemcheckbox').count()).toBeGreaterThan(20)
+    await expect.poll(async () => {
+      const [list, button] = await Promise.all([surface.boundingBox(), trigger.boundingBox()])
+      return list !== null && button !== null && list.y >= button.y + button.height && list.y + list.height <= height
+    }).toBe(true)
+    expect(await surface.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
+    await surface.evaluate(element => { element.scrollTop = element.scrollHeight })
+    await expect(surface.getByRole('menuitemcheckbox').last()).toBeInViewport({ ratio: 1 })
+    await surface.evaluate(element => { element.scrollTop = 0 })
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: testInfo.outputPath(`type-menu-below-${height}.png`) })
+    await search.click()
+    await expect(surface).toHaveCount(0)
+    await expect(search).toBeFocused()
+    await expect(palette).toBeVisible()
+    await search.press('Escape')
+    await expect(palette).not.toBeVisible()
+  }
 })
 
 test('backdrop pointerdown dismisses without reaching or panning the canvas', async ({ page }) => {

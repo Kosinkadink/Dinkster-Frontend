@@ -61,8 +61,9 @@ and canvas. It exports:
 `pnpm build:ui` builds `packages/ui/dist/dinkster.css`, its relative `fonts/`
 assets (including the font license), and `manifest.json` with the package
 version and SHA-256 of each file. The framework-free stylesheet is exported
-as `@dinkster/ui/styles.css`. Its classes live only in `packages/ui/styles.css`;
-the build adds the same semantic variables the app uses and expands the shared
+as `@dinkster/ui/styles.css`. Its classes live in `packages/ui/styles.css` and
+`packages/ui/app-styles`; app rules are scoped to `html[data-dinkster-app]` in
+the same output. The build adds semantic variables and expands the shared
 768px breakpoint. Consumers copy the entire distribution, not the CSS alone.
 Use `dinkster-root` on the page root and `data-density="site"` for 14px site
 text; the default density is the app's 13px. The full-width shell has a 44px
@@ -185,10 +186,13 @@ every core tab once.
   solid/outline, and accepts native button attributes. The default `outline`
   API value draws a dim filled body without an outline. `ProductIconButton` is
   the quiet, square icon-only control with a required accessible label and the
-  same attributes. A pressed icon-only toggle uses cyan without a box or fill;
-  its keyboard focus ring remains visible. It uses the label as a native title
-  unless a nonempty `data-tooltip-label` assigns hover/focus wording to the host
-  tooltip. `pending` shows the spinner and ignores presses under a
+  same attributes. Independent toggles use `data-toggle` and `aria-pressed`:
+  on-state labels and icons are cyan, with the shared accent fill for a filled
+  body. Quiet icon toggles stay unboxed; their keyboard focus ring remains
+  visible. Navigation and exclusive choices retain their selection treatment.
+  `ProductIconButton` uses the label as a native title unless a nonempty
+  `data-tooltip-label` assigns hover/focus wording to the host tooltip.
+  `pending` shows the spinner and ignores presses under a
   stable name. A pending button, and a button that becomes disabled while it
   holds keyboard focus, stays focusable and is announced as unavailable, so
   focus is never dropped to the page. `ProductLink` is the text link.
@@ -357,7 +361,9 @@ cases. A violation exits nonzero with its source path and line.
   explicitly so style/class props cannot bypass the check.
 - Class names must be static names defined by that stylesheet. Conditional
   choices between shared classes are supported; caller-provided class strings
-  and `classList` are not.
+  and `classList` are not. Product source cannot reference `parseHTMLUnsafe`,
+  `setHTMLUnsafe` or `shadowrootmode`; their closed declarative trees cannot be
+  inspected by the DOM/browser class monitor. Use enrolled DOM APIs instead.
 - Native buttons, inputs, selects, textareas and dialogs belong only in the
   enumerated shared primitive implementations. Screens use Product components.
   The check also covers imperative control creation and class/style attributes.

@@ -65,6 +65,41 @@ async function open(page: Page, key: string): Promise<void> {
   await expect(field(page)).toBeFocused()
 }
 
+test('at small zoom facts protect the whole picker, stay still during help, and hide when the window is too short', async ({ page }, testInfo) => {
+  await openPaint(page)
+  await page.evaluate(() => window.__dinksterTest!.app.dock.setOpen('right', false))
+  await page.setViewportSize({ width: 430, height: 900 })
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 50, y: 0, scale: 0.5 }))
+  await open(page, 'fill')
+  const frame = page.locator('.widget-in-row-field > .dinkster-canvas-field')
+  await expect(frame).toHaveAttribute('data-side-joined', 'true')
+  const square = page.getByTestId('color-picker-square')
+  const swatches = page.getByTestId('color-picker-swatches')
+  const pickerBox = (await square.boundingBox())!
+  const swatchBox = (await swatches.boundingBox())!
+  const facts = (await side(page).boundingBox())!
+  expect(facts.y).toBeGreaterThanOrEqual(swatchBox.y + swatchBox.height)
+  expect(facts.y + facts.height).toBeLessThanOrEqual(900)
+  const link = page.locator('[data-color-link="default"] .dinkster-canvas-side-link')
+  const initialLink = await link.boundingBox()
+  await page.keyboard.press('Alt+ArrowDown')
+  await expect(square).toBeFocused()
+  await expect.poll(() => square.boundingBox()).toEqual(pickerBox)
+  await expect.poll(() => link.boundingBox()).toEqual(initialLink)
+  await page.screenshot({ path: testInfo.outputPath('color-protected-block-50-dark.png') })
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 430, height: 350 })
+  await open(page, 'fill')
+  await expect(frame).toHaveAttribute('data-side-hidden', 'true')
+  await expect(side(page)).toBeHidden()
+  await expect(square).toBeVisible()
+  await page.keyboard.press('Alt+ArrowDown')
+  await expect(square).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(field(page)).toBeFocused()
+  await page.keyboard.press('Escape')
+})
+
 test('typed colors: the code is selected, half-typed text holds the last color, Enter stores a normalized code as one undo step', async ({ page }) => {
   await openPaint(page)
   await open(page, 'fill')
@@ -222,7 +257,8 @@ test('the keyboard: Alt+Down walks the picker, Enter returns to the text, Tab st
   await expect.poll(() => page.evaluate(() => (window as unknown as { queuedTint?: unknown }).queuedTint)).toBe('#00ff00')
 })
 
-test('opacity: a field that declares it keeps it, another drops it with a note; an integer color has no steppers and stores a whole number', async ({ page }) => {
+test('opacity: a field that declares it keeps it, another drops it with a note; an integer color has no steppers and stores a whole number', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
   await openPaint(page)
   await open(page, 'tint')
   await expect(page.getByTestId('color-picker-opacity')).toBeVisible()
@@ -259,7 +295,7 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
     renderer.setViewport({ x: 200, y: canvas.clientHeight - 40 - (node.y + row.y + row.height / 2) * 0.7, scale: 0.7 })
   })
   await open(page, 'tint')
-  await expect(side(page)).toHaveAttribute('data-place', 'above-field')
+  await expect(side(page)).toHaveAttribute('data-place', 'right')
   const defaultLink = side(page).locator('[data-color-link="default"] button')
   const fixed = await defaultLink.boundingBox()
   await field(page).fill('#12345678')
@@ -269,16 +305,23 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
   const savedFixed = await savedLink.boundingBox()
   const reading = side(page).locator('.dinkster-canvas-side-fact').first()
   const opening = (await side(page).boundingBox())!
+  expect(await side(page).evaluate((element) => element.scrollHeight)).toBe(await side(page).evaluate((element) => element.clientHeight))
+  await page.screenshot({ path: testInfo.outputPath('color-help-closed-dark.png') })
   for (const control of ['square', 'hue', 'opacity', 'swatches']) {
     await page.keyboard.press('Alt+ArrowDown')
     await expect(page.getByTestId(`color-picker-${control}`)).toBeFocused()
+    await page.screenshot({ path: testInfo.outputPath(`color-help-${control}-dark.png`) })
     await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
     await expect.poll(() => savedLink.boundingBox()).toEqual(savedFixed)
     const expanded = (await side(page).boundingBox())!
     expect(expanded.width).toBe(opening.width)
-    expect(expanded.y + expanded.height).toBe(opening.y + opening.height)
+    expect(expanded.height).toBeGreaterThan(opening.height)
+    expect(expanded.y).toBe(opening.y)
+    expect(expanded.y + expanded.height).toBeLessThanOrEqual(await page.locator('[data-testid=graph-canvas]').evaluate((canvas) => canvas.getBoundingClientRect().bottom))
+    expect(await side(page).evaluate((element) => element.scrollHeight)).toBe(await side(page).evaluate((element) => element.clientHeight))
     const help = (await side(page).locator('.dinkster-canvas-side-messages').boundingBox())!
-    expect(help.y + help.height).toBeLessThanOrEqual((await reading.boundingBox())!.y)
+    const readingBox = (await reading.boundingBox())!
+    expect(help.y).toBeGreaterThanOrEqual(readingBox.y + readingBox.height)
   }
   await page.keyboard.press('Enter')
   await expect(field(page)).toBeFocused()

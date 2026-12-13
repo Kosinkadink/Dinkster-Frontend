@@ -134,14 +134,15 @@ describe('combo search', () => {
     } finally { mounted.unmount() }
   })
 
-  it('keeps an open list on its row when the node moves', async () => {
+  it.each(['COMBO', 'COLOR'])('keeps an open %s picker on its row when the node moves', async (widgetType) => {
     vi.useFakeTimers()
     const [rect, setRect] = createSignal({ x: 20, y: 20, width: 180, height: 24 })
+    const initial = widgetType === 'COLOR' ? '#336699' : 'one'
     const mounted = mountEditor({
-      ...editorState({ widgetType: 'COMBO', options: { options: ['one', 'two'] } }, 'one'),
+      ...editorState({ widgetType, options: { options: ['one', 'two'] } }, initial),
       get rect() { return rect() },
-      inRow: { look: 'flat-title', nodeTop: 0, nodeBottom: 100, storedAtOpen: 'one' },
-    })
+      inRow: { look: 'flat-title', nodeTop: 0, nodeBottom: 100, storedAtOpen: initial },
+    }, { registryForTab: () => undefined })
     await vi.advanceTimersByTimeAsync(100)
     const field = mounted.root.querySelector<HTMLElement>('[data-testid="widget-editor"]')!
     expect([field.style.left, field.style.top]).toEqual(['19px', '19px'])
@@ -149,7 +150,9 @@ describe('combo search', () => {
     await flushMicrotasks()
     expect(mounted.root.querySelector('[data-testid="widget-editor"]')).toBe(field)
     expect([field.style.left, field.style.top]).toEqual(['79px', '49px'])
-    expect([...field.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['one', 'two'])
+    if (widgetType === 'COMBO')
+      expect([...field.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['one', 'two'])
+    else expect(field.querySelector<HTMLInputElement>('input')!.value).toBe('#336699')
     mounted.unmount()
   })
 
@@ -623,7 +626,7 @@ describe('combo search', () => {
       expect(mounted.root.querySelector('[data-action="refresh"]')).toBeNull()
       setState({ kind: 'unavailable', reason: 'failed', refreshing: false })
       await flushMicrotasks()
-      expect(mounted.root.querySelector('[data-action="retry"]')?.getAttribute('aria-label')).toBe('Try again')
+      expect(mounted.root.querySelector('[data-action="retry"]')?.getAttribute('aria-label')).toBe('Retry')
       expect(mounted.root.querySelector('.dinkster-canvas-side-controls')?.textContent).toBe('Defaultfallback')
       expect(mounted.root.querySelector('input')).toBe(filter)
       expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
@@ -670,7 +673,7 @@ describe('combo search', () => {
     await flushMicrotasks()
     expect([...mounted.root.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['remote-a', 'remote-b'])
     expect(mounted.root.textContent).toContain('Refresh failed')
-    expect(mounted.root.querySelector('[data-action="retry"]')?.getAttribute('aria-label')).toBe('Try again')
+    expect(mounted.root.querySelector('[data-action="retry"]')?.getAttribute('aria-label')).toBe('Retry')
     expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
     const filter = mounted.root.querySelector<HTMLInputElement>('input')!
     filter.value = 'remote-b'

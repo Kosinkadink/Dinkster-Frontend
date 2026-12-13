@@ -139,19 +139,50 @@ export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, '
 }
 
 /**
- * A one-line question at the pointer with its answers. Escape or a press
- * outside it dismisses it, choosing nothing; the caller owns placement.
+ * A pointing box with actions. Escape or an outside press dismisses it.
+ * An anchor places it automatically; pointer callers own their coordinates.
  */
 export function ProductPointerChoice(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 'class' | 'className' | 'title' | 'children'> & {
   message: JSX.Element
-  actions: readonly { readonly label: string; readonly icon: LucideIcon; readonly onSelect: () => void }[]
+  actions?: readonly { readonly label: string; readonly icon: LucideIcon; readonly onSelect: () => void }[]
+  action?: JSX.Element
+  anchor?: HTMLElement
   onDismiss: () => void
 }) {
-  const [local, attributes] = splitProps(props, ['message', 'actions', 'onDismiss', 'ref'])
+  const [local, attributes] = splitProps(props, ['message', 'actions', 'action', 'anchor', 'onDismiss', 'ref'])
   const id = createUniqueId()
   let element!: HTMLDivElement
+  let message!: HTMLSpanElement
   onMount(() => {
-    const press = (event: PointerEvent) => { if (!element.contains(event.target as Node)) local.onDismiss() }
+    if (local.anchor) {
+      element.showPopover()
+      const position = () => {
+        const visible = visibleAnchor(local.anchor!)
+        if (!visible) { local.onDismiss(); return }
+        const anchor = visible.rect
+        const box = element.getBoundingClientRect()
+        const above = window.innerHeight - anchor.bottom < box.height + 20 && anchor.top > window.innerHeight - anchor.bottom
+        const left = Math.max(12, Math.min(anchor.left, window.innerWidth - box.width - 12))
+        element.style.left = `${left}px`
+        element.style.top = `${Math.max(12, Math.min(above ? anchor.top - box.height - 8 : anchor.bottom + 8, window.innerHeight - box.height - 12))}px`
+        element.style.setProperty('--dinkster-refusal-anchor-x', `${Math.max(12, Math.min(anchor.left + anchor.width / 2 - left, box.width - 12))}px`)
+        element.dataset['above'] = String(above)
+      }
+      position()
+      const resize = new ResizeObserver(position)
+      resize.observe(element)
+      resize.observe(local.anchor)
+      window.addEventListener('resize', position)
+      window.addEventListener('scroll', position, true)
+      onCleanup(() => {
+        resize.disconnect()
+        window.removeEventListener('resize', position)
+        window.removeEventListener('scroll', position, true)
+      })
+    }
+    const press = (event: PointerEvent) => {
+      if (!element.contains(event.target as Node) && !local.anchor?.contains(event.target as Node)) local.onDismiss()
+    }
     const key = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
@@ -168,17 +199,21 @@ export function ProductPointerChoice(props: Omit<JSX.HTMLAttributes<HTMLDivEleme
   return <div {...attributes} ref={(node) => {
     element = node
     ;(local.ref as ((element: HTMLDivElement) => void) | undefined)?.(node)
-  }} class="dinkster-pointer-choice" role={attributes.role ?? 'dialog'} aria-labelledby={id}>
-    <span class="dinkster-pointer-choice-message" id={id}>{local.message}</span>
+  }} class="dinkster-pointer-choice" popover={local.anchor ? 'manual' : attributes.popover}
+    data-anchored={local.anchor ? '' : undefined} role={attributes.role ?? 'dialog'}
+    aria-labelledby={attributes['aria-labelledby'] ?? (attributes['aria-label'] ? undefined : id)}>
+    <span ref={message} class="dinkster-pointer-choice-message" id={id}>{local.message}</span>
+    <Show when={local.anchor}><ProductScrollbar target={() => message} /></Show>
     <span class="dinkster-pointer-choice-actions">
       <For each={local.actions}>{(action) => <ProductButton icon={action.icon} onClick={() => action.onSelect()}>{action.label}</ProductButton>}</For>
+      {local.action}
     </span>
   </div>
 }
 
 export function ProductPanelMessage(props: {
   message: JSX.Element
-  tone?: 'info' | 'warning' | 'error' | 'loading' | undefined
+  tone?: 'empty' | 'info' | 'warning' | 'error' | 'loading' | undefined
   action?: JSX.Element
   testId?: string | undefined
 }) {
@@ -491,7 +526,7 @@ export interface ProductConfirmationProps {
   onCancel: () => void
 }
 
-function ConfirmationBody(props: ProductConfirmationProps & { inPlace?: boolean }) {
+function ConfirmationBody(props: ProductConfirmationProps & { inPlace?: boolean; popup?: boolean }) {
   const strings = useProductStrings()
   let cancel!: HTMLButtonElement
   onMount(() => queueMicrotask(() => {
@@ -515,7 +550,7 @@ function ConfirmationBody(props: ProductConfirmationProps & { inPlace?: boolean 
       <Show when={props.error}><ProductNotice tone="error">{props.error}</ProductNotice></Show>
       </div>
       <div class="dinkster-confirmation-actions" data-progress-message={props.pendingMessage ? '' : undefined}
-        data-message-actions={props.inPlace && !props.items?.length && !props.children && !(props.pending && props.pendingMessage) ? '' : undefined}>
+        data-message-actions={props.inPlace && !props.popup && !props.items?.length && !props.children && !(props.pending && props.pendingMessage) ? '' : undefined}>
         <Show when={props.pending && props.pendingMessage} fallback={<>
         <ProductButton icon={X} ref={cancel} autofocus={props.intent === 'remove'} disabled={props.pending} onClick={props.onCancel}>
           {strings.cancel}
@@ -538,7 +573,7 @@ function ConfirmationBody(props: ProductConfirmationProps & { inPlace?: boolean 
   )
 }
 
-export function ProductConfirmation(props: ProductConfirmationProps & { surface?: 'filled' | 'inherit' }) {
+export function ProductConfirmation(props: ProductConfirmationProps & { surface?: 'filled' | 'inherit' | 'popup' }) {
   let element!: HTMLElement
   createMessageLayout(() => element)
   return (
@@ -549,7 +584,7 @@ export function ProductConfirmation(props: ProductConfirmationProps & { surface?
         if (!props.pending) props.onCancel()
       }
     }}>
-      <ConfirmationBody {...props} inPlace />
+      <ConfirmationBody {...props} inPlace popup={props.surface === 'popup'} />
     </section>
   )
 }

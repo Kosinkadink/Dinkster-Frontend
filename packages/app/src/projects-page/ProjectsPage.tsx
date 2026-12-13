@@ -79,8 +79,9 @@ import { useAppMessage } from '../locale.js'
 import { SetupForm, type SetupStatus } from '../SetupForm.js'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { ProductFileInput } from '../ProductControls.js'
+import { ProductEmptyState } from '../ProductSurfaces.js'
 import { setupInProgress } from '../setup-job.js'
-import { AccountControl, createAccountSession } from '../AccountControl.js'
+import { AccountControl, createAccountSession, MachineSignInDialog } from '../AccountControl.js'
 import { ActivityBarButton, IconBar, ShellTooltip, windowBarPlatform } from '../ShellChrome.js'
 import { attachDomTooltips, TooltipController, type DomTooltipTarget } from '../tooltips.js'
 import { useSignal } from '../solid-adapter.js'
@@ -90,7 +91,6 @@ import { desktopBridge } from '../desktop-bridge.js'
 import { ProjectAccountLink } from '../ProjectAccountLink.js'
 import { engineProjectsRead } from '../engine-reads.js'
 import '@dinkster/ui/styles.css'
-import './projects-page.css'
 import { byProjectTime, formatWhen, projectTime } from './project-facts.js'
 import { WorkflowPicture } from './workflow-picture.js'
 import { EngineLogDialog } from '../EngineRunControl.js'
@@ -517,6 +517,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
             <Match when={place() === 'projects'}>
               <ProjectsView shell={props.shell} source={source} onCount={setCount} onEngine={setEngine} onSetupStatusChange={setSetupStatus}
                 accountConnection={account.status()?.available ? connection : undefined}
+                onSignIn={() => account.signIn()}
                 onOpenWindow={(projectId) => {
                   const desktop = desktopBridge()
                   if (desktop) void desktop.openProjectWindow(projectId).catch((error: unknown) => console.error('project window failed', error))
@@ -575,6 +576,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
         </ModalSurface>
       </Show>
       <Show when={tooltip()}>{(tip) => <ShellTooltip tip={tip()} />}</Show>
+      <MachineSignInDialog session={account} />
     </div>
   )
 }
@@ -583,6 +585,7 @@ export function ProjectsView(props: {
   readonly shell: ProjectsPageShell
   readonly source: ProjectsSource
   readonly accountConnection?: Parameters<typeof ProjectAccountLink>[0]['connection'] | undefined
+  readonly onSignIn?: (() => void) | undefined
   readonly onOpenWindow?: ((projectId: string) => void) | undefined
   /** Told how many projects the list holds once it has read them. */
   readonly onCount?: (count: number) => void
@@ -819,7 +822,7 @@ export function ProjectsView(props: {
     const usagePage = detailPage('usage', async (current, id) => ({ usage: await current.usage(id) }), 'projects.facts.usageFailed')
     const definitionsPage = detailPage('definitions', (current, id) => current.definitions(id), 'projects.workflows.unreadable')
     const needsPage = detailPage('needs', (current, id) => current.needs(id), 'projects.facts.packsFailed')
-    const bindingPage = detailPage('installation', (current, id) => current.projectInstallation(id), 'projects.facts.unknownInstallation')
+    const bindingPage = detailPage('installation', (current, id) => current.projectInstallation(id), 'projects.facts.installationsReadFailed')
     onMount(() => {
       const refresh = () => { for (const work of refreshers) void work() }
       globalThis.addEventListener('focus', refresh)
@@ -896,7 +899,7 @@ export function ProjectsView(props: {
           <Show when={installation()}><span class="dinkster-project-fact-detail">{' - '}{message('projects.facts.thisComputer')}</span></Show>
           </span>
         </Show><Show when={!noInstallations()}>{problem(bindingPage)}</Show><Show when={installationPage.error()}><ProductInlineProblem
-          message={message('projects.facts.unknownInstallation')} onRetry={() => installationPage.load(installationRead())} retryPending={installationPage.pending()} /></Show></>,
+          message={message('projects.facts.installationsReadFailed')} onRetry={() => installationPage.load(installationRead())} retryPending={installationPage.pending()} /></Show></>,
         action: <Show when={firstRun()} fallback={<Show when={(installations()?.all.length ?? 0) > 1}>
           <ProductMenu label={message('projects.facts.change')} disabled={installationChanging()} items={(installations()?.all ?? []).map((row) => ({
             label: row.name,
@@ -1019,10 +1022,11 @@ export function ProjectsView(props: {
               when={(workflows()?.length ?? 0) > 0}
               fallback={
                 <Show when={!workflowPage.error() || workflows() !== undefined}>
-                  <ProductPanelMessage
-                    message={message(workflows() === undefined ? 'projects.workflows.loading'
-                      : unsavedPage.value() === undefined || (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
-                  />
+                  <Show when={workflows() !== undefined} fallback={<ProductPanelMessage message={message('projects.workflows.loading')} />}>
+                    <ProductEmptyState
+                      title={message(unsavedPage.value() === undefined || (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
+                    />
+                  </Show>
                 </Show>
               }
             >
@@ -1095,9 +1099,11 @@ export function ProjectsView(props: {
           <Show
             when={(outputs()?.length ?? 0) > 0}
             fallback={
-              <ProductPanelMessage
-                message={outputPage.error() && outputs() === undefined ? '' : message(outputs() === undefined ? 'projects.outputs.loading' : 'projects.outputs.empty')}
-              />
+              <Show when={outputs() !== undefined} fallback={
+                <ProductPanelMessage message={outputPage.error() ? '' : message('projects.outputs.loading')} />
+              }>
+                <ProductEmptyState title={message('projects.outputs.empty')} />
+              </Show>
             }
           >
             <Show when={!outputsHidden(project().id)}>
@@ -1155,7 +1161,7 @@ export function ProjectsView(props: {
             read={props.source.projectRemoval} remove={props.source.deleteProject} onDeleted={removed} onCancel={closeDialog} />
         </Show>
         <Show when={dialog() === 'account' && props.accountConnection} keyed>{(connection) =>
-          <ProjectAccountLink connection={connection} projectId={project().id} onClose={closeDialog} onSaved={(saved) => {
+          <ProjectAccountLink connection={connection} projectId={project().id} onSignIn={props.onSignIn} onClose={closeDialog} onSaved={(saved) => {
             void replace(saved)
             closeDialog()
             setNotification({ message: message('projectAccount.saved') })
@@ -1438,7 +1444,7 @@ export function ProjectsView(props: {
               action={<ProductRetryButton pending={page.pending()} onClick={() => rereadPage()} />} />
           }>
           <Show when={live()?.length === 0}>
-            <ProductPanelMessage message={message('projects.empty')} />
+            <ProductPanelMessage tone="empty" message={message('projects.empty')} />
           </Show>
           <ProductProjectRows
             labelledBy={projectHeading}

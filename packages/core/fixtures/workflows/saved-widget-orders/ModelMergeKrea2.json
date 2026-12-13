@@ -1,0 +1,299 @@
+{
+  "id": "cca12ebf-6e2e-40f7-8999-7471b06cf970",
+  "revision": 0,
+  "last_node_id": 4,
+  "last_link_id": 3,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "ModelMergeKrea2",
+      "pos": [
+        450,
+        100
+      ],
+      "size": [
+        327,
+        966
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model1",
+          "type": "MODEL",
+          "link": 1
+        },
+        {
+          "name": "model2",
+          "type": "MODEL",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            3
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelMergeKrea2"
+      },
+      "widgets_values": [
+        0.01,
+        0.08,
+        0.15,
+        0.22,
+        0.29,
+        0.36,
+        0.43,
+        0.5,
+        0.57,
+        0.64,
+        0.71,
+        0.78,
+        0.85,
+        0.92,
+        0.99,
+        0.07,
+        0.14,
+        0.21,
+        0.28,
+        0.35,
+        0.42,
+        0.49,
+        0.56,
+        0.63,
+        0.7,
+        0.77,
+        0.84,
+        0.91,
+        0.98,
+        0.06,
+        0.13,
+        0.2,
+        0.27,
+        0.34,
+        0.41,
+        0.48,
+        0.55,
+        0.62
+      ],
+      "widgets_values_named": {
+        "first.": 0.01,
+        "tmlp.": 0.08,
+        "txtmlp.": 0.15,
+        "tproj.": 0.22,
+        "txtfusion.layerwise_blocks.0.": 0.29,
+        "txtfusion.layerwise_blocks.1.": 0.36,
+        "txtfusion.projector.": 0.43,
+        "txtfusion.refiner_blocks.0.": 0.5,
+        "txtfusion.refiner_blocks.1.": 0.57,
+        "blocks.0.": 0.64,
+        "blocks.1.": 0.71,
+        "blocks.2.": 0.78,
+        "blocks.3.": 0.85,
+        "blocks.4.": 0.92,
+        "blocks.5.": 0.99,
+        "blocks.6.": 0.07,
+        "blocks.7.": 0.14,
+        "blocks.8.": 0.21,
+        "blocks.9.": 0.28,
+        "blocks.10.": 0.35,
+        "blocks.11.": 0.42,
+        "blocks.12.": 0.49,
+        "blocks.13.": 0.56,
+        "blocks.14.": 0.63,
+        "blocks.15.": 0.7,
+        "blocks.16.": 0.77,
+        "blocks.17.": 0.84,
+        "blocks.18.": 0.91,
+        "blocks.19.": 0.98,
+        "blocks.20.": 0.06,
+        "blocks.21.": 0.13,
+        "blocks.22.": 0.2,
+        "blocks.23.": 0.27,
+        "blocks.24.": 0.34,
+        "blocks.25.": 0.41,
+        "blocks.26.": 0.48,
+        "blocks.27.": 0.55,
+        "last.": 0.62
+      }
+    },
+    {
+      "id": 2,
+      "type": "ModelMergeSimple",
+      "pos": [
+        20,
+        100
+      ],
+      "size": [
+        270,
+        78
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model1",
+          "type": "MODEL",
+          "link": null
+        },
+        {
+          "name": "model2",
+          "type": "MODEL",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelMergeSimple"
+      },
+      "widgets_values": [
+        1
+      ],
+      "widgets_values_named": {
+        "ratio": 1
+      }
+    },
+    {
+      "id": 3,
+      "type": "ModelMergeSimple",
+      "pos": [
+        20,
+        270
+      ],
+      "size": [
+        270,
+        78
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model1",
+          "type": "MODEL",
+          "link": null
+        },
+        {
+          "name": "model2",
+          "type": "MODEL",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            2
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelMergeSimple"
+      },
+      "widgets_values": [
+        1
+      ],
+      "widgets_values_named": {
+        "ratio": 1
+      }
+    },
+    {
+      "id": 4,
+      "type": "ModelMergeSimple",
+      "pos": [
+        900,
+        100
+      ],
+      "size": [
+        270,
+        78
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model1",
+          "type": "MODEL",
+          "link": 3
+        },
+        {
+          "name": "model2",
+          "type": "MODEL",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelMergeSimple"
+      },
+      "widgets_values": [
+        1
+      ],
+      "widgets_values_named": {
+        "ratio": 1
+      }
+    }
+  ],
+  "links": [
+    [
+      1,
+      2,
+      0,
+      1,
+      0,
+      "MODEL"
+    ],
+    [
+      2,
+      3,
+      0,
+      1,
+      1,
+      "MODEL"
+    ],
+    [
+      3,
+      1,
+      0,
+      4,
+      0,
+      "MODEL"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.9,
+      "offset": [
+        416,
+        110
+      ]
+    },
+    "frontendVersion": "1.60.3"
+  },
+  "version": 0.4
+}

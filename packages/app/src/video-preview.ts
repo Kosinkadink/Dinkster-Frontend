@@ -6,8 +6,33 @@ import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
 export type VideoPreferences = NonNullable<NodeViewState['video']>
 export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: true, autoplay: true }
 
+export interface VideoPlaybackState {
+  current?: {
+    readonly index: number
+    readonly position: number
+    readonly playing: boolean
+    readonly level: number
+    readonly preferences: VideoPreferences
+  }
+}
+
+/** Playback belongs to the view and source, not a temporarily mounted player. */
+export class VideoPlaybackMemory {
+  private readonly states = new Map<string, VideoPlaybackState>()
+
+  for(source: string): VideoPlaybackState {
+    let state = this.states.get(source)
+    if (state === undefined) {
+      state = {}
+      this.states.set(source, state)
+    }
+    return state
+  }
+}
+
 type PeekMedia = Awaited<ReturnType<typeof fetchPeekRendition>>
 export interface VideoInspection {
+  readonly container?: string
   readonly duration?: number
   readonly fps?: number
   /** The original video's size, before any preview rendition scaled it. */
@@ -19,6 +44,9 @@ export interface VideoInspection {
   readonly count: number
   readonly canSelectFrame: boolean
   readonly thumbnailCount?: number
+  readonly notice?: string
+  /** Saved originals are independent of whether an item's browser rendition plays. */
+  download?(index: number): NodePreview['download']
   request(kind: 'frame' | 'thumbs', options: RenditionOptions): Promise<RenditionResult>
   select(index: number, signal?: AbortSignal): Promise<PeekMedia & { readonly inspection: VideoInspection }>
   /** The first frame of video `index` as a still picture, for a strip of the videos in a list. */
@@ -81,6 +109,7 @@ export async function videoInspectionFor(
   candidates: readonly PeekCandidate[],
   validate?: Parameters<typeof fetchPeekRendition>[3],
   signal?: AbortSignal,
+  downloadFor?: (nodeId: string) => NodePreview['download'],
 ): Promise<VideoInspection | undefined> {
   if (initial.video === undefined) return undefined
   signal?.throwIfAborted()
@@ -126,7 +155,13 @@ export async function videoInspectionFor(
       ? Math.min(defaultCount, limit) : undefined
     return {
       ...videoTiming(result.video?.descriptor.meta),
+      ...(typeof result.video?.descriptor.meta?.container === 'string' ? { container: result.video.descriptor.meta.container } : {}),
       index, count,
+      download: (selected) => {
+        const place = placeOf(selected)
+        return place?.element.length === 0 ? downloadFor?.(place.candidate.node) : undefined
+      },
+      ...(result.video?.notice === undefined ? {} : { notice: result.video.notice }),
       canSelectFrame: capability('frame') !== undefined,
       ...(thumbnailCount === undefined ? {} : { thumbnailCount }),
       request: (kind, options) => {

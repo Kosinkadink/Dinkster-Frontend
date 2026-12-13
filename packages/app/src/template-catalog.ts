@@ -162,6 +162,38 @@ export class RemoteTemplateCatalog {
     }
   }
 
+  async listPackNames(): Promise<ReadonlyMap<string, string>> {
+    const names = new Map<string, string>();
+    if (this.baseUrl === "") return names;
+    try {
+      let cursor: string | undefined;
+      const continuations = new Set<string>();
+      do {
+        const query = new URLSearchParams({ limit: "200" });
+        if (cursor !== undefined) query.set("cursor", cursor);
+        const response = await this.fetchFn(`${this.baseUrl}/v1/packs?${query}`);
+        if (!response.ok) throw await requestFailure(response);
+        const payload = await response.json() as {
+          items?: { name?: unknown; displayName?: unknown }[];
+          nextCursor?: unknown;
+        };
+        if (!Array.isArray(payload.items)) throw new Error("Invalid pack index");
+        for (const pack of payload.items) {
+          if (typeof pack?.name === "string" && typeof pack.displayName === "string" && pack.displayName.trim() !== "") {
+            names.set(pack.name, pack.displayName);
+          }
+        }
+        if (payload.nextCursor != null && typeof payload.nextCursor !== "string") throw new Error("Invalid pack continuation");
+        cursor = payload.nextCursor || undefined;
+        if (cursor !== undefined && continuations.has(cursor)) throw new Error("Repeated pack continuation");
+        if (cursor !== undefined) continuations.add(cursor);
+      } while (cursor !== undefined);
+    } catch {
+      // Registry metadata is optional; installed packs still declare their names.
+    }
+    return names;
+  }
+
   thumbnailUrl(template: RemoteTemplateDescriptor): string | undefined {
     if (template.thumbnail === undefined) return undefined;
     return `${this.baseUrl}/index/packs/${encodeURIComponent(template.pack)}/versions/${encodeURIComponent(template.version)}/templates/${encodeURIComponent(template.id)}/thumbnail`;

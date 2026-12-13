@@ -18,7 +18,7 @@ import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
 import { ModelLicenseSettings } from './ModelLicenseSettings.js'
 import { createFolderChooser } from './ChooseFolder.js'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductCopyButton, ProductInlineProblem, ProductReservedControl, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductPathInput, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput, useProductStrings } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductReservedControl, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductPath, ProductPathInput, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput, useProductStrings } from '@dinkster/ui'
 import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 import { engineRead } from './engine-reads.js'
@@ -57,6 +57,8 @@ export function ModelSettings(props: {
   const [visibility, setVisibility] = createSignal<ModelLocation['visibility']>('always-on')
   const [removing, setRemoving] = createSignal<string>()
   const [editing, setEditing] = createSignal<string>()
+  const [providerPending, setProviderPending] = createSignal(true)
+  const [licensesPending, setLicensesPending] = createSignal(true)
   let editRevision = ''
   const resetForm = () => { setEditing(undefined); setId(''); setPath(''); setKind(''); setWritable(false); setVisibility('always-on') }
   const startEdit = (location: ModelLocation, revision: string) => {
@@ -280,7 +282,7 @@ export function ModelSettings(props: {
         <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); refresh() }}>{message('common.refresh')}</ProductButton>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
-      <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => {
+      <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} onPendingChange={setProviderPending} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => {
         invalidatePageReads(props.connection)
         void load()
         props.onChanged?.()
@@ -289,11 +291,23 @@ export function ModelSettings(props: {
       <Show when={state()}>{(current) => <>
         <p>{message('modelSettings.project')}</p>
         <Show when={props.connection.fetchModelLicenseSettings && props.connection.updateModelLicenseSettings}>
-          <ModelLicenseSettings connection={props.connection as Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'updateModelLicenseSettings' | 'principalGeneration'>} />
+          <ModelLicenseSettings connection={props.connection as Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'updateModelLicenseSettings' | 'principalGeneration'>} onPendingChange={setLicensesPending} />
         </Show>
         <Show when={props.visibilityConnection}>
           <section data-testid="hidden-models" ref={(element) => {
-            if (props.focusHiddenModels) queueMicrotask(() => { if (element.isConnected) element.scrollIntoView({ block: 'start' }) })
+            if (!props.focusHiddenModels) return
+            const owner = generation
+            let scrolled = false
+            createEffect(() => {
+              if (props.providerConnection && providerPending()) return
+              if (props.connection.fetchModelLicenseSettings && props.connection.updateModelLicenseSettings && licensesPending()) return
+              queueMicrotask(() => {
+                if (!scrolled && owner === generation && element.isConnected) {
+                  scrolled = true
+                  element.scrollIntoView({ block: 'start' })
+                }
+              })
+            })
           }}>
             <h4>{message('modelVisibility.title')}</h4>
             <p>{message('modelVisibility.description')}</p>
@@ -308,7 +322,12 @@ export function ModelSettings(props: {
         <Show when={!current().changesAllowed}><ProductNotice tone="warning">{message('projectFolders.disabled')}</ProductNotice></Show>
         <Show when={current().restartRequired}><ProductNotice tone="warning">{message('modelSettings.restart')}</ProductNotice></Show>
         <ProductField controlId="model-download-location" label={message('modelSettings.download')} layout="stack">
-          <ProductSelect id="model-download-location" selectedId={current().settings.downloadLocation ?? ''} disabled={disabled() || !current().settings.locations.some((row) => row.mode === 'readwrite')} options={current().settings.locations.filter((row) => row.mode === 'readwrite').map((row) => ({ id: row.id, value: row.id, label: `${folderName(row.id)} - ${row.path}` }))} onSelect={(option) => void save(current().settings.locations, option.value)} />
+          <div class="dinkster-path-choice">
+          <ProductSelect id="model-download-location" selectedId={current().settings.downloadLocation ?? ''} disabled={disabled() || !current().settings.locations.some((row) => row.mode === 'readwrite')} options={current().settings.locations.filter((row) => row.mode === 'readwrite').map((row) => ({ id: row.id, value: row.id, label: folderName(row.id), path: row.path }))} onSelect={(option) => void save(current().settings.locations, option.value)} />
+          <Show when={current().settings.locations.find((row) => row.id === current().settings.downloadLocation)?.path}>
+            {(path) => <ProductPath plain value={path()} />}
+          </Show>
+          </div>
         </ProductField>
         <Show when={current().settings.downloadLocation === null}><ProductNotice tone="info">{message('modelSettings.noDownload')}</ProductNotice></Show>
         <ol class="project-folder-list">
@@ -316,7 +335,7 @@ export function ModelSettings(props: {
             const location = () => current().locations.find((row) => row.id === locationId)!
             return <li data-model-location={locationId}>
               <div class="project-folder-facts">
-                <strong>{folderName(locationId)}</strong><code>{location().path}</code>
+                <strong>{folderName(locationId)}</strong><ProductPath value={location().path} />
                 <span>{location().kind ? message('modelSettings.kindFolder', { kind: kindLabel(location().kind!) }) : message('modelSettings.layout')} - {message(location().mode === 'read' ? 'projectFolders.read' : 'projectFolders.readwrite')}</span>
                 <Show when={!location().active}><span>{message('modelSettings.inactive')}</span></Show>
                 <ProductField controlId={`model-visibility-${locationId}`} label={message('modelSettings.visibility')} layout="stack">
@@ -325,7 +344,6 @@ export function ModelSettings(props: {
                 <label class="project-folder-shared"><ProductCheckbox checked={location().enabled} disabled={disabled() || location().visibility === 'always-on'} ariaLabel={message('modelSettings.enabled', { folder: folderName(locationId) })} onChange={(enabled) => void perform(() => props.connection.setModelLocationEnabled(locationId, enabled))} />{message('modelSettings.enabled', { folder: folderName(locationId) })}</label>
               </div>
               <div class="project-folder-actions">
-                <ProductCopyButton fill="outline" disabled={busy()} label={message('modelSettings.copy')} copy={() => copyText(location().path)} />
                 <Show when={props.backendUrl !== undefined && desktopFileBridge()?.revealModelLocation}>
                   <ProductReservedControl visible={nativeChoice()} fallback={
                     <Show when={native.error()} fallback={<Show when={native.pending()}><span role="status">{strings.loading}</span></Show>}>

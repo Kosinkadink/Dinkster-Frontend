@@ -24,8 +24,8 @@ const pointOn = async (page: Page, nodeId: string, part: 'header' | 'section' | 
 const arrangement = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n0!)
 const graph = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0)
 const identityViewport = (page: Page) => page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
-const frozenTab = (page: Page) => page.getByTestId('tab-bar').locator('.tab.frozen')
-const liveTab = (page: Page) => page.getByTestId('tab-bar').locator('.tab:not(.frozen)').getByRole('tab', { name: /^Portrait,/ })
+const frozenTab = (page: Page) => page.getByTestId('tab-bar').locator('.tab[data-frozen="true"]')
+const liveTab = (page: Page) => page.getByTestId('tab-bar').locator('.tab:not([data-frozen="true"])').getByRole('tab', { name: /^Portrait,/ })
 const openRun = async (page: Page) => {
   await page.getByTestId('execution-row').first().locator('.execution-open').click()
   await expect(page.getByTestId('frozen-banner')).toBeVisible()
@@ -241,7 +241,11 @@ test('the frozen line sits centred on the row of the canvas controls and drops a
   const line = page.getByTestId('frozen-banner')
   for (const [width, row] of [[1440, 'top'], [640, 'below'], [1440, 'top']] as const) {
     await page.setViewportSize({ width, height: 900 })
-    await expect(line).toHaveAttribute('data-row', row)
+    await expect.poll(async () => {
+      const lineBox = (await line.boundingBox())!
+      const toolbarBox = (await page.locator('.canvas-stage-toolbar').boundingBox())!
+      return lineBox.y >= toolbarBox.y + toolbarBox.height ? 'below' : 'top'
+    }).toBe(row)
     const stage = (await page.locator('.canvas-stage').boundingBox())!
     const toolbar = (await page.locator('.canvas-stage-toolbar').boundingBox())!
     const box = (await line.boundingBox())!

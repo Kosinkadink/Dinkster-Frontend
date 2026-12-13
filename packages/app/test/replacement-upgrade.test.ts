@@ -2,16 +2,17 @@ import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
-import { connectSharedSession, coreCommandRegistry, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
+import { connectSharedSession, coreCommandRegistry, messagePlainText, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
 import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
+import { compilerProblemMessage, uniqueProblemDiagnostics } from '../src/problem-display.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
-const payload: DinksterNodesPayload = {
+const payload = {
   schemaVersion: 1, epoch: 1, dinkster: { version: 'migration-test', schemaWire: 2 }, packs: {},
   nodes: {
     Current: {
@@ -20,7 +21,7 @@ const payload: DinksterNodesPayload = {
       replacements: [{ from: 'Previous', cases: [{ to: 'Current', inputs: { amount: { kind: 'copy', input: 'oldAmount' } } }] }],
     },
   },
-}
+} satisfies DinksterNodesPayload
 
 const document = () => ({
   format: 'dinkster-workflow', formatVersion: 1, lineage: 'migration-test', root: 'g0',
@@ -37,15 +38,262 @@ const document = () => ({
   } } } },
 })
 
-function loadSchemas(app: AppState): void {
+function loadSchemas(app: AppState, catalog = payload): void {
   const backend = app.backends.get()[0]!
-  backend.registry.set(buildDinksterRegistry(backend.id, payload))
+  backend.registry.set(buildDinksterRegistry(backend.id, catalog))
 }
 
 describe('native open-time replacement', () => {
   let app: AppState
   beforeEach(() => { app = createWorkflowApp(null) })
   afterEach(() => { app.dispose(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  it('names an unconverted source node and explains its declined rule instead of asking for installation', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+      Paste: { displayName: 'Paste back', body: [], replacements: [{
+        from: 'BatchUncropAdvanced', fromVersion: 'obsolete',
+        cases: [{ to: 'Paste', when: { kind: 'valueEquals', input: 'old_selector', value: false } }],
+      }, {
+        from: 'BatchUncropAdvanced', sourceBody: [{ kind: 'input', id: 'use_combined_mask',
+          type: { kind: 'concrete', types: ['BOOLEAN'] }, default: false,
+        }], cases: [{ to: 'Paste', when: { kind: 'valueEquals', input: 'use_combined_mask', value: false } }],
+      }, ...[false, true].map((mask) => ({ from: 'AlternativeSource', sourceBody: [{ kind: 'input' as const,
+        id: 'use_combined_mask', type: { kind: 'concrete' as const, types: ['BOOLEAN'] }, default: false,
+      }], cases: [{ to: 'Paste', when: { kind: 'valueEquals' as const, input: 'use_combined_mask', value: mask } }],
+      })), { from: 'AmbiguousSource', cases: [{ to: 'Paste', warning: 'Review this conversion.' }] }] },
+      Other: { displayName: 'Other native', body: [], replacements: [{
+        from: 'AmbiguousSource', cases: [{ to: 'Other', warning: 'Review this conversion.' }],
+      }] },
+      Composite: { displayName: 'Composite', body: [
+        { kind: 'input', id: 'left', type: { kind: 'concrete', types: ['INT'] } },
+        { kind: 'input', id: 'top', type: { kind: 'concrete', types: ['INT'] } },
+      ], replacements: [{ from: 'ImageCompositeMasked', cases: [{ to: 'Composite', inputs: {
+        left: { kind: 'copy', input: 'x' }, top: { kind: 'copy', input: 'y' },
+      } }] }] },
+    } }))
+    const imported = (mask: boolean) => ({ nodes: [{ id: 1, type: 'BatchUncropAdvanced', title: 'Batch Uncrop Advanced',
+      pos: [100, 120], inputs: [{ name: 'use_combined_mask', type: 'BOOLEAN' }], widgets_values: { use_combined_mask: mask },
+    }], links: [] })
+    expect(await app.openDocument(imported(true), 'Combined mask')).toEqual([])
+    const tab = app.activeTab()!
+    const problem = app.problems.get().find((entry) => entry.owner === tab.id && entry.code === 'schema.unresolvedType')!
+    expect(problem.refs).toEqual([{ graphId: 'g0', nodeId: 'n1' }])
+    expect(problem.blocksExecution).toBe(true)
+    expect(problem.data?.['nodeName']).toBe('Batch Uncrop Advanced')
+    expect(messagePlainText(compilerProblemMessage(problem, tab.store.doc, backend.registry.get())!))
+      .toBe('Not converted: no match while use_combined_mask is on.')
+    expect(uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === tab.id), tab.store.doc)).toEqual([problem])
+    expect(tab.store.doc.graphs.g0!.nodes.n1!.type).toBe('BatchUncropAdvanced')
+    for (const unavailable of [true, false]) {
+      backend.comfyTranslationsUnavailable.set(unavailable)
+      expect(await app.openDocument({ nodes: Array.from({ length: 10 }, (_, index) => ({
+        id: index + 1, type: 'UnknownSource', title: `Unknown source ${index + 1}`,
+        pos: [100 + index * 200, 120], widgets_values: { amount: 17 },
+      })), links: [] }, 'Unknown sources')).toEqual([])
+      const unknown = app.activeTab()!
+      const lines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === unknown.id), unknown.store.doc)
+      expect(lines.map((entry) => messagePlainText(compilerProblemMessage(entry, unknown.store.doc, backend.registry.get())!)))
+        .toEqual(Array(10).fill(unavailable ? 'Not converted: conversion rules could not be loaded.' : 'Not converted: Dinkster has no node for this.'))
+      expect(lines.map((entry) => entry.data?.['nodeName']))
+        .toEqual(Array.from({ length: 10 }, (_, index) => `Unknown source ${index + 1}`))
+    }
+    expect(await app.openDocument(imported(false), 'Separate mask')).toEqual([])
+    const converted = app.activeTab()!
+    expect(converted.store.doc.graphs.g0!.nodes.n1!.type).toBe('Paste')
+    expect(app.problems.get().filter((entry) => entry.owner === converted.id && entry.code === 'schema.unresolvedType')).toEqual([])
+    expect(await app.openDocument({ nodes: [{ id: 1, type: 'AlternativeSource', pos: [100, 120],
+      widgets_values: { use_combined_mask: true },
+    }], links: [] }, 'Alternative rule')).toEqual([])
+    const alternative = app.activeTab()!
+    expect(alternative.store.doc.graphs.g0!.nodes.n1!.type).toBe('Paste')
+    expect(app.problems.get().filter((entry) => entry.owner === alternative.id)).toEqual([])
+    expect(await app.openDocument({ nodes: [{ id: 1, type: 'ImageCompositeMasked', pos: [100, 120],
+      widgets_values: [17, 9],
+    }], links: [] }, 'Unmarked saved values')).toEqual([])
+    const unmarked = app.activeTab()!
+    expect(unmarked.store.doc.graphs.g0!.nodes.n1!.type).toBe('ImageCompositeMasked')
+    expect(unmarked.store.doc.graphs.g0!.nodes.n1!.ext?.['importer.rawWidgetValues']).toEqual([17, 9])
+    const lines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === unmarked.id), unmarked.store.doc)
+    expect(lines.map((entry) => [entry.data?.['nodeName'],
+      messagePlainText(compilerProblemMessage(entry, unmarked.store.doc, backend.registry.get())!)]))
+      .toEqual([['ImageCompositeMasked', 'Not converted: its saved values could not be matched to fields.']])
+    app.settings.set('execution.reviewUpgrades', true)
+    expect(await app.openDocument(imported(false), 'Review conversion')).toEqual([])
+    const review = app.activeTab()!
+    const reviewLines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === review.id), review.store.doc)
+    expect(reviewLines.map((entry) => messagePlainText(compilerProblemMessage(entry, review.store.doc, backend.registry.get())!)))
+      .toEqual(['Not converted: waiting for your review.'])
+    expect(review.store.doc.graphs.g0!.nodes.n1!.type).toBe('BatchUncropAdvanced')
+    const plans = app.scanTabReplacements(review)
+    expect(plans).toHaveLength(1)
+    expect(plans[0]?.safe).toBe(true)
+    expect(await app.applyReplacements(review, plans)).toBe(true)
+    expect(review.store.doc.graphs.g0!.nodes.n1!.type).toBe('Paste')
+    expect(app.problems.get().filter((entry) => entry.owner === review.id)).toEqual([])
+    expect(await app.openDocument({ nodes: [{ id: 1, type: 'AmbiguousSource', title: 'Ambiguous source',
+      pos: [100, 120], widgets_values: {},
+    }], links: [] }, 'Competing conversions')).toEqual([])
+    const ambiguous = app.activeTab()!
+    const ambiguousLines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === ambiguous.id), ambiguous.store.doc)
+    expect(ambiguousLines.map((entry) => messagePlainText(compilerProblemMessage(entry, ambiguous.store.doc, backend.registry.get())!)))
+      .toEqual(['Not converted: more than one conversion fits.'])
+    expect(ambiguous.store.doc.graphs.g0!.nodes.n1!.type).toBe('AmbiguousSource')
+  })
+
+  it('retries conversion rules in place without reopening the workflow or resetting personal edits', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+      Current: { body: [
+        { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] } },
+        { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['INT'] } },
+      ] },
+    } }))
+    backend.comfyTranslationsUnavailable.set(true)
+    expect(await app.openDocument({ nodes: [
+      { id: 1, type: 'OldAmount', title: 'First amount', pos: [100, 120], widgets_values: { oldAmount: 17 },
+        outputs: [{ name: 'oldValue', type: 'INT', links: [1] }] },
+      { id: 2, type: 'OldAmount', title: 'Second amount', pos: [400, 120], widgets_values: { oldAmount: 29 },
+        inputs: [{ name: 'oldAmount', type: 'INT', link: 1 }] },
+      { id: 3, type: 'NoRule', title: 'Keep this', pos: [700, 120], widgets_values: { other: 41 } },
+      { id: 4, type: 'OldAmount', title: 'Keep undecoded values', pos: [1000, 120], widgets_values: [61] },
+    ], links: [[1, 1, 0, 2, 0, 'INT']] }, 'Retry rules')).toEqual([])
+    const tab = app.activeTab()!
+    expect(tab.store.dispatch({ command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'n1', inputId: 'oldAmount', value: 53,
+    } }).ok).toBe(true)
+    const before = tab.store.doc
+    const fetch = vi.spyOn(backend.connection, 'fetchComfyTranslations').mockRejectedValueOnce(new Error('offline'))
+    await app.retryComfyTranslations(backend)
+    expect(tab.store.doc).toBe(before)
+    expect(backend.comfyTranslationsUnavailable.get()).toBe(true)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    fetch.mockImplementationOnce(async () => { await gate; return [{ schema: backend.registry.get()!.resolve('Current')!,
+      rule: { from: 'OldAmount', cases: [{ to: 'Current', inputs: { amount: { kind: 'copy', input: 'oldAmount' } },
+        outputs: { value: 'oldValue' } }] },
+    }] })
+    const pending = app.retryComfyTranslations(backend)
+    expect(backend.comfyTranslationsLoading.get()).toBe(true)
+    await app.retryComfyTranslations(backend)
+    expect(tab.store.dispatch({ command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'n1', inputId: 'oldAmount', value: 67,
+    } }).ok).toBe(true)
+    const edited = tab.store.doc
+    release()
+    await pending
+    await app.settleWorkflow(tab)
+    expect(app.activeTab()).toBe(tab)
+    expect(tab.store.doc.graphs.g0!.nodes.n1).toMatchObject({ type: 'Current', title: 'First amount', values: { amount: 67 } })
+    expect(tab.store.doc.graphs.g0!.nodes.n2).toMatchObject({ type: 'Current', title: 'Second amount', values: { amount: 29 } })
+    expect(tab.store.doc.graphs.g0!.nodes.n3).toEqual(before.graphs.g0!.nodes.n3)
+    expect(tab.store.doc.graphs.g0!.nodes.n4).toEqual(before.graphs.g0!.nodes.n4)
+    expect(Object.values(tab.store.doc.graphs.g0!.links)).toMatchObject([
+      { from: { node: 'n1', port: 'value' }, to: { node: 'n2', port: 'amount' } },
+    ])
+    expect(tab.store.doc.view).toEqual(before.view)
+    expect(app.problems.get().filter((entry) => entry.owner === tab.id && entry.code === 'schema.unresolvedType')
+      .map((entry) => entry.refs?.[0]?.nodeId)).toEqual(['n3', 'n4'])
+    expect(app.problems.get().filter((entry) => entry.owner === tab.id &&
+      entry.refs?.some((ref) => ref.nodeId === 'n1' || ref.nodeId === 'n2'))).toEqual([])
+    expect(backend.comfyTranslationsLoading.get()).toBe(false)
+    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes).toEqual(edited.graphs.g0!.nodes)
+    expect(tab.store.doc.graphs.g0!.links).toEqual(edited.graphs.g0!.links)
+    await app.settleWorkflow(tab)
+    expect(tab.store.doc.graphs.g0!.nodes).toEqual(edited.graphs.g0!.nodes)
+
+    const join = { schema: backend.registry.get()!.resolve('Current')!, rule: {
+      kind: 'join' as const, from: 'OldPass', apply: 'automatic' as const,
+      sourceBody: [
+        { kind: 'input', id: 'oldAmount', type: { kind: 'concrete', types: ['INT'] } },
+        { kind: 'output', id: 'oldValue', type: { kind: 'concrete', types: ['INT'] } },
+      ], joins: [{ input: 'oldAmount', output: 'oldValue' }],
+    } }
+    const legacy = { nodes: [
+      { id: 0, type: 'Current', pos: [-200, 120], widgets_values: { amount: 17 },
+        outputs: [{ name: 'value', type: 'INT', links: [2] }] },
+      { id: 1, type: 'OldPass', title: 'Source pass', pos: [100, 120], widgets_values: [],
+        inputs: [{ name: 'oldAmount', type: 'INT', link: 2 }],
+        outputs: [{ name: 'oldValue', type: 'INT', links: [1] }] },
+      { id: 2, type: 'Current', pos: [400, 120], widgets_values: { amount: -3 },
+        inputs: [{ name: 'amount', type: 'INT', link: 1 }] },
+    ], links: [[1, 1, 0, 2, 0, 'INT'], [2, 0, 0, 1, 0, 'INT']] }
+    backend.comfyTranslations.set([join])
+    backend.comfyTranslationsUnavailable.set(false)
+    expect(await app.openDocument(legacy, 'Index available')).toEqual([])
+    const first = app.activeTab()!
+    await app.settleWorkflow(first)
+    const expected = first.store.doc
+    expect(expected.graphs.g0!.nodes.n1).toBeUndefined()
+    expect(expected.graphs.g0!.nodes.n0!.values.amount).toBe(17)
+    expect(Object.values(expected.graphs.g0!.links)).toMatchObject([
+      { from: { node: 'n0', port: 'value' }, to: { node: 'n2', port: 'amount' } },
+    ])
+    backend.comfyTranslations.set([])
+    backend.comfyTranslationsUnavailable.set(true)
+    expect(await app.openDocument(legacy, 'Index unavailable')).toEqual([])
+    const incomplete = app.activeTab()!
+    const saved = incomplete.store.doc
+    expect(saved.ext?.['importer.incompleteTranslation']).toEqual([['g0', 'n1', 'OldPass']])
+    fetch.mockResolvedValueOnce([join])
+    await app.retryComfyTranslations(backend)
+    await app.settleWorkflow(incomplete)
+    expect(incomplete.store.doc).toEqual(expected)
+    expect(app.problems.get().filter((entry) => entry.owner === incomplete.id)).toEqual([])
+    expect(app.undoAdjustments(incomplete.id)).toBe(true)
+    expect(incomplete.store.doc.graphs).toEqual(saved.graphs)
+    fetch.mockResolvedValueOnce([join])
+    await app.retryComfyTranslations(backend)
+    expect(incomplete.store.doc.graphs).toEqual(saved.graphs)
+    expect(app.problems.get().find((entry) => entry.owner === incomplete.id && entry.data?.['nodeType'] === 'OldPass')
+      ?.data?.['conversionDecline']).toEqual({ kind: 'unavailable' })
+    expect(await app.openDocument(saved, 'Saved native document')).toEqual([])
+    const native = app.activeTab()!
+    await app.settleWorkflow(native)
+    const nativeBefore = native.store.doc
+    fetch.mockResolvedValueOnce([join])
+    await app.retryComfyTranslations(backend)
+    await app.settleWorkflow(native)
+    expect(native.store.doc).toBe(nativeBefore)
+
+    const { Window } = await import('happy-dom')
+    vi.stubGlobal('document', new Window().document)
+    const input = (id: string, type = 'INT') => ({ kind: 'input' as const, id, type: { kind: 'concrete' as const, types: [type] } })
+    const output = (id: string, type = 'INT') => ({ kind: 'output' as const, id, type: { kind: 'concrete' as const, types: [type] } })
+    const repeat = { schema: backend.registry.get()!.resolve('Current')!, rule: {
+      kind: 'repeat' as const, from: 'Close', open: 'Open', pairing: { kind: 'link' as const, input: 'flow', output: 'flow' },
+      openBody: [output('flow', 'FLOW_CONTROL'), output('value')],
+      sourceBody: [input('flow', 'FLOW_CONTROL'), input('processed'), output('result')],
+      cases: [{ when: { kind: 'inputTypeIs' as const, node: 'close' as const, input: 'processed', type: 'INT' },
+        repeat: { count: { kind: 'constant' as const, value: 3 }, index: [{ node: 'open' as const, output: 'value' }],
+          outputs: [{ id: 'result', source: { node: 'close' as const, input: 'processed' }, mode: 'last' as const,
+            target: { node: 'close' as const, output: 'result' } }] } }, { unsupported: 'The source kind is not proved.' }],
+    } }
+    const loop = { nodes: [
+      { id: 1, type: 'Open', pos: [100, 120], widgets_values: [], outputs: [{ name: 'flow' }, { name: 'value' }] },
+      { id: 2, type: 'Current', pos: [400, 120], inputs: [{ name: 'amount', link: 2 }], outputs: [{ name: 'value' }] },
+      { id: 3, type: 'Close', pos: [700, 120], widgets_values: [],
+        inputs: [{ name: 'flow', link: 1 }, { name: 'processed', link: 3 }], outputs: [{ name: 'result' }] },
+      { id: 4, type: 'Current', pos: [1000, 120], inputs: [{ name: 'amount', link: 4 }] },
+    ], links: [[1, 1, 0, 3, 0, 'FLOW_CONTROL'], [2, 1, 1, 2, 0, 'INT'], [3, 2, 0, 3, 1, 'INT'], [4, 3, 0, 4, 0, 'INT']] }
+    backend.comfyTranslations.set([repeat])
+    expect(await app.openDocument(loop, 'Loop index available')).toEqual([])
+    const initialLoop = app.activeTab()!
+    await app.settleWorkflow(initialLoop)
+    expect(initialLoop.store.doc.graphs.g0!.nodes.n3!.region, JSON.stringify(app.problems.get().filter((entry) => entry.owner === initialLoop.id)))
+      .toMatchObject({ kind: 'repeat' })
+    expect(Object.values(initialLoop.store.doc.graphs.g0!.nodes.n3!.values)).toContain(3)
+    backend.comfyTranslations.set([])
+    backend.comfyTranslationsUnavailable.set(true)
+    expect(await app.openDocument(loop, 'Loop index unavailable')).toEqual([])
+    const lateLoop = app.activeTab()!
+    fetch.mockResolvedValueOnce([repeat])
+    await app.retryComfyTranslations(backend)
+    await app.settleWorkflow(lateLoop)
+    expect(lateLoop.store.doc).toEqual(initialLoop.store.doc)
+    expect(app.problems.get().filter((entry) => entry.owner === lateLoop.id)).toEqual([])
+  })
 
   it.each([false, true, 'pending', 'preparation'] as const)('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {
     const backend = app.backends.get()[0]!
@@ -362,15 +610,23 @@ describe('native open-time replacement', () => {
     ])
   })
 
-  it.each([false, true])('applies lossy plans together with schemas initially available=%s', async (available) => {
+  it.each([false, true].flatMap((available) => ['none', 'unrelated', 'covered'].map((coverage) => ({ available, coverage }))))(
+    'applies lossy plans together with schemas initially available=$available, coverage=$coverage', async ({ available, coverage }) => {
+    const warning = coverage === 'covered' ? 'The unused color wire is not kept.'
+      : coverage === 'unrelated' ? 'The transparency mask was not kept.' : ''
+    const catalog = { ...payload, nodes: { Current: { ...payload.nodes.Current!, replacements: [{ from: 'Previous', cases: [{
+      to: 'Current', inputs: { amount: { kind: 'copy' as const, input: 'oldAmount' } },
+      discardInputs: ['font_color'], warning,
+      ...(coverage === 'covered' ? { warningInputs: ['font_color'] } : {}),
+    }] }] } } }
     expect(app.registry.get()).toBeUndefined()
-    if (available) loadSchemas(app)
+    if (available) loadSchemas(app, catalog)
     const original = document()
     expect((await app.openDocument(original, 'Historical document'))).toEqual([])
     const tab = app.activeTab()!
     if (!available) {
       expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
-      loadSchemas(app)
+      loadSchemas(app, catalog)
     }
     await expect.poll(() => [tab.store.doc.graphs.g0!.nodes.first!.type, tab.store.doc.graphs.g0!.nodes.second!.type])
       .toEqual(['Current', 'Current'])
@@ -383,7 +639,10 @@ describe('native open-time replacement', () => {
     expect(notice.adjustments).toHaveLength(2)
     expect(notice.adjustments.map((entry) => entry.anchor?.occurrence?.node)).toEqual(['first', 'second'])
     expect(notice.adjustments.flatMap((entry) => entry.details)).toEqual([
-      'Its wire from discarded was removed.', 'Its wire into font color was removed.',
+      ...(warning ? [warning] : []),
+      'Its wire from discarded was removed.',
+      ...(warning ? [warning] : []),
+      ...(coverage === 'covered' ? [] : ['Its wire into font color was removed.']),
     ])
     expect(JSON.stringify(app.exportDocument(tab.id))).not.toContain('was removed')
     expect(tab.store.undo()).toBe(true)
@@ -963,7 +1222,60 @@ describe('native open-time replacement', () => {
     const outcome = await app.dispatchEditTo(app.activeTab()!, { command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'first', inputId: 'amount', value: 11,
     } })
-    expect(outcome.diagnostics).toEqual([expect.objectContaining({ code: 'onEdit.result', message: expect.stringContaining('missing_name') })])
+    expect(outcome.ok).toBe(true)
+    expect(app.activeTab()!.store.doc.graphs.g0!.nodes.first!.values['amount']).toBe(11)
+    expect(outcome.diagnostics).toEqual([])
+    expect(app.problems.get().filter((problem) => problem.origin === 'command')).toEqual([])
+    expect(app.problemFixes.diagnostics(app.activeTab()!)).toEqual([])
+    await vi.waitFor(() => expect(app.conversionNotices.get()).toEqual([
+      expect.objectContaining({ refused: true, labels: ['amount'] }),
+    ]))
+    await app.dispatchEditTo(app.activeTab()!, { command: 'node.setTitle', params: {
+      graphId: 'g0', nodeId: 'first', title: 'Example',
+    } })
+    expect(app.conversionNotices.get()).toEqual([])
+  })
+
+  it.each([false, true])('shows current crop field problems after refused conversion and clears them on manual correction, background=%s', async (background) => {
+    const number = (id: string, min: number | { formula: string }) => ({
+      kind: 'input', id, type: { kind: 'concrete', types: ['FLOAT'] }, default: 0,
+      widget: { type: 'NUMBER', min },
+    })
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Crop: {
+      displayName: 'Crop image', body: [{ kind: 'choice', id: 'set_by', default: 'mask', options: [
+        { key: 'mask', rows: [] },
+        { key: 'rectangle', rows: [number('x', { formula: '1 - set_by.width' }), number('y', { formula: '1 - set_by.height' }),
+          number('width', 1), number('height', 1)] },
+      ], onEdit: ['x', 'y', 'width', 'height'].map((field) => ({
+        step: 'set', field: `set_by.${field}`, value: { formula: '0' },
+      })) }],
+    } } } as never))
+    const source = document()
+    await app.openDocument({ ...source, view: { graphs: {} }, graphs: { g0: { ...source.graphs.g0, links: {}, nodes: {
+      crop: { id: 'crop', type: 'Crop', values: {}, dynamic: { set_by: { selected: 'mask' } } },
+    } } } } as never, 'Current crop problems')
+    const tab = app.activeTab()!
+    const edit = async (invocation: Parameters<AppState['dispatchEditTo']>[1]) => {
+      const result = await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchEditTo(tab, invocation))
+      expect(result.ok).toBe(true)
+      await app.settleWorkflow(tab)
+    }
+    await edit({ command: 'dynamic.selectOption', params: { graphId: 'g0', nodeId: 'crop', construct: 'set_by', option: 'rectangle' } })
+    expect(tab.store.doc.graphs.g0!.nodes.crop!.dynamic?.set_by?.selected).toBe('rectangle')
+    expect(tab.store.doc.graphs.g0!.nodes.crop!.values).toEqual({})
+    expect(app.problems.get()).toEqual([])
+    expect(app.problemFixes.diagnostics(tab).map((problem) => problem.data?.['nodeMessage'])).toEqual([
+      'x is 0. Use 1 or more.', 'y is 0. Use 1 or more.', 'width is 0. Use 1 or more.', 'height is 0. Use 1 or more.',
+    ])
+    await edit({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'crop', inputId: 'set_by.width', value: 180 } })
+    expect(app.problemFixes.diagnostics(tab).map((problem) => problem.data?.['nodeMessage'])).toEqual([
+      'y is 0. Use 1 or more.', 'height is 0. Use 1 or more.',
+    ])
+    await edit({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'crop', inputId: 'set_by.height', value: 96 } })
+    expect(tab.store.doc.graphs.g0!.nodes.crop!.values).toEqual({ 'set_by.width': 180, 'set_by.height': 96 })
+    expect(app.problems.get()).toEqual([])
+    expect(app.problemFixes.diagnostics(tab)).toEqual([])
   })
 
   it('joins numeric corrections to a personal edit without correcting unrelated existing causes', async () => {

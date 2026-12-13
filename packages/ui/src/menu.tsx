@@ -31,6 +31,7 @@ import { ProductShortcut } from './shortcut.js'
 import { createProductMenuPresence } from './motion.js'
 import { ProductScrollbar } from './scroll.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
+import { placeButtonDropdown } from './dropdown-placement.js'
 import tokens from '@dinkster/branding/components' with { type: 'json' }
 
 /** A count that asks for attention, such as the problems in a panel. */
@@ -158,6 +159,8 @@ function Menu(props: {
   let contextHost: Element | undefined
   let returnFocus: HTMLElement | undefined
   let filterInput: HTMLInputElement | undefined
+  let placementObserver: ResizeObserver | undefined
+  onCleanup(() => placementObserver?.disconnect())
   let dismissCopyFailure: (() => void) | undefined
   const select = (item: ProductMenuItem) => {
     close(true)
@@ -185,6 +188,7 @@ function Menu(props: {
   }
   const close = (restoreFocus = false) => {
     if (!open()) return
+    placementObserver?.disconnect()
     setOpen(false)
     if (restoreFocus) (props.contextMenu ? returnFocus : trigger)?.focus()
   }
@@ -198,11 +202,17 @@ function Menu(props: {
       '[role^="menuitem"]:not(:disabled)',
     ),
   ]
+  let previousQuery: string | undefined
   createEffect(() => {
     entries()
-    if (open() && props.filter) queueMicrotask(() => {
+    const activeQuery = open() && props.filter ? query() : undefined
+    const preserve = activeQuery !== undefined && activeQuery === previousQuery
+    previousQuery = activeQuery
+    if (activeQuery !== undefined) queueMicrotask(() => {
       if (!open()) return
-      const item = enabledItems()[0]
+      const items = enabledItems()
+      const active = preserve ? untrack(activeItem) : undefined
+      const item = active !== undefined && items.includes(active) ? active : items[0]
       setActiveItem(item)
       if (item) revealItem(item)
     })
@@ -235,61 +245,67 @@ function Menu(props: {
       if (!open()) return
       // Measure in the top layer so dock stacking and clipping cannot hide actions.
       menu.showPopover()
-      const anchor = contextPoint ?? trigger.getBoundingClientRect()
-      const container = props.fitTo?.()?.getBoundingClientRect()
-      if (container) {
-        menu.style.width = `${container.width}px`
-      }
-      const surface = { width: menu.offsetWidth, height: menu.offsetHeight }
-      const margin = container ? 0 : tokens.space[8]
-      const bounds = {
-        left: container?.left ?? 0,
-        top: 0,
-        right: container?.right ?? window.innerWidth,
-        bottom: container?.bottom ?? window.innerHeight,
-      }
-      if (props.rail) {
-        // Bottom edges align, so a menu near the window's bottom grows upward.
-        const placement = placeFloatingSurface({
+      const place = () => {
+        const anchor = contextPoint ?? trigger.getBoundingClientRect()
+        const container = props.fitTo?.()?.getBoundingClientRect()
+        if (container) {
+          menu.style.width = `${container.width}px`
+        }
+        const surface = { width: menu.offsetWidth, height: menu.offsetHeight }
+        const margin = container ? 0 : tokens.space[8]
+        const bounds = {
+          left: container?.left ?? 0,
+          top: 0,
+          right: container?.right ?? window.innerWidth,
+          bottom: container?.bottom ?? window.innerHeight,
+        }
+        if (props.rail) {
+          // Bottom edges align, so a menu near the window's bottom grows upward.
+          const placement = placeFloatingSurface({
+            surface,
+            anchor: { ...anchor.toJSON(), top: anchor.bottom - surface.height },
+            bounds,
+            direction: 'inline',
+            margin,
+            gap: tokens.space[4],
+          })
+          menu.style.left = `${placement.left}px`
+          menu.style.top = `${placement.top}px`
+          menu.style.maxHeight = `${placement.maxHeight}px`
+          return
+        }
+        // Explicit end alignment and triggers near the window's right edge
+        // align right edges before the shared clamp applies.
+        const fitsFromLeft =
+          anchor.left + surface.width <= window.innerWidth - margin
+        const placement = (contextPoint ? placeFloatingSurface : placeButtonDropdown.bind(null, trigger, menu))({
           surface,
-          anchor: { ...anchor.toJSON(), top: anchor.bottom - surface.height },
+          anchor: {
+            left:
+              props.align !== 'end' &&
+              fitsFromLeft &&
+              !(props.account && trigger.closest('[data-density="site"]'))
+                ? container?.left ?? anchor.left
+                : anchor.right - surface.width,
+            top: anchor.top,
+            right: anchor.right,
+            bottom: anchor.bottom,
+          },
           bounds,
-          direction: 'inline',
+          direction: 'block',
           margin,
           gap: tokens.space[4],
         })
+        // Coordinates are measured geometry; all visual styling stays in the stylesheet.
         menu.style.left = `${placement.left}px`
         menu.style.top = `${placement.top}px`
         menu.style.maxHeight = `${placement.maxHeight}px`
-        focusInitialItem(last)
-        return
       }
-      // Explicit end alignment and triggers near the window's right edge
-      // align right edges before the shared clamp applies.
-      const fitsFromLeft =
-        anchor.left + surface.width <= window.innerWidth - margin
-      const placement = placeFloatingSurface({
-        surface,
-        anchor: {
-          left:
-            props.align !== 'end' &&
-            fitsFromLeft &&
-            !(props.account && trigger.closest('[data-density="site"]'))
-              ? container?.left ?? anchor.left
-              : anchor.right - surface.width,
-          top: anchor.top,
-          right: anchor.right,
-          bottom: anchor.bottom,
-        },
-        bounds,
-        direction: 'block',
-        margin,
-        gap: tokens.space[4],
-      })
-      // Coordinates are measured geometry; all visual styling stays in the stylesheet.
-      menu.style.left = `${placement.left}px`
-      menu.style.top = `${placement.top}px`
-      menu.style.maxHeight = `${placement.maxHeight}px`
+      place()
+      // A newly visible scrollbar lane can change the menu's intrinsic width.
+      placementObserver?.disconnect()
+      placementObserver = new ResizeObserver(place)
+      placementObserver.observe(menu)
       focusInitialItem(last)
     })
   }

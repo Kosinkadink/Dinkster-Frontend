@@ -207,10 +207,19 @@ test('double-clicking a link midpoint leaves the menu open until an explicit cho
   expect(await rootGraph(page)).toEqual(before)
 })
 
-test('a scene rebuild closes an open link menu before its context can stale', async ({ page }) => {
+test('an accepted move keeps the link menu open at its original position', async ({ page }, testInfo) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.map((link) => ({ id: link.id, to: link.to })))).toEqual([
+    { id: 'l2', to: { kind: 'port', node: 'n1', port: 'input' } },
+  ])
   await page.mouse.click(...xy(await linkMidpoint(page, 'l2')))
   const menu = page.getByTestId('link-double-click-menu')
   await expect(menu).toBeVisible()
+  const position = await menu.boundingBox()
+  const before = await rootGraph(page)
 
   await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
@@ -218,6 +227,99 @@ test('a scene rebuild closes an open link menu before its context can stale', as
       command: 'node.move',
       params: { graphId: 'g0', positions: { n0: { x: 61, y: 50 } } },
     })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n0')?.x)).toBe(61)
+  await expect(menu).toBeVisible()
+  expect(await menu.boundingBox()).toEqual(position)
+  expect(await rootGraph(page)).toEqual(before)
+  await page.screenshot({ path: testInfo.outputPath('link-menu-after-accepted-move.png') })
+  await page.keyboard.press('Escape')
+  await expect(menu).not.toBeVisible()
+})
+
+for (const change of ['removed', 'reconnected'] as const) {
+  test(`the link menu closes when its wire is ${change}`, async ({ page }, testInfo) => {
+    await openRerouteWorkflow(page)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.some((link) => link.id === 'l2'))).toBe(true)
+    await page.mouse.click(...xy(await linkMidpoint(page, 'l2')))
+    const menu = page.getByTestId('link-double-click-menu')
+    await expect(menu).toBeVisible()
+    await page.evaluate((change) => {
+      const tab = window.__dinksterTest!.app.activeTab()!
+      const outcome = tab.store.dispatch(change === 'removed'
+        ? { command: 'link.disconnect', params: { graphId: 'g0', linkId: 'l2' } }
+        : { command: 'link.rewire', params: { graphId: 'g0', linkId: 'l2', to: { node: 'n2', port: 'input' } } })
+      if (!outcome.ok) throw new Error(JSON.stringify(outcome))
+    }, change)
+    await expect.poll(() => page.evaluate(() => {
+      const link = window.__dinksterTest!.renderer!.getScene().links.find((link) => link.id === 'l2')
+      return link === undefined ? 'removed' : link.to.kind === 'port' && link.to.node === 'n2' ? 'reconnected' : 'original'
+    })).toBe(change)
+    await expect(menu).not.toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath(`link-menu-wire-${change}.png`) })
+  })
+}
+
+for (const choice of ['Add reroute', 'Insert node...'] as const) {
+  test(`${choice} does nothing if the wire changes before its menu action`, async ({ page }) => {
+    await openRerouteWorkflow(page)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.some((link) => link.id === 'l2'))).toBe(true)
+    await page.mouse.click(...xy(await linkMidpoint(page, 'l2')))
+    await expect(page.getByTestId('link-double-click-menu')).toBeVisible()
+    const expected = await page.evaluate(async (choice) => {
+      const tab = window.__dinksterTest!.app.activeTab()!
+      const menu = document.querySelector('[data-testid=link-double-click-menu]')!
+      const button = Array.from(menu.querySelectorAll('button')).find((button) => button.textContent?.trim() === choice)!
+      const outcome = tab.store.dispatch({ command: 'link.rewire', params: {
+        graphId: 'g0', linkId: 'l2', to: { node: 'n2', port: 'input' },
+      } })
+      if (!outcome.ok) throw new Error(JSON.stringify(outcome))
+      const expected = tab.store.doc.graphs.g0!
+      // Invoke before the new scene can dismiss the old menu.
+      button.click()
+      await window.__dinksterTest!.app.settleWorkflow(tab)
+      return expected
+    }, choice)
+    await expect(page.getByTestId('link-double-click-menu')).not.toBeVisible()
+    await expect(page.getByTestId('node-palette')).not.toBeVisible()
+    await expect.poll(() => rootGraph(page)).toEqual(expected)
+  })
+}
+
+test('a wire changed before its menu opens cannot be edited through the old scene', async ({ page }) => {
+  await openRerouteWorkflow(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.some((link) => link.id === 'l2'))).toBe(true)
+  const point = await linkMidpoint(page, 'l2')
+  const expected = await page.evaluate(async (point) => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    const outcome = tab.store.dispatch({ command: 'link.rewire', params: {
+      graphId: 'g0', linkId: 'l2', to: { node: 'n2', port: 'input' },
+    } })
+    if (!outcome.ok) throw new Error(JSON.stringify(outcome))
+    const expected = tab.store.doc.graphs.g0!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!
+    canvas.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: point.x, clientY: point.y }))
+    const menu = document.querySelector('[data-testid=link-double-click-menu]')
+    const button = Array.from(menu?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Add reroute')
+    button?.click()
+    await app.settleWorkflow(tab)
+    return expected
+  }, point)
+  await expect(page.getByTestId('link-double-click-menu')).not.toBeVisible()
+  await expect(page.getByTestId('node-palette')).not.toBeVisible()
+  await expect.poll(() => rootGraph(page)).toEqual(expected)
+})
+
+test('leaving the tab closes its open link menu', async ({ page }) => {
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.map((link) => link.id))).toEqual(['l2'])
+  await page.mouse.click(...xy(await linkMidpoint(page, 'l2')))
+  const menu = page.getByTestId('link-double-click-menu')
+  await expect(menu).toBeVisible()
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const other = app.tabs.get().find((tab) => tab.id !== app.activeTabId.get())!
+    app.activeTabId.set(other.id)
   })
   await expect(menu).not.toBeVisible()
 })
@@ -428,10 +530,14 @@ test('frozen tabs reject reroute insertion like every other command', async ({ p
   await expect(row).toBeVisible({ timeout: 10_000 })
   await expect(row.locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
   await row.locator('.execution-open').click()
-  await expect(page.getByTestId('tab-bar').locator('.tab.frozen.active')).toHaveCount(1)
+  await expect(page.getByTestId('tab-bar').locator('.tab[data-frozen="true"].active')).toHaveCount(1)
   await identityViewport(page)
 
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().links.map((link) => link.id),
+  )).toEqual(['l2'])
   await page.mouse.dblclick(...xy(await linkMidpoint(page, 'l2')))
+  await expect(page.getByTestId('link-double-click-menu')).not.toBeVisible()
 
   const g = await rootGraph(page)
   expect(Object.keys(g.reroutes)).toHaveLength(0)

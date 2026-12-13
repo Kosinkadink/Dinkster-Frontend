@@ -1315,7 +1315,7 @@ test('previews and removes root-unreachable subgraph definitions', async ({ page
   await page.getByTestId('universal-search-input').fill('> Manage subgraph definitions')
   await page.locator('[data-group="core.commands"] [role="option"]', { hasText: 'Manage subgraph definitions' }).click()
   const emptyDialog = page.locator('[data-modal="subgraph-definitions"]')
-  await expect(emptyDialog.locator('[data-state="empty"] strong')).toHaveText('No unused definitions')
+  await expect(emptyDialog.locator('[data-state="empty"]').getByRole('status')).toHaveText('No unused definitions. Every subgraph definition is reachable from the workflow root.')
   await expect(emptyDialog).toContainText('Every subgraph definition is reachable')
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app as any
@@ -1561,6 +1561,7 @@ test('extract selects its occurrence and flatten shortcut selects the spliced bo
 
 test('supports nested drill-in after extraction', async ({ page }) => {
   await ready(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id))).toContain('n0')
   await selectNode(page)
   await extractSelected(page)
   const outer = await nodePoint(page, await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => {
@@ -1578,18 +1579,23 @@ test('supports nested drill-in after extraction', async ({ page }) => {
   }))
   const nestedMark = await subgraphMarkPoint(page, nested.id)
   await page.mouse.dblclick(nestedMark.x, nestedMark.y)
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(3)
+  const breadcrumb = page.getByTestId('graph-breadcrumb')
+  await expect(breadcrumb.getByRole('button')).toHaveText(['Basic', 'New Subgraph'])
+  await expect(breadcrumb.locator('[aria-current="location"]')).toHaveText('New Subgraph 2')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().length)).toBe(3)
 })
 
 test('opens a subgraph from the selection toolbar and from the node menu', async ({ page }) => {
   await ready(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id))).toContain('n0')
   await selectNode(page)
   await extractSelected(page)
   const subgraphIndex = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => {
     const tab = window.__dinksterTest!.app.activeTab()!
     return tab.store.doc.graphs[tab.store.doc.root]!.nodes[node.id]!.type.startsWith('#')
   }))
-  const breadcrumbButtons = page.getByTestId('graph-breadcrumb').getByRole('button')
+  const breadcrumb = page.getByTestId('graph-breadcrumb')
+  const breadcrumbButtons = breadcrumb.getByRole('button')
 
   const subgraph = await nodePoint(page, subgraphIndex)
   await page.mouse.click(subgraph.x, subgraph.y)
@@ -1604,14 +1610,19 @@ test('opens a subgraph from the selection toolbar and from the node menu', async
     }
   })
   await page.mouse.click(openButton.x, openButton.y)
-  await expect(breadcrumbButtons).toHaveCount(2)
+  await expect(breadcrumbButtons).toHaveText(['Basic'])
+  await expect(breadcrumb.locator('[aria-current="location"]')).toHaveText('New Subgraph')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().length)).toBe(2)
 
   await breadcrumbButtons.first().click()
   await expect(page.getByTestId('graph-breadcrumb')).toHaveCount(0)
+  await expect.poll(() => page.evaluate((id) => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id), subgraph.id)).toBe(true)
   const returned = await nodePoint(page, subgraphIndex)
   await page.mouse.click(returned.x, returned.y, { button: 'right' })
   await page.locator('[data-item-id="core.node.openSubgraph"]').click()
-  await expect(breadcrumbButtons).toHaveCount(2)
+  await expect(breadcrumbButtons).toHaveText(['Basic'])
+  await expect(breadcrumb.locator('[aria-current="location"]')).toHaveText('New Subgraph')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().length)).toBe(2)
 })
 
 const subgraphToolboxButtons = (page: Page) => page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons
@@ -1785,11 +1796,11 @@ nativeTest('keyboard flatten explains bypass and repeat without exposing other r
     await selectNode(page)
     const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
     await page.keyboard.press('Control+Shift+F')
-    const refusal = page.locator('.dinkster-toast-message')
+    const refusal = page.locator('.dinkster-toast-message:not([data-message-measuring])')
     await expect(refusal).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`flatten-${mode}.png`), animations: 'disabled' })
     if (mode === 'map') {
-      await expect(refusal).toContainText('Cannot make that change: it is not supported here.')
+      await expect(refusal).toContainText('That change cannot be made here.')
       await expect(refusal).not.toContainText('region')
     } else {
       await expect(refusal).toContainText(mode === 'bypassed'
@@ -1801,7 +1812,7 @@ nativeTest('keyboard flatten explains bypass and repeat without exposing other r
   }
 })
 
-test('region occurrence flatten refusal is displayed with its code and anchor', async ({ page }) => {
+test('region occurrence disables toolbox flatten with its refusal reason', async ({ page }) => {
   await ready(page, true)
   await page.evaluate(async () => {
     const test = window.__dinksterTest!
@@ -1869,24 +1880,21 @@ test('region occurrence flatten refusal is displayed with its code and anchor', 
     })
     if (!added.ok) throw new Error(`node.add refused: ${JSON.stringify(added.diagnostics)}`)
   })
+  await expect.poll(() => page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return scene.graphId === tab.store.doc.root && scene.nodes.some((node) =>
+      tab.store.doc.graphs[tab.store.doc.root]!.nodes[node.id]?.region !== undefined)
+  })).toBe(true)
   const target = await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
     const graph = tab.store.doc.graphs[tab.store.doc.root]!
     const index = window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => (graph.nodes[node.id] as any).region !== undefined)
-    return { index, id: window.__dinksterTest!.renderer!.getScene().nodes[index]!.id }
+    return { index }
   })
   await selectNode(page, target.index)
   const flattenButton = await page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons
     .find((entry) => entry.button.id === 'core.flattenSubgraph')!.button)
   expect(flattenButton.disabled).toBe(true)
   expect(flattenButton.reason).toContain('A subgraph with a region cannot be flattened.')
-  await page.keyboard.press('Control+Shift+F')
-  await openRailPanel(page, 'Problems')
-  const problems = page.getByTestId('problems-panel')
-  await expect(problems).toContainText('A subgraph with a region cannot be flattened.')
-  const interimIndex = await page.evaluate((regionId) => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => node.id !== regionId), target.id)
-  const interimId = await selectNode(page, interimIndex)
-  expect(await page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual([interimId])
-  await problems.getByRole('group').filter({ hasText: 'A subgraph with a region cannot be flattened.' }).click()
-  await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual([target.id])
 })

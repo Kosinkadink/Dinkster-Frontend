@@ -1307,7 +1307,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       return choiceSpec().remote?.refreshButton !== true && (state?.state === 'stale' || state?.state === 'unavailable') ? state.message : undefined
     }
     return <><ProductSelect
-      class="app-view-control"
+      context="app-view-control"
       testId="app-view-combo"
       ariaLabel={controlProps.row.label}
       ariaDescribedBy={controlProps.problemId}
@@ -1442,7 +1442,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     return (
       <Show when={groups().length > 0 || parentId() !== undefined}>
         <ProductSelect
-          class="app-layout-parent"
+          context="app-layout-parent"
           testId="app-layout-parent"
           ariaLabel={message('appView.layout.groupFor', { label: flowLabel(selectProps.item) })}
           options={[
@@ -1606,10 +1606,10 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             />
             <ParentSelect item={queueProps.flow} />
             <Show when={!queueProps.inGrid && !mobileEditing()}>
-              <ProductButton variant="ghost" size="compact" class="app-view-tool" aria-label={message('appView.queue.moveUp', { label: queueProps.flow.item.label })} disabled={queueProps.index === 0} onClick={() => moveFlowItem(queueProps.flow, queueProps.flow.parentId, queueProps.index - 1)}><Icon icon={ArrowUp} /></ProductButton>
-              <ProductButton variant="ghost" size="compact" class="app-view-tool" aria-label={message('appView.queue.moveDown', { label: queueProps.flow.item.label })} disabled={queueProps.index === layoutSiblingCount(queueProps.flow, queueProps.count) - 1} onClick={() => moveFlowItem(queueProps.flow, queueProps.flow.parentId, queueProps.index + 1)}><Icon icon={ArrowDown} /></ProductButton>
+              <ProductButton variant="ghost" size="compact" aria-label={message('appView.queue.moveUp', { label: queueProps.flow.item.label })} disabled={queueProps.index === 0} onClick={() => moveFlowItem(queueProps.flow, queueProps.flow.parentId, queueProps.index - 1)}><Icon icon={ArrowUp} /></ProductButton>
+              <ProductButton variant="ghost" size="compact" aria-label={message('appView.queue.moveDown', { label: queueProps.flow.item.label })} disabled={queueProps.index === layoutSiblingCount(queueProps.flow, queueProps.count) - 1} onClick={() => moveFlowItem(queueProps.flow, queueProps.flow.parentId, queueProps.index + 1)}><Icon icon={ArrowDown} /></ProductButton>
             </Show>
-            <ProductButton variant="ghost" size="compact" class="app-view-tool" data-testid="app-layout-remove" aria-label={message('appView.queue.remove', { label: queueProps.flow.item.label })} onClick={() => dispatchLayout('app.layout.remove', { id: queueProps.flow.item.id })}><Icon icon={X} /></ProductButton>
+            <ProductButton variant="ghost" size="compact" data-testid="app-layout-remove" aria-label={message('appView.queue.remove', { label: queueProps.flow.item.label })} onClick={() => dispatchLayout('app.layout.remove', { id: queueProps.flow.item.id })}><Icon icon={X} /></ProductButton>
           </div>
           <Show when={edit.refusal()}>{(text) => <div id={edit.noticeId}><ProductNotice tone="error">{text()}</ProductNotice></div>}</Show>
           <fieldset class="app-layout-queue-targets" data-testid="app-layout-queue-targets" disabled={edit.pending()}>
@@ -1638,7 +1638,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         <ProductButton
           variant="primary"
           type="button"
-          class="app-view-queue app-layout-queue-button"
+          class="app-layout-queue-button"
           data-testid="app-layout-queue-button"
           aria-describedby={stateId}
           disabled={frozen() || resolved().scope === undefined || pendingQueues().has(queueKey())}
@@ -1719,7 +1719,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           <Show when={edit.refusal()}>{(text) => <div id={edit.noticeId}><ProductNotice tone="error">{text()}</ProductNotice></div>}</Show>
           <div class="app-layout-item-toolbar">
             <ProductSelect
-              class="app-layout-role"
+              context="app-layout-role"
               testId="app-layout-text-role"
               ariaLabel={message('appView.text.style')}
               ariaInvalid={edit.refusal() !== undefined}
@@ -1748,14 +1748,12 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             <ParentSelect item={textProps.flow} />
             <Show when={!textProps.inGrid && !mobileEditing()}>
               <ProductButton variant="ghost" size="compact"
-                class="app-view-tool"
                 data-testid="app-layout-move-up"
                 aria-label={message('appView.text.moveUp')}
                 disabled={textProps.index === 0}
                 onClick={() => moveFlowItem(textProps.flow, textProps.flow.parentId, textProps.index - 1)}
               ><Icon icon={ArrowUp} /></ProductButton>
               <ProductButton variant="ghost" size="compact"
-                class="app-view-tool"
                 data-testid="app-layout-move-down"
                 aria-label={message('appView.text.moveDown')}
                 disabled={textProps.index === layoutSiblingCount(textProps.flow, textProps.count) - 1}
@@ -1763,7 +1761,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               ><Icon icon={ArrowDown} /></ProductButton>
             </Show>
             <ProductButton variant="ghost" size="compact"
-              class="app-view-tool"
               data-testid="app-layout-remove"
               aria-label={message('appView.text.remove')}
               onClick={() => dispatchLayout('app.layout.remove', { id: textProps.flow.item.id })}
@@ -1845,7 +1842,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         if (tab) props.app.dispatchTo(tab, moveExposedInvocation(row().entry, controlProps.flow.registryIndex + delta))
       }
     }
-    const AssetControl = () => <ExposedAssetField row={liveRow()} backend={props.app.backendForTab(activeTab()!)} labelId={accessibleLabelId}
+    const AssetControl = () => <ExposedAssetField row={liveRow()} backend={props.app.backendForTab(activeTab()!)} labelId={accessibleLabelId} videoPlayback={props.app.videoPlayback}
       disabled={!editable(liveRow())}
       captureCurrent={() => {
         const tab = activeTab()!
@@ -1959,7 +1956,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               <ParentSelect item={controlProps.flow} />
               <Show when={!layoutOwned()}>
                 <ProductButton variant="ghost" size="compact"
-                  class="app-view-tool"
                   data-testid="app-layout-place"
                   aria-label={message('appView.action.placeInFlow', { label: label() })}
                   onClick={() => addAutomaticPlacement(controlProps.flow, undefined, topLevelLayoutCount())}
@@ -1967,14 +1963,12 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               </Show>
               <Show when={!controlProps.inGrid && !mobileEditing()}>
                 <ProductButton variant="ghost" size="compact"
-                  class="app-view-tool"
                   data-testid="app-view-move-up"
                   aria-label={message('appView.action.moveUp', { label: label() })}
                   disabled={(layoutOwned() ? controlProps.index : controlProps.flow.registryIndex) === 0}
                   onClick={() => move(-1)}
                 ><Icon icon={ArrowUp} /></ProductButton>
                 <ProductButton variant="ghost" size="compact"
-                  class="app-view-tool"
                   data-testid="app-view-move-down"
                   aria-label={message('appView.action.moveDown', { label: label() })}
                   disabled={layoutOwned()
@@ -1984,13 +1978,11 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
                 ><Icon icon={ArrowDown} /></ProductButton>
               </Show>
               <ProductButton variant="ghost" size="compact"
-                class="app-view-tool"
                 data-testid="app-view-rename-start"
                 aria-label={message('appView.action.rename', { label: label() })}
                 onClick={() => setRenaming(rowKey(row().entry))}
               ><Icon icon={Pencil} /></ProductButton>
               <ProductButton variant="ghost" size="compact"
-                class="app-view-tool"
                 data-testid="app-view-remove"
                 aria-label={message('appView.action.remove', { label: label() })}
                 onClick={() => dispatchEntry('params.unexpose', row().entry)}
@@ -2174,18 +2166,17 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               <ParentSelect item={previewProps.flow} />
               <Show when={!layoutOwned()}>
                 <ProductButton variant="ghost" size="compact"
-                  class="app-view-tool"
                   data-testid="app-layout-place"
                   aria-label={message('appView.action.placeInFlow', { label: label() })}
                   onClick={() => addAutomaticPlacement(previewProps.flow, undefined, topLevelLayoutCount())}
                 ><Icon icon={Plus} /></ProductButton>
               </Show>
               <Show when={!previewProps.inGrid && !mobileEditing()}>
-                <ProductButton variant="ghost" size="compact" class="app-view-tool" data-testid="app-preview-move-up" aria-label={message('appView.action.moveUp', { label: label() })} disabled={(layoutOwned() ? previewProps.index : previewProps.flow.registryIndex) === 0} onClick={() => move(-1)}><Icon icon={ArrowUp} /></ProductButton>
-                <ProductButton variant="ghost" size="compact" class="app-view-tool" data-testid="app-preview-move-down" aria-label={message('appView.action.moveDown', { label: label() })} disabled={layoutOwned() ? previewProps.index === layoutSiblingCount(previewProps.flow, previewProps.count) - 1 : previewProps.flow.registryIndex === previewCandidates().length - 1} onClick={() => move(1)}><Icon icon={ArrowDown} /></ProductButton>
+                <ProductButton variant="ghost" size="compact" data-testid="app-preview-move-up" aria-label={message('appView.action.moveUp', { label: label() })} disabled={(layoutOwned() ? previewProps.index : previewProps.flow.registryIndex) === 0} onClick={() => move(-1)}><Icon icon={ArrowUp} /></ProductButton>
+                <ProductButton variant="ghost" size="compact" data-testid="app-preview-move-down" aria-label={message('appView.action.moveDown', { label: label() })} disabled={layoutOwned() ? previewProps.index === layoutSiblingCount(previewProps.flow, previewProps.count) - 1 : previewProps.flow.registryIndex === previewCandidates().length - 1} onClick={() => move(1)}><Icon icon={ArrowDown} /></ProductButton>
               </Show>
-              <ProductButton variant="ghost" size="compact" class="app-view-tool" data-testid="app-preview-rename-start" aria-label={message('appView.action.rename', { label: label() })} onClick={() => setPreviewRenaming(previewRowKey(row().entry))}><Icon icon={Pencil} /></ProductButton>
-              <ProductButton variant="ghost" size="compact" class="app-view-tool" data-testid="app-preview-remove" aria-label={message('appView.action.remove', { label: label() })} onClick={() => dispatchPreviewEntry('previews.unexpose', row().entry)}><Icon icon={X} /></ProductButton>
+              <ProductButton variant="ghost" size="compact" data-testid="app-preview-rename-start" aria-label={message('appView.action.rename', { label: label() })} onClick={() => setPreviewRenaming(previewRowKey(row().entry))}><Icon icon={Pencil} /></ProductButton>
+              <ProductButton variant="ghost" size="compact" data-testid="app-preview-remove" aria-label={message('appView.action.remove', { label: label() })} onClick={() => dispatchPreviewEntry('previews.unexpose', row().entry)}><Icon icon={X} /></ProductButton>
             </span>
           </Show>
         </div>
@@ -2195,6 +2186,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         >
           {(live) => <>
             <AppPreviewSurface surface={live().surface} loader={previewLoader} ariaLabelledBy={accessibleLabelId}
+              videoPlayback={props.app.videoPlayback.for(JSON.stringify(['app', activeTab()?.id, row().entry.graphId, row().entry.nodeId, live().surface.source?.key]))}
               actionsInHeading={picture() !== undefined || output() !== undefined || playable() !== undefined}
               autoplay={(() => { settingsTick(); return props.app.settings.get<boolean>('execution.videoAutoplay') })()}
               onMediaDownload={setMediaDownload}
@@ -2210,6 +2202,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           </>}
         </Show>
         <Show when={viewer()}>{(selected) => <ExecutedImageViewer images={selected().output.images} batch={selected().output.batch}
+          videoPlayback={props.app.videoPlayback}
           initialIndex={selected().output.index} provenance={selected().provenance} tabs={props.app.pages}
           backendUrl={props.app.backends.get().find((backend) => backend.id === selected().provenance.backendId)?.baseUrl}
           onRequestClose={() => setViewer(undefined)} />}</Show>
@@ -2232,10 +2225,10 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         <div class="app-layout-item-toolbar">
           <ParentSelect item={missingProps.flow} />
           <Show when={!missingProps.inGrid && !mobileEditing()}>
-            <ProductButton variant="ghost" size="compact" class="app-view-tool" aria-label={message('appView.missing.moveUp')} disabled={missingProps.index === 0} onClick={() => moveFlowItem(missingProps.flow, missingProps.flow.parentId, missingProps.index - 1)}><Icon icon={ArrowUp} /></ProductButton>
-            <ProductButton variant="ghost" size="compact" class="app-view-tool" aria-label={message('appView.missing.moveDown')} disabled={missingProps.index === layoutSiblingCount(missingProps.flow, missingProps.count) - 1} onClick={() => moveFlowItem(missingProps.flow, missingProps.flow.parentId, missingProps.index + 1)}><Icon icon={ArrowDown} /></ProductButton>
+            <ProductButton variant="ghost" size="compact" aria-label={message('appView.missing.moveUp')} disabled={missingProps.index === 0} onClick={() => moveFlowItem(missingProps.flow, missingProps.flow.parentId, missingProps.index - 1)}><Icon icon={ArrowUp} /></ProductButton>
+            <ProductButton variant="ghost" size="compact" aria-label={message('appView.missing.moveDown')} disabled={missingProps.index === layoutSiblingCount(missingProps.flow, missingProps.count) - 1} onClick={() => moveFlowItem(missingProps.flow, missingProps.flow.parentId, missingProps.index + 1)}><Icon icon={ArrowDown} /></ProductButton>
           </Show>
-          <ProductButton variant="ghost" size="compact" class="app-view-tool" data-testid="app-layout-remove" aria-label={message('appView.missing.remove')} onClick={() => dispatchLayout('app.layout.remove', { id: missingProps.flow.item.id })}><Icon icon={X} /></ProductButton>
+          <ProductButton variant="ghost" size="compact" data-testid="app-layout-remove" aria-label={message('appView.missing.remove')} onClick={() => dispatchLayout('app.layout.remove', { id: missingProps.flow.item.id })}><Icon icon={X} /></ProductButton>
         </div>
       </div>
     </Show>
@@ -2292,10 +2285,10 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             />
             <div class="app-layout-item-toolbar">
               <Show when={!groupProps.inGrid && !mobileEditing()}>
-                <ProductButton variant="ghost" size="compact" class="app-view-tool" aria-label={message('appView.group.moveUp', { title: groupProps.flow.item.title })} disabled={groupProps.index === 0} onClick={() => moveFlowItem(groupProps.flow, undefined, groupProps.index - 1)}><Icon icon={ArrowUp} /></ProductButton>
-                <ProductButton variant="ghost" size="compact" class="app-view-tool" aria-label={message('appView.group.moveDown', { title: groupProps.flow.item.title })} disabled={groupProps.index === layoutSiblingCount(groupProps.flow, groupProps.count) - 1} onClick={() => moveFlowItem(groupProps.flow, undefined, groupProps.index + 1)}><Icon icon={ArrowDown} /></ProductButton>
+                <ProductButton variant="ghost" size="compact" aria-label={message('appView.group.moveUp', { title: groupProps.flow.item.title })} disabled={groupProps.index === 0} onClick={() => moveFlowItem(groupProps.flow, undefined, groupProps.index - 1)}><Icon icon={ArrowUp} /></ProductButton>
+                <ProductButton variant="ghost" size="compact" aria-label={message('appView.group.moveDown', { title: groupProps.flow.item.title })} disabled={groupProps.index === layoutSiblingCount(groupProps.flow, groupProps.count) - 1} onClick={() => moveFlowItem(groupProps.flow, undefined, groupProps.index + 1)}><Icon icon={ArrowDown} /></ProductButton>
               </Show>
-              <ProductButton variant="ghost" size="compact" class="app-view-tool" data-testid="app-layout-remove" aria-label={message('appView.group.remove', { title: groupProps.flow.item.title })} onClick={() => dispatchLayout('app.layout.remove', { id: groupProps.flow.item.id })}><Icon icon={X} /></ProductButton>
+              <ProductButton variant="ghost" size="compact" data-testid="app-layout-remove" aria-label={message('appView.group.remove', { title: groupProps.flow.item.title })} onClick={() => dispatchLayout('app.layout.remove', { id: groupProps.flow.item.id })}><Icon icon={X} /></ProductButton>
             </div>
           </Show>
         </div>
@@ -2523,7 +2516,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             <span>{flowLabel(mobileProps.item)}</span>
             <ProductButton variant="ghost" size="compact"
               type="button"
-              class="app-view-tool"
               data-testid="app-layout-mobile-up"
               aria-label={message('appView.mobile.moveUp', { label: flowLabel(mobileProps.item) })}
               disabled={gestureEdit.pending() || mobileProps.index === 0}
@@ -2531,7 +2523,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             ><Icon icon={ArrowUp} /></ProductButton>
             <ProductButton variant="ghost" size="compact"
               type="button"
-              class="app-view-tool"
               data-testid="app-layout-mobile-down"
               aria-label={message('appView.mobile.moveDown', { label: flowLabel(mobileProps.item) })}
               disabled={gestureEdit.pending() || mobileProps.index === mobileItems().length - 1}
@@ -2575,30 +2566,33 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             {(description) => <p class="app-view-description">{description()}</p>}
           </Show>
         </div>
-        <SharedProductButton
-          data-testid="app-view-arrange-toggle"
-          aria-pressed={arrange()}
-          disabled={frozen() || !activeTab()}
-          onClick={() => {
-            const tab = activeTab()
-            if (tab) props.app.setTabAppArrange(tab.id, !arrange())
-          }}
-        >
-          <ProductIcon icon={SlidersHorizontal} /> {message('appView.arrange')}
-        </SharedProductButton>
-        <Show when={!documentLayout()?.desktop.items.some((item) => item.kind === 'queue')}>
-          <SharedProductButton fill="solid"
-            data-testid="app-view-queue"
+        <div class="app-view-actions">
+          <SharedProductButton
+            data-toggle=""
+            data-testid="app-view-arrange-toggle"
+            aria-pressed={arrange()}
             disabled={frozen() || !activeTab()}
             onClick={() => {
               const tab = activeTab()
-              if (tab) void props.app.queue(tab)
+              if (tab) props.app.setTabAppArrange(tab.id, !arrange())
             }}
           >
-            <ProductIcon icon={Play} /> {message('appView.queue')}
+            <ProductIcon icon={SlidersHorizontal} /> {message('appView.arrange')}
           </SharedProductButton>
-        </Show>
-        <CancelExecutionButton app={props.app} execution={(executions(), props.app.currentCancellableExecution())} />
+          <Show when={!documentLayout()?.desktop.items.some((item) => item.kind === 'queue')}>
+            <SharedProductButton intent="add"
+              data-testid="app-view-queue"
+              disabled={frozen() || !activeTab()}
+              onClick={() => {
+                const tab = activeTab()
+                if (tab) void props.app.queue(tab)
+              }}
+            >
+              <ProductIcon icon={Play} /> {message('appView.queue')}
+            </SharedProductButton>
+          </Show>
+          <CancelExecutionButton app={props.app} execution={(executions(), props.app.currentCancellableExecution())} />
+        </div>
       </header>
       <Show when={arrange() && gestureEdit.refusal()}>
         {(text) => <ProductNotice tone="error" testId="app-layout-gesture-error">{text()}</ProductNotice>}
@@ -2608,6 +2602,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           <div class="app-layout-breakpoint-toggle" role="group" aria-label={message('appView.breakpoint.label')}>
             <ProductButton size="compact"
               type="button"
+              data-toggle=""
               data-testid="app-layout-breakpoint-desktop"
               aria-pressed={arrangeBreakpoint() === 'desktop'}
               onPointerDown={preservePortalDraftFocus}
@@ -2615,6 +2610,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             >{message('appView.breakpoint.desktop')}</ProductButton>
             <ProductButton size="compact"
               type="button"
+              data-toggle=""
               data-testid="app-layout-breakpoint-mobile"
               aria-pressed={arrangeBreakpoint() === 'mobile'}
               onPointerDown={preservePortalDraftFocus}
@@ -2632,20 +2628,20 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         </div>
         <div class="app-layout-palette" data-testid="app-layout-palette">
           <span>{message('appView.content.add')}</span>
-          <ProductButton size="compact"
+          <ProductButton icon={Plus} size="compact"
             type="button"
             data-testid="app-layout-add-text"
             onClick={() => dispatchLayout('app.layout.add', {
               item: { id: freshLayoutId('text'), kind: 'text', role: 'body', text: message('appView.content.defaultInstructions') },
             })}
-          ><Icon icon={Plus} /> {message('appView.content.text')}</ProductButton>
-          <ProductButton size="compact"
+          >{message('appView.content.text')}</ProductButton>
+          <ProductButton icon={FolderPlus} size="compact"
             type="button"
             data-testid="app-layout-add-group"
             onClick={() => dispatchLayout('app.layout.add', {
               item: { id: freshLayoutId('group'), kind: 'group', title: message('appView.content.defaultGroup'), children: [] },
             })}
-          ><Icon icon={FolderPlus} /> {message('appView.content.group')}</ProductButton>
+          >{message('appView.content.group')}</ProductButton>
           <Show when={queueTargetOptions().length > 0}>
             <ProductButton size="compact"
               type="button"
