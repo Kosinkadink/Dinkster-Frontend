@@ -683,6 +683,7 @@ export class DinksterNormalizer implements EventNormalizer {
       level,
       message: message.slice(0, LOG_MESSAGE_CAP),
       ...(code === undefined ? {} : { code }),
+      ...(level === 'info' && data['logOnly'] === true ? { logOnly: true as const } : {}),
       ...(rewriteId === undefined ? {} : { rewriteId }),
       seq,
       ...(nodeId !== undefined ? { runtimeNodeId: nodeId } : {}),
