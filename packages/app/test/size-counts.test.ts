@@ -29,16 +29,14 @@ const typeAcceptance = typeAcceptanceFromDinksterWire(catalog)!
  * wires again. Types are solved for the group of wired nodes the edit is in,
  * which reads that group's wires alone; a wire edit can leave two such groups.
  */
-const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 6, fedFieldWalks: 1, scenes: 1, nodeLayouts: 20 }
+const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 1, wiringIndexes: 6, fedFieldWalks: 0, scenes: 1, nodeLayouts: 20 }
 
 /**
  * Kinds over their limit today. Each listed row must fail, so the change that fixes one removes it here.
- * An edit inside a part of the workflow that holds a primitive walks that part to find the fields the primitive feeds, which
- * asks for the interface of each of its nodes and builds wiring tables for each subgraph it enters; nodes seen through a
- * subgraph node are checked for problems every time.
+ * Nodes seen through a subgraph node are checked for problems every time.
  */
 const OVER_LIMIT: readonly (keyof WorkCounts)[] = []
-const OVER_LIMIT_WITH_SUBGRAPHS: readonly (keyof WorkCounts)[] = ['interfaceRequests', 'wiringIndexes']
+const OVER_LIMIT_WITH_SUBGRAPHS: readonly (keyof WorkCounts)[] = ['interfaceRequests']
 
 function generated(nodes: number): WorkflowDocument {
   return loadDocument(syntheticWorkflow({ chains: nodes / 10, chainLength: 10, body: 'blur' })).document!
