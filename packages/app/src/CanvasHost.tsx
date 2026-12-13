@@ -96,7 +96,7 @@ import { ButtonAskForm, ButtonBoxView, ButtonLinkConfirm, type ScreenRect } from
 import { canvasMeasures } from './canvas-measures.js'
 import { inspectBoardMediaMetadata } from './board-media.js'
 import { VideoPreview } from './VideoPreview.js'
-import { videoInspectionOf, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
+import { fileVideoInspection, videoInspectionOf, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
 import { AudioTransport } from './AudioTransport.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
@@ -11438,12 +11438,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height, ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, source.edits)
             if (typeof media === 'string') return
             const count = media.frames?.length ?? facts.frames
-            const duration = count !== undefined && media.fps ? count / media.fps : facts.duration
+            const duration = media.frames !== undefined && media.fps ? media.frames.length / media.fps : facts.duration
             const url = backend.connection.assetUrl(source.asset.digest)
+            const renditionUrl = `${url}/video?edits=${encodeURIComponent(JSON.stringify(media.videoEdits))}`
             const picture: MediaPictureSource & { owner: string } = { owner, src: url, video: source.rendition === 'video', media,
               ...(source.rendition === 'video' ? { fallbackSrc: `${url}/video`,
+                inspection: fileVideoInspection({ ...facts, width: media.width, height: media.height,
+                  ...(media.fps === undefined ? {} : { fps: media.fps }),
+                  ...(count === undefined ? {} : { frames: count }), ...(duration === undefined ? {} : { duration }) }, { url: renditionUrl }),
                 resolvePlayback: async (signal: AbortSignal) => {
-                  const response = await fetch(`${url}/video?edits=${encodeURIComponent(JSON.stringify(media.videoEdits))}`, { signal })
+                  const response = await fetch(renditionUrl, { signal })
                   if (!response.ok) throw new Error(`Incoming video request failed (${response.status})`)
                   const blob = await response.blob()
                   signal.throwIfAborted()

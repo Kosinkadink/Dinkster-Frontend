@@ -5,7 +5,7 @@ import { cropBox, roundHalfUp, type EditedMedia, type MediaEdit } from './media-
 import { useAppMessage } from './locale.js'
 import { ProductSlider } from './ProductSlider.js'
 import { VideoControls } from './VideoControls.js'
-import { createVideoTransport, type VideoPlaybackState, type VideoPlayableSource, type VideoTransport, type VideoTransportSource } from './video-preview.js'
+import { createVideoTransport, type VideoInspection, type VideoPlaybackState, type VideoPlayableSource, type VideoTransport, type VideoTransportSource } from './video-preview.js'
 
 export interface MediaPictureSource {
   readonly src: string
@@ -17,6 +17,7 @@ export interface MediaPictureSource {
   readonly sourceFps?: number | undefined
   readonly duration?: number | undefined
   readonly count?: number | undefined
+  readonly inspection?: VideoInspection | undefined
   readonly resolvePlayback?: ((signal: AbortSignal) => Promise<VideoPlayableSource>) | undefined
 }
 
@@ -42,6 +43,7 @@ function createEditorVideo(props: MediaSpaceProps, range?: () => { start: number
     const incoming = props.source
     if (!incoming?.video || incoming.still || !incoming.sourceFps || !incoming.media.fps) return undefined
     return { src: incoming.src, sourceBox: incoming.media.box, sourceFps: incoming.sourceFps, fps: incoming.media.fps,
+      ...(incoming.inspection === undefined ? {} : { inspection: incoming.inspection }),
       ...(incoming.fallbackSrc === undefined ? {} : { fallbackSrc: incoming.fallbackSrc }),
       ...(incoming.media.frames === undefined ? {} : { frames: incoming.media.frames }) }
   })
@@ -53,20 +55,19 @@ function createEditorVideo(props: MediaSpaceProps, range?: () => { start: number
   return { source, transport }
 }
 
-function EditorVideoControls(props: { transport: VideoTransport; fps: number; timingKnown: boolean; start: number; end: number; duration: number; scrub?: boolean }) {
+function EditorVideoControls(props: { transport: VideoTransport; timingKnown: boolean; duration: number; scrub?: boolean }) {
   const message = useAppMessage()
   const video = props.transport
-  const available = () => video.picture() !== undefined && video.error() === undefined
-  const seek = (frame: number) => { video.pause(); video.seek(frame) }
+  const available = () => video.picture() !== undefined && video.error() === undefined && !video.pending()
   const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
   return <div class="video-preview-controls">
     <Show when={props.scrub}><ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={props.duration}
-      step={1 / props.fps} value={video.frame() / props.fps} disabled={!available()} onInput={(time) => seek(Math.round(time * props.fps))} /></Show>
+      step={0.01} value={video.position()} disabled={!available()} onInput={video.seekTime} /></Show>
     <VideoControls playing={video.playing()} disabled={!available()}
-      time={`${clock(video.frame() / props.fps)} / ${clock(props.duration)}`}
+      time={`${clock(video.position())} / ${clock(props.duration)}`}
       onPlayPause={() => { if (video.playing()) video.pause(); else void video.play().catch(() => {}) }}
-      step={{ ready: available(), timingKnown: props.timingKnown, previousDisabled: !available() || video.frame() <= props.start,
-        nextDisabled: !available() || video.frame() >= props.end - 1, onStep: (delta) => seek(video.frame() + delta) }}
+      step={{ ready: available(), timingKnown: props.timingKnown, previousDisabled: !available() || video.atFirst(),
+        nextDisabled: !available() || video.atLast(), onStep: (delta) => { video.pause(); video.step(delta) } }}
       loop={video.loop()} onLoop={() => video.setLoop(!video.loop())}
       volume={video.muted() ? 0 : video.volume()} unmutedVolume={video.volume()} onVolumeInput={video.setVolume} />
   </div>
@@ -162,9 +163,9 @@ export function CropSpace(props: MediaSpaceProps) {
       </CanvasMediaPicture>}</Show>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}>
-      <Show when={props.source?.video}><EditorVideoControls transport={video.transport} fps={props.source?.media.fps ?? 1} start={0}
-        timingKnown={Boolean(props.source?.sourceFps && props.source?.media.fps)}
-        end={props.source?.count ?? (props.source?.duration ?? 0) * (props.source?.media.fps ?? 1)} duration={props.source?.duration ?? 0} scrub /></Show>
+      <Show when={props.source?.video}><EditorVideoControls transport={video.transport}
+        timingKnown={props.source?.inspection?.canSelectFrame ?? Boolean(props.source?.sourceFps && props.source?.media.fps)}
+        duration={props.source?.duration ?? 0} scrub /></Show>
       <CanvasMediaSummary incoming={props.source ? message('inNodeCrop.incoming', size()) : ''} kept={props.source ? note() : ''} />
     </CanvasEditorControls>
   </>
@@ -251,9 +252,9 @@ export function TrimSpace(props: MediaSpaceProps) {
           const settle = () => { if (released() === moved) setReleased(undefined) }
           void Promise.resolve(accepted).then(settle, settle)
         }} />
-      <Show when={props.source?.video}><EditorVideoControls transport={video.transport} fps={props.source?.media.fps ?? 1}
-        timingKnown={Boolean(props.source?.sourceFps && props.source?.media.fps)}
-        start={range().start} end={range().end} duration={props.source?.duration ?? 0} /></Show>
+      <Show when={props.source?.video}><EditorVideoControls transport={video.transport}
+        timingKnown={props.source?.inspection?.canSelectFrame ?? Boolean(props.source?.sourceFps && props.source?.media.fps)}
+        duration={props.source?.duration ?? 0} /></Show>
       <CanvasMediaSummary incoming={total() === undefined ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note()} />
     </Show></CanvasEditorControls>
   </>

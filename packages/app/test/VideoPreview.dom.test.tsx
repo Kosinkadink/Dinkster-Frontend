@@ -72,7 +72,7 @@ it('maps original frame inspection to one native playable timeline and retains s
   const root = document.createElement('div')
   document.body.append(root)
   disposers.push(render(() => <Show when={visible()}><Picture /></Show>, root))
-  const original = transport.picture()!.image
+  const original = transport.picture()!.image as HTMLVideoElement
   expect(transport.frame()).toBe(2)
   expect(original.currentTime).toBeGreaterThan(0.9)
   expect(original.currentTime).toBeLessThan(1)
@@ -101,20 +101,20 @@ it('maps original frame inspection to one native playable timeline and retains s
   expect(state.current).toMatchObject({ index: 3, position: 0.5, playing: false, level: 0.37 })
   setVisible(true)
   expect(transport.frame()).toBe(2)
-  expect(transport.picture()!.image.currentTime).toBeGreaterThan(0.9)
-  expect(transport.picture()!.image.currentTime).toBeLessThan(1)
+  expect((transport.picture()!.image as HTMLVideoElement).currentTime).toBeGreaterThan(0.9)
+  expect((transport.picture()!.image as HTMLVideoElement).currentTime).toBeLessThan(1)
   expect(transport.volume()).toBeCloseTo(0.37)
   expect(transport.muted()).toBe(false)
   expect(transport.loop()).toBe(false)
   transport.setVolume(0)
   expect(transport.muted()).toBe(true)
   expect(transport.volume()).toBeCloseTo(0.37)
-  expect(transport.picture()!.image.muted).toBe(true)
+  expect((transport.picture()!.image as HTMLVideoElement).muted).toBe(true)
   transport.setMuted(false)
   transport.setLoop(true)
   expect(transport.loop()).toBe(true)
   expect(transport.muted()).toBe(false)
-  expect(transport.picture()!.image.volume).toBeCloseTo(0.37)
+  expect((transport.picture()!.image as HTMLVideoElement).volume).toBeCloseTo(0.37)
   setVisible(false)
   setVisible(true)
   expect(transport.loop()).toBe(true)
@@ -122,11 +122,11 @@ it('maps original frame inspection to one native playable timeline and retains s
   expect(transport.volume()).toBeCloseTo(0.37)
   transport.setLoop(false)
   await transport.play()
-  expect(transport.picture()!.image.currentTime).toBeGreaterThan(0.5)
-  expect(transport.picture()!.image.currentTime).toBeLessThan(0.75)
-  expect(transport.picture()!.image.muted).toBe(false)
+  expect((transport.picture()!.image as HTMLVideoElement).currentTime).toBeGreaterThan(0.5)
+  expect((transport.picture()!.image as HTMLVideoElement).currentTime).toBeLessThan(0.75)
+  expect((transport.picture()!.image as HTMLVideoElement).muted).toBe(false)
   transport.seek(1)
-  const restored = transport.picture()!.image
+  const restored = transport.picture()!.image as HTMLVideoElement
   restored.currentTime = 0.249999
   restored.dispatchEvent(new Event('timeupdate'))
   expect(transport.frame()).toBe(1)
@@ -277,11 +277,13 @@ it('steps saved files with decoded positions instead of their average frame rate
     this.dispatchEvent(new Event('play'))
   })
   const times = [0, 0.08, 0.31, 0.36, 0.92]
+  let lastFrame: Promise<void> | undefined
   const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.96 }, {
     url: '/api/assets/source/video?edits=%5B%5D',
     fetch: async (url) => {
       const selector = new URL(url, 'http://engine').searchParams.get('frame')!
       const index = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
+      if (index === 4) await lastFrame
       return new Response(new Uint8Array([index]), { headers: {
         'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(times[index]),
       } })
@@ -305,6 +307,64 @@ it('steps saved files with decoded positions instead of their average frame rate
   click('Play video')
   expect(video.currentTime).toBe(0.31)
   expect(video.paused).toBe(false)
+  let native!: HTMLVideoElement
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) {
+    native = this
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: 0.96 }, readyState: { configurable: true, value: 2 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+    this.dispatchEvent(new Event('loadeddata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(async function (this: HTMLImageElement) {
+    Object.defineProperties(this, {
+      naturalWidth: { configurable: true, value: 96 }, naturalHeight: { configurable: true, value: 64 },
+    })
+  })
+  let transport!: VideoTransport
+  const [range, setRange] = createSignal({ start: 0, end: 5 })
+  disposers.push(render(() => {
+    transport = createVideoTransport({ source: () => ({ src: '/incoming.mp4', sourceFps: 25, fps: 25,
+      sourceBox: { x: 0, y: 0, width: 96, height: 64 }, inspection }), playback: () => undefined, range })
+    return null
+  }, root))
+  native.currentTime = 0.30
+  transport.step(1)
+  await vi.waitFor(() => expect(transport.frame()).toBe(2))
+  expect(transport.picture()!.image).toBeInstanceOf(HTMLImageElement)
+  expect(transport.position()).toBe(0.31)
+  expect(native.currentTime).toBe(0.31)
+  expect(native.paused).toBe(true)
+  transport.step(1)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+  transport.step(-1)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.31))
+  await transport.play()
+  expect(native.currentTime).toBe(0.31)
+  expect(native.paused).toBe(false)
+  native.currentTime = 0.6
+  native.dispatchEvent(new Event('timeupdate'))
+  expect(native.currentTime).toBe(0.6)
+  expect(native.paused).toBe(false)
+  transport.setLoop(false)
+  native.currentTime = 0.96
+  native.dispatchEvent(new Event('timeupdate'))
+  expect(native.currentTime).toBe(0.92)
+  expect(transport.frame()).toBe(4)
+  expect(native.paused).toBe(true)
+  transport.step(-1)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+  const delayed = deferred<void>()
+  lastFrame = delayed.promise
+  transport.step(1)
+  setRange({ start: 1, end: 3 })
+  delayed.resolve()
+  await vi.waitFor(() => expect(transport.position()).toBe(0.31))
+  expect(transport.frame()).toBe(2)
+  expect(transport.atLast()).toBe(true)
+  transport.step(-1)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.08))
+  expect(transport.atFirst()).toBe(true)
 })
 
 it('selects the first frame with Home when playback is already at zero', async () => {

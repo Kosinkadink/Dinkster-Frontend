@@ -107,6 +107,7 @@ export async function openEditorPicture(app: AppState, tab: Tab, at: EditorInput
   if (!current() || !peek.available || !['IMAGE', 'MASK', 'VIDEO'].includes(peek.descriptor.typeId)) return undefined
   const video = peek.descriptor.typeId === 'VIDEO'
   const facts = video ? videoTiming(peek.descriptor.meta) : undefined
+  const frameInfo = peek.renditions.find((entry) => entry.kind === 'frame' && entry.parameters?.includes('frame') && entry.mime === 'image/png')
   const playable = peek.renditions.find((entry) => entry.kind === 'preview' && entry.mime === 'video/mp4')
   if (video && playable && facts?.fps && facts.duration) {
     const { fps, duration } = facts
@@ -126,8 +127,21 @@ export async function openEditorPicture(app: AppState, tab: Tab, at: EditorInput
         retained = true
         signal.addEventListener('abort', () => URL.revokeObjectURL(src), { once: true })
         return { src, video: true, sourceFps: fps, duration, count: facts.frameCount,
+          inspection: { ...facts, index: 0, count: 1, canSelectFrame: frameInfo !== undefined,
+            request: async (kind, options) => {
+              if (!current() || kind !== 'frame' || frameInfo === undefined) return {
+                available: false as const, status: 406, reason: 'unadvertised-rendition', error: 'Incoming frame is unavailable',
+              }
+              const result = await values.rendition(query, 'frame', { ...options, descriptor: peek.descriptor,
+                ...(frameInfo.version === undefined ? {} : { rendererVersion: frameInfo.version }) })
+              if (!current() || result.available && result.fingerprint !== peek.descriptor.fingerprint) return {
+                available: false as const, status: 409, reason: 'stale-value', error: 'Incoming frame is out of date',
+              }
+              return result
+            },
+            select: async () => { throw new Error('An editor has one incoming video') } },
           media: { width, height, box: { x: 0, y: 0, width: decoded.width, height: decoded.height },
-            frames: undefined, fps } }
+            frames: undefined, fps } } satisfies MediaPictureSource
       } finally {
         if (!retained) URL.revokeObjectURL(src)
       }

@@ -278,7 +278,7 @@ export function CanvasMediaPicture(props: {
   src: string; video: boolean; sourceBox: CanvasCropBox
   fallbackSrc?: string | undefined
   /** Use the player's pixels instead of creating a second playback element. */
-  picture?: (() => { readonly image: HTMLVideoElement; readonly sourceBox: CanvasCropBox; readonly revision: number } | undefined) | undefined
+  picture?: (() => { readonly image: HTMLVideoElement | HTMLImageElement; readonly sourceBox: CanvasCropBox; readonly revision: number } | undefined) | undefined
   frames?: readonly number[] | undefined; sourceFps?: number | undefined; fps?: number | undefined
   playing?: boolean; start?: number; end?: number; seek?: number | undefined; children?: JSX.Element
   checker?: boolean
