@@ -534,7 +534,7 @@ describe('Board workspace collaboration', () => {
     expect(await app.boards.placeMedia(reopened.id, source, point)).toEqual([])
     expect(reopened.session.doc.order).toEqual(['card'])
     expect(reopened.session.doc.runs?.['native-run']?.items).toEqual(ids)
-    await expect(app.boards.placeMedia(reopened.id, { ...source, baseUrl: 'http://other' }, point)).rejects.toThrow('project and backend')
+    await expect(app.boards.placeMedia(reopened.id, { ...source, baseUrl: 'http://other' }, point)).rejects.toThrow('project and machine')
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
     vi.mocked(connection.checkAssetAvailability).mockImplementation(async (digests) => {
@@ -564,8 +564,8 @@ describe('Board workspace collaboration', () => {
       width: 300, height: 600, origin: { kind: 'produced' } },
     { digest: `blake3:${'2'.repeat(64)}`, name: 'Sound', mediaType: 'audio/wav' }]
     const source = { project: activeProjectId(), baseUrl: entry.baseUrl, assets }
-    await expect(app.boards.placeMedia(entry.id, { ...source, project: 'other-project' }, { x: 17, y: 29 })).rejects.toThrow('project and backend')
-    await expect(app.boards.placeMedia(entry.id, { ...source, baseUrl: 'http://elsewhere' }, { x: 17, y: 29 })).rejects.toThrow('project and backend')
+    await expect(app.boards.placeMedia(entry.id, { ...source, project: 'other-project' }, { x: 17, y: 29 })).rejects.toThrow('project and machine')
+    await expect(app.boards.placeMedia(entry.id, { ...source, baseUrl: 'http://elsewhere' }, { x: 17, y: 29 })).rejects.toThrow('project and machine')
     const placing = app.boards.placeMedia(entry.id, source, { x: 17, y: 29 })
     assets[0]!.origin!.kind = 'changed by caller'
     release()
