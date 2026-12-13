@@ -6,7 +6,8 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { compile, documentResolver, scopeClosure, type CompileInput } from '../src/compile/compile.js'
+import { compile, compilePart, documentResolver, scopeClosure, type CompileInput, type PartCompileSummary } from '../src/compile/compile.js'
+import { documentOfParts, workflowPartsWith } from '../src/compile/workflow-parts.js'
 import { semanticHashOf, sha256Hex } from '../src/compile/hash.js'
 import type { ExecutionScope } from '../src/compile/artifact.js'
 import { boundaryOf } from '../src/format/document.js'
@@ -62,6 +63,30 @@ describe('golden pairs', () => {
       expect(problem?.message).toBe(reason)
       expect(problem?.anchor?.occurrence?.node).toBe('n1')
     }
+  })
+  it('compiles one wired part alone as the whole workflow reads it, told whether the rest has an output node', () => {
+    const minimal = loadWorkflow('minimal')
+    const graph = minimal.graphs[minimal.root]!
+    const stray = { ...graph.nodes['n1']!, id: asNodeId('stray'), type: 'NotInTheCatalog', values: {} }
+    const document: WorkflowDocument = { ...minimal, graphs: { ...minimal.graphs, [minimal.root]: { ...graph, nodes: { ...graph.nodes, stray } } } }
+    const resolve: CompileInput['resolve'] = (type) => {
+      const schema = backendResolve(type)
+      return schema === undefined || type !== 'CLIPTextEncode' ? schema : { ...schema, isOutputNode: true }
+    }
+    const input = { ...compileInput(document, { kind: 'full' }, resolve), graphFeatures: ['regions', 'typedLiteral'] }
+    // The whole workflow runs: nothing its output node needs reaches the stray node.
+    expect(compile(input).ok).toBe(true)
+    const [alone, ...others] = workflowPartsWith(document, (_def, node) => node.id === 'stray')
+    expect(others).toEqual([])
+    const strayOnly = { ...input, document: documentOfParts(document, [alone!]) }
+    const errorsOf = (summary: PartCompileSummary) => summary.diagnostics.filter((diagnostic) => diagnostic.severity === 'error').map((diagnostic) => diagnostic.code)
+    const withOutputsElsewhere = compilePart(strayOnly, true)
+    expect(withOutputsElsewhere).toMatchObject({ stage: 'done', hasOutputs: false })
+    expect(errorsOf(withOutputsElsewhere)).toEqual([])
+    // With no output node anywhere every node counts, and an unknown node is an error.
+    expect(errorsOf(compilePart(strayOnly, false))).toEqual(['compile.schema.unknown'])
+    const rest = workflowPartsWith(document, (_def, node) => node.id !== 'stray')
+    expect(compilePart({ ...input, document: documentOfParts(document, rest) }, false)).toMatchObject({ stage: 'done', hasOutputs: true, diagnostics: [] })
   })
   it.each([false, true])('checks resident process affinity before submit (shared=%s)', (shared) => {
     const document = loadWorkflow('minimal')

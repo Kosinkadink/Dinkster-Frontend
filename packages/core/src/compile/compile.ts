@@ -801,6 +801,34 @@ export function compile(input: CompileInput): CompileResult {
   return compileImpl(input, false).result
 }
 
+/** How far a compile got before it stopped: each stage ends at the first error found by then. */
+export type CompileStage = 'regions' | 'lowered' | 'checked' | 'graph' | 'done'
+
+interface PartCompile {
+  readonly outputsElsewhere: boolean
+  stage: CompileStage
+  hasOutputs: boolean
+}
+
+/** What one compile of some wired parts of a workflow says about the compile of the whole workflow. */
+export interface PartCompileSummary {
+  readonly stage: CompileStage
+  /** Whether the parts hold an output node. */
+  readonly hasOutputs: boolean
+  readonly diagnostics: readonly Diagnostic[]
+}
+
+/**
+ * Compile a document that holds only some wired parts of a workflow, for the whole run. Nothing is wired from one part
+ * to another, so the compile of the whole workflow reads a part only through how far its compile gets, whether it holds
+ * an output node, and its diagnostics; the rest of the workflow reaches a part only through `outputsElsewhere`.
+ */
+export function compilePart(input: CompileInput, outputsElsewhere: boolean): PartCompileSummary {
+  const part: PartCompile = { outputsElsewhere, stage: 'done', hasOutputs: false }
+  const { result } = compileImpl({ ...input, scope: { kind: 'full' } }, false, undefined, part)
+  return { stage: part.stage, hasOutputs: part.hasOutputs, diagnostics: result.ok ? [] : result.diagnostics }
+}
+
 /** A field a primitive's value reaches, found by the fed-fields query. */
 interface FedConsumer {
   readonly sources: readonly ControllerInputSource[]
@@ -829,12 +857,13 @@ interface CompileTraversalResult {
  *
  * A would-run artifact must be DISCARDED and never submitted.
  */
-function compileImpl(input: CompileInput, wouldRun: boolean): CompileTraversalResult
+function compileImpl(input: CompileInput, wouldRun: boolean, typeSolver?: undefined, part?: PartCompile): CompileTraversalResult
 function compileImpl(input: FedFieldsQuery, wouldRun: boolean, typeSolver?: ReturnType<typeof occurrenceTypeSolver>): { consumers: readonly FedConsumer[] }
 function compileImpl(
   input: CompileInput | FedFieldsQuery,
   wouldRun: boolean,
   typeSolver?: ReturnType<typeof occurrenceTypeSolver>,
+  part?: PartCompile,
 ): CompileTraversalResult | { consumers: readonly FedConsumer[] } {
   const doc = input.document
   const queryingSources = 'query' in input
@@ -1034,6 +1063,7 @@ function compileImpl(
   }
   scanRegions(doc.root, [], new Set())
   if (!queryingSources && diags.some((diagnostic) => diagnostic.severity === 'error')) {
+    if (part !== undefined) part.stage = 'regions'
     return { result: { ok: false, diagnostics: diags } }
   }
   // -- Occurrence contexts
@@ -3116,10 +3146,13 @@ function compileImpl(
       })
       .map((fn) => fn.runtimeId)
     requested = roots
-    const derived = liveness.derive(flat, roots.length > 0 ? roots : [...flat.keys()], wouldRunInputEdges)
+    // A part of a workflow compiled alone is told whether the rest has an output node: with one, a part without its own runs nothing.
+    const anyOutputs = roots.length > 0 || part?.outputsElsewhere === true
+    if (part !== undefined) part.hasOutputs = roots.length > 0
+    const derived = liveness.derive(flat, anyOutputs ? roots : [...flat.keys()], wouldRunInputEdges)
     successfulDestinations = derived.successfulDestinations
-    included = roots.length > 0 ? derived.included : new Set(flat.keys())
-    if (roots.length === 0) demoteOutOfScopeUnknownSchema = false
+    included = anyOutputs ? derived.included : new Set(flat.keys())
+    if (!anyOutputs) demoteOutOfScopeUnknownSchema = false
     inactiveExclusive = derived.inactiveExclusive
     if (regions.size > 0) {
       dinksterTargets = roots.filter((runtimeId) => {
@@ -3283,6 +3316,7 @@ function compileImpl(
     diags.push(...scoped)
   }
   if (diags.some((diagnostic) => diagnostic.severity === 'error')) {
+    if (part !== undefined) part.stage = 'lowered'
     return { result: { ok: false, diagnostics: diags } }
   }
 
@@ -3415,7 +3449,10 @@ function compileImpl(
         })] : []))
   diags.push(...missingCarriedOutputs)
   const errors = diags.filter((d) => d.severity === 'error')
-  if (errors.length > 0 || missingCarriedOutputs.length > 0) return { result: { ok: false, diagnostics: diags } }
+  if (errors.length > 0 || missingCarriedOutputs.length > 0) {
+    if (part !== undefined) part.stage = 'checked'
+    return { result: { ok: false, diagnostics: diags } }
+  }
 
   // -- Assemble artifact -------------------------------------------------------
 
@@ -3893,6 +3930,7 @@ function compileImpl(
     }
   }
   if (diags.some((diagnostic) => diagnostic.severity === 'error')) {
+    if (part !== undefined) part.stage = 'graph'
     return { result: { ok: false, diagnostics: diags } }
   }
 
