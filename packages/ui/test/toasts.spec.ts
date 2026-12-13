@@ -60,6 +60,16 @@ test('the stack keeps staying notices visible, unfolds on request, and clears wi
   await expect(visible).toHaveCount(3)
   await expect(visible.filter({ hasText: 'Run refused' })).toHaveCount(3)
   await expect(stack.getByRole('button', { name: '2 more', exact: true })).toBeVisible()
+
+  await page.setViewportSize({ width: 390, height: 300 })
+  await stack.getByRole('button', { name: '2 more', exact: true }).click()
+  const fold = stack.getByRole('button', { name: 'Show fewer', exact: true })
+  const header = page.getByRole('banner')
+  expect((await fold.boundingBox())!.y).toBeGreaterThanOrEqual((await header.boundingBox())!.y + (await header.boundingBox())!.height)
+  await fold.click()
+  await expect(visible).toHaveCount(3)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  expect((await stack.boundingBox())!.y + (await stack.boundingBox())!.height).toBe(888)
 })
 
 test('timed toasts hold their remaining lifetime on focus while refused and adjusted notices stay', async ({ page }) => {
