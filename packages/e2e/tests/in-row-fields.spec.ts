@@ -502,6 +502,7 @@ test('promoted representations and Inputs edits stay with the entered instance t
   await page.getByRole('button', { name: 'Display Slider', exact: true }).click()
   await page.getByRole('option', { name: 'Number', exact: true }).click()
   await page.keyboard.press('Escape')
+  await expect.poll(panelRow).toMatchObject({ value: 12, view: 'core.number' })
   await openPanel()
   await field(page).fill('18')
   await page.keyboard.press('Enter')
