@@ -128,6 +128,35 @@ async function capture(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(proofDir, `${name}.png`), animations: 'disabled', fullPage: true })
 }
 
+test('Runs names singular and plural executed counts without an empty cache suffix', async ({ page }) => {
+  await installFixture(page)
+  await page.route('/api/history*', (route) => route.fulfill({ json: {
+    records: [records[16], records[7]],
+  } }))
+  await page.route(/\/api\/(?:history|jobs\/by-ref)\/[^/?]+/, (route) => {
+    const runId = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop()!)
+    return route.fulfill({ json: { ...records.find((record) => record.runId === runId), jobRef: runId, outputs: {}, nodes: {} } })
+  })
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await chooseRunScope(page, 'all')
+  const entries = page.getByTestId('runs-panel').getByRole('listbox', { name: 'Runs results', exact: true }).getByTestId('collection-entry')
+  await expect(entries).toHaveCount(2)
+  for (const [index, text, picture] of [
+    [16, '1 node ran', 'runs-single-zero-cache'],
+    [7, '2 nodes ran, 3 from cache', 'runs-plural-cached'],
+  ] as const) {
+    const entry = entries.filter({ has: page.locator(`[data-job^="job-${index}-"]`) })
+    await entry.click()
+    await expect(entry.getByTestId('chosen-run')).toBeVisible()
+    await entry.getByRole('button', { name: /^More for / }).click()
+    await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
+    await capture(page, picture)
+    await expect(entry.getByTestId('chosen-run-details').locator('dd').filter({ hasText: 'ran' })).toHaveText(text)
+    await expect(entry.getByTestId('chosen-run')).not.toContainText('0 from cache')
+  }
+})
+
 test('activity model remains truthful and usable across wide, narrow, and zoom-equivalent states', async ({ page }) => {
   await installFixture(page)
   await page.emulateMedia({ reducedMotion: 'reduce' })
