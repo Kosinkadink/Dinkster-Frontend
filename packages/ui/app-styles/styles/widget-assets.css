@@ -276,6 +276,7 @@
 .asset-rail-details dt { color: var(--dinkster-text-muted); }
 .asset-rail-details dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .asset-rail-details .asset-digest { grid-column: 1 / -1; }
+.asset-rail-details .dinkster-path-field > .dinkster-button { font-size: var(--dinkster-type-metadata-size); }
 .asset-browser-selection .asset-rail-details > dl { grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .asset-browser-selection .asset-rail-details dd { margin-bottom: var(--dinkster-space-4); }
 .asset-digest-value { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: var(--dinkster-space-4); }

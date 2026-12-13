@@ -14,6 +14,18 @@ test('path disclosures preserve their label and copy the whole value without cha
     const facts = page.getByRole('group', { name: 'Folder paths', exact: true })
     const path = facts.locator('code').first()
     const trigger = facts.getByRole('button', { name: full, exact: true })
+    await trigger.evaluate((element) => { element.style.width = '220px' })
+    await expect(path.locator('[aria-hidden="true"]')).toHaveText('.../dinkster/nightly')
+    const gap = await trigger.evaluate((element) => {
+      const label = element.querySelector('.dinkster-path [aria-hidden="true"]')!
+      const range = document.createRange()
+      range.selectNodeContents(label)
+      return element.querySelector('.dinkster-icon')!.getBoundingClientRect().left - range.getBoundingClientRect().right
+    })
+    expect(gap).toBeGreaterThanOrEqual(0)
+    expect(gap).toBeLessThanOrEqual(4.5)
+    await trigger.evaluate((element) => { element.style.width = '' })
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     await expect(path.getByText(/^(\/home(?:\/[^/]+)*\/)?\.\.\..*\/nightly$/).filter({ visible: true })).toBeVisible()
     const label = (await path.textContent())!
     await page.getByRole('button', { name: 'Workflow overview', exact: true }).focus()

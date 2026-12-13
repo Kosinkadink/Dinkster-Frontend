@@ -520,10 +520,6 @@ function ProductPathText(props: { value: string; tooltip?: string; passive?: boo
           : (start ? value.slice(0, folders[start]!.index) : '') +
             '...' + value.slice(folders[end - 1]!.index + folders[end - 1]![0].length)
       if (folders.length > 1 && fits(candidate(0, tail))) fitted = candidate(0, tail)
-      if (folders.length > 1 && fits(candidate(1, tail))) {
-        head = 1
-        fitted = candidate(head, tail)
-      }
       while (tail > head && fits(candidate(head, tail - 1))) {
         tail--
         fitted = candidate(head, tail)
@@ -556,9 +552,14 @@ function ProductPathText(props: { value: string; tooltip?: string; passive?: boo
   onMount(() => {
     const observer = new ResizeObserver(([entry]) => {
       available = entry?.contentRect.width ?? 0
+      if (props.passive) {
+        const button = path.parentElement!
+        const icon = button.querySelector('.dinkster-icon')!
+        available -= icon.getBoundingClientRect().width + parseFloat(getComputedStyle(button).columnGap)
+      }
       measure()
     })
-    observer.observe(path)
+    observer.observe(props.passive ? path.parentElement! : path)
     // Reading fonts.ready flushes layout; share it across mounted paths.
     void (pathFontsReady ??= document.fonts?.ready)?.then(measure)
     onCleanup(() => observer.disconnect())

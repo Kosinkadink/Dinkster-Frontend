@@ -1400,9 +1400,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-project-fact-value:has(.dinkster-path) > .dinkster-page-load-answer { display: block; }
 .dinkster-path { position: relative; display: block; min-width: 0; overflow: clip; font: inherit; font-family: var(--dinkster-font-mono); white-space: pre; user-select: text; }
 .dinkster-path-field { display: block; min-width: 0; }
-.dinkster-path-field > .dinkster-button { justify-content: space-between; width: 100%; min-width: 0; min-height: var(--dinkster-space-24); padding: 0 var(--dinkster-space-8); border-color: var(--dinkster-border-subtle); background: var(--dinkster-surface-field); color: var(--dinkster-text-secondary); }
+.dinkster-path-field > .dinkster-button { justify-content: flex-start; gap: var(--dinkster-space-4); width: 100%; min-width: 0; min-height: var(--dinkster-space-24); padding: 0 var(--dinkster-space-8); border-color: var(--dinkster-border-subtle); background: var(--dinkster-surface-field); color: var(--dinkster-text-secondary); }
 .dinkster-path-field > .dinkster-button[aria-expanded='true'] { border-color: var(--dinkster-accent-border); color: var(--dinkster-text-primary); }
-.dinkster-path-field > .dinkster-button > .dinkster-path { flex: 1; text-align: start; }
+.dinkster-path-field > .dinkster-button > .dinkster-path { flex: 0 1 auto; text-align: start; }
 :is(.dinkster-list[data-variant='cards'] .dinkster-path-field, .dinkster-path-field[data-plain]) > .dinkster-button { padding-inline: 0; border: 0; background: transparent; }
 :is(.dinkster-list[data-variant='cards'] .dinkster-path-field, .dinkster-path-field[data-plain]) > .dinkster-button[aria-expanded='true'] { color: var(--dinkster-accent-foreground); }
 .dinkster-path-input { display: grid; min-width: 0; }
