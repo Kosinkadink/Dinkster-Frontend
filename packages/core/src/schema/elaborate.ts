@@ -859,6 +859,7 @@ export interface ElaborateOptions {
   /** Held media facts. Sizes are width x height text for each ordered list item. */
   readonly inputFacts?: (path: string) => (Readonly<Partial<Record<FileFactName, number>>> & {
     readonly sizes?: readonly string[]
+    readonly clipCount?: number
     /** Picture frames covered by each temporal latent cell, including zero-frame guides. */
     readonly frameSizes?: readonly number[]
     readonly kind?: string
@@ -2083,7 +2084,7 @@ function elaboratePass(
       const value = valueOf(name)
       return isAssetRefValue(value) ? value.digest : undefined
     })
-    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes', 'frame_sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
+    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes', 'clip_count', 'frame_sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
       const value = valueOf(name)
       const path = where.get(name)
       const reference = fixed.get(name)
@@ -2091,6 +2092,8 @@ function elaboratePass(
       const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
       if (path !== undefined && reference === undefined && !linked(path) && value == null && held === undefined) readEmpty = path
       if (fact === 'sizes') return held?.sizes
+      if (fact === 'clip_count') return held?.clipCount !== undefined && Number.isSafeInteger(held.clipCount) && held.clipCount >= 0
+        ? BigInt(held.clipCount) : undefined
       if (fact === 'frame_sizes') return held?.frameSizes?.every(size => Number.isSafeInteger(size) && size >= 0)
         ? held.frameSizes.map(size => BigInt(size)) : undefined
       if (fact === 'kind' && held?.kind !== undefined) return held.kind

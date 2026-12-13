@@ -903,6 +903,46 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
   }
 })
 
+test('a filtered menu retains its keyboard choice when catalog facts arrive', async ({ page }) => {
+  await page.goto('/?theme=dark#menu-filter')
+  const result = await build({
+    configFile: false,
+    plugins: [solid()],
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/menu-refresh.tsx', import.meta.url)),
+      name: 'menuRefresh', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(result) ? result[0] : result
+  if (!output || !('output' in output)) throw new Error('Missing menu refresh bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing menu refresh script')
+  await page.addScriptTag({ content: script.code })
+  await page.evaluate(() => {
+    const fixture = window as typeof window & {
+      menuRefresh: { mount: () => { refresh: () => void } }
+      refreshMenu: () => void
+    }
+    fixture.refreshMenu = fixture.menuRefresh.mount().refresh
+  })
+  const trigger = page.getByRole('button', { name: 'Choose a source', exact: true })
+  await trigger.click()
+  const input = page.getByRole('textbox', { name: 'Filter sources', exact: true })
+  const active = page.getByRole('menu').locator('[data-active]')
+  await input.press('ArrowDown')
+  await expect(active).toHaveAccessibleName('Audio')
+  await page.evaluate(() => (window as typeof window & { refreshMenu: () => void }).refreshMenu())
+  await expect(page.getByRole('menuitem', { name: 'Audio', exact: true })).toHaveAccessibleDescription('Catalog ready')
+  await expect(active).toHaveAccessibleName('Audio')
+  await expect(input).toBeFocused()
+  await input.fill('Image')
+  await expect(active).toHaveAccessibleName('Image')
+  await input.press('Escape')
+  await trigger.click()
+  await expect(input).toHaveValue('')
+  await expect(active).toHaveAccessibleName('Image')
+})
+
 test('described menu choices keep separate accessible descriptions, checks and ordinary item behavior', async ({ page }) => {
   for (const theme of ['dark']) {
     for (const width of [1280, 390]) {
