@@ -5,17 +5,24 @@ import { expect, nativeTest as test, skipWithoutNativeCatalog, waitForWorkspaceR
 async function paintNode(page: Page, width?: number): Promise<{
   calls: string[]
   nodeWidth: number
+  minimumWidth: number
   clip: { x: number; y: number; width: number; height: number }
 }> {
-  return page.evaluate((nodeWidth) => {
-    const test = window.__dinksterTest!
-    const tab = test.app.activeTab()!
-    if (nodeWidth !== undefined) {
-      test.app.activeTab()!.store.dispatch({
+  if (width !== undefined) {
+    await page.evaluate((nodeWidth) => {
+      const tab = window.__dinksterTest!.app.activeTab()!
+      tab.store.dispatch({
         command: 'view.setNodeSize',
         params: { graphId: tab.store.doc.root, nodeId: 'loader', size: { width: nodeWidth, height: 100 } },
       })
-    }
+    }, width)
+    await expect.poll(() => page.evaluate((requested) => {
+      const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'loader')!
+      return node.layout.width === Math.max(requested, node.layout.minWidth)
+    }, width)).toBe(true)
+  }
+  return page.evaluate(() => {
+    const test = window.__dinksterTest!
     const calls: string[] = []
     const restore = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
       const original = prototype.fillText
@@ -39,6 +46,7 @@ async function paintNode(page: Page, width?: number): Promise<{
     return {
       calls,
       nodeWidth: node.layout.width,
+      minimumWidth: node.layout.minWidth,
       clip: {
         x: canvas.left + (node.x - 8) * viewport.scale + viewport.x,
         y: canvas.top + (node.y - 8) * viewport.scale + viewport.y,
@@ -46,7 +54,7 @@ async function paintNode(page: Page, width?: number): Promise<{
         height: (node.layout.height + 16) * viewport.scale,
       },
     }
-  }, width)
+  })
 }
 
 test.beforeEach(async ({ page, request }, testInfo) => {
@@ -82,7 +90,7 @@ test('ASSET rows preserve readable labels and fit long filenames', async ({ page
   })
 
   const narrow = await paintNode(page, 160)
-  expect(narrow.nodeWidth).toBe(160)
+  expect(narrow.nodeWidth).toBe(narrow.minimumWidth)
   expect(narrow.calls).toContain('ckpt name')
   await test.info().attach('asset-label-narrow-width', {
     body: await page.screenshot({ clip: narrow.clip, animations: 'disabled' }),
@@ -109,23 +117,27 @@ test('ASSET rows preserve readable labels and fit long filenames', async ({ page
       },
     })).ok
   }, longName)).toBe(true)
+  await expect.poll(() => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'loader')!
+    return (node.node.values.ckpt_name as { name?: string } | undefined)?.name
+  })).toBe(longName)
   const populated = await paintNode(page, 140)
-  expect(populated.nodeWidth).toBe(140)
+  expect(populated.nodeWidth).toBe(populated.minimumWidth)
+  await test.info().attach('asset-long-value-narrow-width', {
+    body: await page.screenshot({ clip: populated.clip, animations: 'disabled' }),
+    contentType: 'image/png',
+  })
   expect(populated.calls).not.toContain(longName)
   // The extension cannot fit; retain a readable beginning instead.
   const narrowName = populated.calls.find((call) => call.startsWith('this'))
   expect(narrowName).toMatch(/^this.*\.\.\.$/)
   expect(longName.startsWith(narrowName!.slice(0, -3))).toBe(true)
-  await test.info().attach('asset-long-value-narrow-width', {
-    body: await page.screenshot({ clip: populated.clip, animations: 'disabled' }),
-    contentType: 'image/png',
-  })
-
   const populatedWide = await paintNode(page, 320)
   expect(populatedWide.nodeWidth).toBe(320)
   expect(populatedWide.calls).not.toContain(longName)
   const fileName = populatedWide.calls.find((call) => call.endsWith('.safetensors'))
   expect(fileName).toMatch(/^this-.*\.\.\..+\.safetensors$/)
+  expect(fileName!.replace('...', '').length).toBeGreaterThan(narrowName!.replace('...', '').length)
   const [beginning, ending] = fileName!.split('...')
   expect(longName.startsWith(beginning!)).toBe(true)
   expect(longName.endsWith(ending!)).toBe(true)
