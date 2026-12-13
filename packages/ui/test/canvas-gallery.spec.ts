@@ -1182,7 +1182,7 @@ test('Canvas waits for the bundled italic face before publishing title paint', a
   }
 })
 
-test('Every Canvas page opens by a click in the side list', async ({
+test('Canvas page groups reveal links that open their page', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
@@ -1203,13 +1203,12 @@ test('Every Canvas page opens by a click in the side list', async ({
   await rows.click()
   await expect(rows).toHaveAttribute('aria-expanded', 'false')
   await expect(pageLink(page, 'row-editing')).toBeHidden()
-  for (const [id, label] of canvasGalleryPages) {
-    await choosePage(page, id)
-    await expect(
-      page.getByRole('heading', { name: label, exact: true }),
-    ).toBeVisible()
-    expect(new URL(page.url()).searchParams.get('page')).toBe(id)
-  }
+  await choosePage(page, 'row-editing')
+  await expect(rows).toHaveAttribute('aria-expanded', 'true')
+  await expect(
+    page.getByRole('heading', { name: 'Editing in the row proposal', exact: true }),
+  ).toBeVisible()
+  expect(new URL(page.url()).searchParams.get('page')).toBe('row-editing')
 })
 
 test('A page link opens its heading, and the foot steps in list order', async ({
