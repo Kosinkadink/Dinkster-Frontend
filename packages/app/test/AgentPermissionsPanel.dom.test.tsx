@@ -86,7 +86,7 @@ describe('AgentPermissionsPanel', () => {
       fail(new Error('unreachable'))
       await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions'))
       expect(root.querySelector('[data-testid="connect-agent"]')).not.toBeNull()
-      button('Try again').click()
+      button('Retry').click()
       await flush()
       const delegation: Delegation = { id: 'first', displayName: 'Known delegation', kind: 'agent', scope: 'shared', sessionId: null }
       answer([delegation])
@@ -118,7 +118,7 @@ describe('AgentPermissionsPanel', () => {
       expect(root.querySelector('#delegate-name')).toBe(name)
       expect(name.value).toBe('Keep my draft')
       expect(document.activeElement).toBe(name)
-      root.querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
+      root.querySelector<HTMLButtonElement>('[aria-label="Retry"]')!.click()
       await flush()
       const oldAnswer = answer
       connection.fetchPrincipals.mockResolvedValue([agent({ principalId: 'new-agent', categories: { execute: true } })])
@@ -145,7 +145,7 @@ describe('AgentPermissionsPanel', () => {
         await flush()
         await vi.waitFor(() => expect(root.textContent).toContain(status === 503
           ? 'Could not load agent permissions' : 'You do not have access to agent permissions'))
-        expect(button('Try again') !== undefined).toBe(status === 503)
+        expect(button('Retry') !== undefined).toBe(status === 503)
         expect(root.querySelector('[data-testid="agent-permissions"]')).toBeNull()
       }
     } finally { unmount() }

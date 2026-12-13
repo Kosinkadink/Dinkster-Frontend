@@ -55,7 +55,7 @@ it('keeps saved input labels when a replacement is refused, just as when its rul
     expect(present.values).toEqual(absent.values)
     expect(present.ext?.['importer.rawWidgetValues']).toEqual([7, 14])
     expect(present.ext?.['importer.inputs']).toEqual(absent.ext?.['importer.inputs'])
-    expect(present.ext?.['importer.inputs']).toEqual({ type: 'SavedPaste',
+    expect(present.ext?.['importer.inputs']).toEqual({ type: 'SavedPaste', name: 'SavedPaste',
       labels: Object.fromEntries(inputs.map(({ name }) => [name, name])) })
   }
 })
