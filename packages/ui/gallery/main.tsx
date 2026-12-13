@@ -204,8 +204,15 @@ function SegmentedStates() {
   const [scope, setScope] = createSignal('all')
   const [range, setRange] = createSignal('day')
   const [view, setView] = createSignal('list')
+  const [breakpoint, setBreakpoint] = createSignal('desktop')
   return (
     <>
+    <Section title="Layout choice" components="ProductButton">
+      <div class="dinkster-actions" role="group" aria-label="Layout breakpoint">
+        <ProductButton density="panel" data-toggle="" aria-pressed={breakpoint() === 'desktop'} onClick={() => setBreakpoint('desktop')}>Desktop</ProductButton>
+        <ProductButton density="panel" data-toggle="" aria-pressed={breakpoint() === 'mobile'} onClick={() => setBreakpoint('mobile')}>Mobile</ProductButton>
+      </div>
+    </Section>
     <Section title="Unavailable choices" components="ProductSegmented">
       <div><ProductSegmented label="Runs scope" value={scope()} onChange={setScope} options={[
         { value: 'workflow', label: 'This workflow', disabled: 'A page is in front, not a workflow.' },

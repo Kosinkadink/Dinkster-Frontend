@@ -90,7 +90,7 @@ for (const control of [
   })
 }
 
-test('independent toggle buttons stay cyan while on and keep their labels and widths', async ({ page }) => {
+test('pressed buttons stay cyan while on and keep their labels and widths', async ({ page }) => {
   await page.goto('/#controls')
   for (const label of ['Loop media', 'Loop outlined media', 'Loop quiet media']) {
     const button = page.getByRole('button', { name: label, exact: true })
@@ -114,6 +114,21 @@ test('independent toggle buttons stay cyan while on and keep their labels and wi
     await expect(button).toBeDisabled()
     await expect(button).toHaveAttribute('aria-pressed', 'true')
     await expect(button).toHaveCSS('color', 'rgb(50, 230, 197)')
+  }
+  await page.goto('/#segmented-states')
+  const desktop = page.getByRole('button', { name: 'Desktop', exact: true })
+  const mobile = page.getByRole('button', { name: 'Mobile', exact: true })
+  const widths = await Promise.all([desktop, mobile].map(async (button) => (await button.boundingBox())!.width))
+  for (const [selected, other] of [[desktop, mobile], [mobile, desktop], [desktop, mobile]]) {
+    await selected.click()
+    await page.mouse.move(0, 0)
+    await expect(selected).toHaveAttribute('aria-pressed', 'true')
+    await expect(selected).toHaveCSS('color', 'rgb(50, 230, 197)')
+    await expect(other).toHaveAttribute('aria-pressed', 'false')
+    await expect(other).not.toHaveCSS('color', 'rgb(50, 230, 197)')
+    for (const [index, button] of [desktop, mobile].entries()) {
+      expect((await button.boundingBox())!.width).toBe(widths[index])
+    }
   }
 })
 

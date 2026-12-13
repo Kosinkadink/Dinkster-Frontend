@@ -42,7 +42,6 @@ const pressedSelections = new Set([
   ".asset-view-switch [aria-pressed='true']",
   ".asset-models .dinkster-models .dinkster-row:has(> .dinkster-row-heading > .dinkster-row-main[aria-pressed='true'])",
   ".asset-models .dinkster-models .dinkster-row-details .dinkster-row:has(> .dinkster-row-heading > .dinkster-row-main[aria-pressed='true'])",
-  ".app-layout-breakpoint-toggle .product-button[aria-pressed='true']:not(:disabled, [aria-disabled='true'])",
 ])
 const sharedFontShorthand =
   /^(?:(?:normal|italic|var\(--dinkster-weight-(?:regular|bold)\))\s+)?var\(--dinkster-type-[\w-]+-size\)(?:\s*\/\s*(?:var\(--dinkster-type-[\w-]+-line\)|(?:\d*\.)?\d+))?\s+var\(--dinkster-font-(?:family|mono)\)$/u
