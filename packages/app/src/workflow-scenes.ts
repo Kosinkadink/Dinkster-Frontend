@@ -239,7 +239,9 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
       storedValueProblem: (row, value) => ask('problem', [graphId, path, row, value]) as boolean,
       occurrenceView: occurrenceDynamicView(input.document, resolve, path, path.length === 0 ? graphId : input.document.root),
     }, path.length === 0 ? keeping?.prior.get(graphId)?.scene : undefined)
-    if (kept.keep !== undefined) keeping?.next.set(graphId, { ...keeping.next.get(graphId), scene: kept.keep })
+    // Only a picture seen directly starts from what the last one remembered. What a picture seen through a subgraph node
+    // remembers would never be read, and it holds every node of that picture with all that was worked out for it.
+    if (kept.keep !== undefined && path.length === 0) keeping?.next.set(graphId, { ...keeping.next.get(graphId), scene: kept.keep })
     const scene = kept.scene
     const outputTexts = input.importMirrorPreviews === undefined ? undefined : deriveSceneOverlays({
       scene, exec: undefined, graphId, doc: input.document, def: input.document.graphs[graphId],
@@ -254,6 +256,11 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
   if (usesNow !== undefined) {
     keeping?.next.set(input.document.root, { ...keeping.next.get(input.document.root),
       uses: { graphs: input.document.graphs, whole, schemas: input.schemas, views: input.document.view, byPath: usesNow } })
+  }
+  if (keeping !== undefined) {
+    // What the solves kept asks these solvers until the next call replaces them, and would hold all they solved here.
+    solvers.types.forget()
+    solvers.projection.forget()
   }
   keeping = undefined
   usesBefore = uses = changedParts = usesNow = undefined
