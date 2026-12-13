@@ -541,6 +541,7 @@ export function adminView(options: AdminOptions) {
                                 when={accounts().length}
                                 fallback={
                                   <ProductPanelMessage
+                                    tone="empty"
                                     message={
                                       answeredSearch()
                                         ? 'No matching accounts'
@@ -588,7 +589,7 @@ export function adminView(options: AdminOptions) {
                                 <Show
                                   when={invitations().length}
                                   fallback={
-                                    <ProductPanelMessage message="No invitations yet" />
+                                    <ProductPanelMessage tone="empty" message="No invitations yet" />
                                   }
                                 >
                                   <ProductList

@@ -1558,6 +1558,25 @@ test('an unavailable segmented choice keeps its place and name, carries its reas
   await expectNoAxeViolations(page)
 })
 
+test('empty panel answers are plain secondary words while notices retain their surface and actions', async ({ page }) => {
+  await page.goto('/#lists')
+  const empty = page.getByRole('status').filter({ hasText: 'No API keys yet.' })
+  await expect(empty).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(empty).toHaveCSS('border-top-width', '0px')
+  await expect(empty).toHaveCSS('border-radius', '0px')
+  await expect(empty).toHaveCSS('padding', '0px')
+  await expect(empty).toHaveCSS('color', await token(page, '--dinkster-text-secondary'))
+  await expect(empty.locator(':scope > svg')).toHaveCount(0)
+  await empty.getByRole('button', { name: 'Create key', exact: true }).click()
+  await expect(page.locator('.dinkster-toast')).toContainText('Create key chosen')
+  const notices = page.getByRole('heading', { name: 'Panel messages', exact: true }).locator('..')
+  const warning = notices.getByRole('status').filter({ hasText: 'Engine not connected' })
+  await expect(warning).toHaveCSS('background-color', await token(page, '--dinkster-surface-raised'))
+  await expect(warning.locator(':scope > svg')).toHaveCount(1)
+  await warning.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.locator('.dinkster-toast')).toContainText('Connection retry chosen')
+})
+
 test('menus support pointer dismissal, keyboard navigation and immediate sign out', async ({
   page,
 }) => {

@@ -244,7 +244,7 @@ export function AudioTransport(props: {
       onTimeUpdate={() => { if (!busy()) setTime(start + (element?.currentTime ?? 0)) }}
       onPlay={() => { setPlaying(true); active() }} onPause={() => { setPlaying(false); active() }} onEnded={ended} />
     <Show when={!empty() && !failure()} fallback={empty()
-      ? <ProductPanelMessage message={message('preview.value.nothing')} />
+      ? <ProductPanelMessage tone="empty" message={message('preview.value.nothing')} />
       : <ProductFieldError>{failure()}</ProductFieldError>}>
       <Show when={!props.row}>{waveformView()}</Show>
       <div ref={playerRow} class="media-player-row">
