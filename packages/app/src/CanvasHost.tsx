@@ -1437,7 +1437,7 @@ function NodeRegionsValue(props: { readonly content: Extract<NodeValueContent, {
           <For each={regions()}>{(region, number) =>
             <div class="node-value-region-row">
               <span class="node-value-region-number">{number() + 1}</span>
-              <Show when={region.label}>{(label) => <span class="node-value-region-label">{label()}</span>}</Show>
+              <Show when={region.label}>{(label) => <span>{label()}</span>}</Show>
               <Show when={region.score !== undefined}><span class="node-value-region-fact">{message('preview.value.score', { score: String(region.score) })}</span></Show>
               <For each={region.properties}>{([name, value]) =>
                 <span class="node-value-region-fact">{name}{' '}{typeof value === 'string' ? value
@@ -1584,7 +1584,7 @@ function EditorSpaceOverlay(props: {
   readonly world: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   readonly scale: number
   readonly class?: string
-  readonly worldClass?: string
+  readonly worldClass?: 'canvas-pending-drop-picture'
   readonly testId: string
   readonly phase?: string
   /** Drawn under the contents, filling the overlay. */
@@ -1762,7 +1762,7 @@ export function NodeOutputPager(props: {
               onClick={() => props.onOpen?.()} />
           </Show>
           <Show when={props.count > 1 && props.play}>{(play) =>
-            <ProductButton icon={playing() ? Pause : Play} size="compact" type="button" class="node-output-play"
+            <ProductButton icon={playing() ? Pause : Play} size="compact" type="button"
               aria-label={message(playing() ? 'preview.value.pause' : 'preview.value.play')} data-tooltip-label={message(playing() ? 'preview.value.pause' : 'preview.value.play')}
               aria-pressed={playing()} onClick={() => { if (play().frameRate > 0) setPlaying(!playing()) }} />
           }</Show>
@@ -3946,7 +3946,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     const isInside = (event: Event, selector: string): boolean =>
       event.composedPath().some((item) => item instanceof Element && item.matches(selector))
-    const EDITOR_SURFACES = '.widget-editor, .widget-in-row-field, .color-editor, .asset-editor, .product-select-listbox, .dinkster-canvas-side-representation-list, .suggestion-surface, .modal-surface[data-modal^="widget-"]'
+    const EDITOR_SURFACES = '.widget-editor, .widget-in-row-field, .color-editor, .asset-editor, .dinkster-select-list, .dinkster-canvas-side-representation-list, .suggestion-surface, .modal-surface[data-modal^="widget-"]'
     const AUDIO_SLIDER = '.node-media-overlay .product-slider'
     // An editor can refuse host dismissal while an effect is in flight (an
     // asset upload batch must not keep uploading into a closed overlay).
@@ -8106,7 +8106,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           return {
             sources: snapshot.result?.sources ?? new Map(),
             ...(snapshot.result?.estimates === undefined ? {} : { estimates: snapshot.result.estimates }),
-            media: snapshot.result?.media ?? new Map(),
+            // No media until the first answer: a waiting node can then tell "no answer yet" from "the last answer".
+            ...(snapshot.result === undefined ? {} : { media: snapshot.result.media ?? new Map() }),
             pending: snapshot.pending,
           }
         },

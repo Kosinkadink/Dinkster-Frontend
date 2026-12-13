@@ -856,7 +856,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       <Show when={!usesLogicalModelSource()} fallback={
         <Show when={shownModel()} fallback={
           <Show when={assetSelection()[0]} keyed fallback={
-            <Show when={assetPreview()} fallback={<h3 class="asset-chooser-name asset-chooser-nothing">{message('assets.selection.empty.title')}</h3>}>
+            <Show when={assetPreview()} fallback={<h3 class="asset-chooser-name">{message('assets.selection.empty.title')}</h3>}>
               {(preview) => <div class="asset-chooser-picked-file">
                 <div class="asset-chooser-picture"><PickedPicture /></div>
                 <h3 class="asset-chooser-name">{preview().name}</h3>
@@ -881,7 +881,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         }>
           <Show when={assetSelection()[0]} keyed fallback={
             <Show when={assetPreview()} fallback={<>
-              <h3 class="asset-chooser-name asset-chooser-nothing">{message('assets.selection.empty.title')}</h3>
+              <h3 class="asset-chooser-name">{message('assets.selection.empty.title')}</h3>
               <Show when={unresolvedAsset !== undefined}><p class="asset-chooser-fact">{message('assets.selection.missingFile', { name: unresolvedAssetBasename(unresolvedAsset!) })}</p></Show>
             </>}>
               {(preview) => <div class="asset-chooser-picked-file">

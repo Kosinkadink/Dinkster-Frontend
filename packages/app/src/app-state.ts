@@ -10857,8 +10857,9 @@ export class AppState {
           label: t('blueprint.showInLibrary'),
           icon: Library,
           onSelect: () => {
-            if (!this.tabs.get().includes(tab) || !this.backends.get().includes(backend) || this.backendForTab(tab) !== backend || activeProjectId() !== project) return
-            this.activeTabId.set(tab.id)
+            const current = this.liveTabContinuing(tab.store)
+            if (!current || !this.backends.get().includes(backend) || this.backendForTab(current) !== backend || activeProjectId() !== project) return
+            this.activeTabId.set(current.id)
             this.blueprintLibraryRequest.set({})
             this.modalPanel.set('')
             setPanelOpen(this.panels, this.dock, 'library', 'left', true)
