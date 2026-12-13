@@ -867,7 +867,7 @@ describe('app page tabs', () => {
       }
       const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'Reference', mediaType: 'image/png', size: 12, virtualPath: '' }
       drop({ project: 'another-project', baseUrl: entry.baseUrl, asset })
-      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('project and backend'))
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('project and machine'))
       expect(entry.session.doc.order).toEqual([])
       drop({ project: 'default', baseUrl: entry.baseUrl, asset: { ...asset, digest: 'invalid' } })
       await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Invalid media drop'))

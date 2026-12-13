@@ -29,7 +29,7 @@ test('live-tab backend target keeps keyboard, focus, per-tab, frozen, and remova
   const firstTab = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)
   await page.evaluate(() => window.__dinksterTest!.app.addBackend('http://second.test', 'Second', true, 'dinkster'))
 
-  const target = page.getByRole('combobox', { name: 'Backend this tab queues to' })
+  const target = page.getByRole('combobox', { name: 'Machine this tab queues to' })
   await expect(target).toBeVisible()
   await target.focus()
   await target.press('Enter')

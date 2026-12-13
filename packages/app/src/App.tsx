@@ -464,7 +464,7 @@ export function App(props: {
         'error', 'validation', 'deepLink.backendNotConnected',
         link.backendUrl !== undefined
           ? `Workflow link: server ${link.backendUrl} is not connected`
-          : 'Workflow link: default backend is unavailable',
+          : 'Workflow link: default machine is unavailable',
       )])
       return
     }
@@ -837,7 +837,7 @@ export function App(props: {
       if (!app.settings.get<boolean>('features.board.enabled') || entry.owner === undefined) return
       const backend = app.backends.get().find((candidate) => candidate.id === entry.owner && candidate.protocol === 'dinkster')
       if (!backend) {
-        app.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('error', 'validation', 'library.ownerGone', 'the backend this entry came from is no longer connected')])
+        app.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('error', 'validation', 'library.ownerGone', 'the machine this entry came from is no longer connected')])
         return
       }
       const stillWanted = app.beginDocumentOpen()
@@ -1987,7 +1987,7 @@ export function App(props: {
           <RunSection title={message('runs.section.finished')} testId="runs-finished">
             <For each={executionGroups().map((group) => group.id)}>
               {(id) => <Show when={executionGroups().find((group) => group.id === id)}>{(group) => (
-                <div class="backend-group" role="list" aria-label={group().backend?.label ?? `${id} removed backend executions`}>
+                <div class="backend-group" role="list" aria-label={group().backend?.label ?? `${id} removed machine executions`}>
                   <Show when={multiBackend() || group().backend === undefined}>
                     <h3
                       class="backend-group-title"
@@ -1996,7 +1996,7 @@ export function App(props: {
                       data-connection={id}
                       role={group().backend === undefined ? 'status' : undefined}
                     >
-                      {group().backend?.label ?? `${id} - backend removed or disconnected`}
+                      {group().backend?.label ?? `${id} - machine removed or disconnected`}
                     </h3>
                   </Show>
                   <RunList runs={group().execs.filter((execution) => !runIsPending(execution))} all={app.executionList()} />
