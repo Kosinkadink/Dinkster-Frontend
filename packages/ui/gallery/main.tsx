@@ -1324,7 +1324,7 @@ function Gallery() {
               </Section>
               <Section title="Plain navigation rows" components="ProductList, ProductListRow">
                 <ProductList label="Asset folders" variant="plain">
-                  <ProductListRow title="Renders" description={<code>/home/name/Portraits/renders</code>} trailing="24 files" onActivate={() => complete('Renders opened')} />
+                  <ProductListRow title="Renders" description={<code class="dinkster-mono">/home/name/Portraits/renders</code>} trailing="24 files" onActivate={() => complete('Renders opened')} />
                 </ProductList>
               </Section>
               <Section title="Rows with progress" components="ProductList, ProductListRow, ProductProgress">
