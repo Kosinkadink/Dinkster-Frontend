@@ -1901,7 +1901,7 @@
   "resources.reset": "重置",
   "resources.freeOnCard": "显卡可用显存",
   "resources.freeUnderLimit": "限额内可用显存",
-  "resources.heldByBackend": "后端保留显存",
+  "resources.heldByBackend": "引擎保留显存",
   "resources.systemMemory": "系统内存",
   "resources.backendSystemMemory": "机器系统内存",
   "resources.lockedSystemMemory": "锁定系统内存",

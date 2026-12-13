@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../src/locale.js'
 import { SettingsDialog } from '../src/SettingsDialog.js'
 import { LibraryStorageSettings } from '../src/LibraryStorageSettings.js'
-import type { Backend } from '../src/app-state.js'
+import { AppState, type Backend } from '../src/app-state.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY } from '../src/settings.js'
 import { registerAutomaticFixSettings } from '../src/automatic-fixes.js'
 
@@ -111,6 +111,19 @@ afterEach(() => {
 })
 
 describe('SettingsDialog search', () => {
+  it('finds the Machines shortcut when searching for backend', () => {
+    const app = new AppState()
+    const root = document.createElement('div')
+    document.body.append(root)
+    const unmount = render(() => <SettingsDialog settings={app.settings} commands={app.commands} keybindings={app.keybindings} />, root)
+    try {
+      searchFor(root, 'backend')
+      const row = root.querySelector('[data-command-id="backend.open"]')
+      expect(row?.textContent).toContain('Open machines')
+      expect(row?.closest('.dinkster-search-row')).not.toBeNull()
+    } finally { unmount(); app.dispose() }
+  })
+
   it('omits unavailable pages and leaves a page when its engine disappears', async () => {
     const settings = isolatedSettings()
     settings.register({ id: 'dinkster.locale', name: 'Language', type: 'string', defaultValue: 'en' })
