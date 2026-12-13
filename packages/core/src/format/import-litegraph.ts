@@ -995,6 +995,10 @@ function* importLitegraphSteps(
       yield
       const schema = resolveForImport(node.type)
       if (schema === undefined) continue
+      const saved = node.ext?.['importer.inputs']
+      // A refused conversion must not replace saved labels with its inferred interface.
+      if (saved !== null && typeof saved === 'object' && !Array.isArray(saved) &&
+        saved['type'] === node.type && node.ext?.['importer.comfyTranslation'] === undefined) continue
       const labels = Object.fromEntries(elabInputsOf(elaborateInterface(schema, node, connectivity(node.id)))
         .filter((input) => !(input.origin.kind === 'member' && input.origin.ghost === true) &&
           input.ancestry?.some((ancestor) => ancestor.ghost === true) !== true)
@@ -2293,7 +2297,7 @@ function importLitegraphGraph(
 
     const inputLabels = Object.fromEntries((n.inputs ?? []).flatMap((input) =>
       typeof input.name === 'string' && input.name.length > 0 ? [[input.name, input.name]] : []))
-    if (Object.keys(inputLabels).length > 0) ext['importer.inputs'] = { type: importedNodeType(n), labels: inputLabels }
+    ext['importer.inputs'] = { type: importedNodeType(n), labels: inputLabels }
 
     nodes[id] = {
       id,
