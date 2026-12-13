@@ -1672,12 +1672,12 @@ test('secret form masks credentials, retains failed edits, and clears them after
   const width = await actionWidth(save)
   const icon = save.locator('svg[aria-hidden="true"]')
   await expect(icon).toBeVisible()
-  const saveIcon = await icon.innerHTML()
   await save.click()
   const saving = dialog.getByRole('button', { name: 'Saving...', exact: true })
   await expect(saving).toBeDisabled()
   expect(await actionWidth(saving)).toBe(width)
-  expect(await saving.locator('svg').innerHTML()).toBe(saveIcon)
+  await expect(saving.locator('svg')).toHaveCount(0)
+  await expect(saving.locator('.dinkster-spinner')).toBeVisible()
   await page.clock.fastForward(601)
   await expect(dialog.getByRole('alert')).toContainText('Could not save this secret. Secret access is not permitted.')
   await expect(value).toHaveValue('private-gallery-credential')
@@ -2101,7 +2101,7 @@ test('mobile keyboard navigation moves focus into the page while desktop navigat
     page.getByRole('heading', { name: 'Forms', exact: true }),
   ).toBeVisible()
   await expect(
-    page.getByText('Loading selected page', { exact: true }),
+    page.getByText('Loading selected page...', { exact: true }),
   ).toBeHidden()
   await expect(page.getByRole('main')).toBeFocused()
   await page.screenshot({
@@ -2153,7 +2153,7 @@ test('mobile navigation selects immediately and closes; desktop selection does n
   await toggle.click()
   await page.getByRole('link', { name: 'Forms', exact: true }).click()
   await expect(
-    page.getByText('Loading selected page', { exact: true }),
+    page.getByText('Loading selected page...', { exact: true }),
   ).toBeVisible()
   await expect(page).toHaveScreenshot('mobile-page-loading.png', {
     fullPage: true,
