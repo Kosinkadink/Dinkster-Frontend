@@ -41,6 +41,7 @@ export default defineConfig(({ mode }) => ({
     // precompiled ESM entry without transforming every icon's JSX.
     alias: [
       { find: /^lucide-solid$/, replacement: fileURLToPath(import.meta.resolve('lucide-solid')) },
+      { find: /^lucide-solid\/icons\/(.+)$/, replacement: fileURLToPath(new URL('./icons/$1.mjs', import.meta.resolve('lucide-solid'))) },
     ],
   },
   plugins: [
