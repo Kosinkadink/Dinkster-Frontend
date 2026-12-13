@@ -307,7 +307,7 @@ section.dinkster-stack > .dinkster-page-load > .dinkster-page-load-loading { jus
 .dinkster-panel[data-fill='quiet'] .dinkster-disclosure > summary::-webkit-details-marker { display: none; }
 .dinkster-panel[data-fill='quiet'] .dinkster-disclosure > summary > .dinkster-icon { display: block; }
 .dinkster-panel[data-fill='quiet'] .dinkster-disclosure[open] > summary > .dinkster-icon { transform: rotate(90deg); }
-.dinkster-qr { display: block; width: var(--dinkster-menu-width); max-width: 100%; height: auto; }
+.dinkster-qr { display: block; width: var(--dinkster-menu-width); max-width: 100%; height: auto; border-radius: var(--dinkster-radius-control); }
 .dinkster-link { color: var(--dinkster-accent-foreground); text-decoration: underline; }
 .dinkster-link:hover { color: var(--dinkster-text-primary); }
 .dinkster-icon { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); flex: none; }
