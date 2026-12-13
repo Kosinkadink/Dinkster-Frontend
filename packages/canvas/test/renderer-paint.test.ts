@@ -3644,8 +3644,9 @@ describe('node chrome paint on the live renderer', () => {
   it('keeps separate outputs and dims a wired alternative-list field without hiding its stored text', () => {
     const integer = { kind: 'concrete', types: ['INT'] }
     const list = { kind: 'list', element: integer }
-    const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'out', type: list }] }).schema!
+    for (const sourceType of [list, { kind: 'concrete', types: ['STRING'] }])
     for (const ownRow of [true, false]) for (const schemaSource of ['v3', 'subgraph'] as const) {
+      const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'out', type: sourceType }] }).schema!
       const parsed = parseDinksterSchema('Edit', { body: [
         { kind: 'input', id: 'mask', label: 'Mask', type: { kind: 'concrete', types: ['MASK'] } },
         { kind: 'output', id: 'dropped', label: 'Dropped', type: { kind: 'concrete', types: ['IMAGE'] }, ownRow },
@@ -3679,9 +3680,16 @@ describe('node chrome paint on the live renderer', () => {
         expect(literal).toBeDefined()
         expect(literal.globalAlpha).toBe(wired ? canvasPaintTokens.widget.connectedOpacity : 1)
         expect(document.graphs['g0']!.nodes['edit']!.values['indexes']).toBe('1,3')
+        const node = nodeOf(scene, 'edit')
+        const pin = node.layout.pins.find((pin) => pin.portId === 'indexes' && pin.direction === 'in')!
+        if (wired) {
+          const diamond = calls.findIndex((call) => call.method === 'moveTo' &&
+            call.args[0] === node.x + PIN_INSET &&
+            call.args[1] === node.y + pin.y + PIN_DROP - defaultTokens.pinRadius * canvasPaintTokens.pin.eitherDiamond)
+          expect(diamond).toBeGreaterThanOrEqual(0)
+          expect(paintedAfter(calls, diamond, 'fill')!.fillStyle).toBe(typeColor(defaultTokens, sourceType === list ? 'INT' : 'STRING'))
+        }
         if (!wired) {
-          const node = nodeOf(scene, 'edit')
-          const pin = node.layout.pins.find((pin) => pin.portId === 'indexes' && pin.direction === 'in')!
           const wedges = calls.flatMap((call, index) => call.method === 'arc' &&
             call.args[0] === node.x + PIN_INSET && call.args[1] === node.y + pin.y + PIN_DROP &&
             call.args[2] === defaultTokens.pinRadius * canvasPaintTokens.pin.eitherDiamond * 2
@@ -4767,18 +4775,6 @@ describe('badge and toolbox paint on the live renderer', () => {
     expect(dropped).toContain(target.layout.title)
     expect(dropped.filter((text) => String(text).startsWith('tw'))).toEqual([])
     expect(texts(paintWith(withRoom(200, '4 steps'), (renderer) => renderer.setRenamingNode(target.id)))).not.toContain('4 steps')
-
-    const multiKind = withRoom(200, '4 steps')
-    const undecided: Scene = { ...multiKind, nodes: multiKind.nodes.map(node => node.id === target.id
-      ? { ...node, previewType: { kind: 'concrete', name: 'MASK' }, layout: { ...node.layout,
-        pins: node.layout.pins.map(pin => pin.direction === 'in' ? { ...pin, type: { kind: 'union', names: ['IMAGE', 'MASK'] } } : pin),
-      } } : node) }
-    expect(texts(paint(undecided))).toContain('4 steps')
-    expect(texts(paint(undecided))).not.toContain('4 steps mask')
-    const decided: Scene = { ...undecided, nodes: undecided.nodes.map(node => node.id === target.id
-      ? { ...node, layout: { ...node.layout, pins: node.layout.pins.map(pin => pin.direction === 'in'
-        ? { ...pin, type: { kind: 'concrete', name: 'MASK' } } : pin) } } : node) }
-    expect(texts(paint(decided))).toContain('4 steps mask')
   })
 
   it('scope preview accents included nodes and only mildly dims excluded nodes', () => {

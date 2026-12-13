@@ -1013,7 +1013,7 @@ export interface CanvasFrame {
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
-  private connectedInputPins: ReadonlySet<string> = new Set()
+  private connectedInputPins: ReadonlyMap<string, TypeExpr | undefined> = new Map()
   /**
    * Values a finished run proved absent: the pins and wires of a node it
    * skipped, and the inputs those wires feed. Keys as connectedInputPins
@@ -3089,17 +3089,17 @@ export class CanvasRenderer {
     this.refreshNothing()
     this.mutedInputPins = new Set(this.scene.links.flatMap((link) =>
       link.sourceMuted === true && link.to.kind === 'port' ? [`${link.to.node}\u0000${link.to.port}`] : []))
-    this.connectedInputPins = new Set(
+    this.connectedInputPins = new Map<string, TypeExpr | undefined>(
       [
         ...this.scene.links
           .filter((link) => link.drivesValue !== false && link.to.kind === 'port')
-          .map((link) => {
+          .map((link): readonly [string, TypeExpr | undefined] => {
           const to = link.to as Extract<SceneLinkEnd, { kind: 'port' }>
-          return `${to.node}\u0000${to.port}`
+          return [`${to.node}\u0000${to.port}`, link.typeName === undefined ? link.fromType : { kind: 'concrete', name: link.typeName }]
         }),
         ...this.scene.netStubs
           .filter((stub) => stub.role === 'sink')
-          .map((stub) => `${stub.nodeId}\u0000${stub.portId}`),
+          .map((stub): readonly [string, TypeExpr | undefined] => [`${stub.nodeId}\u0000${stub.portId}`, stub.typeName === undefined ? undefined : { kind: 'concrete', name: stub.typeName }]),
       ],
     )
     this.connectedOutputPins = new Set(
@@ -6250,6 +6250,7 @@ export class CanvasRenderer {
       // A field's output pin shares its input's annotations but sends one value.
       // A type choice draws the displayed variant, not the set of choices.
       const acceptsList = pin.direction === 'in' && Boolean(pin.acceptsList) && pin.dynamicSlot === undefined
+      const paintType = acceptsList ? this.connectedInputPins.get(`${node.id}\u0000${pin.portId}`) ?? pin.type : pin.type
       const shape = pinShapeOf(pin.type, pin.direction, acceptsList)
       const ringRadius = statusRingRadius(shape, pinRadius, radius)
       if (pin.widgetTap === true &&
@@ -6281,7 +6282,7 @@ export class CanvasRenderer {
         ctx.lineWidth = screenAwareStroke(STATUS_RING_STROKE_WIDTH, scale, STATUS_RING_STROKE_WIDTH)
         ctx.stroke()
       }
-      const pinColor = pinColorOf(t, pin.type)
+      const pinColor = pinColorOf(t, paintType)
       if (pin.ghost) {
         // Ghost pins are affordances: hollow, dimmed ring in the pin's shape.
         pinOutlinePath(ctx, shape, px, py, pinShapeRadius(shape, radius))
@@ -6307,7 +6308,7 @@ export class CanvasRenderer {
         paintTypedPin(
           ctx,
           t,
-          pin.type,
+          paintType,
           px,
           py,
           this.viewport.scale,
