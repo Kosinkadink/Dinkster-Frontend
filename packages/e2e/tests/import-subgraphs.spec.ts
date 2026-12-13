@@ -52,6 +52,7 @@ nativeTest('does not paint migrating legacy nodes as missing but keeps unavailab
   } }))
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.registry.get()?.schemas.has('CurrentImage') ?? false)).toBe(true)
+  await waitForWorkspaceReady(page)
   const paintedMissing = await page.evaluate(async () => {
     const { app } = window.__dinksterTest!
     const renderer = window.__dinksterTest!.renderer!
@@ -62,11 +63,12 @@ nativeTest('does not paint migrating legacy nodes as missing but keeps unavailab
       return setScene(scene, ...rest)
     })
     try {
-      await app.openDocument({ nodes: [
+      const failures = await app.openDocument({ nodes: [
         ...Array.from({ length: 51 }, (_, i) => ({ id: i + 1, type: 'EmptyImage', pos: [i * 300, 100],
           outputs: [{ name: 'image', type: 'IMAGE' }] })),
         { id: 52, type: 'UnavailableImage', pos: [0, 500] },
       ], links: [] }, 'Imported images')
+      if (failures.length) throw new Error(`Import failed: ${JSON.stringify(failures)}`)
       await new Promise<void>((resolve, reject) => {
         const deadline = performance.now() + 15_000
         const check = () => {

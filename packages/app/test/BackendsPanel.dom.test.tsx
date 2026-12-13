@@ -121,7 +121,7 @@ describe('BackendsPanel', () => {
         button(root, 'Cancel').click()
         saved.querySelector<HTMLButtonElement>('[data-testid="profile-connect"]')!.click()
         await vi.waitFor(() => expect(saved.querySelector('[role="alert"]')?.textContent).toContain(savedSentence))
-        expect([...saved.querySelectorAll('[role="alert"] button')].map((action) => action.textContent)).toEqual(['Try again'])
+        expect([...saved.querySelectorAll('[role="alert"]:not([aria-hidden="true"]) button')].map((action) => action.textContent)).toEqual(['Try again'])
         expect(app.problems.get()).toEqual([])
         expect(problemRoot.textContent).not.toMatch(/\/api\/|test|\b[45]\d\d\b/)
       }

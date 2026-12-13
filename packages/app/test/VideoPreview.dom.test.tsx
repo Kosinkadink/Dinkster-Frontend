@@ -1,4 +1,4 @@
-import { createSignal } from 'solid-js'
+import { Show, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DinksterValuesClient, type RenditionResult } from '@dinkster/client'
@@ -6,7 +6,7 @@ import { VideoPreview } from '../src/VideoPreview.js'
 import { PreviewDownload } from '../src/PreviewDownload.js'
 import { AppPreviewSurface } from '../src/AppPreviewSurface.js'
 import { createPreviewLoader } from '../src/node-previews.js'
-import { videoInspectionFor, type VideoInspection, type VideoNodePreview } from '../src/video-preview.js'
+import { VideoPlaybackMemory, videoInspectionFor, type VideoInspection, type VideoNodePreview } from '../src/video-preview.js'
 import { fetchPeekRendition } from '../src/peek-preview.js'
 
 const disposers: (() => void)[] = []
@@ -30,6 +30,74 @@ function mount(inspection: VideoInspection) {
   disposers.push(dispose)
   return { root, dispose, setMedia }
 }
+
+it('keeps each clip time, playback and sound settings when its player is recreated', () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false })
+    this.dispatchEvent(new Event('play'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true })
+    this.dispatchEvent(new Event('pause'))
+  })
+  const memory = new VideoPlaybackMemory()
+  const [visible, setVisible] = createSignal(true)
+  const [clip, setClip] = createSignal('first')
+  const [projection, setProjection] = createSignal(0)
+  const root = document.createElement('div')
+  document.body.append(root)
+  disposers.push(render(() => <Show when={visible()}>
+    <VideoPreview media={{ kind: 'video', src: `blob:${clip()}`, mime: 'video/mp4' }} playback={(projection(), memory.for(clip()))} />
+  </Show>, root))
+  const loaded = () => {
+    const video = root.querySelector('video')!
+    Object.defineProperties(video, {
+      duration: { configurable: true, value: 40 }, videoWidth: { configurable: true, value: 640 },
+      videoHeight: { configurable: true, value: 360 },
+    })
+    video.dispatchEvent(new Event('loadedmetadata'))
+    return video
+  }
+  const click = (label: string) => root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click()
+  let video = loaded()
+  setProjection(1)
+  video.currentTime = 18.5
+  video.dispatchEvent(new Event('timeupdate'))
+  click('Pause video')
+  click('Loop video')
+  click('Volume')
+  const volume = root.querySelector<HTMLElement>('[role="slider"][aria-label="Volume"]')!
+  volume.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+  for (let index = 0; index < 37; index++) volume.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  click('Mute')
+  setVisible(false)
+  setVisible(true)
+  video = loaded()
+  expect(video.currentTime).toBe(18.5)
+  expect(video.paused).toBe(true)
+  expect(video.muted).toBe(true)
+  expect(video.loop).toBe(false)
+  click('Volume')
+  click('Unmute')
+  expect(video.volume).toBeCloseTo(0.37)
+  expect(video.muted).toBe(false)
+  click('Play video')
+  video.currentTime = 23.75
+  video.dispatchEvent(new Event('timeupdate'))
+  setVisible(false)
+  setVisible(true)
+  video = loaded()
+  expect(video.currentTime).toBe(23.75)
+  expect(video.paused).toBe(false)
+  expect(video.volume).toBeCloseTo(0.37)
+  setVisible(false)
+  setClip('second')
+  setVisible(true)
+  video = loaded()
+  expect(video.currentTime).toBe(0)
+  expect(video.volume).toBe(1)
+  expect(video.loop).toBe(true)
+})
 
 it('shows frame-step controls only for a preview with frame selection', () => {
   const inspection: VideoInspection = {

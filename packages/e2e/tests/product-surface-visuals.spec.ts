@@ -1524,7 +1524,7 @@ test('App view explains an empty flow and an empty arrangement group', async ({ 
   })
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
-  await expect(page.getByTestId('app-view-empty')).toContainText('Nothing is exposed yet.')
+  await expect(page.getByTestId('app-view-empty')).toHaveText('Nothing here yet. Right-click a widget or a node preview on the canvas to add it.')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await page.mouse.move(0, 0)
@@ -1533,6 +1533,15 @@ test('App view explains an empty flow and an empty arrangement group', async ({ 
   await page.getByTestId('app-view-arrange-toggle').click()
   await page.getByTestId('app-layout-add-group').click()
   await expect(page.getByText('Move a control, preview, or text block into this group.', { exact: true })).toBeVisible()
+  for (const id of ['app-layout-add-text', 'app-layout-add-group']) {
+    const gap = await page.getByTestId(id).evaluate((button) => {
+      const text = document.createTreeWalker(button, NodeFilter.SHOW_TEXT).nextNode()!
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      return range.getBoundingClientRect().left - button.querySelector('svg')!.getBoundingClientRect().right
+    })
+    expect(gap).toBeGreaterThanOrEqual(8)
+  }
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await page.mouse.move(0, 0)
@@ -1542,6 +1551,7 @@ test('App view explains an empty flow and an empty arrangement group', async ({ 
 
 test('Templates page presents loading error retry and empty search states', async ({ page }, testInfo) => {
   let mode: 'loading' | 'empty' | 'error' | 'settings-error' | 'populated' = 'loading'
+  let description = 'An image workflow.'
   let release: (() => void) | undefined
   await page.route('**/gallery-visual/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
@@ -1550,7 +1560,7 @@ test('Templates page presents loading error retry and empty search states', asyn
       return mode === 'error'
         ? route.fulfill({ status: 503, body: 'Template fixture unavailable' })
         : route.fulfill({ json: { templates: mode === 'populated' ? [
-          { pack: 'native', id: 'image-starter', name: 'Image starter', digest: 'sha256:image', tags: ['image'] },
+          { pack: 'native', id: 'image-starter', name: 'Image starter', digest: 'sha256:image', tags: ['image'], description },
           { pack: 'native', id: 'video-starter', name: 'Video starter', digest: 'sha256:video', tags: ['video'] },
         ] : [] } })
     }
@@ -1649,6 +1659,40 @@ test('Templates page presents loading error retry and empty search states', asyn
   await gallery.getByRole('listbox', { name: 'Makes', exact: true }).getByRole('option', { name: 'Video 1', exact: true }).click()
   await expect(gallery.getByRole('status')).toHaveText('No template matches. Try other words or another group.')
   await capture('makes-no-matches')
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await gallery.getByRole('option', { name: 'All 2', exact: true }).click()
+  await gallery.getByRole('listbox', { name: 'Templates', exact: true }).getByRole('option', { name: /^Image starter / }).click()
+  const detail = gallery.locator('.dinkster-template-detail')
+  const bar = gallery.locator('.dinkster-template-detail + .dinkster-scrollbar[data-axis="y"]')
+  await expect(detail).toContainText(description)
+  await expect(bar).not.toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('templates-short-detail.png'), animations: 'disabled' })
+
+  description = 'This template describes a repeatable image workflow with editable controls and a final preview. '.repeat(180)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const connection = app.backends.get().find((backend) => backend.baseUrl === '/gallery-visual')!.connection as unknown as { ingest(event: { type: string }): void }
+    connection.ingest({ type: 'mounts_changed' })
+  })
+  await expect(detail).toContainText(description)
+  await expect(bar).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('templates-overflow-top.png'), animations: 'disabled' })
+  const thumb = bar.locator('.dinkster-scrollbar-thumb')
+  const top = (await thumb.boundingBox())!
+  await detail.hover()
+  await page.mouse.wheel(0, 500)
+  await expect.poll(async () => (await thumb.boundingBox())!.y).toBeGreaterThan(top.y)
+  await expect.poll(() => detail.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+  const handle = (await thumb.boundingBox())!
+  const track = (await bar.boundingBox())!
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(handle.x + handle.width / 2, track.y + track.height, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(() => detail.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1)
+  await expect(detail.getByRole('button', { name: 'Use template', exact: true })).toBeInViewport()
+  await page.screenshot({ path: testInfo.outputPath('templates-overflow-bottom.png'), animations: 'disabled' })
 })
 
 test('Badge popover empty and unavailable states preserve focus and actions', async ({ page }) => {
