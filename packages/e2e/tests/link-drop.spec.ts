@@ -422,9 +422,11 @@ nativeTest('native typed Autogrow families filter in both directions and generic
   await drag(page, await pinPoint(page, 'n0', 'out', 'IMAGE'), EMPTY)
   const search = page.getByTestId('palette-search')
   await search.fill('Batch Images')
-  await expect(page.locator('[data-key="entry:dinkster.image.batch_images"]')).toBeVisible()
+  await expect(page.locator('[data-key="entry:dinkster.image.batch"]')).toBeVisible()
   await search.fill('Batch Masks')
-  await expect(page.locator('[data-key="entry:dinkster.image.batch_masks"]')).not.toBeVisible()
+  await expect(page.locator('[data-key="entry:dinkster.image.batch"]')).toBeVisible()
+  await search.fill('Adjust Mask')
+  await expect(page.locator('[data-key="entry:dinkster.image.adjust_mask"]')).not.toBeVisible()
   await search.fill('Batch Latents')
   await expect(page.locator('[data-key="entry:dinkster.latent.batch_latents"]')).not.toBeVisible()
   await search.fill('Preview')
@@ -432,15 +434,15 @@ nativeTest('native typed Autogrow families filter in both directions and generic
   await expect(page.getByTestId('search-node-preview')).toHaveAttribute('data-preview-ready', 'dinkster.utilities.preview')
 
   await search.fill('Batch Images')
-  await page.locator('[data-key="entry:dinkster.image.batch_images"]').click()
+  await page.locator('[data-key="entry:dinkster.image.batch"]').click()
   await placeHeldNode(page)
   const inserted = await activeDoc(page)
-  const batch = Object.values(inserted.graphs['g0']!.nodes).find((node) => node.type === 'dinkster.image.batch_images')
-  expect(batch?.dynamic?.['images']).toMatchObject({ members: ['image0'] })
+  const batch = Object.values(inserted.graphs['g0']!.nodes).find((node) => node.type === 'dinkster.image.batch')
+  expect(batch?.dynamic?.['items']).toMatchObject({ members: ['item0'] })
   expect(Object.values(inserted.graphs['g0']!.links)).toEqual([
     expect.objectContaining({
       from: { node: 'n0', port: 'IMAGE' },
-      to: { node: batch!.id, port: 'images.image0' },
+      to: { node: batch!.id, port: 'items.item0' },
     }),
   ])
 
@@ -448,9 +450,13 @@ nativeTest('native typed Autogrow families filter in both directions and generic
   await drag(page, await pinPoint(page, 'n0', 'in', 'image'), EMPTY)
   await expect(page.getByTestId('node-palette')).toHaveAttribute('data-link-drop', 'out')
   await page.getByTestId('palette-search').fill('Batch Images')
-  await expect(page.locator('[data-key="entry:dinkster.image.batch_images"]')).toBeVisible()
+  await expect(page.locator('[data-key="entry:dinkster.image.batch"]')).toBeVisible()
   await page.getByTestId('palette-search').fill('Batch Masks')
-  await expect(page.locator('[data-key="entry:dinkster.image.batch_masks"]')).not.toBeVisible()
+  await expect(page.locator('[data-key="entry:dinkster.image.batch"]')).toBeVisible()
+  await page.getByTestId('palette-search').fill('Adjust Mask')
+  await expect(page.locator('[data-key="entry:dinkster.image.adjust_mask"]')).not.toBeVisible()
+  await page.getByRole('button', { name: 'Remove connection constraint', exact: true }).click()
+  await expect(page.locator('[data-key="entry:dinkster.image.adjust_mask"]')).toBeVisible()
 })
 
 test('backdrop pointerdown cancels a link-drop ghost without creating a link or panning', async ({ page }) => {

@@ -672,7 +672,7 @@ interface DinksterTestBridge {
     getRowMarks(): Readonly<Record<string, Readonly<Record<string, 'error' | 'warning'>>>>
     /** The row drawn stronger because its line in the problem box is pointed at. */
     getProblemRowHighlight(): { readonly nodeId: string; readonly row: string } | undefined
-    getDesignTokens(): { rowHeight: number; rowGeometry: { stepperZone: number; stepperLabelInset: number } }
+    getDesignTokens(): { padX: number; rowHeight: number; rowGeometry: { stepperZone: number; stepperLabelInset: number } }
     getScene(): {
       graphId: string
       nodes: readonly DinksterBridgeSceneNode[]

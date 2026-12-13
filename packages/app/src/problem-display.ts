@@ -16,6 +16,7 @@ import {
   tNames,
   type Diagnostic,
   type DiagnosticRef,
+  type JsonObject,
   type MessageParts,
   type NodeSchema,
   type Occurrence,
@@ -1007,6 +1008,7 @@ export interface NodeProblemGroup {
   readonly instancePath?: readonly string[]
   readonly places?: number
   readonly lines: readonly NodeProblemLine[]
+  readonly members?: readonly NodeProblemGroup[]
 }
 
 /** Shared findings count once in Problems; canvas projection retains every occurrence. */
@@ -1102,6 +1104,17 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
       merged.set(key, block)
     }
     result = [...merged.values()]
+    const unavailable = (line: NodeProblemLine) => line.diagnostic.code === 'schema.unresolvedType' &&
+      (line.diagnostic.data?.['conversionDecline'] as JsonObject | undefined)?.['kind'] === 'registryUnavailable'
+    const members = result.flatMap((group) => {
+      const lines = group.lines.filter(unavailable)
+      return lines.length === 0 ? [] : [{ ...group, lines }]
+    })
+    if (members.length > 1) result = [
+      { key: 'import-rules-unavailable', graphId: document.root, members, lines: [members[0]!.lines[0]!] },
+      ...result.map((group) => ({ ...group, lines: group.lines.filter((line) => !unavailable(line)) }))
+        .filter((group) => group.lines.length > 0),
+    ]
   }
   return result.map((group) => ({ ...group,
     lines: [...group.lines].sort((a, b) => Number(b.kind === 'error') - Number(a.kind === 'error')),
