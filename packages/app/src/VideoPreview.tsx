@@ -470,7 +470,7 @@ export function VideoPreview(props: {
             <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.nextFrame')} icon={StepForward} data-tooltip-shortcut="."
               disabled={!stepAvailable() || atLastFrame()} onPointerDown={stepForward.onPointerDown} onClick={stepForward.onClick} />
           </Show>
-          <ProductIconButton fill="outline" label={message('videoPreview.loopLabel')} icon={Repeat} aria-pressed={preferences().loop}
+          <ProductIconButton data-toggle="" fill="outline" label={message('videoPreview.loopLabel')} icon={Repeat} aria-pressed={preferences().loop}
             onClick={() => changePreference('loop', !preferences().loop)} />
           <Show when={props.overview !== true}>
             <MediaVolume value={muted() ? 0 : level()} onInput={changeVolume} />

@@ -901,18 +901,18 @@ function Gallery() {
                     return <div class="dinkster-actions">
                       <span class="dinkster-description">{kind === 'text' ? 'Text' : kind === 'outline' ? 'Outline icon' : 'Quiet icon'}</span>
                       <Show when={kind === 'text'} fallback={
-                        <ProductIconButton fill={kind === 'outline' ? 'outline' : 'quiet'}
+                        <ProductIconButton data-toggle="" fill={kind === 'outline' ? 'outline' : 'quiet'}
                           icon={Repeat} label={kind === 'outline' ? 'Loop outlined media' : 'Loop quiet media'}
                           aria-pressed={on()} onClick={() => setOn(!on())} />
                       }>
-                        <ProductButton icon={Repeat} aria-pressed={on()} onClick={() => setOn(!on())}>Loop media</ProductButton>
+                        <ProductButton data-toggle="" icon={Repeat} aria-pressed={on()} onClick={() => setOn(!on())}>Loop media</ProductButton>
                       </Show>
                     </div>
                   }}
                 </For>
                 <div class="dinkster-actions">
-                  <ProductButton icon={Repeat} aria-pressed="true" disabled>Loop unavailable media</ProductButton>
-                  <ProductButton icon={Repeat} aria-pressed="true" pending>Loop pending media</ProductButton>
+                  <ProductButton data-toggle="" icon={Repeat} aria-pressed="true" disabled>Loop unavailable media</ProductButton>
+                  <ProductButton data-toggle="" icon={Repeat} aria-pressed="true" pending>Loop pending media</ProductButton>
                 </div>
               </Section>
               <Section title="Buttons on every surface" components="ProductButton">

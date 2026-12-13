@@ -186,10 +186,13 @@ every core tab once.
   solid/outline, and accepts native button attributes. The default `outline`
   API value draws a dim filled body without an outline. `ProductIconButton` is
   the quiet, square icon-only control with a required accessible label and the
-  same attributes. A pressed icon-only toggle uses cyan without a box or fill;
-  its keyboard focus ring remains visible. It uses the label as a native title
-  unless a nonempty `data-tooltip-label` assigns hover/focus wording to the host
-  tooltip. `pending` shows the spinner and ignores presses under a
+  same attributes. Independent toggles use `data-toggle` and `aria-pressed`:
+  on-state labels and icons are cyan, with the shared accent fill for a filled
+  body. Quiet icon toggles stay unboxed; their keyboard focus ring remains
+  visible. Navigation and exclusive choices retain their selection treatment.
+  `ProductIconButton` uses the label as a native title unless a nonempty
+  `data-tooltip-label` assigns hover/focus wording to the host tooltip.
+  `pending` shows the spinner and ignores presses under a
   stable name. A pending button, and a button that becomes disabled while it
   holds keyboard focus, stays focusable and is announced as unavailable, so
   focus is never dropped to the page. `ProductLink` is the text link.

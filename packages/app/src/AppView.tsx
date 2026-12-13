@@ -2552,6 +2552,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           </Show>
         </div>
         <SharedProductButton
+          data-toggle=""
           data-testid="app-view-arrange-toggle"
           aria-pressed={arrange()}
           disabled={frozen() || !activeTab()}

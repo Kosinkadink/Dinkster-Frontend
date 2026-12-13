@@ -93,6 +93,7 @@
   gap: var(--dinkster-space-8);
 }
 .app-layout-breakpoint-toggle { display: inline-flex; }
+.app-layout-breakpoint-toggle .product-button[aria-pressed='true']:not(:disabled, [aria-disabled='true']) { color: var(--dinkster-text-primary); background: var(--dinkster-surface-selected); border-color: transparent; }
 .app-layout-reset-mobile { margin-left: auto; }
 .app-layout-palette {
   display: flex;

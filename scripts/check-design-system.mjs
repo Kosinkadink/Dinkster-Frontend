@@ -29,6 +29,21 @@ const colorLiteral =
   /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\s*\(/iu
 const colorProperty =
   /^(?:color|background(?:-color)?|(?:border|outline)(?:-(?:top|right|bottom|left|block|inline|start|end|color|width|style))*|fill|stroke|(?:box|text)-shadow|accent-color|caret-color|text-decoration-color)$/u
+// Navigation and exclusive choices are selections, not independent toggles.
+const pressedSelections = new Set([
+  ".sidebar-button[aria-pressed='true']",
+  ".dinkster-editor-preview[data-page='projects'] .dinkster-editor-preview-rail .dinkster-button[data-icon-only][aria-pressed='true']",
+  ".dinkster-canvas-side-mode[aria-pressed='true']",
+  ".dinkster-problem-group .dinkster-button[aria-pressed='true']",
+  ".dinkster-problem-group .dinkster-button[aria-pressed='true']:is(:hover, :active)",
+  ".region-control button[aria-pressed='true']",
+  ".region-role-controls button[aria-pressed='true']",
+  ".execution-log-level-toggle[aria-pressed='true']",
+  ".asset-view-switch [aria-pressed='true']",
+  ".asset-models .dinkster-models .dinkster-row:has(> .dinkster-row-heading > .dinkster-row-main[aria-pressed='true'])",
+  ".asset-models .dinkster-models .dinkster-row-details .dinkster-row:has(> .dinkster-row-heading > .dinkster-row-main[aria-pressed='true'])",
+  ".app-layout-breakpoint-toggle .product-button[aria-pressed='true']:not(:disabled, [aria-disabled='true'])",
+])
 const sharedFontShorthand =
   /^(?:(?:normal|italic|var\(--dinkster-weight-(?:regular|bold)\))\s+)?var\(--dinkster-type-[\w-]+-size\)(?:\s*\/\s*(?:var\(--dinkster-type-[\w-]+-line\)|(?:\d*\.)?\d+))?\s+var\(--dinkster-font-(?:family|mono)\)$/u
 // #1026 excludes the node/widget inventory, not host selectors in these files.
@@ -154,6 +169,34 @@ export async function checkDesignSystem(args = []) {
       const property = declaration.prop.toLowerCase()
       const value = declaration.value
       const line = declaration.source.start.line
+      if (
+        colorProperty.test(property) &&
+        !/-(?:width|style)$/u.test(property) &&
+        declaration.parent.type === 'rule' &&
+        declaration.parent.selectors.some(
+          (selector) =>
+            /\[aria-pressed\s*=\s*(['"]?)true\1\s*\]/u.test(selector) &&
+            !pressedSelections.has(selector.replaceAll('"', "'").trim()),
+        )
+      ) {
+        const rest = value
+          .replace(/var\(--dinkster-accent-[\w-]+\)/gu, '')
+          .replace(/[+-]?(?:\d*\.)?\d+(?:px|em|rem|%)?/gu, '')
+          .replace(
+            /\b(?:transparent|currentcolor|none|solid|dashed|dotted|inset)\b/giu,
+            '',
+          )
+        if (
+          /[a-z#]/iu.test(rest) ||
+          (property === 'color' &&
+            value !== 'var(--dinkster-accent-foreground)')
+        )
+          report(
+            path,
+            line,
+            'Pressed toggle colors must use cyan accent tokens',
+          )
+      }
       if (
         nodeWidget &&
         declaration.parent.type === 'rule' &&

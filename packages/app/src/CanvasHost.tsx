@@ -1762,7 +1762,7 @@ export function NodeOutputPager(props: {
               onClick={() => props.onOpen?.()} />
           </Show>
           <Show when={props.count > 1 && props.play}>{(play) =>
-            <ProductButton icon={playing() ? Pause : Play} size="compact" type="button"
+            <ProductButton data-toggle="" icon={playing() ? Pause : Play} size="compact" type="button"
               aria-label={message(playing() ? 'preview.value.pause' : 'preview.value.play')} data-tooltip-label={message(playing() ? 'preview.value.pause' : 'preview.value.play')}
               aria-pressed={playing()} onClick={() => { if (play().frameRate > 0) setPlaying(!playing()) }} />
           }</Show>
