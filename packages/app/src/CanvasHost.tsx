@@ -3324,8 +3324,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     executions(); overlayPins(); docTick(); comparisonCompilesChanged(); backendsTick(); registry()
     const tab = activeTab()
     if (tab === undefined || tab.execution !== undefined) return undefined
+    // Without a last run there is nothing to fall back to, so the workflow is not compiled to find that out.
+    const execution = props.app.executionForTab(tab)
+    if (execution?.artifact === undefined) return undefined
     const live = props.app.previewComparisonCompile(tab)
-    return lastRunListCountChoices(live?.ok ? live.artifact : undefined, props.app.executionForTab(tab))
+    return lastRunListCountChoices(live?.ok ? live.artifact : undefined, execution)
   })
 
   const closeProblemBox = (): void => {
