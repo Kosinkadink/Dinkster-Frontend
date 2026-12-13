@@ -138,11 +138,11 @@ export const canvasPaintTokens = {
     pairedPortGap: canvasSemanticTokens.space[24],
     sectionWidthPadding: 18,
     growthWidthPadding: 18,
-    /** A lookup note's state line: its mark (spinner or info), the words after it, and Try again under it. */
+    /** A lookup note's state line and compact retry action. */
     lookupNote: {
-      /** Rows a note takes with a state line, and with Try again under that too. */
       stateRows: 2,
-      retryRows: 3,
+      retrySize: semanticDesignTokens.interaction.canvasInputHeight,
+      retryIconSize: 14,
       markMinRadius: 3,
       /** The mark's radius as a share of the font size. */
       markRadiusScale: 0.45,
@@ -151,7 +151,6 @@ export const canvasPaintTokens = {
       glyphScale: 1.6,
       glyphNudge: 0.5,
       textGap: canvasSemanticTokens.space[4] + 2,
-      retryUnderline: { offset: 7, stroke: 1, dash: [1, 2] },
     },
     widgetLabelPadding: canvasSemanticTokens.space[12],
     widgetValueMinWidth: 90,

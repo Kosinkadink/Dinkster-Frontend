@@ -31,7 +31,7 @@ test('retry retains its message and position, blocks a second press and clears o
   await region.getByRole('button', { name: 'Fail read', exact: true }).click()
   await page.clock.runFor(1100)
   const alert = region.getByRole('alert')
-  const retry = alert.getByRole('button', { name: 'Try again', exact: true })
+  const retry = alert.getByRole('button', { name: 'Retry', exact: true })
   const bounds = await retry.boundingBox()
   await retry.click()
   await retry.dispatchEvent('click')
@@ -44,7 +44,7 @@ test('retry retains its message and position, blocks a second press and clears o
   await expect(region.getByText('Attempts: 2', { exact: true })).toBeVisible()
   await page.clock.runFor(700)
   await expect(retry).not.toHaveAttribute('aria-busy', 'true')
-  await expect(retry).toHaveText('Try again')
+  await expect(retry).toHaveText('Retry')
   expect(await retry.boundingBox()).toEqual(bounds)
   await region.getByRole('button', { name: 'Next attempt succeeds', exact: true }).click()
   await retry.click()
@@ -159,16 +159,16 @@ test('failure observes the same minimum and a superseded failure cannot replace 
   await page.clock.runFor(1)
   await expect(section.getByRole('status')).toHaveCount(0)
   await expect(section.getByRole('alert')).toHaveText(
-    'The account could not be read. Try again',
+    'The account could not be read. Retry',
   )
   await expect(summary.getByRole('alert')).toHaveCount(0)
-  await expect(summary.getByRole('button', { name: 'Try again' })).toHaveCount(
+  await expect(summary.getByRole('button', { name: 'Retry' })).toHaveCount(
     0,
   )
   await expect(
     summary.getByText('Alex Morgan uses alex@example.test.'),
   ).toHaveCount(0)
-  await section.getByRole('button', { name: 'Try again' }).click()
+  await section.getByRole('button', { name: 'Retry' }).click()
   await page.clock.runFor(500)
   await expect(section.getByRole('alert')).toHaveCount(0)
   await expect(
@@ -239,9 +239,9 @@ test('the content frame stays fixed, centres loading, and retains the last answe
   await section.getByRole('button', { name: 'Fail to load' }).click()
   await page.clock.runFor(250)
   const alert = section.getByRole('alert')
-  const retry = section.getByRole('button', { name: 'Try again' })
+  const retry = section.getByRole('button', { name: 'Retry' })
   const answer = section.getByText('alex@example.test', { exact: true })
-  await expect(alert).toHaveText('The account could not be read. Try again')
+  await expect(alert).toHaveText('The account could not be read. Retry')
   await expect(answer).toBeVisible()
   await expect(
     summary.getByText('Alex Morgan uses alex@example.test.'),
