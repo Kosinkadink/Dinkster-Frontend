@@ -1525,11 +1525,23 @@ test('App view explains an empty flow and an empty arrangement group', async ({ 
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   await expect(page.getByTestId('app-view-empty')).toHaveText('Nothing here yet. Right-click a widget or a node preview on the canvas to add it.')
+  let headerWidths: number[] | undefined
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
+    const title = (await page.locator('.app-view-title').boundingBox())!
+    const actions = await Promise.all(['app-view-arrange-toggle', 'app-view-queue'].map(async id => (await page.getByTestId(id).boundingBox())!))
+    headerWidths ??= actions.map(action => action.width)
+    expect(actions.map(action => action.width)).toEqual(headerWidths)
+    for (const action of actions) expect(Math.abs(action.y - title.y)).toBeLessThanOrEqual(1)
     await page.mouse.move(0, 0)
     await screenshot(page, `app-flow-empty-${width}`)
   }
+  await page.setViewportSize({ width: 650, height: 700 })
+  const wrappedTitle = (await page.locator('.app-view-title').boundingBox())!
+  const wrappedActions = await Promise.all(['app-view-arrange-toggle', 'app-view-queue'].map(async id => (await page.getByTestId(id).boundingBox())!))
+  expect(wrappedActions.map(action => action.width)).toEqual(headerWidths)
+  expect(wrappedActions[0]!.y).toBeGreaterThanOrEqual(wrappedTitle.y + wrappedTitle.height)
+  expect(wrappedActions[1]!.y).toBe(wrappedActions[0]!.y)
   await page.getByTestId('app-view-arrange-toggle').click()
   await page.getByTestId('app-layout-add-group').click()
   await expect(page.getByText('Move a control, preview, or text block into this group.', { exact: true })).toBeVisible()
