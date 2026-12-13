@@ -130,6 +130,7 @@ import {
   registerSchemaRules,
   isImportRule,
   isSameTypeMigration,
+  planReplacement,
   replacementInvocation,
   scanReplacements,
   stepNumericValue,
@@ -203,7 +204,7 @@ import {
 import { lookupAnswersOf, recordRunAnswers } from './lookup-demand.js'
 import { FileFacts } from './file-facts.js'
 import { pictureDescriptorFacts, videoInputFacts } from './video-frames.js'
-import { videoTiming } from './video-preview.js'
+import { VideoPlaybackMemory, videoTiming } from './video-preview.js'
 import { editorInputSource } from './in-node-editor-source.js'
 import {
   DINKSTER_GRAPH_FEATURE_PLACEMENT,
@@ -816,6 +817,7 @@ const decodeWorkspaceExecutionEvent = (value: unknown): NormalizedEvent | undefi
         kind: 'log', execution, timestamp,
         level: value['level'], message: value['message'], seq: value['seq'],
         ...(value['code'] === undefined ? {} : { code: value['code'] as string }),
+        ...(value['level'] === 'info' && value['logOnly'] === true ? { logOnly: true as const } : {}),
         ...(value['runtimeNodeId'] === undefined ? {} : { runtimeNodeId: value['runtimeNodeId'] as string }),
         ...(value['emittedAt'] === undefined ? {} : { emittedAt: value['emittedAt'] as number }),
         ...(value['origin'] === undefined ? {} : { origin: value['origin'] as 'stdout' | 'stderr' | 'logging' | 'capture' }),
@@ -2726,6 +2728,7 @@ export class AppState {
   /** Default backend's connection (single-backend code path; always exists). */
   readonly connection: Backend['connection']
   readonly store = new ExecutionStore()
+  readonly videoPlayback = new VideoPlaybackMemory()
   readonly iterationSelections = createSignal<Readonly<Record<string, Readonly<Record<string, number>>>>>({})
 
   selectRegionIteration(execution: ExecutionState, runtimeId: string, index: number): void {
@@ -7288,7 +7291,14 @@ export class AppState {
     if (!registry) return
     const missing = new Map<string, number>()
     const unreadable: Diagnostic[] = []
+    const unconverted: Diagnostic[] = []
+    const converted = new Set<string>()
+    const unambiguous = new Set<string>()
     for (const graph of Object.values(tab.store.doc.graphs)) for (const node of Object.values(graph.nodes)) {
+      const metadata = node.ext?.['importer.inputs']
+      const imported = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata as JsonObject : undefined
+      if (typeof imported?.['type'] === 'string' && imported['type'] !== node.type && registry.resolve(node.type)?.type === node.type)
+        converted.add(JSON.stringify([graph.id, node.id]))
       const message = this.unreadableNodeMessage(registry, node.type)
       if (message !== undefined) {
         unreadable.push(diag('error', 'schema', 'schema.unreadableNode', message, {
@@ -7305,14 +7315,42 @@ export class AppState {
         registry.resolve(node.type)
       )
         continue
+      if (imported !== undefined) {
+        const rules = this.replacementRegistryFor(registry).rulesFor(node.type)
+        const results = rules.map((rule) => planReplacement(tab.store.doc, graph.id, node.id, rule, registry.resolve, registry.schemas.values()))
+        const available = results.filter((result) => result.plan !== undefined).length
+        if (available < 2)
+          unambiguous.add(JSON.stringify([graph.id, node.id]))
+        const decline = results.map((result) => result.decline).find((result) => result !== undefined)
+        const labels = imported['labels']
+        const label = decline === undefined || labels === null || typeof labels !== 'object' || Array.isArray(labels)
+          ? undefined : (labels as JsonObject)[decline.input]
+        unconverted.push(diag('warning', 'schema', 'schema.unresolvedType', 'The imported node was not converted.', {
+          blocksExecution: true,
+          refs: [{ graphId: graph.id, nodeId: node.id }], data: {
+            nodeType: node.type, nodeName: node.title ?? imported['name'] ?? node.type,
+            conversionDecline: node.ext?.['importer.unmarkedWidgets'] === true ? { kind: 'unmarkedWidgets' }
+              : available > 0 ? { kind: available > 1 ? 'ambiguous' : 'review' }
+              : decline === undefined ? { kind: rules.length === 0
+              ? this.backendForTab(tab).comfyTranslationsUnavailable.get() ? 'registryUnavailable' : 'noRule'
+              : 'unavailable' }
+              : { ...decline, input: typeof label === 'string' ? label : decline.input },
+          },
+        }))
+        continue
+      }
       missing.set(node.type, (missing.get(node.type) ?? 0) + 1)
     }
     const backend = this.backendForTab(tab)
     batch(() => {
       this.problems.update((problems) => [
-        ...problems.filter((entry) => entry.owner !== tab.id || entry.origin !== 'schema' ||
-          !['schema.unresolvedType', 'schema.unreadableNode'].includes(entry.code)),
-        ...unreadable.map((entry) => ({ ...entry, owner: tab.id })),
+        ...problems.filter((entry) => entry.owner !== tab.id ||
+          !(entry.origin === 'schema' && ['schema.unresolvedType', 'schema.unreadableNode'].includes(entry.code) ||
+            ['import.schema.missing', 'import.registry.unreachable', 'import.translation.ambiguous'].includes(entry.code) &&
+            entry.refs?.some((ref) => converted.has(JSON.stringify([ref.graphId, ref.nodeId]))) ||
+            entry.code === 'import.translation.ambiguous' &&
+            entry.refs?.some((ref) => unambiguous.has(JSON.stringify([ref.graphId, ref.nodeId]))))),
+        ...[...unreadable, ...unconverted].map((entry) => ({ ...entry, owner: tab.id })),
       ])
       this.reportProblems(tab.id,
         [...missing].map(([type, count]) =>
@@ -7881,7 +7919,8 @@ export class AppState {
         (d.code !== 'compile.schema.unknown' || !unreadable?.has(String(d.data?.['nodeType']))))
         .map((d): OwnedDiagnostic => ({ ...d, owner })),
     ])
-    if (tab !== undefined && unreadable?.size) this.reportUnresolvedTypes(tab)
+    if (tab !== undefined && (unreadable?.size || diags.some((diagnostic) => diagnostic.code === 'compile.schema.unknown')))
+      this.reportUnresolvedTypes(tab)
   }
 
   /** Drop an owner's Problems entries (tab close/replace). */
@@ -10828,8 +10867,9 @@ export class AppState {
           label: t('blueprint.showInLibrary'),
           icon: Library,
           onSelect: () => {
-            if (!this.tabs.get().includes(tab) || !this.backends.get().includes(backend) || this.backendForTab(tab) !== backend || activeProjectId() !== project) return
-            this.activeTabId.set(tab.id)
+            const current = this.liveTabContinuing(tab.store)
+            if (!current || !this.backends.get().includes(backend) || this.backendForTab(current) !== backend || activeProjectId() !== project) return
+            this.activeTabId.set(current.id)
             this.blueprintLibraryRequest.set({})
             this.modalPanel.set('')
             setPanelOpen(this.panels, this.dock, 'library', 'left', true)

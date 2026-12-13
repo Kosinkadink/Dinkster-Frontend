@@ -87,7 +87,7 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   expect(document.body.textContent).not.toContain('A WSL2 operation may have started.')
   expect(button('Set up')).toBeUndefined()
   statusReadFailed = false
-  button('Try again').click()
+  button('Retry').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain(status.detail)
   expect(button('Set up')).toBeUndefined()
@@ -175,7 +175,7 @@ it('keeps a cancelled model picker idle and observes copy progress, read recover
   expect(document.body.textContent).toContain("Could not read the copy's progress")
   expect(document.body.textContent).not.toContain('private native diagnostic')
   lost = false
-  button('Try again').click()
+  button('Retry').click()
   await vi.advanceTimersByTimeAsync(750)
   button('Cancel').click()
   await vi.advanceTimersByTimeAsync(0)
@@ -247,7 +247,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(button('Check again')).toBeUndefined()
-  expect(button('Try again')).toBeUndefined()
+  expect(button('Retry')).toBeUndefined()
   expect(document.body.textContent).not.toContain('private native diagnostic')
   if (operation === 'prepare') {
     expect(document.body.textContent).not.toContain('WSL2 is ready.')
@@ -754,7 +754,7 @@ it('keeps a failed setup error visible without a dismiss action and removes acti
   expect(document.querySelector('[role="alert"] button')).toBeNull()
   expect(document.querySelector('[role="alert"]')?.nextElementSibling).toBe(document.querySelector('.setup-actions'))
   expect(document.querySelector('[role="progressbar"]')).toBeNull()
-  expect(document.querySelector('.setup-job')?.textContent).toBe('Setup could not finish')
+  expect(document.querySelector('[data-testid="setup-job"]')?.textContent).toBe('Setup could not finish')
   expect(button('Set up').disabled).toBe(false)
 })
 
@@ -767,10 +767,10 @@ it('delays the first loading sign and keeps it for the minimum before revealing 
   await vi.advanceTimersByTimeAsync(199)
   expect(document.body.textContent).toBe('')
   await vi.advanceTimersByTimeAsync(1)
-  expect(document.body.textContent).toBe('Checking this computer')
+  expect(document.body.textContent).toBe('Checking this computer...')
   resolve(answer({ plan, activeJob: null }))
   await vi.advanceTimersByTimeAsync(299)
-  expect(document.body.textContent).toBe('Checking this computer')
+  expect(document.body.textContent).toBe('Checking this computer...')
   await vi.advanceTimersByTimeAsync(1)
   expect(document.body.textContent).toContain('NVIDIA graphics card build')
 })

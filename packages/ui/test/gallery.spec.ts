@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '../../e2e/visual.js'
+import { expect, test, waitForProductFonts, type Locator, type Page } from '../../e2e/visual.js'
 import { chooseOption } from '../../e2e/choices.js'
 import axe from 'axe-core'
 import { build } from 'vite'
@@ -47,7 +47,7 @@ for (const control of [
       if (!output || !('output' in output)) throw new Error('Missing control focus bundle')
       const script = output.output.find((item) => item.type === 'chunk')
       if (!script) throw new Error('Missing control focus script')
-      await page.addStyleTag({ content: await readFile(new URL('../../app/src/styles/product-controls.css', import.meta.url), 'utf8') })
+      await page.evaluate(() => document.documentElement.setAttribute('data-dinkster-app', ''))
       await page.addScriptTag({ content: script.code })
       await page.evaluate(() => {
         (window as typeof window & { controlFocus: { mount: () => void } }).controlFocus.mount()
@@ -763,8 +763,24 @@ for (const width of [1280, 390]) {
       page.on('pageerror', (error) => errors.push(error.message))
       await page.setViewportSize({ width, height: 900 })
       await page.goto(`/#${section}`)
-      await page.evaluate(() => document.fonts.ready)
+      await waitForProductFonts(page)
+      if (section === 'controls') {
+        for (const label of ['Picture', 'Video']) {
+          const image = page.getByRole('button', { name: label, exact: true }).locator('img')
+          await expect(image).toHaveAttribute('data-ready', 'true')
+          await image.evaluate((element: HTMLImageElement) => element.decode())
+        }
+      }
+      // Font metrics feed the gallery's queued list and scrollbar measurements.
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
       await expect(page.getByRole('main')).toBeVisible()
+      if (section === 'controls') {
+        await page.locator('.dinkster-asset-field img').evaluateAll((images) =>
+          Promise.all(images.map((image) => (image as HTMLImageElement).decode())),
+        )
+      }
       if (section === 'confirmations') {
         expect(await page.evaluate(() => window.scrollY)).toBe(0)
         await expect(page.getByRole('button', { name: 'Keep the key', exact: true })).toBeFocused()
@@ -1643,7 +1659,7 @@ test('secret dialog keeps its title and Close fixed without revealing the combin
       else if (namesFirst) state.answerAuthority(true)
       else state.answerNames(outcome === 'empty' ? [] : ['selected-service'])
     }, { namesFirst, outcome })
-    if (outcome === 'failure') await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible()
+    if (outcome === 'failure') await expect(dialog.getByRole('button', { name: 'Retry' })).toBeVisible()
     else await expect(dialog.getByLabel('Scope', { exact: true })).toBeVisible()
     expect(await title.boundingBox()).toEqual(initialTitle)
     expect(await close.boundingBox()).toEqual(initialClose)
@@ -1672,16 +1688,18 @@ test('secret form masks credentials, retains failed edits, and clears them after
   const width = await actionWidth(save)
   const icon = save.locator('svg[aria-hidden="true"]')
   await expect(icon).toBeVisible()
-  const saveIcon = await icon.innerHTML()
   await save.click()
   const saving = dialog.getByRole('button', { name: 'Saving...', exact: true })
   await expect(saving).toBeDisabled()
   expect(await actionWidth(saving)).toBe(width)
-  expect(await saving.locator('svg').innerHTML()).toBe(saveIcon)
+  await expect(saving.locator('svg')).toHaveCount(0)
+  await expect(saving.locator('.dinkster-spinner')).toBeVisible()
   await page.clock.fastForward(601)
   await expect(dialog.getByRole('alert')).toContainText('Could not save this secret. Secret access is not permitted.')
   await expect(value).toHaveValue('private-gallery-credential')
-  const retry = dialog.getByRole('button', { name: 'Try again', exact: true })
+  const retry = dialog.getByRole('button', { name: 'Retry', exact: true })
+  // Finish the refusal's queued layout before comparing retry geometry.
+  await page.clock.runFor(32)
   const retryBounds = await retry.boundingBox()
   await expect(retry.locator('svg[aria-hidden="true"]')).toBeVisible()
   await retry.click()
@@ -2101,7 +2119,7 @@ test('mobile keyboard navigation moves focus into the page while desktop navigat
     page.getByRole('heading', { name: 'Forms', exact: true }),
   ).toBeVisible()
   await expect(
-    page.getByText('Loading selected page', { exact: true }),
+    page.getByText('Loading selected page...', { exact: true }),
   ).toBeHidden()
   await expect(page.getByRole('main')).toBeFocused()
   await page.screenshot({
@@ -2153,7 +2171,7 @@ test('mobile navigation selects immediately and closes; desktop selection does n
   await toggle.click()
   await page.getByRole('link', { name: 'Forms', exact: true }).click()
   await expect(
-    page.getByText('Loading selected page', { exact: true }),
+    page.getByText('Loading selected page...', { exact: true }),
   ).toBeVisible()
   await expect(page).toHaveScreenshot('mobile-page-loading.png', {
     fullPage: true,

@@ -93,18 +93,18 @@ test('import losses appear on the imported node', async ({ page }) => {
     .toHaveText('The file must be chosen again.')
 
   await page.evaluate(() => window.__dinksterTest!.app.showTransientStatus('Some workflow files could not be found.', { persistent: true }))
-  const notice = page.locator('.dinkster-toast-message').filter({ hasText: 'Some workflow files could not be found.' })
+  const notice = page.locator('.dinkster-toast-message:not([data-message-measuring])').filter({ hasText: 'Some workflow files could not be found.' })
   await expect(notice).toBeVisible()
   await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((item) => item.id === 'imported')!
     const badge = renderer.getNodeBadgeLayout(node).find((entry) => entry.badge.id === 'core.problem.warning')!
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    const toast = document.querySelector('.dinkster-toast-message')!.getBoundingClientRect()
+    const toast = document.querySelector('.dinkster-toast-message:not([data-message-measuring])')!.getBoundingClientRect()
     renderer.setViewport({ x: 100 - node.x, y: toast.top - canvas.top - 40 - badge.y, scale: 1 })
   })
   await expect.poll(() => page.evaluate(() => {
-    const toast = document.querySelector('.dinkster-toast-message')!
+    const toast = document.querySelector('.dinkster-toast-message:not([data-message-measuring])')!
     const notice = toast.getBoundingClientRect()
     const box = document.querySelector('[data-testid=problem-box]')!.getBoundingClientRect()
     const left = Math.max(notice.left, box.left), right = Math.min(notice.right, box.right)
@@ -553,14 +553,16 @@ for (const status of ['model-hidden', 'folder-disabled'] as const) {
   })
 }
 
-test('a long declared fix wraps inside a narrow Problems panel and stays one working action', async ({ page }) => {
+test('a long declared fix keeps a short button and readable help inside a narrow Problems panel', async ({ page }, info) => {
   const label = 'Reset the width to the largest tile this upscaler supports'
+  const explanation = 'Keeps the width inside the supported tile size.'
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 2, dinkster: { version: 'long-rule-fix-fixture', schemaWire: 2 },
     nodes: { RuleSized: { displayName: 'Tiled upscaler', body: [
       { kind: 'input', id: 'w', required: true, type: { kind: 'concrete', types: ['INT'] }, default: 3, widget: { type: 'NUMBER', min: 0 } },
-    ], validate: [{ check: { formula: 'w <= 6' }, message: 'Width must be 6 or less',
-      fix: [{ step: 'set', field: 'w', value: { value: 6 } }], fixLabel: label }] } },
+    ], validate: [{ check: { formula: 'w <= 6' }, message: 'Width must be 6 or less', severity: 'error',
+      fix: [{ step: 'set', field: 'w', value: { value: 6 } }], fixLabel: label, fixDescription: explanation },
+    { check: { formula: 'w % 2 == 0' }, message: 'Width must be even', severity: 'error' }] } },
   } }))
   await page.reload()
   await waitForWorkspaceReady(page, 1)
@@ -576,24 +578,44 @@ test('a long declared fix wraps inside a narrow Problems panel and stays one wor
   })
   await openRailPanel(page, 'Problems')
   const panel = page.getByTestId('problems-panel')
-  const action = panel.getByRole('button', { name: label, exact: true })
-  await expect(action).toBeVisible()
-  // Nothing in the panel is wider than the panel, and the label wraps onto more than one line.
+  const action = panel.getByRole('button', { name: 'Fix', exact: true })
+  await expect(action).toBeEnabled()
+  await expect(panel.locator('[data-group="stops"]')).toBeVisible()
+  await expect(panel).toContainText('Tiled upscaler')
+  await expect(panel.getByTestId('problem-box-line')).toHaveCount(2)
+  for (const width of [400, 300]) {
+    await page.evaluate((width) => window.__dinksterTest!.app.shell.rightWidth.set(width), width)
+    await expect(page.locator('aside.rail')).toHaveCSS('width', `${width}px`)
+    const editField = panel.getByRole('button', { name: 'Edit field', exact: true })
+    await expect(editField).toBeEnabled()
+    expect(await action.evaluate((button) => button.getBoundingClientRect().width))
+      .toBeLessThan(await editField.evaluate((button) => button.getBoundingClientRect().width))
+    expect(await action.evaluate((button) => button.getBoundingClientRect().height))
+      .toBe(await editField.evaluate((button) => button.getBoundingClientRect().height))
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: info.outputPath(`open-group-${width}.png`), animations: 'disabled' })
+  }
   await expect.poll(() => panel.evaluate((root) => {
     const right = root.getBoundingClientRect().right
     return root.scrollWidth <= root.clientWidth &&
       Array.from(root.querySelectorAll('.dinkster-problem-block, .problem-box-line, .problem-box-actions'))
         .every((element) => element.getBoundingClientRect().right <= right + 0.5)
   })).toBe(true)
-  const lines = await action.evaluate((button) => {
-    const range = document.createRange()
-    range.selectNodeContents(button)
-    return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size
-  })
-  expect(lines).toBeGreaterThan(1)
-  await expect(panel.getByRole('button', { name: 'Fix all', exact: true })).toBeInViewport()
+  await expect(panel.getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
+  await panel.getByRole('button', { name: 'Context help', exact: true }).click()
+  const help = page.getByRole('tooltip')
+  await expect(help).toContainText(label)
+  await expect(help).toContainText(explanation)
+  expect(await panel.getByTestId('problem-box-line').evaluateAll((rows) => {
+    const hovered = rows.find((row) => row.matches(':hover'))!
+    const other = rows.find((row) => row !== hovered)!
+    const block = hovered.parentElement!
+    return getComputedStyle(hovered).backgroundColor !== getComputedStyle(other).backgroundColor &&
+      getComputedStyle(block).backgroundColor === getComputedStyle(other).backgroundColor
+  })).toBe(true)
+  await page.screenshot({ path: info.outputPath('declared-help-300.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
   const values = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.r!.values)
-  // The keyboard reaches the wrapped action and applies the fix without moving the selection.
   await action.focus()
   await expect(action).toBeFocused()
   await page.keyboard.press('Enter')
@@ -602,13 +624,7 @@ test('a long declared fix wraps inside a narrow Problems panel and stays one wor
   await page.getByTestId('graph-canvas').focus()
   await page.keyboard.press('Control+z')
   await expect.poll(values).toEqual({ w: 9 })
-  // A pointer on the label's last wrapped line is on the action too.
-  const box = await action.evaluate((button) => {
-    const rects = Array.from(button.querySelectorAll('span')).flatMap((span) => Array.from(span.getClientRects()))
-    const last = rects.reduce((a, b) => (b.bottom > a.bottom ? b : a))
-    return { x: last.left + Math.min(8, last.width / 2), y: last.top + last.height / 2 }
-  })
-  await page.mouse.click(box.x, box.y)
+  await action.click()
   await expect.poll(values).toEqual({ w: 6 })
 })
 

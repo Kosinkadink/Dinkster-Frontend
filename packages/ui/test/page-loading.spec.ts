@@ -6,12 +6,32 @@ test.beforeEach(async ({ page }) => {
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
 })
 
+test('a pressed action keeps its label and place, replaces its icon and refuses a second submission', async ({ page }) => {
+  const region = page.getByRole('region', { name: 'One loading look', exact: true })
+  const action = region.getByRole('button', { name: 'Check again', exact: true })
+  await action.scrollIntoViewIfNeeded()
+  const bounds = await action.boundingBox()
+  await action.click()
+  await action.dispatchEvent('click')
+  await expect(action).toHaveAttribute('aria-busy', 'true')
+  await expect(action).toHaveAttribute('aria-disabled', 'true')
+  await expect(action).toHaveText('Check again')
+  await expect(action.locator('.dinkster-spinner')).toBeVisible()
+  await expect(action.locator('svg')).toHaveCount(0)
+  expect(await action.boundingBox()).toEqual(bounds)
+  await expect(region.getByText('Checks: 1', { exact: true })).toBeVisible()
+  await page.clock.runFor(1000)
+  await expect(action).not.toHaveAttribute('aria-busy', 'true')
+  await expect(action.locator('svg')).toBeVisible()
+  expect(await action.boundingBox()).toEqual(bounds)
+})
+
 test('retry retains its message and position, blocks a second press and clears only on success', async ({ page }) => {
   const region = page.getByRole('region', { name: 'Retry a failed read', exact: true })
   await region.getByRole('button', { name: 'Fail read', exact: true }).click()
   await page.clock.runFor(1100)
   const alert = region.getByRole('alert')
-  const retry = alert.getByRole('button', { name: 'Try again', exact: true })
+  const retry = alert.getByRole('button', { name: 'Retry', exact: true })
   const bounds = await retry.boundingBox()
   await retry.click()
   await retry.dispatchEvent('click')
@@ -24,7 +44,7 @@ test('retry retains its message and position, blocks a second press and clears o
   await expect(region.getByText('Attempts: 2', { exact: true })).toBeVisible()
   await page.clock.runFor(700)
   await expect(retry).not.toHaveAttribute('aria-busy', 'true')
-  await expect(retry).toHaveText('Try again')
+  await expect(retry).toHaveText('Retry')
   expect(await retry.boundingBox()).toEqual(bounds)
   await region.getByRole('button', { name: 'Next attempt succeeds', exact: true }).click()
   await retry.click()
@@ -110,7 +130,7 @@ test('a slow page waits 200ms to show loading and holds it until 500ms', async (
   await page.clock.runFor(199)
   await expect(section.getByRole('status')).toHaveCount(0)
   await page.clock.runFor(1)
-  await expect(section.getByRole('status')).toHaveText('Loading account')
+  await expect(section.getByRole('status')).toHaveText('Loading account...')
   await expect(summary.getByRole('status')).toHaveCount(0)
   await expect(
     summary.getByText('Alex Morgan uses alex@example.test.'),
@@ -139,16 +159,16 @@ test('failure observes the same minimum and a superseded failure cannot replace 
   await page.clock.runFor(1)
   await expect(section.getByRole('status')).toHaveCount(0)
   await expect(section.getByRole('alert')).toHaveText(
-    'The account could not be read. Try again',
+    'The account could not be read. Retry',
   )
   await expect(summary.getByRole('alert')).toHaveCount(0)
-  await expect(summary.getByRole('button', { name: 'Try again' })).toHaveCount(
+  await expect(summary.getByRole('button', { name: 'Retry' })).toHaveCount(
     0,
   )
   await expect(
     summary.getByText('Alex Morgan uses alex@example.test.'),
   ).toHaveCount(0)
-  await section.getByRole('button', { name: 'Try again' }).click()
+  await section.getByRole('button', { name: 'Retry' }).click()
   await page.clock.runFor(500)
   await expect(section.getByRole('alert')).toHaveCount(0)
   await expect(
@@ -219,9 +239,9 @@ test('the content frame stays fixed, centres loading, and retains the last answe
   await section.getByRole('button', { name: 'Fail to load' }).click()
   await page.clock.runFor(250)
   const alert = section.getByRole('alert')
-  const retry = section.getByRole('button', { name: 'Try again' })
+  const retry = section.getByRole('button', { name: 'Retry' })
   const answer = section.getByText('alex@example.test', { exact: true })
-  await expect(alert).toHaveText('The account could not be read. Try again')
+  await expect(alert).toHaveText('The account could not be read. Retry')
   await expect(answer).toBeVisible()
   await expect(
     summary.getByText('Alex Morgan uses alex@example.test.'),

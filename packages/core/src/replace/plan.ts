@@ -422,6 +422,32 @@ const comparedPredicateInputs = (predicate: ReplacementPredicate): readonly stri
   }
 }
 
+/** The failed guard's current source state, shared by import planning and Problems. */
+function replacementCaseDecline(rule: ReplacementRule, state: SourceState): ReplacementPlanResult['decline'] {
+  if (rule.cases.some((candidate) => candidate.when === undefined || evaluatePredicate(candidate.when, state))) return undefined
+  const failedInputs = (predicate: ReplacementPredicate, expected = true): readonly string[] => {
+    if (evaluatePredicate(predicate, state) === expected) return []
+    switch (predicate.kind) {
+      case 'not': return failedInputs(predicate.of, !expected)
+      case 'all':
+      case 'any': return predicate.of.flatMap((part) => failedInputs(part, expected))
+      case 'valueEquals':
+      case 'valuePresent':
+      case 'inputConnected':
+      case 'inputControlled':
+      case 'inputTypeNotIn': return [predicate.input]
+      default: return []
+    }
+  }
+  const input = rule.cases.flatMap((candidate) => candidate.when === undefined ? [] : failedInputs(candidate.when))[0]
+  if (input === undefined) return undefined
+  const value = storedSourceValue(state, input)
+  return { input,
+    kind: isConnected(state, input) ? 'wired' : Object.hasOwn(state.node.controllers ?? {}, input) ? 'controlled' : 'value',
+    ...(value === undefined ? {} : { value }),
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Planning
 // ---------------------------------------------------------------------------
@@ -823,7 +849,10 @@ function planReplacementForCase(
       break
     }
   }
-  if (!matched) return { diagnostics: [] }
+  if (!matched) {
+    const decline = replacementCaseDecline(rule, state)
+    return { diagnostics: [], ...(decline === undefined ? {} : { decline }) }
+  }
 
   const sourceOutputSchema = rule.sourceBody === undefined
     ? sourceSchema ?? resolve(node.type, 'source')

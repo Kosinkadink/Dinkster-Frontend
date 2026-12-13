@@ -146,7 +146,7 @@ describe('TemplatesPage', () => {
       expect(host.textContent).toContain('Coordinated starter')
       expect(document.activeElement).toBe(search)
       vi.mocked(backend.connection.fetchModelSettings).mockResolvedValueOnce(settings)
-      host.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!.click()
+      host.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')!.click()
       await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toBeNull())
       expect(host.textContent).toContain('Coordinated starter')
       vi.mocked(backend.connection.listTemplates).mockResolvedValueOnce({ templates: [
@@ -360,21 +360,21 @@ describe('TemplatesPage', () => {
         <button onClick={() => { setVisible(false); empty = true; queueMicrotask(() => setVisible(true)) }}>Reload empty</button></>
     }, host)
     try {
-      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not load templates Try again'))
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not load templates Retry'))
       expect(host.textContent).not.toContain('GET /api/')
       expect(host.textContent).not.toContain('No templates yet')
       expect(host.querySelector('.dinkster-template-filter')).toBeNull()
       expect(host.querySelector('.dinkster-template-detail')).toBeNull()
       expect(host.querySelector('input[type="search"]')).not.toBeNull()
       failure = 'settings'
-      ;[...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Try again')!.click()
+      ;[...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Retry')!.click()
       await vi.waitFor(() => expect(host.textContent).toContain('Starter'))
       refresh()
       await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not read model folders'))
       expect(host.textContent).toContain('Starter')
       expect(host.textContent).not.toContain('No templates yet')
       failure = undefined
-      host.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!.click()
+      host.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')!.click()
       await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toBeNull())
       await vi.waitFor(() => expect(host.textContent).toContain('No model folder yet'))
       expect(host.querySelector('form')).toBeNull()

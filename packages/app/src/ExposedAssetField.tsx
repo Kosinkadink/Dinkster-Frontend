@@ -8,11 +8,13 @@ import type { ParamRow } from './app-view-rows.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { AssetPicker } from './editors/AssetWidgetEditor.js'
 import { rowPlacement } from './editors/row-placement.js'
+import type { VideoPlaybackMemory } from './video-preview.js'
 
 /** Exposed controls use the canvas picker without acquiring a canvas tab. */
 export function ExposedAssetField(props: {
   readonly row: Extract<ParamRow, { kind: 'live' }>
   readonly backend: Backend
+  readonly videoPlayback?: VideoPlaybackMemory | undefined
   readonly labelId: string
   readonly disabled?: boolean
   readonly captureCurrent: () => () => boolean
@@ -102,7 +104,7 @@ export function ExposedAssetField(props: {
         onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
         <AssetPicker state={{ spec: row.spec!, declaredType: row.item.spec.type, initial: row.value ?? null, label: row.label,
           ...(backend.registry.get()?.mergeableTypes === undefined ? {} : { mergeableTypes: backend.registry.get()!.mergeableTypes! }) }}
-          backend={() => backend} current={current} unchanged={unchanged}
+          backend={() => backend} current={current} unchanged={unchanged} videoPlayback={props.videoPlayback}
           {...(backend.registry.get()?.uploadLimits === undefined ? {} : { uploadLimits: backend.registry.get()!.uploadLimits! })}
           sourceAuthority={() => backend.scopedClient.remoteChoiceAuthority()}
           close={close} commitPending={pending} commitError={error}

@@ -21,7 +21,17 @@ for (const otherWindow of ['changed', 'identical', 'untouched', 'single window']
   test(`recovered work opens separately only for a differing edited peer: ${otherWindow}`, async ({ page, context }, testInfo) => {
     await page.goto('/')
     await waitForWorkspaceReady(page)
-    const source = await page.evaluate(async () => {
+    // Legacy seed migration edits the authority before the peer opens. Use an
+    // already-native document so only the explicit peer edit changes it.
+    expect(await page.evaluate(() => window.__dinksterTest!.app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: crypto.randomUUID(), root: 'g0',
+      graphs: { g0: {
+        id: 'g0', name: 'root', nodes: { n0: { id: 'n0', type: 'TestNode', values: {} } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      } },
+      view: { graphs: { g0: { nodes: { n0: { position: { x: 80, y: 120 } } } } } },
+    }, 'Recovery'))).toEqual([])
+    const source = await page.evaluate(async (otherWindow) => {
       const app = window.__dinksterTest!.app
       const tab = app.activeTab()!
       const moduleUrl = '/src/projects.ts'
@@ -29,8 +39,9 @@ for (const otherWindow of ['changed', 'identical', 'untouched', 'single window']
       const doc = structuredClone(tab.store.doc)
       const node = Object.values(doc.graphs[doc.root]!.nodes)[0]!
       node.title = 'Recovered edit'
-      return { doc, nodeId: node.id, title: tab.title, scope: scopedStorageKey('dinkster.openTabs') }
-    })
+      return { doc, nodeId: node.id, title: tab.title, scope: scopedStorageKey('dinkster.openTabs'),
+        recoveredAt: otherWindow === 'changed' ? new Date(2026, 11, 12, 8, 46).getTime() : undefined }
+    }, otherWindow)
     const peer = otherWindow === 'single window' ? undefined : await context.newPage()
     if (peer) {
       await peer.goto('/')
@@ -60,7 +71,7 @@ for (const otherWindow of ['changed', 'identical', 'untouched', 'single window']
       sessionStorage.setItem(`${source.scope}.refresh`, JSON.stringify({
         key: `${source.scope}DocumentCandidate.${encodeURIComponent(source.doc.lineage)}`,
         value: JSON.stringify({ v: 1, stageId: 'interrupted-refresh', tab: {
-          title: source.title, doc: source.doc, documentRevision: 999, documentDirty: true,
+          title: source.title, doc: source.doc, recoveredAt: source.recoveredAt, documentRevision: 999, documentDirty: true,
         } }),
       }))
     }, source)
@@ -83,7 +94,7 @@ for (const otherWindow of ['changed', 'identical', 'untouched', 'single window']
         return tab.store.doc.graphs[tab.store.doc.root]!.nodes[source.nodeId]!.title
       }, source)).toBe('Recovered edit')
       await page.getByTestId('status-problems').click()
-      await expect(page.getByText(`${source.title} was changed in another window. Your unsaved version is open as "${source.title} (recovered)".`, { exact: true })).toBeVisible()
+      await expect(page.getByText(`${source.title} is different from your unsaved version from 8:46 AM. That version is open as "${source.title} (recovered)".`, { exact: true })).toBeVisible()
     }
     await page.screenshot({ path: testInfo.outputPath('recovery.png') })
     if (otherWindow === 'changed') {

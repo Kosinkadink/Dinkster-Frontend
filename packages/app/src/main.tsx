@@ -12,7 +12,7 @@ import { desktopBridge } from './desktop-bridge.js'
 import { bindLocale, bindPersistedLocale } from './locale.js'
 import { initializeProjectScope, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
 import type { CanvasTestHandles } from './test-bridge.js'
-import './styles.css'
+import '@dinkster/ui/styles.css'
 
 // The project scope namespaces every per-project storage key and shared
 // worker/channel/lock name. It must be fixed before AppState (or anything
