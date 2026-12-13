@@ -5791,6 +5791,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               ...slot.variants.map((variant) => ({
                 id: `core.slot.specialize.${variant.key}`,
                 label: `Set up for ${variant.key.toLowerCase()}`,
+                socketType: variant.type,
                 checked: slot.selected === variant.key,
                 action: { kind: 'command' as const, invocation: selectKind(variant.key) },
               })),
