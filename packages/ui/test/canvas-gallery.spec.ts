@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from '../../e2e/shared-class-test.js'
 import { build } from 'vite'
 import solid from 'vite-plugin-solid'
 import { fileURLToPath } from 'node:url'
@@ -85,7 +85,7 @@ test('multiline warning messages keep their icons beside the first line', async 
   await page.evaluate(() => {
     (window as typeof window & { warningFixture: typeof import('./fixtures/warning-alignment.js') }).warningFixture.mount()
   })
-  await page.addStyleTag({ content: await readFile(new URL('../../app/src/styles/activity.css', import.meta.url), 'utf8') })
+  await page.addStyleTag({ content: await readFile(new URL('../app-styles/styles/activity.css', import.meta.url), 'utf8') })
   await page.addStyleTag({ content: 'main > section { width: 320px; } .problem-box, .button-box { position: static; } .dinkster-toast { position: static; width: 320px; }' })
   await page.evaluate(() => document.fonts.ready)
   const offsets = await page.locator('main > section').evaluateAll((sections) => sections.map((section) => {
@@ -583,6 +583,7 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
   playwright,
   baseURL,
   viewport,
+  sharedClassMonitor,
 }) => {
   // The tall comparison page otherwise switches between LCD and grayscale text on different raster backends.
   const browser = await playwright.chromium.launch({
@@ -593,6 +594,7 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
     viewport: viewport!,
     reducedMotion: 'reduce',
   })
+  await sharedClassMonitor(page.context())
   try {
     for (const theme of ['dark'] as const) {
       await openPage(page, 'save-target-box', theme)

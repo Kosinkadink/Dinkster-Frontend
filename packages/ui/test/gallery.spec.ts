@@ -47,7 +47,7 @@ for (const control of [
       if (!output || !('output' in output)) throw new Error('Missing control focus bundle')
       const script = output.output.find((item) => item.type === 'chunk')
       if (!script) throw new Error('Missing control focus script')
-      await page.addStyleTag({ content: await readFile(new URL('../../app/src/styles/product-controls.css', import.meta.url), 'utf8') })
+      await page.evaluate(() => document.documentElement.setAttribute('data-dinkster-app', ''))
       await page.addScriptTag({ content: script.code })
       await page.evaluate(() => {
         (window as typeof window & { controlFocus: { mount: () => void } }).controlFocus.mount()
@@ -1682,6 +1682,8 @@ test('secret form masks credentials, retains failed edits, and clears them after
   await expect(dialog.getByRole('alert')).toContainText('Could not save this secret. Secret access is not permitted.')
   await expect(value).toHaveValue('private-gallery-credential')
   const retry = dialog.getByRole('button', { name: 'Retry', exact: true })
+  // Finish the refusal's queued layout before comparing retry geometry.
+  await page.clock.runFor(32)
   const retryBounds = await retry.boundingBox()
   await expect(retry.locator('svg[aria-hidden="true"]')).toBeVisible()
   await retry.click()
