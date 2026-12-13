@@ -203,6 +203,27 @@ export async function checkDesignSystem(args = []) {
     }
   }
 
+  function checkParserReferences(source, path, lineOffset = 0) {
+    const visit = (node) => {
+      // Ban named references as well as calls to unenrolled parser APIs.
+      if (
+        (ts.isIdentifier(node) ||
+          ts.isStringLiteralLike(node) ||
+          ts.isTemplateLiteralToken(node)) &&
+        /\b(?:parseHTMLUnsafe|setHTMLUnsafe|shadowrootmode)\b/iu.test(node.text)
+      )
+        report(
+          path,
+          source.getLineAndCharacterOfPosition(node.getStart(source)).line +
+            lineOffset +
+            1,
+          'Unsafe HTML parsers and declarative shadow roots are outside runtime class validation; use enrolled DOM APIs',
+        )
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+
   async function checkFile(path, shortcutsOnly) {
     const text = await readFile(path, 'utf8')
     if (path.endsWith('.json')) {
@@ -263,7 +284,32 @@ export async function checkDesignSystem(args = []) {
       const nodes = [parse(text, { sourceCodeLocationInfo: true })]
       while (nodes.length) {
         const node = nodes.pop()
+        if (node.tagName === 'script')
+          for (const child of node.childNodes ?? [])
+            if (child.nodeName === '#text')
+              checkParserReferences(
+                ts.createSourceFile(
+                  path,
+                  child.value,
+                  ts.ScriptTarget.Latest,
+                  true,
+                ),
+                path,
+                (child.sourceCodeLocation?.startLine ?? 1) - 1,
+              )
         for (const attribute of node.attrs ?? []) {
+          if (/^on/iu.test(attribute.name))
+            checkParserReferences(
+              ts.createSourceFile(
+                path,
+                attribute.value,
+                ts.ScriptTarget.Latest,
+                true,
+              ),
+              path,
+              (node.sourceCodeLocation?.attrs?.[attribute.name]?.startLine ??
+                1) - 1,
+            )
           if (attribute.name === 'shadowrootmode')
             report(
               path,
@@ -305,6 +351,7 @@ export async function checkDesignSystem(args = []) {
       )
     const line = (node) =>
       source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
+    checkParserReferences(source, path)
     const shortcutSource = resolve(repository, 'packages/ui/src/shortcut.tsx')
     const checkRenderedShortcut = (node) => {
       if (ts.isStringLiteralLike(node) || ts.isJsxText(node)) {
@@ -330,18 +377,6 @@ export async function checkDesignSystem(args = []) {
       }
     }
     const visitShortcut = (node) => {
-      // Ban named references as well as calls to unenrolled parser APIs.
-      if (
-        (ts.isIdentifier(node) ||
-          ts.isStringLiteralLike(node) ||
-          ts.isTemplateLiteralToken(node)) &&
-        /\b(?:parseHTMLUnsafe|setHTMLUnsafe|shadowrootmode)\b/iu.test(node.text)
-      )
-        report(
-          path,
-          line(node),
-          'Unsafe HTML parsers and declarative shadow roots are outside runtime class validation; use enrolled DOM APIs',
-        )
       if (
         shortcutsOnly &&
         ts
