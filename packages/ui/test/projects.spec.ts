@@ -132,6 +132,10 @@ test('folder choices keep names closed, show whole paths open and copy through a
     const chooser = page.getByRole('combobox', { name: 'Folder choices', exact: true })
     const path = page.locator('.dinkster-path-field[data-plain] > button')
     await expect(chooser).toHaveText('Portraits')
+    const choiceBounds = (await chooser.boundingBox())!
+    const pathBounds = (await path.boundingBox())!
+    expect(pathBounds.y).toBeGreaterThanOrEqual(choiceBounds.y + choiceBounds.height)
+    expect(pathBounds.width).toBeGreaterThanOrEqual(choiceBounds.width - 1)
     await chooser.click()
     const options = page.getByRole('listbox').getByRole('option')
     await expect(options.nth(0)).toHaveText(`Portraits${unix}`)

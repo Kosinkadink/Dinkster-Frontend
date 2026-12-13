@@ -322,7 +322,12 @@ export function ModelSettings(props: {
         <Show when={!current().changesAllowed}><ProductNotice tone="warning">{message('projectFolders.disabled')}</ProductNotice></Show>
         <Show when={current().restartRequired}><ProductNotice tone="warning">{message('modelSettings.restart')}</ProductNotice></Show>
         <ProductField controlId="model-download-location" label={message('modelSettings.download')} layout="stack">
-          <ProductSelect id="model-download-location" selectedId={current().settings.downloadLocation ?? ''} disabled={disabled() || !current().settings.locations.some((row) => row.mode === 'readwrite')} options={current().settings.locations.filter((row) => row.mode === 'readwrite').map((row) => ({ id: row.id, value: row.id, label: `${folderName(row.id)} - ${row.path}` }))} onSelect={(option) => void save(current().settings.locations, option.value)} />
+          <div class="dinkster-path-choice">
+          <ProductSelect id="model-download-location" selectedId={current().settings.downloadLocation ?? ''} disabled={disabled() || !current().settings.locations.some((row) => row.mode === 'readwrite')} options={current().settings.locations.filter((row) => row.mode === 'readwrite').map((row) => ({ id: row.id, value: row.id, label: folderName(row.id), path: row.path }))} onSelect={(option) => void save(current().settings.locations, option.value)} />
+          <Show when={current().settings.locations.find((row) => row.id === current().settings.downloadLocation)?.path}>
+            {(path) => <ProductPath plain value={path()} />}
+          </Show>
+          </div>
         </ProductField>
         <Show when={current().settings.downloadLocation === null}><ProductNotice tone="info">{message('modelSettings.noDownload')}</ProductNotice></Show>
         <ol class="project-folder-list">

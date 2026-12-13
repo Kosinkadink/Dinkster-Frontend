@@ -80,14 +80,14 @@ export function TooltipsGallery() {
         <ProductField label="Editable folder">{(attributes) =>
           <ProductPathInput {...attributes} value={folder()} onInput={(event) => setFolder(event.currentTarget.value)} />
         }</ProductField>
-        <ProductField label="Folder choices">{(attributes) => <>
+        <ProductField label="Folder choices">{(attributes) => <div class="dinkster-path-choice">
           <ProductSelect {...attributes} value={destination()} onChange={setDestination} options={[
             { value: '/studio/client-projects/retained-source-footage/portrait-session/archive/checkpoints', label: 'Portraits', path: '/studio/client-projects/retained-source-footage/portrait-session/archive/checkpoints' },
             { value: 'C:\\Users\\sam\\workspaces\\shared-installations\\dinkster\\models', label: 'Models', path: 'C:\\Users\\sam\\workspaces\\shared-installations\\dinkster\\models' },
             { value: '', label: 'Ask each time' },
           ]} />
           <Show when={destination()}><ProductPath plain value={destination()} /></Show>
-        </>}</ProductField>
+        </div>}</ProductField>
         <ProductButton onClick={() => setDialog(true)}>Path in a dialog</ProductButton>
         <Show when={dialog()}><ProductDialog title="Path in a dialog" onDismiss={() => setDialog(false)}>
           <ProductPath value={folder()} />
