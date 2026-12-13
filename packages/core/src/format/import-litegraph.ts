@@ -882,7 +882,7 @@ function* importLitegraphSteps(
     if (bySource.has(source)) ambiguous.add(source)
     if (record.rule.sourceBody === undefined) bySource.set(source, record)
     else {
-      const decoded = parseDinksterSchema(source, { body: record.rule.sourceBody })
+      const decoded = parseDinksterSchema(source, { body: record.rule.sourceBody }, { historicalInputIds: true })
       if (decoded.schema === undefined) {
         sourceDiagnostics.push(imp('warning', 'import.translation.sourceBody', `${source}: invalid historical source body; node kept for review`))
         continue
@@ -967,7 +967,7 @@ function* importLitegraphSteps(
           document = tx.current
           continue
         }
-        const source = parseDinksterSchema(node.type, { body: rule.sourceBody }).schema
+        const source = parseDinksterSchema(node.type, { body: rule.sourceBody }, { historicalInputIds: true }).schema
         if (source === undefined) continue
         const planned = planReplacementJoins(document, graphId, nodeId, source, rule.joins,
           [...available, ...importSchemas.values()], resolveForImport)
