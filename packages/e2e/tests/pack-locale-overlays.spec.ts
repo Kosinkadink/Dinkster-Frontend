@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '../visual.js'
 import { evidencePath } from './evidence-output.js'
-import { openRailPanel, waitForWorkspaceReady } from './fixtures.js'
+import { mockProjectPacks, openRailPanel, waitForWorkspaceReady } from './fixtures.js'
 
 const EN_DIGEST = `sha256:${'a'.repeat(64)}`
 const ZH_DIGEST = `sha256:${'b'.repeat(64)}`
@@ -66,6 +66,7 @@ async function openPalette(page: Page): Promise<void> {
 }
 
 test('wire 44 pack presentation updates live with exact fallback and no schema refetch', async ({ page }) => {
+  await mockProjectPacks(page, ['proof'])
   let nodeRequests = 0
   let englishCatalogAvailable = true
   const localeRequests: string[] = []
@@ -194,6 +195,11 @@ test('wire 44 pack presentation updates live with exact fallback and no schema r
   const button = panel.getByTestId('problem-box-apply-problem-fix')
   await expect(panel).toContainText('Choose red, not blue.')
   await expect(button).toHaveText('Use red')
+  await expect.poll(() => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'paint')
+    return node !== undefined && renderer.getNodeBadgeLayout(node).some((entry) => entry.badge.id === 'core.problem.warning')
+  })).toBe(true)
   const point = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     renderer.setViewport({ x: 0, y: 0, scale: 1 })
