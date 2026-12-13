@@ -57,6 +57,7 @@ import {
 } from './controls.js'
 import { ProductAudioWaveform } from './audio-waveform.js'
 import { useFieldFocus } from './field-focus.js'
+import { formatMediaClock } from './media-clock.js'
 import { ProductMenu, type ProductMenuItem } from './menu.js'
 import { ProductCanvasHint, ProductProgress } from './messages.js'
 import { BlueprintIcon } from './search.js'
@@ -657,12 +658,10 @@ function BoardMedia(props: {
               />
             </div>
           </Show>
-          <Show when={props.item.kind === 'video' && mediaLength(duration())}>
-            {(length) => (
-              <span class="dinkster-board-media-time">
-                {mediaLength(Math.floor(elapsed()))} / {length()}
-              </span>
-            )}
+          <Show when={props.item.kind === 'video' && duration() !== undefined && Number.isFinite(duration())}>
+            <span class="dinkster-board-media-time">
+              {formatMediaClock(elapsed(), duration() ?? 0)} / {formatMediaClock(duration() ?? 0, duration() ?? 0)}
+            </span>
           </Show>
         </div>
       </Show>
