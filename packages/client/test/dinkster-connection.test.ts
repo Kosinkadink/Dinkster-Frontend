@@ -716,6 +716,9 @@ describe('model download planning and owned jobs', () => {
     expect(plan).not.toHaveProperty('digest')
     expect(calls).toEqual([{ url: '/engine/api/models/downloads/plan?scope=local', method: 'POST',
       body: { name: selected.name, kind: selected.kind, project: selected.project, scope: 'local' } }])
+    payload = { ...selected, status: 'consent-required', planId: 'opaque-plan',
+      destinationId: 'opaque-folder', folderName: 'vae' }
+    expect(await connection.planModelDownload(selected)).toEqual(payload)
     await connection.planModelDownload({ name: selected.name, kind: selected.kind }, undefined, selected.source)
     expect(calls.at(-1)?.body).toEqual({ name: selected.name, kind: selected.kind,
       project: selected.project, scope: 'local', source: selected.source })
@@ -796,6 +799,7 @@ describe('model download planning and owned jobs', () => {
     { ...active, received: -1 }, { ...active, received: selected.size + 1 },
     { ...active, size: 1.5 }, { ...active, status: 'invented' },
     { ...active, sha256: 'short' }, { ...active, revision: 'main' },
+    { ...active, destinationId: 17 }, { ...active, folderName: null },
     { ...active, reused: 'true' }, { ...active, status: 'completed', path: '/models/partial' },
   ])('rejects malformed progress or unverified completion %#', async (payload) => {
     const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test',

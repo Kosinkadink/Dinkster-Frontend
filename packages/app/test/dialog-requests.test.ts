@@ -236,7 +236,7 @@ describe('installAssetConsent ownership', () => {
     }
   })
 
-  it('keeps a batch live across dismissal, queues busy folders and stops only the chosen model', async () => {
+  it.each([false, true])('keeps a batch live across dismissal and queues folder aliases with opaque identity %s', async (opaque) => {
     const requirements = [
       { name: 'weights.safetensors', kind: 'model/vae' },
       { name: 'weights.safetensors', kind: 'model/checkpoint' },
@@ -250,7 +250,9 @@ describe('installAssetConsent ownership', () => {
       source: `https://huggingface.co/example/model/resolve/main/${requirement.name}`,
       repo: 'example/model', revision: 'a'.repeat(40), file: requirement.name,
       sha256: 'b'.repeat(64), size: 8192, license: 'apache-2.0',
-      destination: `/models/${index === 1 ? 0 : index}/${requirement.name}`, mount: `folder-${index === 1 ? 0 : index}`,
+      destination: `/models/${opaque ? index : index === 1 ? 0 : index}/${requirement.name}`,
+      mount: `folder-${opaque ? index : index === 1 ? 0 : index}`,
+      ...(opaque ? { destinationId: `destination-${index === 1 ? 0 : index}`, folderName: String(index) } : {}),
       status: 'consent-required' as const, planId: `plan-${index}`,
     }))
     const jobs = new Map<string, ModelDownloadJob>()

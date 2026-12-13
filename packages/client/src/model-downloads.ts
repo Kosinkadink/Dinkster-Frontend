@@ -32,6 +32,8 @@ export interface ModelDownloadSelection extends ModelRequirement {
   readonly size: number
   readonly license: string
   readonly destination: string
+  readonly destinationId?: string
+  readonly folderName?: string
   readonly mount: string
 }
 
@@ -123,6 +125,8 @@ function selection(row: Record<string, unknown>): ModelDownloadSelection {
     revision: text(row, 'revision'), file: text(row, 'file'), sha256: text(row, 'sha256'),
     size: count(row, 'size'), license: text(row, 'license'),
     destination: text(row, 'destination'), mount: text(row, 'mount'),
+    ...(row['destinationId'] === undefined ? {} : { destinationId: text(row, 'destinationId') }),
+    ...(row['folderName'] === undefined ? {} : { folderName: text(row, 'folderName') }),
   }
 }
 

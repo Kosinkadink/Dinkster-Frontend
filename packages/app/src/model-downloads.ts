@@ -279,7 +279,9 @@ export class ModelDownloadsController {
         if (running.length >= 4) break
         const plan = queued.plan
         if (running.some((job) => (job.project === plan.project && job.mount === plan.mount) ||
-          job.destination.replace(/[\\/][^\\/]*$/, '') === plan.destination.replace(/[\\/][^\\/]*$/, ''))) continue
+          (job.destinationId !== undefined && plan.destinationId !== undefined
+            ? job.destinationId === plan.destinationId
+            : job.destination.replace(/[\\/][^\\/]*$/, '') === plan.destination.replace(/[\\/][^\\/]*$/, '')))) continue
         const pending = { ...queued, pending: true }
         const start = { invalidated: false }
         this.starting.set(pending, start)
