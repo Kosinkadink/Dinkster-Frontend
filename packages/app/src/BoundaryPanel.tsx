@@ -1060,7 +1060,7 @@ export function BoundaryPanel(props: { app: AppState }) {
         </Show>
       }>
         <ProductNumberInput
-          class="boundary-default-number"
+          ref={(element) => element.classList.add('boundary-default-number')}
           testId="boundary-default-input"
           ariaLabel={message('boundaryPanel.default')}
           inputMode={kind() === 'INT' ? 'numeric' : 'decimal'}
@@ -1309,7 +1309,7 @@ export function BoundaryPanel(props: { app: AppState }) {
           {(inner) => (
             <Setting label={message('boundaryPanel.limits')}>
               <ProductNumberInput
-                class="boundary-limit"
+                ref={(element) => element.classList.add('boundary-limit')}
                 testId="boundary-limit-min"
                 inputMode="decimal"
                 ariaLabel={message('boundaryPanel.limits.lowest')}
@@ -1319,7 +1319,7 @@ export function BoundaryPanel(props: { app: AppState }) {
               />
               <span class="boundary-tree-quiet">{message('boundaryPanel.limits.to')}</span>
               <ProductNumberInput
-                class="boundary-limit"
+                ref={(element) => element.classList.add('boundary-limit')}
                 testId="boundary-limit-max"
                 inputMode="decimal"
                 ariaLabel={message('boundaryPanel.limits.highest')}
