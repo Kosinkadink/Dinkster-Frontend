@@ -1,7 +1,5 @@
 import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
-const proofDir = '/tmp/audit-noodle-proof'
-
 async function openFixture(page: Page): Promise<void> {
   await page.evaluate(async () => {
     const bridge = window.__dinksterTest!
@@ -113,6 +111,9 @@ test.beforeEach(async ({ context, page }) => {
     const tab = window.__dinksterTest!.app.activeTab()
     return tab?.store.doc.lineage === 'audit-proof' && 'status' in tab.store
   })
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort(),
+  )).toEqual(['alternative', 'fan', 'fanA', 'fanB', 'outputSink', 'source', 'tap', 'tapSink'])
 })
 
 test.afterEach(() => {
@@ -135,7 +136,7 @@ test('connected and ordinary paste preserve endpoint rules', async ({ page }) =>
     const pasted = state.selection[0]!
     expect(state.links.some((link) => 'node' in link.to && link.to.node === pasted &&
       JSON.stringify(link.from) === JSON.stringify(expected))).toBe(true)
-    await page.screenshot({ path: `${proofDir}/${screenshot}` })
+    await page.screenshot({ path: test.info().outputPath(screenshot) })
   }
 
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['tapSink']))
@@ -146,7 +147,7 @@ test('connected and ordinary paste preserve endpoint rules', async ({ page }) =>
   const detached = await graphState(page)
   const pasted = detached.selection[0]!
   expect(detached.links.some((link) => 'node' in link.to && link.to.node === pasted)).toBe(false)
-  await page.screenshot({ path: `${proofDir}/d-ordinary-paste-detached.png` })
+  await page.screenshot({ path: test.info().outputPath('d-ordinary-paste-detached.png') })
 })
 
 test('stale widget-tap source is skipped while valid stubs and pasted nodes land', async ({ page }) => {
@@ -164,7 +165,7 @@ test('stale widget-tap source is skipped while valid stubs and pasted nodes land
   const incoming = state.links.filter((link) => 'node' in link.to && pasted.has(link.to.node))
   expect(incoming).toHaveLength(1)
   expect(incoming[0]!.from).toEqual({ node: 'source', port: 'out' })
-  await page.screenshot({ path: `${proofDir}/c-stale-tap-skipped-valid-stub-lands.png` })
+  await page.screenshot({ path: test.info().outputPath('c-stale-tap-skipped-valid-stub-lands.png') })
 })
 
 test('output move-source empty drop disconnects, undo restores, Escape cancels, and a target moves', async ({ page }) => {
@@ -176,7 +177,7 @@ test('output move-source empty drop disconnects, undo restores, Escape cancels, 
   expect(state.links.some((link) => link.id === 'outputLink')).toBe(false)
   expect(state.selection).toEqual([])
   expect(await page.locator('[data-testid=node-palette]').count()).toBe(0)
-  await page.screenshot({ path: `${proofDir}/e-empty-drop-disconnected.png` })
+  await page.screenshot({ path: test.info().outputPath('e-empty-drop-disconnected.png') })
   await page.keyboard.press('Control+z')
   state = await graphState(page)
   expect(state.links.some((link) => link.id === 'outputLink')).toBe(true)
@@ -192,12 +193,12 @@ test('output move-source empty drop disconnects, undo restores, Escape cancels, 
   state = await graphState(page)
   expect(state.links.some((link) => link.id === 'outputLink')).toBe(true)
   expect(state.revision).toBe(before.revision + 2)
-  await page.screenshot({ path: `${proofDir}/f-escape-snapback.png` })
+  await page.screenshot({ path: test.info().outputPath('f-escape-snapback.png') })
 
   await shiftDrag(page, source, await endpoint(page, 'fan', 'out'))
   state = await graphState(page)
   expect(state.links.find((link) => link.id === 'outputLink')!.from).toEqual({ node: 'fan', port: 'out' })
-  await page.screenshot({ path: `${proofDir}/g-valid-target-moves-source.png` })
+  await page.screenshot({ path: test.info().outputPath('g-valid-target-moves-source.png') })
 })
 
 test('widget-tap and multi-link fan-out empty drops disconnect atomically', async ({ page }) => {
@@ -210,15 +211,18 @@ test('widget-tap and multi-link fan-out empty drops disconnect atomically', asyn
   await shiftDrag(page, await endpoint(page, 'tap', 'tap'), { x: 1050, y: 760 })
   let state = await graphState(page)
   expect(state.links.some((link) => link.id === 'tapLink')).toBe(false)
-  await page.screenshot({ path: `${proofDir}/h-widget-tap-empty-drop.png` })
+  await page.screenshot({ path: test.info().outputPath('h-widget-tap-empty-drop.png') })
   await page.keyboard.press('Control+z')
   expect((await graphState(page)).links.some((link) => link.id === 'tapLink')).toBe(true)
 
   const before = await graphState(page)
   await shiftDrag(page, await endpoint(page, 'fan', 'out'), { x: 1050, y: 760 })
+  await expect.poll(async () => (await graphState(page)).links.some(
+    (link) => link.id === 'fanLinkA' || link.id === 'fanLinkB',
+  )).toBe(false)
   state = await graphState(page)
   expect(state.links.some((link) => link.id === 'fanLinkA' || link.id === 'fanLinkB')).toBe(false)
-  await page.screenshot({ path: `${proofDir}/i-fan-out-empty-drop.png` })
+  await page.screenshot({ path: test.info().outputPath('i-fan-out-empty-drop.png') })
   await page.keyboard.press('Control+z')
   state = await graphState(page)
   expect(state.links.filter((link) => link.id === 'fanLinkA' || link.id === 'fanLinkB')).toHaveLength(2)
