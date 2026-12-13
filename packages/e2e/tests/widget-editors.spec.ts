@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs'
-import type { CanvasRenderer } from '@dinkster/canvas'
 import { expect, nativeTest as base, mockProjectPacks, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { waitForProductFonts } from '../visual.js'
 
@@ -44,12 +43,12 @@ catalogTest('file rows follow two wired file rows and live source changes withou
     }, 'Wired files')
   })
   const fields = () => page.evaluate(() => {
-    const renderer = window.__dinksterTest!.renderer! as unknown as CanvasRenderer
+    const renderer = window.__dinksterTest!.renderer!
     return ['middle', 'target', 'ordinary'].map((id) => {
       const node = renderer.getScene().nodes.find((node) => node.id === id)
-      const row = node?.layout.rows.find((row) => row.kind === 'widget' && row.valueKey === 'file')
+      const row = node?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'file')
       if (!node || !row || row.kind !== 'widget') return null
-      const state = renderer.widgetPaintState(node, row)
+      const state = (renderer as any).widgetPaintState(node, row)
       return { stored: state.value, arriving: state.companion?.value, connected: state.connected }
     })
   })
