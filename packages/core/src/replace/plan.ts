@@ -423,7 +423,7 @@ const comparedPredicateInputs = (predicate: ReplacementPredicate): readonly stri
 }
 
 /** The failed guard's current source state, shared by import planning and Problems. */
-export function replacementCaseDecline(rule: ReplacementRule, state: SourceState): ReplacementPlanResult['decline'] {
+function replacementCaseDecline(rule: ReplacementRule, state: SourceState): ReplacementPlanResult['decline'] {
   if (rule.cases.some((candidate) => candidate.when === undefined || evaluatePredicate(candidate.when, state))) return undefined
   const failedInputs = (predicate: ReplacementPredicate, expected = true): readonly string[] => {
     if (evaluatePredicate(predicate, state) === expected) return []

@@ -130,10 +130,9 @@ import {
   registerSchemaRules,
   isImportRule,
   isSameTypeMigration,
-  replacementCaseDecline,
+  planReplacement,
   replacementInvocation,
   scanReplacements,
-  sourceStateOf,
   stepNumericValue,
   defaultNumberProblems,
   storedNumberFixes,
@@ -7312,15 +7311,17 @@ export class AppState {
       const imported = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata as JsonObject : undefined
       if (imported !== undefined) {
         const rules = this.replacementRegistryFor(registry).rulesFor(node.type)
-        const state = sourceStateOf(graph, node)
-        const decline = rules.map((rule) => replacementCaseDecline(rule, state)).find((result) => result !== undefined)
+        const decline = rules.map((rule) => planReplacement(tab.store.doc, graph.id, node.id, rule, registry.resolve, registry.schemas.values()).decline)
+          .find((result) => result !== undefined)
         const labels = imported['labels']
         const label = decline === undefined || labels === null || typeof labels !== 'object' || Array.isArray(labels)
           ? undefined : (labels as JsonObject)[decline.input]
         unconverted.push(diag('warning', 'schema', 'schema.unresolvedType', 'The imported node was not converted.', {
           refs: [{ graphId: graph.id, nodeId: node.id }], data: {
             nodeType: node.type, nodeName: node.title ?? imported['name'] ?? node.type,
-            conversionDecline: decline === undefined ? { kind: rules.length === 0 ? 'noRule' : 'unavailable' }
+            conversionDecline: decline === undefined ? { kind: rules.length === 0
+              ? this.backendForTab(tab).comfyTranslationsUnavailable.get() ? 'registryUnavailable' : 'noRule'
+              : 'unavailable' }
               : { ...decline, input: typeof label === 'string' ? label : decline.input },
           },
         }))

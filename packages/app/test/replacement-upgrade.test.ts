@@ -8,7 +8,7 @@ import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
-import { compilerProblemMessage } from '../src/problem-display.js'
+import { compilerProblemMessage, uniqueProblemDiagnostics } from '../src/problem-display.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -52,6 +52,9 @@ describe('native open-time replacement', () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
       Paste: { displayName: 'Paste back', body: [], replacements: [{
+        from: 'BatchUncropAdvanced', fromVersion: 'obsolete',
+        cases: [{ to: 'Paste', when: { kind: 'valueEquals', input: 'old_selector', value: false } }],
+      }, {
         from: 'BatchUncropAdvanced', sourceBody: [{ kind: 'input', id: 'use_combined_mask',
           type: { kind: 'concrete', types: ['BOOLEAN'] }, default: false,
         }], cases: [{ to: 'Paste', when: { kind: 'valueEquals', input: 'use_combined_mask', value: false } }],
@@ -68,6 +71,16 @@ describe('native open-time replacement', () => {
     expect(messagePlainText(compilerProblemMessage(problem, tab.store.doc, backend.registry.get())!))
       .toBe('Not converted: no match while use_combined_mask is on.')
     expect(tab.store.doc.graphs.g0!.nodes.n1!.type).toBe('BatchUncropAdvanced')
+    for (const unavailable of [true, false]) {
+      backend.comfyTranslationsUnavailable.set(unavailable)
+      expect(await app.openDocument({ nodes: [{ id: 1, type: 'UnknownSource', title: 'Unknown source',
+        pos: [100, 120], widgets_values: { amount: 17 },
+      }], links: [] }, 'Unknown source')).toEqual([])
+      const unknown = app.activeTab()!
+      const lines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === unknown.id), unknown.store.doc)
+      expect(lines.map((entry) => messagePlainText(compilerProblemMessage(entry, unknown.store.doc, backend.registry.get())!)))
+        .toEqual([unavailable ? 'Not converted: conversion rules could not be loaded.' : 'Not converted: Dinkster has no node for this.'])
+    }
     expect(await app.openDocument(imported(false), 'Separate mask')).toEqual([])
     const converted = app.activeTab()!
     expect(converted.store.doc.graphs.g0!.nodes.n1!.type).toBe('Paste')
