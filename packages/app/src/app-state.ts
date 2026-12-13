@@ -7803,8 +7803,7 @@ export class AppState {
   private markTabClean(tabId: string): void {
     this.dismissImportProblems(tabId)
     this.recoveredWorkflowNotices.delete(tabId)
-    this.problems.update((problems) => problems.filter((problem) =>
-      problem.code !== 'workspace.recovery.differingWindow' || problem.data?.['recoveredTabId'] !== tabId))
+    this.keepProblems((problem) => problem.code !== 'workspace.recovery.differingWindow' || problem.data?.['recoveredTabId'] !== tabId)
     if (!this.dirtyTabs.get().has(tabId)) return
     this.dirtyTabs.update((ids) => {
       const next = new Set(ids)
@@ -7838,7 +7837,15 @@ export class AppState {
   }
 
   dismissImportProblems(tabId: string = this.activeTabId.get()): void {
-    this.problems.update((problems) => problems.filter((problem) => problem.owner !== tabId || problem.origin !== 'import'))
+    this.keepProblems((problem) => problem.owner !== tabId || problem.origin !== 'import')
+  }
+
+  /**
+   * Drop the problems `keep` refuses. The list stays the same object when none is dropped: every save marks its tab
+   * clean, and a new list each time made everything that reads problems work them out again over every node.
+   */
+  private keepProblems(keep: (problem: ReturnType<typeof this.problems.get>[number]) => boolean): void {
+    this.problems.update((problems) => problems.every(keep) ? problems : problems.filter(keep))
   }
 
   reportNodeDecorationResult(id: string, error?: unknown): void {
