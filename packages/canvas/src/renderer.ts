@@ -2225,6 +2225,7 @@ export class CanvasRenderer {
       readonly arrow?: 'open' | 'folded' | undefined
       readonly label: string
       readonly icon?: 'image' | 'film' | 'audio-lines' | undefined
+      readonly iconColor?: string | undefined
       readonly detail: string
       readonly detailParts?: readonly string[] | undefined
       readonly detailColor: string
@@ -2252,7 +2253,7 @@ export class CanvasRenderer {
       x += arrowWidth + paint.gap
     }
     if (caption.icon !== undefined) {
-      paintToolboxIcon(ctx, caption.icon, x, cy - t.fontSize / 2, t.fontSize, caption.detailColor)
+      paintToolboxIcon(ctx, caption.icon, x, cy - t.fontSize / 2, t.fontSize, caption.iconColor ?? caption.detailColor)
       x += t.fontSize + paint.gap
     }
     const right = rect.x + rect.width - paint.padRight
@@ -6021,13 +6022,16 @@ export class CanvasRenderer {
           label: panel !== undefined ? this.previewHeadingControls[node.id] === false ? '' : 'Preview'
             : folded ? 'Preview' : previewIcon === undefined && (rowText !== undefined || previewKind !== undefined) ? '=' : '',
           icon: panel === undefined && !folded ? previewIcon : undefined,
+          iconColor: previewKind?.color ?? t.colors.valueMark,
           detail: preview.statusCaption !== undefined ? preview.statusCaption
             : panel !== undefined && this.previewHeadingControls[node.id] !== undefined
             ? ''
             : panel !== undefined || folded
             ? detailParts!.join(' ')
             : rowText ?? statusLabel,
-          detailColor: preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : previewKind?.color ?? t.colors.valueMark,
+          detailColor: panel === undefined && !folded && preview.kind === 'video' && preview.status === 'unavailable' && preview.image === undefined && preview.statusMessage !== undefined && preview.statusCaption === undefined
+            ? t.colors.label
+            : preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : previewKind?.color ?? t.colors.valueMark,
           detailParts,
           detailFont: smallFont,
           ...(folded && preview.image !== undefined ? { thumbnail: preview.image, thumbnailSize: preview } : {}),

@@ -89,14 +89,14 @@ import { isCanonicalUnsafeInteger, numericStepConstraints, OFFSET_UNKNOWN } from
 
 /**
  * Structural connection facts for ONE node: "does a link or net endpoint
- * attach to this producer/consumer address?". Memberless output queries are
- * producer-kind agnostic (ordinary output or widget tap). Link EXISTENCE
+ * attach to this producer/consumer address?". Output queries without a kind
+ * include ordinary outputs and widget taps. Link EXISTENCE
  * only - whether the chain is driven or type-compatible is irrelevant here
  * by design.
  */
 export interface Connectivity {
   isInputConnected(port: string): boolean
-  isOutputConnected(port: string): boolean
+  isOutputConnected(port: string, kind?: 'port' | 'tap'): boolean
   /** A wire from this input's value, distinct from a same-named output. */
   isWidgetTapConnected?(port: string): boolean
   /** A definition input binding occupies a growing member even before a use is wired. */
@@ -183,8 +183,9 @@ function connectivityOf({ inputs, boundInputs, outputs, inputPorts }: ConnectedP
     c = {
       isInputConnected: (port) => ins?.has(portAddressKey(port)) ?? false,
       isInputBound: (port) => bound?.has(port) ?? false,
-      isOutputConnected: (port) =>
-        outs?.has(producerKey('port', port)) === true || outs?.has(producerKey('tap', port)) === true,
+      isOutputConnected: (port, kind) => kind === undefined
+        ? outs?.has(producerKey('port', port)) === true || outs?.has(producerKey('tap', port)) === true
+        : outs?.has(producerKey(kind, port)) === true,
       isWidgetTapConnected: (port) => outs?.has(producerKey('tap', port)) === true,
       inputPorts: () => [...(inputPorts.get(node) ?? [])],
       outputPorts: () => [...(outs ?? [])].map((key) => (JSON.parse(key) as [string, string])[1]),
@@ -1967,7 +1968,8 @@ function elaboratePass(
       connectivity: {
         isWidgetTapConnected: (port: string) => inner.isWidgetTapConnected?.(port) ?? false,
         isInputConnected: (port: string) => inner.isInputConnected(port) || connected(port, 'inputs'),
-        isOutputConnected: (port: string) => inner.isOutputConnected(port) || connected(port, 'outputs'),
+        isOutputConnected: (port: string, kind?: 'port' | 'tap') =>
+          inner.isOutputConnected(port, kind) || (kind !== 'tap' && connected(port, 'outputs')),
       },
     }
     sourceNodes.set(source, projected)
@@ -2579,7 +2581,7 @@ function elaboratePass(
       row = first === undefined ? resolved : { ...resolved, type: scopeType(row.type, `${typeFromFirst}.${first}`) }
     }
     if (scope.kept !== undefined &&
-      (emittedOutputs.has(path) || !connectivity.isOutputConnected(path))) return
+      (emittedOutputs.has(path) || !connectivity.isOutputConnected(path, 'port'))) return
     if (!claim(emittedOutputs, activeOutputs, path, scope)) {
       exhaust('elab.projectedNamespaceCollision', `projected output namespace collision at '${path}'`)
       return
@@ -3931,7 +3933,7 @@ function elaboratePass(
       let kept: string | undefined
       const type = project(item.spec.type, (message) => { if (message !== undefined) kept = message })
       items[index] = { ...item, spec: { ...item.spec, type,
-        ...(kept === undefined ? {} : { optional: true, ...(!connectivity.isOutputConnected(item.address.port) ? { hidden: true as const } : {}) }),
+        ...(kept === undefined ? {} : { optional: true, ...(!connectivity.isOutputConnected(item.address.port, 'port') ? { hidden: true as const } : {}) }),
       }, ...(kept === undefined ? {} : { kept }) }
     }
     else if (item.kind === 'input' && item.spec.type.kind === 'record_field') {

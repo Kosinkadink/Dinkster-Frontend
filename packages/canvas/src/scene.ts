@@ -1005,7 +1005,7 @@ const liveConnectivity = (live: SceneLive, nodeId: NodeId): Connectivity => ({
   isWidgetTapConnected: (port) => live.connectivityOf(nodeId).isWidgetTapConnected?.(port) ?? false,
   isInputBound: (port) => live.connectivityOf(nodeId).isInputBound?.(port) ?? false,
   isInputConnected: (port) => live.connectivityOf(nodeId).isInputConnected(port),
-  isOutputConnected: (port) => live.connectivityOf(nodeId).isOutputConnected(port),
+  isOutputConnected: (port, kind) => live.connectivityOf(nodeId).isOutputConnected(port, kind),
   inputPorts: () => live.connectivityOf(nodeId).inputPorts?.() ?? [],
   outputPorts: () => live.connectivityOf(nodeId).outputPorts?.() ?? [],
 })
@@ -1487,8 +1487,8 @@ function buildSceneWithPrimitives(
       isInputBound: (port: string) => base.isInputBound?.(port) ?? false,
       isInputConnected: (port: string) =>
         projectedInputs.get(nodeId)?.has(port) || base.isInputConnected(port),
-      isOutputConnected: (port: string) =>
-        projectedOutputs.get(nodeId)?.has(port) || base.isOutputConnected(port),
+      isOutputConnected: (port: string, kind?: 'port' | 'tap') =>
+        (kind !== 'tap' && projectedOutputs.get(nodeId)?.has(port)) || base.isOutputConnected(port, kind),
       inputPorts: () => [...new Set([...(base.inputPorts?.() ?? []), ...(projectedInputPorts.get(nodeId) ?? [])])],
       outputPorts: () => [...new Set([...(base.outputPorts?.() ?? []), ...(projectedOutputs.get(nodeId) ?? [])])],
     }
