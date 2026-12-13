@@ -44,7 +44,6 @@ import {
   toolboxButton,
   toolboxSeparator,
   updateSceneNodePositions,
-  updateSceneNodeValues,
   retainFrameSceneInput,
   memberAt,
   memberRemovalAt,
@@ -216,7 +215,7 @@ import { provideRowListLookups } from './editors/InRowListEditor.js'
 import type { RowLookups } from './WidgetEditorController.js'
 import { panelDockZone, setPanelOpen } from './panel-location.js'
 import { actorColor, actorLabel, PresenceProjector, type PresenceChannel, type PresenceLinkDrag } from './collab-presence.js'
-import { liveExactnessFor } from './companion-display.js'
+import { lastRunListCountChoices, lastRunListCounts, liveExactnessFor } from './companion-display.js'
 import { drawnAnewInputs, RunStandingMemory, runStandingFor } from './run-problem-standing.js'
 import { createGlslMirrorRunner } from './mirror-glsl-runner.js'
 import { createMirrorImageEstimator } from './mirror-image-previews.js'
@@ -228,7 +227,7 @@ import { createAssetFieldImports } from './asset-field-imports.js'
 import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './editors/RowFocusOverlay.js'
 import type { RowBox } from './editors/row-placement.js'
 import type { ExecutedImagePreview, SceneOverlayModel } from './scene-overlays.js'
-import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, lastRunListCountChoices, lastRunListCounts, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
+import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
 import { sameExecutionDocument, WorkflowViewWorker } from './workflow-view-worker.js'
 import { workflowScenes as buildWorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
@@ -307,6 +306,28 @@ import Undo2 from 'lucide-solid/icons/undo-2'
 type WidgetLayoutRow = Extract<Hit, { kind: 'widget' }>['row']
 
 const outputPreviewDocumentTokens = new WeakMap<object, number>()
+const companionGraphTokens = new WeakMap<object, number>()
+let nextCompanionGraphToken = 0
+/** A number that stands for one graph object, and for no other. */
+function companionGraphToken(graph: object): number {
+  let token = companionGraphTokens.get(graph)
+  if (token === undefined) companionGraphTokens.set(graph, (token = ++nextCompanionGraphToken))
+  return token
+}
+const automaticValuesIn = (scene: Scene) => {
+  const values = new Map(scene.nodes.map((node) => [node.id,
+    new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
+      ? [[row.valueKey, row.automatic.value] as const] : [])),
+  ]))
+  return { values, text: JSON.stringify([...values].map(([id, fields]) => [id, [...fields]])) }
+}
+const automaticValuesByNodes = new WeakMap<Scene['nodes'], ReturnType<typeof automaticValuesIn>>()
+/** The automatic value of every field a picture shows one for, with the same written out, worked out once per picture. */
+function automaticValuesOf(scene: Scene): ReturnType<typeof automaticValuesIn> {
+  let made = automaticValuesByNodes.get(scene.nodes)
+  if (made === undefined) automaticValuesByNodes.set(scene.nodes, (made = automaticValuesIn(scene)))
+  return made
+}
 let nextOutputPreviewDocumentToken = 1
 
 function outputPreviewDocumentToken(document: object): number {
@@ -3288,6 +3309,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   /** Current graph's document problem content, keyed independently of runtime errors. */
   let nodeProblems: NodeProblemMap = {}
+  let problemProjection: { readonly key: readonly unknown[]; readonly diagnostics: readonly Diagnostic[]; readonly result: ReturnType<typeof deriveProblemProjection> } | undefined
   /** Nodes whose run problems lost their color (scene-overlays lastRunNodes), and each node's last answer. */
   let lastRunNodes: ReadonlySet<string> = new Set()
   const runStanding = new RunStandingMemory()
@@ -3332,8 +3354,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     executions(); overlayPins(); docTick(); comparisonCompilesChanged(); backendsTick(); registry()
     const tab = activeTab()
     if (tab === undefined || tab.execution !== undefined) return undefined
+    // Without a last run there is nothing to fall back to, so the workflow is not compiled to find that out.
+    const execution = props.app.executionForTab(tab)
+    if (execution?.artifact === undefined) return undefined
     const live = props.app.previewComparisonCompile(tab)
-    return lastRunListCountChoices(live?.ok ? live.artifact : undefined, props.app.executionForTab(tab))
+    return lastRunListCountChoices(live?.ok ? live.artifact : undefined, execution)
   })
 
   const closeProblemBox = (): void => {
@@ -7359,9 +7384,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         previousBuild.buttonNoticeHeights === noticeHeights &&
         previousBuild.fieldStatus === fieldStatus &&
         previousBuild.editorControls === editorControls
-      const valuesUpdated = canReuseScene && path.length === 0
-        ? updateSceneNodeValues(scene, previousBuild.sourceDocument, doc, graphId, (type) => shown?.resolve(type), lookupAnswers, fileFacts)
-        : undefined
       const canReusePositions = canReuseScene &&
         previousBuild.graphNodes.size === graphNodes.size &&
         [...previousBuild.graphNodes].every(([id, node]) => graphNodes.get(id) === node)
@@ -7398,7 +7420,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const schema = props.app.virtualNodeSchema(node.type) ?? shown?.schemas.get(node.type)
         if (schema !== undefined) schemas.set(node.type, schema)
       }
-      const built = valuesUpdated ?? repositioned ?? (() => {
+      // What widget sizes depend on. While it is the same, a worker may keep pictures it built, which ask for no sizes.
+      const widgetMeasureKey = `${extensionsGeneration}:${currentExtensionRevision}:${currentLocale}:${props.app.backendForTab(tab).protocol !== 'dinkster'}`
+      const built = repositioned ?? (() => {
         props.app.extensionRevision.get()
         const resolve = documentResolver(doc, Object.assign((type: string) => props.app.virtualNodeSchema(type) ?? shown?.resolve(type), {
           typeDisplayNames: shown?.typeDisplayNames,
@@ -7435,7 +7459,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             occurrence: { owner: occurrenceOwner, plannerAvailable },
           } : {}),
         }
-        const widgetMeasureKey = `${extensionsGeneration}:${currentExtensionRevision}:${currentLocale}:${props.app.backendForTab(tab).protocol !== 'dinkster'}`
         const sources = [tab.store, doc, key, pathKey, currentLocale, shown, extensionsGeneration, currentExtensionRevision,
           seedControllerEnabled, plannerAvailable, recordedAutomatic, countEstimates, countFallback, inputFactsExecution, lookups, lookupGeneration,
           keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined, widgetMeasureKey, waitingForCatalog]
@@ -7510,7 +7533,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         old.scene.graphId !== graphId || JSON.stringify(old.path) !== JSON.stringify(path)) : [])]
       workflowSceneOwner = tab.id
       const nonCurrentSources = [tab.id, doc.root, doc.graphs, graphId, JSON.stringify(path), shown, currentLocale,
-        seedControllerEnabled, reg === undefined, lookupBackend, lookupGeneration, keptRows, waitingForCatalog, inputFactsExecution]
+        seedControllerEnabled, reg === undefined, lookupBackend, lookupGeneration, keptRows, waitingForCatalog, inputFactsExecution, widgetMeasureKey]
       const nonCurrentViews = new Map(Object.entries(doc.view.graphs).filter(([id]) => id !== graphId))
       const sameNonCurrent = workflowSceneNonCurrent !== undefined &&
         nonCurrentSources.every((source, index) => source === workflowSceneNonCurrent!.sources[index]) &&
@@ -7523,7 +7546,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (workflowScenes.length > 1) {
           workflowSceneGeneration += 1
           workflowScenes = [workflowSceneCurrent]
-          if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab)
+          if (!refreshSceneDiagnostics(tab)) refreshOverlaysForOtherScenes(tab)
         }
       } else if (!sameNonCurrent) {
         const state = { sources: nonCurrentSources, nonCurrentViews, ready: false }
@@ -7531,7 +7554,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const input = { document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
           typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
           schemasPending: reg === undefined, catalogPending: waitingForCatalog,
-          recordedInputFacts: inputFactsExecution?.artifact !== undefined,
+          recordedInputFacts: inputFactsExecution?.artifact !== undefined, widgetMeasureKey,
           current: { graphId, path }, live: lookupBackend !== undefined }
         const signature = String(++workflowSceneGeneration)
         workflowSceneWorker.snapshot('workflow', input, signature, read)
@@ -7544,7 +7567,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const current = workflowSceneCurrent ?? { scene: built, path }
           workflowScenes = [current, ...snapshot.result.filter((entry) =>
             entry.scene.graphId !== current.scene.graphId || JSON.stringify(entry.path) !== JSON.stringify(current.path))]
-          if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab)
+          if (!refreshSceneDiagnostics(tab)) refreshOverlaysForOtherScenes(tab)
         }
       }
       const graphView = doc.view.graphs[graphId]
@@ -7850,16 +7873,39 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return out
     }
 
+    // What the last refresh of the diagnostics and of the overlays read from the comparison compile and the would-run
+    // projection. Both answer more than once after an edit; a refresh for an answer that changed none of these is skipped.
+    const NOT_READ = Symbol('not read')
+    let availabilityRead: unknown = NOT_READ
+    let closureRead: unknown = NOT_READ
+    let liveRead: unknown = NOT_READ
+    let compileReadsTab: Tab | undefined
+    let residentMetadata: { readonly scenes: typeof workflowScenes; readonly registry: unknown; readonly has: boolean } | undefined
+    const noAvailabilityDiagnostics: readonly Diagnostic[] = []
+    const availabilityDiagnosticsFor = (tab: Tab): readonly Diagnostic[] | undefined => {
+      if (isReadOnlyTab(tab)) return noAvailabilityDiagnostics
+      const reg = props.app.registryForTab(tab)
+      if (residentMetadata?.scenes !== workflowScenes || residentMetadata.registry !== reg) {
+        residentMetadata = { scenes: workflowScenes, registry: reg, has: workflowScenes.some(({ scene }) => scene.nodes.some(({ node }) => {
+          const schema = reg?.resolve(node.type)
+          return node.type.startsWith('#') || schema?.residentAffinity !== undefined || schema?.unavailableReason !== undefined
+        })) }
+      }
+      return residentMetadata.has ? props.app.previewAvailabilityDiagnostics(tab) : noAvailabilityDiagnostics
+    }
+    const wouldRunFor = (tab: Tab): ReturnType<AppState['scopeClosureCached']> =>
+      isReadOnlyTab(tab) ? undefined : props.app.scopeClosureCached(tab)
+    const liveCompileFor = (tab: Tab): ReturnType<AppState['previewComparisonCompile']> =>
+      isReadOnlyTab(tab) || props.app.executionForTab(tab)?.artifact === undefined ? undefined : props.app.previewComparisonCompile(tab)
+    const compileReadsUnchanged = (tab: Tab): boolean => compileReadsTab === tab && availabilityRead === availabilityDiagnosticsFor(tab) &&
+      closureRead === wouldRunFor(tab) && liveRead === liveCompileFor(tab)
+
     function refreshSceneDiagnostics(tab: Tab): boolean {
+      availabilityRead = NOT_READ
       if (workflowSceneOwner !== tab.id || displayedScenePending || workflowSceneNonCurrent?.ready === false ||
           props.app.workflowCatalogPending(tab)) return false
-      const reg = props.app.registryForTab(tab)
-      const hasResidentMetadata = workflowScenes.some(({ scene }) => scene.nodes.some(({ node }) => {
-        const schema = reg?.resolve(node.type)
-        return node.type.startsWith('#') || schema?.residentAffinity !== undefined || schema?.unavailableReason !== undefined
-      }))
-      const availabilityDiags = isReadOnlyTab(tab) || !hasResidentMetadata
-        ? [] : props.app.previewAvailabilityDiagnostics(tab)
+      const availabilityDiags = availabilityDiagnosticsFor(tab)
+      availabilityRead = availabilityDiags
       if (availabilityDiags === undefined) return false
       const managed = isReadOnlyTab(tab) ? [] : props.app.problemFixes.diagnostics(tab)
       const diagnostics = [...workflowScenes.flatMap(({ scene, path }) => diagnosticsForScene(tab, scene, path, managed)), ...availabilityDiags, ...lastRunAutomatic]
@@ -7959,7 +8005,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })
     }
 
-    createEffect(on(() => [comparisonCompilesChanged(), backendsTick()], () => {
+    createEffect(on(comparisonCompilesChanged, () => {
+      const tab = activeTab()
+      if (tab) untrack(() => { if (!compileReadsUnchanged(tab) && !refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab) })
+    }, { defer: true }))
+    createEffect(on(backendsTick, () => {
       const tab = activeTab()
       if (tab) untrack(() => { if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab) })
     }, { defer: true }))
@@ -7990,7 +8040,29 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       () => new Worker(new URL('./display-companion-worker-entry.ts', import.meta.url), { type: 'module' }), displayCompanionSources,
       () => untrack(() => refreshSceneOverlays(activeTab())), { executionOnly: true })
     onCleanup(() => displayCompanionWorker.dispose())
+    /** The fields of every picture that the last run could not work out and gave their default. */
+    const lastRunAutomaticNow = (tab: Tab): { readonly lastRun: readonly Diagnostic[]; readonly lastRunKey: string } => {
+      const execution = props.app.executionForTab(tab)
+      const lastRun = isReadOnlyTab(tab) ? [] : workflowScenes.flatMap(({ scene, path }) =>
+        lastRunAutomaticDiagnostics({ scene, execution, instancePath: path }).map((diagnostic) => {
+          const port = diagnostic.anchor?.port
+          return port === undefined ? diagnostic : { ...diagnostic, anchor: { ...diagnostic.anchor,
+            occurrence: { instancePath: path.map(asNodeId), node: port.node } },
+          refs: [{ graphId: scene.graphId, nodeId: port.node, portId: port.port }] }
+        }))
+      return { lastRun, lastRunKey: canonicalJson(lastRun) }
+    }
+    /**
+     * After the pictures of the graphs not on screen are replaced: the overlays read those pictures only for what the
+     * last run could not work out, so while that is the same and the overlays stand for this tab, they stand.
+     */
+    const refreshOverlaysForOtherScenes = (tab: Tab): void => {
+      if (compileReadsTab === tab && closureRead !== NOT_READ && lastRunAutomaticNow(tab).lastRunKey === lastRunAutomaticKey) return
+      refreshSceneOverlays(tab)
+    }
     function refreshSceneOverlays(tab: Tab | undefined): void {
+      closureRead = liveRead = NOT_READ
+      compileReadsTab = tab
       if (tab !== undefined && displayedScenePending && sceneBuildContext?.key === `${tab.id}:${currentGraphId(tab)}`) return
       if (!tab) {
         displayCompanionWorker.dispose()
@@ -8022,15 +8094,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const boundExec = props.app.executionForTab(tab)
       const gid = currentGraphId(tab)
-      const frozenView = isReadOnlyTab(tab)
-      const lastRun = frozenView ? [] : workflowScenes.flatMap(({ scene, path }) =>
-        lastRunAutomaticDiagnostics({ scene, execution: boundExec, instancePath: path }).map((diagnostic) => {
-          const port = diagnostic.anchor?.port
-          return port === undefined ? diagnostic : { ...diagnostic, anchor: { ...diagnostic.anchor,
-            occurrence: { instancePath: path.map(asNodeId), node: port.node } },
-          refs: [{ graphId: scene.graphId, nodeId: port.node, portId: port.port }] }
-        }))
-      const lastRunKey = canonicalJson(lastRun)
+      const { lastRun, lastRunKey } = lastRunAutomaticNow(tab)
       if (lastRunKey !== lastRunAutomaticKey) {
         lastRunAutomatic = lastRun
         lastRunAutomaticKey = lastRunKey
@@ -8044,7 +8108,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // gates + prompt-space comparison).
       const frozen = isReadOnlyTab(tab)
       const viewedPath = viewInstancePath(tab)
-      const wouldRun = frozen ? undefined : props.app.scopeClosureCached(tab)
+      const wouldRun = wouldRunFor(tab)
+      closureRead = wouldRun
       if (frozen && boundExec?.artifact && viewedPath) {
         const included = occurrencesForView({
           instancePath: viewedPath,
@@ -8059,7 +8124,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       let exactProducer: ((rid: string) => boolean) | undefined
       const reg = props.app.registryForTab(tab)
-      const live = frozen || boundExec?.artifact === undefined ? undefined : props.app.previewComparisonCompile(tab)
+      const live = liveCompileFor(tab)
+      liveRead = live
       const liveArtifact = live?.ok ? live.artifact : undefined
       const retained = !frozen && boundExec && props.app.overlayModeForTab(tab) === 'latest'
         ? retainProvenExecution(boundExec, props.app.executionList(), liveArtifact, viewedPath, reg?.resolve)
@@ -8095,18 +8161,27 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(tab.execution && exec?.artifact !== undefined ? { artifact: exec.artifact.diagnostics } : {}),
         ...(exec === undefined ? {} : { execution: executionProblemDiagnostics(exec) }),
       })
-      const projectedProblems = deriveProblemProjection({
+      // Several background answers refresh these overlays after one edit. The markers are worked out over every node,
+      // so they are worked out again only when a problem, the workflow, the view or the picture's nodes differ.
+      const projectionKey = [tab.store.doc, gid, JSON.stringify(viewInstancePath(tab) ?? null), scene.nodes, activeLocale.get().tag]
+      const sameProjection = problemProjection !== undefined && problemProjection.key.every((value, index) => value === projectionKey[index]) &&
+        problemProjection.diagnostics.length === currentDiagnostics.length &&
+        problemProjection.diagnostics.every((diagnostic, index) => diagnostic === currentDiagnostics[index])
+      let sceneNodes: Map<string, SceneNode> | undefined
+      const projectedProblems = sameProjection ? problemProjection!.result : deriveProblemProjection({
         diagnostics: currentDiagnostics,
         document: tab.store.doc,
         graphId: gid,
         instancePath: viewInstancePath(tab),
         visibleNodes: scene.nodes,
         portSideOf: (nodeId, port) => {
-          const pins = scene.nodes.find((node) => node.id === nodeId)?.layout.pins ?? []
+          sceneNodes ??= new Map([...scene.nodes].reverse().map((node) => [node.id, node]))
+          const pins = sceneNodes.get(nodeId)?.layout.pins ?? []
           if (pins.some((pin) => pin.direction === 'in' && pin.address.port === port)) return 'input'
           return pins.some((pin) => pin.direction === 'out' && pin.address.port === port) ? 'output' : undefined
         },
       })
+      problemProjection = { key: projectionKey, diagnostics: currentDiagnostics, result: projectedProblems }
       nodeProblems = projectedProblems.nodes
 
       let previewDef = occurrenceValuesDef(tab.store.doc.graphs[gid], scene)
@@ -8133,18 +8208,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             def,
             instancePath: path,
             schemas: reg?.schemas ?? emptyCompanionSchemas,
-            automaticValues: defaults ? new Map(scene.nodes.map((node) => [node.id,
-              new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
-                ? [[row.valueKey, row.automatic.value] as const] : [])),
-            ])) : undefined,
+            automaticValues: defaults ? automaticValuesOf(scene).values : undefined,
             mirrorPreviews: mirrorsOn,
             hasExecution: exec !== undefined,
           }
           const snapshot = displayCompanionWorker.snapshot(JSON.stringify([tab.id, gid, path, defaults]), input,
-            JSON.stringify([path, def, mirrorsOn, fileFacts?.generation.get(), exec?.key ?? null, exec?.status ?? null,
+            // A graph of the document is named by which object it is: writing all of it out for every refresh grows with it.
+            JSON.stringify([path, def !== undefined && def === tab.store.doc.graphs[def.id] ? ['graph', companionGraphToken(def)] : def,
+              mirrorsOn, fileFacts?.generation.get(), exec?.key ?? null, exec?.status ?? null,
               exec === undefined ? null : Object.keys(exec.nodes),
-              input.automaticValues === undefined ? null
-                : [...input.automaticValues].map(([id, values]) => [id, [...values]])]),
+              input.automaticValues === undefined ? null : automaticValuesOf(scene).text]),
             ({ method, args: callArgs }) => method === 'file' ? fileFacts?.read(callArgs[0] as string)
               : method === 'producer' ? producerValue?.(...callArgs as [string, string, (readonly string[])?]) : undefined)
           return {

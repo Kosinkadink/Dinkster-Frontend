@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
-  asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, asPromptId, boundaryOf, compile, coreCommandRegistry,
+  asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, asPromptId, boundaryOf, compile, coreCommandRegistry, countWork,
   createLocalSession, documentResolver, loadDocument, occurrenceDynamicView, parseDinksterSchema, semanticHashOf,
   type NodeSchema, type OccurrenceSolveOptions, type WorkflowDocument,
 } from '@dinkster/core'
@@ -148,6 +148,8 @@ it('keeps a pruned last-run count dimmed without reusing it after execution-rele
     app.registerRun(tab, ref, ran.artifact, 1)
     app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
     const current = app.compileInputForTab(tab, { kind: 'full' })!
+    // Several readers ask after one edit; the compile behind the last run's counts runs once per document.
+    expect(countWork(() => app.compileInputForTab(tab, { kind: 'full' })).counts.interfaceRequests).toBe(0)
     const scene = buildScene({ document: tab.store.doc, graphId: 'body', resolve, tokens: defaultTokens,
       measure: text => text.length * 7, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
       listCountFallback: current.listCountFallback })
