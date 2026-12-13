@@ -2100,7 +2100,9 @@ export function App(props: {
     const registry = app.registryForTab(tab)
     return resolveImportedNodePacks(tab.store.doc, registry?.resolve ?? (() => undefined), registry?.packs)
   }
-  const problemsIndicator = (): PanelIndicator | undefined => {
+  // The rail, its tab, the status bar and the toasts all read this badge; grouping walks the whole document, so it
+  // runs once per change and readers rerun only when the badge itself changes.
+  const problemsIndicator = createMemo((): PanelIndicator | undefined => {
     const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')
     const tab = activeTab()
     const lines = tab === undefined ? list.map((diagnostic) => ({ kind: problemKindOf(diagnostic) }))
@@ -2117,7 +2119,7 @@ export function App(props: {
       severity,
       label: message('shell.status.problems', { count, severity }),
     }
-  }
+  }, undefined, { equals: (a, b) => a?.count === b?.count && a?.severity === b?.severity && a?.label === b?.label })
   const registerBuiltinPanel = (descriptor: import('./panels.js').PanelDescriptor): (() => void) =>
     app.frontendDoors.panel(descriptor.id, descriptor)
   let settingsView: SettingsViewState | undefined
