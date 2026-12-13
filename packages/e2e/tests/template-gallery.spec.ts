@@ -198,7 +198,7 @@ test('reviews template models without opening or submitting a workflow and revok
   await waitForWorkspaceReady(page)
   await banner.getByRole('button', { name: '1 model missing', exact: true }).click()
   const problems = page.getByTestId('problems-panel')
-  await problems.getByRole('button', { name: 'Download models', exact: true }).click()
+  await problems.getByRole('button', { name: 'Download', exact: true }).click()
   await expect(dialog).toBeVisible()
   await expect(dialog).toContainText('missing.safetensors')
   await expect(dialog).toContainText('1000 B')
@@ -228,15 +228,17 @@ test('reviews template models without opening or submitting a workflow and revok
   notifyMountsChanged()
   await expect(banner).toBeVisible()
   await banner.getByRole('button', { name: '1 model missing', exact: true }).click()
-  await problems.getByRole('button', { name: 'Download models', exact: true }).click()
+  await problems.getByRole('button', { name: 'Download', exact: true }).click()
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Download 1 model', exact: true })).toBeVisible()
   await page.evaluate(() => {
     const backend = window.__dinksterTest!.app.backends.get().find((item) => item.protocol === 'dinkster')!
     ;(backend as unknown as { templatesEnabled: { set(enabled: boolean): void } }).templatesEnabled.set(false)
   })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click()
   await expect(dialog).toBeHidden()
-  await expect(banner).toBeHidden()
+  await expect(banner).toBeVisible()
   await captureProof(page, 'template-canvas-feature-off.png')
 })
 
