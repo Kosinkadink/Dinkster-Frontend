@@ -124,8 +124,6 @@ describe('canvas tooltip provider', () => {
       .toEqual({ lines: ['Could not load note'] })
     expect(resolveCanvasTooltip({ kind: 'note', row: { text: '17 choices', lookup } }, { detailed: false }))
       .toEqual({ lines: ['17 choices'] })
-    expect(resolveCanvasTooltip({ kind: 'note', row: { text: 'Makes 5 frames, not 9.', tooltip: 'This model makes videos of 5, 13, 21 frames and so on.' } }, { detailed: false }))
-      .toEqual({ lines: ['This model makes videos of 5, 13, 21 frames and so on.'] })
     expect(resolveCanvasTooltip({ kind: 'lookupRetry' }, { detailed: false })).toEqual({ lines: ['Retry'] })
   })
 

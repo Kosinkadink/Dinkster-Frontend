@@ -138,7 +138,6 @@ export const canvasPaintTokens = {
     pairedPortGap: canvasSemanticTokens.space[24],
     sectionWidthPadding: 18,
     growthWidthPadding: 18,
-    resultLine: { fontScale: 15 / 17 },
     /** A lookup note's state line and compact retry action. */
     lookupNote: {
       stateRows: 2,
@@ -931,7 +930,6 @@ export interface DesignTokens {
     readonly groupDefault: string
     readonly title: string
     readonly label: string
-    readonly resultLine: string
     /** The accent mark on a pressed canvas icon toggle. */
     readonly pressedIcon: string
     readonly valueMark: string
@@ -1191,7 +1189,6 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     groupDefault: tokens.border.strong,
     title: tokens.text.primary,
     label: tokens.text.secondary,
-    resultLine: tokens.meaning.accent.foreground,
     pressedIcon: tokens.meaning.accent.foreground,
     // A word or icon before a value that describes it, such as a seed's mode.
     valueMark: tokens.text.muted,

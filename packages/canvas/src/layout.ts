@@ -426,8 +426,6 @@ export type LayoutRow = (
       readonly width?: number
       readonly noteId: string
       readonly text: string
-      readonly tooltip?: string
-      readonly role?: 'result'
       /** The text is the note's "while unknown" answer. */
       readonly unknown?: true
       /** A lookup note's state line under the text, one row high. */
@@ -1717,8 +1715,6 @@ export function layoutNode(
         ...(item.kind === 'note'
           ? { note: {
               noteId: item.id, text: item.text, ...(item.unknown ? { unknown: true as const } : {}),
-              ...(item.tooltip === undefined ? {} : { tooltip: item.tooltip }),
-              ...(item.role === undefined ? {} : { role: item.role }),
               ...(item.lookup === undefined ? {} : (() => {
                 const line = noteLookupLine(item.lookup, (port) => {
                   const input = items.find((other): other is ElaboratedInput => other.kind === 'input' && other.spec.id === port)

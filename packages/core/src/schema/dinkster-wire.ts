@@ -2089,18 +2089,13 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       return { kind: 'preview', id: wireLayoutId(entry['id'], `${where}.id`) }
     }
     case 'note': {
-      rejectUnknownFields(entry, ['kind', 'id', 'text', 'unknown', 'visible', 'tooltip', 'role'], where)
+      rejectUnknownFields(entry, ['kind', 'id', 'text', 'unknown', 'visible'], where)
       const unknown = wireOptionalString(entry['unknown'], `${where}.unknown`)
-      const tooltip = wireOptionalString(entry['tooltip'], `${where}.tooltip`)
-      const role = entry['role']
-      if (role !== undefined && role !== 'result') throw new Error(`${where}.role must be result`)
       return {
         kind: 'note',
         id: wireLayoutId(entry['id'], `${where}.id`),
         text: wireLooked(entry['text'], `${where}.text`, true),
         ...(unknown !== undefined ? { unknown } : {}),
-        ...(tooltip !== undefined ? { tooltip } : {}),
-        ...(role !== undefined ? { role } : {}),
         ...(entry['visible'] !== undefined ? { visible: wireFormulated<boolean>(entry['visible'], `${where}.visible`, 'boolean') } : {}),
       }
     }

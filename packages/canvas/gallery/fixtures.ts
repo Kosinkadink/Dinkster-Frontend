@@ -875,12 +875,6 @@ export function createCanvasGalleryFixture(
     add('Read-only fields, narrow', schema('Field access', accessFields.map((field) => ({ ...field, readOnly: true }))), {}, undefined, false, { width: 180 })
     add('Read-only folded curve', schema('Curve access', galleryWidgetInputs.filter((field) => field.id === 'curve').map((field) => ({ ...field, readOnly: true }))))
     add('Known note', schema('Resize image', [width, note('Result: 512 x 768, 1 image'), height]))
-    add('Result line with an explanation', schema('Video length', [
-      widget('length', 'INT', 9, { min: 1, max: 16384 }),
-      { kind: 'note', id: 'made', text: 'Makes 5 frames, not 9.', role: 'result',
-        tooltip: 'This model makes videos of 5, 13, 21 frames and so on.' },
-      widget('batch_size', 'INT', 1, { min: 1, max: 64 }),
-    ]))
     add('Unknown note, supplied text', schema('Resize image', [width, {
       kind: 'note', id: 'result', text: { formula: 'missing_result' }, unknown: 'Result is not known yet',
     }, height]))

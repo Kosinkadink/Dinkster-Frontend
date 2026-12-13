@@ -5780,15 +5780,12 @@ export class CanvasRenderer {
           const width = row.width ?? l.width - row.inset * 2
           const textX = node.x + row.inset + canvasPaintTokens.widget.labelInset
           const room = width - canvasPaintTokens.widget.labelInset * 2
-          const font = ctx.font
-          if (row.role === 'result') ctx.font = `${t.fontSize * canvasPaintTokens.node.resultLine.fontScale}px ${t.fontFamily}`
-          ctx.fillStyle = row.role === 'result' ? t.colors.resultLine : t.colors.label
+          ctx.fillStyle = t.colors.label
           ctx.textAlign = 'left'
           const rows = row.lookup === undefined ? 1 : noteLookupRows(row.lookup, row.unknown)
           const unit = row.height / rows
           const showText = !(row.unknown && row.lookup?.tone === 'warning')
           if (showText) ctx.fillText(fitText(ctx, row.text.replace(/[\r\n]+/g, ' '), Math.max(0, room)), textX, rowY + unit / 2)
-          ctx.font = font
           if (row.lookup !== undefined) {
             const retry = noteLookupRetryRect(row, l.width)
             const statusRoom = room - (retry === undefined ? 0 : retry.width + canvasPaintTokens.node.lookupNote.textGap)
