@@ -355,7 +355,7 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
         inputFactsStand,
       } satisfies Partial<BuildSceneInput> : {}),
       storedValueProblem: (row, value) => ask('problem', [graphId, path, row, value]) as boolean,
-      occurrenceView: occurrenceDynamicView(input.document, resolve, path, path.length === 0 ? graphId : input.document.root),
+      ...(path.length === 0 ? {} : { occurrenceView: occurrenceDynamicView(input.document, resolve, path, input.document.root) }),
     }, path.length === 0 ? keeping?.prior.get(graphId)?.scene : undefined)
     // Only a picture seen directly starts from what the last one remembered. What a picture seen through a subgraph node
     // remembers would never be read, and it holds every node of that picture with all that was worked out for it.
