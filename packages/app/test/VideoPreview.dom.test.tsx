@@ -6,7 +6,7 @@ import { VideoPreview } from '../src/VideoPreview.js'
 import { PreviewDownload } from '../src/PreviewDownload.js'
 import { AppPreviewSurface } from '../src/AppPreviewSurface.js'
 import { createPreviewLoader } from '../src/node-previews.js'
-import { VideoPlaybackMemory, createVideoTransport, videoInspectionFor, type VideoInspection, type VideoNodePreview, type VideoTransport } from '../src/video-preview.js'
+import { VideoPlaybackMemory, createVideoTransport, fileVideoInspection, videoInspectionFor, type VideoInspection, type VideoNodePreview, type VideoTransport } from '../src/video-preview.js'
 import { fetchPeekRendition } from '../src/peek-preview.js'
 
 const disposers: (() => void)[] = []
@@ -263,6 +263,48 @@ it('keeps frame-step controls visible but disabled without frame timing or selec
   expect([...steps()].map((step) => [step.getAttribute('aria-label'), (step as HTMLButtonElement).disabled])).toEqual([['Previous frame', true], ['Next frame', false]])
   setMedia({ kind: 'video', src: 'blob:without-frames', mime: 'video/mp4', videoInspection: inspection })
   expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
+})
+
+it('steps saved files with decoded positions instead of their average frame rate and resumes there', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true })
+    this.dispatchEvent(new Event('pause'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false })
+    this.dispatchEvent(new Event('play'))
+  })
+  const times = [0, 0.08, 0.31, 0.36, 0.92]
+  const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.96 }, {
+    url: '/api/assets/source/video?edits=%5B%5D',
+    fetch: async (url) => {
+      const selector = new URL(url, 'http://engine').searchParams.get('frame')!
+      const index = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
+      return new Response(new Uint8Array([index]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(times[index]),
+      } })
+    },
+  })!
+  const { root } = mount(inspection)
+  const video = root.querySelector('video')!
+  Object.defineProperty(video, 'duration', { configurable: true, value: 0.96 })
+  video.dispatchEvent(new Event('loadedmetadata'))
+  video.currentTime = 0.30
+  video.dispatchEvent(new Event('timeupdate'))
+  const click = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click()
+  click('Next frame')
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')!.textContent).toBe('frame 3 of 5'))
+  expect(video.currentTime).toBe(0.31)
+  expect(video.paused).toBe(true)
+  click('Next frame')
+  await vi.waitFor(() => expect(video.currentTime).toBe(0.36))
+  click('Previous frame')
+  await vi.waitFor(() => expect(video.currentTime).toBe(0.31))
+  click('Play video')
+  expect(video.currentTime).toBe(0.31)
+  expect(video.paused).toBe(false)
 })
 
 it('selects the first frame with Home when playback is already at zero', async () => {

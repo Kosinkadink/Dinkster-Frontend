@@ -278,19 +278,35 @@ export const videoInspectionOf = (preview: NodePreview): VideoInspection | undef
 const positive = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 
-/** A saved file's engine facts, as an inspection that steps the video element at the file's frame rate. */
+/** Saved-file inspection uses the engine's decoded frame positions when available. */
 export function fileVideoInspection(
   facts: Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> | undefined,
+  source?: { readonly url: string; readonly fetch?: (url: string, options?: RequestInit) => Promise<Response> },
 ): VideoInspection | undefined {
   const fps = facts?.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
-  if (fps === undefined) return undefined
+  if (fps === undefined && source === undefined) return undefined
   return {
-    fps,
+    ...(fps === undefined ? {} : { fps }),
     ...(facts?.duration === undefined ? {} : { duration: facts.duration }),
     ...(facts?.width === undefined || facts.height === undefined ? {} : { width: facts.width, height: facts.height }),
     ...(facts?.frames === undefined ? {} : { frameCount: facts.frames, frameCountKind: 'exact' }),
-    index: 0, count: 1, canSelectFrame: false,
-    request: async () => ({ available: false, status: 406, reason: 'unadvertised-rendition', error: 'A saved file has no frame pictures' }),
+    index: 0, count: 1, canSelectFrame: source !== undefined,
+    request: async (kind, options) => {
+      if (kind !== 'frame' || source === undefined) return {
+        available: false, status: 406, reason: 'unadvertised-rendition', error: 'This saved-file rendition is not available',
+      }
+      const url = `${source.url}${source.url.includes('?') ? '&' : '?'}frame=${encodeURIComponent(options.frame ?? 0)}`
+      const response = await (source.fetch ?? fetch)(url, options.signal === undefined ? undefined : { signal: options.signal })
+      if (!response.ok) return { available: false, status: response.status, reason: 'http-error', error: 'Video frame unavailable' }
+      const index = response.headers.get('X-Dinkster-Frame-Index'), time = response.headers.get('X-Dinkster-Frame-Time')
+      if (response.headers.get('Content-Type')?.split(';')[0] !== 'image/png' || index === null || time === null
+        || index.trim() === '' || time.trim() === ''
+        || !Number.isSafeInteger(Number(index)) || Number(index) < 0 || !Number.isFinite(Number(time)) || Number(time) < 0) {
+        return { available: false, status: 502, reason: 'malformed-response', error: 'Video frame timing unavailable' }
+      }
+      return { available: true, bytes: await response.arrayBuffer(), mime: 'image/png', kind: 'frame',
+        fingerprint: response.headers.get('ETag') ?? '', frameIndex: Number(index), frameTime: Number(time) }
+    },
     select: async () => { throw new Error('A saved file is one video') },
   }
 }
