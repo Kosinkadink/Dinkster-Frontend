@@ -661,6 +661,7 @@
   "projectAccount.signIn": "Sign in to choose",
   "projectAccount.empty": "Your account has no projects yet.",
   "projectAccount.save": "Save",
+  "projectAccount.saving": "Saving...",
   "projectAccount.loading": "Loading account link",
   "projectAccount.error": "Could not save.",
   "projectAccount.saved": "Account link saved.",

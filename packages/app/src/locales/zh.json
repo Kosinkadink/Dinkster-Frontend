@@ -679,6 +679,7 @@
   "projectAccount.signIn": "登录以选择",
   "projectAccount.empty": "账户中还没有项目。",
   "projectAccount.save": "保存",
+  "projectAccount.saving": "保存中...",
   "projectAccount.loading": "正在加载账户关联",
   "projectAccount.error": "无法保存。",
   "projectAccount.saved": "账户关联已保存。",

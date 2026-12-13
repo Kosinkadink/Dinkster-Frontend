@@ -112,7 +112,8 @@ export function ProjectAccountLink(props: {
 
   // The nested dialog must not trigger the Projects dialog's backdrop or shortcuts.
   return <div onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}><ProductDialog title={message('projectAccount.title')} pending={saving()} onDismiss={props.onClose}
-    action={<ProductButton icon={Save} intent="add" fill="solid" pending={saving()} disabled={loading() || !changed() || !project()?.uid || error()} onClick={() => { void save(selection() || null) }}>{message('projectAccount.save')}</ProductButton>}>
+    action={<ProductButton icon={Save} intent="add" fill="solid" pending={saving()} labels={[message('projectAccount.save'), message('projectAccount.saving')]}
+      disabled={loading() || !changed() || !project()?.uid || error()} onClick={() => { void save(selection() || null) }}>{message(saving() ? 'projectAccount.saving' : 'projectAccount.save')}</ProductButton>}>
     <ProductPageLoad page={load().page} read={load().read} presentation="inline" loadingLabel={message('projectAccount.loading')}>
       <Show when={project()}>{(record) => <>
         <p class="dinkster-description">{record().name}</p>

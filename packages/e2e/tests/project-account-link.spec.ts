@@ -191,7 +191,7 @@ test('retains the editor and prevents duplicate writes while a save is pending',
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => state.writes).toBe(1)
   await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
-  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Saving...', exact: true })).toBeDisabled()
   await expect(dialog.getByRole('combobox')).toBeDisabled()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeVisible()
