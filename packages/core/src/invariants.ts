@@ -89,6 +89,18 @@ export function occurrenceGraphDepth(doc: WorkflowDocument, owner: OccurrenceRef
   return undefined
 }
 
+/**
+ * One graph's own findings. They read only the graph and the graphs its subgraph nodes name, so they stand while
+ * those are the same objects: after an edit only the graphs it replaced are checked again.
+ */
+const checkedGraphs = new WeakMap<GraphDef, {
+  readonly defId: string
+  readonly named: readonly (readonly [string, GraphDef | undefined])[]
+  readonly diags: readonly Diagnostic[]
+}>()
+declare const __DINKSTER_COMPARE_INTERFACES__: boolean
+const comparingChecks = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
+
 export function checkDocument(doc: WorkflowDocument): readonly Diagnostic[] {
   const diags: Diagnostic[] = []
 
@@ -99,7 +111,21 @@ export function checkDocument(doc: WorkflowDocument): readonly Diagnostic[] {
   }
 
   for (const [defId, def] of Object.entries(doc.graphs)) {
-    checkGraphDef(doc, defId, def, diags)
+    const known = checkedGraphs.get(def)
+    if (known !== undefined && known.defId === defId && known.named.every(([id, graph]) => doc.graphs[id] === graph)) {
+      if (comparingChecks) {
+        const fresh: Diagnostic[] = []
+        checkGraphDef(doc, defId, def, fresh)
+        if (JSON.stringify(fresh) !== JSON.stringify(known.diags)) throw new Error(`Kept checks of graph '${defId}' differ from fresh ones: a graph was edited in place`)
+      }
+      diags.push(...known.diags)
+      continue
+    }
+    const own: Diagnostic[] = []
+    checkGraphDef(doc, defId, def, own)
+    const named = new Set(Object.values(def.nodes).flatMap((node) => subgraphDefIdOf(node.type) ?? []))
+    checkedGraphs.set(def, { defId, named: [...named].map((id) => [id, doc.graphs[id]] as const), diags: own })
+    diags.push(...own)
   }
 
   checkNoRecursion(doc, diags)
