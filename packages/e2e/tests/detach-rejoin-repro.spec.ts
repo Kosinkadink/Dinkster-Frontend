@@ -219,7 +219,8 @@ test('a stopped session keeps its workflow visible and opens an editable copy wi
     if (!result.ok) throw new Error('The missing-model value was refused')
     await app.settleWorkflow(tab)
   })
-  await expect(page.getByTestId('missing-models-banner')).toBeVisible()
+  await expect(page.getByTestId('run-missing-assets')).toHaveText('1 model missing')
+  await expect(page.getByTestId('missing-models-banner')).toHaveCount(0)
   const original = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!
