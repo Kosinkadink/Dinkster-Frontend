@@ -161,6 +161,8 @@ export interface SolveResult {
   itemCountOf(node: NodeId, side: 'input' | 'output', port: string): number | undefined
   /** Exact list length, separate from type; undefined means unknown or not a list. */
   listCountOf(node: NodeId, side: 'input' | 'output', port: string): number | undefined
+  /** A producer-declared fact worked out from document-known inputs only. */
+  declaredFactOf(node: NodeId, side: 'input' | 'output', port: string, fact: string): FormulaValue | undefined
   /** List length and provenance; estimates never become exact item counts. */
   listCountFactOf(node: NodeId, side: 'input' | 'output', port: string): ListCountFact | undefined
   /** Selected files read by this count, including facts that are not available yet. */
@@ -176,6 +178,11 @@ export interface SolveResult {
   /** Verdicts per named-net sink, keyed by netSinkKey(). */
   readonly netSinkVerdicts: ReadonlyMap<string, EdgeVerdict>
   readonly diagnostics: readonly Diagnostic[]
+}
+
+type DeclaredFactKey = readonly [NodeId, 'input' | 'output', string, string]
+class FactDependency {
+  constructor(readonly owner: object, readonly key: DeclaredFactKey) {}
 }
 
 // ---------------------------------------------------------------------------
@@ -328,6 +335,7 @@ export interface SolveOptions extends ElaborateOptions {
   readonly connectivityOf?: (nodeId: NodeId) => Connectivity
   /** Resolve a list output whose producer lives inside a concrete subgraph occurrence. */
   readonly outputListCountOf?: (node: NodeId, port: string) => number | undefined
+  readonly outputDeclaredFactOf?: (node: NodeId, port: string, fact: string) => FormulaValue | undefined
   /** Held metadata for a list output, never a workflow fact. */
   readonly outputListCountEstimateOf?: (node: NodeId, port: string) => Extract<ListCountFact, { kind: 'estimate' }> | undefined
   readonly outputListCountFilesOf?: (node: NodeId, port: string) => readonly string[]
@@ -342,6 +350,7 @@ export interface SolveOptions extends ElaborateOptions {
     readonly to: PortRef
     /** Exact count from this occurrence's producer; absent means unknown. */
     readonly itemCount?: number
+    readonly declaredFactOf?: (fact: string) => FormulaValue | undefined
     readonly itemCountEstimate?: Extract<ListCountFact, { kind: 'estimate' }>
     readonly countFiles?: readonly string[]
     readonly countEstimateRead?: boolean
@@ -1619,7 +1628,7 @@ function solvePreparedGraphTypes(
   }
   const knownCount = (count: number): ListCountFact => ({ kind: 'known', count })
   let activeCountFiles: Set<string> | undefined
-  const formulaFact = (node: NodeId, text: string, context: FormulaContext): { readonly value: FormulaValue; readonly asset: boolean } | undefined => {
+  const formulaFact = (node: NodeId, text: string, context: FormulaContext, documentOnly = false): { readonly value: FormulaValue; readonly asset: boolean } | undefined => {
     let asset = false
     let unresolved = false
     const reading = new Set<string>()
@@ -1629,6 +1638,13 @@ function solvePreparedGraphTypes(
       return Formula.parse(text, context.scope).inspectReads({
         ...context.values,
         facts,
+        declared: (name, fact) => {
+          const path = context.paths.get(name)
+          const value = path === undefined || context.fixed?.has(name) || context.unknown?.has(name)
+            ? undefined : declaredFactOf(node, 'input', path, fact)
+          if (value === undefined) unresolved = true
+          return value
+        },
         onRead: (name, fact) => {
           const path = context.paths.get(name)
           const paths = path === undefined ? [] : [path]
@@ -1641,10 +1657,11 @@ function solvePreparedGraphTypes(
           for (const path of paths) {
             const parts = path.split('.')
             for (let depth = 1; depth <= parts.length; depth++) {
-              if (!membershipKnown(node, countPaths.get(node)?.[parts.slice(0, depth).join('.')])) unresolved = true
+              if (!membershipKnown(node, countPaths.get(node)?.[parts.slice(0, depth).join('.')], documentOnly)) unresolved = true
             }
           }
           if (fact === undefined || fact === 'linked' || fact === 'linked_type') return
+          if (fact.startsWith('declared:')) return
           if (fact === 'linked_list') {
             const cardinality = path === undefined || context.fixed?.has(name) || context.unknown?.has(name)
               ? 'unknown' : incomingCardinalityOf(node, path)
@@ -1683,6 +1700,7 @@ function solvePreparedGraphTypes(
           let pending = false
           for (const input of inputs) {
             if (input.automatic === undefined || checked.has(input.address.port)) continue
+            if (documentOnly) { unresolved = true; pending = true; continue }
             // Defaults and held lookup answers cannot establish a workflow count.
             const automatic = input.spec.automatic
             const address = input.address.port
@@ -1725,12 +1743,12 @@ function solvePreparedGraphTypes(
     return result.asset ? { kind: 'estimate', count, sources: ['asset'] } : knownCount(count)
   }
   const checkingConditions = new Set<NonNullable<ElaboratedOutput['countConditions']>[number]>()
-  const membershipKnown = (node: NodeId, conditions: ElaboratedOutput['countConditions']): boolean =>
+  const membershipKnown = (node: NodeId, conditions: ElaboratedOutput['countConditions'], documentOnly = false): boolean =>
     (conditions ?? []).every((condition) => {
       if (checkingConditions.has(condition)) return false
       checkingConditions.add(condition)
       try {
-        const result = formulaFact(node, condition.formula, condition.context)
+        const result = formulaFact(node, condition.formula, condition.context, documentOnly)
         return result?.asset === false && (condition.value === undefined || result.value === condition.value)
       } finally { checkingConditions.delete(condition) }
     })
@@ -1739,11 +1757,15 @@ function solvePreparedGraphTypes(
   const countEstimateReads = new Map<string, { read: boolean }>()
   let activeCountEstimateRead: { read: boolean } | undefined
   const projectedCounts = new Map<string, (ListCountFact | undefined)[]>()
+  const projectedFacts = new Map<string, NonNullable<SolveOptions['projectedInputs']>[number][]>()
   for (const input of options.projectedInputs ?? []) {
     const key = JSON.stringify([input.to.node, input.to.port])
     const arrivals = projectedCounts.get(key) ?? []
     arrivals.push(input.itemCount === undefined ? input.itemCountEstimate : knownCount(input.itemCount))
     projectedCounts.set(key, arrivals)
+    const sources = projectedFacts.get(key) ?? []
+    sources.push(input)
+    projectedFacts.set(key, sources)
   }
   const reading = new Set<string>()
   let cycleVersion = 0
@@ -1881,6 +1903,59 @@ function solvePreparedGraphTypes(
     return fact?.kind === 'known' ? fact.count : undefined
   }
 
+  const declaredFacts = new Map<string, FormulaValue | undefined>()
+  const readingFacts = new Set<string>()
+  const declaredFactOf = (node: NodeId, side: 'input' | 'output', port: string, fact: string): FormulaValue | undefined => {
+    const key = JSON.stringify([node, side, port, fact])
+    if (declaredFacts.has(key)) return declaredFacts.get(key)
+    if (readingFacts.has(key)) return undefined
+    if (readingFacts.size > 0) throw new FactDependency(declaredFacts, [node, side, port, fact])
+    const pending: DeclaredFactKey[] = [[node, side, port, fact]]
+    try {
+      while (pending.length > 0) {
+        const current = pending[pending.length - 1]!
+        const currentKey = JSON.stringify(current)
+        readingFacts.add(currentKey)
+        try {
+          declaredFacts.set(currentKey, readDeclaredFact(...current))
+        } catch (error) {
+          if (!(error instanceof FactDependency) || error.owner !== declaredFacts) throw error
+          pending.push(error.key)
+          continue
+        }
+        readingFacts.delete(currentKey)
+        pending.pop()
+      }
+      return declaredFacts.get(key)
+    } finally { readingFacts.clear() }
+  }
+  const readDeclaredFact = (node: NodeId, side: 'input' | 'output', port: string, fact: string): FormulaValue | undefined => {
+    const data = def.nodes[node]
+    if (data === undefined || data.mode !== undefined && data.mode !== 'active') return undefined
+    if (side === 'input') {
+      if (inactiveInputs.has(JSON.stringify([node, port]))) return undefined
+      const input = countInputs.get(node)?.get(port)
+      if (input === undefined || !membershipKnown(node, input.countConditions, true)) return undefined
+      const projected = projectedFacts.get(JSON.stringify([node, port])) ?? []
+      const values = projected.map((item) => item.declaredFactOf?.(fact))
+      for (const trace of traceEndpointAll(def, { node, tap: asPortId(port) }, reroutes)) {
+        if (trace.kind === 'undriven' && projected.length > 0) continue
+        if (trace.kind === 'tapValue' && trace.node === node && trace.input === port && projected.length > 0) continue
+        values.push(trace.kind === 'output' ? declaredFactOf(trace.ref.node, 'output', trace.ref.port, fact)
+          : trace.kind === 'tapValue' && (trace.node !== node || trace.input !== port)
+            ? declaredFactOf(trace.node, 'input', trace.input, fact) : undefined)
+      }
+      // A joined delivery has no single producer declaration.
+      return values.length === 1 ? values[0] : undefined
+    }
+    const item = countOutputs.get(node)?.get(port)
+    if (item === undefined || item.spec.optional || !membershipKnown(node, item.countConditions, true)) return undefined
+    if (subgraphDefIdOf(data.type) !== undefined) return options.outputDeclaredFactOf?.(node, port, fact)
+    const formula = item.spec.declaredFacts?.[fact]
+    if (formula === undefined || item.declaredContext === undefined) return undefined
+    const result = formulaFact(node, formula.formula, item.declaredContext, true)
+    return result?.asset === false ? result.value : undefined
+  }
   for (const node of Object.values(def.nodes)) {
     const region = node.region
     if (region?.kind !== 'repeat' || (region.binding ?? 'zip') !== 'zip' ||
@@ -1897,7 +1972,6 @@ function solvePreparedGraphTypes(
       }
     }
   }
-
   const replacementTypes = new Map<string, TypeExpr | undefined>()
   return {
     resolutionOf: (node, templateId) => vars.resolutionOf(varKeyOf(node, templateId)),
@@ -1936,6 +2010,7 @@ function solvePreparedGraphTypes(
     incomingCardinalityOf,
     inputIsInactive: (node, port) => inactiveInputs.has(JSON.stringify([node, port])),
     itemCountOf: exactCountOf,
+    declaredFactOf,
     listCountOf: (node, side, port) => isListPort(node, side, port) ? exactCountOf(node, side, port) : undefined,
     listCountFactOf: (node, side, port) => isListPort(node, side, port) ? countOf(node, side, port) : undefined,
     listCountFilesOf: (node, side, port) => {

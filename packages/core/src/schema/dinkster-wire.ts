@@ -115,6 +115,7 @@ interface WireEntry {
   readonly ownRow?: unknown
   readonly mirror?: unknown
   readonly mediaFacts?: unknown
+  readonly declaredFacts?: unknown
   /** Exact list count or its declared input/group source. */
   readonly listCount?: unknown
   /** Compatibility-only presentation marker. */
@@ -1460,6 +1461,12 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
   const knownValue = decodeOutputKnownValue(entry.knownValue)
   const typeFromFirst = entry.typeFromFirst === undefined ? undefined : wireRowId(entry.typeFromFirst, 'output.typeFromFirst')
   const mirror = entry.mirror === undefined ? undefined : wireFormula(entry.mirror, 'output.mirror')
+  const declaredFacts = entry.declaredFacts === undefined ? undefined : Object.fromEntries(
+    Object.entries(wireObject(entry.declaredFacts, 'output.declaredFacts')).map(([name, formula]) => {
+      const value = wireFormula(formula, `output.declaredFacts.${name}`)
+      if (value.fallback !== undefined) throw new Error('declared facts need formulas without fallbacks')
+      return [wireRowId(name, 'output.declaredFacts key'), value]
+    }))
   const mediaFacts = entry.mediaFacts === undefined ? undefined : Object.fromEntries(
     Object.entries(wireObject(entry.mediaFacts, 'output.mediaFacts')).map(([name, formula]) => {
       if (!['width', 'height', 'frames', 'fps', 'duration'].includes(name)) throw new Error(`unknown media fact '${name}'`)
@@ -1482,6 +1489,7 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
     ...(wireBoolean(entry.ownRow, 'output.ownRow', false) ? { ownRow: true as const } : {}),
     ...(mirror !== undefined ? { mirror } : {}),
     ...(mediaFacts !== undefined ? { mediaFacts } : {}),
+    ...(declaredFacts !== undefined ? { declaredFacts } : {}),
     ...(listCount !== undefined ? { listCount } : {}),
   }
 }
@@ -1937,7 +1945,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
 
 const OUTPUT_FIELDS = [
   'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'mediaFacts', 'listCount',
-  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'typeFromFirst', 'ownRow',
+  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'typeFromFirst', 'ownRow', 'declaredFacts',
 ]
 
 function decodeBodyOutput(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[]): OutputSpec {

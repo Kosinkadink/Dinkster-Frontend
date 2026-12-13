@@ -877,7 +877,7 @@ export interface BuildSceneInput {
 
 /** One answer a node's interface asked for from outside the node. */
 interface KeptRead {
-  readonly name: 'lookup' | 'file' | 'problem' | 'listCount' | 'cardinality' | 'type' | 'upstream'
+  readonly name: 'lookup' | 'file' | 'problem' | 'listCount' | 'declaredFact' | 'cardinality' | 'type' | 'upstream'
   readonly args: readonly unknown[]
   readonly answer: unknown
 }
@@ -953,6 +953,7 @@ const heldAnswer = (live: SceneLive, nodeId: string, name: KeptRead['name'], arg
     case 'file': return (live.input.fileFacts as ((...all: unknown[]) => unknown) | undefined)?.(...args)
     case 'problem': return (live.input.storedValueProblem as ((...all: unknown[]) => unknown) | undefined)?.(...args)
     case 'listCount': return live.solved.listCountOf(asNodeId(nodeId), 'input', args[0] as string)
+    case 'declaredFact': return live.solved.declaredFactOf(asNodeId(nodeId), 'input', args[0] as string, args[1] as string)
     case 'cardinality': return live.solved.incomingCardinalityOf(asNodeId(nodeId), args[0] as string)
     case 'type': {
       const type = live.solved.portTypeOf(asNodeId(nodeId), 'input', args[0] as string)
@@ -990,6 +991,7 @@ const nodeLookups = (live: SceneLive, nodeId: string, asked: KeptReads | undefin
       lookupAnswers: ((...args: unknown[]) => held('lookup', args)) as NonNullable<BuildSceneInput['lookupAnswers']> }),
     ...(live.input.fileFacts === undefined ? {} : { fileFacts: ((...args: unknown[]) => held('file', args)) as NonNullable<BuildSceneInput['fileFacts']> }),
     listCountOf: (port: string) => held('listCount', [port]) as ReturnType<SceneLive['solved']['listCountOf']>,
+    declaredFactOf: (port: string, fact: string) => held('declaredFact', [port, fact]) as ReturnType<SceneLive['solved']['declaredFactOf']>,
     ...(listCountValues === undefined ? {} : { listCountValues }),
     ...(live.input.inputFacts === undefined ? {} : { inputFacts: (path: string) => far(live.input.inputFacts!(live.input.graphId, nodeId, path)) }),
     incomingCardinality: (path: string, source?: OuterSource) => source === undefined

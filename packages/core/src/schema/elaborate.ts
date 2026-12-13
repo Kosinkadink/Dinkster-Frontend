@@ -403,6 +403,7 @@ export interface ElaboratedOutput {
   /** The declared scope of this output's item-count formula. */
   readonly countContext?: FormulaContext
   readonly mediaFacts?: ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
+  readonly declaredContext?: FormulaContext
   readonly origin: ElaboratedOrigin
   /** Canonical backend output id when it differs from the flattened id. */
   readonly backendId?: string
@@ -885,6 +886,7 @@ export interface ElaborateOptions {
   readonly incomingType?: (path: string) => string | undefined
   /** Workflow-known list counts only; estimates and opaque values stay unknown. */
   readonly listCountOf?: (path: string) => number | undefined
+  readonly declaredFactOf?: (path: string, fact: string) => FormulaValue | undefined
   /** Outer shape of the connected producer, even when its element type is unresolved. */
   readonly incomingCardinality?: (path: string, source?: OuterSource) => 'list' | 'scalar' | 'unknown'
   /** Read-only branch selection for structural boundary type checks, not stored state. */
@@ -1242,7 +1244,7 @@ const interfaceOptions: Record<keyof ElaborateOptions, true> = {
   budget: true, promoteGhosts: true, includeDormant: true, inputPort: true, inputContext: true,
   nodeId: true, lookupAnswers: true, fileFacts: true, listCountValues: true, inputFacts: true,
   problemRows: true, formulaContexts: true, incomingValue: true, incomingType: true,
-  listCountOf: true, incomingCardinality: true, hypotheticalChoices: true, upstream: true,
+  listCountOf: true, declaredFactOf: true, incomingCardinality: true, hypotheticalChoices: true, upstream: true,
 }
 
 /** Workers retain current-document answers; other callers share only the current task. */
@@ -2202,11 +2204,16 @@ function elaboratePass(
       const formulaScope = formulaScopeOf(scope)
       const formula = Formula.parse(text, formulaScope)
       const context = contextOf(scope, false, { scope: formulaScope, names: formula.uses().names })
-      return formula.evaluate(onRead === undefined ? context.values : {
+      return formula.evaluate({
         ...context.values,
+        declared: (name, fact) => {
+          const path = context.paths.get(name)
+          return path === undefined || context.unknown?.has(name) || context.fixed?.has(name)
+            ? undefined : options.declaredFactOf?.(path, fact)
+        },
         onRead: (name, fact) => {
           const path = context.paths.get(name)
-          if (fact === undefined && path !== undefined) onRead(path)
+          if (fact === undefined && path !== undefined) onRead?.(path)
         },
       })
     } catch (error) {
@@ -2620,6 +2627,7 @@ function elaboratePass(
       ...(scope.ghost || scope.dormant || row.unavailable !== undefined ? { wireable: false as const } : {}),
       ...(row.mirror !== undefined && !scope.mirrorUnavailable ? { mirrorContext: contextOf(scope) } : {}),
       ...(row.mediaFacts !== undefined && !scope.mirrorUnavailable ? { mediaFacts: { ...mediaFacts, pending } } : {}),
+      ...(row.declaredFacts !== undefined && !scope.mirrorUnavailable ? { declaredContext: contextOf(scope) } : {}),
       ...(isFormulaSpec(row.listCount) && !scope.mirrorUnavailable ? { countContext: contextOf(scope) } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
       ...(row.unavailable !== undefined ? { kept: row.unavailable.message } : {}),

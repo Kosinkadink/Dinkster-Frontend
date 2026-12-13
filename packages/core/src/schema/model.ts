@@ -793,6 +793,8 @@ export interface OutputSpec extends PortSpecBase {
   readonly ownRow?: true
   /** Pre-run media facts over held inputs, never values sent for execution. */
   readonly mediaFacts?: Readonly<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', FormulaSpec>>>
+  /** Authoritative producer facts consumed by schema validation. */
+  readonly declaredFacts?: Readonly<Record<string, FormulaSpec>>
   /** Declared list count or count formula; file-derived answers remain estimates. */
   readonly listCount?: number | OutputListCount | FormulaSpec
 }

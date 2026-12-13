@@ -103,6 +103,7 @@ export interface FormulaValues {
   readonly facts?: ReadonlyMap<string, FormulaValue>
   /** The state before the user's change, for `previous()`; without it `previous()` is unknown. */
   readonly previous?: FormulaValues
+  readonly declared?: (input: string, fact: string) => FormulaValue | Unknown | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -630,6 +631,7 @@ const ARITY: Readonly<Record<string, readonly [number, number | null]>> = {
   linked_list: [1, 1],
   selected_variant: [1, 1],
   list_count: [1, 1],
+  declared: [2, 2],
   index: [0, 0],
   key: [0, 0],
   known: [1, 1],
@@ -1252,6 +1254,15 @@ class Checker {
       }
       return
     }
+    if (name === 'declared') {
+      const target = dotted(node.args[0]!)
+      const fact = node.args[1]!
+      if (target === undefined || !this.scope.inputs?.has(target)) refuse('declared() takes the name of an input')
+      if (fact.type !== 'constant' || typeof fact.value !== 'string' || fact.value === '') refuse('declared() needs a nonempty literal fact name')
+      this.count()
+      this.count()
+      return
+    }
     if (NAME_FACTS.has(name)) {
       const target = dotted(node.args[0]!)
       if (name === 'selected_variant') {
@@ -1293,7 +1304,7 @@ class Checker {
         !(
           argument.type === 'call' &&
           argument.func.type === 'name' &&
-          (argument.func.name === 'linked_list' || argument.func.name === 'selected_variant' || argument.func.name === 'list_count' || (FORMULA_ASSET_FACTS as readonly string[]).includes(argument.func.name))
+          (argument.func.name === 'linked_list' || argument.func.name === 'selected_variant' || argument.func.name === 'list_count' || argument.func.name === 'declared' || (FORMULA_ASSET_FACTS as readonly string[]).includes(argument.func.name))
         )
       ) {
         refuse('known() takes a name or a fact')
@@ -1650,6 +1661,14 @@ class Evaluator {
 
   private call(node: Extract<Node, { type: 'call' }>, formula: Formula): Value {
     const name = (node.func as Extract<Node, { type: 'name' }>).name
+    if (name === 'declared') {
+      const target = dotted(node.args[0]!)!
+      const key = (node.args[1] as Extract<Node, { type: 'constant' }>).value as string
+      this.values.onRead?.(target, `declared:${key}`, this.checkingAvailability)
+      const fact = this.values.declared?.(target, key)
+      if (fact === undefined || fact === UNKNOWN) throw STOP_UNKNOWN
+      return check(fact)
+    }
     if (NAME_FACTS.has(name)) {
       const target = dotted(node.args[0]!)!
       this.values.onRead?.(target, name, this.checkingAvailability)

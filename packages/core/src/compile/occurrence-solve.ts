@@ -37,8 +37,8 @@ export interface OccurrenceSolveKeep {
   readonly solve: SolveKeep
 }
 
-function projectTypeThroughRegionInputs(document: WorkflowDocument, resolve: SchemaResolver, link: EffectiveLink, type: TypeExpr): TypeExpr {
-  if (link.identity.kind !== 'parentLeg') return type
+function projectThroughRegionInputs(document: WorkflowDocument, resolve: SchemaResolver, link: EffectiveLink, type: TypeExpr): { type: TypeExpr; preservesFacts: boolean } {
+  if (link.identity.kind !== 'parentLeg') return { type, preservesFacts: true }
   const addresses = new Map<NonNullable<typeof link.identity.route>[number], string>()
   let address = isPortEndpoint(link.to.endpoint) ? link.to.endpoint.port as string : undefined
   const resolveNode = documentNodeResolver(document, resolve)
@@ -53,6 +53,7 @@ function projectTypeThroughRegionInputs(document: WorkflowDocument, resolve: Sch
   let graph = document.graphs[document.root]
   let routeIndex = 0
   let projected = type
+  let preservesFacts = true
   for (const nodeId of link.to.instancePath) {
     const node = graph?.nodes[nodeId]
     const bodyId = subgraphDefIdOf(node?.type ?? '')
@@ -60,12 +61,17 @@ function projectTypeThroughRegionInputs(document: WorkflowDocument, resolve: Sch
     const index = link.identity.route.findIndex((leg, candidate) => candidate >= routeIndex && leg.graph === bodyId)
     if (index >= 0) {
       const leg = link.identity.route[index]!
-      if (node.region?.elementPorts?.includes(addresses.get(leg) ?? leg.boundaryId) && projected.kind === 'list') projected = projected.element
+      const port = addresses.get(leg) ?? leg.boundaryId
+      if (node.region?.elementPorts?.includes(port)) {
+        preservesFacts = false
+        if (projected.kind === 'list') projected = projected.element
+      }
+      if (node.region?.statePorts?.includes(port)) preservesFacts = false
       routeIndex = index + 1
     }
     graph = document.graphs[bodyId]
   }
-  return projected
+  return { type: projected, preservesFacts }
 }
 
 export function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolver, options: OccurrenceSolveOptions = {}) {
@@ -116,18 +122,20 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
         const fact = solved.result.listCountFactOf(ref.node, side, ref.port)
         const producers = drivers.length > 0 ? drivers : type === undefined ? [] : [{ type,
           itemCount: solved.result.itemCountOf(ref.node, trace.kind === 'output' ? 'output' : 'input', ref.port),
+          declaredFactOf: (fact: string) => solved.result.declaredFactOf(ref.node, side, ref.port, fact),
           ...(fact?.kind === 'estimate' ? { itemCountEstimate: fact } : {}),
           countFiles: solved.result.listCountFilesOf(ref.node, side, ref.port),
           countEstimateRead: solved.result.listCountEstimateReadOf(ref.node, side, ref.port),
           variableSource: solved.variableSources.get(ref.node)! }]
         return producers.flatMap((producer) => {
-          const projected = projectTypeThroughRegionInputs(document, resolve, link, producer.type)
+          const { type: projected, preservesFacts } = projectThroughRegionInputs(document, resolve, link, producer.type)
           const itemCount = projected === producer.type ? producer.itemCount
             : cardinalityOf(projected) === 'scalar' ? 1 : undefined
           types.set(link.identity, projected)
           return targets.map((to) => ({
             type: projected,
             ...(itemCount === undefined ? {} : { itemCount }),
+            ...(preservesFacts ? { declaredFactOf: producer.declaredFactOf } : {}),
             ...(projected !== producer.type ? {} : {
               ...(producer.itemCountEstimate === undefined ? {} : { itemCountEstimate: producer.itemCountEstimate }),
               countFiles: producer.countFiles,
@@ -190,6 +198,26 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
   const outputListCountOf = (graph: GraphDef, path: readonly NodeId[]): NonNullable<SolveOptions['outputListCountOf']> => (node, port) => {
     const fact = outputListCountFactOf(graph, path, node, port)
     return fact?.kind === 'known' ? fact.count : undefined
+  }
+  const outputDeclaredFactOf = (graph: GraphDef, path: readonly NodeId[]): NonNullable<SolveOptions['outputDeclaredFactOf']> => (nodeId, port, fact) => {
+    const node = graph.nodes[nodeId]
+    const childId = node && subgraphDefIdOf(node.type)
+    const child = childId === undefined ? undefined : document.graphs[childId]
+    const item = child?.boundary && boundaryItems(child.boundary, 'outputs').find(item => item.id === port)
+    if (!node || node.region && node.region.outputRoles?.[port]?.kind !== 'last' || !child || !item) return undefined
+    const owner = { instancePath: path, node: nodeId }
+    const resolved = resolveOccurrenceLinkEndpoint(document, resolve, owner, {
+      kind: 'boundary', occurrence: owner, address: { port: asPortId(item.id) },
+      route: [{ graph: child.id, boundaryId: item.id, binding: item.binds }],
+    }, 'from').endpoint
+    if (resolved === undefined) return undefined
+    const producer = solveProjectionGraph(resolved.graphId, resolved.instancePath)
+    if (producer === undefined) return undefined
+    const traces = traceEndpointAll(producer.graph, resolved.endpoint, buildRerouteIndex(producer.graph))
+    if (traces.length !== 1) return undefined
+    const source = traces[0]!
+    return source.kind === 'output' ? producer.result.declaredFactOf(source.ref.node, 'output', source.ref.port, fact)
+      : source.kind === 'tapValue' ? producer.result.declaredFactOf(source.node, 'input', source.input, fact) : undefined
   }
   const outputListCountEstimateOf = (graph: GraphDef, path: readonly NodeId[]): NonNullable<SolveOptions['outputListCountEstimateOf']> => (node, port) => {
     if (subgraphDefIdOf(graph.nodes[node]?.type ?? '') === undefined) return options.estimateOf?.(path, node, port)
@@ -287,6 +315,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       projectedInputs: constraints,
       boundaryTypes: boundaryTypesOf(owner, effective),
       outputListCountOf: outputListCountOf(solveGraph, instancePath),
+      outputDeclaredFactOf: outputDeclaredFactOf(solveGraph, instancePath),
       outputListCountEstimateOf: outputListCountEstimateOf(solveGraph, instancePath),
       outputListCountFilesOf: outputListCountFilesOf(solveGraph, instancePath),
       outputListCountEstimateReadOf: outputListCountEstimateReadOf(solveGraph, instancePath),
@@ -318,6 +347,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       boundaryTypes: boundaryTypesOf(owner, topology),
       ...(graph === undefined ? {} : {
         outputListCountOf: outputListCountOf(graph, instancePath),
+        outputDeclaredFactOf: outputDeclaredFactOf(graph, instancePath),
         outputListCountEstimateOf: outputListCountEstimateOf(graph, instancePath),
         outputListCountFilesOf: outputListCountFilesOf(graph, instancePath),
         outputListCountEstimateReadOf: outputListCountEstimateReadOf(graph, instancePath),
@@ -327,7 +357,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
   return {
     /** No file facts, held estimates or last-run counts: its answers follow from the document and resolver alone. */
     fromDocumentAlone: options.fileFacts === undefined && options.estimateOf === undefined && options.fallbackCounts === undefined,
-    constraintsOf, boundaryTypesOf, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf, types, solve: solveProjectionGraph, incomingCardinalityOf, parentTypesOf,
+    constraintsOf, boundaryTypesOf, outputListCountOf, outputDeclaredFactOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf, types, solve: solveProjectionGraph, incomingCardinalityOf, parentTypesOf,
   }
 }
 

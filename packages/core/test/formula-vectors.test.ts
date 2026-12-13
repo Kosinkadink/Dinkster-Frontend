@@ -18,7 +18,7 @@ import {
 
 // The engine checks the same file (Dinkster tests/fixtures/formula_v1.json),
 // so a formula gives the same answer in the editor and when a run is submitted.
-const VECTORS_SHA256 = '4c6b0f465a8befc2b00798121b76aabf12488ed9bc30a54143b1a6a3461e8687'
+const VECTORS_SHA256 = '1679e2fa545765aab821511c077e79bbf90653770c90aa63062e319ad324d1e7'
 const vectorBytes = readFileSync(new URL('./fixtures/formula_v1.json', import.meta.url))
 
 type Encoded = Readonly<Record<string, unknown>>
@@ -48,6 +48,7 @@ interface EncodedValues {
   readonly member_index?: number | null
   readonly member_key?: string | null
   readonly facts?: readonly (readonly [string, string, Encoded])[]
+  readonly declared?: readonly (readonly [string, string, Encoded])[]
   readonly previous?: EncodedValues
 }
 
@@ -97,6 +98,7 @@ function show(value: unknown): string {
 }
 
 function valuesOf(data: EncodedValues): FormulaValues {
+  const declared = new Map((data.declared ?? []).map(([name, fact, value]) => [JSON.stringify([name, fact]), decode(value) as FormulaValue]))
   return {
     values: new Map<string, FormulaValue | Unknown>(
       Object.entries(data.values ?? {}).map(([name, value]) => [
@@ -109,6 +111,7 @@ function valuesOf(data: EncodedValues): FormulaValues {
     groupSizes: new Map(Object.entries(data.group_sizes ?? {})),
     memberIndex: data.member_index ?? null,
     memberKey: data.member_key ?? null,
+    declared: (name, fact) => declared.get(JSON.stringify([name, fact])),
     facts: new Map((data.facts ?? []).map(([fact, name, value]) => [`${fact}(${name})`, decode(value) as FormulaValue])),
     ...(data.previous !== undefined ? { previous: valuesOf(data.previous) } : {}),
   }

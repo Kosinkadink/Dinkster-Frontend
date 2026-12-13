@@ -1222,6 +1222,7 @@ function compileImpl(
     const e = elaborateInterface(schema, { ...state, id: nodeId }, connectivity, {
       promoteGhosts: false, nodeId,
       listCountOf: (port) => solvedTypesOf(owner.graphId, owner.instancePath ?? [])?.listCountOf(nodeId, 'input', port),
+      declaredFactOf: (port, fact) => solvedTypesOf(owner.graphId, owner.instancePath ?? [])?.declaredFactOf(nodeId, 'input', port, fact),
       ...(listCountValues === undefined ? {} : { listCountValues }),
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
       ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),

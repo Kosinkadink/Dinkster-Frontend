@@ -84,6 +84,54 @@ const okPrompt = (doc: WorkflowDocument) => {
   if (!result.ok) throw new Error('unreachable')
   return result.artifact.prompt
 }
+
+it.each(['video', 'picture', undefined])('refuses picture-only work only for a declared video (%s)', (kind) => {
+  const source = schemaOf('DeclaredSource', [{
+    ...output('out'),
+    ...(kind === undefined ? {} : { declaredFacts: { latent_kind: { formula: JSON.stringify(kind) } } }),
+    mediaFacts: { frames: { formula: '9' } },
+  }])
+  const forward = schemaOf('DeclaredForward', [input('samples'), {
+    ...output('out'), declaredFacts: { latent_kind: { formula: 'declared(samples, "latent_kind")' } },
+  }])
+  const sink: NodeSchema = { ...schemaOf('PictureOnly', [input('samples')]), validate: [{
+    check: { formula: 'not known(declared(samples, "latent_kind")) or declared(samples, "latent_kind") != "video"' },
+    message: 'This operation needs pictures.',
+    fix: [],
+  }] }
+  const catalog = Object.fromEntries([source, forward, sink].map((schema) => [schema.type, schema]))
+  const documents = [
+    docOf({ g0: {
+      nodes: { src: { type: source.type }, sink: { type: sink.type } },
+      links: [[['src', 'out'], ['sink', 'samples']]],
+    } }),
+    docOf({ g0: {
+      nodes: { src: { type: source.type }, via: { type: forward.type }, sink: { type: sink.type } },
+      links: [[['src', 'out'], ['via', 'samples']], [['via', 'out'], ['sink', 'samples']]],
+    } }),
+    docOf({ g0: {
+      nodes: { src: { type: source.type }, sub: { type: '#sub' } },
+      links: [[['src', 'out'], ['sub', 'samples']]],
+    }, sub: {
+      nodes: { sink: { type: sink.type } },
+      boundary: { inputs: [{ id: 'samples', binds: { kind: 'port', node: 'sink', port: 'samples' } }] },
+    } }),
+    docOf({ g0: {
+      nodes: { sub: { type: '#sub' }, sink: { type: sink.type } },
+      links: [[['sub', 'out'], ['sink', 'samples']]],
+    }, sub: {
+      nodes: { src: { type: source.type } },
+      boundary: { outputs: [{ id: 'out', binds: { kind: 'port', node: 'src', port: 'out' } }] },
+    } }),
+  ]
+  for (const [index, document] of documents.entries()) {
+    const result = compile({ ...inputOf(document), resolve: (type) => catalog[type] })
+    expect(result.ok, `${index}: ${JSON.stringify(result.ok ? result.artifact.diagnostics : result.diagnostics)}`).toBe(kind !== 'video')
+    const diagnostics = result.ok ? result.artifact.diagnostics : result.diagnostics
+    expect(diagnostics.filter((item) => item.data?.['nodeMessage'] === 'This operation needs pictures.')).toHaveLength(kind === 'video' ? 1 : 0)
+  }
+})
+
 describe('choice boundary lowering', () => {
   it('promotes a widget beneath the chosen option as a value or link', () => {
     const sub: GraphSpec = {
