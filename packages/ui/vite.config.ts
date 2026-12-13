@@ -18,11 +18,14 @@ export default defineConfig({
         'row-labels': fileURLToPath(
           new URL('./test/fixtures/row-labels.tsx', import.meta.url),
         ),
+        'warning-alignment': fileURLToPath(
+          new URL('./test/fixtures/warning-alignment.tsx', import.meta.url),
+        ),
       },
       output: {
         entryFileNames: (chunk) =>
-          chunk.name === 'row-labels'
-            ? 'row-labels.js'
+          chunk.name === 'row-labels' || chunk.name === 'warning-alignment'
+            ? `${chunk.name}.js`
             : 'assets/[name]-[hash].js',
       },
     },

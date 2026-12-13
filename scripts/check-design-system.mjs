@@ -151,6 +151,24 @@ export async function checkDesignSystem(args = []) {
     for (const target of imports) await readAppStyles(target)
   }
   await readAppStyles(resolve(appStylesRoot, 'app.css'))
+  const filledSurfaces = new Set()
+  for (const tree of [css, ...appStyles.values()]) {
+    tree.walkRules((rule) => {
+      if (
+        !rule.nodes.some(
+          (node) =>
+            node.type === 'decl' &&
+            /^(?:background|background-color)$/u.test(node.prop) &&
+            /^var\(--dinkster-surface-[\w-]+\)$/u.test(node.value),
+        )
+      )
+        return
+      for (const selector of rule.selectors) {
+        if (/^\.[\w-]+(?:\[[^\]]+\])*$/u.test(selector))
+          filledSurfaces.add(selector)
+      }
+    })
+  }
   const checkDeclarations = (tree, path, fontsOnly = false) => {
     const nodeWidget =
       fontsOnly &&
@@ -169,6 +187,24 @@ export async function checkDesignSystem(args = []) {
       const property = declaration.prop.toLowerCase()
       const value = declaration.value
       const line = declaration.source.start.line
+      if (
+        /^(?:border|outline)$/u.test(property) &&
+        !/^(?:none|0(?:px)?(?:\s.*)?)$/u.test(value) &&
+        !/\b(?:transparent|none|hidden)\b/u.test(value) &&
+        declaration.parent.type === 'rule' &&
+        declaration.parent.selectors.some(
+          (selector) =>
+            /[\s>]fieldset(?:\[[^\]]+\])?$/u.test(selector) &&
+            [...filledSurfaces].some((surface) =>
+              selector.startsWith(`${surface} `),
+            ),
+        )
+      )
+        report(
+          path,
+          line,
+          'Fieldsets inside filled surfaces must be borderless; use a heading and plain rows',
+        )
       if (
         colorProperty.test(property) &&
         !/-(?:width|style)$/u.test(property) &&

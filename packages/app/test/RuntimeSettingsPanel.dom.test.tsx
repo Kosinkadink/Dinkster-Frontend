@@ -282,7 +282,7 @@ describe('RuntimeSettingsPanel', () => {
 
     expect(root.textContent).toContain('[Laufzeiteinstellungen]')
     expect(root.textContent).toContain('[Maximal laufende Auftrage]')
-    expect(root.querySelector('legend')?.textContent).toBe('[Bearbeite [Auftragsparallelitat]]')
+    expect(root.querySelector('.runtime-settings-editor h3')?.textContent).toBe('[Bearbeite [Auftragsparallelitat]]')
   })
 
   it('fetches only when expanded, refreshes manually, and renders dynamic metadata plus unknown categories', async () => {

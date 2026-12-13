@@ -248,8 +248,8 @@ function CategoryEditor(props: {
 
   return (
     <form class="runtime-settings-editor" data-category={props.category} onSubmit={(event) => void save(event)}>
-      <fieldset disabled={saving()}>
-        <legend>{message('runtimeSettings.editor.legend', { category: categoryLabel() })}</legend>
+      <fieldset disabled={saving()} aria-labelledby={editorId}>
+        <h3 id={editorId} class="dinkster-heading">{message('runtimeSettings.editor.legend', { category: categoryLabel() })}</h3>
         <Show when={props.category === 'memory-budgets'}>
           <For each={Object.keys(asRecord(props.section.value))}>{(device) => {
             const controlId = fieldId(`memory-${device}`)
@@ -472,7 +472,7 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
                   </summary>
                   <div class="runtime-setting-content">
                     <dl class="runtime-setting-metadata">
-                      <div><dt>{message('runtimeSettings.metadata.effectiveValue')}</dt><dd><code>{JSON.stringify(item().value)}</code><ProductScrollbar /></dd></div>
+                      <div><dt>{message('runtimeSettings.metadata.effectiveValue')}</dt><dd><code><For each={JSON.stringify(item().value)?.split(/(?<=,)/u)}>{(part) => <><span>{part}</span><wbr /></>}</For></code><ProductScrollbar /></dd></div>
                       <div><dt>{message('runtimeSettings.metadata.source')}</dt><dd>{item().source}</dd></div>
                       <div><dt>{message('runtimeSettings.metadata.mutability')}</dt><dd>{item().mutability}</dd></div>
                       <div><dt>{message('runtimeSettings.metadata.persistence')}</dt><dd>{message(item().persistence.available ? item().persistence.persisted ? 'runtimeSettings.persistence.persisted' : 'runtimeSettings.persistence.notPersisted' : 'runtimeSettings.persistence.unavailable')}</dd></div>
