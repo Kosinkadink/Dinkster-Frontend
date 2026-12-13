@@ -2297,7 +2297,7 @@ function importLitegraphGraph(
 
     const inputLabels = Object.fromEntries((n.inputs ?? []).flatMap((input) =>
       typeof input.name === 'string' && input.name.length > 0 ? [[input.name, input.name]] : []))
-    ext['importer.inputs'] = { type: importedNodeType(n), labels: inputLabels }
+    ext['importer.inputs'] = { type: importedNodeType(n), name: n.title ?? n.type, labels: inputLabels }
 
     nodes[id] = {
       id,
