@@ -963,7 +963,7 @@ describe('ASSET widget modal integration', () => {
           })))
         } else {
           if (scenario === 'disconnected' || scenario === 'disposed')
-            await vi.waitFor(() => expect(root.querySelector('.asset-chooser-files')?.textContent).toBe('The backend is not connected.'))
+            await vi.waitFor(() => expect(root.querySelector('.asset-chooser-files')?.textContent).toBe('The engine is not connected.'))
           else expect(root.querySelector('[data-testid="asset-error"]')?.textContent)
               .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
           expect(dispatch).not.toHaveBeenCalled()

@@ -162,8 +162,9 @@ jobs:
           # Keep allocation-heavy performance gates on steady-state work
           # instead of timing young-generation garbage collection.
           NODE_OPTIONS: --max-semi-space-size=64
-      - run: pnpm --filter @dinkster/app build
       - run: pnpm --filter @dinkster/e2e exec playwright install chromium
+      - name: Validate production startup over plain HTTP
+        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.http.config.ts
       - name: Build UI gallery
         run: pnpm --filter @dinkster/ui build
       - name: Validate canvas retained-frame equivalence

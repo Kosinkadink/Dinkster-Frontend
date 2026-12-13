@@ -1234,9 +1234,9 @@ function Gallery() {
                 <ProductField label="Amount to save" description="Change the value and press Enter. Finish save completes the pending request.">
                   {(attributes) => <ProductNumberInput id={attributes.id} ariaLabel="Amount to save"
                     ariaDescribedBy={attributes['aria-describedby']} value={savedNumber()} min={0} max={20} integer
-                    onCommitAsync={async (raw) => {
+                    onCommitAsync={async (raw, stillWanted) => {
                       await new Promise<void>((resolve) => setFinishNumberSave(() => resolve))
-                      setSavedNumber(raw)
+                      if (stillWanted()) setSavedNumber(raw)
                       setFinishNumberSave(undefined)
                       return true
                     }} />}

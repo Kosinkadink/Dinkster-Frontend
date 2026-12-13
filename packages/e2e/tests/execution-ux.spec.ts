@@ -354,12 +354,15 @@ test('queue-up-to-here toolbox hover previews and click submits the partial clos
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['n1']))
   await expect.poll(highlight).toBeNull()
 
-  const queueButton = await toolboxButtonPoint(page, 'core.queueUpToHere')
-  await page.mouse.move(queueButton.x, queueButton.y)
-  await expect.poll(highlight).toEqual(['n0', 'n1'])
+  await expect.poll(async () => {
+    const button = await toolboxButtonPoint(page, 'core.queueUpToHere')
+    await page.mouse.move(button.x, button.y)
+    return highlight()
+  }).toEqual(['n0', 'n1'])
 
   await page.mouse.move(5, 5)
   await expect.poll(highlight).toBeNull()
+  const queueButton = await toolboxButtonPoint(page, 'core.queueUpToHere')
   await page.mouse.click(queueButton.x, queueButton.y)
 
   const row = page.getByTestId('execution-row').first()

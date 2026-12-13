@@ -346,7 +346,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
   const stageImport = async (files: readonly File[], point: { x: number; y: number }) => {
     if (!files.length) return
     const backend = props.app.backends.get().find((candidate) => candidate.baseUrl === props.entry.baseUrl)
-    if (!backend) { setError('This Board\'s backend is unavailable'); return }
+    if (!backend) { setError('This Board\'s machine is unavailable'); return }
     const unsupported = files.find((file) => !boardMediaKindOf(file.type))
     if (unsupported) {
       props.app.showTransientStatus(t('fileDrop.notAdded', { name: unsupported.name }), { tone: 'error', detail: t('fileDrop.noLoader'), detailBelow: true })
@@ -453,7 +453,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
       onRemove={remove} />}
     onAddMedia={(point) => {
       const backend = boardBackend()
-      if (!backend) { setError('This Board\'s backend is unavailable'); return }
+      if (!backend) { setError('This Board\'s machine is unavailable'); return }
       setMediaError(undefined)
       setPlacingMedia(false)
       setMediaPicker({ entry: props.entry, backend, project: activeProjectId(), point: { ...point } })

@@ -937,7 +937,7 @@ function planReplacementForCase(
   const target = resolve(matched.to, 'target')
   if (!target)
     return {
-      diagnostics: [diag('error', 'replace.target.unknown', `replace: target type '${matched.to}' has no schema on this backend`)],
+      diagnostics: [diag('error', 'replace.target.unknown', `replace: target type '${matched.to}' has no schema on this engine`)],
     }
 
   if (matched.joins !== undefined && matched.joins.length > 0) {
@@ -991,7 +991,7 @@ function planReplacementForCase(
     const schema = resolve(helper.type, 'target')
     if (!schema) {
       errors.push(
-        diag('error', 'replace.target.unknown', `replace: helper '${localId}' type '${helper.type}' has no schema on this backend`),
+        diag('error', 'replace.target.unknown', `replace: helper '${localId}' type '${helper.type}' has no schema on this engine`),
       )
       continue
     }

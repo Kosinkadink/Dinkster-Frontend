@@ -239,7 +239,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
     return backend.id
   })
   await page.getByTestId('storage-sidebar-toggle').click()
-  const backendPicker = panel.getByRole('combobox', { name: 'Backend folders' })
+  const backendPicker = panel.getByRole('combobox', { name: 'Machine folders' })
   await expect(backendPicker).toBeVisible()
   await panel.screenshot({ path: testInfo.outputPath('storage-multiple-backends-dark.png') })
   await backendPicker.click()

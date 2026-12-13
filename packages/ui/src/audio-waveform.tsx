@@ -6,6 +6,7 @@ import {
   on,
 } from 'solid-js'
 import { useFieldFocus } from './field-focus.js'
+import { formatMediaClock } from './media-clock.js'
 
 export function ProductAudioWaveform(props: {
   readonly value: number
@@ -29,10 +30,6 @@ export function ProductAudioWaveform(props: {
   ).join(' ')
   const [position, setPosition] = createSignal(props.value)
   let track!: SVGSVGElement
-  const time = (seconds: number) => {
-    const whole = Math.max(0, Math.floor(seconds))
-    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
-  }
   createEffect(
     on(
       () => [props.value, props.duration] as const,
@@ -180,8 +177,8 @@ export function ProductAudioWaveform(props: {
         />
       </svg>
       <Show when={props.showTime !== false}><span class="dinkster-audio-time">
-        {time(position())} /{' '}
-        {props.duration > 0 ? time(Math.round(props.duration)) : '--:--'}
+        {formatMediaClock(position(), props.duration)} /{' '}
+        {props.duration > 0 ? formatMediaClock(props.duration, props.duration) : '--:--'}
       </span></Show>
     </div>
   )
