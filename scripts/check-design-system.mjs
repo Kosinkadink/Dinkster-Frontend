@@ -459,7 +459,10 @@ export async function checkDesignSystem(args = []) {
     const visitShortcut = (node) => {
       if (
         ts.isStringLiteralLike(node) &&
-        node.text !== 'ContextMenu' &&
+        (node.text !== 'ContextMenu' ||
+          ts.isImportDeclaration(node.parent) ||
+          ts.isExportDeclaration(node.parent) ||
+          ts.isCallExpression(node.parent)) &&
         /(?:^|\/)(?:SuggestionSurface|ProductTabs|SearchSurface|ContextMenu)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
           node.text,
         )

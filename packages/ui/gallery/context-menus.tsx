@@ -19,14 +19,6 @@ interface MenuExample {
 /** Menus shaped like the canvas right-click menus, one for each column layout. */
 const examples: readonly MenuExample[] = [
   {
-    id: 'typed',
-    caption: 'Typed inputs keep their socket colors. Arrow keys enter and leave the submenu.',
-    groups: [{ group: 'a', items: [{ id: 'typed', label: 'Choose input', children: [
-      item('typed.image', 'Image', { socketType: { kind: 'concrete', name: 'IMAGE' } }),
-      item('typed.latent', 'Latent', { socketType: { kind: 'concrete', name: 'LATENT' } }),
-    ] }] }],
-  },
-  {
     id: 'icons',
     caption: 'Every item has an icon: the icons, then the labels, start 12 px in.',
     groups: [
@@ -39,7 +31,12 @@ const examples: readonly MenuExample[] = [
     id: 'no-icons',
     caption: 'No item has an icon: the labels start 12 px in, with no empty column.',
     groups: [
-      { group: 'a', items: [item('add-node', 'Add node...'), item('add-group', 'Add group'), item('add-value-source', 'Add value source')] },
+      { group: 'a', items: [item('add-node', 'Add node...'), item('add-group', 'Add group'), {
+        id: 'typed', label: 'Choose input', children: [
+          item('typed.image', 'Image', { socketType: { kind: 'concrete', name: 'IMAGE' } }),
+          item('typed.latent', 'Latent', { socketType: { kind: 'concrete', name: 'LATENT' } }),
+        ],
+      }] },
       { group: 'b', items: [item('paste', 'Paste', { shortcut: 'ctrl+v' }), item('empty-subgraph', 'Create empty subgraph')] },
     ],
   },
