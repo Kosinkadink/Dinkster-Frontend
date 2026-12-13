@@ -1523,9 +1523,18 @@ describe('ASSET widget modal integration', () => {
     const digest = `blake3:${'e'.repeat(64)}`
     const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:video-preview').mockReturnValue('blob:video-rendition')
     const fetch = globalThis.fetch
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => String(input).endsWith('/video')
-      ? Promise.resolve(new Response(new Blob([new Uint8Array([4, 5, 6])], { type: 'video/mp4' })))
-      : fetch(input, init))
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (!url.pathname.endsWith('/video')) return fetch(input, init)
+      const selector = url.searchParams.get('frame')
+      if (selector !== null) {
+        const index = selector.endsWith('s') ? Math.floor(Number(selector.slice(0, -1)) * 24) : Number(selector)
+        return Promise.resolve(new Response(new Uint8Array([4, 5, 6]), { headers: {
+          'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
+        } }))
+      }
+      return Promise.resolve(new Response(new Blob([new Uint8Array([4, 5, 6])], { type: 'video/mp4' })))
+    })
     const revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const ed: WidgetEditorState = {
       tab: {} as Tab,
@@ -1578,8 +1587,9 @@ describe('ASSET widget modal integration', () => {
     root.querySelector<HTMLButtonElement>('[aria-label="Loop video"]')!.click()
     expect(video.loop).toBe(true)
     position.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 1 of 48'))
     root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
-    expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 2 of 48')
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 2 of 48'))
     root.querySelector<HTMLButtonElement>('button[aria-label="Volume"]')!.click()
     root.querySelector<HTMLElement>('[role="slider"][aria-label="Volume"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
     expect(video.muted).toBe(true)
