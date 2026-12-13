@@ -151,6 +151,10 @@ test('closing the palette resets kind filters', async ({ page }) => {
 })
 
 test('type menus are independent, keyboard complete, and mutation free', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await openPalette(page)
   const palette = page.getByTestId('node-palette')
   const search = page.getByTestId('palette-search')

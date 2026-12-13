@@ -369,6 +369,7 @@ interface DinksterTestBridge {
     enableWorkspaceAuthority(): Promise<void>
     disableWorkspaceAuthority(keepLocalTabs: boolean): void
     activeTab(): DinksterBridgeTab | undefined
+    settleWorkflow(tab: DinksterBridgeTab): Promise<DinksterBridgeTab | undefined>
     createWorkflow(): Promise<DinksterBridgeTab>
     renameTab(id: string, title: string): Promise<string | undefined>
     executionForTab(tab: DinksterBridgeTab): import('@dinkster/client').ExecutionState | undefined
