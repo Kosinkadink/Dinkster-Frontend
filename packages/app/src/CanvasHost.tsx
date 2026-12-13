@@ -5689,6 +5689,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         } else if (badgeId === 'core.result') {
           const runs = target.hit.badge.count
           tooltip = { summary: target.hit.badge.glyph, detail: runs === undefined ? [] : [message('canvas.results.runs', { count: runs, amount: String(runs) })] }
+        } else if (badgeId === 'core.conversionReview') {
+          const info = deprecationInfoFor(nodeId)
+          if (info?.targetName) tooltip = { title: info.name,
+            summary: message('conversion.target', { name: info.targetName }), detail: [] }
         } else if (badgeId === 'core.deprecated') {
           const info = deprecationInfoFor(nodeId)
           if (info) tooltip = {
@@ -7801,15 +7805,33 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               }, focusRequest?.missingAssetDigest)
             })
           }
-          camera.animateTo(viewportCenteredOnNode(
+          const focusedViewport = viewportCenteredOnNode(
             renderer.getViewport(),
             { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
             { width: canvasEl.clientWidth, height: canvasEl.clientHeight },
-          ))
+          )
+          if (focusRequest?.openConversionReview) {
+            camera.cancel()
+            renderer.setViewport(focusedViewport)
+            const snapshot = tab.store.doc
+            queueMicrotask(() => {
+              if (!canvasEl.isConnected || activeTab() !== tab || tab.store.doc !== snapshot || currentGraphId(tab) !== graphId ||
+                  props.app.diagnosticFocus.get() !== undefined) return
+              const painted = paintedNodeFor(node.id)
+              const rect = painted && renderer.getNodeBadgeLayout(painted).find((entry) => entry.badge.id === 'core.conversionReview')
+              if (rect === undefined) return
+              closeProblemBox()
+              const vp = renderer.getViewport()
+              setBadgePopover({ lifetime: {},
+                owner: JSON.stringify([tab.id, tab.store.doc.lineage, graphId, viewInstancePath(tab)]),
+                x: rect.x * vp.scale + vp.x, y: (rect.y + rect.height) * vp.scale + vp.y + 6,
+                nodeId: node.id, badge: rect.badge })
+            })
+          } else camera.animateTo(focusedViewport)
           // Show on canvas opens the node's box with the picked problem's
           // line highlighted, once this rebuild has projected its problems.
           const picked = focusRequest?.diagnostic
-          if (picked !== undefined && input === undefined && field === undefined) {
+          if (picked !== undefined && input === undefined && field === undefined && !focusRequest?.openConversionReview) {
             queueMicrotask(() => {
               if (activeTab() !== tab || currentGraphId(tab) !== graphId) return
               openProblemBox(node.id, (line) => line.problem?.diagnostic === picked ||
@@ -8262,7 +8284,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(runChanged === undefined ? {} : { runChanged }),
         reviewReplacements: !frozen && reviewReplacements(),
         replacementNodes: reviewReplacements()
-          ? new Set(props.app.scanTabReplacements(tab).filter((item) => item.graphId === gid).map((item) => item.nodeId))
+          ? new Set(props.app.scanTabReplacements(tab).filter((item) => item.graphId === gid && item.hops.length > 0).map((item) => item.nodeId))
           : undefined,
         retainedRuntimeIds: retained?.retainedRuntimeIds,
         nodeProblems,

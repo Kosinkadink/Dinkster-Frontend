@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'so
 import Eye from 'lucide-solid/icons/eye'
 import Check from 'lucide-solid/icons/check'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
+import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right'
 import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
 import { asNodeId, canonicalJson, diag, diagnosticBlocksExecution, documentResolver, messageName, messageParts, subgraphDefIdOf, tNames, type Diagnostic, type ImportedNodePackResolution, type MessageName, type NodeSchema } from '@dinkster/core'
@@ -24,7 +25,7 @@ import { copyText, ProductActionInfo, ProductButton as SharedButton, ProductComm
 import { packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
-  editor: Pick<DiagnosticFocusRequest, 'openField' | 'openAssetInput'> = {}): void {
+  editor: Pick<DiagnosticFocusRequest, 'openField' | 'openAssetInput' | 'openConversionReview'> = {}): void {
   const target = diagnosticFocusTarget(app.tabs.get(), app.activeTabId.get(), diagnostic)
   if (!target || !diagnostic.anchor) return
   app.activeTabId.set(target.tab.id)
@@ -425,9 +426,20 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   createEffect(() => { activeTabId(); setConversionNodesOpen(false) })
   const conversionDetails = (block: ProductProblemBlock) => {
     const group = () => groups().find((candidate) => candidate.key === block.key)
+    const review = () => {
+      const current = group()
+      const diagnostic = current?.lines.find((line) =>
+        (line.diagnostic.data?.['conversionDecline'] as { kind?: string } | undefined)?.kind === 'review')?.diagnostic
+      return current === undefined || diagnostic === undefined ? undefined : diagnosticFor(current, diagnostic)
+    }
     const unavailable = () => group()?.lines.some((line) => line.diagnostic.code === 'schema.unresolvedType' &&
       (line.diagnostic.data?.['conversionDecline'] as { kind?: string } | undefined)?.kind === 'registryUnavailable')
-    return <Show when={unavailable()}><Show keyed when={tabs().find((tab) => tab.id === activeTabId())}>{(tab) => {
+    return <><Show when={review()}>{(diagnostic) => <div class="dinkster-problem-details">
+      <div class="dinkster-actions">
+        <SharedButton density="panel" icon={ArrowLeftRight}
+          onClick={() => activateProblem(props.app, diagnostic(), { openConversionReview: true })}>{message('conversion.review')}</SharedButton>
+      </div>
+    </div>}</Show><Show when={unavailable()}><Show keyed when={tabs().find((tab) => tab.id === activeTabId())}>{(tab) => {
       const backend = props.app.backendForTab(tab)
       const pending = useSignal(backend.comfyTranslationsLoading)
       return <div class="dinkster-problem-details">
@@ -445,7 +457,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           }}</For>
         </ProductDisclosure>}</Show>
       </div>
-    }}</Show></Show>
+    }}</Show></Show></>
   }
   const fixAll = () => {
     if (blocks().length === 0 || missingPacks().length > 0) return undefined

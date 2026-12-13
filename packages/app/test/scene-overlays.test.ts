@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { buildScene, defaultTokens, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
+import { buildScene, defaultTokens, CONVERSION_REVIEW_BADGE, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
 import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { ExecutionStore } from '@dinkster/client'
@@ -1961,7 +1961,7 @@ describe('deriveSceneOverlays', () => {
     expect(m.badges['s']).toContain(SUBGRAPH_BADGE)
     if (reviewReplacements) {
       expect(m.badges['old']).toContain(DEPRECATED_BADGE)
-      expect(m.badges['swap']).toContain(DEPRECATED_BADGE)
+      expect(m.badges['swap']).toContain(CONVERSION_REVIEW_BADGE)
     } else {
       expect(m.badges['old']).toBeUndefined()
       expect(m.badges['swap']).toBeUndefined()

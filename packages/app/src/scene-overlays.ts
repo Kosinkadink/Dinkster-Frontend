@@ -12,6 +12,7 @@
 
 import {
   companionText,
+  CONVERSION_REVIEW_BADGE,
   DEPRECATED_BADGE,
   EXECUTION_BLOCKED_BADGE,
   executionExpandedBadge,
@@ -1341,7 +1342,10 @@ export function deriveSceneOverlays(args: {
       const occurrences = defId === undefined || subgraphOccurrences === undefined ? 1 : subgraphOccurrences.get(defId) ?? 0
       list.push(subgraphBadge(occurrences))
     }
-    else if (args.reviewReplacements === true && (args.replacementNodes?.has(n.id) || s !== undefined && isDeprecated(s))) list.push(DEPRECATED_BADGE)
+    else if (args.reviewReplacements === true) {
+      if (args.replacementNodes?.has(n.id)) list.push(CONVERSION_REVIEW_BADGE)
+      else if (s !== undefined && isDeprecated(s)) list.push(DEPRECATED_BADGE)
+    }
     const iterationLabel = regionIterationLabels[n.id]
     if (iterationLabel !== undefined && exec !== undefined) {
       const runtimeId = regionRuntimeIdForNode(n, {

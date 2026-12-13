@@ -255,8 +255,9 @@ export const regionLimitBadge = (count: number): NodeBadge => ({
   ...regionIterationBadge(`stopped at limit ${count}`),
   id: 'core.region.limit',
 })
-/** Deprecated node type; popover shows the successor + apply-replacement. */
+/** Retired node type, separate from a conversion waiting for review. */
 export const DEPRECATED_BADGE: NodeBadge = { id: 'core.deprecated', glyph: 'Deprecated', icon: 'archive', color: canvasPaintTokens.badge.colors.warning, neutralGround: true }
+export const CONVERSION_REVIEW_BADGE: NodeBadge = { ...DEPRECATED_BADGE, id: 'core.conversionReview', glyph: 'Review', icon: 'arrow-left-right' }
 
 export interface BadgeRect {
   readonly x: number
