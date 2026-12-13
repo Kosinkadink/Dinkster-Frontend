@@ -182,12 +182,6 @@
     },
     {
       "kind": "rawControl",
-      "path": "packages/app/src/SearchSurface.tsx",
-      "count": 3,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
       "path": "packages/app/src/SettingsDialog.tsx",
       "count": 11,
       "issue": 382

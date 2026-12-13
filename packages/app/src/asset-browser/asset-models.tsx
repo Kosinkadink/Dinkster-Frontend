@@ -10,10 +10,9 @@
 import { createEffect, createMemo, createSignal, createUniqueId, Show, type JSX } from 'solid-js'
 import type { DinksterConnection, ModelDownloadJob } from '@dinkster/client'
 import { formatNumber, type ReadonlySignal } from '@dinkster/core'
-import { copyText, ProductButton, ProductErrorBanner, ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductToast, type ProductModel, type ProductToastNotification, ProductScrollbar } from '@dinkster/ui'
+import { copyText, ProductButton, ProductErrorBanner, ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductSearchInput, ProductToast, type ProductModel, type ProductToastNotification, ProductScrollbar } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
-import { SearchInput } from '../SearchSurface.js'
 import { ProductEmptyState } from '../ProductSurfaces.js'
 import { useAppMessage, useModelKindLabel } from '../locale.js'
 import { ASSET_FAMILY_ICONS } from './asset-tiles.js'
@@ -164,9 +163,11 @@ export function AssetModels(props: {
     aria-busy={models.loading() || busy()}>
     <div class="collection-toolbar">
       <span class="collection-search-field">
-        <SearchInput value={query()} placeholder={message('assets.models.search')} ariaLabel={message('assets.models.search')}
-          controls={resultsId} describedBy="" busy={models.loading()} variant="toolbar" testId="asset-models-search"
-          onClear={() => setQuery('')} onInput={(event) => setQuery(event.currentTarget.value)} onKeyDown={() => {}} />
+        <ProductSearchInput value={query()} placeholder={message('assets.models.search')} aria-label={message('assets.models.search')}
+          clearLabel={`Clear ${message('assets.models.search').toLocaleLowerCase()}`} density="panel" data-testid="asset-models-search"
+          role="combobox" aria-autocomplete="list" aria-expanded="true" aria-haspopup="listbox"
+          aria-controls={resultsId} aria-busy={models.loading()} autocomplete="off"
+          onInput={(event) => setQuery(event.currentTarget.value)} />
       </span>
       <AssetOptionsMenu sort={sort()} onSort={setSort} more={[
         { label: message('assets.models.showHidden'), checked: showHidden(), onSelect: () => setShowHidden(!showHidden()) },
