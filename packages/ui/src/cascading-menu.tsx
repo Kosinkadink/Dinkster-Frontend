@@ -7,7 +7,7 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { cardinalityOf, semanticDesignTokens, type MenuActionItem, type MenuItem, type MenuSubmenuItem } from '@dinkster/core'
-import { ArrowLeftRight, Ban, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
+import { ArrowLeftRight, Ban, Check, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
 import { defaultTokens, presentedType, SUBGRAPH_ICON } from '@dinkster/canvas'
 import { BlueprintIcon, ProductSearchTypeLabel } from './search.js'
 import { createProductMenuPresence } from './motion.js'
@@ -456,7 +456,9 @@ export function ProductCascadingMenu(props: {
                         }}
                       >
                         <Show when={checkColumn}>
-                          <span class="menu-check" />
+                          <span class="menu-check" aria-hidden="true">
+                            <Show when={entry().item.checked === true}><Check aria-hidden="true" size="1em" stroke-width={2} /></Show>
+                          </span>
                         </Show>
                         <Show when={iconColumn}>
                           <span class="menu-icon" data-testid={menuIcon(entry().item) ? 'menu-icon' : undefined}>
