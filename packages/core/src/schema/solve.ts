@@ -465,12 +465,8 @@ function optionsThrough(live: SolveLive, mark: { asked: boolean }): SolveOptions
 
 /** A node's wiring as the solve then running has it. */
 function connectivityThrough(live: SolveLive, nodeId: NodeId): Connectivity {
-  let from: SolveLive['connectivityOf'] | undefined
-  let current!: Connectivity
-  const now = (): Connectivity => {
-    if (from !== live.connectivityOf) current = (from = live.connectivityOf)(nodeId)
-    return current
-  }
+  // Asked each time and never held: an answer belongs to the solve that gave it, and holding one would hold that solve.
+  const now = (): Connectivity => live.connectivityOf(nodeId)
   const shape = now()
   return {
     isInputConnected: (port) => now().isInputConnected(port),
@@ -543,10 +539,15 @@ export function solveGraphTypes(
   resolve: SchemaResolver,
   options: SolveOptions = {},
 ): SolveResult {
-  return solvePreparedGraphTypes(def, resolve, options, prepareGraphTypes(def, resolve, options))
+  const keeping = options.kept
+  // The result and the interfaces it holds keep their options. Those must not
+  // reach the last solve's keep, or each solve would hold the one before it.
+  const lasting = keeping === undefined ? options
+    : Object.fromEntries(Object.entries(options).filter(([key]) => key !== 'kept')) as SolveOptions
+  return solvePreparedGraphTypes(def, resolve, lasting, prepareGraphTypes(def, resolve, lasting, keeping))
 }
 
-function prepareGraphTypes(def: GraphDef, resolve: SchemaResolver, options: SolveOptions) {
+function prepareGraphTypes(def: GraphDef, resolve: SchemaResolver, options: SolveOptions, keeping: SolveOptions['kept']) {
   // -- 1. Elaborate every resolvable node once; index port types by flattened id.
   // Absence metadata rides along: which outputs may deliberately emit no
   // value, and which inputs declare on_absent='fail' - the edge walk below
@@ -573,7 +574,6 @@ function prepareGraphTypes(def: GraphDef, resolve: SchemaResolver, options: Solv
   const nodeTitles = new Map<NodeId, string>()
   const knownOutputs = new Map<NodeId, Set<string>>()
   const selectors = new Map<NodeId, NodeSelectorSpec>()
-  const keeping = options.kept
   const locale = activeLocale.get().tag
   const plain = keeping === undefined ? undefined : plainOptionsOf(options)
   const candidate = keeping?.prior
