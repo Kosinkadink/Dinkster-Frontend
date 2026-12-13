@@ -329,7 +329,7 @@ nativeTest('untyped wire drops search by pin side and connect the chosen node wi
     await expect(palette).toHaveAttribute('data-link-drop', direction === 'in' ? 'out' : 'in')
     expect(Object.keys((await activeDoc(page)).graphs.g0!.nodes)).toEqual(['n0'])
     await expect(palette.getByRole('button', { name: 'Remove connection constraint', exact: true }).locator('..'))
-      .toContainText(direction === 'out' ? 'Any list' : 'Any')
+      .toHaveText(direction === 'out' ? 'list of any type, count unknown' : 'any type')
     if (direction === 'out') {
       await page.getByTestId('palette-search').fill('Int')
       await expect(page.locator('[data-key="entry:dinkster.utilities.primitive_int"]')).not.toBeVisible()
