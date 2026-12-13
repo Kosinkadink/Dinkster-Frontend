@@ -3288,6 +3288,34 @@ describe('node chrome paint on the live renderer', () => {
     expect(folded.texts).toEqual(expect.arrayContaining(['Preview', '320 x 240']))
   })
 
+  it('loads empty media captions while the scene is pending without changing geometry or known results', () => {
+    const scene = fixtureScene('withMismatch')
+    const source = { ...nodeOf(scene, 'img'), previewCapable: true as const }
+    const { ctx, calls } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    renderer.setScene({ ...scene, nodes: [source], links: [] })
+    const layout = renderer.getScene().nodes[0]!.layout
+    const words = () => {
+      calls.length = 0
+      renderer.renderNow()
+      return calls.filter((call) => call.method === 'fillText').map((call) => String(call.args[0]))
+    }
+    expect(words()).toContain('nothing yet')
+    renderer.setScenePending(true)
+    expect(words()).toContain('loading...')
+    expect(renderer.getScene().nodes[0]!.layout).toEqual(layout)
+    renderer.setScenePending(false)
+    expect(words()).toContain('nothing yet')
+    renderer.setNodePreviews({ [source.id]: { statusMessage: 'nothing yet' } })
+    renderer.setScenePending(true)
+    expect(words()).toContain('loading...')
+    renderer.setNodePreviews({ [source.id]: { image: {} as CanvasImageSource, width: 320, height: 192 } })
+    expect(words()).toContain('320 x 192')
+    renderer.setNodePreviews({ [source.id]: { status: 'unavailable', statusMessage: 'Not kept' } })
+    expect(words()).toContain('Not kept')
+    renderer.dispose()
+  })
+
   it('keeps the Preview heading at the top while its bottom folds and unfolds', () => {
     let now = 0
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)

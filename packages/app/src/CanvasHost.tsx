@@ -7465,9 +7465,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           hideCanvasTooltips()
           setSceneVersion((version) => version + 1)
         }
+        renderer.setScenePending(displayedScenePending)
         return
       }
       displayedScenePending = false
+      renderer.setScenePending(false)
       if (sceneBuildInput !== undefined) {
         const captured = sceneBuildInput
         retainFrameSceneInput(built, () => ({ ...captured,

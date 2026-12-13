@@ -1013,6 +1013,7 @@ export interface CanvasFrame {
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
+  private scenePending = false
   private connectedInputPins: ReadonlyMap<string, TypeExpr | undefined> = new Map()
   /**
    * Values a finished run proved absent: the pins and wires of a node it
@@ -2500,6 +2501,17 @@ export class CanvasRenderer {
 
   getNodePreviews(): PreviewMap {
     return this.previews
+  }
+
+  setScenePending(pending: boolean): void {
+    if (this.scenePending === pending) return
+    this.scenePending = pending
+    this.invalidateNodeTiles(new Set(this.scene.nodes.filter((node) => {
+      const preview = this.previews[node.id]
+      return node.layout.preview !== undefined && this.outputTexts[node.id] === undefined &&
+        (preview?.statusMessage === 'nothing yet' || preview === undefined && node.textPreview !== true && node.audioPreview !== true)
+    }).map((node) => node.id)))
+    this.requestRender()
   }
 
   /** Automatic text and scalar results per node, allocated inside the body. */
@@ -5928,6 +5940,7 @@ export class CanvasRenderer {
     const captionHovered = this.overlay.hoveredPreviewCaption === sceneNode.id
     const smallFont = `${Math.max(canvasPaintTokens.type.smallMinSize, t.fontSize - canvasPaintTokens.type.smallReduction)}px ${t.fontFamily}`
     const regionRadius = Math.max(canvasPaintTokens.preview.minRadius, t.cornerRadius - canvasPaintTokens.preview.radiusInset)
+    const emptyMediaLabel = this.scenePending ? 'loading...' : 'nothing yet'
     if (preview !== undefined && l.preview !== undefined) {
       const rect = {
         x: node.x + l.preview.x,
@@ -5938,7 +5951,7 @@ export class CanvasRenderer {
       const panel = l.preview.compact === true ? undefined : splitPreviewRect(rect, t.previewCaptionHeight, preview.savedCaptionHeight)
       const folded = l.preview.folded === true
       const rowText = CanvasRenderer.valueRowText(preview, l, this.canvas, t)
-      const statusLabel = preview.statusMessage ?? (preview.reservePanel === true && preview.status === undefined
+      const statusLabel = (preview.statusMessage === 'nothing yet' ? emptyMediaLabel : preview.statusMessage) ?? (preview.reservePanel === true && preview.status === undefined
         ? node.audioPreview === true ? 'no sound yet' : 'no picture yet'
         : preview.status === 'failed' ? 'failed'
           : preview.status === 'unavailable' ? 'unavailable' : 'loading...')
@@ -6140,7 +6153,7 @@ export class CanvasRenderer {
         y: node.y + l.preview.y,
         width: l.preview.width,
         height: l.preview.height,
-      }, { label: previewKind === undefined ? 'Preview' : previewIcon === undefined ? '=' : '', icon: previewIcon, detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : 'nothing yet', detailColor: previewKind?.color ?? t.colors.valueMark, detailFont: smallFont, hovered: false })
+      }, { label: previewKind === undefined ? 'Preview' : previewIcon === undefined ? '=' : '', icon: previewIcon, detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : emptyMediaLabel, detailColor: previewKind?.color ?? t.colors.valueMark, detailFont: smallFont, hovered: false })
     }
     if (previewEdgeShown(node) && contentDetail) {
       // The text box's bar, inside the node just above its bottom edge: it
