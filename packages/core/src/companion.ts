@@ -42,7 +42,16 @@ export type CompanionSource =
 export interface CompanionOccurrence {
   readonly document: WorkflowDocument
   readonly instancePath: readonly string[]
+  /**
+   * Occurrence graphs already prepared for this document and schema resolver.
+   * Calls for many occurrences of one document share one, so a parent graph
+   * that several subgraph nodes read from is prepared once.
+   */
+  readonly prepared?: CompanionPreparedGraphs
 }
+
+type PreparedOccurrenceGraph = ReturnType<typeof companionOccurrenceGraph> & { readonly index: RerouteIndex }
+export type CompanionPreparedGraphs = WeakMap<GraphDef, Map<string, PreparedOccurrenceGraph>>
 
 /** node id -> input port id (== widget row valueKey for static inputs) -> source. */
 export type CompanionSourceMap = ReadonlyMap<string, ReadonlyMap<string, CompanionSource>>
@@ -89,22 +98,13 @@ function companionResolver(
   occurrence?: CompanionOccurrence,
 ): (from: LinkEndpoint) => CompanionSource | undefined {
   if (occurrence !== undefined && resolveSchema !== undefined) {
+    const shared = withPrepared(occurrence)
     const resolveNode = documentNodeResolver(occurrence.document, resolveSchema)
-    const graphs = new WeakMap<GraphDef, Map<string, ReturnType<typeof companionOccurrenceGraph> & { readonly index: RerouteIndex }>>()
     const resolve = (graph: GraphDef, path: readonly string[], endpoint: LinkEndpoint, visited: ReadonlySet<string>): CompanionSource | undefined => {
       const key = JSON.stringify([graph.id, path, endpoint])
       if (visited.has(key)) return undefined
       const next = new Set([...visited, key])
-      const pathKey = JSON.stringify(path)
-      let occurrences = graphs.get(graph)
-      if (occurrences === undefined) graphs.set(graph, occurrences = new Map())
-      let prepared = occurrences.get(pathKey)
-      if (prepared === undefined) {
-        const effective = companionOccurrenceGraph(graph, resolveSchema, { document: occurrence.document, instancePath: path })
-        prepared = { ...effective, index: buildRerouteIndex(effective.def) }
-        occurrences.set(pathKey, prepared)
-      }
-      const { def: effective, topology, index: idx } = prepared
+      const { def: effective, topology, index: idx } = preparedOccurrenceGraph(graph, resolveSchema, shared, path)
       const target = isWidgetTapRef(endpoint) ? { node: endpoint.node, port: endpoint.tap } : endpoint
       const projected = isWidgetTapRef(endpoint) || isRerouteRef(endpoint)
         ? topology?.projectedParentLinks.find((link) => link.to.graphId === graph.id &&
@@ -186,6 +186,23 @@ function companionResolver(
   return (from) => resolve(from, new Set())
 }
 
+const withPrepared = (occurrence: CompanionOccurrence): CompanionOccurrence & { readonly prepared: CompanionPreparedGraphs } =>
+  occurrence.prepared === undefined ? { ...occurrence, prepared: new WeakMap() } : occurrence as CompanionOccurrence & { readonly prepared: CompanionPreparedGraphs }
+
+function preparedOccurrenceGraph(graph: GraphDef, resolveSchema: (type: string) => NodeSchema | undefined,
+  occurrence: CompanionOccurrence & { readonly prepared: CompanionPreparedGraphs }, path: readonly string[]): PreparedOccurrenceGraph {
+  const pathKey = JSON.stringify(path)
+  let occurrences = occurrence.prepared.get(graph)
+  if (occurrences === undefined) occurrence.prepared.set(graph, occurrences = new Map())
+  let prepared = occurrences.get(pathKey)
+  if (prepared === undefined) {
+    const effective = companionOccurrenceGraph(graph, resolveSchema, { document: occurrence.document, instancePath: path })
+    prepared = { ...effective, index: buildRerouteIndex(effective.def) }
+    occurrences.set(pathKey, prepared)
+  }
+  return prepared
+}
+
 /** Ephemeral values and topology for companion tracing in one concrete occurrence. */
 export function companionOccurrenceGraph(def: GraphDef, resolveSchema: (type: string) => NodeSchema | undefined, occurrence: CompanionOccurrence) {
   const { document, instancePath } = occurrence
@@ -219,13 +236,14 @@ export function companionSourcesOf(
   occurrence?: CompanionOccurrence,
 ): CompanionSourceMap {
   noteWork('wiringIndexes')
-  const resolveFrom = companionResolver(def, index, resolveTapValue, resolveSchema, occurrence)
-  if (occurrence !== undefined && resolveSchema !== undefined) {
-    const { def: effective, topology } = companionOccurrenceGraph(def, resolveSchema, occurrence)
+  const shared = occurrence === undefined ? undefined : withPrepared(occurrence)
+  const resolveFrom = companionResolver(def, index, resolveTapValue, resolveSchema, shared)
+  if (shared !== undefined && resolveSchema !== undefined) {
+    const { def: effective, topology } = preparedOccurrenceGraph(def, resolveSchema, shared, shared.instancePath)
     const targets = [...Object.values(effective.links).flatMap((link) => isPortEndpoint(link.to) ? [link.to] : []),
       ...Object.values(effective.nets).flatMap((net) => net.sinks),
       ...(topology?.projectedParentLinks.flatMap((link) => link.to.graphId === def.id &&
-        JSON.stringify(link.to.instancePath) === JSON.stringify(occurrence.instancePath) && isPortEndpoint(link.to.endpoint) ? [link.to.endpoint] : []) ?? [])]
+        JSON.stringify(link.to.instancePath) === JSON.stringify(shared.instancePath) && isPortEndpoint(link.to.endpoint) ? [link.to.endpoint] : []) ?? [])]
     const out = new Map<string, Map<string, CompanionSource>>()
     for (const target of targets) {
       const source = resolveFrom({ node: target.node, tap: target.port })
