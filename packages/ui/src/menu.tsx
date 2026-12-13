@@ -214,7 +214,8 @@ function Menu(props: {
       const active = preserve ? untrack(activeItem) : undefined
       const item = active !== undefined && items.includes(active) ? active : items[0]
       setActiveItem(item)
-      if (item) revealItem(item)
+      // Retaining a keyboard choice must not undo manual scrolling.
+      if (item && item !== active) revealItem(item)
     })
   })
   const revealItem = (item: HTMLButtonElement) => {
