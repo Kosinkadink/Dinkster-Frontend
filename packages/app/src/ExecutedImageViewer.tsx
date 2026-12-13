@@ -33,7 +33,6 @@ import { activeProjectId, scopedStorageKey } from './projects.js'
 import { failureMessage } from './request-failure.js'
 import type { PageTabDescriptor } from './page-tabs.js'
 import type { WorkflowTabItem } from './WorkflowTabs.js'
-import './image-compare.css'
 
 export interface ExecutionOutputProvenance {
   readonly backendId: string
@@ -848,7 +847,7 @@ export function ViewerBody(props: ViewerResults & {
               copy={() => copy(image())} />
           )}</Show>
           <Show when={current() === undefined ? undefined : download(current()!)} keyed>{(file) => (
-            <PreviewDownload class="viewer-download" download={file} label={message('viewer.download')} icon={Download} />
+            <PreviewDownload download={file} label={message('viewer.download')} icon={Download} />
           )}</Show>
           <Show when={current()}>
             <ProductIconButton fill="outline" icon={Info} label={message('viewer.details')} aria-pressed={details()} onClick={() => setDetails(!details())} />

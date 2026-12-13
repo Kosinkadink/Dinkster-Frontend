@@ -11,7 +11,7 @@ import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
-const payload: DinksterNodesPayload = {
+const payload = {
   schemaVersion: 1, epoch: 1, dinkster: { version: 'migration-test', schemaWire: 2 }, packs: {},
   nodes: {
     Current: {
@@ -20,7 +20,7 @@ const payload: DinksterNodesPayload = {
       replacements: [{ from: 'Previous', cases: [{ to: 'Current', inputs: { amount: { kind: 'copy', input: 'oldAmount' } } }] }],
     },
   },
-}
+} satisfies DinksterNodesPayload
 
 const document = () => ({
   format: 'dinkster-workflow', formatVersion: 1, lineage: 'migration-test', root: 'g0',
@@ -37,9 +37,9 @@ const document = () => ({
   } } } },
 })
 
-function loadSchemas(app: AppState): void {
+function loadSchemas(app: AppState, catalog = payload): void {
   const backend = app.backends.get()[0]!
-  backend.registry.set(buildDinksterRegistry(backend.id, payload))
+  backend.registry.set(buildDinksterRegistry(backend.id, catalog))
 }
 
 describe('native open-time replacement', () => {
@@ -362,15 +362,23 @@ describe('native open-time replacement', () => {
     ])
   })
 
-  it.each([false, true])('applies lossy plans together with schemas initially available=%s', async (available) => {
+  it.each([false, true].flatMap((available) => ['none', 'unrelated', 'covered'].map((coverage) => ({ available, coverage }))))(
+    'applies lossy plans together with schemas initially available=$available, coverage=$coverage', async ({ available, coverage }) => {
+    const warning = coverage === 'covered' ? 'The unused color wire is not kept.'
+      : coverage === 'unrelated' ? 'The transparency mask was not kept.' : ''
+    const catalog = { ...payload, nodes: { Current: { ...payload.nodes.Current!, replacements: [{ from: 'Previous', cases: [{
+      to: 'Current', inputs: { amount: { kind: 'copy' as const, input: 'oldAmount' } },
+      discardInputs: ['font_color'], warning,
+      ...(coverage === 'covered' ? { warningInputs: ['font_color'] } : {}),
+    }] }] } } }
     expect(app.registry.get()).toBeUndefined()
-    if (available) loadSchemas(app)
+    if (available) loadSchemas(app, catalog)
     const original = document()
     expect((await app.openDocument(original, 'Historical document'))).toEqual([])
     const tab = app.activeTab()!
     if (!available) {
       expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
-      loadSchemas(app)
+      loadSchemas(app, catalog)
     }
     await expect.poll(() => [tab.store.doc.graphs.g0!.nodes.first!.type, tab.store.doc.graphs.g0!.nodes.second!.type])
       .toEqual(['Current', 'Current'])
@@ -383,7 +391,10 @@ describe('native open-time replacement', () => {
     expect(notice.adjustments).toHaveLength(2)
     expect(notice.adjustments.map((entry) => entry.anchor?.occurrence?.node)).toEqual(['first', 'second'])
     expect(notice.adjustments.flatMap((entry) => entry.details)).toEqual([
-      'Its wire from discarded was removed.', 'Its wire into font color was removed.',
+      ...(warning ? [warning] : []),
+      'Its wire from discarded was removed.',
+      ...(warning ? [warning] : []),
+      ...(coverage === 'covered' ? [] : ['Its wire into font color was removed.']),
     ])
     expect(JSON.stringify(app.exportDocument(tab.id))).not.toContain('was removed')
     expect(tab.store.undo()).toBe(true)
@@ -963,7 +974,60 @@ describe('native open-time replacement', () => {
     const outcome = await app.dispatchEditTo(app.activeTab()!, { command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'first', inputId: 'amount', value: 11,
     } })
-    expect(outcome.diagnostics).toEqual([expect.objectContaining({ code: 'onEdit.result', message: expect.stringContaining('missing_name') })])
+    expect(outcome.ok).toBe(true)
+    expect(app.activeTab()!.store.doc.graphs.g0!.nodes.first!.values['amount']).toBe(11)
+    expect(outcome.diagnostics).toEqual([])
+    expect(app.problems.get().filter((problem) => problem.origin === 'command')).toEqual([])
+    expect(app.problemFixes.diagnostics(app.activeTab()!)).toEqual([])
+    await vi.waitFor(() => expect(app.conversionNotices.get()).toEqual([
+      expect.objectContaining({ refused: true, labels: ['amount'] }),
+    ]))
+    await app.dispatchEditTo(app.activeTab()!, { command: 'node.setTitle', params: {
+      graphId: 'g0', nodeId: 'first', title: 'Example',
+    } })
+    expect(app.conversionNotices.get()).toEqual([])
+  })
+
+  it.each([false, true])('shows current crop field problems after refused conversion and clears them on manual correction, background=%s', async (background) => {
+    const number = (id: string, min: number | { formula: string }) => ({
+      kind: 'input', id, type: { kind: 'concrete', types: ['FLOAT'] }, default: 0,
+      widget: { type: 'NUMBER', min },
+    })
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Crop: {
+      displayName: 'Crop image', body: [{ kind: 'choice', id: 'set_by', default: 'mask', options: [
+        { key: 'mask', rows: [] },
+        { key: 'rectangle', rows: [number('x', { formula: '1 - set_by.width' }), number('y', { formula: '1 - set_by.height' }),
+          number('width', 1), number('height', 1)] },
+      ], onEdit: ['x', 'y', 'width', 'height'].map((field) => ({
+        step: 'set', field: `set_by.${field}`, value: { formula: '0' },
+      })) }],
+    } } } as never))
+    const source = document()
+    await app.openDocument({ ...source, view: { graphs: {} }, graphs: { g0: { ...source.graphs.g0, links: {}, nodes: {
+      crop: { id: 'crop', type: 'Crop', values: {}, dynamic: { set_by: { selected: 'mask' } } },
+    } } } } as never, 'Current crop problems')
+    const tab = app.activeTab()!
+    const edit = async (invocation: Parameters<AppState['dispatchEditTo']>[1]) => {
+      const result = await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchEditTo(tab, invocation))
+      expect(result.ok).toBe(true)
+      await app.settleWorkflow(tab)
+    }
+    await edit({ command: 'dynamic.selectOption', params: { graphId: 'g0', nodeId: 'crop', construct: 'set_by', option: 'rectangle' } })
+    expect(tab.store.doc.graphs.g0!.nodes.crop!.dynamic?.set_by?.selected).toBe('rectangle')
+    expect(tab.store.doc.graphs.g0!.nodes.crop!.values).toEqual({})
+    expect(app.problems.get()).toEqual([])
+    expect(app.problemFixes.diagnostics(tab).map((problem) => problem.data?.['nodeMessage'])).toEqual([
+      'x is 0. Use 1 or more.', 'y is 0. Use 1 or more.', 'width is 0. Use 1 or more.', 'height is 0. Use 1 or more.',
+    ])
+    await edit({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'crop', inputId: 'set_by.width', value: 180 } })
+    expect(app.problemFixes.diagnostics(tab).map((problem) => problem.data?.['nodeMessage'])).toEqual([
+      'y is 0. Use 1 or more.', 'height is 0. Use 1 or more.',
+    ])
+    await edit({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'crop', inputId: 'set_by.height', value: 96 } })
+    expect(tab.store.doc.graphs.g0!.nodes.crop!.values).toEqual({ 'set_by.width': 180, 'set_by.height': 96 })
+    expect(app.problems.get()).toEqual([])
+    expect(app.problemFixes.diagnostics(tab)).toEqual([])
   })
 
   it('joins numeric corrections to a personal edit without correcting unrelated existing causes', async () => {

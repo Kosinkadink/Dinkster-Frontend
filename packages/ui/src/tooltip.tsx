@@ -3,8 +3,9 @@ import { ProductShortcut } from './shortcut.js'
 import { ProductImage } from './image.js'
 import type { TooltipContent, VisibleTooltip } from './tooltip-controller.js'
 import { visibleAnchor } from './anchor-visibility.js'
+import { ProductScrollbar } from './scroll.js'
 
-export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly label: string }) {
+export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly label: string; readonly scrollable?: boolean }) {
   let element!: HTMLElement
   let content!: HTMLDivElement
   let readoutHeight: number | undefined
@@ -32,6 +33,7 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
     element.style.maxWidth = `${Math.min(360, Math.max(1, beside ? before ? rect.left - leftEdge - 16 : rightEdge - rect.right - 16 : rightEdge - leftEdge - 16))}px`
     content.style.width = tip.picture ? `${tip.picture.width}px` : ''
     content.style.webkitLineClamp = ''
+    content.style.maxHeight = ''
     const naturalHeight = element.getBoundingClientRect().height
     if (tip.fit !== undefined) readoutHeight ??= naturalHeight
     let available = bottomEdge - topEdge - 16
@@ -66,7 +68,10 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
         return
       }
     }
-    if (naturalHeight > available) {
+    if (props.scrollable) {
+      const chromeHeight = naturalHeight - content.getBoundingClientRect().height
+      content.style.maxHeight = `${Math.max(1, available - chromeHeight)}px`
+    } else if (naturalHeight > available) {
       const chromeHeight = naturalHeight - content.getBoundingClientRect().height
       const lineHeight = Number.parseFloat(getComputedStyle(content).lineHeight)
       let lines = Math.max(1, Math.floor((available - chromeHeight) / lineHeight))
@@ -126,7 +131,7 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
     })
   })
   return (
-    <aside ref={element} popover="manual" class="app-tooltip" aria-label={props.label} data-testid="app-tooltip">
+    <aside ref={element} popover="manual" class="app-tooltip" aria-label={props.label} data-testid="app-tooltip" data-scrollable={props.scrollable ? '' : undefined}>
       <div ref={content} role="tooltip" data-picture={displayed().picture ? '' : undefined} data-path={props.tip.element?.matches('.dinkster-path') ? '' : undefined}>
         <Show when={displayed().title}><div class="app-tooltip-title">
           {displayed().title}<Show when={displayed().shortcut}>{(keys) => <>{' '}<ProductShortcut keys={keys()} /></>}</Show>
@@ -139,6 +144,7 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
         <Show when={props.tip.detailed}><For each={displayed().detail}>{(line) => <div class="app-tooltip-detail">{line}</div>}</For></Show>
         <Show when={displayed().picture}>{(picture) => <ProductImage place="tooltip" src={picture().src} width={picture().width} height={picture().height} alt="" loading="eager" draggable />}</Show>
       </div>
+      <Show when={props.scrollable}><ProductScrollbar target={() => content} /></Show>
     </aside>
   )
 }

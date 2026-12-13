@@ -116,6 +116,9 @@ test.beforeEach(async ({ page, request }, testInfo) => {
   if (testInfo.title.startsWith('case 2:')) {
     await expect.poll(() => page.evaluate(() => typeof (window as unknown as { releaseFloatPromotion?: () => void }).releaseFloatPromotion)).toBe('function')
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort())).toEqual(['down', 'mid', 'up'])
+  } else {
+    await waitForWorkspaceReady(page)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort())).toEqual(['down', 'mid', 'up'])
   }
 })
 

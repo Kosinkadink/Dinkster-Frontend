@@ -21,7 +21,7 @@ import ListFilter from 'lucide-solid/icons/list-filter'
 import { messageName } from '@dinkster/core'
 import { useAppMessage, useAppNames } from './locale.js'
 import { problemBoxSentence, type ProblemBoxAction, type ProblemBoxLine } from './problem-box.js'
-import { problemFixIcon, problemFixLabel, problemFixLabels, problemFixMessage } from './problem-fixes.js'
+import { problemFixDescription, problemFixIcon, problemFixLabel, problemFixLabels, problemFixMessage } from './problem-fixes.js'
 
 export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: ReturnType<typeof useAppMessage>,
   names: ReturnType<typeof useAppNames>): readonly ProblemBoxViewLine[] {
@@ -78,6 +78,7 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
         label: problemFixLabel(line.fix, message),
         icon: problemFixIcon(line.fix),
         labels: problemFixLabels(line.fix, message),
+        description: problemFixDescription(line.fix),
         intent: line.fix.offered.kind === 'import-join' && line.fix.state === 'offered' ? 'remove' as const : undefined,
         disabled: line.fix.state === 'storing',
       }],

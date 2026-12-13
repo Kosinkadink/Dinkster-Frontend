@@ -58,7 +58,7 @@ export function ExtensionsPanel(props: {
             contributions: pack().contributions.filter((feature) => group.kinds.some((kind) => kind === feature.decl.category)),
           })).filter((group) => group.contributions.length > 0))
           return <section class="extension-pack" data-testid="extension-pack" data-pack={pack().manifest.id} aria-label={name()}>
-            <div class="extension-row extension-pack-header">
+            <div class="extension-row">
               <strong>{name()}</strong>
               <Show when={pack().registered}>
                 <Show when={!pack().policyBlocked} fallback={<span class="extension-policy">{message('extensions.policyOff')}</span>}>
@@ -74,7 +74,7 @@ export function ExtensionsPanel(props: {
                   <Index each={group().contributions}>{(contribution) => {
                     const label = () => contribution().decl.label ?? extensionDisplayName(contribution().decl.id)
                     const diagnostic = () => pack().diagnostics.find((entry) => entry.message.includes(`'${contribution().decl.id}'`))
-                    return <div class="extension-contribution" data-testid="extension-contribution" data-contribution={contribution().decl.id}
+                    return <div data-testid="extension-contribution" data-contribution={contribution().decl.id}
                       data-active={contribution().active}>
                       <div class="extension-row">
                         <span>{label()}</span>

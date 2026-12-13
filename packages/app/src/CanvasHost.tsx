@@ -1437,7 +1437,7 @@ function NodeRegionsValue(props: { readonly content: Extract<NodeValueContent, {
           <For each={regions()}>{(region, number) =>
             <div class="node-value-region-row">
               <span class="node-value-region-number">{number() + 1}</span>
-              <Show when={region.label}>{(label) => <span class="node-value-region-label">{label()}</span>}</Show>
+              <Show when={region.label}>{(label) => <span>{label()}</span>}</Show>
               <Show when={region.score !== undefined}><span class="node-value-region-fact">{message('preview.value.score', { score: String(region.score) })}</span></Show>
               <For each={region.properties}>{([name, value]) =>
                 <span class="node-value-region-fact">{name}{' '}{typeof value === 'string' ? value
@@ -1584,7 +1584,7 @@ function EditorSpaceOverlay(props: {
   readonly world: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   readonly scale: number
   readonly class?: string
-  readonly worldClass?: string
+  readonly worldClass?: 'canvas-pending-drop-picture'
   readonly testId: string
   readonly phase?: string
   /** Drawn under the contents, filling the overlay. */
@@ -1762,7 +1762,7 @@ export function NodeOutputPager(props: {
               onClick={() => props.onOpen?.()} />
           </Show>
           <Show when={props.count > 1 && props.play}>{(play) =>
-            <ProductButton icon={playing() ? Pause : Play} size="compact" type="button" class="node-output-play"
+            <ProductButton icon={playing() ? Pause : Play} size="compact" type="button"
               aria-label={message(playing() ? 'preview.value.pause' : 'preview.value.play')} data-tooltip-label={message(playing() ? 'preview.value.pause' : 'preview.value.play')}
               aria-pressed={playing()} onClick={() => { if (play().frameRate > 0) setPlaying(!playing()) }} />
           }</Show>
@@ -3946,7 +3946,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     const isInside = (event: Event, selector: string): boolean =>
       event.composedPath().some((item) => item instanceof Element && item.matches(selector))
-    const EDITOR_SURFACES = '.widget-editor, .widget-in-row-field, .color-editor, .asset-editor, .product-select-listbox, .dinkster-canvas-side-representation-list, .suggestion-surface, .modal-surface[data-modal^="widget-"]'
+    const EDITOR_SURFACES = '.widget-editor, .widget-in-row-field, .color-editor, .asset-editor, .dinkster-select-list, .dinkster-canvas-side-representation-list, .suggestion-surface, .modal-surface[data-modal^="widget-"]'
     const AUDIO_SLIDER = '.node-media-overlay .product-slider'
     // An editor can refuse host dismissal while an effect is in flight (an
     // asset upload batch must not keep uploading into a closed overlay).
@@ -4278,12 +4278,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       read()
       const stop = connection.onMountsChanged(read)
       const stopPrincipal = connection.principalGeneration.subscribe(read)
+      const stopStatus = connection.status.subscribe(read)
       const stopError = connection.mountError.subscribe((error) => {
         const recovered = mountReadFailed() && error === undefined
         setMountReadFailed(error !== undefined)
         if (recovered) read()
       })
-      onCleanup(() => { live = false; stop(); stopPrincipal(); stopError() })
+      onCleanup(() => { live = false; stop(); stopPrincipal(); stopStatus(); stopError() })
     })
     const secretNames = createMemo(() => {
       sceneVersion()
@@ -7001,7 +7002,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       untrack(() => refreshButtonPaint(tab))
     })
     let pressedWithBoxes: readonly ButtonState[] = []
-    const rememberButtonBoxes = (): void => { pressedWithBoxes = [...buttonPresses.states().values()] }
+    const rememberButtonBoxes = (event: PointerEvent): void => {
+      pressedWithBoxes = [...buttonPresses.states().values()]
+      const notices = (event.target as Element)?.closest?.('[data-testid="edit-conversion-note"]') ? []
+        : props.app.conversionNotices.get().filter((notice) => {
+          if (!notice.refused || notice.tab.id !== activeTab()?.id) return false
+          const rect = buttonScreenRect({ ...notice, button: '', menu: true })
+          return rect === undefined || event.clientX < rect.x || event.clientX > rect.x + rect.width ||
+            event.clientY < rect.y || event.clientY > rect.y + rect.height
+        })
+      props.app.dismissConversionNotices(notices)
+    }
     const dismissButtonBoxes = (): void => {
       // Keep the pressed rows still until the gesture has used its hit, and keep its new result.
       buttonPresses.dismissBoxes(pressedWithBoxes)
@@ -8095,7 +8106,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           return {
             sources: snapshot.result?.sources ?? new Map(),
             ...(snapshot.result?.estimates === undefined ? {} : { estimates: snapshot.result.estimates }),
-            media: snapshot.result?.media ?? new Map(),
+            // No media until the first answer: a waiting node can then tell "no answer yet" from "the last answer".
+            ...(snapshot.result === undefined ? {} : { media: snapshot.result.media ?? new Map() }),
             pending: snapshot.pending,
           }
         },
@@ -8408,9 +8420,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const { previewFolded: _folded, ...open } = node
         const measured = renderer.sceneWithBodyRegions({ ...scene, nodes: [open] }, previews, nodeOutputTexts).nodes[0]!
         if (measured.layout.preview === undefined) continue
+        const graphId = node.source?.graphId ?? gid
+        const nodeId = node.source?.nodeId ?? node.id
+        const position = tab.store.doc.view.graphs[graphId]?.nodes[nodeId]?.position
         props.app.dispatchTo(tab, { command: 'view.initializePreviewSize', params: {
-          graphId: node.source?.graphId ?? gid, nodeId: node.source?.nodeId ?? node.id,
-          size: { width: measured.layout.width, height: measured.layout.height }, position: { x: node.x, y: node.y },
+          graphId, nodeId,
+          size: { width: measured.layout.width, height: measured.layout.height },
+          ...(position === undefined ? { position: {
+            x: node.x - (node.source?.offsetX ?? 0), y: node.y - (node.source?.offsetY ?? 0),
+          } } : {}),
           previewHeight: measured.layout.preview.height,
         } }, undefined, 'automatic')
       }
@@ -12290,7 +12308,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       <For each={conversionNotices().filter((notice) => shownOnThisGraph({ ...notice, button: '', menu: true }))}>
         {(notice) => <Show when={buttonScreenRect({ ...notice, button: '', menu: true })}>
           {(rect) => <ButtonBoxView box={{ tone: 'info', message: [
-            ...(notice.labels.length === 0 ? [] : [message(notice.labels.length === 1
+            ...(notice.labels.length === 0 ? [] : [message(notice.refused ? 'canvas.conversion.refused' : notice.labels.length === 1
             ? 'canvas.conversion.unavailable.one' : 'canvas.conversion.unavailable.many', {
               fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(notice.labels),
             })]),

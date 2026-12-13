@@ -151,6 +151,10 @@ test('closing the palette resets kind filters', async ({ page }) => {
 })
 
 test('type menus are independent, keyboard complete, and mutation free', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await openPalette(page)
   const palette = page.getByTestId('node-palette')
   const search = page.getByTestId('palette-search')
@@ -188,8 +192,9 @@ test('type menus are independent, keyboard complete, and mutation free', async (
   await page.keyboard.press('Escape')
   await expect(inputTrigger).toBeFocused()
   await inputTrigger.click()
-  await search.click()
+  await palette.click({ position: { x: 4, y: 4 } })
   await expect(menu).toHaveCount(0)
+  await search.click()
   await expect(search).toBeFocused()
   await outputTrigger.focus()
   await outputTrigger.press('Enter')

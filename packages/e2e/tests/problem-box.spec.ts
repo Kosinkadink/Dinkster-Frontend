@@ -553,6 +553,81 @@ for (const status of ['model-hidden', 'folder-disabled'] as const) {
   })
 }
 
+test('a long declared fix keeps a short button and readable help inside a narrow Problems panel', async ({ page }, info) => {
+  const label = 'Reset the width to the largest tile this upscaler supports'
+  const explanation = 'Keeps the width inside the supported tile size.'
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 2, dinkster: { version: 'long-rule-fix-fixture', schemaWire: 2 },
+    nodes: { RuleSized: { displayName: 'Tiled upscaler', body: [
+      { kind: 'input', id: 'w', required: true, type: { kind: 'concrete', types: ['INT'] }, default: 3, widget: { type: 'NUMBER', min: 0 } },
+    ], validate: [{ check: { formula: 'w <= 6' }, message: 'Width must be 6 or less', severity: 'error',
+      fix: [{ step: 'set', field: 'w', value: { value: 6 } }], fixLabel: label, fixDescription: explanation },
+    { check: { formula: 'w % 2 == 0' }, message: 'Width must be even', severity: 'error' }] } },
+  } }))
+  await page.reload()
+  await waitForWorkspaceReady(page, 1)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'long-rule-fix', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: { r: { id: 'r', type: 'RuleSized', values: { w: 9 } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { r: { position: { x: 120, y: 120 } } } } } },
+    }, 'Long rule fix')
+    app.settings.set('shell.layout.right.width', 300)
+  })
+  await openRailPanel(page, 'Problems')
+  const panel = page.getByTestId('problems-panel')
+  const action = panel.getByRole('button', { name: 'Fix', exact: true })
+  await expect(action).toBeEnabled()
+  await expect(panel.locator('[data-group="stops"]')).toBeVisible()
+  await expect(panel).toContainText('Tiled upscaler')
+  await expect(panel.getByTestId('problem-box-line')).toHaveCount(2)
+  for (const width of [400, 300]) {
+    await page.evaluate((width) => window.__dinksterTest!.app.shell.rightWidth.set(width), width)
+    await expect(page.locator('aside.rail')).toHaveCSS('width', `${width}px`)
+    const editField = panel.getByRole('button', { name: 'Edit field', exact: true })
+    await expect(editField).toBeEnabled()
+    expect(await action.evaluate((button) => button.getBoundingClientRect().width))
+      .toBeLessThan(await editField.evaluate((button) => button.getBoundingClientRect().width))
+    expect(await action.evaluate((button) => button.getBoundingClientRect().height))
+      .toBe(await editField.evaluate((button) => button.getBoundingClientRect().height))
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: info.outputPath(`open-group-${width}.png`), animations: 'disabled' })
+  }
+  await expect.poll(() => panel.evaluate((root) => {
+    const right = root.getBoundingClientRect().right
+    return root.scrollWidth <= root.clientWidth &&
+      Array.from(root.querySelectorAll('.dinkster-problem-block, .problem-box-line, .problem-box-actions'))
+        .every((element) => element.getBoundingClientRect().right <= right + 0.5)
+  })).toBe(true)
+  await expect(panel.getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
+  await panel.getByRole('button', { name: 'Context help', exact: true }).click()
+  const help = page.getByRole('tooltip')
+  await expect(help).toContainText(label)
+  await expect(help).toContainText(explanation)
+  expect(await panel.getByTestId('problem-box-line').evaluateAll((rows) => {
+    const hovered = rows.find((row) => row.matches(':hover'))!
+    const other = rows.find((row) => row !== hovered)!
+    const block = hovered.parentElement!
+    return getComputedStyle(hovered).backgroundColor !== getComputedStyle(other).backgroundColor &&
+      getComputedStyle(block).backgroundColor === getComputedStyle(other).backgroundColor
+  })).toBe(true)
+  await page.screenshot({ path: info.outputPath('declared-help-300.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  const values = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.r!.values)
+  await action.focus()
+  await expect(action).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect.poll(values).toEqual({ w: 6 })
+  expect(await page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual([])
+  await page.getByTestId('graph-canvas').focus()
+  await page.keyboard.press('Control+z')
+  await expect.poll(values).toEqual({ w: 9 })
+  await action.click()
+  await expect.poll(values).toEqual({ w: 6 })
+})
+
 test('removing a missing node refuses a used output until its wire is removed', async ({ page }) => {
   await mockProjectPacks(page)
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
