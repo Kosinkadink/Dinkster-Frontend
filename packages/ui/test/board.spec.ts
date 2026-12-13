@@ -634,7 +634,7 @@ test('sound and video play in place, and media can move, resize and undo removal
       .locator('path')
       .first(),
   ).not.toHaveAttribute('d', '')
-  await expect(sound).toContainText('0:04')
+  await expect(sound).toContainText('0:00.0 / 0:03.9')
   for (const [id, name] of [
     ['sound-1', 'Reference chimes'],
     ['video-1', 'Rain on the window'],
@@ -756,7 +756,7 @@ test('moving a section keeps outside media loaded and above it', async ({
       .evaluate((media: HTMLVideoElement) => media.currentTime),
   ).toBe(elapsed)
   await expect(waveform).not.toHaveAttribute('d', '')
-  await expect(sound).toContainText('0:04')
+  await expect(sound).toContainText('0:00.0 / 0:03.9')
   await expect(page.locator('.dinkster-board')).toHaveCSS(
     'outline-style',
     'none',
