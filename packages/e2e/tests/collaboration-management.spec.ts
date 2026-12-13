@@ -473,9 +473,12 @@ test('Sharing shows names and suggestions without program identifiers', async ({
   })
   await installCurrentSession(page)
   await page.evaluate(() => {
-    const app = window.__dinksterTest!.app
+    const app = window.__dinksterTest!.app as unknown as {
+      activeTab(): { id: string; store: { doc: { root: string } } } | undefined
+      collabTabs: { get(): ReadonlyMap<string, { presence: { remotes: { set(value: Map<string, unknown>): void } } }> }
+    }
     const entry = app.collabTabs.get().get(app.activeTab()!.id)!
-    ;(entry.presence.remotes as unknown as { set(value: Map<string, unknown>): void }).set(new Map([
+    entry.presence.remotes.set(new Map([
       ['agent-private-id', { actorId: 'agent-private-id', graph: app.activeTab()!.store.doc.root, selection: [], reroutes: [],
         identity: { kind: 'agent', displayName: 'assist' }, proposals: [{ id: 'suggestion-private-id', settingId: 'canvas.grid.visible', value: false }] }],
     ]))
