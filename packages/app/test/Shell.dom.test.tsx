@@ -455,7 +455,7 @@ describe('the one app shell', () => {
     ])
     const view = mount(undefined, reads)
     view.shell.openProject('film')
-    await vi.waitFor(() => expect(view.text('failed')).toBe('The editor did not open'))
+    await vi.waitFor(() => expect(view.text('failed')).toBe('The editor did not open.'))
     expect(view.shell.opening()?.requiresEditorUpdate).toBeUndefined()
     expect(view.shell.selectedProjectId()).toBe('film')
     expect(view.opened).toEqual([])
