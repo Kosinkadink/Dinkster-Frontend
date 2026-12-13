@@ -1151,64 +1151,6 @@ export function updateSceneNodePositions(
     ...(graphView.groupMembership === undefined ? {} : { groupMembership: graphView.groupMembership }) }
 }
 
-/** Reuse static geometry only when numeric edits leave the effective interface unchanged. */
-export function updateSceneNodeValues(
-  scene: Scene,
-  previous: WorkflowDocument,
-  current: WorkflowDocument,
-  graphId: string,
-  resolve: SchemaResolver,
-  lookupAnswers?: ElaborateOptions['lookupAnswers'],
-  fileFacts?: ElaborateOptions['fileFacts'],
-): Scene | undefined {
-  if (scene.graphId !== graphId || graphId !== current.root || Object.keys(current.graphs).length !== 1 ||
-      !sameReferencesExcept(previous as unknown as Readonly<Record<string, unknown>>, current as unknown as Readonly<Record<string, unknown>>, 'graphs') ||
-      !sameReferencesExcept(previous.graphs, current.graphs, graphId)) return undefined
-  const before = previous.graphs[graphId]
-  const after = current.graphs[graphId]
-  if (!before || !after || !sameReferencesExcept(before as unknown as Readonly<Record<string, unknown>>, after as unknown as Readonly<Record<string, unknown>>, 'nodes') ||
-      Object.keys(before.nodes).length !== Object.keys(after.nodes).length || scene.nodes.length !== Object.keys(after.nodes).length) return undefined
-  if (after.boundary) return undefined
-  for (const node of Object.values(after.nodes)) {
-    const schema = resolve(node.type)
-    if (node.virtual || node.type.startsWith('#') || node.region || !schema || schema.virtual ||
-        allRowsOf(schema.body).some((row) => row.kind === 'group' || row.kind === 'choice' || row.kind === 'typeChoice' || row.kind === 'described' ||
-          // A setting found upstream follows edits to other nodes.
-          (row.kind === 'input' && isUpstreamSpec(row.automatic)))) return undefined
-  }
-  let changed = false
-  const nodes: SceneNode[] = []
-  for (const existing of scene.nodes) {
-    const old = before.nodes[existing.id]
-    const node = after.nodes[existing.id]
-    if (!old || !node) return undefined
-    if (old === node) { nodes.push(existing); continue }
-    if (existing.node !== old || node.virtual || node.type.startsWith('#') ||
-        !sameReferencesExcept(old as unknown as Readonly<Record<string, unknown>>, node as unknown as Readonly<Record<string, unknown>>, 'values')) return undefined
-    const schema = resolve(node.type)
-    // A row with `visible` may show for a problem the new value has: the full build decides.
-    if (!schema || schema.selector ||
-      !schema.body.every((row) => (row.kind === 'input' || row.kind === 'output') && row.visible === undefined)) return undefined
-    for (const key of new Set([...Object.keys(old.values), ...Object.keys(node.values)])) {
-      if (old.values[key] === node.values[key]) continue
-      const input = inputsOf(schema).find((item) => item.id === key)
-      if (input === undefined || !['INT', 'FLOAT'].includes(input.widget?.widgetType ?? '') ||
-          typeof node.values[key] !== 'number' || !Number.isFinite(node.values[key]) ||
-          (old.values[key] !== undefined && (typeof old.values[key] !== 'number' || !Number.isFinite(old.values[key])))) return undefined
-    }
-    const elaborated = elaborateInterface(schema, node, EMPTY_CONNECTIVITY, {
-      ...(lookupAnswers === undefined ? {} : { lookupAnswers }), ...(fileFacts === undefined ? {} : { fileFacts }),
-    })
-    if (existing.elaborated === undefined) return undefined
-    const { formulaValues: _beforeValues, ...beforeInterface } = existing.elaborated
-    const { formulaValues: _afterValues, ...afterInterface } = elaborated
-    if (!structuralEqual(beforeInterface, afterInterface)) return undefined
-    changed = true
-    nodes.push({ ...existing, node, elaborated })
-  }
-  return changed ? { ...scene, nodes } : scene
-}
-
 /** Use the rendered layout when persisting a definition's initial panel positions. */
 export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPositionResolver> {
   const scene = buildScene(input, false)

@@ -44,7 +44,6 @@ import {
   toolboxButton,
   toolboxSeparator,
   updateSceneNodePositions,
-  updateSceneNodeValues,
   retainFrameSceneInput,
   memberAt,
   memberRemovalAt,
@@ -7354,9 +7353,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         previousBuild.buttonNoticeHeights === noticeHeights &&
         previousBuild.fieldStatus === fieldStatus &&
         previousBuild.editorControls === editorControls
-      const valuesUpdated = canReuseScene && path.length === 0
-        ? updateSceneNodeValues(scene, previousBuild.sourceDocument, doc, graphId, (type) => shown?.resolve(type), lookupAnswers, fileFacts)
-        : undefined
       const canReusePositions = canReuseScene &&
         previousBuild.graphNodes.size === graphNodes.size &&
         [...previousBuild.graphNodes].every(([id, node]) => graphNodes.get(id) === node)
@@ -7395,7 +7391,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       // What widget sizes depend on. While it is the same, a worker may keep pictures it built, which ask for no sizes.
       const widgetMeasureKey = `${extensionsGeneration}:${currentExtensionRevision}:${currentLocale}:${props.app.backendForTab(tab).protocol !== 'dinkster'}`
-      const built = valuesUpdated ?? repositioned ?? (() => {
+      const built = repositioned ?? (() => {
         props.app.extensionRevision.get()
         const resolve = documentResolver(doc, Object.assign((type: string) => props.app.virtualNodeSchema(type) ?? shown?.resolve(type), {
           typeDisplayNames: shown?.typeDisplayNames,
