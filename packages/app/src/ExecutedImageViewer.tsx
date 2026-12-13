@@ -21,7 +21,7 @@ import { ModalSurface } from './ModalSurface.js'
 import { executedImageLabel, isPlayableMedia, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
 import { VideoPreview } from './VideoPreview.js'
 import { AudioTransport } from './AudioTransport.js'
-import { VideoPlaybackMemory, fileVideoInspection, type VideoNodePreview } from './video-preview.js'
+import { VideoPlaybackMemory, fileVideoInspection, type VideoInspection, type VideoNodePreview } from './video-preview.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
@@ -158,6 +158,7 @@ function ViewerMedia(props: {
   readonly onFrameRate: (fps: number) => void
   readonly onError: (message?: string) => void
   readonly onDownload: (download: NodePreview['download']) => void
+  readonly onInspectionChange: (inspection: VideoInspection | undefined) => void
   readonly videoFacts?: ViewerVideoFacts | undefined
 }) {
   const kind = () => props.item.mediaType.startsWith('video/') ? 'video' as const : 'audio' as const
@@ -196,7 +197,7 @@ function ViewerMedia(props: {
   })
   return <Show when={media()} keyed fallback={<span class="output-image-pending" aria-hidden="true" />}>
     {(current) => <Show when={kind() === 'video'} fallback={<AudioTransport media={current} interactive decodeWaveform={current.audio === undefined} onDuration={props.onDuration} />}>
-      <VideoPreview media={current} playback={props.videoPlayback.for(props.item.key)} initialIndex={props.initialIndex} autoplay={false} onDimensions={props.onDimensions} onDuration={props.onDuration} onDownload={props.onDownload} />
+      <VideoPreview media={current} playback={props.videoPlayback.for(props.item.key)} initialIndex={props.initialIndex} autoplay={false} onDimensions={props.onDimensions} onDuration={props.onDuration} onDownload={props.onDownload} onInspectionChange={props.onInspectionChange} />
     </Show>}
   </Show>
 }
@@ -214,11 +215,10 @@ const TILE = 72
 type Kind = 'picture' | 'video' | 'sound'
 const kindOf = (mediaType: string): Kind => mediaType.startsWith('video/') ? 'video' : mediaType.startsWith('audio/') ? 'sound' : 'picture'
 const kindIcon = (kind: Kind): LucideIcon => kind === 'video' ? Film : kind === 'sound' ? AudioLines : ImageIcon
-const format = (image: ExecutedImage): string => {
+const format = (image: ExecutedImage, inspection = (image.media as VideoNodePreview | undefined)?.videoInspection): string => {
   if (!image.mediaType.startsWith('video/')) return image.mediaType.split('/').at(-1)?.toUpperCase() ?? ''
-  const inspection = (image.media as VideoNodePreview | undefined)?.videoInspection
-  const original = inspection?.download?.(inspection.index) ??
-    (image.media?.download?.previewOnly === true ? undefined : image.media?.download)
+  const original = inspection?.download !== undefined ? inspection.download(inspection.index)
+    : image.media?.download?.previewOnly === true ? undefined : image.media?.download
   const container = image.media === undefined ? image.mediaType : original !== undefined
     ? original.mediaType : inspection?.container
   switch (container?.toLowerCase()) {
@@ -665,6 +665,7 @@ export function ViewerBody(props: ViewerResults & {
   const [sizes, setSizes] = createSolidSignal<ReadonlyMap<string, { readonly width: number; readonly height: number }>>(new Map())
   const [lengths, setLengths] = createSolidSignal<ReadonlyMap<string, number>>(new Map())
   const [rates, setRates] = createSolidSignal<ReadonlyMap<string, number>>(new Map())
+  const [inspections, setInspections] = createSolidSignal<ReadonlyMap<string, VideoInspection | undefined>>(new Map())
   const remember = <T,>(set: (update: (map: ReadonlyMap<string, T>) => ReadonlyMap<string, T>) => void, key: string, value: T) =>
     set((map) => new Map([...map].slice(-63)).set(key, value))
   const failure = (image: ExecutedImage) => failures().get(image.key)
@@ -762,7 +763,7 @@ export function ViewerBody(props: ViewerResults & {
     const rate = rates().get(image.key)
     return [
       kind() === 'sound' || size === undefined ? undefined : `${size.width} x ${size.height}`,
-      format(image),
+      format(image, inspections().get(image.key)),
       kind() !== 'picture' && (length ?? 0) > 0 ? clock(length!) : undefined,
       kind() === 'video' && rate !== undefined ? message('videoPreview.fps', { rate: Number(rate.toFixed(3)) }) : undefined,
       count() > 1 && compare() === undefined ? message('outputs.image.position', { index: index() + 1, count: count() }) : undefined,
@@ -893,6 +894,7 @@ export function ViewerBody(props: ViewerResults & {
               <Show when={!failure(image)} fallback={<div class="output-viewer-unavailable" role="alert"><strong>{failure(image)}</strong><Show when={image.name}><span>{image.name}</span></Show></div>}>
                 <ViewerMedia item={image} videoPlayback={videoPlayback} initialIndex={props.initialVideoIndex}
                   onDownload={setVideoDownload}
+                  onInspectionChange={(inspection) => remember(setInspections, image.key, inspection)}
                   onDimensions={(size) => { if (size.width > 0 && size.height > 0) remember(setSizes, image.key, size) }}
                   onDuration={(seconds) => remember(setLengths, image.key, seconds)}
                   onFrameRate={(fps) => remember(setRates, image.key, fps)}
@@ -932,7 +934,7 @@ export function ViewerBody(props: ViewerResults & {
           <aside class="viewer-details" aria-label={message('viewer.details')}>
             <dl class="output-facts">
               <div><dt>{message('viewer.fact.name')}</dt><dd>{title(image())}</dd></div>
-              <div><dt>{message('viewer.fact.kind')}</dt><dd>{message(`viewer.kind.${kindOf(image().mediaType)}`, { format: format(image()) }).trim()}</dd></div>
+              <div><dt>{message('viewer.fact.kind')}</dt><dd>{message(`viewer.kind.${kindOf(image().mediaType)}`, { format: format(image(), inspections().get(image().key)) }).trim()}</dd></div>
               <Show when={kindOf(image().mediaType) === 'sound' ? undefined : sizes().get(image().key)}>{(size) => <div><dt>{message('assets.fact.size')}</dt><dd>{size().width} x {size().height}</dd></div>}</Show>
               <Show when={kindOf(image().mediaType) !== 'picture' && (lengths().get(image().key) ?? 0) > 0}><div><dt>{message('outputs.media.length')}</dt><dd>{clock(lengths().get(image().key)!)}</dd></div></Show>
               <Show when={image().virtualPath ? savedIn(image().virtualPath!, message) : ''}>{(place) => <div><dt>{message('viewer.fact.savedIn')}</dt><dd>{place()}</dd></div>}</Show>

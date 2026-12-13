@@ -6,7 +6,7 @@ import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, openViewer
 import { type ExecutedImage } from '../src/executed-image-inventory.js'
 import { createPageTabHost, isPageTab, type PageTab } from '../src/page-tabs.js'
 import type { WorkflowTabItem } from '../src/WorkflowTabs.js'
-import { fileVideoInspection, type VideoNodePreview } from '../src/video-preview.js'
+import { fileVideoInspection, type VideoInspection, type VideoNodePreview } from '../src/video-preview.js'
 
 beforeEach(() => {
   vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) {
@@ -269,7 +269,7 @@ describe('ExecutedImageViewer', () => {
     expect(revoke).toHaveBeenCalledTimes(create.mock.calls.length)
   })
 
-  it('labels video containers from original file facts rather than playback MIME or filename', () => {
+  it('labels video containers from original file facts rather than playback MIME or filename', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1, 2, 3]))))
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:saved-video')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
@@ -297,6 +297,26 @@ describe('ExecutedImageViewer', () => {
       media: { kind: 'video', mime: 'video/mp4', src: 'blob:playback' } }])
     expect(viewer.facts()).toBe('')
     viewer.dispose()
+
+    const saved = { src: '/original', name: 'misleading.mp4', mediaType: 'video/x-matroska' }
+    const inspection = (index: number): VideoInspection => ({
+      container: index === 0 ? 'mp4' : index === 1 ? 'mov' : 'unknown', index, count: 3, canSelectFrame: false,
+      request: async () => ({ available: false, status: 406, reason: 'unavailable', error: 'unavailable' }),
+      download: (selected) => selected === 0 ? saved : undefined,
+      select: async (selected) => ({ bytes: new Uint8Array([1]).buffer, mime: 'image/png', inspection: inspection(selected) }),
+    })
+    const listed = mount([{ key: 'list', runtimeId: 'node-3', outputId: 'video', descriptorIndex: 0,
+      url: 'blob:playback', kind: 'asset', mediaType: 'video/mp4',
+      media: { kind: 'video', mime: 'image/png', src: 'blob:playback', download: saved, videoInspection: inspection(0) } as VideoNodePreview }])
+    listed.button('Details')!.click()
+    expect(listed.facts()).toBe('MKV')
+    for (const [position, expected] of [['2 / 3', 'MOV'], ['3 / 3', '']] as const) {
+      listed.button('Next video')!.click()
+      await vi.waitFor(() => expect(listed.root.querySelector('.video-preview-position')?.textContent).toBe(position))
+      expect(listed.facts()).toBe(expected)
+      expect(listed.root.querySelector('.output-facts div:nth-child(2) dd')?.textContent).toBe(`${expected} video`.trim())
+    }
+    listed.dispose()
   })
 
   it('plays a video and a sound among pictures, steps across them, and offers no compare, zoom or copy for them', async () => {

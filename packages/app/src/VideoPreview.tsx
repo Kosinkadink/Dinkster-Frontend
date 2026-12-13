@@ -18,6 +18,7 @@ export function VideoPreview(props: {
   readonly playback?: VideoPlaybackState | undefined
   readonly initialIndex?: number | undefined
   readonly onIndexChange?: ((index: number) => void) | undefined
+  readonly onInspectionChange?: ((inspection: VideoInspection | undefined) => void) | undefined
   readonly preferences?: VideoPreferences | undefined
   readonly onPreferences?: ((preferences: VideoPreferences) => void) | undefined
   readonly onActiveChange?: ((active: boolean) => void) | undefined
@@ -61,6 +62,7 @@ export function VideoPreview(props: {
   const preferences = () => props.preferences ?? localPreferences()
   const [inspection, setInspection] = createSignal<VideoInspection>()
   createEffect(() => props.onIndexChange?.(inspection()?.index ?? 0))
+  createEffect(() => props.onInspectionChange?.(inspection()))
   // The first frame of each video in a list, loaded once per list; stepping keeps them.
   const [posters, setPosters] = createSignal<readonly { readonly src?: string }[]>()
   createEffect(on(() => props.strip === true ? props.media : undefined, (media) => {
