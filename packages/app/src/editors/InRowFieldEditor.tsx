@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMo
 import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, numberWidgetUnit, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
-import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductLoading, ProductRetryButton, type CanvasSeedMode } from '@dinkster/ui'
+import { CanvasRowField, CanvasSeedModeIcon, CanvasSideAlternatives, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductLoading, ProductRetryButton, type CanvasSeedMode } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { resolveTextCommit, resolveTypedNumber, stepTypedNumber, storedNumberNote, widgetCommitError } from '../widget-commit.js'
@@ -288,6 +288,9 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   const defaultLink = (text: string): JSX.Element => automatic === undefined
     ? <CanvasSideLink onClick={storeDefault}>{text}</CanvasSideLink>
     : (
+        <CanvasSideAlternatives alternatives={[
+          <CanvasSideLink onClick={storeDefault}>{message('automaticField.defaultLine', { value: '9999' })}</CanvasSideLink>,
+        ]}>
         <span class="dinkster-canvas-side-loading">
           <CanvasSideLink onClick={storeDefault} label={automatic().state === 'loading' ? message('fieldSide.loading') : undefined}>
             {automatic().state === 'loading'
@@ -297,6 +300,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
               : message('automaticField.notKnown')}
           </CanvasSideLink>
         </span>
+        </CanvasSideAlternatives>
       )
   // While the field is empty, explain a fallback or a lookup's retained answer.
   const automaticWarning = (): string | undefined => automatic?.().state === 'default' && emptied()

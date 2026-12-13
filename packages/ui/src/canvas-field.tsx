@@ -493,8 +493,10 @@ export function CanvasRowFrame(
             observer.observe(element)
             onCleanup(() => observer.disconnect())
             if (openingFrame !== undefined) cancelAnimationFrame(openingFrame)
-            // Let loaded alternatives measure before fixing the opening width.
-            openingFrame = requestAnimationFrame(() => {
+            // Measure alternatives in the bundled font before fixing the opening width.
+            openingFrame = requestAnimationFrame(async () => {
+              await document.fonts?.ready
+              if (!element.isConnected) return
               opening = {
                 // Keep fractional CSS pixels so locking the width cannot wrap another line.
                 width: element.getBoundingClientRect().width,
