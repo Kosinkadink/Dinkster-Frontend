@@ -587,6 +587,15 @@
 
 .menu-label { min-width: 0; overflow-wrap: anywhere; }
 
+.menu-description {
+  display: block;
+  color: var(--dinkster-text-secondary);
+  font-size: var(--dinkster-type-metadata-size);
+  line-height: var(--dinkster-type-metadata-line);
+}
+
+.menu-item.active .menu-description { color: inherit; }
+
 .menu-icon {
   display: inline-flex;
   width: 14px;

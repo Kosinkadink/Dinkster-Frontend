@@ -2729,6 +2729,11 @@ export function App(props: {
               if (tab.execution !== undefined) return
               app.dispatchTo(tab, { command: 'workflow.setPreviews', params: { previews: mode } })
             }}
+            imageStorageFloat16={(tab) => tab.store.doc.imageStorageFloat16 === true}
+            onSetImageStorageFloat16={(tab, enabled) => {
+              if (tab.execution !== undefined) return
+              app.dispatchTo(tab, { command: 'workflow.setImageStorageFloat16', params: { enabled } })
+            }}
           />
           <Show when={multiBackend() && paneTarget()}>
             {(target) => (

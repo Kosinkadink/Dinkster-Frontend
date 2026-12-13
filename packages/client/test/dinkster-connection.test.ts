@@ -2012,7 +2012,7 @@ describe('submit', () => {
     ])
   })
 
-  it('POSTs the converted graph with explicit targets and client-owned job id', async () => {
+  it.each([undefined, true, false])('POSTs the converted graph and snapshot storage choice %s', async (imageStorageFloat16) => {
     const { conn, requests } = submitHarness(
       (url, init) =>
         nodesRoute(url) ??
@@ -2021,12 +2021,17 @@ describe('submit', () => {
           : undefined),
     )
     await conn.fetchSchemas()
-    const result = await conn.submit(chainArtifact())
+    const artifact = chainArtifact()
+    const result = await conn.submit({
+      ...artifact,
+      snapshot: { ...artifact.snapshot, ...(imageStorageFloat16 === undefined ? {} : { imageStorageFloat16 }) },
+    })
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error('unreachable')
     expect(result.execution).toEqual(ref('job-fixed'))
     const post = requests.find((r) => r.init?.method === 'POST')!
     const body = JSON.parse(post.init!.body as string) as Record<string, unknown>
+    expect(body['imageStorageFloat16']).toBe(imageStorageFloat16 === true)
     expect(body['clientId']).toBe('cid')
     expect(body['jobId']).toBe('job-fixed')
     expect(body['targets']).toEqual(['n1'])

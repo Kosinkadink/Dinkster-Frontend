@@ -243,6 +243,7 @@ export const WORKFLOW_SCHEMA = {
       additionalProperties: { $ref: '#/$defs/controlSurface' },
     },
     surfaceSeq: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+    imageStorageFloat16: { type: 'boolean' },
     view: { $ref: '#/$defs/viewState' },
     environment: { $ref: '#/$defs/environmentStamp' },
     meta: {

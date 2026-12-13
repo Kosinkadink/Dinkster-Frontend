@@ -2591,6 +2591,7 @@ export class DinksterConnection {
       jobId,
       targets,
       graph: graph as unknown as Json,
+      imageStorageFloat16: artifact.snapshot.imageStorageFloat16 === true,
       ...(options?.sourceDocument !== undefined ? { sourceDocument: options.sourceDocument } : {}),
       ...(options?.exportSnapshot !== undefined ? { exportSnapshot: options.exportSnapshot } : {}),
       ...(options?.previews !== undefined ? { previews: options.previews } : {}),

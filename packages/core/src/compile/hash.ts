@@ -469,6 +469,7 @@ export function semanticHashOf(
     .filter((entry): entry is readonly [string, Json] => entry[1] !== undefined)
   const semantic = {
     root: doc.root,
+    ...(doc.imageStorageFloat16 === true ? { imageStorageFloat16: true } : {}),
     graphs: Object.fromEntries(Object.entries(doc.graphs).map(([k, g]) => [k, semanticGraph(g, isVirtualType)])),
     ...(occurrenceTopologies.length > 0
       ? { occurrenceTopologies: Object.fromEntries(occurrenceTopologies) }
