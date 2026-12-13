@@ -303,7 +303,7 @@ describe('ExecutedImageViewer', () => {
       container: index === 0 ? 'mp4' : index === 1 ? 'mov' : 'unknown', index, count: 3, canSelectFrame: false,
       request: async () => ({ available: false, status: 406, reason: 'unavailable', error: 'unavailable' }),
       download: (selected) => selected === 0 ? saved : undefined,
-      select: async (selected) => ({ bytes: new Uint8Array([1]).buffer, mime: 'image/png', inspection: inspection(selected) }),
+      select: async (selected) => ({ bytes: new Uint8Array([1]).buffer, mime: 'image/png', node: 'node-3', output: 'video', inspection: inspection(selected) }),
     })
     const listed = mount([{ key: 'list', runtimeId: 'node-3', outputId: 'video', descriptorIndex: 0,
       url: 'blob:playback', kind: 'asset', mediaType: 'video/mp4',
