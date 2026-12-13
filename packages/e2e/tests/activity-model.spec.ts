@@ -128,7 +128,7 @@ async function capture(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(proofDir, `${name}.png`), animations: 'disabled', fullPage: true })
 }
 
-test('Runs names singular and plural executed counts without an empty cache suffix', async ({ page }) => {
+test('Runs names singular and plural executed counts while preserving cache counts', async ({ page }) => {
   await installFixture(page)
   await page.route('/api/history*', (route) => route.fulfill({ json: {
     records: [records[16], records[7]],
@@ -143,7 +143,7 @@ test('Runs names singular and plural executed counts without an empty cache suff
   const entries = page.getByTestId('runs-panel').getByRole('listbox', { name: 'Runs results', exact: true }).getByTestId('collection-entry')
   await expect(entries).toHaveCount(2)
   for (const [index, text, picture] of [
-    [16, '1 node ran', 'runs-single-zero-cache'],
+    [16, '1 node ran, 0 from cache', 'runs-single-zero-cache'],
     [7, '2 nodes ran, 3 from cache', 'runs-plural-cached'],
   ] as const) {
     const entry = entries.filter({ has: page.locator(`[data-job^="job-${index}-"]`) })
@@ -153,7 +153,6 @@ test('Runs names singular and plural executed counts without an empty cache suff
     await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
     await capture(page, picture)
     await expect(entry.getByTestId('chosen-run-details').locator('dd').filter({ hasText: 'ran' })).toHaveText(text)
-    await expect(entry.getByTestId('chosen-run')).not.toContainText('0 from cache')
   }
 })
 

@@ -644,7 +644,7 @@
   "runs.chosen.finished": "Finished",
   "runs.chosen.took": "Took",
   "runs.chosen.nodes": "Nodes",
-  "runs.chosen.nodesText": "{ran, plural, one {# node ran} other {# nodes ran}}{cached, plural, =0 {} other {, # from cache}}",
+  "runs.chosen.nodesText": "{ran, plural, one {# node ran} other {# nodes ran}}, {cached} from cache",
   "runs.chosen.ranOn": "Ran on",
   "runs.chosen.wasRunning": "The engine stopped while this was running.",
   "runs.chosen.neverStarted": "The engine stopped before this started.",

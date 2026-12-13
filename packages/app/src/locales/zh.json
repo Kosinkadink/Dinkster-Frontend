@@ -662,7 +662,7 @@
   "runs.chosen.finished": "完成于",
   "runs.chosen.took": "耗时",
   "runs.chosen.nodes": "节点",
-  "runs.chosen.nodesText": "{ran} 个已运行{cached, plural, =0 {} other {，# 个来自缓存}}",
+  "runs.chosen.nodesText": "{ran} 个已运行，{cached} 个来自缓存",
   "runs.chosen.ranOn": "运行于",
   "runs.chosen.wasRunning": "此运行进行中时引擎已停止。",
   "runs.chosen.neverStarted": "此运行开始前引擎已停止。",
