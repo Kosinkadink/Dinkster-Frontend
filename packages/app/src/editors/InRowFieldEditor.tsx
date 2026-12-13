@@ -379,7 +379,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           ? <CanvasSidePart problem={<>
               {noteLine}
               {inRow.retryAutomatic !== undefined && automatic()?.call !== undefined
-                ? <ProductRetryButton fill="solid" pending={retryValue() !== undefined} onClick={retryAutomatic} />
+                ? <ProductRetryButton pending={retryValue() !== undefined} onClick={retryAutomatic} />
                 : null}
             </>} />
           : <p class="dinkster-canvas-side-note">{noteLine}</p>}

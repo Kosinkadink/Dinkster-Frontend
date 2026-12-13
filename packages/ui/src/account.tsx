@@ -2,7 +2,7 @@ import { For, Show, createSignal, onCleanup, splitProps, type ComponentProps, ty
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Copy from 'lucide-solid/icons/copy'
 import Check from 'lucide-solid/icons/check'
-import { ProductActionLabel, ProductIcon, ProductIconButton } from './controls.js'
+import { ProductIcon, ProductIconButton } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { copyText } from './clipboard.js'
 import { ProductTooltip } from './tooltip.js'
@@ -30,7 +30,8 @@ export function ProductCopyButton(props: Omit<ComponentProps<typeof ProductIconB
       if (typeof local.ref === 'function') local.ref(element)
     }} icon={result() === 'copied' && local.checkOnSuccess ? Check : Copy} label={label()}
       data-tooltip-label={result() === 'failed' || !local.iconOnly ? '' : label()}
-      labelContent={local.iconOnly ? undefined : <ProductActionLabel labels={[local.label ?? strings.copy, local.copiedLabel ?? local.label ?? strings.copy, strings.copyFailed]}><span role="status">{label()}</span></ProductActionLabel>}
+      labels={local.iconOnly ? undefined : [local.label ?? strings.copy, local.copiedLabel ?? local.label ?? strings.copy, strings.copyFailed]}
+      labelContent={local.iconOnly ? undefined : <span role="status">{label()}</span>}
       pending={pending()} onClick={async () => {
         if (pending()) return
         clearTimeout(timer)
