@@ -35,6 +35,8 @@ describe('rowPlacement', () => {
       .toMatchObject({ place: 'above-field', sideLeft: -50, sideTop: -126 })
     expect(rowPlacement(row, { x: 0, y: -275, scale: 1 }, canvas(300, 700), { width: 200, height: 120 }))
       .toMatchObject({ place: 'below-field', sideLeft: -50, sideTop: 26 })
+    expect(rowPlacement(row, { x: 0, y: -275, scale: 1 }, { x: 0, y: 0.25, width: 300, height: 230 }, { width: 200, height: 120 }))
+      .toMatchObject({ place: 'below-field', sideTop: 26, sideMaxHeight: 79.25 })
   })
 
   it('slides facts up at the bottom without flipping them above the field or moving the viewport', () => {

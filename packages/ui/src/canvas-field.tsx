@@ -98,7 +98,7 @@ export function canvasSideLayout(
     place,
     sideLeft: (x - row.x) / zoom,
     sideTop: (top - row.y) / zoom,
-    sideMaxHeight: bounds.height / zoom,
+    sideMaxHeight: Math.max(0, bounds.y + bounds.height - top) / zoom,
   }
 }
 
