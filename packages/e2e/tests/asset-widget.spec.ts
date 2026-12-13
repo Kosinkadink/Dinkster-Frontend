@@ -559,6 +559,9 @@ test.describe('multi-select on list-of-asset declarations', () => {
     const folder = { id: 'plates', path: '/studio/plates', mode: 'readwrite', state: 'ready' }
     await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [folder] } }))
     await page.route('**/api/mounts/locations', (route) => route.fulfill({ json: { mounts: [folder], activeMounts: [folder], importMount: null } }))
+    await page.evaluate(async () => {
+      await (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).fetchMountSettings({ fresh: true })
+    })
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
     await editor.getByTestId('asset-chooser-place').filter({ hasText: /^plates$/ }).click()
