@@ -494,6 +494,7 @@ describe('planReplacement guards', () => {
         expect(result.decline).toEqual({ input: 'loop_count', kind: 'wired' })
         expect(result.diagnostics.some((diagnostic) => diagnostic.code === 'replace.case.runtimeInput' &&
           diagnostic.data?.input === 'loop_count')).toBe(true)
+        expect(result.diagnostics.some((diagnostic) => diagnostic.code === 'replace.link.dropped')).toBe(false)
         expect(replacementInvocation(scanReplacements(document, registry, localResolve), document, localResolve)).toBeUndefined()
       } else {
         const store = new DocumentStore(document, coreCommandRegistry())

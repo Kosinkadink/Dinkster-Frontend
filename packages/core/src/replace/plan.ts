@@ -1699,6 +1699,7 @@ function planReplacementForCase(
       data: { input, wired, controlled },
     })
   }
+  if (decline !== undefined) return { diagnostics: errors, decline }
 
   if (rule.migration !== undefined) {
     for (const input of rule.migration.historicalInputs) {
@@ -2313,7 +2314,7 @@ function planReplacementForCase(
       )]
     : []
   const diagnostics = [...errors, ...warnings, ...migrationInfo]
-  if (errors.length > 0) return { diagnostics, ...(decline === undefined ? {} : { decline }) }
+  if (errors.length > 0) return { diagnostics }
   if (matched.warning) diagnostics.push({
     ...diag('warning', 'replace.case.warning', matched.warning),
     refs: [{ graphId, nodeId }],
