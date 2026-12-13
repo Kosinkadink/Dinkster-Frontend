@@ -396,9 +396,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       const where = path.length > 0 ? path : group.graphId === doc.root || graphName === undefined ? [] : [graphName]
       const context = where.length === 0 ? undefined : messageParts(...where.flatMap((part, index) => index === 0 ? [part] : [' / ', part]))
       const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
-      // A node with no title and no readable definition is named only by its type id, which Problems never shows.
+      const importedName = group.lines.map((line) => line.diagnostic.data?.['nodeName']).find((name) => typeof name === 'string')
       const definition = node === undefined ? undefined : subgraphDefIdOf(node.type)
-      const name = definition === undefined ? node?.title || field?.name || unreadable?.displayName
+      const name = definition === undefined ? node?.title || field?.name || unreadable?.displayName || importedName
         : doc.graphs[definition]?.name || field?.name
       return { key: group.key, ...(group.category === undefined ? {} : { group: group.category }),
         title: name === undefined ? message(node === undefined ? 'problems.scope.workflow' : 'executionLog.field.node')

@@ -2,12 +2,13 @@ import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
-import { connectSharedSession, coreCommandRegistry, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
+import { connectSharedSession, coreCommandRegistry, messagePlainText, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
 import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
+import { compilerProblemMessage } from '../src/problem-display.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -46,6 +47,32 @@ describe('native open-time replacement', () => {
   let app: AppState
   beforeEach(() => { app = createWorkflowApp(null) })
   afterEach(() => { app.dispose(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  it('names an unconverted source node and explains its declined rule instead of asking for installation', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+      Paste: { displayName: 'Paste back', body: [], replacements: [{
+        from: 'BatchUncropAdvanced', sourceBody: [{ kind: 'input', id: 'use_combined_mask',
+          type: { kind: 'concrete', types: ['BOOLEAN'] }, default: false,
+        }], cases: [{ to: 'Paste', when: { kind: 'valueEquals', input: 'use_combined_mask', value: false } }],
+      }] },
+    } }))
+    const imported = (mask: boolean) => ({ nodes: [{ id: 1, type: 'BatchUncropAdvanced', title: 'Batch Uncrop Advanced',
+      pos: [100, 120], inputs: [{ name: 'use_combined_mask', type: 'BOOLEAN' }], widgets_values: { use_combined_mask: mask },
+    }], links: [] })
+    expect(await app.openDocument(imported(true), 'Combined mask')).toEqual([])
+    const tab = app.activeTab()!
+    const problem = app.problems.get().find((entry) => entry.owner === tab.id && entry.code === 'schema.unresolvedType')!
+    expect(problem.refs).toEqual([{ graphId: 'g0', nodeId: 'n1' }])
+    expect(problem.data?.['nodeName']).toBe('Batch Uncrop Advanced')
+    expect(messagePlainText(compilerProblemMessage(problem, tab.store.doc, backend.registry.get())!))
+      .toBe('Not converted: no match while use_combined_mask is on.')
+    expect(tab.store.doc.graphs.g0!.nodes.n1!.type).toBe('BatchUncropAdvanced')
+    expect(await app.openDocument(imported(false), 'Separate mask')).toEqual([])
+    const converted = app.activeTab()!
+    expect(converted.store.doc.graphs.g0!.nodes.n1!.type).toBe('Paste')
+    expect(app.problems.get().filter((entry) => entry.owner === converted.id && entry.code === 'schema.unresolvedType')).toEqual([])
+  })
 
   it.each([false, true, 'pending', 'preparation'] as const)('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {
     const backend = app.backends.get()[0]!

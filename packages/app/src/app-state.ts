@@ -130,8 +130,10 @@ import {
   registerSchemaRules,
   isImportRule,
   isSameTypeMigration,
+  replacementCaseDecline,
   replacementInvocation,
   scanReplacements,
+  sourceStateOf,
   stepNumericValue,
   storedNumberFixes,
   storedSaveTargetFixes,
@@ -7272,6 +7274,7 @@ export class AppState {
     if (!registry) return
     const missing = new Map<string, number>()
     const unreadable: Diagnostic[] = []
+    const unconverted: Diagnostic[] = []
     for (const graph of Object.values(tab.store.doc.graphs)) for (const node of Object.values(graph.nodes)) {
       const message = this.unreadableNodeMessage(registry, node.type)
       if (message !== undefined) {
@@ -7289,6 +7292,24 @@ export class AppState {
         registry.resolve(node.type)
       )
         continue
+      const metadata = node.ext?.['importer.inputs']
+      const imported = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata as JsonObject : undefined
+      if (imported !== undefined) {
+        const rules = this.replacementRegistryFor(registry).rulesFor(node.type)
+        const state = sourceStateOf(graph, node)
+        const decline = rules.map((rule) => replacementCaseDecline(rule, state)).find((result) => result !== undefined)
+        const labels = imported['labels']
+        const label = decline === undefined || labels === null || typeof labels !== 'object' || Array.isArray(labels)
+          ? undefined : (labels as JsonObject)[decline.input]
+        unconverted.push(diag('warning', 'schema', 'schema.unresolvedType', 'The imported node was not converted.', {
+          refs: [{ graphId: graph.id, nodeId: node.id }], data: {
+            nodeType: node.type, nodeName: node.title ?? imported['name'] ?? node.type,
+            conversionDecline: decline === undefined ? { kind: rules.length === 0 ? 'noRule' : 'unavailable' }
+              : { ...decline, input: typeof label === 'string' ? label : decline.input },
+          },
+        }))
+        continue
+      }
       missing.set(node.type, (missing.get(node.type) ?? 0) + 1)
     }
     const backend = this.backendForTab(tab)
@@ -7299,7 +7320,7 @@ export class AppState {
         ...unreadable.map((entry) => ({ ...entry, owner: tab.id })),
       ])
       this.reportProblems(tab.id,
-        [...missing].map(([type, count]) =>
+        [...unconverted, ...[...missing].map(([type, count]) =>
           diag(
             'warning',
             'schema',
@@ -7307,7 +7328,7 @@ export class AppState {
             `${type}${count > 1 ? ` (${count})` : ''} is not installed on ${backend.label}`,
             { data: { nodeType: type } },
           ),
-        ),
+        )],
       )
     })
   }
@@ -7865,7 +7886,8 @@ export class AppState {
         (d.code !== 'compile.schema.unknown' || !unreadable?.has(String(d.data?.['nodeType']))))
         .map((d): OwnedDiagnostic => ({ ...d, owner })),
     ])
-    if (tab !== undefined && unreadable?.size) this.reportUnresolvedTypes(tab)
+    if (tab !== undefined && (unreadable?.size || diags.some((diagnostic) => diagnostic.code === 'compile.schema.unknown')))
+      this.reportUnresolvedTypes(tab)
   }
 
   /** Drop an owner's Problems entries (tab close/replace). */
