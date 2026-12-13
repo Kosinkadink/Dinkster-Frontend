@@ -209,6 +209,9 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
   }
 
   const [sideSize, setSideSize] = createSignal({ width: 0, height: 0 })
+  const [helpSize, setHelpSize] = createSignal({ height: 0, maximum: 0 }, {
+    equals: (a, b) => a.height === b.height && a.maximum === b.maximum,
+  })
   const [panelHeight, setPanelHeight] = createSignal(0)
   const placement = createMemo(() => {
     const row = rowPlacement(
@@ -217,7 +220,9 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
       bounds(),
       sideSize(),
     )
-    return { ...row, ...canvasColorLayout(row.screen, bounds(), panelHeight(), sideSize(), row.scale, row.node) }
+    // Possible help chooses the opening position, without drawing empty space.
+    const side = { ...sideSize(), height: sideSize().height + Math.max(0, helpSize().maximum - helpSize().height) }
+    return { ...row, ...canvasColorLayout(row.screen, bounds(), panelHeight(), side, row.scale, row.node) }
   })
   createEffect(() => placeRow(frame, placement()))
 
@@ -259,6 +264,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
         <CanvasColorKeys
           {...(focused() === 'text' || focused() === 'saved' || focused() === 'default' ? {} : { control: focused() as CanvasColorControl })}
           point={point()}
+          onSize={setHelpSize}
         />
       </CanvasColorSide>
     )

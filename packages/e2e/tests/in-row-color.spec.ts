@@ -270,6 +270,7 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
   const savedFixed = await savedLink.boundingBox()
   const reading = side(page).locator('.dinkster-canvas-side-fact').first()
   const opening = (await side(page).boundingBox())!
+  expect(await side(page).evaluate((element) => element.scrollHeight)).toBe(await side(page).evaluate((element) => element.clientHeight))
   await page.screenshot({ path: testInfo.outputPath('color-help-closed-dark.png') })
   for (const control of ['square', 'hue', 'opacity', 'swatches']) {
     await page.keyboard.press('Alt+ArrowDown')
@@ -279,7 +280,10 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
     await expect.poll(() => savedLink.boundingBox()).toEqual(savedFixed)
     const expanded = (await side(page).boundingBox())!
     expect(expanded.width).toBe(opening.width)
-    expect(expanded.y + expanded.height).toBe(opening.y + opening.height)
+    expect(expanded.height).toBeGreaterThan(opening.height)
+    expect(expanded.y).toBe(opening.y)
+    expect(expanded.y + expanded.height).toBeLessThanOrEqual(await page.locator('[data-testid=graph-canvas]').evaluate((canvas) => canvas.getBoundingClientRect().bottom))
+    expect(await side(page).evaluate((element) => element.scrollHeight)).toBe(await side(page).evaluate((element) => element.clientHeight))
     const help = (await side(page).locator('.dinkster-canvas-side-messages').boundingBox())!
     const readingBox = (await reading.boundingBox())!
     expect(help.y).toBeGreaterThanOrEqual(readingBox.y + readingBox.height)
