@@ -78,9 +78,9 @@ export function CropSpace(props: MediaSpaceProps) {
   const preview = props.preview
   const [draft, setDraft] = createSignal<CanvasCropBox>()
   const [released, setReleased] = createSignal<CanvasCropBox>()
-  const [failed, setFailed] = createSignal(false)
+  const [pictureFailed, setFailed] = createSignal(false)
   const video = createEditorVideo(props)
-  createEffect(() => { if (video.transport.error() !== undefined) setFailed(true) })
+  const failed = () => pictureFailed() || video.transport.error() !== undefined
   createEffect(() => { props.source?.src; props.regions; setFailed(false); setDraft(undefined); setReleased(undefined) })
   const size = () => ({ width: props.source?.media.width ?? number(props.field('last_width')) ?? 0,
     height: props.source?.media.height ?? number(props.field('last_height')) ?? 0 })
@@ -177,7 +177,7 @@ export function TrimSpace(props: MediaSpaceProps) {
   const [draft, setDraft] = createSignal<{ start: number; end: number }>()
   const [released, setReleased] = createSignal<{ start: number; end: number }>()
   const [thumbnails, setThumbnails] = createSignal<readonly string[]>([])
-  const [failed, setFailed] = createSignal(false)
+  const [pictureFailed, setFailed] = createSignal(false)
   const frames = createMemo(() => props.choice('unit') === 'frames')
   const fps = createMemo(() => props.source?.media.fps ?? number(props.field('last_fps')))
   const total = () => frames() ? props.source?.count ?? ((props.source?.duration ?? number(props.field('last_duration'))) !== undefined && fps() !== undefined
@@ -203,7 +203,7 @@ export function TrimSpace(props: MediaSpaceProps) {
   const range = createMemo(() => ({ start: from(), end: to(), unit: frames() ? 'frames' as const : 'seconds' as const }))
   const video = createEditorVideo(props, range)
   const frameIndex = video.transport.frame
-  createEffect(() => { if (video.transport.error() !== undefined) setFailed(true) })
+  const failed = () => pictureFailed() || video.transport.error() !== undefined
   const draftValues = createMemo(() => {
     const moved = draft() ?? released()
     return moved && !fixed() ? { ...(!props.fixed(startPart()) ? { [startPart()]: moved.start } : {}),
