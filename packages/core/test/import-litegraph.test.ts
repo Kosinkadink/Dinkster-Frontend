@@ -5,6 +5,7 @@
  * Set/Get pairs become named nets, and the output passes the same gates as
  * any natively-loaded document.
  */
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,6 +34,86 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(root, rel), 'utf8'))
 
 const resolve = (type: string) => schemas.get(type)
+
+it('preserves saved mask, video and model-merge values and wires with named or positional widgets', () => {
+  const catalog = parseDinksterNodes(readJson('fixtures/dinkster-saved-widget-orders-wire2.json') as DinksterNodesPayload)
+  expect(catalog.diagnostics).toEqual([])
+  const hashes = readJson('fixtures/workflows/saved-widget-orders/sha256.json') as Record<string, { original: string; positional: string }>
+  const installed = [...catalog.schemas.values()]
+  const localResolve = (type: string) => catalog.schemas.get(type)
+  const translations = installed.flatMap((schema) => (schema.replacements ?? []).map((rule) => ({ rule, schema, interfaces: installed })))
+  const targets = {
+    ImageCompositeMasked: 'dinkster.image.composite_images',
+    FeatherMask: 'dinkster.image.adjust_mask',
+    GrowMask: 'dinkster.image.adjust_mask',
+    SaveWEBM: 'dinkster.video.save_video',
+    ModelMergeBlocks: 'dinkster.models.model_merge_blocks',
+    ModelMergeSD1: 'dinkster.models.model_merge_sd1',
+    ModelMergeSD2: 'dinkster.models.model_merge_sd2',
+    ModelMergeSDXL: 'dinkster.models.model_merge_sdxl',
+    ModelMergeSD3_2B: 'dinkster.models.model_merge_sd3_2_b',
+    ModelMergeAuraflow: 'dinkster.models.model_merge_auraflow',
+    ModelMergeFlux1: 'dinkster.models.model_merge_flux1',
+    ModelMergeSD35_Large: 'dinkster.models.model_merge_sd35_large',
+    ModelMergeMochiPreview: 'dinkster.models.model_merge_mochi_preview',
+    ModelMergeLTXV: 'dinkster.models.model_merge_ltxv',
+    ModelMergeCosmos7B: 'dinkster.models.model_merge_cosmos7_b',
+    ModelMergeCosmos14B: 'dinkster.models.model_merge_cosmos14_b',
+    ModelMergeWAN2_1: 'dinkster.models.model_merge_wan2_1',
+    ModelMergeCosmosPredict2_2B: 'dinkster.models.model_merge_cosmos_predict2_2_b',
+    ModelMergeCosmosPredict2_14B: 'dinkster.models.model_merge_cosmos_predict2_14_b',
+    ModelMergeQwenImage: 'dinkster.models.model_merge_qwen_image',
+    ModelMergeKrea2: 'dinkster.models.model_merge_krea2',
+    ModelMergeMOSSImage: 'dinkster.models.model_merge_moss_image',
+    ModelMergeMiniMaxH3: 'dinkster.models.model_merge_minimax_h3',
+  }
+  for (const [source, target] of Object.entries(targets)) {
+    const original = readFileSync(join(root, `fixtures/workflows/saved-widget-orders/${source}.json`))
+    expect(createHash('sha256').update(original).digest('hex')).toBe(hashes[source]!.original)
+    const saved = JSON.parse(original.toString('utf8')) as JsonObject & {
+      nodes: { id: number; type: string; widgets_values_named?: Record<string, Json>; inputs: { name: string }[]; outputs: { name: string }[] }[]
+      links: [number, number, number, number, number, string][]
+    }
+    // The reference exporter writes both forms. The untouched named map is an
+    // independent oracle for the same source-generated positional stream.
+    const named = saved.nodes.find((node) => node.id === 1)!.widgets_values_named!
+    const model = source.startsWith('ModelMerge')
+    const field = (name: string) => model ? `ratios.${name.replace(/\.$/, '').replaceAll('.', '_')}`
+      : source === 'ImageCompositeMasked' ? ({ x: 'at.x', y: 'at.y' }[name] ?? name)
+        : source === 'GrowMask' && name === 'expand' ? 'grow'
+          : source === 'SaveWEBM' ? ({ fps: 'video.fps', crf: 'format.crf' }[name] ?? name) : name
+    const expected = Object.fromEntries(Object.entries(named).filter(([name]) => !['codec', 'resize_source'].includes(name)).map(([name, value]) => [field(name), value]))
+    const port = (name: string) => source === 'ImageCompositeMasked'
+      ? ({ destination: 'background', source: 'foreground', IMAGE: 'image' }[name] ?? name)
+      : ['FeatherMask', 'GrowMask'].includes(source) && name === 'MASK' ? 'mask'
+        : source === 'SaveWEBM' && name === 'images' ? 'video' : name
+    for (const positional of [false, true]) {
+      const workflow = structuredClone(saved)
+      if (positional) for (const node of workflow.nodes) delete node.widgets_values_named
+      if (positional) expect(createHash('sha256').update(JSON.stringify(workflow)).digest('hex')).toBe(hashes[source]!.positional)
+      const imported = importLitegraph(workflow, localResolve, undefined, translations, installed)
+      expect(imported.diagnostics.filter((d) => d.severity === 'error' || d.code === 'import.translation.unmarkedWidgets'), `${source}/${positional}`).toEqual([])
+      const graph = imported.document!.graphs[imported.document!.root]!
+      const node = graph.nodes.n1!
+      expect(node.type, `${source}/${positional}`).toBe(target)
+      expect(node.values).toMatchObject(expected)
+      if (model) expect(node.values).toEqual(expected)
+      if (source === 'ImageCompositeMasked') expect(node.values.fit).toBe(named.resize_source ? 'stretch' : 'original size')
+      if (source === 'SaveWEBM') expect(node.dynamic).toMatchObject({ format: { selected: named.codec }, video: { selected: 'images' } })
+      const links = Object.values(graph.links)
+      expect(links).toHaveLength(saved.links.length)
+      for (const [, from, fromSlot, to, toSlot] of saved.links) {
+        const producer = saved.nodes.find((item) => item.id === from)!
+        const output = producer.type === 'SolidMask' ? 'mask' : producer.outputs[fromSlot]!.name
+        const input = saved.nodes.find((item) => item.id === to)!.inputs[toSlot]!.name
+        expect(links).toContainEqual(expect.objectContaining({
+          from: { node: `n${from}`, port: from === 1 ? source === 'SaveWEBM' ? 'result' : port(output) : output },
+          to: { node: `n${to}`, port: to === 1 ? port(input) : input },
+        }))
+      }
+    }
+  }
+})
 
 it.each([
   ['IMAGE', false], ['MASK', false], ['LATENT', true], [undefined, false],
