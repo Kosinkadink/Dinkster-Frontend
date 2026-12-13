@@ -1,7 +1,7 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import type { AssetLocation, DinksterConnection } from '@dinkster/client'
-import { Copy, ExternalLink } from 'lucide-solid'
-import { copyText, createActionFailure, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductCopyButton, ProductInlineProblem, ProductLoading, ProductMenu, ProductPanelMessage, ProductPath, ProductButton as SharedButton, useProductStrings } from '@dinkster/ui'
+import { ExternalLink } from 'lucide-solid'
+import { copyText, createActionFailure, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductLoading, ProductMenu, ProductPanelMessage, ProductPath, ProductButton as SharedButton, useProductStrings } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ProductButton } from './ProductControls.js'
 import { useAppMessage } from './locale.js'
@@ -21,6 +21,7 @@ export function AssetFileLocation(props: {
   readonly project: string
   readonly compact?: boolean
   readonly isCurrent?: () => boolean
+  readonly children?: (paths: JSX.Element, actions: JSX.Element) => JSX.Element
 }) {
   const message = useAppMessage()
   const strings = useProductStrings()
@@ -100,7 +101,9 @@ export function AssetFileLocation(props: {
     }
   }
   const compactPending = () => props.compact === true && locationsPage.value() === undefined && locationsPage.pending() && !locationsPage.error()
-  return <section ref={section} class="runtime-settings-body asset-file-location" data-testid="asset-file-location" data-compact={props.compact ? 'true' : undefined}>
+  const paths = () => <For each={locations()}>{(location) => <div class="asset-file-location-path"><ProductPath plain={props.compact === true} value={location.path} disabled={busy()} copy={() => act(location.path)} /></div>}</For>
+  const facts = () => <Show when={locations().length > 0}><dt>{message('assets.fact.fileLocation')}</dt><dd>{paths()}</dd></Show>
+  const actions = <section ref={section} class="runtime-settings-body asset-file-location" data-testid="asset-file-location" data-compact={props.compact ? 'true' : undefined}>
     <Show when={!props.compact && props.backendLabel}>{(machine) => <p>{message('assetLocation.machine', { machine: machine() })}</p>}</Show>
     <Show when={compactPending()}><span class="asset-file-location-pending" role="status">{message('assets.selection.locationPending')}</span></Show>
     <Show when={!props.compact && locationsPage.loading()}><ProductLoading label={strings.loading} /></Show>
@@ -126,20 +129,7 @@ export function AssetFileLocation(props: {
         </Show>
       </Show>
     </Show></Show>
-    <Show when={props.compact} fallback={<For each={locations()}>{(location) => <div class="asset-file-location-path">
-        <ProductPath value={location.path} disabled={busy()} copy={() => act(location.path)} />
-    </div>}</For>}>
-      <Show when={locations().length > 0}>
-        <Show when={locations().length > 1} fallback={<ProductCopyButton data-density="panel" fill="outline" disabled={busy()} label={message('assets.selection.copyPath')} copy={() => act(locations()[0]!.path)} />}>
-          <ProductMenu label={message('assets.selection.copyPath')} density="panel" icon={Copy} disabled={busy()}
-            fitTo={() => section.closest<HTMLElement>('.asset-selection-summary') ?? section}
-            items={locations().map((location) => ({
-              label: location.storage === 'mount' ? location.mount : props.name ?? location.path.split(/[/\\]/).at(-1)!,
-              description: location.storage === 'mount' ? location.virtualPath.split('/').slice(2).join('/') : location.path,
-              descriptionMono: true, disabled: busy(), copy: true, onSelect: () => act(location.path),
-            }))} />
-        </Show>
-      </Show>
-    </Show>
+    {!props.children ? (props.compact ? <dl>{facts()}</dl> : paths()) : undefined}
   </section>
+  return props.children ? props.children(facts(), actions) : actions
 }

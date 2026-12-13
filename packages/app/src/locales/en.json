@@ -1210,7 +1210,6 @@
   "assets.selection.made": "Made",
   "assets.selection.folder": "Folder",
   "assets.selection.reveal": "Show in folder",
-  "assets.selection.copyPath": "Copy path",
   "assets.selection.locationPending": "Finding location...",
   "assets.selection.locationFailed": "Could not find its location",
   "assets.scope.this": "This folder only",
@@ -3702,5 +3701,6 @@
   "workspaceRecovery.differingWindowAt": "{title} is different from your unsaved version from {time}. That version is open as \"{recoveredTitle}\".",
   "workspaceRecovery.missing": "The browser could not keep {title}. Open the file again.",
   "assets.match.label": "Exact local matches",
-  "assets.match.choose": "Choose a local replacement"
+  "assets.match.choose": "Choose a local replacement",
+  "assets.fact.fileLocation": "File location"
 }

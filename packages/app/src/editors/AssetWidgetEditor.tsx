@@ -1070,7 +1070,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                   value: refKey(candidate), label: candidate.name, path: candidate.virtualPath,
                 }))}
                 value={assetSelection()[0] ? refKey(assetSelection()[0]!) : undefined}
-                selectedValues={assetMulti ? assetSelection().map(refKey) : undefined}
+                {...(assetMulti ? { selectedValues: assetSelection().map(refKey) } : {})}
                 onSelect={(value) => {
                   const candidate = assetMatchCandidates().find((candidate) => refKey(candidate) === value)
                   if (candidate) pickMatchedAsset(candidate)

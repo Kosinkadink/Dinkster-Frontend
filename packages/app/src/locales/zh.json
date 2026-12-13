@@ -1233,7 +1233,6 @@
   "assets.selection.made": "修改时间",
   "assets.selection.folder": "文件夹",
   "assets.selection.reveal": "在文件夹中显示",
-  "assets.selection.copyPath": "复制路径",
   "assets.selection.locationPending": "正在查找位置...",
   "assets.selection.locationFailed": "无法找到其位置",
   "assets.scope.this": "仅此文件夹",
@@ -3695,5 +3694,6 @@
   "workspaceRecovery.differingWindowAt": "{title}与您在{time}的未保存版本不同。该版本已作为“{recoveredTitle}”打开。",
   "workspaceRecovery.missing": "浏览器未能保留{title}。请重新打开文件。",
   "assets.match.label": "完全匹配的本地文件",
-  "assets.match.choose": "选择本地替代文件"
+  "assets.match.choose": "选择本地替代文件",
+  "assets.fact.fileLocation": "文件位置"
 }

@@ -33,21 +33,18 @@ describe('exact asset location actions', () => {
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => <AssetFileLocation compact connection={connection()} backendUrl="" digest={digest} project="default" />, root)
-    const actions = () => [...root.querySelectorAll('button')].filter((button) => button.textContent === 'Copy path')
+    const paths = () => [...root.querySelectorAll<HTMLButtonElement>('.dinkster-path-field > button')]
     try {
-      await vi.waitFor(() => expect(actions()).toHaveLength(1))
-      expect(root.textContent).not.toContain('/input/scene.mp4')
-      expect(root.textContent).not.toContain('/archive/scene.mp4')
-      actions()[0]!.click()
-      await vi.waitFor(() => expect(root.querySelector('[role="menu"]')).not.toBeNull())
-      const choices = [...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-      expect(choices.map((item) => item.getAttribute('aria-label'))).toEqual(['input', 'archive', 'scene.mp4'])
-      expect(choices[1]!.textContent).toBe('archivelong-folder-name/scene.mp4')
-      expect(choices[2]!.textContent).toBe('scene.mp4/vault/scene.mp4')
-      choices[1]!.click()
+      await vi.waitFor(() => expect(paths()).toHaveLength(3))
+      expect(root.textContent).toContain('/input/scene.mp4')
+      expect(root.textContent).toContain('/archive/scene.mp4')
+      expect(root.textContent).not.toContain('Copy path')
+      paths()[1]!.click()
+      const popup = root.querySelector('[role="dialog"]')!
+      popup.querySelector<HTMLButtonElement>('button')!.click()
       await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('/archive/scene.mp4'))
       expect(copy).toHaveBeenCalledTimes(1)
-      expect(root.querySelector('[role="menu"]')).toBeNull()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       const reveal = () => [...root.querySelectorAll('button')].find((button) => button.textContent === 'Show in folder')!
       reveal().click()
       await vi.waitFor(() => expect(root.querySelector('[role="menu"]')).not.toBeNull())
@@ -55,10 +52,12 @@ describe('exact asset location actions', () => {
       await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith(`${window.location.origin}/`, { digest, scope: 'local', project: 'default' }, { storage: 'mount', virtualPath: 'mounts/archive/long-folder-name/scene.mp4' }))
       expect(root.querySelector('[role="menu"]')).toBeNull()
       setConnection(locationConnection(async () => [{ storage: 'vault', path: '/sole/current.mp4' }]))
-      await vi.waitFor(() => expect(actions()[0]?.hasAttribute('aria-haspopup')).toBe(false))
-      expect(root.textContent).not.toContain('/sole/current.mp4')
-      actions()[0]!.click()
+      await vi.waitFor(() => expect(paths()).toHaveLength(1))
+      expect(root.textContent).toContain('/sole/current.mp4')
+      paths()[0]!.click()
+      root.querySelector<HTMLButtonElement>('[role="dialog"] button')!.click()
       await vi.waitFor(() => expect(copy).toHaveBeenLastCalledWith('/sole/current.mp4'))
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       await vi.waitFor(() => expect(reveal()?.hasAttribute('aria-haspopup')).toBe(false))
       reveal().click()
       await vi.waitFor(() => expect(revealFile).toHaveBeenLastCalledWith(`${window.location.origin}/`, { digest, scope: 'local', project: 'default' }, { storage: 'vault' }))
@@ -259,7 +258,7 @@ describe('exact asset location actions', () => {
     } finally { dispose() }
   })
 
-  it('compact mode shows pending text, publishes Copy path before reveal settles, and retries inline on failure', async () => {
+  it('compact mode shows pending text, publishes paths before reveal settles, and retries inline on failure', async () => {
     let resolveLoc!: (v: readonly AssetLocation[]) => void
     let rejectLoc!: (e: Error) => void
     let resolveCap!: (v: { nativeFolderChoice: boolean; reveal: boolean }) => void
@@ -278,7 +277,7 @@ describe('exact asset location actions', () => {
     try {
       expect(root.textContent).toContain('Finding location')
       resolveLoc([{ storage: 'mount', mount: 'inputs', path: '/inputs/a.png', virtualPath: 'mounts/inputs/a.png' }])
-      await vi.waitFor(() => expect(root.textContent).toContain('Copy path'))
+      await vi.waitFor(() => expect(root.textContent).toContain('/inputs/a.png'))
       expect(root.textContent).not.toContain('Show in folder')
       resolveCap({ nativeFolderChoice: false, reveal: true })
       await vi.waitFor(() => expect(root.textContent).toContain('Show in folder'))
