@@ -102,6 +102,7 @@ import {
   type OuterSource,
   type SolveKeep,
   wireTouchedNodes,
+  wireGroupsOf,
   type PortRef,
   type RegionContract,
   type RerouteTrace,
@@ -947,6 +948,9 @@ export interface SceneKeep {
   readonly live: SceneLive
   readonly solve: SolveKeep | undefined
   readonly nodes: ReadonlyMap<string, KeptNode>
+  /** Each wire as drawn, by scene id, with the connection it was drawn from. */
+  readonly links: ReadonlyMap<string, KeptLink>
+  readonly viewReroutes: unknown
   readonly keepToken: string
   readonly provided: string
   readonly typeAcceptance: unknown
@@ -954,6 +958,11 @@ export interface SceneKeep {
   readonly seedControllerEnabled: boolean | undefined
   readonly schemasPending: boolean | undefined
   readonly listCounts: readonly unknown[]
+}
+
+interface KeptLink {
+  readonly connection: unknown
+  readonly link: SceneLink
 }
 
 interface Keeping {
@@ -1395,13 +1404,16 @@ function buildSceneWithPrimitives(
   // Structural connectivity for elaboration: ghost promotion and future
   // connection-sensitive dynamic kinds see links AND nets (hazard N3).
   const solverLinkId = new Map<EffectiveLinkIdentity, import('@dinkster/core').LinkId>()
-  const occurrenceNodes = input.occurrenceView === undefined ? def.nodes : Object.fromEntries(Object.entries(def.nodes).map(([id, node]) => {
-    const dynamic = input.occurrenceView?.dynamic.get(id)
-    const values = input.occurrenceView?.values?.get(id)
-    return [id, dynamic === undefined && values === undefined ? node : {
-      ...node, ...(values !== undefined ? { values } : {}), ...(dynamic !== undefined ? { dynamic } : {}),
-    }]
-  }))
+  // The graph's own nodes when the occurrence changes none, so the wiring tables built for the graph serve this picture.
+  const occurrenceNodes = input.occurrenceView === undefined ||
+    (input.occurrenceView.dynamic.size === 0 && (input.occurrenceView.values?.size ?? 0) === 0) ? def.nodes
+    : Object.fromEntries(Object.entries(def.nodes).map(([id, node]) => {
+      const dynamic = input.occurrenceView?.dynamic.get(id)
+      const values = input.occurrenceView?.values?.get(id)
+      return [id, dynamic === undefined && values === undefined ? node : {
+        ...node, ...(values !== undefined ? { values } : {}), ...(dynamic !== undefined ? { dynamic } : {}),
+      }]
+    }))
   const effectiveGraph: GraphDef = effective === undefined ? (occurrenceNodes === def.nodes ? def : { ...def, nodes: occurrenceNodes }) : (() => {
     const occupied = new Set([
       ...Object.keys(def.nodes), ...Object.keys(def.reroutes),
@@ -1500,24 +1512,31 @@ function buildSceneWithPrimitives(
   const solvedTypes = solveGraphTypes(effectiveGraph, input.resolve, solveOptions)
   // A retained output has no live path through the node. Its outside wire
   // can still supply a display colour without entering the type solve.
-  const outputConsumerTypes = new Map<string, Set<string>>()
-  const rememberConsumer = (from: LinkEndpoint, to: PortRef): void => {
+  // Worked out when a pin first asks, as a kept picture may ask for none.
+  let outputConsumers: Map<string, Set<string>> | undefined
+  const outputConsumerTypes = (key: string): ReadonlySet<string> | undefined => {
+    if (outputConsumers === undefined) {
+      outputConsumers = new Map()
+      for (const link of Object.values(rerouteGraph.links)) {
+        if (isPortEndpoint(link.to)) rememberConsumer(outputConsumers, link.from, link.to)
+      }
+      for (const net of Object.values(rerouteGraph.nets)) {
+        for (const sink of net.sinks) rememberConsumer(outputConsumers, net.source, sink)
+      }
+    }
+    return outputConsumers.get(key)
+  }
+  const rememberConsumer = (into: Map<string, Set<string>>, from: LinkEndpoint, to: PortRef): void => {
     const type = solvedTypes.portTypeOf(to.node, 'input', to.port)
     const name = type === undefined ? undefined : canonicalTypeIdOf(type)
     if (name === undefined) return
     for (const trace of traceEndpointAll(rerouteGraph, from, rerouteIndex)) {
       if (trace.kind !== 'output') continue
       const key = portRefKey(trace.ref)
-      let names = outputConsumerTypes.get(key)
-      if (names === undefined) outputConsumerTypes.set(key, (names = new Set()))
+      let names = into.get(key)
+      if (names === undefined) into.set(key, (names = new Set()))
       names.add(name)
     }
-  }
-  for (const link of Object.values(rerouteGraph.links)) {
-    if (isPortEndpoint(link.to)) rememberConsumer(link.from, link.to)
-  }
-  for (const net of Object.values(rerouteGraph.nets)) {
-    for (const sink of net.sinks) rememberConsumer(net.source, sink)
   }
   parentConstraints.forEach((constraint, index) => {
     const type = solvedTypes.projectedInputTypeOf(index)
@@ -1670,7 +1689,7 @@ function buildSceneWithPrimitives(
             ) ?? pin.type
             if (pin.direction === 'out' && pin.widgetTap !== true && pin.kept !== undefined &&
                 matchVariableOf(pin.type) !== undefined) {
-              const names = [...(outputConsumerTypes.get(portRefKey({ node: node.id, port: asPortId(pin.portId) })) ?? [])]
+              const names = [...(outputConsumerTypes(portRefKey({ node: node.id, port: asPortId(pin.portId) })) ?? [])]
               if (names.length === 1) type = typeExprFromTypeId(names[0]!)
               else if (names.length > 1) type = { kind: 'union', names }
             }
@@ -2329,7 +2348,36 @@ function buildSceneWithPrimitives(
       rerouteById.set(reroute.id, muted)
     }
   }
+  // A wire's picture reads only its own group of wired nodes: the types the solve gave
+  // them, their pins and places, and the wires between them. While the graph's wiring
+  // and reroute points are unchanged and every node of its group is kept and was not
+  // solved again, the last picture's wire stands.
+  const keptLinks = keepable ? new Map<string, KeptLink>() : undefined
+  const settledGroups = (() => {
+    if (prior === undefined || effective !== undefined || rewiredAll || rewired.size > 0 || solveKeep?.solvedAgain === undefined ||
+      prior.viewReroutes !== graphView?.reroutes) return undefined
+    const { groupOf } = wireGroupsOf(rerouteGraph)
+    const unsettled = new Set<number>()
+    for (const node of solveKeep.solvedAgain) {
+      const group = groupOf.get(node)
+      if (group !== undefined) unsettled.add(group)
+    }
+    for (const [id, node] of byId) {
+      if (prior.nodes.get(id)?.scene === node) continue
+      const group = groupOf.get(id)
+      if (group !== undefined) unsettled.add(group)
+    }
+    return { groupOf, unsettled }
+  })()
   for (const c of connections) {
+    const node = isRerouteRef(c.from) ? isRerouteRef(c.to) ? undefined : c.to.node : c.from.node
+    const group = node === undefined ? undefined : settledGroups?.groupOf.get(node)
+    const before = group === undefined || settledGroups!.unsettled.has(group) ? undefined : prior!.links.get(c.id)
+    if (before !== undefined && structuralEqual(before.connection, c)) {
+      links.push(before.link)
+      keptLinks?.set(c.id, before)
+      continue
+    }
     const from = endPoint(c.from, 'out')
     const to = endPoint(c.to, 'in')
     if (!from || !to) continue
@@ -2337,7 +2385,7 @@ function buildSceneWithPrimitives(
     const listCountFact = tracedListCountFact(c.from)
     const types = consumerTypes(c.to)
     if (types.length === 0) types.push(undefined)
-    links.push({
+    const link: SceneLink = {
       id: c.id,
       from: from.end,
       to: to.end,
@@ -2365,7 +2413,9 @@ function buildSceneWithPrimitives(
       } : {}),
       ...(c.hidden === true ? { hidden: true as const } : {}),
       ...(c.effectiveIdentity !== undefined ? { effectiveIdentity: c.effectiveIdentity } : {}),
-    })
+    }
+    links.push(link)
+    keptLinks?.set(c.id, { connection: c, link })
   }
 
   // Named nets expose one authorable Set view at the source and one Get view
@@ -3223,6 +3273,7 @@ function buildSceneWithPrimitives(
     } } : {}),
   }
   if (keptNodes !== undefined) keeping!.out({ graphId: input.graphId, def, document: input.document, live, solve: solveKeep, nodes: keptNodes,
+    links: keptLinks!, viewReroutes: graphView?.reroutes,
     keepToken: input.keepToken!, provided, typeAcceptance, tokens: input.tokens, seedControllerEnabled: input.seedControllerEnabled,
     schemasPending: input.schemasPending, listCounts })
   if (input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined && view !== undefined &&
