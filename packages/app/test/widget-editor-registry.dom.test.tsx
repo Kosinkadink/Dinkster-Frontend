@@ -643,10 +643,10 @@ it('renders an editor registered at runtime for a new widget type', () => {
   unmount()
 })
 
-it('opens numeric popovers with committable precision text instead of special labels or float tails', async () => {
+it('opens numeric popovers with exact stored text and preserves it on an unchanged commit', async () => {
   const registry = createWidgetRegistry()
   const app = { widgetRegistryForTab: () => registry, backendsTick: createSignal(0) } as unknown as AppState
-  for (const [initial, text, expected] of [[0, '0.0', 0], [0.35000000000000003, '0.35', 0.35]] as const) {
+  for (const [initial, text] of [[0, '0'], [25, '25'], [0.5019607843137255, '0.5019607843137255'], [0.35000000000000003, '0.35000000000000003']] as const) {
     let value: unknown = initial
     let closed = false
     const root = document.createElement('div'); document.body.append(root)
@@ -662,7 +662,7 @@ it('opens numeric popovers with committable precision text instead of special la
       expect(input.value).toBe(text)
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
       await vi.waitFor(() => expect(closed).toBe(true))
-      expect(value).toBe(expected)
+      expect(value).toBe(initial)
     } finally { dispose(); root.remove() }
   }
 })

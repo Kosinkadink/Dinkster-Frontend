@@ -873,8 +873,7 @@ export function ViewerBody(props: ViewerResults & {
             ]} />
           </Show>
           <Show when={current() !== undefined && kind() === 'picture' && canCopyPictures() ? current() : undefined}>{(image) => (
-            <ProductCopyButton fill="outline" iconOnly checkOnSuccess
-              label={message('viewer.copy')} copiedLabel={message('viewer.copied')}
+            <ProductCopyButton fill="outline" iconOnly label={message('viewer.copy')}
               copy={() => copy(image())} />
           )}</Show>
           <Show when={current() === undefined ? undefined : download(current()!)} keyed>{(file) => (

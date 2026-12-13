@@ -98,7 +98,7 @@ export function canvasSideLayout(
     place,
     sideLeft: (x - row.x) / zoom,
     sideTop: (top - row.y) / zoom,
-    sideMaxHeight: bounds.height / zoom,
+    sideMaxHeight: Math.max(0, bounds.y + bounds.height - top) / zoom,
   }
 }
 
@@ -350,6 +350,7 @@ export function CanvasRowFrame(
   const [sideSize, setSideSize] = createSignal<{
     width: number
     height: number
+    top: number
   }>()
   // The column's top from the row's top: a panel over the row raises it.
   const columnTop = () => (props.panelPlace === 'above' ? -panelHeight() : 0)
@@ -388,13 +389,13 @@ export function CanvasRowFrame(
       ? '' : opening !== undefined ? `${opening.width}px`
         : props.sideFullWidth ? 'calc(var(--dinkster-space-32) * 8)' : ''
     const size = { width: side.offsetWidth, height: side.offsetHeight }
-    const above = props.sideLeft === undefined && (props.place === 'above-node' || props.place === 'above-field')
+    const above = props.place === 'above-node' || props.place === 'above-field'
     const heightAtOpen = opening === undefined ? size.height : Math.min(opening.height, props.sideMaxHeight ?? Infinity)
     const sideTop = (props.sideTop ?? 0) - (above ? size.height - heightAtOpen : 0)
     side.style.top = `${sideTop + columnTop()}px`
     const previous = sideSize()
-    if (previous?.width !== size.width || previous.height !== size.height)
-      setSideSize(size)
+    if (previous?.width !== size.width || previous.height !== size.height || previous.top !== sideTop)
+      setSideSize({ ...size, top: sideTop })
     // A side part beside a panel that reaches past the panel's bottom meets
     // it at an inside corner, which stays square.
     root.dataset.sidePast = String(
@@ -530,7 +531,7 @@ export function CanvasRowFrame(
             transform={`translate(0 ${props.panelPlace === 'above' ? -panelHeight() : rowHeight()})`} />
         </Show>
         <Show when={!props.sideHidden && (props.sideLeft !== undefined || separatePanel()) && sideSize()}>{(size) => <path class="dinkster-canvas-field-outline-path" d={canvasFieldOutline(size(), undefined, 'right', 0, 4, 1)}
-          transform={`translate(${props.sideLeft ?? (props.place === 'right' ? props.rowWidth : -size().width)} ${(props.sideTop ?? 0) + columnTop()})`} />}</Show>
+          transform={`translate(${props.sideLeft ?? (props.place === 'right' ? props.rowWidth : -size().width)} ${size().top + columnTop()})`} />}</Show>
       </svg>
     </div>
   )

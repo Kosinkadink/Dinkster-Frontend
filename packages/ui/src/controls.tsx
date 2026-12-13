@@ -357,11 +357,11 @@ export function ProductIconButton(
       intent={local.intent}
       fill={local.fill ?? 'quiet'}
       pending={local.pending}
+      icon={local.icon}
       iconOnly={local.labelContent === undefined}
       aria-label={local.label}
       data-tooltip-label={button['data-tooltip-label'] ?? (local.labelContent === undefined ? local.label : undefined)}
     >
-      <Show when={!local.pending}><ProductIcon icon={local.icon} /></Show>
       {local.labelContent}
     </Button>
   )
