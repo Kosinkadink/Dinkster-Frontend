@@ -389,7 +389,7 @@ describe('SettingsDialog search', () => {
       const mounted = reading()
       storageRead = Promise.reject(new RequestFailure('GET', '/api/library/storage', 503, 'Accounting unavailable'))
       button('Refresh').click()
-      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Could not load storage sizes Retry'))
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Could not load storage sizes. Retry'))
       expect(reading()).toBe(mounted)
       expect(reading()?.getAttribute('aria-checked')).toBe('true')
       expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
