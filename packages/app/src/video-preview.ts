@@ -67,6 +67,7 @@ export interface VideoTransport {
   readonly pending: Accessor<boolean>
   readonly atFirst: Accessor<boolean>
   readonly atLast: Accessor<boolean>
+  readonly rangeFrameCount: Accessor<number | undefined>
   readonly error: Accessor<unknown>
   play(): Promise<void>
   pause(): void
@@ -94,6 +95,7 @@ export function createVideoTransport(options: {
   const [position, setPosition] = createSignal(0)
   const [pending, setPending] = createSignal(false)
   const [atFirst, setAtFirst] = createSignal(true), [atLast, setAtLast] = createSignal(false)
+  const [rangeFrameCount, setRangeFrameCount] = createSignal<number>()
   const [volume, setVolume] = createSignal(1), [muted, setMuted] = createSignal(true), [loop, setLoop] = createSignal(true)
   const [ready, setReady] = createSignal(false), [error, setError] = createSignal<unknown>()
   let video: HTMLVideoElement | undefined
@@ -104,6 +106,7 @@ export function createVideoTransport(options: {
   let play: () => Promise<void> = async () => { throw new Error('No video source') }
   createEffect(on([source, playback], ([source, playback]) => {
     setPicture(undefined); setReady(false); setPending(false); setError(undefined); setPlaying(false)
+    setRangeFrameCount(undefined)
     if (source === undefined) return
     const element = document.createElement('video')
     video = element
@@ -233,6 +236,7 @@ export function createVideoTransport(options: {
       const rangeIntent = intent
       boundsKey = key
       timedRange = undefined
+      setRangeFrameCount(undefined)
       const frameTime = (selector: number | `${number}s`): Promise<{ index: number; time: number }> => {
         let time = frameTimes.get(selector)
         if (!time) {
@@ -260,6 +264,7 @@ export function createVideoTransport(options: {
         if (closed || key !== boundsKey) return
         if (lower.time >= upper || lower.index > last.index) throw new Error('Video range contains no frames')
         timedRange = { start: lower.time, last: last.time, end: upper, firstIndex: lower.index, lastIndex: last.index }
+        setRangeFrameCount(last.index - lower.index + 1)
         if (changed && rangeIntent === intent) void inspect(at === undefined ? `${position}s` : at)
       }).catch((cause) => { if (!closed && key === boundsKey) failed(cause) })
     }
@@ -425,7 +430,7 @@ export function createVideoTransport(options: {
     })
   }))
   createEffect(on(() => options.range?.(), () => applyRange()))
-  return { picture, frame, position, playing, volume, muted, loop, ready, pending, atFirst, atLast, error, play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
+  return { picture, frame, position, playing, volume, muted, loop, ready, pending, atFirst, atLast, rangeFrameCount, error, play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
     pause: () => pause(), seek: (frame) => { void inspect(frame) }, seekTime: (time) => seekTime(time), step: (delta) => step(delta), setVolume: (level) => controls?.volume(level),
     setMuted: (muted) => controls?.muted(muted), setLoop: (loop) => controls?.loop(loop) }
 }

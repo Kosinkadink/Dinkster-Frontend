@@ -215,10 +215,12 @@ export function TrimSpace(props: MediaSpaceProps) {
   const format = (value: number) => frames() ? message('inNodeTrim.frames', { value: Math.round(value) }) : message('inNodeTrim.seconds', { value: value.toFixed(2) })
   const unit = createMemo(() => props.choice('unit'))
   createEffect(() => { props.source; unit(); setDraft(undefined); setReleased(undefined); setFailed(false); setThumbnails([]) })
-  const note = () => total() === undefined || start() === undefined || end() === undefined || !fps()
+  const keptCount = () => video.source()?.inspection?.canSelectFrame ? video.transport.rangeFrameCount()
+    : frames() ? Math.round(to() - from()) : Math.round((to() - from()) * (fps() ?? 0))
+  const note = () => total() === undefined || start() === undefined || end() === undefined || !fps() || keptCount() === undefined
     ? message('inNodeMedia.notKnown') : message(to() >= total()! ? 'inNodeTrim.keptToEnd' : 'inNodeTrim.kept', {
       start: frames() ? Math.round(from()) : format(from()), end: frames() ? Math.round(to()) : format(to()),
-      count: frames() ? Math.round(to() - from()) : Math.round((to() - from()) * fps()!) })
+      count: keptCount()! })
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>

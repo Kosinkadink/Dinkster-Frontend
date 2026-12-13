@@ -4,6 +4,7 @@ import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CropSpace, TrimSpace, type MediaPictureSource } from '../src/InNodeMediaSpaces.js'
 import { ShapeSpace } from '../src/InNodeShapeSpace.js'
+import { fileVideoInspection } from '../src/video-preview.js'
 
 let dispose: (() => void) | undefined
 afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks() })
@@ -114,6 +115,40 @@ it('keeps the released trim range until acceptance, including a cancelled follow
   setValues({ start_time: 0, duration: 0 })
   expect(start()).toBe(0)
   expect(element.textContent).toContain('36 frames')
+})
+
+it('counts decoded kept frames at both trim edges instead of multiplying seconds by average fps', async () => {
+  const times = [0, 0.04, 0.19, 0.23, 0.51, 0.60, 0.94, 1.01, 1.30, 1.34, 1.80, 2]
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (!this.getAttribute('src')) return
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: 2.1 }, readyState: { configurable: true, value: 2 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  const inspection = fileVideoInspection({ fps: 12 / 2.1, frames: 12, duration: 2.1 }, {
+    url: '/source/video', fetch: async (url) => {
+      const selector = new URL(url, 'http://engine').searchParams.get('frame')!
+      const index = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
+      return new Response(new Uint8Array([index]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(times[index]),
+      } })
+    },
+  })!
+  const video = { ...source, video: true, src: '/source.mp4', duration: 2.1, inspection,
+    sourceFps: 12 / 2.1, media: { ...source.media, fps: 12 / 2.1 } }
+  const [values, setValues] = createSignal<Record<string, number>>({ start_time: 0.19, duration: 0.90 })
+  const element = root()
+  dispose = render(() => <TrimSpace source={video} field={(part) => values()[part]}
+    choice={() => 'time'} fixed={() => false} commit={() => {}} />, element)
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.09 s, 6 frames'))
+  setValues({ start_time: 0.20, duration: 0.81 })
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.20 s to 1.01 s, 4 frames'))
+  setValues({ start_time: 0.19, duration: 0.82 })
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.01 s, 5 frames'))
+  setValues({ start_time: 0.19, duration: 0 })
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to the end, 10 frames'))
 })
 
 it('fits pasted editor ranges to shorter media without writing until dragged', () => {
