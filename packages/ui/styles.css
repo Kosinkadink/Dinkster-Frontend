@@ -730,9 +730,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-panel-message[data-kind='warning'] > .dinkster-icon { color: var(--dinkster-warning-foreground); }
 .dinkster-panel-message[data-kind='error'] > .dinkster-icon { color: var(--dinkster-danger-foreground); }
 .dinkster-panel-message-copy { min-width: 0; overflow-wrap: anywhere; }
-.dinkster-inline-problem { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); height: 1lh; min-width: 0; max-width: 100%; vertical-align: top; color: var(--dinkster-danger-foreground); }
+.dinkster-inline-problem { display: inline-flex; align-items: start; gap: var(--dinkster-space-4); height: 1lh; min-width: 0; max-width: 100%; vertical-align: top; color: var(--dinkster-danger-foreground); }
 .dinkster-inline-problem[data-empty] { visibility: hidden; min-height: var(--dinkster-type-body-line); }
-.dinkster-inline-problem > .dinkster-icon { flex: none; width: 1em; height: 1em; }
+.dinkster-inline-problem > .dinkster-icon { flex: none; width: 1em; height: 1em; margin-top: calc((1lh - 1em) / 2); }
 .dinkster-inline-problem > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-inline-problem > .dinkster-button { flex: none; align-self: center; }
 .dinkster-inline-problem > .dinkster-button[data-retry] > :is(.dinkster-icon, .dinkster-spinner) { width: 12px; height: 12px; }
