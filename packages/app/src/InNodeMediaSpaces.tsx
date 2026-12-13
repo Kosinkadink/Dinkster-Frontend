@@ -216,7 +216,7 @@ export function TrimSpace(props: MediaSpaceProps) {
   const unit = createMemo(() => props.choice('unit'))
   createEffect(() => { props.source; unit(); setDraft(undefined); setReleased(undefined); setFailed(false); setThumbnails([]) })
   const keptCount = () => video.source()?.inspection?.canSelectFrame ? video.transport.rangeFrameCount()
-    : frames() ? Math.round(to() - from()) : Math.round((to() - from()) * (fps() ?? 0))
+    : frames() && props.source?.inspection?.frameCountKind === 'exact' ? Math.round(to() - from()) : undefined
   const note = () => total() === undefined || start() === undefined || end() === undefined || !fps() || keptCount() === undefined
     ? message('inNodeMedia.notKnown') : message(to() >= total()! ? 'inNodeTrim.keptToEnd' : 'inNodeTrim.kept', {
       start: frames() ? Math.round(from()) : format(from()), end: frames() ? Math.round(to()) : format(to()),
@@ -256,7 +256,8 @@ export function TrimSpace(props: MediaSpaceProps) {
       <Show when={props.source?.video}><EditorVideoControls transport={video.transport}
         timingKnown={props.source?.inspection?.canSelectFrame ?? Boolean(props.source?.sourceFps && props.source?.media.fps)}
         duration={props.source?.duration ?? 0} /></Show>
-      <CanvasMediaSummary incoming={total() === undefined ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note()} />
+      <CanvasMediaSummary incoming={total() === undefined || frames() && props.source?.inspection?.frameCountKind !== 'exact'
+        ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note()} />
     </Show></CanvasEditorControls>
   </>
 }

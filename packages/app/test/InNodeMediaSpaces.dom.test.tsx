@@ -102,11 +102,9 @@ it('keeps the released trim range until acceptance, including a cancelled follow
   const start = () => Number(element.querySelector('[data-handle="start"]')!.getAttribute('aria-valuenow'))
   drag(element, '[data-handle="start"]', [0, 10], [225, 10], () => {
     expect(start()).toBe(2)
-    expect(element.textContent).toContain('28 frames')
   })
   expect(values().start_time).toBe(0)
   expect(start()).toBe(2)
-  expect(element.textContent).toContain('28 frames')
   drag(element, '[data-handle="start"]', [225, 10], [335, 10], () => expect(start()).toBe(3), true)
   expect(start()).toBe(2)
   accept()
@@ -114,7 +112,6 @@ it('keeps the released trim range until acceptance, including a cancelled follow
   expect(start()).toBe(2)
   setValues({ start_time: 0, duration: 0 })
   expect(start()).toBe(0)
-  expect(element.textContent).toContain('36 frames')
 })
 
 it('counts decoded kept frames at both trim edges instead of multiplying seconds by average fps', async () => {
@@ -136,12 +133,13 @@ it('counts decoded kept frames at both trim edges instead of multiplying seconds
       } })
     },
   })!
-  const video = { ...source, video: true, src: '/source.mp4', duration: 2.1, inspection,
-    sourceFps: 12 / 2.1, media: { ...source.media, fps: 12 / 2.1 } }
+  const [video, setVideo] = createSignal<MediaPictureSource>({ ...source, video: true, src: '/source.mp4', duration: 2.1, count: 12, inspection,
+    sourceFps: 12 / 2.1, media: { ...source.media, fps: 12 / 2.1 } })
   const [values, setValues] = createSignal<Record<string, number>>({ start_time: 0.19, duration: 0.90 })
+  const [unit, setUnit] = createSignal('time')
   const element = root()
-  dispose = render(() => <TrimSpace source={video} field={(part) => values()[part]}
-    choice={() => 'time'} fixed={() => false} commit={() => {}} />, element)
+  dispose = render(() => <TrimSpace source={video()} field={(part) => values()[part]}
+    choice={() => unit()} fixed={() => false} commit={() => {}} />, element)
   await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.09 s, 6 frames'))
   setValues({ start_time: 0.20, duration: 0.81 })
   await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.20 s to 1.01 s, 4 frames'))
@@ -149,6 +147,15 @@ it('counts decoded kept frames at both trim edges instead of multiplying seconds
   await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.01 s, 5 frames'))
   setValues({ start_time: 0.19, duration: 0 })
   await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to the end, 10 frames'))
+  setVideo({ ...video(), inspection: { ...inspection, canSelectFrame: false } })
+  expect(element.textContent).toContain('Not known before a run')
+  expect(element.textContent).not.toContain('frames')
+  setValues({ start_frame: 2, frame_count: 0 })
+  setUnit('frames')
+  expect(element.textContent).toContain('keeps 2 to the end, 10 frames')
+  setVideo({ ...video(), inspection: { ...inspection, canSelectFrame: false, frameCountKind: 'estimated' } })
+  expect(element.textContent).toContain('Not known before a run')
+  expect(element.textContent).not.toContain('frames')
 })
 
 it('fits pasted editor ranges to shorter media without writing until dragged', () => {
