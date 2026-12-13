@@ -3277,6 +3277,10 @@ export class CanvasRenderer {
     if (this.canvas.width !== pixelWidth || this.canvas.height !== pixelHeight) {
       this.canvas.width = pixelWidth
       this.canvas.height = pixelHeight
+      if (this.previewPixelCount > pixelWidth * pixelHeight) {
+        this.previewPixels.clear()
+        this.previewPixelCount = 0
+      }
     }
     const t = this.tokens
     ctx.setTransform(pixelWidth / w, 0, 0, pixelHeight / h, 0, 0)

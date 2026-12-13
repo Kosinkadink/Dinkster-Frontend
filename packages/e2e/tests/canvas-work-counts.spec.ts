@@ -110,7 +110,7 @@ test('select, context menu and drag release do not compile availability before t
     }
     const source = new OffscreenCanvas(19, 13)
     const pixels = source.getContext('2d')!.createImageData(19, 13)
-    for (let i = 0; i < pixels.data.length; i++) pixels.data[i] = i % 4 === 3 ? 255 : i * 37 % 256
+    for (let i = 0; i < pixels.data.length; i++) pixels.data[i] = i * (i % 4 === 3 ? 19 : 37) % 256
     source.getContext('2d')!.putImageData(pixels, 0, 0)
     const image = source.transferToImageBitmap()
     renderer.setNodePreviews({ n1: { kind: 'image', image, width: 19, height: 13 } })
