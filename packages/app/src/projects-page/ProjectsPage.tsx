@@ -1435,7 +1435,7 @@ export function ProjectsView(props: {
               action={<ProductRetryButton pending={page.pending()} onClick={() => rereadPage()} />} />
           }>
           <Show when={live()?.length === 0}>
-            <ProductPanelMessage message={message('projects.empty')} />
+            <ProductPanelMessage tone="empty" message={message('projects.empty')} />
           </Show>
           <ProductProjectRows
             labelledBy={projectHeading}

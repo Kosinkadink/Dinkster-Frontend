@@ -907,7 +907,7 @@ export function StorageFolders(props: {
             <Show when={addItems().length > 0}><ProductMenu intent="add" icon={Plus} label={message('storagePanel.add')} items={addItems()} align="end" /></Show>
           </span>
         </div>
-        <Show when={usedPlaces().length > 0} fallback={<Show when={settings() && models()}><ProductPanelMessage message={message('storagePanel.noPlaces')} /></Show>}>
+        <Show when={usedPlaces().length > 0} fallback={<Show when={settings() && models()}><ProductPanelMessage tone="empty" message={message('storagePanel.noPlaces')} /></Show>}>
           <ProductCountStrip label={message('storagePanel.places')} segments={placeBar()} legend={false} />
           <ProductList label={message('storagePanel.places')} variant="cards">
             <For each={usedPlaceKeys()}>{(key, index) => keyedPlaceRow(() => usedPlaceByKey().get(key), () => placeColor(index()), true)}</For>

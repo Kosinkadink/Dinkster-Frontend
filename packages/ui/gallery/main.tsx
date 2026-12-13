@@ -368,7 +368,7 @@ function Gallery() {
           fallback={<ProductLoading label="Loading selected page" />}
         >
           <Switch
-            fallback={<ProductPanelMessage message="Choose a gallery page" />}
+            fallback={<ProductPanelMessage tone="empty" message="Choose a gallery page" />}
           >
             <Match when={route() === '#color-input'}>
               <Section title="Color chooser" components="ProductColorInput, CanvasColorPicker, CanvasColorSquare">
@@ -1509,6 +1509,7 @@ function Gallery() {
                 components="ProductPanelMessage, ProductLoading"
               >
                 <ProductPanelMessage
+                  tone="empty"
                   message="No API keys yet."
                   action={
                     <ProductButton
@@ -1520,7 +1521,7 @@ function Gallery() {
                   }
                 />
                 <ProductLoading label="Loading packages" />
-                <ProductPanelMessage message="No matching packages." />
+                <ProductPanelMessage tone="empty" message="No matching packages." />
                 <ProductTable
                   label="Empty package table"
                   columns={[{ label: 'Package', cell: (row: string) => row }]}
@@ -1531,7 +1532,7 @@ function Gallery() {
                 <ProductPanelMessage tone="info" message="Restart the engine to use these folder changes" action={<ProductButton density="panel" icon={RefreshCw} onClick={() => complete('Engine restart chosen')}>Restart engine</ProductButton>} />
                 <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Connection retry chosen')}>Retry</ProductButton>} />
                 <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Retry</ProductButton>} />
-                <ProductPanelMessage message="No packs installed" />
+                <ProductPanelMessage tone="empty" message="No packs installed" />
               </Section>
               <Section title="Message actions" components="ProductPanelMessage, ProductNotice, ProductButton">
                 <p class="dinkster-description">{rules.messages.layout.placement} {rules.messages.layout.width}</p>
