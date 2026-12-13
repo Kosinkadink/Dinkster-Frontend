@@ -27,6 +27,8 @@
   "problemBox.importRerouteCycle": "经过转接点的连接形成循环，已略过一条连接以打破循环。",
   "problemBox.importNodeUnavailable": "未转换：Dinkster 没有对应的节点。",
   "problemBox.importRulesUnavailable": "未转换：无法加载转换规则。",
+  "problems.nodes": "{count} 个节点",
+  "problems.showNodes": "显示这 {count} 个节点",
   "problemBox.importNoMatch": "未转换：没有匹配的转换。",
   "problemBox.importReviewAvailable": "未转换：有可供审核的转换。",
   "problemBox.importNoMatchValue": "未转换：{input} 为 {value} 时没有匹配。",

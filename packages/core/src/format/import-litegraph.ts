@@ -62,12 +62,12 @@ import { isAssetRefValue } from '../schema/widget-defaults.js'
 import { primitiveForField, primitiveOf } from '../primitive.js'
 import { importLitegraphSubgraphs } from './import-litegraph-subgraphs.js'
 import { convertLitegraphListConsumers } from './import-litegraph-loops.js'
-import { createTransactionBuilder } from '../commands/contract.js'
-import type { HistorySnapshotRecord } from '../commands/store.js'
+import { createTransactionBuilder, type CommandDefinition } from '../commands/contract.js'
+import { jsonSameValue, type HistorySnapshotRecord } from '../commands/store.js'
 import { coreCommandRegistry } from '../commands/core-commands.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import { planReplacement } from '../replace/plan.js'
-import { isConcreteTypeId, SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY } from '../replace/model.js'
+import { isConcreteTypeId, isReplacementRule, SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY } from '../replace/model.js'
 import { isImportRule, isRepeatReplacementRule, type ImportRule } from '../replace/import-model.js'
 import { joinedNodeRemovalInvocation, planReplacementJoins } from '../replace/join-plan.js'
 import type { ReplacementPredicate, ReplacementRule } from '../replace/model.js'
@@ -198,6 +198,77 @@ export interface ComfyTranslation {
   readonly rule: ReplacementRule | ImportRule
   readonly schema: NodeSchema
   readonly interfaces?: readonly NodeSchema[]
+}
+
+export const INCOMPLETE_IMPORT_EXT_KEY = 'importer.incompleteTranslation'
+
+/** Complete only the source nodes recorded when the first import lost its index. */
+export function completeIncompleteImport(
+  document: WorkflowDocument,
+  resolve: SchemaResolver,
+  translations: readonly ComfyTranslation[],
+  schemas: Iterable<NodeSchema>,
+  repeatLayout?: Parameters<typeof convertRepeatPairs>[4],
+): ImportLitegraphResult {
+  const marker = document.ext?.[INCOMPLETE_IMPORT_EXT_KEY]
+  const original = document.ext?.['importer.comfyWorkflow']
+  if (!Array.isArray(marker) || original === null || typeof original !== 'object' || Array.isArray(original))
+    return { document, diagnostics: [] }
+  const nodes = new Set(marker.flatMap((entry) => {
+    if (!Array.isArray(entry) || entry.length !== 3 || !entry.every((part) => typeof part === 'string')) return []
+    const [graphId, nodeId, type] = entry as [string, string, string]
+    const node = document.graphs[graphId]?.nodes[nodeId]
+    const raw = node?.ext?.['importer.rawWidgetValues']
+    return node?.type === type && !(Array.isArray(raw) && raw.length > 0) &&
+      node.ext?.['importer.unmarkedWidgets'] !== true ? [JSON.stringify([graphId, nodeId])] : []
+  }))
+  const steps = importLitegraphSteps(original as JsonObject, resolve, undefined, translations, schemas, repeatLayout, { document, nodes })
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+/** Captured schemas keep a retried import deterministic during shared replay. */
+export function importCompletionCommand(): CommandDefinition {
+  return {
+    id: 'import.complete',
+    run(document, params, tx) {
+      const object = (value: Json | undefined): value is JsonObject =>
+        value !== null && typeof value === 'object' && !Array.isArray(value)
+      const schema = (value: Json | undefined): boolean => object(value) && typeof value.type === 'string' && Array.isArray(value.body)
+      if (!object(params) || !Array.isArray(params.translations) || !Array.isArray(params.schemas) ||
+          !params.schemas.every(schema) || !params.translations.every((record) => object(record) && schema(record.schema) &&
+            (isImportRule(record.rule) || isReplacementRule(record.rule))) ||
+          (params.layout !== undefined && (!Array.isArray(params.layout) || !params.layout.every((entry) =>
+            object(entry) && Array.isArray(entry.path) && entry.path.length > 0 && entry.path[0] === 'graphs' &&
+            entry.path.every((part) => typeof part === 'string') && (entry.remove === true || entry.value !== undefined)))))
+        return [diag('error', 'command', 'params.invalid', 'import.complete requires captured conversion rules and schemas')]
+      if (!Array.isArray(document.ext?.[INCOMPLETE_IMPORT_EXT_KEY])) return []
+      const schemas = params.schemas as unknown as readonly NodeSchema[]
+      const byType = new Map(schemas.map((schema) => [schema.type, schema]))
+      const resolve: SchemaResolver = Object.assign((type: string) => byType.get(type), {
+        ...(params.typeAcceptance === undefined ? {} : { typeAcceptance: () =>
+          params.typeAcceptance as unknown as ReturnType<NonNullable<SchemaResolver['typeAcceptance']>> }),
+      })
+      const result = completeIncompleteImport(document, resolve, params.translations as unknown as readonly ComfyTranslation[], schemas)
+      if (result.document === undefined) return result.diagnostics
+      const apply = (before: Json | undefined, after: Json | undefined, path: readonly (string | number)[]): void => {
+        if (jsonSameValue(before, after)) return
+        if (after === undefined) tx.remove(path)
+        else if (object(before) && object(after)) {
+          for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) apply(before[key], after[key], [...path, key])
+        } else tx.set(path, after)
+      }
+      apply(document as unknown as Json, result.document as unknown as Json, [])
+      for (const entry of (params.layout ?? []) as JsonObject[]) {
+        const path = ['view', ...(entry.path as string[])]
+        if (entry.remove === true) tx.remove(path)
+        else tx.set(path, entry.value!)
+      }
+      return result.diagnostics.map((entry) => entry.severity === 'error' && entry.code.startsWith('import.join.')
+        ? { ...entry, severity: 'warning' as const } : entry)
+    },
+  }
 }
 
 export interface ImportedNodePackResolution {
@@ -795,6 +866,7 @@ function* importLitegraphSteps(
   /** Installed schemas; a frontend PrimitiveNode becomes one of their primitives. */
   schemas: Iterable<NodeSchema> = [],
   repeatLayout?: Parameters<typeof convertRepeatPairs>[4],
+  resume?: { readonly document: WorkflowDocument; readonly nodes: ReadonlySet<string> },
 ): Generator<void, ImportLitegraphResult> {
   const available = [...schemas]
   const primitives = available.filter((schema) => primitiveOf(schema) !== undefined)
@@ -836,11 +908,11 @@ function* importLitegraphSteps(
     const installed = resolve(type)
     return installed?.type === type ? installed : importSchemas.get(type)
   }, resolve)
-  const result = importLitegraphSubgraphs(ingress.value as JsonObject, (type) => {
+  const result = resume === undefined ? importLitegraphSubgraphs(ingress.value as JsonObject, (type) => {
     const schema = resolveForImport(type)
     return schema?.type === type ? schema : undefined
   }, (graph, localResolve, definitions) =>
-    importLitegraphGraph(graph, localResolve, definitions, upgrades, primitives))
+    importLitegraphGraph(graph, localResolve, definitions, upgrades, primitives)) : { document: resume.document, diagnostics: [] }
   if (!result.document) return result
   yield
   let document = result.document
@@ -848,12 +920,13 @@ function* importLitegraphSteps(
   const helperGroups: { graphId: string; nodeId: string; nodes: string[] }[] = []
   const replacements: NonNullable<ImportLitegraphResult['replacements']>[number][] = []
   for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
+    if (resume !== undefined && !resume.nodes.has(JSON.stringify([graph.id, node.id]))) continue
     if (ambiguous.has(node.type)) diagnostics.push(imp('warning', 'import.translation.ambiguous', `node ${node.id} ('${node.type}'): multiple registry replacements; original node kept for review`, {
       refs: [{ graphId: graph.id, nodeId: node.id }], data: { nodeName: node.title ?? resolveForImport(node.type)?.displayName ?? node.type },
     }))
   }
   const repeatRules = [...bySource].flatMap(([source, { rule }]) => isRepeatReplacementRule(rule) ? [{ ...rule, from: source }] : [])
-  const repeated = convertRepeatPairs(document, repeatRules, available, resolveForImport, repeatLayout)
+  const repeated = convertRepeatPairs(document, repeatRules, available, resolveForImport, repeatLayout, resume?.nodes)
   document = repeated.document
   diagnostics.push(...repeated.diagnostics)
   yield
@@ -867,10 +940,12 @@ function* importLitegraphSteps(
     convertLitegraphListConsumers(mutable, documentResolver(mutable as unknown as WorkflowDocument, resolveForImport), graphId,
       repeated.keptNodes.get(graphId))
   }
-  for (const graphId of Object.keys(document.graphs)) convertLists(graphId)
+  if (resume === undefined) for (const graphId of Object.keys(document.graphs)) convertLists(graphId)
   document = mutable as unknown as WorkflowDocument
   for (const [graphId, graph] of Object.entries(document.graphs)) {
-    const pending = Object.values(graph.nodes).map((node) => ({ nodeId: node.id as string, sources: [] as string[], sourceClass: node.type }))
+    const pending = Object.values(graph.nodes)
+      .filter((node) => resume === undefined || resume.nodes.has(JSON.stringify([graphId, node.id])))
+      .map((node) => ({ nodeId: node.id as string, sources: [] as string[], sourceClass: node.type }))
     for (let index = 0; index < pending.length; index++) {
       yield
       const { nodeId, sources, sourceClass } = pending[index]!
@@ -993,6 +1068,7 @@ function* importLitegraphSteps(
     const connectivity = buildGraphConnectivity(graph)
     for (const node of Object.values(graph.nodes)) {
       yield
+      if (resume !== undefined && !resume.nodes.has(JSON.stringify([graph.id, node.id]))) continue
       const schema = resolveForImport(node.type)
       if (schema === undefined) continue
       const saved = node.ext?.['importer.inputs']
@@ -1010,9 +1086,11 @@ function* importLitegraphSteps(
   }
   document = snapshots.result().doc
   yield
+  const ext: Record<string, Json> = { ...document.ext, 'importer.comfyWorkflow': ingress.value }
+  if (resume !== undefined) delete ext[INCOMPLETE_IMPORT_EXT_KEY]
   const retained = ownJson({ ...document,
-    lineage: `lg-${fnv1a(JSON.stringify(ingress.value))}` as WorkflowDocument['lineage'],
-    ext: { ...document.ext, 'importer.comfyWorkflow': ingress.value },
+    lineage: resume?.document.lineage ?? `lg-${fnv1a(JSON.stringify(ingress.value))}` as WorkflowDocument['lineage'],
+    ext,
   })
   if (!retained.ok) return { diagnostics: [...diagnostics, imp('error', 'import.notJson', `workflow provenance rejected: ${retained.reason}`)] }
   const shape = validateDocumentShape(retained.value)

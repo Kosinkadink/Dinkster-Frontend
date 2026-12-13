@@ -27,6 +27,8 @@
   "problemBox.importRerouteCycle": "A connection through reroutes loops back on itself. A connection was left out to break the loop.",
   "problemBox.importNodeUnavailable": "Not converted: Dinkster has no node for this.",
   "problemBox.importRulesUnavailable": "Not converted: conversion rules could not be loaded.",
+  "problems.nodes": "{count} nodes",
+  "problems.showNodes": "Show the {count} nodes",
   "problemBox.importNoMatch": "Not converted: no matching conversion is available.",
   "problemBox.importReviewAvailable": "Not converted: waiting for your review.",
   "problemBox.importNoMatchValue": "Not converted: no match while {input} is {value}.",

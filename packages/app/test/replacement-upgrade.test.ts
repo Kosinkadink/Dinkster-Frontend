@@ -141,6 +141,160 @@ describe('native open-time replacement', () => {
     expect(ambiguous.store.doc.graphs.g0!.nodes.n1!.type).toBe('AmbiguousSource')
   })
 
+  it('retries conversion rules in place without reopening the workflow or resetting personal edits', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+      Current: { body: [
+        { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] } },
+        { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['INT'] } },
+      ] },
+    } }))
+    backend.comfyTranslationsUnavailable.set(true)
+    expect(await app.openDocument({ nodes: [
+      { id: 1, type: 'OldAmount', title: 'First amount', pos: [100, 120], widgets_values: { oldAmount: 17 },
+        outputs: [{ name: 'oldValue', type: 'INT', links: [1] }] },
+      { id: 2, type: 'OldAmount', title: 'Second amount', pos: [400, 120], widgets_values: { oldAmount: 29 },
+        inputs: [{ name: 'oldAmount', type: 'INT', link: 1 }] },
+      { id: 3, type: 'NoRule', title: 'Keep this', pos: [700, 120], widgets_values: { other: 41 } },
+      { id: 4, type: 'OldAmount', title: 'Keep undecoded values', pos: [1000, 120], widgets_values: [61] },
+    ], links: [[1, 1, 0, 2, 0, 'INT']] }, 'Retry rules')).toEqual([])
+    const tab = app.activeTab()!
+    expect(tab.store.dispatch({ command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'n1', inputId: 'oldAmount', value: 53,
+    } }).ok).toBe(true)
+    const before = tab.store.doc
+    const fetch = vi.spyOn(backend.connection, 'fetchComfyTranslations').mockRejectedValueOnce(new Error('offline'))
+    await app.retryComfyTranslations(backend)
+    expect(tab.store.doc).toBe(before)
+    expect(backend.comfyTranslationsUnavailable.get()).toBe(true)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    fetch.mockImplementationOnce(async () => { await gate; return [{ schema: backend.registry.get()!.resolve('Current')!,
+      rule: { from: 'OldAmount', cases: [{ to: 'Current', inputs: { amount: { kind: 'copy', input: 'oldAmount' } },
+        outputs: { value: 'oldValue' } }] },
+    }] })
+    const pending = app.retryComfyTranslations(backend)
+    expect(backend.comfyTranslationsLoading.get()).toBe(true)
+    await app.retryComfyTranslations(backend)
+    expect(tab.store.dispatch({ command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'n1', inputId: 'oldAmount', value: 67,
+    } }).ok).toBe(true)
+    const edited = tab.store.doc
+    release()
+    await pending
+    await app.settleWorkflow(tab)
+    expect(app.activeTab()).toBe(tab)
+    expect(tab.store.doc.graphs.g0!.nodes.n1).toMatchObject({ type: 'Current', title: 'First amount', values: { amount: 67 } })
+    expect(tab.store.doc.graphs.g0!.nodes.n2).toMatchObject({ type: 'Current', title: 'Second amount', values: { amount: 29 } })
+    expect(tab.store.doc.graphs.g0!.nodes.n3).toEqual(before.graphs.g0!.nodes.n3)
+    expect(tab.store.doc.graphs.g0!.nodes.n4).toEqual(before.graphs.g0!.nodes.n4)
+    expect(Object.values(tab.store.doc.graphs.g0!.links)).toMatchObject([
+      { from: { node: 'n1', port: 'value' }, to: { node: 'n2', port: 'amount' } },
+    ])
+    expect(tab.store.doc.view).toEqual(before.view)
+    expect(app.problems.get().filter((entry) => entry.owner === tab.id && entry.code === 'schema.unresolvedType')
+      .map((entry) => entry.refs?.[0]?.nodeId)).toEqual(['n3', 'n4'])
+    expect(app.problems.get().filter((entry) => entry.owner === tab.id &&
+      entry.refs?.some((ref) => ref.nodeId === 'n1' || ref.nodeId === 'n2'))).toEqual([])
+    expect(backend.comfyTranslationsLoading.get()).toBe(false)
+    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes).toEqual(edited.graphs.g0!.nodes)
+    expect(tab.store.doc.graphs.g0!.links).toEqual(edited.graphs.g0!.links)
+    await app.settleWorkflow(tab)
+    expect(tab.store.doc.graphs.g0!.nodes).toEqual(edited.graphs.g0!.nodes)
+
+    const join = { schema: backend.registry.get()!.resolve('Current')!, rule: {
+      kind: 'join' as const, from: 'OldPass', apply: 'automatic' as const,
+      sourceBody: [
+        { kind: 'input', id: 'oldAmount', type: { kind: 'concrete', types: ['INT'] } },
+        { kind: 'output', id: 'oldValue', type: { kind: 'concrete', types: ['INT'] } },
+      ], joins: [{ input: 'oldAmount', output: 'oldValue' }],
+    } }
+    const legacy = { nodes: [
+      { id: 0, type: 'Current', pos: [-200, 120], widgets_values: { amount: 17 },
+        outputs: [{ name: 'value', type: 'INT', links: [2] }] },
+      { id: 1, type: 'OldPass', title: 'Source pass', pos: [100, 120], widgets_values: [],
+        inputs: [{ name: 'oldAmount', type: 'INT', link: 2 }],
+        outputs: [{ name: 'oldValue', type: 'INT', links: [1] }] },
+      { id: 2, type: 'Current', pos: [400, 120], widgets_values: { amount: -3 },
+        inputs: [{ name: 'amount', type: 'INT', link: 1 }] },
+    ], links: [[1, 1, 0, 2, 0, 'INT'], [2, 0, 0, 1, 0, 'INT']] }
+    backend.comfyTranslations.set([join])
+    backend.comfyTranslationsUnavailable.set(false)
+    expect(await app.openDocument(legacy, 'Index available')).toEqual([])
+    const first = app.activeTab()!
+    await app.settleWorkflow(first)
+    const expected = first.store.doc
+    expect(expected.graphs.g0!.nodes.n1).toBeUndefined()
+    expect(expected.graphs.g0!.nodes.n0!.values.amount).toBe(17)
+    expect(Object.values(expected.graphs.g0!.links)).toMatchObject([
+      { from: { node: 'n0', port: 'value' }, to: { node: 'n2', port: 'amount' } },
+    ])
+    backend.comfyTranslations.set([])
+    backend.comfyTranslationsUnavailable.set(true)
+    expect(await app.openDocument(legacy, 'Index unavailable')).toEqual([])
+    const incomplete = app.activeTab()!
+    const saved = incomplete.store.doc
+    expect(saved.ext?.['importer.incompleteTranslation']).toEqual([['g0', 'n1', 'OldPass']])
+    fetch.mockResolvedValueOnce([join])
+    await app.retryComfyTranslations(backend)
+    await app.settleWorkflow(incomplete)
+    expect(incomplete.store.doc).toEqual(expected)
+    expect(app.problems.get().filter((entry) => entry.owner === incomplete.id)).toEqual([])
+    expect(app.undoAdjustments(incomplete.id)).toBe(true)
+    expect(incomplete.store.doc.graphs).toEqual(saved.graphs)
+    fetch.mockResolvedValueOnce([join])
+    await app.retryComfyTranslations(backend)
+    expect(incomplete.store.doc.graphs).toEqual(saved.graphs)
+    expect(app.problems.get().find((entry) => entry.owner === incomplete.id && entry.data?.['nodeType'] === 'OldPass')
+      ?.data?.['conversionDecline']).toEqual({ kind: 'unavailable' })
+    expect(await app.openDocument(saved, 'Saved native document')).toEqual([])
+    const native = app.activeTab()!
+    await app.settleWorkflow(native)
+    const nativeBefore = native.store.doc
+    fetch.mockResolvedValueOnce([join])
+    await app.retryComfyTranslations(backend)
+    await app.settleWorkflow(native)
+    expect(native.store.doc).toBe(nativeBefore)
+
+    const { Window } = await import('happy-dom')
+    vi.stubGlobal('document', new Window().document)
+    const input = (id: string, type = 'INT') => ({ kind: 'input' as const, id, type: { kind: 'concrete' as const, types: [type] } })
+    const output = (id: string, type = 'INT') => ({ kind: 'output' as const, id, type: { kind: 'concrete' as const, types: [type] } })
+    const repeat = { schema: backend.registry.get()!.resolve('Current')!, rule: {
+      kind: 'repeat' as const, from: 'Close', open: 'Open', pairing: { kind: 'link' as const, input: 'flow', output: 'flow' },
+      openBody: [output('flow', 'FLOW_CONTROL'), output('value')],
+      sourceBody: [input('flow', 'FLOW_CONTROL'), input('processed'), output('result')],
+      cases: [{ when: { kind: 'inputTypeIs' as const, node: 'close' as const, input: 'processed', type: 'INT' },
+        repeat: { count: { kind: 'constant' as const, value: 3 }, index: [{ node: 'open' as const, output: 'value' }],
+          outputs: [{ id: 'result', source: { node: 'close' as const, input: 'processed' }, mode: 'last' as const,
+            target: { node: 'close' as const, output: 'result' } }] } }, { unsupported: 'The source kind is not proved.' }],
+    } }
+    const loop = { nodes: [
+      { id: 1, type: 'Open', pos: [100, 120], widgets_values: [], outputs: [{ name: 'flow' }, { name: 'value' }] },
+      { id: 2, type: 'Current', pos: [400, 120], inputs: [{ name: 'amount', link: 2 }], outputs: [{ name: 'value' }] },
+      { id: 3, type: 'Close', pos: [700, 120], widgets_values: [],
+        inputs: [{ name: 'flow', link: 1 }, { name: 'processed', link: 3 }], outputs: [{ name: 'result' }] },
+      { id: 4, type: 'Current', pos: [1000, 120], inputs: [{ name: 'amount', link: 4 }] },
+    ], links: [[1, 1, 0, 3, 0, 'FLOW_CONTROL'], [2, 1, 1, 2, 0, 'INT'], [3, 2, 0, 3, 1, 'INT'], [4, 3, 0, 4, 0, 'INT']] }
+    backend.comfyTranslations.set([repeat])
+    expect(await app.openDocument(loop, 'Loop index available')).toEqual([])
+    const initialLoop = app.activeTab()!
+    await app.settleWorkflow(initialLoop)
+    expect(initialLoop.store.doc.graphs.g0!.nodes.n3!.region, JSON.stringify(app.problems.get().filter((entry) => entry.owner === initialLoop.id)))
+      .toMatchObject({ kind: 'repeat' })
+    expect(Object.values(initialLoop.store.doc.graphs.g0!.nodes.n3!.values)).toContain(3)
+    backend.comfyTranslations.set([])
+    backend.comfyTranslationsUnavailable.set(true)
+    expect(await app.openDocument(loop, 'Loop index unavailable')).toEqual([])
+    const lateLoop = app.activeTab()!
+    fetch.mockResolvedValueOnce([repeat])
+    await app.retryComfyTranslations(backend)
+    await app.settleWorkflow(lateLoop)
+    expect(lateLoop.store.doc).toEqual(initialLoop.store.doc)
+    expect(app.problems.get().filter((entry) => entry.owner === lateLoop.id)).toEqual([])
+  })
+
   it.each([false, true, 'pending', 'preparation'] as const)('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {
     const backend = app.backends.get()[0]!
     const catalog = { ...payload, packs: {
