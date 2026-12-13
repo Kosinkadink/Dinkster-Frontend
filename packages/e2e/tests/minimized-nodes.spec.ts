@@ -239,6 +239,8 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'target')?.layout.minimized)).toBe(true)
 
   const minimized = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
@@ -307,6 +309,9 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
   expect(doc.view.graphs.g0!.nodes.source!.collapsed).toBe(true)
   expect(doc.view.graphs.g0!.nodes.target!.collapsed).toBe(true)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(batchRevision + 1)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.id === 'source' || node.id === 'target')
+    .map((node) => [node.id, node.layout.minimized]).sort())).toEqual([['source', true], ['target', true]])
   await page.keyboard.press('Alt+c')
   doc = await activeDoc(page)
   expect(doc.view.graphs.g0!.nodes.source!.collapsed).not.toBe(true)
@@ -351,10 +356,11 @@ test('minimized aggregate proxies are not link sources and compact body drops st
   await page.keyboard.press('Alt+c')
 
   await drag(page, await nodePoint(page, 'replacement', 'output'), await nodePoint(page, 'target', 'body'))
+  await expect.poll(async () => Object.values((await activeDoc(page)).graphs.g0!.links).some((link) =>
+    'node' in link.from && link.from.node === 'replacement' &&
+    'node' in link.to && link.to.node === 'target' && link.to.port === 'image')).toBe(true)
   let links = Object.values((await activeDoc(page)).graphs.g0!.links)
   expect(links).toHaveLength(2)
-  expect(links.some((link) => 'node' in link.from && link.from.node === 'replacement' &&
-    'node' in link.to && link.to.node === 'target' && link.to.port === 'image')).toBe(true)
 
   const proxy = await nodePoint(page, 'target', 'output')
   await page.mouse.move(proxy.x, proxy.y)
