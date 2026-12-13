@@ -206,6 +206,8 @@ test('node-opened asset lists keep screen size at every canvas zoom', async ({ p
     }, 'Load Image')
     app.dock.setOpen('right', false)
   })
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'image')?.layout.rows.some((row) => row.kind === 'widget'))
   const popup = page.locator('.dinkster-canvas-row-popup')
   let normal: { width: number; height: number } | undefined
   let normalField: { width: number; height: number } | undefined

@@ -57,6 +57,7 @@
 .asset-quick-model-rows:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .asset-chooser-files .asset-model-rows:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .dinkster-board-card-inputs:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.problem-box:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .dinkster-nav:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .dinkster-refusal > span:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .app-tooltip[data-scrollable] > [role='tooltip']:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
@@ -578,8 +579,10 @@ button.dinkster-row-main { cursor: pointer; }
   .dinkster-table-scroll[data-variant='quiet'] td:not(:first-child)::before { content: attr(data-label); flex: none; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 }
 .dinkster-menu { min-width: min(var(--dinkster-menu-width), calc(100vw - var(--dinkster-space-32))); padding: var(--dinkster-space-4); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); box-shadow: var(--dinkster-elevation-high); }
-.dinkster-menu:has(> .dinkster-scrollbar[data-axis='y']:not([hidden])) { padding-right: var(--dinkster-scrollbar-size); }
-.dinkster-menu-popover, .dinkster-select-list, .context-menu { transform-origin: top left; animation: dinkster-menu-arrival var(--dinkster-motion-menu-open) ease-out both; }
+.dinkster-menu:has(> .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.context-menu:has(> .dinkster-scrollbar[data-axis='y']:not([hidden])) { padding-right: var(--dinkster-scrollbar-size); }
+/* A completed transform animation must release the containing block of the fixed inside rails. */
+.dinkster-menu-popover, .dinkster-select-list, .context-menu { transform-origin: top left; animation: dinkster-menu-arrival var(--dinkster-motion-menu-open) ease-out backwards; }
 .dinkster-menu-popover[data-closing], .dinkster-select-list[data-closing], .context-menu[data-closing], .context-menu-cascade[data-closing] > .context-menu { pointer-events: none; animation: dinkster-menu-departure var(--dinkster-motion-menu-close) ease-out both; }
 @keyframes dinkster-menu-arrival { from { opacity: 0; transform: translateY(calc(-1 * var(--dinkster-motion-menu-offset))) scale(var(--dinkster-motion-menu-scale)); } to { opacity: 1; transform: none; } }
 @keyframes dinkster-menu-departure { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(calc(-1 * var(--dinkster-motion-menu-offset))) scale(var(--dinkster-motion-menu-scale)); } }

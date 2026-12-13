@@ -2347,6 +2347,33 @@ test('context menus keep 12 px sides, one label column and a check column only w
   ).toHaveScreenshot('context-menus.png')
 })
 
+test('an animated context menu keeps its scrollbar usable and its rows clear in a short pane', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/#context-menus')
+  const panel = page.getByTestId('context-menu-example-mixed').getByTestId('context-menu')
+  await panel.evaluate(async (element) => {
+    await Promise.all(element.getAnimations().map((animation) => animation.finished))
+    element.parentElement!.style.height = '160px'
+  })
+  await page.setViewportSize({ width: 1000, height: 900 })
+  await panel.scrollIntoViewIfNeeded()
+  const rail = panel.locator('.dinkster-scrollbar[data-axis="y"]')
+  await expect(rail).toBeVisible()
+  const thumb = rail.locator('.dinkster-scrollbar-thumb')
+  const start = (await thumb.boundingBox())!
+  const track = (await rail.boundingBox())!
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(start.x + start.width / 2, track.y + track.height, { steps: 5 })
+  await page.mouse.up()
+  const last = panel.locator('[data-item-id="delete"]')
+  await expect(last).toBeVisible()
+  const end = (await last.boundingBox())!
+  const viewport = (await panel.boundingBox())!
+  expect(end.y + end.height).toBeLessThanOrEqual(viewport.y + viewport.height)
+  expect(end.x + end.width).toBeLessThanOrEqual((await rail.boundingBox())!.x)
+})
+
 test('the canvas corner bar keeps one width right-justified under the minimap, its menus open straight above it, and Run sits on its teal fill beside a neutral runs list', async ({
   page,
 }) => {
