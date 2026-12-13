@@ -164,6 +164,7 @@ import {
   isPortEndpoint,
   planOccurrenceLinkMutation,
   samePortRef,
+  sameEndpoint,
   serializeSelection,
   serializeSurfaceSelections,
   exposedParameters,
@@ -3724,7 +3725,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   createEffect(on(() => palette() !== undefined, (open) => {
     if (open) props.app.searchCatalogRequests.set(props.app.searchCatalogRequests.get() + 1)
   }))
-  const [linkDoubleClickMenu, setLinkDoubleClickMenu] = createSolidSignal<{ x: number; y: number; context: LinkDoubleClickContext } | undefined>(undefined)
+  const [linkDoubleClickMenu, setLinkDoubleClickMenu] = createSolidSignal<{ x: number; y: number; context: LinkDoubleClickContext; valid: () => boolean } | undefined>(undefined)
   /**
    * When the link menu opened. A midpoint single click opens it on release,
    * so the second press of a habitual double-click lands on the backdrop
@@ -5702,11 +5703,31 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       },
       onLinkDoubleClick: (context, screenX, screenY) => {
         if (refuseFrozenEdit()) return
+        const tab = activeTab()
+        const link = renderer.getScene().links.find((link) => link.id === context.linkId)
+        if (!tab || !link) return
+        const graphId = currentGraphId(tab)
+        const pathKey = JSON.stringify(viewInstancePath(tab))
+        const targetGraphId = link.source?.graphId ?? graphId
+        const targetId = link.source?.id ?? link.id
+        const target = sceneBuildContext?.sourceDocument.graphs[targetGraphId]?.links[targetId]
+        const valid = (): boolean => {
+          const currentTab = activeTab()
+          if (currentTab?.id !== tab.id || currentGraphId(currentTab) !== graphId || JSON.stringify(viewInstancePath(currentTab)) !== pathKey) return false
+          if (target !== undefined) {
+            const current = currentTab.store.doc.graphs[targetGraphId]?.links[targetId]
+            return current !== undefined && sameEndpoint(current.from, target.from) && sameEndpoint(current.to, target.to)
+          }
+          const current = renderer.getScene().links.find((item) => item.id === link.id)
+          return current !== undefined && jsonSameValue(current.from as unknown as Json, link.from as unknown as Json) &&
+            jsonSameValue(current.to as unknown as Json, link.to as unknown as Json)
+        }
+        if (!valid()) return
         hideCanvasTooltips()
         closePalette()
         setMenu(undefined)
         linkMenuOpenedAt = performance.now()
-        setLinkDoubleClickMenu({ x: screenX, y: screenY, context })
+        setLinkDoubleClickMenu({ x: screenX, y: screenY, context, valid })
       },
       onLinkDropOnEmpty: (context, worldX, worldY) => {
         if (refuseFrozenEdit()) return // read-only view: no node adds
@@ -7676,7 +7697,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           openMenu.tab = tab
         }
       } else setMenu(undefined)
-      if (previousBuild?.key !== key || previousBuild.pathKey !== pathKey) setLinkDoubleClickMenu(undefined)
+      const linkMenu = untrack(linkDoubleClickMenu)
+      if (previousBuild?.key !== key || previousBuild.pathKey !== pathKey || linkMenu !== undefined && !linkMenu.valid()) setLinkDoubleClickMenu(undefined)
       const openController = untrack(controllerMenu)
       if (openController !== undefined) {
         const anchorAlive = openController.tab.id === tab.id && fieldNodes.some((node) =>
@@ -12046,12 +12068,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               <div class="link-menu-heading">{wireDescription(linkMenu.context, (registry() ?? keptRegistry())?.typeDisplayNames)}</div>
               <ProductButton icon={Plus} variant="ghost" size="compact" type="button" onClick={() => {
                 setLinkDoubleClickMenu(undefined)
-                void insertRerouteAt(linkMenu.context)
+                if (linkMenu.valid()) void insertRerouteAt(linkMenu.context)
               }}>Add reroute</ProductButton>
               <Show when={linkMenu.context.boundary !== true}>
               <ProductButton icon={Plus} variant="ghost" size="compact" type="button" onClick={() => {
                 setLinkDoubleClickMenu(undefined)
-                openSplicePalette(linkMenu.context)
+                if (linkMenu.valid()) openSplicePalette(linkMenu.context)
               }}>Insert node...</ProductButton>
               </Show>
             </div>

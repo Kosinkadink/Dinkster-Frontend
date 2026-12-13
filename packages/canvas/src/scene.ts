@@ -3813,9 +3813,8 @@ function missingLayout(
   const labels = Object.fromEntries(inputKeys.map((key, index) => [key,
     savedLabels[key] ?? (/^field_[0-9a-f]+$/.test(key) ? `Field ${index + 1}` : key),
   ]))
-  // Append unwired inputs without moving existing pins or their noodles.
-  const inputPorts = [...new Set([...connections.inputs.map((ref) => ref.port),
-    ...inputKeys.filter((key) => !Object.hasOwn(node.values ?? {}, key))])]
+  // Stored values own their input pin on the read-only value row.
+  const inputPorts = inputKeys.filter((key) => !Object.hasOwn(node.values ?? {}, key))
   const pairs = Math.max(inputPorts.length, connections.outputs.length)
   for (let i = 0; i < pairs; i++) {
     const inPort = inputPorts[i]
@@ -3865,7 +3864,7 @@ function missingLayout(
     const lines = text.split('\n')
     const height = tokens.rowHeight * lines.length
     rows.push({ kind: 'fallback', y, height, valueKey: key, label, text })
-    if (!inputPorts.includes(key)) pins.push({ portId: asPortId(key), label, direction: 'in',
+    pins.push({ portId: asPortId(key), label, direction: 'in',
       y: y + tokens.rowHeight / 2, type: unknownType, address: { port: key } })
     contentWidth = Math.max(
       contentWidth,

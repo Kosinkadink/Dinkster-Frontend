@@ -3900,27 +3900,44 @@ describe('node chrome paint on the live renderer', () => {
     expect(nodeBorder(running, node)?.strokeStyle).toBe(defaultTokens.stateColors.running)
   })
 
-  it('a fallback value row paints its stored key and value text', () => {
-    const base = fixtureScene('clean')
-    const scene: Scene = {
-      ...base,
-      nodes: base.nodes.map((n) =>
-        n.id === 'c1'
-          ? {
-              ...n,
-              missingSchema: true,
-              layout: {
-                ...n.layout,
-                rows: [{ kind: 'fallback' as const, y: n.layout.headerHeight, height: 24, valueKey: 'steps', label: 'steps', text: '20' }],
-                pins: [],
-              },
-            }
-          : n,
-      ),
-    }
-    const texts = paint(scene).filter((c) => c.method === 'fillText').map((c) => c.args[0])
-    expect(texts).toContain('steps')
-    expect(texts).toContain('20')
+  it('paints a kept wired value once beside its socket, dimmed, crossed out and not editable', () => {
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'kept-values', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Root', nextOrdinal: 3, nodes: {
+        source: { id: 'source', type: 'UnavailableSource', values: {} },
+        kept: { id: 'kept', type: 'UnavailableTarget', values: { loop_count: 0, unwired: 17 } },
+        sink: { id: 'sink', type: 'UnavailableSink', values: {} },
+      }, links: {
+        value: { id: 'value', from: { node: 'source', port: 'out' }, to: { node: 'kept', port: 'loop_count' } },
+        bare: { id: 'bare', from: { node: 'source', port: 'out' }, to: { node: 'kept', port: 'without_value' } },
+        output: { id: 'output', from: { node: 'kept', port: 'result' }, to: { node: 'sink', port: 'in' } },
+      }, nets: {}, reroutes: {} } },
+      view: { graphs: { g0: { nodes: {
+        source: { position: { x: 40, y: 40 } }, kept: { position: { x: 400, y: 40 } }, sink: { position: { x: 800, y: 40 } },
+      } } } },
+    }).document!
+    const scene = buildScene({ document, graphId: 'g0', resolve: () => undefined, tokens: defaultTokens, measure, widgetMeasure })
+    const kept = nodeOf(scene, 'kept')
+    const calls = paint(scene)
+    const text = calls.filter((call) => call.method === 'fillText')
+    expect(text.filter((call) => call.args[0] === 'loop_count')).toHaveLength(1)
+    const value = text.find((call) => call.args[0] === '0')!
+    expect(value).toMatchObject({ globalAlpha: 0.45 })
+    const pin = kept.layout.pins.filter((candidate) => candidate.direction === 'in' && candidate.portId === 'loop_count')
+    expect(pin).toHaveLength(1)
+    expect(value.args[2]).toBe(kept.y + pin[0]!.y)
+    const strikeIndex = calls.findIndex((call, index) => index > calls.indexOf(value) && call.method === 'stroke')
+    expect(calls[strikeIndex]).toMatchObject({ strokeStyle: defaultTokens.colors.value, globalAlpha: 0.45 })
+    expect(calls[strikeIndex - 2]).toMatchObject({ method: 'moveTo', args: [Number(value.args[1]) - 6, value.args[2]] })
+    expect(calls[strikeIndex - 1]).toMatchObject({ method: 'lineTo', args: [value.args[1], value.args[2]] })
+    expect(hitTest(scene, Number(value.args[1]) - 3, Number(value.args[2]))).toMatchObject({ kind: 'body', node: { id: 'kept' } })
+    expect(text.find((call) => call.args[0] === '17')).toMatchObject({ globalAlpha: 0.75 })
+    expect(kept.layout.pins).toEqual(expect.arrayContaining([
+      expect.objectContaining({ direction: 'in', portId: 'without_value' }),
+      expect.objectContaining({ direction: 'out', portId: 'result' }),
+    ]))
+    expect(scene.links).toHaveLength(3)
+    expect(document.graphs.g0!.nodes.kept!.values).toEqual({ loop_count: 0, unwired: 17 })
   })
 
   it('fits missing-type row text without squeezing it at natural and manual widths', () => {
