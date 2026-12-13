@@ -8096,7 +8096,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           return {
             sources: snapshot.result?.sources ?? new Map(),
             ...(snapshot.result?.estimates === undefined ? {} : { estimates: snapshot.result.estimates }),
-            media: snapshot.result?.media ?? new Map(),
+            // No media until the first answer: a waiting node can then tell "no answer yet" from "the last answer".
+            ...(snapshot.result === undefined ? {} : { media: snapshot.result.media ?? new Map() }),
             pending: snapshot.pending,
           }
         },

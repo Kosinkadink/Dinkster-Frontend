@@ -348,7 +348,7 @@ describe('represented output previews', () => {
     expect(pending.selectedInputPreviews['loader']).toBeUndefined()
     // An edit elsewhere leaves the last answer in place until the next one arrives.
     const held = deriveSceneOverlays({ ...representedBase(),
-      companionSources: () => ({ sources: new Map(), media: new Map([['loader', { outputs: new Map() }]]), pending: true }),
+      companionSources: () => ({ sources: new Map(), media: new Map(), pending: true }),
     })
     expect(held.previews['loader']).toEqual({ ...decoded, count: 1, state: 'estimate' })
     const ready = deriveSceneOverlays({ ...representedBase(),
