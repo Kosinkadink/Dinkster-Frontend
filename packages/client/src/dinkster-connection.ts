@@ -1119,6 +1119,7 @@ export type ModelFolderVisibility = 'always-on' | 'default-on' | 'opt-in'
 export interface ModelLocation {
   readonly id: string
   readonly path: string
+  readonly folderName?: string
   readonly mode: 'read' | 'readwrite'
   readonly visibility: ModelFolderVisibility
   readonly kind?: string
@@ -1150,6 +1151,7 @@ export interface ModelLocationChildren {
 /** One level of a folder the operator is about to add, read before it is saved. */
 export interface ModelFolderInspection {
   readonly path: string
+  readonly folderName?: string
   readonly knownKinds: readonly string[]
   readonly children: ModelFolderChildren
 }
@@ -1181,8 +1183,10 @@ function decodeModelLocationChildren(value: unknown, location: string, revision:
 }
 
 function decodeModelFolderInspection(value: unknown): ModelFolderInspection {
-  if (!record(value) || !nonemptyString(value['path'])) throw new Error('Malformed model folder children')
-  return { path: value['path'], ...decodeFolderChildren(value) }
+  if (!record(value) || !nonemptyString(value['path']) ||
+    (value['folderName'] !== undefined && typeof value['folderName'] !== 'string')) throw new Error('Malformed model folder children')
+  return { path: value['path'], ...(typeof value['folderName'] === 'string' ? { folderName: value['folderName'] } : {}),
+    ...decodeFolderChildren(value) }
 }
 
 export interface ModelVisibilityState {
@@ -1224,8 +1228,10 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
   const location = (raw: unknown): ModelLocation => {
     if (!record(raw) || !nonemptyString(raw['id']) || !nonemptyString(raw['path']) ||
       !oneOf(raw['mode'], ['read', 'readwrite']) || !oneOf(raw['visibility'], ['always-on', 'default-on', 'opt-in']) ||
+      (raw['folderName'] !== undefined && typeof raw['folderName'] !== 'string') ||
       (raw['kind'] !== undefined && typeof raw['kind'] !== 'string')) return invalid()
     return { id: raw['id'], path: raw['path'], mode: raw['mode'], visibility: raw['visibility'],
+      ...(typeof raw['folderName'] === 'string' ? { folderName: raw['folderName'] } : {}),
       ...(typeof raw['kind'] === 'string' ? { kind: raw['kind'] } : {}) }
   }
   if (settings['version'] !== 1 || (settings['downloadLocation'] !== null && !nonemptyString(settings['downloadLocation'])) ||
@@ -4392,7 +4398,8 @@ export class DinksterConnection {
   async updateModelSettings(settings: ModelSettings, revision: string): Promise<ModelSettingsState> {
     const query = new URLSearchParams({ project: this.project ?? 'default' })
     const res = await this.fetchFn(`${this.baseUrl}/api/models/settings?${query}`, {
-      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings, revision }),
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ settings: { ...settings, locations: settings.locations.map(({ folderName: _folderName, ...row }) => row) }, revision }),
     })
     if (res.status === 409) throw new RequestFailure('PUT', '/api/models/settings', 409)
     if (!res.ok) throw await requestFailure(res, 'error')

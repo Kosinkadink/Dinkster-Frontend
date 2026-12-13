@@ -974,6 +974,8 @@ describe('shared model management', () => {
     expect(JSON.parse(String(requested?.init?.body))).toEqual({ path: '/new models' })
     expect(inspected.path).toBe('/new models')
     expect(inspected.children.status).toBe('available')
+    payload = { ...listing, path: '/new models', folderName: 'new models' }
+    expect((await connection.inspectModelFolder('/new models')).folderName).toBe('new models')
     payload = { ...listing }
     await expect(connection.inspectModelFolder('/new models')).rejects.toThrow('Malformed model folder children')
 
@@ -998,6 +1000,15 @@ describe('shared model management', () => {
     await expect(connection.fetchModelSettings()).resolves.toEqual(state)
     expect(calls.at(-1)?.url).toBe('/engine/api/models/settings?project=work+%2F+client')
     await expect(connection.updateModelSettings(state.settings, state.revision)).resolves.toEqual(state)
+    expect(calls.at(-1)?.body).toEqual({ settings: state.settings, revision: 'revision-one' })
+    payload = { ...state,
+      settings: { ...state.settings, locations: state.settings.locations.map((row) => ({ ...row, folderName: 'model files' })) },
+      locations: state.locations.map((row) => ({ ...row, folderName: 'model files' })),
+    }
+    const named = await connection.fetchModelSettings()
+    expect(named.settings.locations[0]?.folderName).toBe('model files')
+    expect(named.locations[0]?.folderName).toBe('model files')
+    await connection.updateModelSettings(named.settings, named.revision)
     expect(calls.at(-1)?.body).toEqual({ settings: state.settings, revision: 'revision-one' })
     payload = { ...state, settings: { ...state.settings, readFoldersWhileRunning: true } }
     const loaded = await connection.fetchModelSettings()
