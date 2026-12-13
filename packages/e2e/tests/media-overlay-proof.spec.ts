@@ -376,6 +376,51 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
   expect(colored, 'a visible video excluded by the player cap keeps its poster').toBeGreaterThan(200)
 })
 
+test('node playback survives a discarded preview cache when returning from App view', async ({ page }, testInfo) => {
+  const clip = readFileSync(resolve(fixtureDir, 'visible-2s.webm'))
+  await page.route('**/api/values*', async (route) => {
+    const query = new URL(route.request().url()).searchParams
+    if (query.get('outputId') === 'webm' && query.has('rendition')) {
+      await route.fulfill({ contentType: 'video/webm', body: clip })
+    } else await serveValue(route)
+  })
+  await page.evaluate(() => {
+    window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false)
+    window.__dinksterTest!.app.settings.set('features.appView.enabled', true)
+  })
+  await installMediaProof(page)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: 0, scale: 1 }))
+  const preview = page.locator('.node-media-overlay[data-node-id="webm"]')
+  const video = preview.locator('video')
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThan(0)
+  const originalUrl = await video.getAttribute('src')
+  const position = preview.getByRole('slider', { name: 'Video position', exact: true })
+  await position.focus()
+  await page.keyboard.press('Home')
+  for (let index = 0; index < 73; index++) await page.keyboard.press('ArrowRight')
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeCloseTo(0.73, 2)
+  await preview.getByRole('button', { name: 'Loop video', exact: true }).click()
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.setTabEditorKind(app.activeTab()!.id, 'app')
+  })
+  await expect(preview).toHaveCount(0)
+  await expect(page.getByTestId('app-view')).toBeVisible()
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.setTabEditorKind(app.activeTab()!.id, 'graph')
+  })
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: 0, scale: 1 }))
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThan(0)
+  expect(await video.getAttribute('src')).not.toBe(originalUrl)
+  await page.mouse.move(0, 0)
+  await page.screenshot({ path: testInfo.outputPath('node-cache-return-dark.png'), animations: 'disabled' })
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeCloseTo(0.73, 2)
+  await expect(video).toHaveJSProperty('paused', true)
+  await expect(video).toHaveJSProperty('loop', false)
+})
+
 test('file drops over node players stay in the app and ignore nodes without file inputs', async ({ page }, testInfo) => {
   await installMediaProof(page)
   const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))

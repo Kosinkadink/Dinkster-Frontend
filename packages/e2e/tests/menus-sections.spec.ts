@@ -693,6 +693,8 @@ documentTest('clicking the section strip collapses; height shrinks; undo re-expa
 documentTest('noodle into a collapsed section stays anchored on the header row', async ({ page }) => {
   await openSectionedWorkflow(page)
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')))
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 's0')?.layout.boxes?.some((box) => box.id === 'adv' && box.closed) ?? false)).toBe(true)
 
   const anchored = await page.evaluate(() => {
     const r = window.__dinksterTest!.renderer!
