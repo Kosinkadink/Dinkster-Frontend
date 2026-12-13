@@ -315,7 +315,7 @@ it('shows known model preferences on another page while rechecking, but never fo
     expect(preference()?.disabled).toBe(true)
     reject(new Error('Recheck still unavailable'))
     await vi.waitFor(() => expect(root.textContent).toContain('Could not load'))
-    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry')!.click()
     const oldAnswer = finish
     connection.principalGeneration.set(1)
     expect(preference()).toBeNull()
