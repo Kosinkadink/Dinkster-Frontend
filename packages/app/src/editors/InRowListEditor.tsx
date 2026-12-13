@@ -1,23 +1,33 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup, untrack, type Component } from 'solid-js'
-import { effectiveWidgetDefault, formatWidgetValue, type Json } from '@dinkster/core'
+import { createStore, reconcile } from 'solid-js/store'
+import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, type Json } from '@dinkster/core'
+import { defaultTokens, presentedType } from '@dinkster/canvas'
 import type { MountSettings } from '@dinkster/client'
 import {
+  createPageLoad,
   CanvasListSideLink,
   CanvasRowList,
+  ProductRepeatChoiceLabel,
   CanvasSidePart,
   canvasListLayout,
   canvasListBox,
   type CanvasListAction,
+  type CanvasListLayout,
   type CanvasListOption,
   type CanvasListStatus,
 } from '@dinkster/ui'
 import { comboOptions } from '../app-view-rows.js'
-import { comboMenuEntries, comboRenderWindow, type ComboOption } from '../combo-search.js'
+import { comboMenuEntries, comboRenderWindow, type ComboOption, type ComboRenderWindow } from '../combo-search.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { createRemoteCombo } from './ComboEditorImplementation.js'
 import { ComboOptionsEditor } from './ComboOptionsEditor.js'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
+import { savePlacesRead, placeLabel } from '../storage-places.js'
+import X from 'lucide-solid/icons/x'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import Pencil from 'lucide-solid/icons/pencil'
 
 /**
  * What a declared lookup has for the open row, owned by the host. The list
@@ -58,7 +68,7 @@ const FAILURE_REASON: Readonly<Record<RowListLookupFailure, string>> = {
 export interface RowListLookup {
   readonly state: () => RowListLookupState
   /** The one request behind Refresh and Try again. */
-  readonly refresh: () => void
+  readonly refresh: () => unknown
 }
 
 type LookupProvider = (props: WidgetEditorImplementationProps) => RowListLookup | undefined
@@ -80,43 +90,56 @@ type Zone = { readonly kind: 'list' } | { readonly kind: 'action'; readonly id: 
  * on the row. A stored value missing from the options is kept and marked in
  * the side part, never added as an option.
  */
-export const InRowListImplementation: Component<WidgetEditorImplementationProps> = (props) => {
+export const InRowListImplementation: Component<WidgetEditorImplementationProps & { multiple?: boolean }> = (props) => {
   const host = props.editor
   const ed = host.ed
   const spec = ed.spec!
-  const inRow = ed.inRow!
+  const repeatPin = ed.target.kind === 'input' ? ed.target.repeatPin : undefined
+  const label = ed.label || repeatPin?.side || ''
+  const repeatColor = repeatPin === undefined ? undefined : presentedType(defaultTokens, repeatPin.type ?? { kind: 'wildcard' }).color
+  const multi = props.multiple === true
+  const inRow: NonNullable<typeof ed.inRow> = ed.inRow ?? {
+    look: 'original',
+    get nodeTop() { return ed.rect.y },
+    get nodeBottom() { return ed.rect.y + ed.rect.height },
+    storedAtOpen: ed.initial ?? null,
+  }
   const bounds = visibleCanvas(host.boundary)
   const message = useAppMessage()
   const mount = ed.viewId === 'core.mount'
-  const [mountSettings, setMountSettings] = createSignal<MountSettings>()
-  const [mountFailed, setMountFailed] = createSignal(false)
+  const mounts = createPageLoad<MountSettings>()
+  const mountSettings = mounts.value
   let live = true
   onCleanup(() => { live = false })
-  let mountRequest = 0
   const loadMounts = (): void => {
-    const request = ++mountRequest
-    setMountSettings(undefined)
-    setMountFailed(false)
     const backend = host.app.backendForTab(ed.tab)
-    if (backend.protocol !== 'dinkster') { setMountFailed(true); return }
-    void backend.connection.fetchMountSettings().then((settings) => {
-      if (live && request === mountRequest) setMountSettings(settings)
-    }).catch(() => {
-      if (live && request === mountRequest) setMountFailed(true)
-    })
+    void mounts.load(backend.protocol === 'dinkster' ? savePlacesRead(backend.connection)
+      : () => Promise.reject(new Error('Mounts unavailable')), { retainValue: backend.protocol === 'dinkster' })
   }
   if (mount) {
     loadMounts()
-    const stop = host.app.backendForTab(ed.tab).connection.onMountsChanged(loadMounts)
-    onCleanup(stop)
+    const connection = host.app.backendForTab(ed.tab).connection
+    onCleanup(connection.onMountsChanged(loadMounts))
+    onCleanup(connection.principalGeneration.subscribe(loadMounts))
   }
 
   const declared = comboOptions(spec)
   const [authoredOptions, setAuthoredOptions] = createSignal<readonly ComboOption[]>()
-  // A press's Pick brings its list's state with it; Try again asks the
-  // press's lookup again, which opens the list anew with its answer.
+  // A press's Pick updates its list in place so retry keeps the filter and focus.
   const pickList = ed.target.kind === 'local' ? ed.target.list : undefined
-  const remote = spec.remote === undefined ? undefined : createRemoteCombo(props)
+  const [selectedValues, setSelectedValues] = createSignal<Json[]>(Array.isArray(ed.initial) ? ed.initial : [])
+  let selectionGeneration = 0
+  if (multi && ed.target.kind === 'input') {
+    const target = ed.target
+    onCleanup(ed.tab.store.document.subscribe((doc) => {
+      const value = doc.graphs[target.familyOwner?.graphId ?? ed.graphId]?.nodes[target.familyOwner?.nodeId ?? target.nodeId]
+        ?.values[target.familyOwner?.valueKey ?? target.valueKey] ?? effectiveWidgetDefault(spec)
+      const values = Array.isArray(value) ? value : []
+      if (!jsonSameValue(selectedValues(), values)) selectionGeneration++
+      setSelectedValues(values)
+    }))
+  }
+  const remote = spec.remote === undefined ? undefined : createRemoteCombo(props, multi, () => selectionGeneration)
   const lookup: RowListLookup | undefined = (remote === undefined ? undefined : {
     state: (): RowListLookupState => {
       const state = remote.remote()
@@ -129,17 +152,26 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   }) ?? lookupProvider?.(props) ?? (pickList === undefined ? undefined : {
     state: () => pickList.state === 'failed'
       ? { kind: 'unavailable', reason: 'failed', refreshing: false }
-      : pickList.state === 'paused' ? { kind: 'paused', options: declared } : { kind: 'stale', options: declared, refreshing: false },
-    refresh: () => { pickList.retry?.(); props.close() },
+      : pickList.state === 'paused' ? { kind: 'paused', options: pickList.options } : { kind: pickList.state, options: pickList.options, refreshing: false },
+    refresh: () => pickList.retry?.(),
   })
-  const lookupState = (): RowListLookupState | undefined => lookup?.state()
+  const [retryState, setRetryState] = createSignal<RowListLookupState>()
+  const lookupState = (): RowListLookupState | undefined => retryState() ?? lookup?.state()
+  const retryLookup = async () => {
+    if (retryState() || !lookup) return
+    const state = lookup.state()
+    if (state.kind !== 'stale' && state.kind !== 'unavailable') return
+    setRetryState({ ...state, refreshing: true })
+    try { await lookup.refresh() }
+    finally { setRetryState(undefined) }
+  }
   const stored = mount ? ed.initial ?? '' : ed.initial
   const options = createMemo<readonly ComboOption[]>(() => {
     if (mount) {
       const settings = mountSettings()
       if (settings === undefined) return []
       const ready = settings.mounts.filter((entry) => entry.mode === 'readwrite' && entry.state === 'ready' && !entry.saveError)
-      const available = ready.map((entry) => ({ value: entry.id, label: entry.id }))
+      const available = ready.map((entry) => ({ value: entry.id, label: placeLabel(message, entry) }))
       return [
         ...(typeof stored === 'string' && stored !== '' && !ready.some((entry) => entry.id === stored)
           ? [{ value: stored, label: stored, info: message('mountWidget.notAvailable') }] : []),
@@ -153,9 +185,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     if (state.kind === 'paused') return state.options ?? []
     return []
   })
-  const isStored = (option: ComboOption): boolean => option.value === stored
+  const isStored = (option: ComboOption): boolean => multi
+    ? selectedValues().some((value) => jsonSameValue(value, option.value)) : option.value === stored
   const storedOption = (): ComboOption | undefined => options().find(isStored)
-  const missing = (): boolean => !mount && stored !== undefined && stored !== null && storedOption() === undefined &&
+  const missing = (): boolean => !mount && (multi
+    ? selectedValues().some((value) => !options().some((option) => jsonSameValue(option.value, value)))
+    : stored !== undefined && stored !== null && storedOption() === undefined) &&
     (lookupState() === undefined || ['ready', 'stale', 'paused'].includes(lookupState()!.kind))
 
   const [query, setQuery] = createSignal('')
@@ -182,29 +217,45 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     return entries()[index - (back() ? 1 : 0)]
   }
   setHighlight(savedIndex() ?? (count() > 0 ? 0 : undefined))
-  createEffect(on(options, () => {
-    if (highlightedValue === undefined) return
-    const found = entries().findIndex((entry) => entry.kind === 'option' && entry.option.value === highlightedValue)
-    setHighlight(found >= 0 ? found + (back() ? 1 : 0) : savedIndex() ?? (count() > 0 ? 0 : undefined))
-  }, { defer: true }))
-  // An answer that arrives after opening highlights the saved entry, or the first.
-  createEffect((previous: number | undefined) => {
+  createEffect(on([options, count], () => {
     const total = count()
-    if (previous === 0 && total > 0 && highlight() === undefined) setHighlight(savedIndex() ?? 0)
-    else if (highlight() !== undefined && highlight()! >= total) setHighlight(total > 0 ? total - 1 : undefined)
-    return total
-  }, count())
+    const found = highlightedValue === undefined ? -1
+      : entries().findIndex((entry) => entry.kind === 'option' && entry.option.value === highlightedValue)
+    setHighlight(found >= 0 ? found + (back() ? 1 : 0)
+      : total > 0 ? Math.min(highlight() ?? savedIndex() ?? 0, total - 1) : undefined)
+  }, { defer: true }))
   const [zone, setZone] = createSignal<Zone>({ kind: 'list' })
 
-  const window = createMemo(() => comboRenderWindow(count(), highlight() ?? 0), undefined, {
-    equals: (a, b) => a.start === b.start && a.end === b.end,
+  const window = createMemo<ComboRenderWindow, undefined>((previous) => {
+    const total = count()
+    const index = highlight() ?? 0
+    if (previous !== undefined && previous.end + previous.hiddenAfter === total &&
+      index >= previous.start && index < previous.end) return previous
+    return comboRenderWindow(total, index)
+  }, undefined, {
+    equals: (a, b) => a.start === b.start && a.end === b.end && a.hiddenAfter === b.hiddenAfter,
   })
-  const label = (option: ComboOption): string => option.label
   const duplicates = createMemo(() => {
     const seen = new Map<string, number>()
     for (const option of options()) seen.set(option.label, (seen.get(option.label) ?? 0) + 1)
     return seen
   })
+  const listOption = (option: ComboOption, index: number, searching: boolean): CanvasListOption => {
+    const parts = [searching ? option.folder : undefined, mount ? undefined : option.info].filter((part): part is string => part !== undefined && part !== '')
+    // Two options with one label and nothing else to tell them apart show their values.
+    if (parts.length === 0 && (duplicates().get(option.label) ?? 0) > 1) parts.push(JSON.stringify(option.value))
+    return {
+      key: `option:${mount || remote !== undefined ? JSON.stringify(option.value) : index}`,
+      label: option.label,
+      ...(repeatPin === undefined ? {} : {
+        labelContent: <ProductRepeatChoiceLabel value={String(option.value)} label={option.label} color={repeatColor!}
+          shape={option.value === 'last' || option.value === 'element' ? 'circle' : 'diamond'} />,
+      }),
+      ...(mount && option.info !== undefined ? { suffix: option.info } : {}),
+      ...(parts.length > 0 ? { detail: parts.join(' / ') } : {}),
+      ...(isStored(option) ? { saved: true } : {}),
+    }
+  }
   const listed = createMemo<readonly CanvasListOption[]>(() => {
     const all: CanvasListOption[] = []
     if (back()) all.push({ key: 'back', label: message('choiceList.parent'), kind: 'back' })
@@ -214,33 +265,26 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
         all.push({ key: `folder:${entry.path.join('/')}`, label: entry.label, kind: 'folder' })
         return
       }
-      const option = entry.option
-      const parts = [searching ? option.folder : undefined, mount ? undefined : option.info].filter((part): part is string => part !== undefined && part !== '')
-      // Two options with one label and nothing else to tell them apart show their values.
-      if (parts.length === 0 && (duplicates().get(option.label) ?? 0) > 1) parts.push(JSON.stringify(option.value))
-      all.push({
-        key: `option:${index}`,
-        label: label(option),
-        ...(mount && option.info !== undefined ? { suffix: option.info } : {}),
-        ...(parts.length > 0 ? { detail: parts.join(' / ') } : {}),
-        ...(isStored(option) ? { saved: true } : {}),
-      })
+      all.push(listOption(entry.option, index, searching))
     })
     return all
   })
-  const shown = createMemo(() => listed().slice(window().start, window().end))
+  const [shown, setShown] = createStore<CanvasListOption[]>([])
+  createEffect(() => setShown(reconcile(listed().slice(window().start, window().end), { key: 'key' })))
   const target = ed.target
-  const focusRow = (): void => {
-    if (target.kind === 'input') host.focusRow?.({ nodeId: target.nodeId, valueKey: target.valueKey })
-  }
-  const [picked, setPicked] = createSignal<string>()
-  const store = (value: Json, text: string): void => {
+  const store = (value: Json): void => {
     if (props.commitPending()) return
-    if (value === stored) { props.close(); focusRow(); return }
-    setPicked(text)
-    void props.commitValue(mount && value === '' ? null : value).then((closed) => {
-      if (closed || !live) focusRow()
-    })
+    if (multi) {
+      void props.commitValue(value, false).then((accepted) => {
+        if (accepted && live && target.kind === 'local') {
+          selectionGeneration++
+          setSelectedValues(Array.isArray(value) ? value : [])
+        }
+      })
+      return
+    }
+    if (value === stored) { props.close(); return }
+    void props.commitValue(mount && value === '' ? null : value)
   }
   const openFolder = (path: readonly string[]): void => {
     setFolder(path)
@@ -251,7 +295,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     if (entry === undefined) return
     if (entry.kind === 'back') openFolder(folder().slice(0, -1))
     else if (entry.kind === 'folder') openFolder(entry.path)
-    else store(entry.option.value, entry.option.label)
+    else {
+      const value = entry.option.value
+      store(multi ? isStored(entry.option)
+        ? selectedValues().filter((item) => !jsonSameValue(item, value))
+        : [...selectedValues(), value] : value)
+    }
   }
 
   const [authoring, setAuthoring] = createSignal(false)
@@ -264,31 +313,30 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const actions = createMemo<CanvasListAction[]>(() => {
     const list: CanvasListAction[] = []
     if (query().trim() !== '' && entries().length === 0 && options().length > 0)
-      list.push({ id: 'clear', label: message('choiceList.clearFilter'), onClick: () => { setQuery(''); setHighlight(savedIndex() ?? 0) } })
+      list.push({ id: 'clear', label: message('choiceList.clearFilter'), icon: X, onClick: () => { setQuery(''); setHighlight(savedIndex() ?? 0) } })
     const state = lookupState()
     // After a failure, Try again stands where Refresh stood.
-    const tryAgain = (state?.kind === 'stale' || state?.kind === 'unavailable') && !state.refreshing
+    const tryAgain = state?.kind === 'stale' || state?.kind === 'unavailable'
     if (lookup !== undefined && state?.kind !== 'waiting' && state?.kind !== 'off' && !tryAgain &&
-      (remote === undefined || spec.remote?.refreshButton === true && !refreshing()))
-      list.push({ id: 'refresh', label: message('choiceList.refresh'), disabled: refreshing(), onClick: () => lookup.refresh() })
-    if (editable) list.push({ id: 'edit', label: message('choiceList.edit'), onClick: () => { inRow.handOff?.(); setAuthoring(true) } })
+      !refreshing() && (remote === undefined || spec.remote?.refreshButton === true))
+      list.push({ id: 'refresh', label: message('choiceList.refresh'), icon: RotateCw, onClick: () => lookup.refresh() })
+    if (editable) list.push({ id: 'edit', label: message('choiceList.edit'), icon: Pencil, onClick: () => { inRow.handOff?.(); setAuthoring(true) } })
     return list
   })
   const status = createMemo<CanvasListStatus | undefined>(() => {
-    if (props.commitPending() && picked() !== undefined) return { tone: 'busy', text: message('choiceList.storing', { value: picked()! }) }
-    if (mount) return mountFailed()
-      ? { tone: 'error', text: message('mountWidget.loadFailed'), action: { id: 'retry', label: message('common.tryAgain'), onClick: loadMounts } }
-      : mountSettings() === undefined ? { tone: 'busy', text: message('mountWidget.loading') } : undefined
+    if (mount) return mounts.error() !== undefined
+      ? { tone: 'error', text: message('mountWidget.loadFailed'), action: { id: 'retry', label: message('common.tryAgain'), icon: RotateCcw, retry: true, pending: mounts.pending(), onClick: loadMounts } }
+      : mounts.loading() ? { tone: 'busy', text: message('mountWidget.loading') } : undefined
     const state = lookupState()
     if (state === undefined || lookup === undefined) return undefined
-    const tryAgain = { id: 'retry', label: message('common.tryAgain'), disabled: refreshing(), onClick: () => lookup.refresh() }
+    const tryAgain = { id: 'retry', label: message('common.tryAgain'), icon: RotateCcw, retry: true, pending: refreshing(), onClick: retryLookup }
     switch (state.kind) {
       case 'waiting': return { tone: 'notice', text: message(state.check === true ? 'choiceList.checking' : 'choiceList.waiting', { input: state.input }) }
-      case 'loading': return { tone: 'busy', text: message('choiceList.loading') }
+      case 'loading': return remote !== undefined && !remote.loading() ? undefined : { tone: 'busy', text: message('choiceList.loading') }
       case 'off': return { tone: 'notice', text: message('choiceList.preview') }
       case 'paused': return { tone: 'notice', text: message('choiceList.paused') }
-      case 'unavailable': return state.refreshing ? { tone: 'busy', text: message('choiceList.loading') } : { tone: 'error', text: message(FAILURE_TEXT[state.reason]), action: tryAgain }
-      case 'stale': return state.refreshing ? { tone: 'busy', text: message('choiceList.refreshing') } : { tone: 'warning', text: message('choiceList.refreshFailed'), action: tryAgain }
+      case 'unavailable': return { tone: 'error', text: message(FAILURE_TEXT[state.reason]), action: tryAgain }
+      case 'stale': return { tone: 'warning', text: message('choiceList.refreshFailed'), action: tryAgain }
       case 'ready': return state.refreshing ? { tone: 'busy', text: message('choiceList.refreshing') } : undefined
     }
   })
@@ -302,11 +350,11 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   // The declared default, stored by its link even when the current options
   // do not hold it: a choice the person makes, checked like any other.
   // A press's Pick has nothing stored and no default.
-  const defaultValue = mount || (inRow.recordSelectionDepth ?? 0) > 0 || ed.target.kind === 'local' && stored === undefined
+  const defaultValue = repeatPin !== undefined || mount || (inRow.recordSelectionDepth ?? 0) > 0 || ed.target.kind === 'local' && stored === undefined
     ? undefined : effectiveWidgetDefault(spec)
   const storeDefault = (): void => {
     if (defaultValue === undefined) return
-    store(defaultValue as Json, formatWidgetValue(defaultValue, spec))
+    store(defaultValue as Json)
   }
 
   // Alt+Down walks the list, each action, the default link and the filter;
@@ -316,7 +364,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     ...(status()?.action !== undefined ? [{ kind: 'action' as const, id: status()!.action!.id }] : []),
     ...actions().map((action) => ({ kind: 'action' as const, id: action.id })),
     ...(defaultValue === undefined ? [] : [{ kind: 'default' as const }]),
-    { kind: 'filter' },
+    ...(repeatPin === undefined ? [{ kind: 'filter' as const }] : []),
   ]
   const sameZone = (a: Zone, b: Zone): boolean => a.kind === b.kind && (a.kind !== 'action' || (b.kind === 'action' && a.id === b.id))
   // An action that goes away once used, such as Clear filter, gives the keyboard back to the list.
@@ -381,7 +429,6 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     } else if (event.key === 'Escape') {
       event.preventDefault()
       props.close()
-      focusRow()
     } else if (event.key === 'Tab') {
       // Tab keeps the stored value and moves to the next or previous row.
       event.preventDefault()
@@ -404,7 +451,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   let frame!: HTMLDivElement
   const [cut, setCut] = createSignal<{ readonly label: string; readonly detail?: string }>()
   createEffect(() => {
-    void [highlight(), shown()]
+    void [highlight(), ...shown]
     queueMicrotask(() => {
       const active = frame?.querySelector<HTMLElement>('.dinkster-canvas-list-option[data-active="true"]')
       const name = active?.querySelector<HTMLElement>('.dinkster-canvas-list-label')
@@ -416,19 +463,64 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     })
   })
 
+  const [inspection, setInspection] = createSignal<readonly CanvasListOption[]>([])
+  const openingOptions = untrack((): readonly CanvasListOption[] => [
+    ...(options().some((option) => option.folder) ? [{ key: 'back', label: message('choiceList.parent'), kind: 'back' as const }] : []),
+    ...options().flatMap((option, index): CanvasListOption[] => [
+      listOption(option, index, false),
+      listOption(option, index, true),
+      ...(option.folder?.split('/').map((label) => ({ key: `folder:${label}`, label, kind: 'folder' as const })) ?? []),
+    ]),
+  ])
+  createEffect(() => {
+    const candidates = openingOptions
+    void bounds()
+    let disposed = false
+    const measure = (): void => {
+      if (disposed || !frame) return
+      const option = frame.querySelector<HTMLElement>('.dinkster-canvas-list-option')
+      const label = option?.querySelector<HTMLElement>('.dinkster-canvas-list-label')
+      if (!option || !label || option.clientWidth === 0) { setInspection([]); return }
+      const style = getComputedStyle(option)
+      const textStyle = getComputedStyle(label)
+      const context = document.createElement('canvas').getContext('2d')!
+      const labelFont = `${textStyle.fontWeight} ${textStyle.fontSize} ${textStyle.fontFamily}`
+      const detailFont = `${textStyle.fontWeight} ${style.getPropertyValue('--dinkster-type-metadata-size')} ${textStyle.fontFamily}`
+      const inset = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+      const glyph = parseFloat(style.getPropertyValue('--dinkster-space-12')) + parseFloat(style.gap)
+      setInspection(candidates.filter((candidate) => {
+        const width = option.clientWidth - inset - glyph * (Number(candidate.saved === true) + Number(candidate.kind === 'folder' || candidate.kind === 'back'))
+        context.font = labelFont
+        const name = context.measureText(candidate.label).width
+        context.font = detailFont
+        return Math.ceil(name + (candidate.suffix === undefined ? 0 : context.measureText(` ${candidate.suffix}`).width)) > width
+          || Math.ceil(context.measureText(candidate.detail ?? '').width) > width
+      }))
+    }
+    queueMicrotask(measure)
+    void document.fonts?.ready.then(measure)
+    onCleanup(() => { disposed = true })
+  })
+  const labels = createMemo(() => [...new Set(inspection().map((option) => option.label + (option.suffix === undefined ? '' : ` ${option.suffix}`)))])
+  const details = createMemo(() => [...new Set(inspection().flatMap((option) => option.detail === undefined ? [] : [option.detail]))])
   const side = createMemo(() => {
     const facts = [
-      ...(cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label }]),
-      ...(cut()?.detail === undefined ? [] : [{ key: message('choiceList.detail'), value: cut()!.detail! }]),
-      ...(missing() ? [{ key: message('choiceList.saved'), value: String(stored) }] : []),
       ...(defaultValue === undefined ? [] : [{
-        key: message('choiceList.default'),
+        key: message('fieldSide.fieldDefault'),
+        unbounded: true,
         value: (
           <CanvasListSideLink focused={zone().kind === 'default'} disabled={props.commitPending()} onClick={storeDefault}>
             {formatWidgetValue(defaultValue, spec)}
           </CanvasListSideLink>
         ),
       }]),
+      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: multi ? formatWidgetValue(selectedValues(), spec) : String(stored), unbounded: true, transient: true }] : []),
+      // Shown only while the highlighted option is cut short, so the side part
+      // keeps no empty room; known names reserve the widest of them meanwhile.
+      ...(cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, unbounded: true,
+        ...(labels().includes(cut()!.label) ? { alternatives: labels() } : { transient: true }) }]),
+      ...(cut()?.detail === undefined ? [] : [{ key: message('choiceList.detail'), value: cut()!.detail, unbounded: true,
+        ...(details().includes(cut()!.detail!) ? { alternatives: details() } : { transient: true }) }]),
     ]
     const state = lookupState()
     const problem = props.commitError()
@@ -452,6 +544,10 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const [headingSize, setHeadingSize] = createSignal({ width: 0, height: 0 }, {
     equals: (a, b) => a.width === b.width && a.height === b.height,
   })
+  const [opening, setOpening] = createSignal<{
+    layout: CanvasListLayout
+    heading: { width: number; height: number }
+  }>()
   const placement = createMemo(() => {
     const row = rowPlacement(
       { ...inRow, rect: ed.rect },
@@ -459,22 +555,25 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       bounds(),
       sideSize(),
     )
-    const local = row.scale / Math.max(1, row.scale)
-    const grow = inRow.look === 'flat-title' ? 1 : 0
-    const screen = canvasListBox(row.screen, bounds(), headingSize(), Math.max(1, row.scale))
-    const raised = (row.screen.y - screen.y) / Math.max(1, row.scale)
+    const screen = canvasListBox(repeatPin === undefined ? row.screen : { ...row.screen, width: 0 }, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
+    const layout = canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale, row.sideEdges, opening()?.layout)
     return {
       ...row,
       screen,
       rowWidth: screen.width / Math.max(1, row.scale),
-      ...canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale,
-        (inRow.nodeBottom - ed.rect.y) * local + grow + raised,
-        (ed.rect.y - inRow.nodeTop) * local - grow - raised, row.sideEdges),
+      ...layout,
+      layout,
     }
   })
+  createEffect(on(() => [host.viewport(), bounds()], () => {
+    setOpening(undefined)
+    // Resolve opening measurements before holding the list and its side in place.
+    const frame = requestAnimationFrame(() => setOpening({ layout: untrack(placement).layout, heading: untrack(headingSize) }))
+    onCleanup(() => cancelAnimationFrame(frame))
+  }))
   createEffect(() => { if (!authoring()) placeRow(frame, placement()) })
   // The field cannot be used while a pick is stored; a refusal gives it back.
-  let input: HTMLInputElement | undefined
+  let input: HTMLElement | undefined
   createEffect((wasPending: boolean) => {
     const pending = props.commitPending()
     if (wasPending && !pending && live) queueMicrotask(() => input?.focus())
@@ -501,10 +600,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
         data-lookup={lookupState()?.kind ?? 'static'}
       >
         <CanvasRowList
+          filter={repeatPin === undefined}
           look={inRow.look}
           rowWidth={placement().rowWidth}
+          rowScale={placement().rowScale}
           onHeadingSize={setHeadingSize}
-          label={ed.label}
+          label={label}
           query={query()}
           onQuery={onQuery}
           onKeyDown={onKeyDown}
@@ -513,13 +614,14 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
             element.setAttribute('aria-description', spec.widgetType)
             queueMicrotask(() => element.focus())
           }}
-          inputLabel={ed.label}
-          listLabel={message('choiceList.options', { label: ed.label })}
-          savedLabel={message('choiceList.saved')}
+          inputLabel={label}
+          listLabel={message('choiceList.options', { label })}
+          savedLabel={message('fieldSide.fieldSaved')}
           earlierLabel={(count) => message('choiceList.earlier', { count })}
           moreLabel={(count) => message('choiceList.more', { count })}
-          placeholder={message('choiceList.filter')}
-          options={shown()}
+          placeholder={multi ? formatWidgetValue(selectedValues(), spec) || message('choiceList.filter') : message('choiceList.filter')}
+          multiple={multi}
+          options={shown}
           {...(highlight() === undefined || zone().kind !== 'list' ? {} : { highlight: highlight()! - window().start })}
           onHighlight={(index) => { setZone({ kind: 'list' }); setHighlight(index + window().start) }}
           onPick={(index) => activate(index + window().start)}
@@ -531,11 +633,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           actions={actions()}
           {...(zone().kind === 'action' ? { focusedAction: (zone() as { id: string }).id } : {})}
           frozen={props.commitPending()}
-          zoomed={placement().scale > 1}
+          zoomed={placement().rowScale > 1}
           place={placement().place}
           sideTop={placement().sideTop}
           {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
           sideMaxWidth={placement().sideMaxWidth}
+          sideFullWidth={mount || lookup !== undefined}
           {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
           listPlace={placement().listPlace}
           {...(placement().listMaxHeight === undefined ? {} : { listMaxHeight: placement().listMaxHeight! })}

@@ -17,11 +17,14 @@ afterEach(() => {
 
 function mount(initial: SupervisorStatus, onRestart: () => Promise<void> = async () => undefined) {
   const [status, setStatus] = createSignal(initial)
+  const [recovery, setRecovery] = createSignal<'ready' | 'reconnecting' | 'restarting' | 'failed'>('ready')
+  const [catalogPending, setCatalogPending] = createSignal(false)
   const root = document.createElement('div')
   document.body.append(root)
-  unmount = render(() => <EngineRunControl status={status()} baseUrl="http://engine.test" onRestart={onRestart} />, root)
+  unmount = render(() => <EngineRunControl status={status()} recovery={recovery()} catalogPending={catalogPending()}
+    baseUrl="http://engine.test" onRestart={onRestart}>Run</EngineRunControl>, root)
   const button = (label: string) => [...root.querySelectorAll('button')].find((item) => item.textContent === label)!
-  return { root, setStatus, button }
+  return { root, setStatus, setRecovery, setCatalogPending, button }
 }
 
 describe('EngineRunControl', () => {
@@ -66,21 +69,36 @@ describe('EngineRunControl', () => {
   })
 
   it('tracks stopped, starting, failed and ready without retaining the failure reason', () => {
-    const { root, setStatus, button } = mount({ protocol: 1, state: 'stopped' })
+    const { root, setStatus, setRecovery, setCatalogPending, button } = mount({ protocol: 1, state: 'stopped' })
     expect(button('Start engine').disabled).toBe(false)
     setStatus({ protocol: 1, state: 'starting', progress: { done: 3, total: 8 } })
-    expect(root.textContent).toContain('Starting engine38%')
+    expect(root.textContent).toContain('Starting38%')
     expect(root.querySelector('button')).toBeNull()
     setStatus({ protocol: 1, state: 'starting' })
-    expect(root.textContent).toContain('Starting engine')
+    expect(root.textContent).toContain('Starting')
     expect(root.textContent).not.toContain('%')
     setStatus({ protocol: 1, state: 'starting', progress: { done: 0, total: 8 } })
-    expect(root.textContent).toContain('Starting engine0%')
+    expect(root.textContent).toContain('Starting0%')
     setStatus({ protocol: 1, state: 'failed', detail: 'engine exited with code 7' })
     button('Engine failed').click()
     expect(root.querySelector('[role="dialog"]')?.textContent).toContain('Engine exited with code 7')
     setStatus({ protocol: 1, state: 'ready' })
-    expect(root.textContent).toBe('')
+    expect(root.textContent).toBe('Run')
+    setCatalogPending(true)
+    expect(root.textContent).toContain('Starting')
+    expect(root.textContent).not.toContain('Run')
+    setCatalogPending(false)
+    setStatus({ protocol: 1, state: 'ready', progress: { done: 1, total: 4 } })
+    expect(root.textContent).toContain('Starting25%')
+    setStatus({ protocol: 1, state: 'ready' })
+    setRecovery('restarting')
+    expect(root.textContent).toContain('Restarting')
+    expect(root.textContent).not.toContain('Run')
+    setRecovery('failed')
+    expect(root.textContent).toBe('Not responding')
+    expect(root.querySelector('[role="dialog"]')).toBeNull()
+    setRecovery('ready')
+    expect(root.textContent).toBe('Run')
     setStatus({ protocol: 1, state: 'failed' })
     expect(root.querySelector('[role="dialog"]')).toBeNull()
   })

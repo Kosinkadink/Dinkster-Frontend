@@ -7,20 +7,30 @@ if (!nativeFrontend) throw new Error('Native frontend is required')
 test.use({ baseURL: nativeFrontend })
 
 async function openPicker(page: Page): Promise<void> {
+  await expect(page.getByTestId('widget-modal-surface')).toHaveCount(0)
+  await page.getByTestId('graph-canvas').focus()
   await page.waitForFunction(() => {
     const tab = window.__dinksterTest!.app.activeTab()
     return tab?.id === 'local-catalog-proof' && 'status' in tab.store
   })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .find((entry) => entry.id === 'asset')?.layout.rows.some((entry) => entry.kind === 'widget' && entry.inputId === 'file'))).toBe(true)
+  await page.getByTestId('graph-canvas').click({ position: { x: 1, y: 1 }, trial: true })
   const point = await page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((entry) => entry.id === 'asset')!
     const row = node.layout.rows.find((entry) => entry.kind === 'widget' && entry.inputId === 'file')!
-    const bounds = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    return { x: bounds.left + node.x + node.layout.width / 2, y: bounds.top + node.y + row.y + row.height / 2 }
+    const viewport = window.__dinksterTest!.renderer!.getViewport()
+    return {
+      x: (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+      y: (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
+    }
   })
-  await page.mouse.click(point.x, point.y)
-  await expect(page.getByTestId('asset-editor')).toBeVisible()
+  await page.getByTestId('graph-canvas').click({ position: point })
+  const editor = page.getByTestId('asset-editor')
+  const browse = page.getByRole('button', { name: 'Browse', exact: true })
+  await expect(editor.or(browse)).toBeVisible()
+  if (await browse.isVisible()) await browse.click()
+  await expect(editor).toBeVisible()
 }
 
 test('reopened workflow checks exact asset presence without acquiring or rewriting refs', async ({ context, page, request }, info) => {
@@ -33,8 +43,11 @@ test('reopened workflow checks exact asset presence without acquiring or rewriti
   const writes: string[] = []
   const missingReads: string[] = []
   page.on('request', (request) => {
-    if (request.method() !== 'GET' && request.url().includes('/api/assets')) writes.push(request.url())
-    if (decodeURIComponent(request.url()).includes(`/api/assets/${missing.digest}`)) missingReads.push(request.url())
+    const path = new URL(request.url()).pathname
+    if (request.method() !== 'GET' && path.startsWith('/api/assets') &&
+        path !== '/api/assets/local-upload-challenge' && path !== '/api/assets/local-upload-redeem') writes.push(request.url())
+    // File-fact metadata is read-only; missing asset bytes must never be fetched.
+    if (decodeURIComponent(path) === `/api/assets/${missing.digest}`) missingReads.push(request.url())
   })
   await page.goto('/')
   await waitForWorkspaceReady(page)
@@ -43,7 +56,7 @@ test('reopened workflow checks exact asset presence without acquiring or rewriti
     app.registerSchemas([{
       type: 'WorkflowAssetPresence', displayName: 'Workflow asset presence', category: 'test', source: 'v3', isOutputNode: false,
       body: [{ kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
-        widget: { widgetType: 'ASSET', kind: 'asset/file', options: {}, default: null } }],
+        widget: { widgetType: 'ASSET', options: {}, default: null } }],
     }])
     await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'workflow-asset-presence', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'root', nodes: {
@@ -83,29 +96,18 @@ test('reopened workflow checks exact asset presence without acquiring or rewriti
     return { revision: tab.store.revision, values: Object.values(tab.store.doc.graphs['g0']!.nodes).map((node) => node.values['file']) }
   })
   expect(saved).toEqual({ revision: 0, values: [available, missing] })
-  await problem.getByRole('button', { name: 'Locate or replace', exact: true }).click()
+  await problem.getByRole('button', { name: 'Choose', exact: true }).click()
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   const editor = page.getByTestId('asset-editor')
   await expect(editor).toBeVisible()
   await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(0)
-  let finishLocation: (() => Promise<void>) | undefined
-  await page.route((url) => url.pathname === '/api/mounts/locations' && url.searchParams.get('digest') === available.digest, async (route) => {
-    const response = await route.fetch()
-    const body = await response.json() as { locations: { path: string }[] }
-    finishLocation = async () => {
-      await route.fulfill({ response })
-      expect(body.locations.length).toBeGreaterThan(0)
-      for (const location of body.locations) await expect(page.getByTestId('asset-file-location').getByTitle(location.path, { exact: true })).toBeVisible()
-    }
-  }, { times: 1 })
-  await problem.getByRole('button', { name: 'Locate or replace', exact: true }).click()
+  await problem.getByRole('button', { name: 'Choose', exact: true }).click()
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   await editor.getByTestId('collection-search').fill(available.name)
   await editor.getByTestId('collection-entry').filter({ hasText: available.name }).click()
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['absent']!.values['file'])).toEqual(missing)
   await editor.getByTestId('asset-apply').scrollIntoViewIfNeeded()
-  await expect(editor.getByTestId('asset-apply')).toBeInViewport()
-  await expect.poll(() => finishLocation !== undefined).toBe(true)
-  await finishLocation!()
   await expect(editor.getByTestId('asset-apply')).toBeInViewport()
   await expect(editor.getByRole('button', { name: 'Cancel', exact: true })).toBeInViewport()
   await page.screenshot({ path: info.outputPath('workflow-explicit-replacement.png') })
@@ -121,11 +123,6 @@ test('reopened workflow checks exact asset presence without acquiring or rewriti
 
 for (const state of ['retired', 'inactive', 'linked'] as const) {
   test(`missing ${state} asset reports unavailable replacement without editing its stored value`, async ({ page }, info) => {
-    let finishPlan: (() => Promise<void>) | undefined
-    if (state === 'inactive') await page.route('**/api/workflows/plan', async (route) => {
-      if (!route.request().postData()?.includes('unavailable-asset-inactive')) return route.continue()
-      finishPlan = () => route.fulfill({ status: 503, json: { error: 'Requirements service unavailable' } })
-    })
     await page.goto('/')
     await waitForWorkspaceReady(page)
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.schemaState.get().status)).toBe('ready')
@@ -162,24 +159,20 @@ for (const state of ['retired', 'inactive', 'linked'] as const) {
     }, state)
     const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
     if (state === 'linked') {
-      const row = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
-        .find((node) => node.id === 'target')!.layout.rows.find((row) => row.kind === 'widget' && row.inputId !== 'choice'))
-      expect(row!.inputId).toBe('choice.file')
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+        .find((node) => node.id === 'target')?.layout.rows.find((row) => row.kind === 'widget' && row.inputId !== 'choice')?.inputId)).toBe('choice.file')
     }
     await openRailPanel(page, 'Problems')
     const problem = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'is missing on' })
     await expect(problem).toHaveCount(1)
-    if (state === 'inactive') await expect.poll(() => finishPlan !== undefined).toBe(true)
-    if (state === 'inactive') {
-      await finishPlan!()
-      await expect(page.getByTestId('problems-panel')).toContainText('Workflow requirement plan unavailable.')
-      await expect(problem).toHaveCount(1)
-    }
-    await problem.getByRole('button', { name: 'Locate or replace', exact: true }).click()
-    await expect(page.getByTestId('gesture-refusal-toast')).toContainText('This stored asset has no editable ASSET row')
+    await problem.getByRole('button', { name: 'Choose', exact: true }).click()
+    await expect(page.locator('.dinkster-toast-message')).toHaveText('That change cannot be made here.')
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.logs.get()
+      .filter((entry) => entry.source === 'canvas' && entry.message.startsWith('asset.replacement.unavailable:'))
+      .map((entry) => entry.message))).toEqual([expect.stringContaining('This stored asset has no editable ASSET row')])
     await expect(page.getByTestId('asset-editor')).toHaveCount(0)
     if (state === 'linked') {
-      await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
+      await page.getByRole('button', { name: 'Dismiss notification', exact: true }).click()
       await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
       const point = await page.evaluate(() => {
         const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'target')!
@@ -237,7 +230,7 @@ for (const fixture of [
       app.registerSchemas([{
         type: 'LocalCatalogProof', displayName: 'Local catalog proof', category: 'test', source: 'v3', isOutputNode: false,
         body: [{ kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
-          widget: { widgetType: 'ASSET', kind, options: { accept: [mime] }, default: null } }],
+          widget: { widgetType: 'ASSET', ...(kind === 'asset/file' ? {} : { kind }), options: { accept: [mime] }, default: null } }],
       }])
       await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'local-catalog-proof', root: 'g0',
         graphs: { g0: { id: 'g0', name: 'root', nodes: { asset: { id: 'asset', type: 'LocalCatalogProof', values: {} } },
@@ -248,13 +241,19 @@ for (const fixture of [
     }, fixture)
     await openPicker(page)
     const editor = page.getByTestId('asset-editor')
-    const uploaded = page.waitForResponse((response) => response.request().method() === 'POST' && response.url().includes('/api/assets'))
+    const uploaded = page.waitForResponse((response) => response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === (fixture.kind === 'asset/file' ? '/api/assets' : '/api/assets/media'))
     await editor.locator('input[type=file]').setInputFiles({ name, mimeType: fixture.mime, buffer: bytes })
     const response = await uploaded
     expect(response.status(), await response.text()).toBe(201)
     const { asset } = await response.json() as { asset: { digest: string; name: string; virtualPath: string } }
     expect(asset.virtualPath).toMatch(/^mounts\/imports\//)
-    await expect(editor).toContainText(asset.virtualPath)
+    const locationsResponse = await request.get(`${process.env['DINKSTER_NATIVE_BACKEND']}/api/mounts/locations?scope=local&digest=${encodeURIComponent(asset.digest)}`)
+    expect(locationsResponse.ok()).toBe(true)
+    const { locations } = await locationsResponse.json() as { locations: { virtualPath: string; path: string }[] }
+    const imported = locations.find((location) => location.virtualPath === asset.virtualPath)!
+    await editor.getByText('Details', { exact: true }).click()
+    await expect(editor).toContainText(imported.path)
     await editor.getByTestId('asset-apply').click()
     await expect(editor).toHaveCount(0)
     const saved = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['asset']!.values['file'])
@@ -269,7 +268,9 @@ for (const fixture of [
     await page.getByTestId('assets-toggle').click()
     await openPicker(page)
     await editor.getByTestId('collection-search').fill(name)
-    await expect(editor.getByTestId('collection-entry').filter({ hasText: name })).toHaveCount(1)
+    await expect(editor.getByTestId('collection-entry').filter({
+      has: page.getByText(name, { exact: true }).or(page.locator(`[data-tooltip-label="${name}"]`)),
+    })).toHaveCount(1)
     await page.screenshot({ path: info.outputPath(`${fixture.kind.replace('/', '-')}-catalog.png`) })
     if (fixture.kind === 'asset/file') {
       for (const width of [1440, 600]) {

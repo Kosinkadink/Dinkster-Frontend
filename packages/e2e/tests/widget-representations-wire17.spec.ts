@@ -116,7 +116,10 @@ test('schema default and user switch persist as view state without changing the 
     const current = structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc)
     await window.__dinksterTest!.app.openDocument(current, 'Wire 17 Reopened')
   })
-  await expect.poll(() => textRow(page).then((row) => row.representationId)).toBe('multiline')
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'clip')
+      ?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'value')?.representationId,
+  )).toBe('multiline')
   state = await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
     const view = tab.store.doc.view.graphs.g0!.nodes.clip as { views?: Record<string, string> }
@@ -189,10 +192,10 @@ test('schema default and user switch persist as view state without changing the 
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const current = structuredClone(app.activeTab()!.store.doc)
-    current.graphs.g0!.nodes.sink = { id: 'sink', type: 'dinkster.utilities.preview_any', values: {} }
+    current.graphs.g0!.nodes.sink = { id: 'sink', type: 'dinkster.utilities.preview', values: {} }
     const links = current.graphs.g0!.links as Record<string, unknown>
     links['l_value'] = {
-      id: 'l_value', from: { node: 'clip', port: 'STRING' }, to: { node: 'sink', port: 'source' },
+      id: 'l_value', from: { node: 'clip', port: 'STRING' }, to: { node: 'sink', port: 'input' },
     }
     await app.openDocument(current, 'Wire 17 Submission')
     await app.queue(app.activeTab()!)
@@ -202,7 +205,7 @@ test('schema default and user switch persist as view state without changing the 
     nodes: Record<string, { nodeType: string; inputs: Record<string, unknown> }>
   }
   expect(graph.nodes['clip']).toBeUndefined()
-  expect(graph.nodes['sink']?.inputs['source']).toEqual({ $typed: { type: 'STRING', value: 'canonical text' } })
+  expect(graph.nodes['sink']?.inputs['input']).toEqual({ $typed: { type: 'STRING', value: 'canonical text' } })
   expect(JSON.stringify(graph)).not.toContain('multiline')
 })
 
@@ -219,20 +222,31 @@ test('multiline preview expands with node height while representation, editor, a
       params: { graphId: tab.store.doc.root, nodeId: 'clip', inputId: 'value', value: text },
     })
   }, value)
+  await page.waitForFunction((value) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'clip')
+    return node?.node.values.value === value && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'value' && row.viewId === 'core.text')
+  }, value)
 
   const paintAt = async (width: number, height: number, attachment: string) => {
-    const proof = await page.evaluate(({ width, height }) => {
+    await page.evaluate(({ width, height }) => {
       const test = window.__dinksterTest!
       const tab = test.app.activeTab()!
       tab.store.dispatch({
         command: 'view.setNodeSize',
         params: { graphId: tab.store.doc.root, nodeId: 'clip', size: { width, height } },
       })
-      const calls: Array<{ text: string; y: number }> = []
+    }, { width, height })
+    await page.waitForFunction(({ width, height }) => {
+      const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'clip')
+      return node?.layout.width === width && node.layout.height === height
+    }, { width, height })
+    const proof = await page.evaluate(() => {
+      const test = window.__dinksterTest!
+      const calls: Array<{ text: string; x: number; y: number }> = []
       const restore = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
         const original = prototype.fillText
         prototype.fillText = function (text, x, y, maxWidth) {
-          calls.push({ text, y })
+          calls.push({ text, x, y })
           if (maxWidth === undefined) return original.call(this, text, x, y)
           return original.call(this, text, x, y, maxWidth)
         }
@@ -260,7 +274,7 @@ test('multiline preview expands with node height while representation, editor, a
           height: (node.layout.height + 16) * viewport.scale,
         },
       }
-    }, { width, height })
+    })
     await test.info().attach(attachment, {
       body: await page.screenshot({ clip: proof.clip, animations: 'disabled' }),
       contentType: 'image/png',
@@ -292,7 +306,9 @@ test('multiline preview expands with node height while representation, editor, a
   expect(fourthLineY - secondLineY).toBe(40)
   const wider = await paintAt(natural.width + 240, natural.height + 96, 'multiline-wider')
   expect(wider.rowHeight).toBe(taller.rowHeight)
-  expect(wider.calls.filter((call) => call.text === 'sixth line')).toHaveLength(1)
+  // Intersecting raster tiles repaint the same world-space text placement.
+  expect(new Set(wider.calls.filter((call) => call.text === 'sixth line')
+    .map((call) => `${call.x}/${call.y}`)).size).toBe(1)
 
   const point = await textRow(page)
   await page.mouse.click(point.x, point.y, { button: 'right' })
@@ -323,9 +339,9 @@ test('multiline preview expands with node height while representation, editor, a
     const tab = app.activeTab()!
     const exported = structuredClone(app.exportDocument(tab.id)!) as any
     const graph = exported.graphs.g0!
-    graph.nodes.sink = { id: 'sink', type: 'dinkster.utilities.preview_any', values: {} }
+    graph.nodes.sink = { id: 'sink', type: 'dinkster.utilities.preview', values: {} }
     graph.links.l_value = {
-      id: 'l_value', from: { node: 'clip', port: 'STRING' }, to: { node: 'sink', port: 'source' },
+      id: 'l_value', from: { node: 'clip', port: 'STRING' }, to: { node: 'sink', port: 'input' },
     }
     graph.nextOrdinal += 1
     exported.view.graphs.g0!.nodes.sink = { position: { x: 500, y: 300 } }
@@ -339,7 +355,7 @@ test('multiline preview expands with node height while representation, editor, a
   expect(exportedValue).toBe(value)
   const graph = submitted?.['graph'] as { nodes?: Record<string, { inputs?: Record<string, unknown> }> } | undefined
   expect(graph?.nodes?.['clip']).toBeUndefined()
-  expect(graph?.nodes?.['sink']?.inputs?.['source']).toEqual({ $typed: { type: 'STRING', value } })
+  expect(graph?.nodes?.['sink']?.inputs?.['input']).toEqual({ $typed: { type: 'STRING', value } })
   expect(JSON.stringify(graph)).not.toContain('representation')
   expect(JSON.stringify(graph)).not.toContain('multiline')
 })
@@ -357,12 +373,24 @@ test('in-node multiline editor tracks camera and keeps commit, cancel, and blur 
       command: 'node.setValue',
       params: { graphId: tab.store.doc.root, nodeId: 'clip', inputId: 'value', value: text },
     })
+  }, value)
+  await page.waitForFunction((value) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'clip')
+    return node?.node.values.value === value && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'value' && row.viewId === 'core.text')
+  }, value)
+  await page.evaluate(() => {
+    const test = window.__dinksterTest!
+    const tab = test.app.activeTab()!
     const node = test.renderer!.getScene().nodes.find((candidate) => candidate.id === 'clip')!
     tab.store.dispatch({
       command: 'view.setNodeSize',
       params: { graphId: tab.store.doc.root, nodeId: 'clip', size: { width: 300, height: node.layout.minHeight + 96 } },
     })
-  }, value)
+  })
+  await page.waitForFunction(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'clip')
+    return node?.layout.width === 300 && node.layout.height === node.layout.minHeight + 96
+  })
 
   const point = await textRow(page)
   await page.mouse.click(point.x, point.y)
@@ -395,7 +423,6 @@ test('in-node multiline editor tracks camera and keeps commit, cancel, and blur 
   expect(initialGeometry.actual).toEqual(initialGeometry.expected)
   const styles = await textarea.evaluate((element) => {
     const style = getComputedStyle(element)
-    const scrollbar = getComputedStyle(element, '::-webkit-scrollbar')
     return {
       fontFamily: style.fontFamily,
       fontSize: style.fontSize,
@@ -406,7 +433,6 @@ test('in-node multiline editor tracks camera and keeps commit, cancel, and blur 
       overflowX: style.overflowX,
       overflowY: style.overflowY,
       scrollbarWidth: style.scrollbarWidth,
-      webkitScrollbarWidth: scrollbar.width,
     }
   })
   expect(styles.fontFamily).toContain('Noto Sans')
@@ -417,8 +443,7 @@ test('in-node multiline editor tracks camera and keeps commit, cancel, and blur 
   expect(styles.borderTopWidth).toBe('0px')
   expect(styles.overflowX).toBe('hidden')
   expect(styles.overflowY).toBe('auto')
-  expect(styles.scrollbarWidth).toBe('auto')
-  expect(styles.webkitScrollbarWidth).toBe('6px')
+  expect(styles.scrollbarWidth).toBe('none')
 
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 55, y: -20, scale: 1.4 }))
   await expect.poll(geometry).not.toEqual(initialGeometry)

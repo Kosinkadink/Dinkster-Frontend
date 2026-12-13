@@ -17,6 +17,9 @@ async function identityViewport(page: Page): Promise<void> {
 
 /** Page coordinates of a node's header center (assumes identity viewport). */
 async function headerPoint(page: Page, nodeId: string): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((nodeId) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === nodeId),
+  nodeId, { timeout: 5000 })
   return page.evaluate((nodeId) => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()
@@ -209,7 +212,7 @@ test('rename a node with instant original-name provenance, equal-name clear, and
   )).toBe(true)
 
   await page.mouse.move(point.x, point.y)
-  await expect(page.getByTestId('app-tooltip')).toContainText(`Original: ${original}`, { timeout: 250 })
+  await expect(page.getByTestId('app-tooltip')).toContainText(`Renamed from ${original}`, { timeout: 250 })
 
   await page.mouse.click(...xy(point), { button: 'right' })
   await expect(menuItem(page, 'core.node.resetName')).toBeVisible()
@@ -275,7 +278,8 @@ test('Escape and outside click dismiss the menu without acting', async ({ page }
     const app = window.__dinksterTest!.app
     const document = structuredClone(app.activeTab()!.store.doc)
     document.graphs.g0!.nodes.n0!.type = 'dinkster.image.empty_image'
-    document.graphs.g0!.nodes.n1!.type = 'dinkster.image.preview_image'
+    document.graphs.g0!.nodes.n1!.type = 'dinkster.utilities.preview'
+    document.graphs.g0!.links.l2!.to = { node: 'n1', port: 'input' }
     return app.openDocument(document, 'Basic')
   })).toEqual([])
   await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
@@ -353,8 +357,8 @@ test('node color menu tints the selected nodes and Default clears in one undo st
   await openSubmenu(page, 'core.node.color')
   await expect(menuItem(page, 'core.node.color.default')).toHaveClass(/checked/)
   await menuItem(page, 'core.node.color.blue').click()
-  expect(await revision(page)).toBe(before + 1)
-  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+  await expect.poll(() => revision(page)).toBe(before + 1)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.id === 'n0' || node.id === 'n1')
     .map((node) => node.color))).toEqual(['#355c7d', '#355c7d'])
 
@@ -362,19 +366,78 @@ test('node color menu tints the selected nodes and Default clears in one undo st
   await openSubmenu(page, 'core.node.color')
   await expect(menuItem(page, 'core.node.color.blue')).toHaveClass(/checked/)
   await menuItem(page, 'core.node.color.default').click()
-  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.id === 'n0' || node.id === 'n1')
     .map((node) => node.color))).toEqual([undefined, undefined])
 
   await page.keyboard.press('Control+z')
-  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.id === 'n0' || node.id === 'n1')
     .map((node) => node.color))).toEqual(['#355c7d', '#355c7d'])
+})
+
+documentTest('row-opened submenus align their first row and move only to stay inside the canvas', {
+  annotation: { type: 'mock-name-dispatch' },
+}, async ({ page }, testInfo) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'menu-alignment', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { g0: { nodes: {} } } },
+    }, 'Menu alignment')
+    for (const [index, name] of ['First', 'Middle', 'Last'].entries()) {
+      app.menuRegistry.register({
+        id: `alignment.${index}`, targets: ['canvas'], group: ['00-alignment', '50-alignment', 'zz-alignment'][index]!,
+        resolve: () => [{
+          id: `alignment.${index}`, label: `${name} row`,
+          children: Array.from({ length: 6 }, (_, child) => ({
+            id: `alignment.${index}.${child}`, label: `Action ${child + 1}`,
+            action: { kind: 'host' as const, action: 'noop' },
+          })),
+        }],
+      })
+    }
+  })
+  const canvas = page.getByTestId('graph-canvas')
+  const bounds = (await canvas.boundingBox())!
+  for (const side of ['right', 'left', 'bottom'] as const) {
+    for (const index of [0, 1, 2]) {
+      await canvas.click({ button: 'right', position: {
+        x: side === 'left' ? bounds.width - 20 : 30,
+        y: side === 'bottom' ? bounds.height - 20 : 80,
+      } })
+      const owner = menuItem(page, `alignment.${index}`)
+      await owner.hover()
+      const child = page.getByTestId('context-submenu')
+      await expect(child).toBeVisible()
+      await expect.poll(async () => {
+        const parent = (await owner.boundingBox())!
+        const first = (await child.locator('.menu-item').first().boundingBox())!
+        const panel = (await child.boundingBox())!
+        const idealTop = parent.y - (first.y - panel.y)
+        const expectedTop = Math.min(Math.max(idealTop, bounds.y + 8), bounds.y + bounds.height - 8 - panel.height)
+        return [first.y - (expectedTop + first.y - panel.y), first.height - parent.height]
+      }).toEqual([0, 0])
+      const parent = (await owner.boundingBox())!
+      const panel = (await child.boundingBox())!
+      expect(panel.y).toBeGreaterThanOrEqual(bounds.y + 8)
+      expect(panel.y + panel.height).toBeLessThanOrEqual(bounds.y + bounds.height - 8)
+      if (side === 'left') expect(panel.x).toBeLessThan(parent.x)
+      const path = testInfo.outputPath(`submenu-${side}-${index}.png`)
+      await page.screenshot({ path, animations: 'disabled' })
+      await testInfo.attach(`submenu-${side}-${index}`, { path, contentType: 'image/png' })
+      await page.keyboard.press('Escape')
+      await expect(menu(page)).not.toBeVisible()
+    }
+  }
 })
 
 test('oversized root and child menus stay in a short viewport, flip left, and retain scroll identity', {
   annotation: { type: 'mock-legacy-discovery' },
 }, async ({ page }, testInfo) => {
+  const needs = page.getByRole('dialog', { name: 'Project needs', exact: true })
+  if (await needs.isVisible()) await needs.getByRole('button', { name: 'Close', exact: true }).click()
   await page.setViewportSize({ width: 700, height: 350 })
   await page.addStyleTag({ content: '.context-menu .menu-item { padding-top: 30px; padding-bottom: 30px; }' })
   await page.getByRole('button', { name: 'Toggle right rail' }).click()
@@ -422,7 +485,8 @@ test('oversized root and child menus stay in a short viewport, flip left, and re
   await page.keyboard.press('ArrowDown')
   await expect(childPanel).toHaveAttribute('data-identity-probe', 'stable')
   expect(await childPanel.evaluate((element) => element.scrollTop)).toBe(scrollTop)
-  await menuItem(page, 'core.node.color.blue').hover()
+  // Hover the visible panel without Playwright scrolling an off-screen row into view.
+  await childPanel.hover()
   await expect(childPanel).toHaveAttribute('data-identity-probe', 'stable')
   expect(await childPanel.evaluate((element) => element.scrollTop)).toBe(scrollTop)
 
@@ -443,14 +507,45 @@ test('oversized root and child menus stay in a short viewport, flip left, and re
     const offsetParent = child.offsetParent as HTMLElement
     const offsetRect = offsetParent.getBoundingClientRect()
     const ownerTop = owner.getBoundingClientRect().top - offsetRect.top
+    const inset = child.clientTop + Number.parseFloat(getComputedStyle(child).paddingTop)
     const expectedTop = Math.min(
-      Math.max(ownerTop, 8),
+      Math.max(ownerTop - inset, 8),
       Math.max(8, offsetParent.clientHeight - 8 - child.offsetHeight),
     ) + offsetRect.top
     return Math.abs(child.getBoundingClientRect().top - expectedTop)
   })).toBeLessThanOrEqual(1)
   await page.keyboard.press('Escape')
   await expect(menu(page)).not.toBeVisible()
+})
+
+documentTest('a node menu taller than 400 px shows every row when the window has room', {
+  annotation: { type: 'mock-name-dispatch' },
+}, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'TallMenu', displayName: 'Tall menu', category: 'test', source: 'v3', isOutputNode: false,
+      emitsPreviews: true, hasDocs: true, body: [],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'tall-menu', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        n0: { id: 'n0', type: 'TallMenu', title: 'Renamed', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { g0: { nodes: { n0: { position: { x: 200, y: 60 }, size: { width: 300, height: 120 } } } } } },
+    }, 'Tall menu')
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n0'))).toBe(true)
+  await identityViewport(page)
+  await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
+  const rootPanel = page.locator('.context-menu[data-menu-depth="0"]')
+  await expect(rootPanel).toBeVisible()
+  const { scrollHeight, clientHeight } = await rootPanel.evaluate((element) => ({
+    scrollHeight: element.scrollHeight, clientHeight: element.clientHeight,
+  }))
+  expect(scrollHeight).toBeGreaterThan(400)
+  expect(clientHeight).toBe(scrollHeight)
 })
 
 // ---------------------------------------------------------------------------
@@ -568,6 +663,7 @@ documentTest('clicking the section strip collapses; height shrinks; undo re-expa
   expect(open.viewSections).toBeUndefined()
 
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')))
+  await expect.poll(async () => (await sectionState(page, 's0')).rowKinds).toEqual(['ports', 'section'])
   const closed = await sectionState(page, 's0')
   expect(closed.viewSections).toEqual({ adv: { collapsed: true } })
   expect(closed.rowKinds).toEqual(['ports', 'section'])
@@ -578,13 +674,13 @@ documentTest('clicking the section strip collapses; height shrinks; undo re-expa
 
   // Clicking the strip again expands (an override flip, still one command).
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')))
-  expect((await sectionState(page, 's0')).rowKinds).toEqual(['ports', 'section', 'widget', 'ports'])
+  await expect.poll(async () => (await sectionState(page, 's0')).rowKinds).toEqual(['ports', 'section', 'widget', 'ports'])
 
   // Both toggles undo cleanly.
   await page.keyboard.press('Control+z')
-  expect((await sectionState(page, 's0')).rowKinds).toEqual(['ports', 'section'])
+  await expect.poll(async () => (await sectionState(page, 's0')).rowKinds).toEqual(['ports', 'section'])
   await page.keyboard.press('Control+z')
-  expect((await sectionState(page, 's0')).viewSections).toBeUndefined()
+  await expect.poll(async () => (await sectionState(page, 's0')).viewSections).toBeUndefined()
 })
 
 documentTest('noodle into a collapsed section stays anchored on the header row', async ({ page }) => {
@@ -663,10 +759,10 @@ documentTest('widget context menu resets to the LIVE schema default; undo restor
   doc = await activeDoc(page)
   expect(doc.graphs['g0']!.nodes['s0']!.values['w']).toBe(3)
 
-  // At the default now the item renders disabled, and invoking it is inert.
+  // At the default there is nothing to reset, so the item is absent.
   await page.keyboard.press('Control+y')
   await page.mouse.click(...xy(await widgetPoint(page, 's0', 'w')), { button: 'right' })
-  await expect(menuItem(page, 'core.widget.reset')).toHaveClass(/disabled/)
+  await expect(menuItem(page, 'core.widget.reset')).toHaveCount(0)
   await page.keyboard.press('Escape')
 })
 
@@ -674,16 +770,16 @@ documentTest('collapsed section carries hiddenModified; section reset clears it 
   await openSectionedWorkflow(page)
   // Collapse: the off-default w (3 vs 20) is now hidden -> indicator count 1.
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')))
-  expect(await sectionRow(page, 's0', 'adv')).toMatchObject({ collapsed: true, hiddenModified: 1 })
+  await expect.poll(() => sectionRow(page, 's0', 'adv')).toMatchObject({ collapsed: true, hiddenModified: 1 })
 
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')), { button: 'right' })
   await menuItem(page, 'core.section.reset').click()
-  expect(await sectionRow(page, 's0', 'adv')).not.toHaveProperty('hiddenModified')
+  await expect.poll(() => sectionRow(page, 's0', 'adv')).not.toHaveProperty('hiddenModified')
   const doc = await activeDoc(page)
   expect(doc.graphs['g0']!.nodes['s0']!.values['w']).toBe(20)
 
   await page.keyboard.press('Control+z')
-  expect(await sectionRow(page, 's0', 'adv')).toMatchObject({ hiddenModified: 1 })
+  await expect.poll(() => sectionRow(page, 's0', 'adv')).toMatchObject({ hiddenModified: 1 })
 })
 
 documentTest('node reset covers all widgets; hidden on nodes without resettable widgets', async ({ page }) => {
@@ -701,46 +797,6 @@ documentTest('node reset covers all widgets; hidden on nodes without resettable 
   await page.keyboard.press('Escape')
 })
 
-documentTest('FR14 a disabled menu item cannot be invoked by mouse or Enter, and arrows skip it', async ({ page }) => {
-  await openSectionedWorkflow(page)
-  // Bring every widget to its default so the node reset renders disabled.
-  await page.mouse.click(...xy(await headerPoint(page, 's0')), { button: 'right' })
-  await menuItem(page, 'core.node.reset').click()
-  await expect(menu(page)).not.toBeVisible()
-
-  await page.mouse.click(...xy(await headerPoint(page, 's0')), { button: 'right' })
-  const reset = menuItem(page, 'core.node.reset')
-  await expect(reset).toHaveClass(/disabled/)
-  const before = await revision(page)
-
-  // Exercise the disabled guard on the actual mouse handler without geometry checks.
-  await reset.dispatchEvent('mousedown', { button: 0 })
-  await expect(menu(page)).toBeVisible()
-  expect((await activeDoc(page)).graphs['g0']!.nodes['s0']!.values['w']).toBe(20)
-  expect(await revision(page)).toBe(before)
-
-  // Hover may highlight it (pointer honesty), but Enter still refuses.
-  await reset.hover()
-  await expect(reset).toHaveClass(/active/)
-  await page.keyboard.press('Enter')
-  await expect(menu(page)).toBeVisible()
-
-  // Arrow navigation skips the disabled row in BOTH directions: a full walk
-  // down to the last row and back up to the first never lands on it.
-  const rows = await page.getByTestId('context-menu-item').count()
-  for (let i = 0; i < rows; i++) {
-    await page.keyboard.press('ArrowDown')
-    await expect(reset).not.toHaveClass(/active/)
-  }
-  for (let i = 0; i < rows; i++) {
-    await page.keyboard.press('ArrowUp')
-    await expect(reset).not.toHaveClass(/active/)
-  }
-  expect(await revision(page)).toBe(before)
-  await page.keyboard.press('Escape')
-  await expect(menu(page)).not.toBeVisible()
-})
-
 test('switching tabs dismisses a stale menu', async ({ page }) => {
   await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
   await expect(menu(page)).toBeVisible()
@@ -749,12 +805,12 @@ test('switching tabs dismisses a stale menu', async ({ page }) => {
 })
 
 documentTest('create empty subgraph drills in and one undo removes the definition and repairs navigation', async ({ page }) => {
-  await page.evaluate(() => { (window.__dinksterTest!.app as any).createWorkflow() })
+  await page.evaluate(() => (window.__dinksterTest!.app as any).createWorkflow())
   await identityViewport(page)
   const canvas = page.getByTestId('graph-canvas')
   const box = await canvas.boundingBox()
   if (!box) throw new Error('graph canvas has no bounds')
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' })
+  await page.mouse.click(box.x + 80, box.y + 80, { button: 'right' })
   await expect(menuItem(page, 'core.canvas.createSubgraph')).toBeVisible()
   await menuItem(page, 'core.canvas.createSubgraph').click()
   await expect(page.getByTestId('graph-breadcrumb')).toBeVisible()

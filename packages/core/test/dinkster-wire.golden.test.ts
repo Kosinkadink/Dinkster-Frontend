@@ -3,9 +3,11 @@ import { compile } from '../src/compile/compile.js'
 import { importLitegraph, resolveImportedAssetLiterals } from '../src/format/import-litegraph.js'
 import { asConnectionId, asGraphDefId, asLineageId, asNodeId } from '../src/ids.js'
 import { DINKSTER_SCHEMA_WIRE_VERSION, parseDinksterNodes, parseDinksterSchema } from '../src/schema/dinkster-wire.js'
-import { inputsOf } from '../src/schema/model.js'
+import { inputsOf, outputsOf } from '../src/schema/model.js'
 import { PRIMITIVE_SCHEMAS, withPrimitives } from './fixtures/primitive-schemas.js'
 import { elabInputsOf, elaborateInterface } from '../src/schema/elaborate.js'
+import utilitySeed from '../fixtures/utility-seed-declaration.json'
+import recordedEditsCatalog from '../fixtures/recorded-edits-catalog.json'
 
 const concrete = (name: string) => ({ kind: 'concrete', types: [name] })
 const SELECTION_DEFAULTS: Record<string, string> = {
@@ -13,6 +15,139 @@ const SELECTION_DEFAULTS: Record<string, string> = {
 }
 
 describe('Dinkster schema wire', () => {
+  it('keeps all captured catalog schemas and their recorded-edit input opt-ins', () => {
+    // Captured /api/nodes response from landed engine 0389d51d and nodes 00b54273;
+    // provenance: comfy-vibe-station#2246.
+    const result = parseDinksterNodes(recordedEditsCatalog)
+    expect(Object.keys(recordedEditsCatalog.nodes)).toHaveLength(623)
+    expect(result.schemas.size).toBe(623)
+    expect(result.diagnostics.filter(diagnostic => diagnostic.severity === 'error')).toEqual([])
+    const inputs = {
+      crop: 'input', edit_batch: 'batch', info: 'image',
+      pick_from_batch: 'batch', resize: 'input', transform: 'input',
+    }
+    for (const [name, input] of Object.entries(inputs)) {
+      const schema = result.schemas.get(`dinkster.image.${name}`)!
+      expect(schema.body[0]).toMatchObject({ id: input, acceptsEdits: true })
+      const effective = elabInputsOf(elaborateInterface(schema, {
+        values: {}, dynamic: { [input]: { selected: 'image' }, set_by: { selected: 'mask' }, to: { selected: 'match' } },
+      }))
+      expect(effective.find(row => row.spec.id === input)?.spec.acceptsEdits).toBe(true)
+      if (name === 'crop') expect(effective.find(row => row.spec.id === 'set_by.mask')?.spec.acceptsEdits).toBe(true)
+      if (name === 'resize') expect(effective.find(row => row.spec.id === 'to.match')?.spec.acceptsEdits).toBe(true)
+    }
+    for (const row of [recordedEditsCatalog.nodes['dinkster.image.crop'].body[0],
+      recordedEditsCatalog.nodes['dinkster.image.resize'].body[0]]) {
+      for (const acceptsEdits of [false, undefined]) {
+        const decoded = parseDinksterSchema('Default', { body: [{ ...row, acceptsEdits }] })
+        expect(decoded.schema?.body[0]).not.toHaveProperty('acceptsEdits')
+        expect(decoded.diagnostics).toEqual([])
+      }
+      for (const acceptsEdits of [null, 1, 'true']) {
+        expect(parseDinksterSchema('Invalid', { body: [{ ...row, acceptsEdits }] }).schema).toBeUndefined()
+      }
+      expect(parseDinksterSchema('Unknown', { body: [{ ...row, unexpected: true }] }).schema).toBeUndefined()
+    }
+    for (const name of ['preview_video', 'save_video'] as const) {
+      const schema = result.schemas.get(`dinkster.video.${name}`)!
+      const choice = schema.body[0]!
+      expect(choice).toMatchObject({ kind: 'typeChoice', variants: [
+        { key: 'video' }, { key: 'images', acceptsEdits: true },
+      ] })
+      for (const selected of ['video', 'images']) {
+        const effective = elabInputsOf(elaborateInterface(schema, {
+          values: {}, dynamic: { video: { selected } },
+        }))
+        expect(effective.find(row => row.spec.id === 'video')?.spec.acceptsEdits)
+          .toBe(selected === 'images' ? true : undefined)
+      }
+    }
+    const row = recordedEditsCatalog.nodes['dinkster.video.preview_video'].body[0]!
+    const sourceVariants = row.variants!
+    for (const acceptsEdits of [undefined, false, true]) {
+      const variants = sourceVariants.map(variant => ({ ...variant, acceptsEdits }))
+      for (const choiceAcceptsEdits of [false, true]) {
+        const decoded = parseDinksterSchema('Variant', { body: [{ ...row, variants, acceptsEdits: choiceAcceptsEdits }] })
+        expect(decoded.diagnostics).toEqual([])
+        const effective = elabInputsOf(elaborateInterface(decoded.schema!, {
+          values: {}, dynamic: { video: { selected: 'images' } },
+        }))
+        expect(effective.find(input => input.spec.id === 'video')?.spec.acceptsEdits)
+          .toBe(choiceAcceptsEdits || acceptsEdits ? true : undefined)
+      }
+    }
+    for (const acceptsEdits of [null, 1, 'true', {}, []]) {
+      const variants = sourceVariants.map(variant => ({ ...variant, acceptsEdits }))
+      expect(parseDinksterSchema('InvalidVariant', { body: [{ ...row, variants }] }).schema).toBeUndefined()
+    }
+    const variants = sourceVariants.map(variant => ({ ...variant, unexpected: true }))
+    expect(parseDinksterSchema('UnknownVariant', { body: [{ ...row, variants }] }).schema).toBeUndefined()
+  })
+
+  it('compiles list-count declarations without sending metadata as execution inputs', () => {
+    const list = { kind: 'list', element: concrete('INT') }
+    const decode = (listCount: unknown, type: object = list) => parseDinksterSchema('Counted', {
+      body: [
+        { kind: 'input', id: 'count', type: concrete('INT'), default: 3, widget: { type: 'INT' } },
+        { kind: 'input', id: 'items', type: list, required: false },
+        { kind: 'output', id: 'out', type, listCount },
+      ],
+    } as never)
+    for (const count of [0, 3, { input: 'items' }, { formula: 'count' }, { formula: 'list_count(items)' }]) {
+      const result = decode(count)
+      expect(result.diagnostics).toEqual([])
+      expect(outputsOf(result.schema!)[0]!.listCount).toEqual(count)
+      const resolve = (type: string) => type === 'Counted' ? result.schema : undefined
+      const imported = importLitegraph({ nodes: [{ id: 1, type: 'Counted', widgets_values: [3] }], links: [] }, resolve)
+      const compiled = compile({ document: imported.document!, revision: 0, resolve,
+        scope: { kind: 'partial', targets: [{ instancePath: [], node: asNodeId('n1') }] },
+        connection: asConnectionId('counted'), schemaHash: 'counted' })
+      expect(compiled.ok, compiled.ok ? undefined : JSON.stringify(compiled.diagnostics)).toBe(true)
+      if (!compiled.ok) throw new Error('counted node did not compile')
+      expect(compiled.artifact.prompt.n1!.inputs).toEqual({ count: 3 })
+    }
+    for (const invalid of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, null, {}, { input: 'missing' },
+      { input: 'count' }, { input: 'items', group: 'missing' }, { formula: 'missing' },
+      { formula: 'list_count(missing)' }, { input: 'items', unexpected: true }]) {
+      expect(decode(invalid).schema).toBeUndefined()
+    }
+    expect(decode(3, concrete('INT')).schema).toBeUndefined()
+    const nested = (listCount: unknown, wrap: (output: object) => object) => parseDinksterSchema('Nested', {
+      body: [{ kind: 'input', id: 'items', type: list },
+        wrap({ kind: 'output', id: 'out', type: list, listCount })],
+    } as never)
+    for (const wrap of [
+      (output: object) => ({ kind: 'choice', id: 'mode', default: 'a', options: [{ key: 'a', rows: [output] }] }),
+      (output: object) => ({ kind: 'group', id: 'parts', keys: { named: ['one'] }, value: output }),
+      (output: object) => ({ kind: 'group', id: 'parts', keys: { named: ['one'] }, member: [output] }),
+      (output: object) => ({ kind: 'typeChoice', id: 'mode', required: true,
+        variants: [{ key: 'number', type: concrete('INT'), rows: [output] }] }),
+    ]) {
+      for (const count of [0, { formula: '3' }]) expect(nested(count, wrap).diagnostics).toEqual([])
+      for (const count of [{ input: 'missing' }, { input: 'items' }, { input: 'items', group: 'missing' }]) {
+        expect(nested(count, wrap).schema).toBeUndefined()
+      }
+    }
+    expect(nested({ input: 'items' }, output => ({ kind: 'section', id: 'layout',
+      rows: [output] })).diagnostics).toEqual([])
+  })
+
+  it('loads the utility Seed declaration and preserves its engine-owned seed and integer limits', () => {
+    // Emitted by engine 972bfe9e02dfc808d9f0f6eb42c81eb825079576 from
+    // dinkster-nodes e3a642db43254abfaec4ea34e1d27561f1a39889, utilities 0.0.18.
+    const result = parseDinksterSchema(utilitySeed.nodeType, utilitySeed)
+    expect(result.diagnostics).toEqual([])
+    const input = inputsOf(result.schema!)[0]!
+    expect(input).toMatchObject({ id: 'seed', seed: true, type: { kind: 'concrete', name: 'INT' },
+      widget: { widgetType: 'INT', options: { min: 0, max: '9223372036854775807' }, controllerInitial: 'fixed' } })
+    const resolve = (type: string) => type === utilitySeed.nodeType ? result.schema : undefined
+    const imported = importLitegraph({ nodes: [{ id: 1, type: utilitySeed.nodeType, widgets_values: [73] }], links: [] }, resolve)
+    const compiled = compile({ document: imported.document!, revision: 0, resolve, scope: { kind: 'partial', targets: [{ instancePath: [], node: asNodeId('n1') }] },
+      connection: asConnectionId('utility-seed'), schemaHash: 'utility-seed' })
+    expect(compiled.ok, compiled.ok ? undefined : JSON.stringify(compiled.diagnostics)).toBe(true)
+    if (!compiled.ok) throw new Error('utility Seed did not compile')
+    expect(compiled.artifact.prompt.n1!.inputs).toEqual({ seed: 73 })
+  })
 
   it('keeps presentation aliases out of ordinary formulas, including derived reads', () => {
     const decode = (output: Record<string, unknown>, extra: Record<string, unknown> = {}) => parseDinksterSchema('Preview', {
@@ -51,6 +186,22 @@ describe('Dinkster schema wire', () => {
     expect(labeled.diagnostics).toEqual([])
     expect(labeled.schema!.validate![0]!.fixLabel).toBe('  Use 512!  ')
     expect(labeled.schema!.validate![0]!.message).toBe('  Width must be positive.  ')
+    const automatic = decode({ fix, fixLabel: 'Use 512', automaticFix: 'itemOutsideList' })
+    expect(automatic.diagnostics).toEqual([])
+    expect(automatic.schema!.validate![0]!.automaticFix).toBe('itemOutsideList')
+    for (const extension of [{ automaticFix: 'futurePolicy' }, { automaticFix: null },
+      { automaticFix: 'itemOutsideList', futurePolicy: true }]) {
+      const retained = decode({ fix, fixLabel: 'Use 512', ...extension })
+      expect(retained.diagnostics.some(diagnostic => diagnostic.severity === 'warning')).toBe(true)
+      expect(retained.schema!.validate![0]!.fix).toEqual(labeled.schema!.validate![0]!.fix)
+      expect(retained.schema!.validate![0]!.automaticFix).toBeUndefined()
+    }
+    for (const unsafe of [[{ step: 'randomize', field: 'width' }],
+      [{ step: 'set', field: 'width', value: { lookup: 'limits' } }]]) {
+      const retained = decode({ fix: unsafe, fixLabel: 'Choose width', automaticFix: 'itemOutsideList' })
+      expect(retained.diagnostics.some(diagnostic => diagnostic.severity === 'warning')).toBe(true)
+      expect(retained.schema!.validate![0]!.automaticFix).toBeUndefined()
+    }
     for (const label of [undefined, '', ' \t ', 512, { formula: '"Use 512"' }]) {
       expect(decode({ fix, ...(label === undefined ? {} : { fixLabel: label }) }).schema).toBeUndefined()
     }
@@ -58,19 +209,25 @@ describe('Dinkster schema wire', () => {
     expect(noFix.diagnostics).toEqual([])
     expect(noFix.schema!.validate![0]!.fix).toEqual([])
     expect(noFix.schema!.validate![0]!.fixLabel).toBeUndefined()
+    for (const severity of ['warning', 'error']) {
+      expect(decode({ severity }).diagnostics).toEqual([])
+      expect(decode({ severity, fix }).schema).toBeUndefined()
+    }
+    for (const severity of ['info', '', null, false, 0]) {
+      expect(decode({ severity }).schema).toBeUndefined()
+    }
   })
 
-  it('keeps portable Mount inputs and their legacy string union without accepting other sockets', () => {
+  it('accepts Mount widgets only on concrete mount sockets', () => {
     const decode = (type: unknown) => parseDinksterSchema('Save', { body: [
       { kind: 'input', id: 'mount', type, required: false, default: null, widget: { type: 'MOUNT' } },
     ] } as never)
-    for (const type of [concrete('MOUNT'), concrete('STRING'),
-      { kind: 'union', types: ['MOUNT', 'STRING'] }, { kind: 'union', types: ['STRING', 'MOUNT'] }]) {
-      const { schema, diagnostics } = decode(type)
-      expect(diagnostics).toEqual([])
-      expect(inputsOf(schema!)[0]).toMatchObject({ id: 'mount', widget: { widgetType: 'MOUNT', default: null } })
-    }
-    for (const type of [concrete('INT'), { kind: 'union', types: ['MOUNT', 'INT'] },
+    const { schema, diagnostics } = decode(concrete('MOUNT'))
+    expect(diagnostics).toEqual([])
+    expect(inputsOf(schema!)[0]).toMatchObject({ id: 'mount', widget: { widgetType: 'MOUNT', default: null } })
+    for (const type of [concrete('STRING'), concrete('INT'),
+      { kind: 'union', types: ['MOUNT', 'STRING'] }, { kind: 'union', types: ['STRING', 'MOUNT'] },
+      { kind: 'union', types: ['MOUNT', 'INT'] },
       { kind: 'union', types: ['MOUNT', 'STRING', 'INT'] }, { kind: 'list', element: concrete('MOUNT') }]) {
       expect(decode(type).schema).toBeUndefined()
     }
@@ -539,6 +696,24 @@ describe('Dinkster schema wire', () => {
     }
   })
 
+  it('decodes a setting found upstream on an optional field with no default', () => {
+    const image = { kind: 'input', id: 'images', type: concrete('IMAGE') }
+    const setting = (row: Record<string, unknown>) => parseDinksterSchema('SettingsFixture', { outputNode: true, body: [image, {
+      kind: 'input', id: 'model', type: concrete('ASSET'), required: false, automatic: { upstream: 'model', input: 'images' }, ...row,
+    }] } as never)
+    const decoded = setting({})
+    expect(decoded.diagnostics).toEqual([])
+    expect(inputsOf(decoded.schema!).find((input) => input.id === 'model')?.automatic).toEqual({ upstream: 'model', input: 'images' })
+    const cfg = setting({ id: 'cfg', type: { kind: 'union', types: ['INT', 'FLOAT'] }, automatic: { upstream: 'cfg', input: 'images' } })
+    expect(inputsOf(cfg.schema!).find((input) => input.id === 'cfg')?.automatic).toEqual({ upstream: 'cfg', input: 'images' })
+    for (const invalid of [
+      { default: null, required: true }, { type: concrete('STRING'), default: 'x' }, { type: concrete('STRING') },
+      { automatic: { upstream: 'width', input: 'images' } }, { automatic: { upstream: 'model', input: 'images', extra: 1 } },
+    ]) {
+      expect(setting(invalid).schema).toBeUndefined()
+    }
+  })
+
   it('keeps socketless widget values positional and compilable in direct and nested inputs', () => {
     const fields = [
       { kind: 'input', id: 'color', type: concrete('STRING'), default: '#123456', pin: false, widget: { type: 'COLOR' } },
@@ -812,7 +987,7 @@ describe('Dinkster schema wire', () => {
   })
 
   it('renders numeric-only unions as FLOAT without changing imported numeric values or socket types', () => {
-    const widget = { type: 'NUMBER', min: 1, max: 1000, step: 0.01, round: false, display: 'number' }
+    const widget = { type: 'NUMBER', min: 1, max: 1000, step: 0.01, display: 'number' }
     for (const types of [['FLOAT', 'INT'], ['INT', 'FLOAT']]) {
       const decoded = parseDinksterSchema('NumericUnion', {
         schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
@@ -822,7 +997,7 @@ describe('Dinkster schema wire', () => {
       expect(decoded.diagnostics).toEqual([])
       expect(inputsOf(decoded.schema!)[0]).toMatchObject({
         type: { kind: 'union', names: types },
-        widget: { widgetType: 'FLOAT', default: 25, options: { min: 1, max: 1000, step: 0.01, round: false, display: 'number' } },
+        widget: { widgetType: 'FLOAT', default: 25, options: { min: 1, max: 1000, step: 0.01, display: 'number' } },
       })
       const resolve = (type: string) => type === 'NumericUnion' ? decoded.schema : undefined
       for (const value of [24, 23.976]) {
@@ -839,11 +1014,11 @@ describe('Dinkster schema wire', () => {
         schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
         body: [{ kind: 'input', id: 'frame_rate', type: { kind: 'union', types }, required: true, widget: {
           type: 'REPRESENTATIONS', default: 'number', userSwitchable: false,
-          representations: [{ id: 'number', widget: { ...widget, round: 0.01 } }],
+          representations: [{ id: 'number', widget: { ...widget, precision: 2 } }],
         } }],
       })
       expect(represented.diagnostics).toEqual([])
-      expect(inputsOf(represented.schema!)[0]!.widget).toMatchObject({ widgetType: 'FLOAT', options: { round: 0.01 } })
+      expect(inputsOf(represented.schema!)[0]!.widget).toMatchObject({ widgetType: 'FLOAT', options: { precision: 2 } })
     }
   })
 

@@ -1,4 +1,4 @@
-import { assetMultiSelect, jsonSameValue, type Json, type WorkflowDocument } from '@dinkster/core'
+import { assetMultiSelect, fileRowLiteralType, jsonSameValue, type Json, type WorkflowDocument } from '@dinkster/core'
 import type { LayoutRow } from '@dinkster/canvas'
 import type { Tab } from './app-state.js'
 import type { WidgetEditorState } from './WidgetEditor.js'
@@ -27,10 +27,12 @@ export function widgetEditorTarget(
   const target = ed.target
   if (target.kind !== 'input') return undefined
   const node = nodes.find((item) => item.id === target.nodeId)
-  const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === target.valueKey)
+  const row = node?.layout.rows.find((item) => item.kind === 'widget' &&
+    JSON.stringify(item.parts ?? null) === JSON.stringify(target.parts ?? null) &&
+    (item.valueKey === target.valueKey || (item.editor === true && item.viewId === ed.viewId)))
   if (node === undefined || row?.kind !== 'widget' || row.readOnly || row.disabled) return undefined
   const sameContract = JSON.stringify(row.spec) === JSON.stringify(ed.anchorSpec ?? ed.spec) &&
-    JSON.stringify(row.type) === JSON.stringify(ed.declaredType) &&
+    JSON.stringify(fileRowLiteralType(row)) === JSON.stringify(ed.declaredType) &&
     JSON.stringify(row.familyOwner ?? null) === JSON.stringify(target.familyOwner ?? null) &&
     JSON.stringify(row.materialize ?? null) === JSON.stringify(target.materialize ?? null) &&
     JSON.stringify(row.selector ?? null) === JSON.stringify(target.selector ?? null) &&
@@ -42,10 +44,10 @@ export function widgetEditorTarget(
  * Whether an open editor's input row still exists with the same write
  * contract in a rebuilt scene. Rows match on valueKey (the persisted key
  * editors read and write), not inputId: dynamic rows elaborate the two
- * differently. Multiline STRING input drafts survive document changes and
- * reconcile at commit. A field open in its row survives document changes,
- * such as a finishing run advancing a seed, while its row stays where the
- * field is drawn. ASSET staging can also survive document changes, but its
+ * differently. An editor row matches its view and named parts instead of
+ * the input it writes. Multiline STRING input drafts survive document changes and
+ * reconcile at commit. A field open in its row follows that row through
+ * geometry changes. ASSET staging can also survive document changes, but its
  * multi-select decision must remain stable. Other drafts require an
  * unchanged document.
  */
@@ -63,19 +65,18 @@ export function widgetEditorAnchorAlive(
   if (target.kind === 'local') return true
   const matched = widgetEditorTarget(ed, nodes)
   if (matched === undefined) return false
-  const { node, row } = matched
+  const { row } = matched
   if (ed.inRow !== undefined) {
     // A selector's choice lives on its row, not in the node's values, so a
     // change from elsewhere shows here.
     if (target.selector !== undefined && !jsonSameValue((row.derivedValue ?? null) as Json, (ed.initial ?? null) as Json)) return false
-    const width = row.width ?? node.layout.width - row.inset * 2
-    return ed.rect.x === node.x + row.inset && ed.rect.width === width &&
-      ed.rect.y + ed.rect.height / 2 === node.y + row.y + row.height / 2
+    return true
   }
   if (ed.multiline && ed.spec?.widgetType === 'STRING') return true
+  if (ed.contentCurrent !== undefined) return ed.contentCurrent()
   if (ed.spec?.widgetType !== 'ASSET') return documentUnchanged
   const multiAtOpen = ed.declaredType !== undefined && assetMultiSelect(ed.declaredType, ed.mergeableTypes)
-  const multiNow = row.type !== undefined && assetMultiSelect(row.type, currentMergeableTypes)
+  const multiNow = row.type !== undefined && assetMultiSelect(fileRowLiteralType(row), currentMergeableTypes)
   return multiAtOpen === multiNow
 }
 
@@ -86,6 +87,8 @@ export function widgetEditorAnchorAlive(
  */
 export function inRowValueKept(ed: WidgetEditorState | undefined, doc: WorkflowDocument): boolean {
   if (ed?.inRow === undefined) return true
+  // Checked lists have no draft: they follow committed values, including undo.
+  if (ed.viewId === 'core.multiSelect') return true
   const target = ed.target
   // A press's list or form row stores nothing in the document.
   if (target.kind !== 'input') return true

@@ -1,6 +1,9 @@
 import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 async function rowPoint(page: Page, inputId: string): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((inputId) => window.__dinksterTest!.renderer!.getScene().nodes.some((node) =>
+    node.id === 'n1' && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === inputId),
+  ), inputId, { timeout: 5000 })
   return page.evaluate((inputId) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n1')!
     const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
@@ -24,14 +27,15 @@ const STYLES = [
 // Over the 300-entry render window, with numbers for values.
 const MANY = Array.from({ length: 1000 }, (_, index) => ({ value: index * 10, label: `item ${index}` }))
 
-async function openLists(page: Page, values: Record<string, unknown> = {}): Promise<void> {
+async function openLists(page: Page, values: Record<string, unknown> = {}, width = 1280): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'inrow-lists', schemaWire: 2, graphFeatures: ['decimalInt'] }, nodes: {},
   } }))
-  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.setViewportSize({ width, height: 800 })
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  await page.evaluate(async ({ styles, many, values }) => {
+  await page.evaluate(async ({ styles, many, values, width }) => {
+    if (width === 390) for (const side of ['left', 'right', 'bottom'] as const) window.__dinksterTest!.app.dock.setOpen(side, false)
     const widget = (id: string, widgetType: string, defaultValue: unknown, options: Record<string, unknown> = {}) => ({
       kind: 'input', id, type: { kind: 'concrete', name: widgetType }, optional: false,
       widget: { widgetType, options, default: defaultValue },
@@ -43,7 +47,8 @@ async function openLists(page: Page, values: Record<string, unknown> = {}): Prom
         widget('steps', 'INT', 20, { min: 1, max: 10000, step: 1 }),
         widget('enabled', 'BOOLEAN', true),
         widget('many', 'COMBO', 0, { options: many }),
-        widget('sampler', 'COMBO', 'missing-default', { options: ['euler', 'dpmpp_2m'] }),
+        widget('sampler', 'COMBO', 'missing-default', { options: ['euler', 'dpmpp_2m', 'res_multistep_ancestral_cfg_pp_long_name'] }),
+        widget('caption', 'STRING', 'Initial caption'),
       ],
     }] as never)
     await window.__dinksterTest!.app.openDocument({
@@ -54,8 +59,20 @@ async function openLists(page: Page, values: Record<string, unknown> = {}): Prom
       view: { graphs: { g0: { nodes: { n1: { position: { x: 100, y: 100 } } } } } },
     } as never, 'Lists')
     window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 150, scale: 1 })
-  }, { styles: STYLES, many: MANY, values })
+  }, { styles: STYLES, many: MANY, values, width })
   await waitForWorkspaceReady(page)
+  if (width === 390) {
+    await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n1'))
+    await page.evaluate(async () => {
+      await document.fonts.ready
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes[0]!
+      const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      const scale = Math.min(1, (canvas.width - 24) / node.layout.width)
+      renderer.setViewport({ x: (canvas.width - node.layout.width * scale) / 2 - node.x * scale, y: 0, scale })
+    })
+  }
 }
 
 const value = (page: Page, key: string) => page.evaluate((key) => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values[key], key)
@@ -66,7 +83,8 @@ const options = (page: Page) => page.locator('[data-editor-surface="in-row-list"
 const active = (page: Page) => page.locator('[data-editor-surface="in-row-list"] [role=option][data-active="true"]')
 const openLabel = (page: Page) => page.locator('.widget-in-row-field input').getAttribute('aria-label')
 
-test('a choice opens one list in its row; a pick stores the option value once and keeps the row', async ({ page }) => {
+test('leaving an editor removes inspection while open number steps retain the editor', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
   await openLists(page)
   const style = await rowPoint(page, 'style')
   await page.mouse.click(style.x, style.y)
@@ -78,6 +96,7 @@ test('a choice opens one list in its row; a pick stores the option value once an
   await expect(options(page)).toHaveCount(4)
   await expect(active(page)).toContainText('Portrait')
   await expect(active(page).getByRole('img', { name: 'Saved', exact: true })).toHaveCount(1)
+  await page.screenshot({ path: testInfo.outputPath('dropdown-open.png') })
   // The two Portraits are told apart by their information.
   await expect(options(page).nth(3)).toContainText('sdxl')
   await page.keyboard.type('LINE')
@@ -86,7 +105,8 @@ test('a choice opens one list in its row; a pick stores the option value once an
   await page.keyboard.press('Enter')
   await expect.poll(() => value(page, 'style')).toBe('style-line')
   await expect(filter(page)).toHaveCount(0)
-  await expect(page.getByTestId('row-focus')).toBeVisible()
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('dropdown-enter-closed.png') })
   // One undo restores the old value.
   await undo(page)
   expect(await value(page, 'style')).toBe('style-portrait-a')
@@ -95,10 +115,80 @@ test('a choice opens one list in its row; a pick stores the option value once an
   await page.mouse.click(style.x, style.y)
   await options(page).nth(3).click()
   await expect.poll(() => value(page, 'style')).toBe('style-portrait-b')
+  await expect(filter(page)).toHaveCount(0)
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('dropdown-click-closed.png') })
   // One click on the number opens it.
   const steps = await rowPoint(page, 'steps')
   await page.mouse.click(steps.x, steps.y)
   await expect.poll(() => openLabel(page)).toBe('steps')
+  const number = page.locator('.widget-in-row-field input')
+  await page.screenshot({ path: testInfo.outputPath('number-open.png') })
+  for (const expected of ['21', '22', '23']) {
+    await page.getByRole('button', { name: 'Increase', exact: true }).click()
+    await expect(number).toHaveValue(expected)
+    await expect(number).toBeFocused()
+    await expect(page.locator('.dinkster-canvas-field-side')).toHaveCount(1)
+  }
+  for (const expected of ['22', '21']) {
+    await page.getByRole('button', { name: 'Decrease', exact: true }).click()
+    await expect(number).toHaveValue(expected)
+    await expect(number).toBeFocused()
+    await expect(page.locator('.dinkster-canvas-field-side')).toHaveCount(1)
+  }
+  await page.screenshot({ path: testInfo.outputPath('number-stepped-open.png') })
+  await number.fill('37')
+  await number.press('Enter')
+  await expect.poll(() => value(page, 'steps')).toBe(37)
+  await expect(number).toHaveCount(0)
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('number-enter-closed.png') })
+  await page.mouse.click(steps.x, steps.y)
+  await page.locator('.dinkster-canvas-field-side').getByRole('button', { name: '20', exact: true }).click()
+  await expect.poll(() => value(page, 'steps')).toBe(20)
+  await expect(number).toHaveCount(0)
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('number-click-closed.png') })
+  const caption = await rowPoint(page, 'caption')
+  await page.mouse.click(caption.x, caption.y)
+  await expect(number).toHaveValue('Initial caption')
+  await page.screenshot({ path: testInfo.outputPath('text-open.png') })
+  await number.fill('Changed caption')
+  await number.press('Enter')
+  await expect.poll(() => value(page, 'caption')).toBe('Changed caption')
+  await expect(number).toHaveCount(0)
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
+  await expect(page.locator('.dinkster-canvas-field-side')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('text-closed.png') })
+  // A direct toggle neither opens an editor nor leaves inspection behind.
+  const enabled = await rowPoint(page, 'enabled')
+  await page.mouse.click(enabled.x, enabled.y)
+  await expect.poll(() => value(page, 'enabled')).toBe(false)
+  await expect(number).toHaveCount(0)
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
+  await expect(page.locator('.dinkster-canvas-field-side')).toHaveCount(0)
+})
+
+test('without field-sizing, as in Firefox, an open list keeps its name and filter on one line', async ({ page }) => {
+  await page.addInitScript(() => {
+    const supports = CSS.supports.bind(CSS) as (condition: string, value?: string) => boolean
+    CSS.supports = ((condition: string, value?: string) => condition.includes('field-sizing')
+      ? false
+      : value === undefined ? supports(condition) : supports(condition, value)) as typeof CSS.supports
+    document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style')
+      style.textContent = 'input { field-sizing: fixed !important; }'
+      document.head.append(style)
+    })
+  })
+  await openLists(page)
+  const style = await rowPoint(page, 'style')
+  await page.mouse.click(style.x, style.y)
+  await expect(filter(page)).toBeFocused()
+  const name = await page.locator('[data-editor-surface="in-row-list"] .dinkster-canvas-field-label').boundingBox()
+  const box = await filter(page).boundingBox()
+  expect(Math.abs(box!.y - name!.y)).toBeLessThan(1)
+  expect(box!.x).toBeGreaterThan(name!.x + name!.width - 1)
 })
 
 test('walking with Tab and Shift+Tab through an open list never changes the choice', async ({ page }) => {
@@ -126,21 +216,22 @@ test('walking with Tab and Shift+Tab through an open list never changes the choi
   expect(await canUndo(page)).toBe(false)
 })
 
-test('a saved value missing from the options is kept and marked, never offered as an option', async ({ page }) => {
-  await openLists(page, { style: 'style-retired' })
+test('a saved value missing from the options is kept and marked, never offered as an option', async ({ page }, testInfo) => {
+  await openLists(page, { style: 'style-retired' }, 390)
   const style = await rowPoint(page, 'style')
   await page.mouse.click(style.x, style.y)
   await expect(options(page)).toHaveCount(4)
   await expect(page.locator('[data-editor-surface="in-row-list"]').getByRole('img', { name: 'Saved', exact: true })).toHaveCount(0)
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-problem')).toContainText('Not in the current list')
-  await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-facts')).toContainText('style-retired')
+  await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-facts').filter({ has: page.locator('dt', { hasText: 'Saved' }) })).toContainText('style-retired')
   // No saved entry is visible, so the first option is the candidate.
   await expect(active(page)).toContainText('Portrait')
+  await page.screenshot({ path: testInfo.outputPath('missing-option-open-dark.png') })
   await page.keyboard.press('Escape')
   expect(await value(page, 'style')).toBe('style-retired')
   const closed = page.getByTestId('row-focus')
-  await expect(closed.locator('.dinkster-canvas-side-facts')).toContainText('style-retired')
-  await expect(closed.locator('.dinkster-canvas-side-problem')).toContainText('Not in the current list')
+  await expect(closed).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('missing-option-closed-dark.png') })
   await page.mouse.click(style.x, style.y)
   await options(page).nth(1).click()
   await expect.poll(() => value(page, 'style')).toBe('style-landscape')
@@ -199,14 +290,48 @@ test('a long list reaches its last entry past the render window and stores its e
   await expect.poll(() => value(page, 'many')).toBe(9980)
 })
 
+test('zoomed in, an open list hangs from its magnified field at the field width inside one outline', async ({ page }) => {
+  await openLists(page)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1.5 }))
+  const many = await rowPoint(page, 'many')
+  await page.mouse.click(many.x, many.y)
+  await expect(options(page).first()).toBeVisible()
+  const surface = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(surface.locator('.dinkster-canvas-field-side')).toBeVisible()
+  const row = (await surface.locator('.dinkster-canvas-field-row').boundingBox())!
+  const list = (await surface.locator('.dinkster-canvas-field-panel').boundingBox())!
+  expect(row.height).toBeGreaterThan(30)
+  expect(list.x).toBeCloseTo(row.x, 0)
+  expect(list.width).toBeCloseTo(row.width, 0)
+  expect(list.y).toBeCloseTo(row.y + row.height, 0)
+  // The field, its list and its side part share one outline.
+  await expect(surface.locator('.dinkster-canvas-field-outline-path')).toHaveCount(1)
+})
+
+test('an open list\'s side part is only as tall as what it shows, and shows a cut name in full while it is highlighted', async ({ page }) => {
+  await openLists(page)
+  const sampler = await rowPoint(page, 'sampler')
+  await page.mouse.click(sampler.x, sampler.y)
+  await expect(active(page)).toContainText('euler')
+  const side = page.locator('[data-editor-surface="in-row-list"] .dinkster-canvas-field-side')
+  const facts = side.locator('.dinkster-canvas-side-facts')
+  await expect(facts).toHaveText(/^Default\s*missing-default$/)
+  // Only the one Default line: no room kept for a name that is not shown.
+  const line = (await facts.locator('dt').first().boundingBox())!
+  expect((await facts.boundingBox())!.height).toBeLessThan(line.height + 4)
+  await page.keyboard.press('End')
+  await expect(active(page)).toContainText('res_multistep')
+  await expect(side).toContainText('res_multistep_ancestral_cfg_pp_long_name')
+})
+
 test('a pending pick blocks a second store and a refusal keeps the list open; the default link stores the declared default even when the list lacks it', async ({ page }) => {
   await openLists(page)
   // Hold the next store so its pending and refused states can be seen.
   await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as Record<string, unknown> & { dispatchEditTo: (...args: unknown[]) => unknown }
+    const app = window.__dinksterTest!.app as unknown as Record<string, unknown> & { dispatchEditInBackground: (...args: unknown[]) => unknown }
     const state = window as unknown as { heldCalls: number; refuseHeld?: () => void }
     state.heldCalls = 0
-    app.dispatchEditTo = () => {
+    app.dispatchEditInBackground = () => {
       state.heldCalls += 1
       return new Promise((resolve) => { state.refuseHeld = () => resolve({ ok: false, diagnostics: [{ severity: 'error', message: 'Refused for this test' }] }) })
     }
@@ -215,7 +340,9 @@ test('a pending pick blocks a second store and a refusal keeps the list open; th
   await page.mouse.click(sampler.x, sampler.y)
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
-  await expect(page.locator('[data-editor-surface="in-row-list"] [role=status]')).toContainText('Storing dpmpp_2m')
+  await expect(page.locator('.widget-commit-content')).toHaveAttribute('aria-busy', 'true')
+  await expect(page.locator('.widget-commit-content')).toHaveAttribute('inert', '')
+  expect(await value(page, 'sampler')).toBe('euler')
   // Nothing reaches a second store while the first is pending: not Enter, Tab or a click on another option.
   await page.keyboard.press('Enter')
   await page.keyboard.press('Tab')
@@ -226,7 +353,7 @@ test('a pending pick blocks a second store and a refusal keeps the list open; th
   await expect(filter(page)).toHaveCount(1)
   expect(await value(page, 'sampler')).toBe('euler')
   expect(await canUndo(page)).toBe(false)
-  await page.evaluate(() => { delete (window.__dinksterTest!.app as unknown as Record<string, unknown>).dispatchEditTo })
+  await page.evaluate(() => { delete (window.__dinksterTest!.app as unknown as Record<string, unknown>).dispatchEditInBackground })
   // Alt+Down reaches the default link; Enter stores the declared default although no option holds it.
   await page.keyboard.press('Alt+ArrowDown')
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-link[data-focused="true"]')).toHaveCount(1)
@@ -235,5 +362,5 @@ test('a pending pick blocks a second store and a refusal keeps the list open; th
   await expect(filter(page)).toHaveCount(0)
   await page.mouse.click(sampler.x, sampler.y)
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-problem')).toContainText('Not in the current list')
-  await expect(options(page)).toHaveCount(2)
+  await expect(options(page)).toHaveCount(3)
 })

@@ -1,4 +1,5 @@
 import { loadDocument, type WorkflowDocument } from '@dinkster/core'
+import { DUPLICATE_BOARD_NAME, lowestFreeName } from './document-names.js'
 import type { WorkerPortLike } from './shared-worker-authority.js'
 
 interface LinkedWorkspaceWorkflow {
@@ -38,6 +39,7 @@ export interface WorkspaceTabMutation {
   readonly sequence: number
   readonly baseRevision: number
   readonly additions: readonly WorkspaceTabRecord[]
+  readonly allocateTitles?: readonly { readonly id: string; readonly base: string; readonly unavailable: readonly string[] }[]
   readonly removals: readonly string[]
   readonly updates: readonly {
     readonly id: string
@@ -57,6 +59,12 @@ export interface WorkspaceTabSnapshot {
   readonly operationWatermarks: Readonly<Record<string, number>>
 }
 
+export interface WorkspaceBoardNames {
+  readonly entries: readonly { readonly id: string; readonly title: string }[]
+  readonly removals: readonly string[]
+  readonly claim?: { readonly id: string; readonly title: string; readonly allocate?: boolean; readonly unavailable: readonly string[] }
+}
+
 export type WorkspaceWorkerRequest =
   | {
       readonly id: number
@@ -67,11 +75,12 @@ export type WorkspaceWorkerRequest =
       readonly operationWatermarks: Readonly<Record<string, number>>
     }
   | { readonly id: number; readonly kind: 'mutate'; readonly mutation: WorkspaceTabMutation }
+  | { readonly id: number; readonly kind: 'board-names'; readonly names: WorkspaceBoardNames }
   | { readonly id: number; readonly kind: 'heartbeat' }
   | { readonly id: number; readonly kind: 'close' }
 
 export type WorkspaceWorkerResponse =
-  | { readonly kind: 'response'; readonly id: number; readonly value: WorkspaceTabSnapshot | undefined }
+  | { readonly kind: 'response'; readonly id: number; readonly value: WorkspaceTabSnapshot | string | undefined }
   | { readonly kind: 'error'; readonly id: number; readonly message: string }
   | { readonly kind: 'snapshot'; readonly snapshot: WorkspaceTabSnapshot }
 
@@ -119,6 +128,7 @@ export class SharedWorkerTabAuthority {
   private readonly seen = new Set<string>()
   private readonly operationWatermarks = new Map<string, number>()
   private readonly lastSeen = new Map<WorkerPortLike, number>()
+  private readonly boardNames = new Map<WorkerPortLike, Map<string, string>>()
 
   connect(port: WorkerPortLike): void {
     port.addEventListener('message', (event) => this.receive(port, event.data))
@@ -144,7 +154,7 @@ export class SharedWorkerTabAuthority {
     }
   }
 
-  private dispatch(port: WorkerPortLike, request: WorkspaceWorkerRequest): WorkspaceTabSnapshot | undefined {
+  private dispatch(port: WorkerPortLike, request: WorkspaceWorkerRequest): WorkspaceTabSnapshot | string | undefined {
     if (request.kind === 'open') {
       if (!Number.isSafeInteger(request.revision) || request.revision < 0) throw new Error('invalid workspace revision')
       const replaced = this.tabs !== undefined && request.revision > this.revision
@@ -172,6 +182,25 @@ export class SharedWorkerTabAuthority {
     if (request.kind === 'close') {
       this.disconnect(port)
       return undefined
+    }
+    if (request.kind === 'board-names') {
+      const names = this.boardNames.get(port) ?? new Map<string, string>()
+      for (const id of request.names.removals) names.delete(id)
+      for (const entry of request.names.entries) {
+        if (!validId(entry.id) || typeof entry.title !== 'string') throw new Error('invalid Board name')
+        names.set(entry.id, entry.title)
+      }
+      this.boardNames.set(port, names)
+      const claim = request.names.claim
+      if (!claim) return undefined
+      if (!validId(claim.id) || typeof claim.title !== 'string' || !Array.isArray(claim.unavailable) ||
+        !claim.unavailable.every((name) => typeof name === 'string')) throw new Error('invalid Board name claim')
+      const unavailable = [...claim.unavailable, ...[...this.boardNames.values()].flatMap((entries) =>
+        [...entries].filter(([id]) => id !== claim.id).map(([, title]) => title))]
+      const title = claim.allocate ? lowestFreeName(claim.title, unavailable) : claim.title
+      if (!claim.allocate && unavailable.includes(title)) throw new Error(DUPLICATE_BOARD_NAME)
+      names.set(claim.id, title)
+      return title
     }
     const mutation = clone(request.mutation)
     if (!validId(mutation.opId)) throw new Error('invalid workspace operation id')
@@ -205,10 +234,12 @@ export class SharedWorkerTabAuthority {
             saved!.revision! > current.savedWorkflow!.revision!)) &&
         (!sameRecord || saved!.revision! >= current.savedWorkflow!.revision!)
       const { editorKind: _editorKind, ...withoutEditorKind } = current
+      const title = typeof value.title === 'string' && ![...byId.values()].some((other) => other.id !== current.id && other.title === value.title)
+        ? value.title : current.title
       byId.set(value.id, {
         ...withoutEditorKind,
         id: current.id,
-        title: typeof value.title === 'string' ? value.title : current.title,
+        title,
         document: current.document,
         ...(acceptsSaved ? { savedWorkflow: saved, savedWorkflowRevision: this.revision + 1 } : {}),
         ...((value.editorKind === undefined ? current.editorKind : value.editorKind)
@@ -217,8 +248,12 @@ export class SharedWorkerTabAuthority {
     }
     for (const value of mutation.additions) {
       const record = decodeRecord(value)
+      const allocation = mutation.allocateTitles?.find((candidate) => candidate.id === record.id)
+      if (allocation && (typeof allocation.base !== 'string' || !Array.isArray(allocation.unavailable) ||
+        !allocation.unavailable.every((name) => typeof name === 'string'))) throw new Error('invalid title allocation')
       if (!byId.has(record.id)) byId.set(record.id, {
         ...record,
+        ...(allocation ? { title: lowestFreeName(allocation.base, [...allocation.unavailable, ...[...byId.values()].map((tab) => tab.title)]) } : {}),
         ...(record.savedWorkflow === undefined ? {} : { savedWorkflowRevision: this.revision + 1 }),
       })
     }
@@ -260,6 +295,7 @@ export class SharedWorkerTabAuthority {
   private disconnect(port: WorkerPortLike): void {
     this.ports.delete(port)
     this.lastSeen.delete(port)
+    this.boardNames.delete(port)
     if (this.ports.size === 0) {
       this.tabs = undefined
       this.active = ''

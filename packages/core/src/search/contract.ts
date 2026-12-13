@@ -59,6 +59,8 @@ export interface SearchProvider {
   readonly priority: number
   /** Marks providers whose query work should be debounced by search hosts. */
   readonly async?: boolean
+  /** A complete same-query observation, restored before the debounced reread. */
+  cached?(query: string, context: SearchContext): readonly SearchResult[] | undefined
   query(query: string, context: SearchContext): readonly SearchResult[] | Promise<readonly SearchResult[]>
 }
 

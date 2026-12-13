@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { compile, documentResolver } from '../src/compile/compile.js'
+import { compile, documentNodeResolver, documentResolver } from '../src/compile/compile.js'
 import { occurrenceDynamicView } from '../src/compile/occurrence-view.js'
+import { occurrenceTypeSolver } from '../src/compile/occurrence-solve.js'
 import type { WorkflowDocument } from '../src/format/document.js'
-import { asConnectionId } from '../src/ids.js'
+import { asConnectionId, asLineageId, asNodeId, asPortId } from '../src/ids.js'
 import type { InputSpec, NodeSchema } from '../src/schema/model.js'
 import { elaborateInterface, elabInputsOf } from '../src/schema/elaborate.js'
+import { blueprintFromSubgraph } from '../src/blueprint.js'
+import { lifecycleSelectionFingerprint, planFlattenBoundaryRoutes } from '../src/lifecycle/planner.js'
+import { createLocalSession } from '../src/commands/session.js'
+import { coreCommandRegistry } from '../src/commands/core-commands.js'
 
 const countOutputSchema: NodeSchema = {
   type: 'CountOutput', displayName: 'CountOutput', category: 'test', source: 'v3', isOutputNode: false,
@@ -32,6 +37,143 @@ const docOf = (graphs: Record<string, unknown>): WorkflowDocument => ({
 } as unknown as WorkflowDocument)
 
 describe('occurrenceDynamicView', () => {
+  it.each(['input-first', 'output-first'])('keeps exposed kinds and matching outputs independent through nested uses (%s)', (order) => {
+    const crop: NodeSchema = { type: 'Crop', displayName: 'Crop', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'typeChoice', id: 'input', typeVariable: 'T', required: false, default: 'image', rows: [], variants: [
+          { key: 'image', type: { kind: 'concrete', name: 'IMAGE' }, rows: [] },
+          { key: 'mask', type: { kind: 'concrete', name: 'MASK' }, rows: [
+            { kind: 'input', id: 'gain', type: { kind: 'concrete', name: 'FLOAT' }, optional: true },
+          ] },
+          { key: 'images', type: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } }, rows: [] },
+        ] },
+        { kind: 'output', id: 'input', type: { kind: 'variable', templateId: 'T' } },
+      ] }
+    const schema = order === 'input-first' ? crop : { ...crop, body: [...crop.body].reverse() }
+    const resolver = (type: string): NodeSchema | undefined => type === 'Crop' ? schema : type === 'Images' ? {
+      type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } } }],
+    } :
+      type === 'IMAGE' || type === 'MASK' || type === 'FLOAT' ? { type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
+        body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: type } }] } : undefined
+    const doc = docOf({
+      g0: graph('g0', {
+        image: { id: 'image', type: 'IMAGE', values: {} },
+        mask: { id: 'mask', type: 'MASK', values: {} },
+        gain: { id: 'gain', type: 'FLOAT', values: {} },
+        a: { id: 'a', type: '#outer', values: {}, dynamic: { feed: { selected: 'image' } } },
+        b: { id: 'b', type: '#outer', values: {}, dynamic: { feed: { selected: 'mask' } } },
+      }),
+      outer: graph('outer', { i: { id: 'i', type: '#inner', values: {} } }, { body: [
+        { kind: 'input', id: 'feed', binds: { kind: 'port', node: 'i', port: 'feed' } },
+        { kind: 'input', id: 'gain', binds: { kind: 'port', node: 'i', port: 'gain' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'i', port: 'result' } },
+      ] }),
+      inner: graph('inner', { crop: { id: 'crop', type: 'Crop', values: {}, dynamic: { input: { selected: 'image' } } } }, { body: [
+        { kind: 'input', id: 'feed', binds: { kind: 'port', node: 'crop', port: 'input' } },
+        { kind: 'input', id: 'gain', binds: { kind: 'port', node: 'crop', port: 'input.gain' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'crop', port: 'input' } },
+      ] }),
+    })
+    Object.assign(doc.graphs.g0!.links, {
+      imageLink: { id: 'imageLink', from: { node: 'image', port: 'out' }, to: { node: 'a', port: 'feed' } },
+      maskLink: { id: 'maskLink', from: { node: 'mask', port: 'out' }, to: { node: 'b', port: 'feed' } },
+      gainA: { id: 'gainA', from: { node: 'gain', port: 'out' }, to: { node: 'a', port: 'gain' } },
+      gainB: { id: 'gainB', from: { node: 'gain', port: 'out' }, to: { node: 'b', port: 'gain' } },
+    })
+    for (const [use, kind] of [['a', 'image'], ['b', 'mask']] as const) {
+      const view = occurrenceDynamicView(doc, resolver, [use, 'i'])
+      expect(view.dynamic.get('crop')?.input?.selected).toBe(kind)
+      expect(view.valueOwners.get('crop')?.get('input')).toEqual({ graphId: 'g0', nodeId: use, valueKey: 'feed' })
+      const solved = occurrenceTypeSolver(doc, resolver).solve('g0', [])!
+      expect(solved.result.portTypeOf(asNodeId(use), 'output', asPortId('result'))).toEqual({ kind: 'concrete', name: kind.toUpperCase() })
+      const node = doc.graphs.g0!.nodes[use]!
+      const schema = documentNodeResolver(doc, resolver)('g0', node)!
+      const gain = elabInputsOf(elaborateInterface(schema, node)).find((input) => input.address.port === 'gain')
+      expect(gain !== undefined && gain.spec.unavailable?.inactive !== true).toBe(kind === 'mask')
+    }
+    const result = compile({ document: doc, revision: 0, resolve: resolver, scope: { kind: 'full' }, connection: asConnectionId('kinds'), schemaHash: 'kinds' })
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) throw new Error('kind compilation failed')
+    expect(result.artifact.prompt['a.i.crop']?.slotVariants, JSON.stringify(result.artifact.prompt)).toEqual({ input: 'image' })
+    expect(result.artifact.prompt['b.i.crop']?.slotVariants).toEqual({ input: 'mask' })
+    expect(result.artifact.prompt['a.i.crop']?.inputs['input.gain']).toBeUndefined()
+    expect(result.artifact.prompt['b.i.crop']?.inputs['input.gain']).toEqual(['gain', 0])
+    expect(doc.graphs.inner!.nodes.crop!.dynamic!.input!.selected).toBe('image')
+    const unplugged = { ...doc, graphs: { ...doc.graphs, g0: { ...doc.graphs.g0!, links: {} } } }
+    const unpluggedTypes = occurrenceTypeSolver(unplugged, resolver).solve('g0', [])!.result
+    expect(unpluggedTypes.portTypeOf(asNodeId('a'), 'output', asPortId('result'))).toEqual({ kind: 'concrete', name: 'IMAGE' })
+    expect(unpluggedTypes.portTypeOf(asNodeId('b'), 'output', asPortId('result'))).toEqual({ kind: 'concrete', name: 'MASK' })
+    const blueprint = blueprintFromSubgraph(doc, 'g0', 'b', asLineageId('mask-blueprint'))
+    expect(blueprint.ok).toBe(true)
+    if (!blueprint.ok) throw new Error('blueprint failed')
+    const blueprintView = occurrenceDynamicView(blueprint.document, resolver, ['i'])
+    expect(blueprintView.dynamic.get('crop')?.input?.selected).toBe('mask')
+    expect(doc.graphs.outer!.nodes.i!.dynamic).toBeUndefined()
+    const flattened = planFlattenBoundaryRoutes(doc.graphs.outer!, documentResolver(doc, resolver), doc.graphs.g0!.nodes.b!, doc.graphs.g0!)
+    expect(flattened.statePlan.status, JSON.stringify(flattened.statePlan)).toBe('ready')
+    if (flattened.statePlan.status !== 'ready') throw new Error('flatten failed')
+    expect(flattened.statePlan.nodes.find((node) => node.node === 'i')?.dynamic?.feed?.selected).toBe('mask')
+    const extracted = createLocalSession(doc, coreCommandRegistry(), { schemaResolverFor: () => resolver })
+    const selection = { nodeIds: ['crop'] }
+    const extract = extracted.dispatch({ command: 'subgraph.extract', params: {
+      graphId: 'inner', instancePath: ['b', 'i'], selection,
+      selectionFingerprint: lifecycleSelectionFingerprint(doc, 'inner', selection)!,
+      widgetTapSources: [], placementCenter: { x: 0, y: 0 },
+      resolvedGeometry: [{ id: 'crop', kind: 'node', x: 0, y: 0, width: 200, height: 100 }],
+    } })
+    expect(extract.ok, JSON.stringify(extract)).toBe(true)
+    const afterExtraction = compile({ document: extracted.doc, revision: 1, resolve: resolver, scope: { kind: 'full' }, connection: asConnectionId('extracted'), schemaHash: 'kinds' })
+    expect(afterExtraction.ok, JSON.stringify(afterExtraction)).toBe(true)
+    if (!afterExtraction.ok) throw new Error('extracted kind compilation failed')
+    const extractedCrops = Object.entries(afterExtraction.artifact.prompt).filter(([, node]) => node.class_type === 'Crop')
+    expect(extractedCrops.map(([id, node]) => [id.split('.')[0], node.slotVariants])).toEqual([
+      ['a', { input: 'image' }], ['b', { input: 'mask' }],
+    ])
+    const repeated = docOf({
+      g0: graph('g0', {
+        source: { id: 'source', type: 'Images', values: {} },
+        a: { id: 'a', type: '#inner', values: {}, dynamic: { feed: { selected: 'image' } }, region: { kind: 'repeat', elementPorts: ['feed'] } },
+        b: { id: 'b', type: '#inner', values: { $times: 2 }, dynamic: { feed: { selected: 'images' } }, region: { kind: 'repeat', countPort: '$times' } },
+      }), inner: doc.graphs.inner!,
+    })
+    Object.assign(repeated.graphs.g0!.links, {
+      each: { id: 'each', from: { node: 'source', port: 'out' }, to: { node: 'a', port: 'feed' } },
+      same: { id: 'same', from: { node: 'source', port: 'out' }, to: { node: 'b', port: 'feed' } },
+    })
+    const repeatedTypes = occurrenceTypeSolver(repeated, resolver).solve('g0', [])!.result
+    const imageList = { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } }
+    expect(repeatedTypes.portTypeOf(asNodeId('a'), 'input', asPortId('feed'))).toEqual(imageList)
+    expect(repeatedTypes.portTypeOf(asNodeId('a'), 'output', asPortId('result'))).toEqual(imageList)
+    expect(repeatedTypes.portTypeOf(asNodeId('b'), 'input', asPortId('feed'))).toEqual(imageList)
+    expect(repeatedTypes.portTypeOf(asNodeId('b'), 'output', asPortId('result'))).toEqual({ kind: 'list', element: imageList })
+    expect(occurrenceDynamicView(repeated, resolver, ['a']).dynamic.get('crop')?.input?.selected).toBe('image')
+    expect(occurrenceDynamicView(repeated, resolver, ['b']).dynamic.get('crop')?.input?.selected).toBe('images')
+    const repeatedRun = compile({ document: repeated, revision: 1, resolve: resolver, scope: { kind: 'full' }, connection: asConnectionId('repeat'), schemaHash: 'kinds', graphFeatures: ['regions'] })
+    expect(repeatedRun.ok, JSON.stringify(repeatedRun)).toBe(true)
+    if (!repeatedRun.ok) throw new Error('repeat kind compilation failed')
+    for (const [id, kind] of [['a', 'image'], ['b', 'images']]) {
+      const entry = repeatedRun.artifact.dinksterGraph!.nodes[id!]!
+      expect(entry).toMatchObject({ region: { body: { nodes: { crop: { slotVariants: { input: kind } } } } } })
+    }
+    const roles = createLocalSession(repeated, coreCommandRegistry(), { schemaResolverFor: () => resolver })
+    const broadcast = roles.dispatch({ command: 'region.setPortRole', params: {
+      graphId: 'g0', nodeId: 'a', side: 'input', portId: 'feed', role: 'broadcast',
+    } })
+    expect(broadcast.ok, JSON.stringify(broadcast)).toBe(true)
+    expect(roles.doc.graphs.g0!.nodes.a!.dynamic?.feed?.selected).toBe('images')
+    const element = roles.dispatch({ command: 'region.setPortRole', params: {
+      graphId: 'g0', nodeId: 'a', side: 'input', portId: 'feed', role: 'element',
+    } })
+    expect(element.ok, JSON.stringify(element)).toBe(true)
+    expect(roles.doc.graphs.g0!.nodes.a!.dynamic?.feed?.selected).toBe('image')
+    const session = createLocalSession(doc, coreCommandRegistry(), { schemaResolverFor: () => resolver })
+    const removed = session.dispatch({ command: 'boundary.unbind', params: { graphId: 'outer', side: 'inputs', itemId: 'feed', removeItem: true } })
+    expect(removed.ok, JSON.stringify(removed)).toBe(true)
+    expect(session.doc.graphs.g0!.nodes.a!.dynamic?.feed).toBeUndefined()
+    expect(session.doc.graphs.g0!.nodes.b!.dynamic?.feed).toBeUndefined()
+  })
+
   it('preserves socket-only stored values beside promoted fields through nested instances', () => {
     const sink: NodeSchema = { type: 'Sink', displayName: 'Sink', category: 'test', source: 'v3', isOutputNode: true,
       body: [{ kind: 'input', id: 'count', type: { kind: 'concrete', name: 'INT' }, optional: false,

@@ -6,6 +6,7 @@ import {
   formatWidgetValue,
   isCanonicalUnsafeInteger,
   numericStepConstraints,
+  t,
   type LookedState,
   type LookedWidgetField,
   type WidgetSpec,
@@ -31,11 +32,11 @@ function lookupWords(state: LookedState | undefined): { readonly text: string; r
     case 'ready':
     case 'stale':
       return undefined
-    case 'loading': return { text: 'loading...', busy: true }
-    case 'waiting': return { text: `waiting for ${state.input}` }
-    case 'paused': return state.kept ? undefined : { text: 'paused' }
-    case 'off': return { text: 'not loaded in preview' }
-    case 'unavailable': return { text: state.reason === 'file-unchecked' ? 'waiting for the file to be checked' : 'not available' }
+    case 'loading': return { text: t('fieldSide.loading'), busy: true }
+    case 'waiting': return { text: t('fieldSide.waiting', { input: state.input }) }
+    case 'paused': return state.kept ? undefined : { text: t('fieldSide.paused') }
+    case 'off': return { text: t('fieldSide.preview') }
+    case 'unavailable': return { text: t(state.reason === 'file-unchecked' ? 'fieldSide.fileUnchecked' : 'fieldSide.unavailable') }
   }
 }
 
@@ -75,14 +76,14 @@ export function numberFieldFacts(
   const range = inverted
     ? undefined
     : min !== undefined && max !== undefined
-      ? `${min.text} to ${max.text}`
+      ? t('fieldSide.rangeBetween', { min: min.text, max: max.text })
       : min !== undefined
-        ? `${min.text} or more`
+        ? t('fieldSide.rangeMinimum', { min: min.text })
         : max !== undefined
-          ? `${max.text} or less`
+          ? t('fieldSide.rangeMaximum', { max: max.text })
           : undefined
   const stale = (fields: readonly LookedWidgetField[]): { readonly note?: string } =>
-    fields.some((field) => looked[field]?.state === 'stale') ? { note: 'could not update' } : {}
+    fields.some((field) => looked[field]?.state === 'stale') ? { note: t('fieldSide.couldNotUpdate') } : {}
   const rangeWords = lookupWords(looked.min) ?? lookupWords(looked.max)
   if (rangeWords !== undefined) facts.push({ key: 'range', ...rangeWords })
   else if (range !== undefined) facts.push({ key: 'range', text: range, ...stale(['min', 'max']) })

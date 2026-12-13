@@ -3,7 +3,7 @@
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { registerCatalog, setLocale, type AssetRef } from '@dinkster/core'
+import { setLocale, type AssetRef } from '@dinkster/core'
 import { CollectionPanel } from '../src/CollectionPanel.js'
 import '../src/locale.js'
 import {
@@ -13,8 +13,8 @@ import {
   logicalModelEntrySelectable,
   logicalModelEntryVisible,
   logicalModelPickDetailOf,
+  modelVersionName,
 } from '../src/asset-browser/logical-model-collection-source.js'
-import { LogicalModelVariantFacts } from '../src/asset-browser/rail.js'
 import type { LogicalModel, LogicalModelVariant } from '../src/asset-browser/logical-model.js'
 
 const A = `blake3:${'a'.repeat(64)}`
@@ -87,6 +87,14 @@ async function mount(models: readonly LogicalModel[], multi = false) {
 }
 
 describe('logical model CollectionPanel adapter', () => {
+  it('names versions by the subfolder that tells them apart, and by the whole path only when none does', () => {
+    const at = (digest: string, path: string) => variant({ variantId: digest, digest, localRef: { digest, name: 'dreamshaperXL_v21.safetensors', size: 2048, mediaType: 'application/x-safetensors', virtualPath: `mounts/checkpoints/${path}` } })
+    const split = model([at(A, 'sdxl/dreamshaperXL_v21.safetensors'), at(B, 'sd15/dreamshaperXL_v21.safetensors')])
+    expect(split.variants.map((version) => modelVersionName(split, version))).toEqual(['sdxl', 'sd15'])
+    const shared = model([at(A, 'sdxl/dreamshaperXL_v21.safetensors'), at(B, 'sdxl/dreamshaperXL_v21_copy.safetensors')])
+    expect(shared.variants.map((version) => modelVersionName(shared, version))).toEqual(['sdxl/dreamshaperXL_v21.safetensors', 'sdxl/dreamshaperXL_v21_copy.safetensors'])
+  })
+
 
   it('keeps same-id variants with different digests as distinct collection rows', () => {
     const entries = logicalModelEntries([model([
@@ -164,76 +172,5 @@ describe('logical model CollectionPanel adapter', () => {
     expect(mounted.pick).toHaveBeenCalledWith(variant().localRef, expect.objectContaining({ modelName: 'Model' }))
     expect(installed.classList.contains('selected')).toBe(true)
     expect(installed.getAttribute('aria-selected')).toBe('true')
-  })
-
-  it('shows model locations and other names without diagnostics, including a version not downloaded', () => {
-    const root = document.createElement('div')
-    document.body.append(root)
-    const detailVariant = withoutLocalRef(variant({
-      precision: 'fp16',
-      format: 'safetensors',
-      compatibility: { status: 'incompatible', reason: 'Requires a newer runtime' },
-      conflicts: [{ code: 'basename-digest-conflict', basename: 'model.safetensors', otherVariantId: B }],
-      availability: 'downloadable',
-    }))
-    const [selectedVariant, setSelectedVariant] = createSignal(detailVariant)
-    render(() => <LogicalModelVariantFacts
-      detail={{ modelName: 'Model', aliases: ['renamed.safetensors'], variant: selectedVariant() }}
-    />, root)
-
-    const text = root.textContent!
-    expect(text).toContain('renamed.safetensors')
-    expect(text).not.toContain(A)
-    expect(root.querySelector('[aria-label="Copy checksum"]')).toBeNull()
-    expect(text).not.toContain('fp16')
-    expect(text).toContain('Fixture')
-    expect(text).not.toContain('incompatible')
-    expect(text).not.toContain('Name conflict')
-    expect(text).toContain('Not downloaded')
-    expect(text).not.toContain('Download unavailable')
-    expect(root.querySelector('[data-testid="logical-model-download"]')).toBeNull()
-
-    setSelectedVariant({ ...detailVariant, availability: 'unavailable' })
-    expect(root.textContent).toContain('Not downloaded')
-    setSelectedVariant(variant())
-    expect(root.textContent).not.toContain('Not downloaded')
-    expect(root.textContent).toContain('models/model.safetensors')
-  })
-
-  it('updates an open variant disclosure while model folder and other names stay raw', () => {
-    registerCatalog('de-DE', {
-      'assets.details.forVariant': '[Details fur {model} Variante {variant}]',
-      'assets.details.title': '[Details DE]',
-      'library.models.file': '[Datei]',
-      'library.models.folder': '[Modellordner]',
-      'library.models.aliases': '[Andere Namen]',
-      'assets.logicalModel.notDownloaded': '[Nicht heruntergeladen]',
-    })
-    const root = document.createElement('div')
-    document.body.append(root)
-    const detailVariant = withoutLocalRef(variant({
-      variantId: 'RAW-variant',
-      precision: 'RAW-fp16',
-      format: 'RAW-format',
-      compatibility: { status: 'incompatible', reason: 'RAW runtime reason' },
-      conflicts: [{ code: 'basename-digest-conflict', basename: 'RAW.safetensors', otherVariantId: B }],
-      availability: 'downloadable',
-    }))
-    render(() => <LogicalModelVariantFacts
-      detail={{ modelName: 'RAW Model', aliases: ['RAW alias'], variant: detailVariant }}
-    />, root)
-    const details = root.querySelector<HTMLDetailsElement>('[data-testid="logical-model-variant-details"] details')!
-    details.querySelector('summary')!.click()
-
-    setLocale('de-DE')
-
-    expect(details.open).toBe(true)
-    expect(details.querySelector('summary')?.textContent).toBe('[Details DE]')
-    expect(details.querySelector('summary')?.getAttribute('aria-label')).toBe('[Details fur RAW Model Variante RAW-variant]')
-    expect(details.textContent).toContain('[Modellordner]Fixture')
-    expect(details.textContent).toContain('[Andere Namen]RAW alias')
-    expect(details.textContent).toContain('[Nicht heruntergeladen]')
-    expect(details.textContent).not.toContain('[Datei]')
-    expect(details.querySelector('[data-testid="logical-model-download"]')).toBeNull()
   })
 })

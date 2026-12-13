@@ -244,6 +244,9 @@ test('region occurrences author independent promoted widget state', async ({ pag
   await editor.fill('5.5')
   await editor.press('Enter')
 
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['i0']!.values['amount'],
+  )).toBe(5.5)
   document = await activeDoc(page)
   expect(document.graphs['g0']!.nodes['i0']!.values['amount']).toBe(5.5)
   expect(document.graphs['g0']!.nodes['i1']!.values['amount']).toBe(9)
@@ -281,24 +284,27 @@ test('region occurrences author independent promoted widget state', async ({ pag
 })
 
 test('a type choice reveals and hides its dependent row when connected and disconnected', async ({ page }) => {
-  let slot = await page.evaluate(() =>
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort(),
+  )).toEqual(['i0', 'slot', 'source'])
+  const slot = await page.evaluate(() =>
     window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'slot')!,
   )
   expect(slot.layout.pins.some((pin) => pin.portId === 'image.strength')).toBe(false)
 
   await drag(page, await pinPoint(page, 'source', 'image'), await pinPoint(page, 'slot', 'image'))
-  slot = await page.evaluate(() =>
-    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'slot')!,
-  )
-  expect(slot.layout.pins.some((pin) => pin.portId === 'image.strength')).toBe(true)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'slot')!
+      .layout.pins.some((pin) => pin.portId === 'image.strength'),
+  )).toBe(true)
   expect(Object.keys((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(1)
   await expect(page.getByTestId('graph-canvas')).toBeVisible()
 
   const input = await pinPoint(page, 'slot', 'image')
   await drag(page, input, { x: input.x + 120, y: input.y + 120 })
-  slot = await page.evaluate(() =>
-    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'slot')!,
-  )
-  expect(slot.layout.pins.some((pin) => pin.portId === 'image.strength')).toBe(false)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'slot')!
+      .layout.pins.some((pin) => pin.portId === 'image.strength'),
+  )).toBe(false)
   expect(Object.keys((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(0)
 })

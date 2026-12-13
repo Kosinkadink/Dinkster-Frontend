@@ -19,6 +19,7 @@ const primitiveTags = new Map(
     ['problem-box.tsx', new Set(['button'])],
     ['layout.tsx', new Set(['button'])],
     ['menu.tsx', new Set(['button'])],
+    ['resize.tsx', new Set(['button'])],
     ['messages.tsx', new Set(['dialog'])],
     ['search.tsx', new Set(['button', 'input'])],
   ].map(([file, tags]) => [resolve(repository, 'packages/ui/src', file), tags]),
@@ -44,6 +45,7 @@ const memberName = (node) =>
       ? node.argumentExpression.text
       : undefined
 const geometry = new Set([
+  'zIndex',
   'left',
   'top',
   'right',
@@ -298,18 +300,17 @@ export async function checkDesignSystem(args = []) {
                 (child.sourceCodeLocation?.startLine ?? 1) - 1,
               )
         for (const attribute of node.attrs ?? []) {
-          if (/^on/iu.test(attribute.name))
-            checkParserReferences(
-              ts.createSourceFile(
-                path,
-                attribute.value,
-                ts.ScriptTarget.Latest,
-                true,
-              ),
+          checkParserReferences(
+            ts.createSourceFile(
               path,
-              (node.sourceCodeLocation?.attrs?.[attribute.name]?.startLine ??
-                1) - 1,
-            )
+              attribute.value,
+              ts.ScriptTarget.Latest,
+              true,
+            ),
+            path,
+            (node.sourceCodeLocation?.attrs?.[attribute.name]?.startLine ?? 1) -
+              1,
+          )
           if (attribute.name === 'shadowrootmode')
             report(
               path,
@@ -954,7 +955,18 @@ export async function checkDesignSystem(args = []) {
         memberName(node.expression) === 'style'
       ) {
         const name = memberName(node)
-        if (!geometry.has(name))
+        // Scrollbar anchors and the measured refusal pointer are not typed DOM properties.
+        const anchorLink =
+          ['setProperty', 'removeProperty'].includes(name) &&
+          ts.isCallExpression(node.parent) &&
+          node.parent.expression === node &&
+          ts.isStringLiteralLike(node.parent.arguments[0]) &&
+          [
+            'anchor-name',
+            'position-anchor',
+            '--dinkster-refusal-anchor-x',
+          ].includes(node.parent.arguments[0].text)
+        if (!geometry.has(name) && !anchorLink)
           report(
             path,
             line(node),

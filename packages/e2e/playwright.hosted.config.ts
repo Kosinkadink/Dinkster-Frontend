@@ -64,8 +64,10 @@ const checkpointFixture = resolve(
   nativeCheckpoints,
   'audit-local-checkpoint.safetensors',
 )
-mkdirSync(nativeCheckpoints, { recursive: true })
-writeFileSync(checkpointFixture, 'Dinkster hosted E2E checkpoint fixture\n')
+if (argumentProject) {
+  mkdirSync(nativeCheckpoints, { recursive: true })
+  writeFileSync(checkpointFixture, 'Dinkster hosted E2E checkpoint fixture\n')
+}
 const frontendPort = port('DINKSTER_E2E_PORT', 5410)
 const nativePort = port('DINKSTER_E2E_NATIVE_PORT', 5412)
 const nativeFrontendPort = port(
@@ -112,6 +114,8 @@ export default defineConfig({
         `--generation ${JSON.stringify(generation)}`,
         `--allow-origin http://127.0.0.1:${frontendPort}`,
         `--allow-origin http://127.0.0.1:${nativeFrontendPort}`,
+        `--trusted-upload-origin http://127.0.0.1:${frontendPort}`,
+        `--trusted-upload-origin http://127.0.0.1:${nativeFrontendPort}`,
         `--library-root ${JSON.stringify(nativeLibrary)}`,
         `--engine-state-root ${JSON.stringify(nativeEngineState)}`,
         '--execution-cache-mode memory',

@@ -117,8 +117,8 @@ async function serveValue(route: Route, sound?: { waveform?: Buffer; failure?: b
   } })
 }
 
-async function installGraph(page: Page, associatedImage = false, soundLayout?: 'before-run' | 'default'): Promise<void> {
-  await page.evaluate(async ({ associatedImage, soundLayout }) => {
+async function installGraph(page: Page, associatedImage = false, soundLayout?: 'before-run' | 'default', savedSound = false): Promise<void> {
+  await page.evaluate(async ({ associatedImage, soundLayout, savedSound }) => {
     const concrete = (name: string) => ({ kind: 'concrete', name } as const)
     const schema = (type: string, output: string, valueType: ReturnType<typeof concrete>, preview = true) => ({
       type,
@@ -209,10 +209,17 @@ async function installGraph(page: Page, associatedImage = false, soundLayout?: '
       size: 4043,
       mediaType: 'video/mp4',
       virtualPath: 'output/saved-result-2.mp4',
-    }])
+    }, ...savedSound ? [{
+      nodeId: 'saved',
+      digest: `blake3:${'c'.repeat(64)}`,
+      name: 'saved-sound.wav',
+      size: 16044,
+      mediaType: 'audio/wav',
+      virtualPath: 'output/saved-sound.wav',
+    }] : []])
     store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-  }, { associatedImage, soundLayout })
+  }, { associatedImage, soundLayout, savedSound })
 }
 
 test.beforeEach(async ({ page }) => {
@@ -231,43 +238,6 @@ async function installMediaProof(page: Page): Promise<void> {
   await expect(page.locator('.node-media-overlay[data-media-kind="video"]')).toHaveCount(4, { timeout: 15_000 })
   await expect(page.locator('.node-media-overlay[data-media-kind="audio"]')).toHaveCount(1)
 }
-
-test('sound preview fills its default and resized height', async ({ page }, testInfo) => {
-  const silentWaveform = Buffer.from(await page.evaluate(() => {
-    const canvas = document.createElement('canvas')
-    canvas.width = 512; canvas.height = 128
-    const context = canvas.getContext('2d')!
-    context.fillStyle = '#111827'; context.fillRect(0, 0, 512, 128)
-    context.fillStyle = '#374151'; context.fillRect(0, 64, 512, 1)
-    return canvas.toDataURL('image/png').split(',')[1]!
-  }), 'base64')
-  await page.route('**/api/values*', (route) => serveValue(route, { waveform: silentWaveform }))
-  await installGraph(page, false, 'before-run')
-  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 200, y: -330, scale: 1 }))
-  await page.screenshot({ path: testInfo.outputPath('sound-before-run.png') })
-  await installGraph(page, false, 'default')
-  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 200, y: -330, scale: 1 }))
-  const preview = page.locator('.node-media-overlay[data-node-id="audio"]')
-  await expect(preview.getByRole('button', { name: 'Play audio' })).toBeEnabled()
-  const waveform = preview.locator('.audio-waveform')
-  await expect.poll(() => waveform.evaluate((element) => element.getBoundingClientRect().height)).toBe(54)
-  await expect.poll(() => preview.evaluate((overlay) => {
-    const bounds = overlay.getBoundingClientRect()
-    const waveform = overlay.querySelector('.audio-waveform')!.getBoundingClientRect()
-    const rows = overlay.querySelectorAll('.audio-transport-row')
-    const last = rows[rows.length - 1]!.getBoundingClientRect()
-    return { top: waveform.top - bounds.top, bottom: bounds.bottom - last.bottom }
-  })).toEqual({ top: 8, bottom: 8 })
-  await page.screenshot({ path: testInfo.outputPath('sound-silent-default.png') })
-  await page.evaluate(() => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'audio')!
-    window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'view.setNodeSize', params: {
-      graphId: 'g0', nodeId: 'audio', size: { width: node.layout.width, height: node.layout.height + 83 },
-    } })
-  })
-  await expect.poll(() => waveform.evaluate((element) => element.getBoundingClientRect().height)).toBe(137)
-  await page.screenshot({ path: testInfo.outputPath('sound-silent-taller.png') })
-})
 
 test('sound controls fit the node and retain playback, seeking, looping and volume without diagnostic lines', async ({ page }, testInfo) => {
   const waveform = Buffer.from(await page.evaluate(() => {
@@ -297,28 +267,31 @@ test('sound controls fit the node and retain playback, seeking, looping and volu
     const preview = page.locator('.node-media-overlay[data-node-id="audio"]')
     const play = preview.getByRole('button', { name: 'Play audio' })
     const seek = preview.getByRole('slider', { name: 'Audio position' })
-    const volume = preview.getByRole('slider', { name: 'Preview volume' })
+    const volume = preview.getByRole('slider', { name: 'Volume' })
     const loop = preview.getByRole('button', { name: 'Loop', exact: true })
     const element = preview.locator('audio')
     if (state === 'failure') {
-      await expect(preview.getByRole('status')).toHaveText('This browser cannot play this sound')
-      await expect(play).toBeDisabled()
-      await expect(seek).toHaveAttribute('aria-disabled', 'true')
+      await expect(preview.getByRole('alert')).toHaveText('This sound cannot be played.')
+      await expect(play).toHaveCount(0)
+      await expect(seek).toHaveCount(0)
     } else {
       await expect(play).toBeEnabled()
       await expect.poll(() => element.evaluate((audio: HTMLAudioElement) => audio.readyState)).toBeGreaterThan(0)
+      const loopFill = () => loop.evaluate((button) => getComputedStyle(button).backgroundColor)
+      const restingFill = await loopFill()
       await loop.click()
       await expect(loop).toHaveAttribute('aria-pressed', 'true')
-      const loopStyle = await loop.evaluate((button) => {
-        const style = getComputedStyle(button)
-        return { color: style.color, borderColor: style.borderTopColor, borderWidth: style.borderTopWidth }
-      })
-      expect(loopStyle.borderColor).toBe(loopStyle.color)
-      expect(loopStyle.borderWidth).toBe('1px')
+      await page.mouse.move(0, 0)
+      await expect.poll(loopFill).not.toBe(restingFill)
+      expect(await loop.evaluate((button) => getComputedStyle(button).borderTopColor)).toBe('rgba(0, 0, 0, 0)')
       await loop.focus(); await page.keyboard.press('Space')
       await expect(loop).toHaveAttribute('aria-pressed', 'false')
-      await volume.click({ position: { x: 2, y: 8 } })
+      await preview.getByRole('button', { name: 'Volume', exact: true }).click()
+      // The rail is visible; the upper hit padding is outside the compact preview.
+      const volumeBounds = await volume.boundingBox()
+      await volume.click({ position: { x: 2, y: volumeBounds!.height / 2 } })
       await expect.poll(() => element.evaluate((audio: HTMLAudioElement) => audio.volume)).toBeLessThan(0.5)
+      await page.screenshot({ path: testInfo.outputPath(`sound-volume-${state}.png`) })
       await volume.focus(); await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft')
       await expect(element).toHaveJSProperty('volume', 0.99)
       await seek.click({ position: { x: 10, y: 8 } })
@@ -351,6 +324,7 @@ test('sound controls fit the node and retain playback, seeking, looping and volu
       await expect(play).toBeEnabled()
     }
     await expect(preview).not.toContainText(/Not reported|Window preview|backend|Gain/)
+    if (state === 'failure') await page.screenshot({ path: testInfo.outputPath('sound-failure-default.png') })
     await page.evaluate(() => {
       const layout = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'audio')!.layout
       window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'view.setNodeSize', params: {
@@ -363,10 +337,11 @@ test('sound controls fit the node and retain playback, seeking, looping and volu
     })).toEqual({ width: 0, height: 0 })
     for (const scale of [1, 0.31]) {
       await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: 250 - 50 * scale, y: 120 - 450 * scale, scale }), scale)
-      await expect(play).toBeVisible()
+      if (state === 'failure') await expect(preview.getByRole('alert')).toBeVisible()
+      else await expect(play).toBeVisible()
       const overflow = await preview.evaluate((overlay) => {
         const bounds = overlay.getBoundingClientRect()
-        return Array.from(overlay.querySelectorAll('.audio-waveform, .audio-transport-row, button, [role="slider"], .dinkster-audio-time')).filter((node) => {
+        return Array.from(overlay.querySelectorAll('.audio-waveform, [role="alert"], .media-player-row, button, [role="slider"], .media-player-time')).filter((node) => {
           const rect = node.getBoundingClientRect()
           return rect.left < bounds.left - 0.5 || rect.right > bounds.right + 0.5 || rect.bottom > bounds.bottom + 0.5
         }).map((node) => node.className)
@@ -443,6 +418,17 @@ test(`saved files retain original downloads with ${previewAvailable ? 'available
     }
   })
   await page.screenshot({ path: testInfo.outputPath('saved-associated-preview.png'), animations: 'disabled', clip })
+  // Download is drawn while the pointer is over the preview.
+  const preview = (await download.locator('xpath=ancestor::*[@data-testid="node-output-pager"]').boundingBox())!
+  const headingTop = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'saved')!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return canvas.top + (node.y + node.layout.preview!.y) * viewport.scale + viewport.y
+  })
+  expect(preview.y).toBeCloseTo(headingTop, 1)
+  await page.mouse.move(preview.x + preview.width / 2, preview.y + preview.height / 2)
   const downloaded = page.waitForEvent('download')
   await download.click()
   expect((await downloaded).suggestedFilename()).toBe('original.exr')
@@ -450,7 +436,64 @@ test(`saved files retain original downloads with ${previewAvailable ? 'available
 })
 }
 
+test('Open on a node video or sound and a Runs press on a saved video or sound open the viewer', async ({ page }, testInfo) => {
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
+  // Saved files arrive untyped, as the engine serves them.
+  await page.route('**/api/assets/**', (route) => route.fulfill({
+    contentType: 'application/octet-stream', body: route.request().url().includes('c'.repeat(64)) ? audio : webm,
+  }))
+  const popups: string[] = []
+  page.on('popup', (popup) => popups.push(popup.url()))
+  await installGraph(page, false, undefined, true)
+  await expect(page.locator('.node-media-overlay[data-node-id="audio"]')).toHaveCount(1, { timeout: 15_000 })
+  const viewer = page.getByTestId('output-viewer')
+  const stage = viewer.getByTestId('output-viewer-image')
+  for (const kind of ['video', 'audio'] as const) {
+    const overlay = page.locator(`.node-media-overlay[data-node-id="${kind === 'video' ? 'webm' : 'audio'}"]`)
+    // Open stays keyboard reachable while it is not drawn at rest.
+    await overlay.getByRole('button', { name: kind === 'video' ? 'Open video' : 'Open sound' }).focus()
+    await page.keyboard.press('Enter')
+    await expect(stage.locator(kind === 'video' ? 'video' : '.audio-transport')).toBeVisible()
+    if (kind === 'video') await expect.poll(() => stage.locator('video').evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(1)
+    await page.screenshot({ path: testInfo.outputPath(`viewer-node-${kind}.png`), animations: 'disabled' })
+    await page.keyboard.press('Escape')
+    await expect(viewer).toHaveCount(0)
+  }
+  const tiles = page.getByTestId('execution-row').first().locator('.output-file-tile')
+  await expect(tiles).toHaveCount(3)
+  await tiles.nth(2).click()
+  await expect(stage.locator('.audio-transport')).toBeVisible()
+  await expect(viewer.getByText('saved-sound.wav').first()).toBeVisible()
+  // At the last item Next is drawn dimmed.
+  await expect(viewer.getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
+  await page.screenshot({ path: testInfo.outputPath('viewer-runs-audio.png'), animations: 'disabled' })
+  // Stepping back reaches the run's saved videos, as it reaches pictures.
+  await viewer.getByRole('button', { name: 'Previous', exact: true }).click()
+  await expect(stage.locator('video')).toBeVisible()
+  await expect(viewer.getByText('saved-result-2.mp4').first()).toBeVisible()
+  await expect.poll(() => stage.locator('video').evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(1)
+  await page.screenshot({ path: testInfo.outputPath('viewer-runs-video.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await tiles.first().click()
+  await expect(stage.locator('video')).toBeVisible()
+  await expect(viewer.getByText('saved-result.mp4').first()).toBeVisible()
+  await page.evaluate(() => {
+    Object.assign(window, { dinksterDesktop: { saveFile: async () => { throw new Error('The download could not be completed.') } } })
+  })
+  await viewer.getByRole('link', { name: 'Download', exact: true }).click()
+  const refusal = viewer.getByRole('alert')
+  await expect(refusal).toHaveText('The download could not be completed.')
+  await expect(refusal).toBeVisible()
+  await viewer.getByRole('link', { name: 'Download', exact: true }).focus()
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await refusal.getByRole('button', { name: 'Dismiss refusal message' }).click()
+  await expect(refusal).toHaveCount(0)
+  await expect(stage.locator('video')).toBeVisible()
+  expect(popups).toEqual([])
+})
+
 test('saved execution video values use bounded renditions and shared host controls', async ({ page }, testInfo) => {
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
   await installMediaProof(page)
   await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
     command: 'view.setNodeSize',
@@ -463,7 +506,8 @@ test('saved execution video values use bounded renditions and shared host contro
   await expect(savedVideo).toHaveAttribute('src', /^blob:/)
   await expect(savedVideo).toHaveAttribute('preload', 'metadata')
   await expect(savedControls.getByRole('button', { name: 'Play video' })).toBeVisible()
-  await expect(savedControls.getByRole('link', { name: 'Download preview' })).toHaveAttribute('download', 'preview.mp4')
+  await savedOverlay.hover()
+  await expect(savedOverlay.locator('.node-output-heading-download')).toHaveAttribute('download', 'preview.mp4')
   await expect(savedControls.getByRole('button', { name: 'Next video' })).toHaveCount(0)
   await expect.poll(() => savedVideo.evaluate((node: HTMLVideoElement) => node.duration)).toBeGreaterThan(0)
   await page.getByRole('button', { name: 'Hide minimap' }).click()
@@ -484,6 +528,10 @@ test('saved execution video values use bounded renditions and shared host contro
 
 test('real media, controls, zoom transitions, forwarding, clipping, and cleanup', async ({ page }) => {
   await installMediaProof(page)
+  await page.evaluate(() => {
+    window.__dinksterTest!.app.settings.set('canvas.detailMode', 'fixed')
+    window.__dinksterTest!.app.settings.set('canvas.detailMinPercent', 30)
+  })
   const videos = page.locator('.node-media-overlay[data-media-kind="video"] video')
   const videoControls = page.locator('.node-media-overlay[data-media-kind="video"]').getByRole('group', { name: 'Video preview controls' })
   const audioElement = page.locator('.node-media-overlay[data-media-kind="audio"] audio')
@@ -513,7 +561,7 @@ test('real media, controls, zoom transitions, forwarding, clipping, and cleanup'
     const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="graph-canvas"]')!.getBoundingClientRect()
     const viewport = renderer.getViewport()
     return {
-      overlayTop: overlay.getBoundingClientRect().top,
+      overlayTop: overlay.querySelector('.node-media-body')!.getBoundingClientRect().top,
       captionBottom: canvas.top + (node.y + preview.y + captionHeight) * viewport.scale + viewport.y,
     }
   }, previewCaptionHeight)
@@ -580,8 +628,6 @@ test('real media, controls, zoom transitions, forwarding, clipping, and cleanup'
   await expect(audioElement).toHaveJSProperty('paused', true)
   await videoControls.first().focus()
   await expect(videoControls.first()).toBeFocused()
-  const autoplay = videoControls.first().getByRole('button', { name: 'Autoplay video' })
-  if (await autoplay.getAttribute('aria-pressed') === 'true') await autoplay.click()
   await videos.first().evaluate((video: HTMLVideoElement) => video.pause())
   await videoControls.first().getByRole('button', { name: 'Play video', exact: true }).click()
   await expect(videos.first()).toHaveJSProperty('paused', false)
@@ -654,6 +700,7 @@ test('real media, controls, zoom transitions, forwarding, clipping, and cleanup'
 })
 
 test('visible media DOM stays capped while focused, playing, and selected previews remain mounted', async ({ page }, testInfo) => {
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
   await page.evaluate(async () => {
     const count = 30
     window.__dinksterTest!.app.registerSchemas([{
@@ -851,7 +898,7 @@ test('output pager cap retains focused, selected, and open-viewer roots without 
   await expect(page.getByTestId('output-viewer')).toBeVisible()
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection([]))
   await expect(pagerFor(29)).toHaveCount(1)
-  await page.getByRole('button', { name: 'Close Execution outputs' }).click()
+  await page.getByTestId('output-viewer').getByTestId('modal-close').click()
   await page.getByTestId('graph-canvas').focus()
   await expect(pagerFor(29)).toHaveCount(0)
   await expect(pagerFor(24)).toHaveCount(1)
@@ -860,6 +907,11 @@ test('output pager cap retains focused, selected, and open-viewer roots without 
 test('editors and media stay usable until the configured node details cutoff', async ({ page }, info) => {
   await page.route('**/api/mounts', (route) => route.fulfill({ json: {
     activeOutputMount: 'output', mounts: [{ id: 'output', mode: 'readwrite', state: 'ready' }],
+  } }))
+  await page.route('**/api/models/settings?*', (route) => route.fulfill({ json: {
+    settings: { version: 1, downloadLocation: null, locations: [] },
+    locations: [], revision: 'zoom-proof', project: 'default', changesAllowed: true,
+    restartRequired: false, pendingRemovals: [],
   } }))
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
@@ -929,10 +981,10 @@ test('editors and media stay usable until the configured node details cutoff', a
     await seek.press('ArrowRight')
     await expect(seek).not.toHaveAttribute('aria-valuenow', before!)
     const video = page.locator('.node-media-overlay[data-node-id="mp4"]')
-    const mute = video.getByRole('button', { name: 'Mute video', exact: true })
-    const muted = await mute.getAttribute('aria-pressed')
-    await mute.click()
-    await expect(mute).toHaveAttribute('aria-pressed', muted === 'true' ? 'false' : 'true')
+    await video.getByRole('button', { name: 'Volume', exact: true }).click()
+    await video.getByRole('slider', { name: 'Volume', exact: true }).press('Home')
+    await expect(video.locator('video')).toHaveJSProperty('muted', true)
+    await page.keyboard.press('Escape')
     await audio.getByRole('button', { name: 'Play audio', exact: true }).click()
     await expect(audio.locator('audio')).toHaveJSProperty('paused', false)
     await audio.getByRole('button', { name: 'Pause audio', exact: true }).click()

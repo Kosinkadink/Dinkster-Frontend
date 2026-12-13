@@ -91,7 +91,7 @@ describe('buildCanvasSemanticItems', () => {
       typeDisplayNames: new Map([['seg-pack.Mixed.Case', 'Mixed.Case'], ['other-pack.SEGS', 'SEGS']]),
     })
     expect(named.find((item) => item.category === 'link')?.label)
-      .toContain('list of Mixed.Case values (list<seg-pack.Mixed.Case>)')
+      .toContain('list of Mixed.Case values, count unknown, (list<seg-pack.Mixed.Case>)')
     expect(named.find((item) => item.key === 'node:source')?.label)
       .toContain('items: list<SEGS> [4] (list<other-pack.SEGS>)')
   })
@@ -107,6 +107,10 @@ describe('buildCanvasSemanticItems', () => {
 
     expect(items[0]?.label).toContain('preview error: Invalid expression: unexpected token')
     expect(items[0]?.label).not.toContain('live result')
+    const unknown = buildCanvasSemanticItems({ scene, states: {}, badges: {}, rowProblems: {},
+      outputTexts: { source: { text: '', unknown: true } } })
+    expect(unknown[0]?.label).toContain('no value yet')
+    expect(unknown[0]?.label).not.toContain('recorded result')
   })
 
   it('announces minimized state and hidden connected endpoint counts without exposing hidden pins', () => {

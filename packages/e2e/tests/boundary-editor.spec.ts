@@ -61,8 +61,8 @@ async function drillIntoOccurrence(page: Page): Promise<void> {
   await expect(page.getByTestId('boundary-panel')).toBeVisible()
 }
 
-async function openBoundaryWorkflow(page: Page): Promise<void> {
-  await page.evaluate(async () => {
+async function openBoundaryWorkflow(page: Page, shared = false): Promise<void> {
+  await page.evaluate(async (shared) => {
     const app = window.__dinksterTest!.app
     app.registerSchemas([
       {
@@ -72,11 +72,15 @@ async function openBoundaryWorkflow(page: Page): Promise<void> {
         source: 'v3',
         isOutputNode: false,
         body: [
-          { kind: 'input', id: 'masks_m4', type: { kind: 'concrete', name: 'MASK' }, optional: true },
+          { kind: 'input', id: 'masks_m4', type: { kind: 'concrete', name: 'MASK' }, optional: true, onAbsent: 'fail' },
           { kind: 'input', id: 'masks_m7', type: { kind: 'concrete', name: 'MASK' }, optional: true },
           { kind: 'input', id: 'image_3', type: { kind: 'concrete', name: 'IMAGE' }, optional: true },
           { kind: 'output', id: 'out0', type: { kind: 'concrete', name: 'IMAGE' } },
           { kind: 'output', id: 'MASK', type: { kind: 'concrete', name: 'MASK' } },
+          { kind: 'input', id: 'strength', type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
+            widget: { widgetType: 'FLOAT', default: 0.5, options: {} } },
+          { kind: 'button', id: 'reset', label: 'Reset strength',
+            steps: [{ step: 'set', field: 'strength', value: { formula: '0.5' } }] },
           ...Array.from({ length: 6 }, (_, index) => ({
             kind: 'input' as const,
             id: `dense_input_${index}`,
@@ -103,8 +107,11 @@ async function openBoundaryWorkflow(page: Page): Promise<void> {
           g0: {
             id: 'g0',
             name: 'root',
-            nodes: { i0: { id: 'i0', type: '#sub', values: {} } },
-            links: {},
+            nodes: { i0: { id: 'i0', type: '#sub', values: {} }, ...(shared ? { i1: { id: 'i1', type: '#sub', values: {} } } : {}) },
+            links: shared ? {
+              outside0: { id: 'outside0', from: { node: 'i0', port: 'MASK' }, to: { node: 'i1', port: 'workflow.input.masks_m4' } },
+              outside1: { id: 'outside1', from: { node: 'i1', port: 'MASK' }, to: { node: 'i0', port: 'workflow.input.masks_m4' } },
+            } : {},
             nets: {},
             reroutes: {},
             nextOrdinal: 100,
@@ -147,7 +154,7 @@ async function openBoundaryWorkflow(page: Page): Promise<void> {
       },
       'BoundaryEditor',
     )
-  })
+  }, shared)
   await page.waitForFunction(() => {
     const tab = window.__dinksterTest!.app.activeTab()
     return tab?.store.doc.lineage === 'lineage-boundary-editor' && 'status' in tab.store
@@ -171,6 +178,7 @@ async function blurControls(page: Page): Promise<void> {
 
 test.beforeEach(async ({ page }, testInfo) => {
   if (testInfo.annotations.some((annotation) => annotation.type === 'mock-boundary-dispatch')) {
+    await page.route(/\/(supervisor|memory)\//, (route) => route.fulfill({ status: 503, json: {} }))
     await page.route(/\/api\/.*/, (route) => route.fulfill({ status: 503, json: {} }))
     await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
       schemaVersion: 1, epoch: 1, dinkster: { version: 'boundary-fixture', schemaWire: 2 }, nodes: {},
@@ -179,7 +187,22 @@ test.beforeEach(async ({ page }, testInfo) => {
   }
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  await openBoundaryWorkflow(page)
+  await openBoundaryWorkflow(page, testInfo.annotations.some((annotation) => annotation.type === 'shared-boundary'))
+})
+
+test('the Boundary panel edits pin retention for the shared definition', {
+  annotation: { type: 'shared-boundary' },
+}, async ({ page }) => {
+  const toggle = page.getByRole('checkbox', { name: 'Keep unused pins' })
+  await expect(toggle).not.toBeChecked()
+  await page.getByText('Keep unused pins', { exact: true }).click()
+  await expect(toggle).toBeChecked()
+  await expect.poll(async () => (await activeDoc(page)).graphs.sub!.keepUnusedPins).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
+  await capture(page, 'keep-unused-pins-panel')
+  await blurControls(page)
+  await page.keyboard.press('Control+z')
+  await expect(toggle).not.toBeChecked()
 })
 
 test('boundary edits await acceptance and preserve refused drafts for retry', {
@@ -229,16 +252,152 @@ test('boundary edits await acceptance and preserve refused drafts for retry', {
   await expect(input).toHaveValue('')
 })
 
+test('canvas selection clears the edited row and shared pin removal is immediate with complete Undo', {
+  annotation: [{ type: 'mock-boundary-dispatch' }, { type: 'shared-boundary' }],
+}, async ({ page }) => {
+  await page.getByTestId('rail-resize').focus()
+  await page.keyboard.press('Home')
+  await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene())
+  const point = (kind: 'input' | 'output' | 'node' | 'input-pin') => page.evaluate((kind) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const scene = renderer.getScene()
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    const node = scene.nodes.find((node) => node.id === 'n1')!
+    const boundary = scene.boundaryNodes.find((node) => node.side === (kind === 'output' ? 'outputs' : 'inputs'))!
+    const pin = boundary.layout.pins.find((pin) => pin.portId !== '__add__')!
+    const x = kind === 'node' ? node.x + node.layout.width / 2 : boundary.x + boundary.layout.width / (kind === 'input-pin' ? 1 : 2)
+    const y = kind === 'node' ? node.y + node.layout.headerHeight / 2 : boundary.y + pin.y
+    return { x: rect.left + x * viewport.scale + viewport.x, y: rect.top + y * viewport.scale + viewport.y }
+  }, kind)
+  const click = async (kind: 'input' | 'output' | 'node') => {
+    const position = await point(kind)
+    await page.mouse.click(position.x, position.y)
+  }
+  const panel = page.getByTestId('boundary-panel')
+  const settings = panel.getByTestId('boundary-settings')
+  await click('input')
+  await expect(settings).toHaveAttribute('data-boundary-id', 'workflow.input.masks_m4')
+  await click('output')
+  await expect(settings).toHaveAttribute('data-boundary-id', 'image')
+  await capture(page, 'boundary-row-clicked')
+  await click('node')
+  await expect(settings).toHaveCount(0)
+  await expect(panel.getByTestId('boundary-pick')).toBeVisible()
+  await capture(page, 'boundary-row-after-node')
+  await click('input')
+  await expect(settings).toBeVisible()
+  await page.getByTestId('graph-canvas').click({ position: { x: 30, y: 700 } })
+  await expect(settings).toHaveCount(0)
+  await expect(panel.getByTestId('boundary-pick')).toBeVisible()
+  await capture(page, 'boundary-row-after-empty')
+
+  await click('input')
+  const before = await activeDoc(page)
+  expect(Object.keys(before.graphs.g0!.links)).toEqual(['outside0', 'outside1'])
+  const pin = await point('input-pin')
+  await page.mouse.click(pin.x, pin.y, { button: 'right' })
+  await page.getByTestId('context-menu').locator('[data-item-id="core.boundary.remove"]').click()
+  await expect(panel.getByTestId('boundary-remove-confirm')).toHaveCount(0)
+  const toast = page.locator('.dinkster-toast-row').filter({ hasText: 'Removed in 2 places' })
+  await expect(toast).toBeVisible()
+  await toast.hover()
+  await expect.poll(async () => boundaryItems((await activeDoc(page)).graphs.sub!.boundary as Boundary | undefined, 'inputs')
+    .some((item) => item.id === 'workflow.input.masks_m4')).toBe(false)
+  const removed = await activeDoc(page)
+  expect(removed.graphs.g0!.links).toEqual({})
+  expect(removed.graphs.g0!.nodes).toEqual(before.graphs.g0!.nodes)
+  expect(removed.graphs.sub!.nodes).toEqual(before.graphs.sub!.nodes)
+  expect(Object.values(removed.graphs.g0!.nodes).filter((node) => node.type === '#sub')).toHaveLength(2)
+  await capture(page, 'single-shared-pin-toast-dark')
+  await click('node')
+  await expect(settings).toHaveCount(0)
+  await toast.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect.poll(() => activeDoc(page)).toEqual(before)
+})
+
+test('disconnected pins and exposed buttons remove immediately and each toast Undo restores the document', {
+  annotation: [{ type: 'mock-boundary-dispatch' }, { type: 'shared-boundary' }],
+}, async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const doc = structuredClone(app.activeTab()!.store.doc)
+    const sub = doc.graphs.sub!
+    sub.keepUnusedPins = true
+    sub.boundary = { body: [...sub.boundary!.body,
+      { kind: 'input', id: 'strength', binds: { kind: 'port', node: 'n1', port: 'strength' }, promoted: true },
+      ...Array.from({ length: 4 }, (_, index) => ({ kind: 'input', id: `unused${index}`,
+        binds: { kind: 'unbound', type: { kind: 'concrete', name: 'MASK' } } })),
+      { kind: 'button', id: 'reset', node: 'n1', button: 'reset' },
+    ] } as NonNullable<typeof sub.boundary>
+    Object.assign(doc.graphs.g0!.links, {
+      unusedOutside0: { id: 'unusedOutside0', from: { node: 'i0', port: 'MASK' }, to: { node: 'i1', port: 'unused0' } },
+      unusedOutside1: { id: 'unusedOutside1', from: { node: 'i1', port: 'MASK' }, to: { node: 'i0', port: 'unused1' } },
+    })
+    const diagnostics = await app.openDocument(doc, 'Removal Undo')
+    if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))
+  })
+  await waitForWorkspaceReady(page)
+  await drillIntoOccurrence(page)
+  await expect(page.locator('[data-entry-id="unused3"]')).toBeVisible()
+  const before = await activeDoc(page)
+  await page.getByTestId('rail-resize').focus()
+  await page.keyboard.press('Home')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().boundaryNodes
+    .some((node) => node.side === 'inputs' && node.layout.pins.some((pin) => pin.portId === 'unused0')))).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene())
+  const pin = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const boundary = renderer.getScene().boundaryNodes.find((node) => node.side === 'inputs')!
+    const pin = boundary.layout.pins.find((pin) => pin.portId === 'unused0')!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: rect.left + (boundary.x + boundary.layout.width) * viewport.scale + viewport.x,
+      y: rect.top + (boundary.y + pin.y) * viewport.scale + viewport.y }
+  })
+  await page.mouse.click(pin.x, pin.y, { button: 'right' })
+  await page.getByTestId('context-menu').locator('[data-item-id="core.boundary.removeDisconnected"]').click()
+  await expect(page.locator('.dinkster-confirmation')).toHaveCount(0)
+  const bulkToast = page.locator('.dinkster-toast-row').filter({ hasText: 'Removed 4 pins in 2 places' })
+  await expect(bulkToast).toBeVisible()
+  await bulkToast.hover()
+  for (let index = 0; index < 4; index++) await expect(page.locator(`[data-entry-id="unused${index}"]`)).toHaveCount(0)
+  expect(Object.keys(before.graphs.g0!.links)).toEqual(['outside0', 'outside1', 'unusedOutside0', 'unusedOutside1'])
+  expect((await activeDoc(page)).graphs.g0!.links).toEqual({ outside0: before.graphs.g0!.links.outside0, outside1: before.graphs.g0!.links.outside1 })
+  await capture(page, 'disconnected-pins-toast-dark')
+  await bulkToast.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect.poll(() => activeDoc(page)).toEqual(before)
+
+  const separator = await page.getByTestId('rail-resize').boundingBox()
+  expect(separator).not.toBeNull()
+  await page.mouse.move(separator!.x + separator!.width / 2, separator!.y + 100)
+  await page.mouse.down()
+  await page.mouse.move(1000, separator!.y + 100)
+  await page.mouse.up()
+  await expect(page.locator('[data-entry-id="reset"] .boundary-tree-label')).toHaveText('Reset strength')
+  await page.locator('[data-entry-id="reset"]').click()
+  await page.getByTestId('boundary-panel').getByRole('button', { name: 'Remove row', exact: true }).click()
+  await expect(page.locator('.dinkster-confirmation')).toHaveCount(0)
+  const buttonToast = page.locator('.dinkster-toast-row').filter({ hasText: 'Hidden "Reset strength"' })
+  await expect(buttonToast).toBeVisible()
+  await buttonToast.hover()
+  await expect(page.locator('[data-entry-id="reset"]')).toHaveCount(0)
+  expect((await activeDoc(page)).graphs.sub!.nodes).toEqual(before.graphs.sub!.nodes)
+  await capture(page, 'hidden-button-toast-dark')
+  await buttonToast.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect.poll(() => activeDoc(page)).toEqual(before)
+})
+
 test('root prompt reopens definitions and the panel follows the drilled tab', async ({ page }) => {
   await expect(page.locator('[data-entry-id="image"]')).toBeVisible()
 
-  const drilledTabId = await page.evaluate(() => {
+  const drilledTabId = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
       activeTab(): { id: string } | undefined
       createWorkflow(): unknown
     }
     const drilled = app.activeTab()!.id
-    app.createWorkflow()
+    await app.createWorkflow()
     return drilled
   })
   await expect(boundaryTab(page).getByTestId('panel-indicator')).toHaveCount(0)
@@ -278,12 +437,12 @@ test('exact ids and custom names round-trip through document persistence', async
   const itemName = (id: string) => item(id).locator('.boundary-tree-label')
   const firstMask = 'workflow.input.masks_m4'
 
-  await expect(itemName(firstMask)).toHaveText('masks_m4')
-  await expect(itemName('workflow.input.masks_m7')).toHaveText('masks_m7')
-  await expect(itemName('image_3')).toHaveText('image_3')
-  await expect(itemName('MASK')).toHaveText('MASK')
+  await expect(itemName(firstMask)).toHaveText('masks m4')
+  await expect(itemName('workflow.input.masks_m7')).toHaveText('masks m7')
+  await expect(itemName('image_3')).toHaveText('image 3')
+  await expect(itemName('MASK')).toHaveText('mask')
   await item(firstMask).click()
-  await expect(panel.getByTestId('boundary-name-input')).toHaveAttribute('placeholder', 'masks_m4')
+  await expect(panel.getByTestId('boundary-name-input')).toHaveAttribute('placeholder', 'masks m4')
 
   await capture(page, 'before-boundary-generated-names-wide')
 
@@ -310,7 +469,7 @@ test('exact ids and custom names round-trip through document persistence', async
 
   await blurControls(page)
   await page.keyboard.press('Control+z')
-  await expect(itemName(firstMask)).toHaveText('masks_m4')
+  await expect(itemName(firstMask)).toHaveText('masks m4')
   await page.keyboard.press('Control+Shift+z')
   await expect(itemName(firstMask)).toHaveText('Subject mask')
 
@@ -333,7 +492,7 @@ test('exact ids and custom names round-trip through document persistence', async
   const persistedInput = panel.getByTestId('boundary-name-input')
   await persistedInput.fill('')
   await persistedInput.press('Enter')
-  await expect(itemName(firstMask)).toHaveText('masks_m4')
+  await expect(itemName(firstMask)).toHaveText('masks m4')
 })
 
 test('empty and frozen states preserve inspection semantics', async ({ page }) => {
@@ -470,7 +629,7 @@ test('region roles and continuation settings remain occurrence-owned', async ({ 
     }
   })
   await page.mouse.move(inputPin.x, inputPin.y)
-  await expect(page.getByTestId('app-tooltip')).toContainText('If absent:', { timeout: 1_500 })
+  await expect(page.getByTestId('app-tooltip')).toContainText('If this gets nothing, the run stops with an error.', { timeout: 1_500 })
   await capture(page, 'after-boundary-consumer-absence-explanation-wide')
   await widenRail(page)
   if (proofDir) {
@@ -497,4 +656,80 @@ test('region roles and continuation settings remain occurrence-owned', async ({ 
     role: { kind: 'compact' },
     reopened: { kind: 'compact' },
   })
+})
+
+test('an entered outer counter replaces an inner counter through an open frame with one Undo', async ({ page }) => {
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'CounterInt', displayName: 'Counter int', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', default: 0, options: {} } },
+        { kind: 'output', id: 'result', type: { kind: 'concrete', name: 'INT' } },
+      ],
+    }])
+    const region = { kind: 'repeat', countPort: '$times' }
+    const graph = (id: string, nodes: unknown, output?: string) => ({
+      id, name: id, nodes, links: {}, nets: {}, reroutes: {}, nextOrdinal: 10,
+      boundary: { body: output === undefined ? [] : [
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: output, port: 'result' } },
+      ] },
+    })
+    const diagnostics = await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'nested-counters', root: 'root',
+      graphs: {
+        root: graph('root', { outer: { id: 'outer', type: '#outer', values: { $times: 2 }, region } }),
+        outer: graph('outer', { inner: { id: 'inner', type: '#inner', values: { $times: 3 }, region } }, 'inner'),
+        inner: graph('inner', { int: { id: 'int', type: 'CounterInt', values: { value: 0 } } }, 'int'),
+      },
+      occurrenceTopologies: { 'outer.inner': {
+        owner: { instancePath: ['outer'], node: 'inner' }, bodyGraph: 'inner', nextOrdinal: 1,
+        links: { l0: { id: 'l0', from: { kind: 'body', endpoint: { node: '$region', port: 'index' } },
+          to: { kind: 'body', endpoint: { node: 'int', port: 'value' } } } },
+      } },
+      view: { graphs: {
+        root: { nodes: { outer: { position: { x: 100, y: 100 } } } },
+        outer: { nodes: { inner: { position: { x: 450, y: 120 }, frame: { open: true } } },
+          boundary: { inputs: { position: { x: 40, y: 120 } }, outputs: { position: { x: 950, y: 120 } } } },
+        inner: { nodes: { int: { position: { x: 30, y: 80 } } } },
+      } },
+    } as never, 'Nested counters')
+    if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))
+  })
+  await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
+  await page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    tab.instancePath.set(['outer'])
+    tab.graphStack.set(['root', 'outer'])
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.source?.nodeId === 'int'))).toBe(true)
+  await identityViewport(page)
+  const before = await activeDoc(page)
+  const points = await page.evaluate(() => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    const inputs = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+    const counter = inputs.layout.pins.find((pin) => pin.portId === '@region:index')!
+    const int = scene.nodes.find((node) => node.source?.nodeId === 'int')!
+    const value = int.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'value')!
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { from: { x: rect.left + inputs.x + inputs.layout.width, y: rect.top + inputs.y + counter.y },
+      to: { x: rect.left + int.x, y: rect.top + int.y + value.y } }
+  })
+  await page.mouse.move(points.from.x, points.from.y)
+  await page.mouse.down()
+  await page.mouse.move(points.to.x, points.to.y, { steps: 20 })
+  await page.mouse.up()
+  await expect.poll(async () => Object.keys((await activeDoc(page)).occurrenceTopologies?.outer?.links ?? {}).length).toBe(1)
+  expect(Object.values((await activeDoc(page)).occurrenceTopologies?.['outer.inner']?.links ?? {})).toEqual([])
+  const compiled = await page.evaluate(() => window.__dinksterTest!.app.compileTab(window.__dinksterTest!.app.activeTab()!))
+  expect(compiled?.ok, JSON.stringify(compiled)).toBe(true)
+  await page.keyboard.press('Control+z')
+  await expect.poll(async () => Object.keys((await activeDoc(page)).occurrenceTopologies?.outer?.links ?? {}).length).toBe(0)
+  const undone = await activeDoc(page)
+  expect(undone.graphs).toEqual(before.graphs)
+  expect(undone.occurrenceTopologies?.['outer.inner']?.links).toEqual(before.occurrenceTopologies?.['outer.inner']?.links)
 })

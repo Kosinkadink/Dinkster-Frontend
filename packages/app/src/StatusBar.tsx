@@ -1,16 +1,18 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { noEngineOpen, type MemoryStatus } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { ProductFixesCount, ProductRunActivity, ProductRunIcon } from '@dinkster/ui'
+import { ProductFixesCount, ProductRunActivity, ProductRunIcon, ProductScrollbar } from '@dinkster/ui'
 import Workflow from 'lucide-solid/icons/workflow'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import Download from 'lucide-solid/icons/download'
+import Server from 'lucide-solid/icons/server'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { backendConnectionStatus, type AppState, type Backend, type Tab } from './app-state.js'
 import { executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from './editors.js'
 import { executionActivity } from './execution-activity.js'
 import { FrameRateStatus } from './FrameRateStatus.js'
-import { MemoryStatusController } from './memory-status.js'
+import { observeMemoryStatus } from './memory-status.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { Icon } from './Icon.js'
 import { ProductButton } from './ProductControls.js'
@@ -18,6 +20,7 @@ import { useAppMessage } from './locale.js'
 import type { PanelIndicator } from './panels.js'
 import { useSignal } from './solid-adapter.js'
 import type { SetupStatus } from './SetupForm.js'
+import type { HomeRecovery } from './home-recovery.js'
 
 interface BackgroundTask { readonly key: string; readonly backend: string; readonly text: string }
 
@@ -38,7 +41,6 @@ function BackendTasks(props: { readonly app: AppState; readonly backend: Backend
     if (connection() !== 'connected') { setScans([]); return }
     let live = true
     let scanRequest = 0
-    let timer: ReturnType<typeof setTimeout> | undefined
     const refreshScans = async () => {
       const request = ++scanRequest
       try {
@@ -54,15 +56,11 @@ function BackendTasks(props: { readonly app: AppState; readonly backend: Backend
       }
     }
     onCleanup(props.backend.connection.onMountsChanged(() => { void refreshScans() }))
-    const poll = async () => {
-      await Promise.all([
-        props.app.modelDownloadsFor(props.backend).refresh(),
-        refreshScans(),
-      ])
-      if (live) timer = setTimeout(() => { void poll() }, 5000)
-    }
-    void poll()
-    onCleanup(() => { live = false; clearTimeout(timer) })
+    void Promise.all([
+      props.app.modelDownloadsFor(props.backend).refresh(),
+      refreshScans(),
+    ])
+    onCleanup(() => { live = false })
   })
   createEffect(() => {
     const progress = connection() === 'connected' ? supervisor()?.progress ?? composition() : undefined
@@ -78,15 +76,22 @@ function BackendTasks(props: { readonly app: AppState; readonly backend: Backend
 function MemoryItem(props: { readonly backend: Backend; readonly connected: () => boolean; readonly open: () => void }) {
   const message = useAppMessage()
   const connection = useSignal(props.backend.connection.status)
+  const principal = useSignal(props.backend.connection.principalGeneration)
   const [sample, setSample] = createSignal<MemoryStatus>()
   const [received, setReceived] = createSignal(0)
   const [now, setNow] = createSignal(Date.now())
-  onMount(() => {
-    const controller = new MemoryStatusController(props.backend.connection, (status) => {
-      setSample(status); setReceived(Date.now()); setNow(Date.now())
-    }, () => {})
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    onCleanup(() => { controller.dispose(); clearInterval(timer) })
+  createEffect(() => {
+    principal()
+    setSample(undefined)
+    setReceived(0)
+    untrack(() => {
+      const controller = observeMemoryStatus(props.backend.connection, (status, details, receivedAt) => {
+        if (details && sample() !== undefined) return
+        setSample(status); setReceived(receivedAt); setNow(Date.now())
+      }, () => {})
+      const timer = setInterval(() => setNow(Date.now()), 1000)
+      onCleanup(() => { controller.dispose(); clearInterval(timer) })
+    })
   })
   const cards = createMemo(() => Object.entries(sample()?.memoryGovernor ?? {}).flatMap(([device, governor]) => {
     const measurement = governor.measured
@@ -106,6 +111,7 @@ function MemoryItem(props: { readonly backend: Backend; readonly connected: () =
 }
 
 export function StatusBar(props: {
+  readonly recovery?: HomeRecovery | undefined
   readonly app: AppState
   readonly backend: () => Backend
   readonly tab: () => Tab | undefined
@@ -124,6 +130,7 @@ export function StatusBar(props: {
   const backends = useSignal(props.app.backends)
   const backendTick = useSignal(props.app.backendsTick)
   const settings = useSignal(props.app.settings.changed)
+  const canvas = useSignal(props.app.canvasBridge)
   const adjustmentNotices = useSignal(props.app.adjustmentNotices)
   // After its cross, the notice leaves only this count until the workflow is saved or closed.
   const adjusted = () => {
@@ -137,6 +144,15 @@ export function StatusBar(props: {
   const workflowTab = () => {
     const tab = props.tab()
     return tab !== undefined && tab.readOnlyDocument === undefined && (tab.editorKind === GRAPH_EDITOR_KIND || tab.editorKind === APP_EDITOR_KIND)
+  }
+  const enginePending = () => {
+    backendTick()
+    const tab = props.tab()
+    const backend = props.backend()
+    const state = backend.supervisor.get()?.state
+    return tab !== undefined && tab.execution === undefined && (
+      state === 'starting' || state === 'ready' && props.app.workflowCatalogPending(tab) ||
+      backend.id === 'local' && props.recovery !== undefined && props.recovery.state() !== 'ready')
   }
   const run = createMemo(() => {
     executions()
@@ -161,14 +177,25 @@ export function StatusBar(props: {
   const runTitle = () => props.tab()?.execution !== undefined ? message('shell.status.frozen')
     : busy() ? props.tab()!.title : message('shell.status.idle')
   const runLabel = () => `${props.tab()?.title}: ${busy() ? activityLabel() : message('shell.status.noActivity')}${props.tab()?.execution === undefined ? '' : ` - ${message('shell.status.frozen')}`}${runWords() === '' ? '' : ` - ${runWords()}`}`
+  const libraryPause = () => {
+    backendTick()
+    const own = props.backend().supervisor.get()?.libraryPause
+    return props.backend().id === 'local' ? props.recovery?.libraryPause() ?? own : own
+  }
   const connection = () => {
     backendTick()
+    if (props.backend().id === 'local' && props.recovery && props.recovery.state() !== 'ready') return props.recovery.state()
     const supervisor = props.backend().supervisor.get()
+    if (libraryPause() !== undefined) return 'starting'
     if (noEngineOpen(supervisor) || supervisor?.state === 'stopped') return 'no-engine'
     if (supervisor?.state === 'starting' || supervisor?.state === 'failed') return supervisor.state
     return backendConnectionStatus(props.backend())
   }
   const connectionWords = () => {
+    if (connection() === 'restarting') return message('shell.status.restarting')
+    if (props.backend().id === 'local' && props.recovery?.state() === 'failed') return message('shell.opening.notAnswering')
+    const pause = libraryPause()
+    if (pause !== undefined) return message(pause === 'moving' ? 'shell.library.movingWait' : 'shell.library.updatingWait')
     if (props.setupStatus?.() !== undefined) return message(props.setupStatus() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')
     switch (connection()) {
       case 'no-engine': return message('shell.engine.notRunning')
@@ -202,12 +229,16 @@ export function StatusBar(props: {
       hidden={!props.visible() && props.placement() === undefined}>
       <div ref={row} class="status-items">
         <Show when={props.placement()}>{(value) => <span class="placement-status" data-testid="placement-status">{value()}</span>}</Show>
-        <ProductButton variant="ghost" size="compact" class="status-item status-connection" data-testid="status-connection"
-          data-state={connection()} aria-label={connectionLabel()} data-tooltip-label={connectionLabel()} onClick={() => props.openPanel('backends')}>
+        <ProductButton icon={Server} variant="ghost" size="compact" class="status-item status-connection" data-testid="status-connection"
+          data-state={connection()} data-recovery={props.backend().id === 'local' && props.recovery?.state() !== 'ready' ? props.recovery?.state() : undefined}
+          aria-label={connectionLabel()} data-tooltip-label={connectionLabel()} onClick={() => props.openPanel('backends')}>
           <span class="status-connection-dot" aria-hidden="true" /><span class="status-connection-name">{backendName()}</span>
-          <Show when={props.setupStatus?.() !== undefined || connection() !== 'connected'}><span>{connectionWords()}</span></Show>
+          <Show when={!enginePending() && libraryPause() === undefined && (!props.recovery || props.recovery.state() === 'ready' || props.backend().id !== 'local') && (props.setupStatus?.() !== undefined || connection() !== 'connected')}><span>{connectionWords()}</span></Show>
         </ProductButton>
-        <Show when={workflowTab()}>
+        <Show when={libraryPause() !== undefined}>
+          <span class="status-item" role="status" data-testid={libraryPause() !== undefined ? 'library-pause-status' : undefined}>{connectionWords()}</span>
+        </Show>
+        <Show when={workflowTab() && (!enginePending() || busy() || props.tab()?.execution !== undefined)}>
           <ProductButton variant="ghost" size="compact" class="status-item" data-testid="status-run"
             aria-label={runLabel()} data-tooltip-label={runLabel()} onClick={props.openRuns}>
             <Show when={props.tab()?.execution !== undefined}><Icon icon={Snowflake} /><span>{message(run().frozen !== undefined && !busy() && runWords() !== '' ? 'shell.status.frozenEnded' : 'shell.status.frozen')}</span></Show>
@@ -218,7 +249,7 @@ export function StatusBar(props: {
             <Show when={runWords()}>{(words) => <span>{words()}</span>}</Show>
           </ProductButton>
         </Show>
-        <Show when={props.problems()}>{(problem) => <ProductButton variant="ghost" size="compact" class="status-item status-problems"
+        <Show when={props.problems()}>{(problem) => <ProductButton icon={TriangleAlert} variant="ghost" size="compact" class="status-item status-problems"
           data-testid="status-problems" data-severity={problem().severity} aria-label={problem().label} data-tooltip-label={problem().label}
           onClick={() => props.openPanel('problems')}>{message('shell.status.problemCount', { count: problem().count })}</ProductButton>}</Show>
         <Show when={adjusted() > 0}>
@@ -232,16 +263,18 @@ export function StatusBar(props: {
           <Icon icon={Download} /><span class="status-background-description">{allTasks().length === 1 ? allTasks()[0]!.text : message('shell.status.tasks', { count: allTasks().length })}</span>
           <span class="status-background-count" aria-hidden="true">{allTasks().length}</span>
         </ProductButton></Show>
-        <Show when={props.setupStatus?.() === undefined && !['no-engine', 'starting', 'failed'].includes(connection()) && props.backend().connection.status.get() === 'connected' && props.backend().schemaState.get().status !== 'ready'}>
-          <span data-testid="status-catalog">{props.backend().schemaState.get().status === 'error' ? message('shell.status.nodeTypesUnavailable') : message('shell.status.loadingSchemas')}</span>
+        <Show when={(backendTick(), props.setupStatus?.() === undefined && !['no-engine', 'starting', 'failed'].includes(connection()) && props.backend().connection.status.get() === 'connected' && props.backend().schemaState.get().status === 'error')}>
+          <ProductButton variant="ghost" size="compact" class="status-item" data-testid="status-catalog"
+            onClick={() => props.openPanel('backends')}>{message('shell.status.nodesNotLoaded')}</ProductButton>
         </Show>
         <span class="status-extensions" data-testid="status-trailing">{props.extensions}</span>
         <span class="status-context">
           <Show when={props.context()}>{(context) => <span data-testid="status-workflow-context">{context()}</span>}</Show>
-          <Show when={(settings(), props.visible() && props.app.settings.get<boolean>('diagnostics.frameRate'))}><FrameRateStatus /></Show>
+          <Show when={(settings(), props.visible() && props.app.settings.get<boolean>('diagnostics.frameRate'))}><FrameRateStatus onFrame={canvas()?.onFrame} /></Show>
         </span>
         <Show when={props.backend()} keyed>{(backend) => <MemoryItem backend={backend} connected={() => connection() === 'connected'} open={() => props.openPanel('memory')} />}</Show>
       </div>
     </footer>
+    <ProductScrollbar />
   </>
 }

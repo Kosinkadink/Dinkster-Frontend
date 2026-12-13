@@ -319,7 +319,7 @@ test('renders a local template thumbnail from owned bytes and cancels it when th
   await expect(page.getByRole('tab')).toHaveCount(beforeMenu)
   await page.mouse.move(0, 0)
   await expect(newTabMenu).toHaveCSS('background-color', interactionFill.pressed)
-  await expect(page.getByRole('menuitem').locator('.dinkster-menu-item-label')).toHaveText(['Blank workflow', 'From a template'])
+  await expect(page.getByRole('menuitem').locator('.dinkster-menu-item-label')).toHaveText(['Blank workflow', 'From a template', 'Board'])
   await expect(page.getByRole('menuitem', { name: 'Blank workflow', exact: true }).locator('kbd')).toHaveText(['Alt+N'])
   await expect(page.getByRole('menuitem', { name: 'From a template', exact: true }).locator('kbd')).toHaveText(['Alt+T'])
   await captureProof(page, 'plus-menu-open.png')

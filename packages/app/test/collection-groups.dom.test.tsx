@@ -3,9 +3,10 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { CollectionSource } from '@dinkster/core'
+import type { CollectionSource, NodeSchema } from '@dinkster/core'
 import { CollectionPanel } from '../src/CollectionPanel.js'
-import { boardBlueprintsSource } from '../src/collections.js'
+import { LibraryPanel } from '../src/LibraryPanel.js'
+import { boardBlueprintsSource, packsSource } from '../src/collections.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 const settle = async (): Promise<void> => {
@@ -15,7 +16,56 @@ const settle = async (): Promise<void> => {
 afterEach(() => document.body.replaceChildren())
 
 describe('CollectionPanel grouped rows', () => {
-  it('keeps both blueprint sources distinct, ranks all saved pages, and retries partial failures without hiding pack choices', async () => {
+  it('folds first-party packs together without badges and searches beyond the initial page', async () => {
+    const app = createWorkflowApp()
+    const backend = app.backends.get()[0]!
+    const ids = [...Array.from({ length: 30 }, (_, i) => `dinkster-tool-${i}`), 'other-pack', 'second-pack']
+    const packs = new Map(ids.map((id) => [id, { displayName: id }]))
+    const schemas = new Map<string, NodeSchema>(ids.map((pack) => [pack, {
+      type: pack, displayName: pack, pack, category: 'tools', source: 'v3', isOutputNode: false, body: [],
+    }]))
+    backend.registry.set({ ...backend.registry.get()!, packs, schemas })
+    const [tick, setTick] = createSignal(0)
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <LibraryPanel sources={[packsSource(app)]} refreshTick={tick}
+      backend={() => ({ label: 'Local', protocol: 'dinkster', status: 'connected' })} />, root)
+    try {
+      await settle()
+      const group = () => root.querySelector<HTMLDetailsElement>('[data-surface="dinkster-packs"]')!
+      expect(group().open).toBe(false)
+      expect(group().querySelector('summary')!.textContent).toContain('30')
+      expect(root.querySelectorAll('[data-entry]')).toHaveLength(2)
+      expect(root.querySelector('[data-entry="other-pack"] .collection-initials')!.textContent).toBe('O')
+      group().querySelector('summary')!.click()
+      expect(root.querySelectorAll('[data-entry]')).toHaveLength(32)
+      expect(root.querySelector('[data-entry="dinkster-tool-29"]')!.textContent).toContain('tool 29')
+      expect(group().querySelector('.collection-initials')).toBeNull()
+      group().querySelector('summary')!.click()
+      const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
+      search.value = 'dinkster-tool-29'
+      search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      await vi.waitFor(() => expect(root.querySelectorAll('[data-entry]')).toHaveLength(1))
+      expect(group().open).toBe(true)
+      expect(root.querySelector('[data-entry="dinkster-tool-29"]')).not.toBeNull()
+      search.value = ''
+      search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      await vi.waitFor(() => expect(root.querySelectorAll('[data-entry]')).toHaveLength(2))
+      expect(group().open).toBe(false)
+      packs.delete('other-pack')
+      packs.delete('second-pack')
+      dispose()
+      const finish = render(() => <LibraryPanel sources={[packsSource(app)]} refreshTick={tick}
+        backend={() => ({ label: 'Local', protocol: 'dinkster', status: 'connected' })} />, root)
+      setTick(1)
+      await settle()
+      expect(group().open).toBe(true)
+      expect(root.querySelectorAll('[data-entry]')).toHaveLength(30)
+      finish()
+    } finally { dispose(); app.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals() }
+  })
+
+  it('keeps pack choices ahead of saved pages and available through pending reads and partial failure', async () => {
     const app = createWorkflowApp()
     const backend = app.backends.get()[0]!
     const registry = backend.registry.get()!
@@ -24,10 +74,14 @@ describe('CollectionPanel grouped rows', () => {
       { id: 'same', name: 'Moon pack', digest },
     ] }]]) })
     let failed = false
+    let release: (() => void) | undefined
     const record = { id: 'same', scope: 'local', name: 'Moon saved', digest: `blake3:${'b'.repeat(64)}`,
       mediaType: 'application/x-dinkster-workflow+json', labels: ['blueprint'], created: 1, modified: 2, revision: 1 }
     vi.spyOn(backend.connection, 'listLibrary').mockImplementation(async (request) => {
-      if (failed) throw new Error('Saved blueprints unavailable')
+      if (failed) {
+        await new Promise<void>((resolve) => { release = resolve })
+        throw new Error('Saved blueprints unavailable')
+      }
       if (request.project !== 'board-project') throw new Error('Wrong project')
       return request.cursor ? { records: [record] } : { records: [{ ...record, id: 'other', name: 'Sun' }], cursor: 'second' }
     })
@@ -38,15 +92,25 @@ describe('CollectionPanel grouped rows', () => {
     try {
       const first = await source.page({ query: 'Moon', limit: 1 })
       const second = await source.page({ query: 'Moon', limit: 1, cursor: first.cursor! })
-      expect([...first.items, ...second.items].map((entry) => entry.title).sort()).toEqual(['Moon pack', 'Moon saved'])
+      expect([...first.items, ...second.items].map((entry) => entry.title)).toEqual(['Moon pack', 'Moon saved'])
       expect(new Set([...first.items, ...second.items].map((entry) => entry.id)).size).toBe(2)
       expect([...first.items, ...second.items].map((entry) => entry.ref)).toEqual(expect.arrayContaining([
         { kind: 'library', recordId: 'same' }, { kind: 'pack', packId: 'pack', blueprintId: 'same', digest },
       ]))
       expect([...first.items, ...second.items].every((entry) => entry.actions === undefined)).toBe(true)
       failed = true
-      dispose = render(() => <CollectionPanel sources={[source]} />, root)
+      dispose = render(() => <CollectionPanel sources={[source]} keepControlsOnError />, root)
+      await vi.waitFor(() => expect(root.textContent).toContain('Moon pack'))
+      expect(root.textContent).toContain('Loading saved blueprints...')
+      expect(root.textContent).not.toContain('Could not load blueprints')
+      const search = root.querySelector('[data-testid="collection-search"]')
+      const packRow = root.querySelector('[data-entry]')
+      expect(root.querySelector('[data-testid="collection-total"]')).toBeNull()
+      await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+      release!()
       await vi.waitFor(() => expect(root.querySelector('[data-testid="collection-retry"]')).not.toBeNull())
+      expect(root.querySelector('[data-testid="collection-search"]')).toBe(search)
+      expect(root.querySelector('[data-entry]')).toBe(packRow)
       expect(root.textContent).toContain('Moon pack')
       expect(root.textContent).toContain('Could not load blueprints')
       failed = false

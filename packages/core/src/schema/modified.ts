@@ -39,11 +39,11 @@ export interface ResettableWidget {
   readonly valueKey: string
   /**
    * The live schema default - the reset write value. Absent on a field that
-   * declares `automatic`: reset removes its stored value, so it follows its
-   * formula or lookup again.
+   * declares `automatic` or inherits its default: reset removes its stored
+   * value, so it follows its definition, formula or lookup again.
    */
   readonly defaultValue?: Json
-  /** Stored value differs (canonical JSON) from the live default. */
+  /** Stored value differs from the default, or prevents live inheritance. */
   readonly modified: boolean
 }
 
@@ -60,6 +60,7 @@ export function resettableWidgetsOf(
   elaborated: ElaboratedInterface,
   values: Readonly<Record<string, Json>>,
   getDefault: (widget: WidgetSpec) => Json | undefined = (widget) => widget.default as Json | undefined,
+  inheritDefaults = false,
 ): readonly ResettableWidget[] {
   const out: ResettableWidget[] = []
   for (const item of elaborated.items) {
@@ -75,8 +76,8 @@ export function resettableWidgetsOf(
     if (ghost || materializeFramesOf(elaborated.items, item) !== undefined) continue
     const valueKey = valueKeyOf(item)
     const stored = values[valueKey]
-    if (item.spec.automatic !== undefined) {
-      // Any stored value fixes an automatic field, even one equal to the default.
+    if (inheritDefaults || item.spec.automatic !== undefined) {
+      // A stored value stops inheritance, even one equal to today's default.
       out.push({ item, valueKey, modified: stored !== undefined })
       continue
     }

@@ -160,6 +160,51 @@ describe('placement legality', () => {
 
 describe('registry-derived default membership', () => {
 
+  it('resets old layouts to Runs first, then preserves new custom orders when a panel arrives', () => {
+    const panels = [
+      panel('node-help', 'rail', -30),
+      panel('runs', 'rail', 100),
+      panel('problems', 'rail', 200),
+      panel('pack-panel', 'rail', -100),
+    ]
+    const old = dockPanelTab(dockPanelTab(dockPanelTab(dockPanelTab(emptyDockState(),
+      'extensions', 'right'), 'node-help', 'right'), 'problems', 'right'), 'runs', 'right')
+    for (const v of [1, 2]) {
+      const zones = v === 1
+        ? Object.fromEntries(Object.entries(old.zones).map(([zone, value]) => [zone, { ...value.sections[0], open: value.open }]))
+        : old.zones
+      const restored = new DockLayout(new SettingsRegistry(storage(JSON.stringify({
+        v: 1, values: { [DOCK_LAYOUT_SETTING]: JSON.stringify({ v, zones }) },
+      }))), () => panels)
+      expect(restored.effective().zones.right.sections[0]).toEqual({
+        tabs: ['runs', 'problems', 'pack-panel', 'node-help'], activeTab: 'runs',
+      })
+      expect(restored.effective().zones.right.open).toBe(true)
+    }
+    const layout = new DockLayout(new SettingsRegistry(storage()), () => panels)
+    expect(layout.effective().zones.right.sections[0]).toEqual({
+      tabs: ['runs', 'problems', 'pack-panel', 'node-help'], activeTab: 'runs',
+    })
+    layout.activate('right', 'runs')
+    panels.push(panel('later-panel', 'rail', 500))
+    expect(layout.effective().zones.right.sections[0]).toEqual({
+      tabs: ['runs', 'problems', 'pack-panel', 'later-panel', 'node-help'], activeTab: 'runs',
+    })
+    panels.pop()
+    layout.dock('node-help', 'right', 0)
+    layout.dock('runs', 'right', 3)
+    layout.activate('right', 'pack-panel')
+    const saved = encodeDockState(layout.effective())
+    const restored = new DockLayout(new SettingsRegistry(storage(JSON.stringify({
+      v: 1, values: { [DOCK_LAYOUT_SETTING]: saved },
+    }))), () => panels)
+    expect(encodeDockState(restored.effective())).toBe(saved)
+    panels.push(panel('later-panel', 'rail', 500))
+    expect(restored.effective().zones.right.sections[0]).toEqual({
+      tabs: ['node-help', 'problems', 'pack-panel', 'runs', 'later-panel'], activeTab: 'pack-panel',
+    })
+  })
+
   it('appends unstored zone-default panels to their default zone in order', () => {
     const state = effectiveDockState(emptyDockState(), [
       panel('memory', 'rail', 20),
@@ -218,9 +263,9 @@ describe('registry-derived default membership', () => {
 
 describe('encode/decode read boundary (FR11)', () => {
 
-  it('repairs v2 values: cross-section duplicates, emptied sections, bad splits', () => {
+  it('repairs cross-section duplicates, emptied sections and bad splits', () => {
     const raw = JSON.stringify({
-      v: 2,
+      v: 3,
       zones: {
         left: { sections: [{ tabs: [], activeTab: undefined }], split: 0.5, open: false },
         right: {
@@ -245,7 +290,7 @@ describe('encode/decode read boundary (FR11)', () => {
 
 describe('DockLayout persistence', () => {
   it('drops removed core panels without moving surviving core or extension panels', () => {
-    const raw = JSON.stringify({ v: 2, zones: {
+    const raw = JSON.stringify({ v: 3, zones: {
       left: { sections: [{ tabs: ['context', 'learn', 'library', 'pack.tools'], activeTab: 'learn' }], split: 0.5, open: true },
       right: { sections: [{ tabs: ['queue', 'outputs', 'problems'], activeTab: 'outputs' }], split: 0.5, open: true },
       bottom: { sections: [{ tabs: ['execution-log', 'logs'], activeTab: 'execution-log' }], split: 0.5, open: true },

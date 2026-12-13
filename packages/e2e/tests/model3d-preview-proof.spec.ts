@@ -256,7 +256,7 @@ test('a saved GLB artifact paints a poster and mounts a disposable orbit viewpor
     const action = overlay.getByRole('button', { name: state === 'orbit' ? 'Close 3D orbit view' : 'Open 3D orbit view' })
     await download.click()
     const alert = overlay.getByRole('alert')
-    await expect(alert).toHaveText(`Download failed: ${failure}`)
+    await expect(alert).toHaveText('The download could not be completed.')
     const alertBox = (await alert.boundingBox())!
     const downloadBox = (await download.boundingBox())!
     const actionBox = (await action.boundingBox())!

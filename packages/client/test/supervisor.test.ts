@@ -140,4 +140,37 @@ describe('project startup behind a pre-ready supervisor', () => {
     expect(error).not.toBeInstanceOf(EngineNotReadyError)
     expect(String(error)).toContain('503')
   })
+
+  it('parses additive libraryPause values and preserves coded library request failures', async () => {
+    const updating = await probeSupervisorStatus('http://test', async () =>
+      jsonResponse(200, { protocol: 1, role: 'home', state: 'starting', detail: 'Updating library...', libraryPause: 'updating' }),
+    )
+    expect(updating).toEqual({
+      kind: 'status',
+      status: { protocol: 1, role: 'home', state: 'starting', detail: 'Updating library...', libraryPause: 'updating' },
+    })
+    const moving = await probeSupervisorStatus('http://test', async () =>
+      jsonResponse(200, { protocol: 1, role: 'home', state: 'stopped', libraryPause: 'moving' }),
+    )
+    expect(moving).toEqual({
+      kind: 'status',
+      status: { protocol: 1, role: 'home', state: 'stopped', libraryPause: 'moving' },
+    })
+    const conn = new DinksterConnection({
+      id: asConnectionId('c0'),
+      baseUrl: 'http://test',
+      clientId: 'cid',
+      fetchFn: async () =>
+        jsonResponse(503, {
+          error: 'Lost the library connection. Your last change may have saved; check it before trying again.',
+          code: 'disconnected',
+          message: 'Lost the library connection. Your last change may have saved; check it before trying again.',
+        }),
+    })
+    const failure = await conn.patchLibraryRecord('rec-1', { scope: 'local', revision: 1, name: 'Next' }).catch((e: unknown) => e)
+    expect(failure).toMatchObject({
+      code: 'disconnected',
+      serverMessage: 'Lost the library connection. Your last change may have saved; check it before trying again.',
+    })
+  })
 })

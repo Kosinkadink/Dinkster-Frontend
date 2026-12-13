@@ -2,13 +2,19 @@ import { t } from '@dinkster/core'
 import { defaultTokens } from '@dinkster/canvas'
 import { registerAutomaticFixSettings } from './automatic-fixes.js'
 import { registerLocaleSetting } from './locale.js'
-import { registerThemeSetting } from './theme.js'
 import type { SettingsRegistry } from './settings.js'
 
 /** Preferences available before a project or engine is opened. */
 export function registerAppSettings(settings: SettingsRegistry): void {
   settings.register({ id: 'canvas.grid.visible', get name() { return t('settings.canvas.grid.visible') }, type: 'boolean', defaultValue: true })
   settings.register({ id: 'canvas.textSpellcheck', get name() { return t('settings.canvas.textSpellcheck') }, type: 'boolean', defaultValue: true })
+  settings.register({
+    id: 'canvas.moveNodesAsideForSubgraphs',
+    get name() { return t('settings.canvas.moveNodesAsideForSubgraphs.name') },
+    get description() { return t('settings.canvas.moveNodesAsideForSubgraphs.description') },
+    type: 'boolean',
+    defaultValue: false,
+  })
   settings.register({
     id: 'canvas.detailMode',
     get name() { return t('settings.canvas.detailMinPercent.name') },
@@ -31,7 +37,6 @@ export function registerAppSettings(settings: SettingsRegistry): void {
     step: 1,
   })
   registerLocaleSetting(settings)
-  registerThemeSetting(settings)
   settings.register({
     id: 'diagnostics.frameRate',
     get name() { return t('settings.diagnostics.frameRate.name') },
@@ -109,16 +114,10 @@ export function registerAppSettings(settings: SettingsRegistry): void {
     get description() { return t('settings.execution.mirrorPreviews.description') },
   })
   settings.register({
-    id: 'execution.previewAnimation',
-    get name() { return t('settings.execution.previewAnimation.name') },
-    type: 'combo',
-    defaultValue: 'ring',
-    get description() { return t('settings.execution.previewAnimation.description') },
-    get options() {
-      return [
-        { value: 'ring', label: t('settings.execution.previewAnimation.option.ring') },
-        { value: 'encoded', label: t('settings.execution.previewAnimation.option.encoded') },
-      ]
-    },
+    id: 'execution.videoAutoplay',
+    get name() { return t('settings.execution.videoAutoplay.name') },
+    type: 'boolean',
+    defaultValue: true,
+    get description() { return t('settings.execution.videoAutoplay.description') },
   })
 }

@@ -12,8 +12,8 @@
  *   writes the CURRENT schema default EXPLICITLY into node.values - never
  *   deletes the key, which would silently track future defaults and break
  *   exact reproduction.
- * - A field that declares `automatic` is the exception: reset removes its
- *   stored value, which makes it automatic again.
+ * - Subgraph uses and fields that declare `automatic` instead remove their
+ *   stored value, so they follow the definition or worked-out value again.
  * - Multi-widget resets dispatch ONE node.setValues = one undo step.
  * - Only MODIFIED widgets are written (unmodified ones stay as they are -
  *   absent keys are not pinned by someone else's reset).
@@ -45,7 +45,7 @@ function resettableOf(
   if (!node) return undefined
   const schema = documentNodeResolver(ctx.doc, base, documentPrimitiveResolver(ctx.doc, base))(ctx.graphId, node)
   if (!schema) return undefined
-  return resettableWidgetsOf(elaborateInterface(schema, node), node.values)
+  return resettableWidgetsOf(elaborateInterface(schema, node), node.values, undefined, schema.source === 'subgraph')
 }
 
 /** One node.setValues invocation writing the live default of each MODIFIED widget. */
@@ -96,14 +96,14 @@ export function resetMenuContributions(
       if (editor?.kind === 'editor') {
         const ids = target.part === undefined ? Object.values(editor.parts.writes)
           : [editor.parts.writes[target.part]]
-        const widgets = resettableWidgetsOf(elaborated, node.values, effectiveWidgetDefault).filter((widget) =>
+        const widgets = resettableWidgetsOf(elaborated, node.values, effectiveWidgetDefault, schema.source === 'subgraph').filter((widget) =>
           ids.includes(widget.item.spec.id) && !connectivity.isInputConnected(widget.item.spec.id) &&
           !widget.item.readOnly && !widget.item.disabled)
         return widgets.some((widget) => widget.modified)
           ? [resetItem(ctx, 'core.editor.reset', 'Reset to default', node.id, widgets)] : []
       }
       // Older schemas store both parts in one SAVE_TARGET input.
-      const widget = resettableWidgetsOf(elaborated, node.values).find((widget) =>
+      const widget = resettableWidgetsOf(elaborated, node.values, undefined, schema.source === 'subgraph').find((widget) =>
         widget.item.spec.id === target.inputId)
       if (!widget) return []
       if (connectivity.isInputConnected(target.inputId) || widget.item.readOnly || widget.item.disabled)

@@ -39,7 +39,7 @@
       "nodes": {
         "add": {
           "id": "add",
-          "type": "dinkster.utilities.comfy_math_expression",
+          "type": "dinkster.utilities.math_expression",
           "values": { "expression": "a + b" },
           "dynamic": { "values": { "members": ["a", "b"] } }
         },

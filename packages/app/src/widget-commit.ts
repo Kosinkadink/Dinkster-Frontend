@@ -5,7 +5,7 @@
  * directly (same discipline as menu-target.ts / app-view-rows.ts).
  */
 
-import { evaluateExpression, formatWidgetValue, integerWidgetValue, isCanonicalUnsafeInteger, isPrimitiveListWidgetValue, numericStepConstraints, specialValueLabel, spliceDiff, stepNumericValue, transformSplice, t, type IntegerWidgetValue, type Json, type TextSplice, type WidgetKind, type WidgetSpec } from '@dinkster/core'
+import { evaluateExpression, formatWidgetValue, integerWidgetValue, isCanonicalUnsafeInteger, isPrimitiveListWidgetValue, numericStepConstraints, numericStepPrecision, specialValueLabel, spliceDiff, stepNumericValue, transformSplice, t, type IntegerWidgetValue, type Json, type TextSplice, type WidgetKind, type WidgetSpec } from '@dinkster/core'
 
 export type NumericCommitResult = { readonly ok: true; readonly value: IntegerWidgetValue } | { readonly ok: false; readonly error: string }
 type FloatNumericCommitResult = { readonly ok: true; readonly value: number } | { readonly ok: false; readonly error: string }
@@ -28,10 +28,10 @@ export function resolveTextCommit(openBase: Json | undefined, editorValue: strin
   return { kind: 'splice', splice: transformed }
 }
 
-export function parseNumericCommit(raw: string, widgetType: 'FLOAT', round?: unknown, precision?: unknown): FloatNumericCommitResult
-export function parseNumericCommit(raw: string, widgetType: 'INT', round?: unknown, precision?: unknown): NumericCommitResult
-export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', round?: unknown, precision?: unknown): NumericCommitResult
-export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', round?: unknown, precision?: unknown): NumericCommitResult {
+export function parseNumericCommit(raw: string, widgetType: 'FLOAT', precision?: unknown, multiple?: unknown): FloatNumericCommitResult
+export function parseNumericCommit(raw: string, widgetType: 'INT', precision?: unknown, multiple?: unknown): NumericCommitResult
+export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', precision?: unknown, multiple?: unknown): NumericCommitResult
+export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', precision?: unknown, multiple?: unknown): NumericCommitResult {
   const trimmed = raw.trim()
   if (widgetType === 'INT') {
     if (/^(?:0|-?[1-9][0-9]*)$/.test(trimmed)) {
@@ -42,23 +42,25 @@ export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', rou
         // Fall through to the exact-integer error.
       }
     }
-    return { ok: false, error: 'Enter a whole number.' }
+    return { ok: false, error: t('fieldSide.wholeNumber') }
   }
   if (trimmed === '') return { ok: false, error: t('settingsDialog.validation.finiteNumber') }
   const parsed = Number(trimmed)
   if (!Number.isFinite(parsed)) return { ok: false, error: t('settingsDialog.validation.finiteNumber') }
-  if (typeof round !== 'number' || !Number.isFinite(round) || round <= 0) return { ok: true, value: parsed }
-  const quantized = Math.round(parsed / round) * round
-  if (!Number.isFinite(quantized)) return { ok: true, value: parsed }
   const places = typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100
-    ? precision : Math.max(0, -Math.floor(Math.log10(round)))
-  return { ok: true, value: places <= 100 ? Number(quantized.toFixed(places)) : quantized }
+    ? precision : 6
+  let value = places === 0 ? Math.round(parsed) : Number(parsed.toFixed(places))
+  if (typeof multiple === 'number' && Number.isFinite(multiple) && multiple > 0) {
+    const snapped = Math.round(value / multiple) * multiple
+    if (Number.isFinite(snapped)) value = Number(snapped.toFixed(numericStepPrecision(multiple)))
+  }
+  return { ok: true, value }
 }
 
 /**
  * What Enter would store for the text typed into an in-row number field.
- * `result` is the outcome of typed arithmetic ("= 48"); `problem` says what
- * Enter corrects or keeps. Typing is never refused: a number past a limit or
+ * `result` reads what Enter uses or keeps; `problem` says only what is wrong.
+ * Typing is never refused: a number past a limit or
  * off a whole-number step is corrected, and anything that is not a number
  * keeps the stored value, or leaves an automatic field automatic. Text
  * today's parser accepts is read by it, so exact 64-bit integers and forms
@@ -66,37 +68,37 @@ export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', rou
  */
 export type TypedNumber =
   | { readonly kind: 'store'; readonly value: IntegerWidgetValue; readonly result?: string; readonly problem?: string }
-  | { readonly kind: 'keep'; readonly problem: string }
+  | { readonly kind: 'keep'; readonly result: string; readonly problem: string }
 
-export function resolveTypedNumber(raw: string, spec: WidgetSpec, stored: IntegerWidgetValue, automatic = false): TypedNumber {
+export function resolveTypedNumber(raw: string, spec: WidgetSpec, stored: IntegerWidgetValue, automatic = false, message = t): TypedNumber {
   const constraints = numericStepConstraints(spec)
   const widgetType = constraints.integer ? 'INT' : 'FLOAT'
   const keep = (reason: string): TypedNumber =>
-    ({ kind: 'keep', problem: `${reason} ${automatic ? 'Enter keeps it automatic' : `Enter keeps ${formatWidgetValue(stored, spec)}`}.` })
+    ({ kind: 'keep', problem: reason, result: message(automatic ? 'fieldSide.keepAutomatic' : 'fieldSide.keepNumber', { value: formatWidgetValue(stored, spec) }) })
   const trimmed = raw.trim()
-  const direct = parseNumericCommit(trimmed, widgetType, spec.options['round'], spec.options['precision'])
+  const direct = parseNumericCommit(trimmed, widgetType, spec.options['precision'], spec.options['multiple'])
   let typed: bigint | number
   let result: string | undefined
   let fraction = false
   if (direct.ok) {
     typed = constraints.integer ? BigInt(direct.value) : direct.value as number
   } else {
-    if (trimmed === '') return keep('Not a number.')
+    if (trimmed === '') return keep(message('fieldSide.notNumber'))
     // The evaluator follows Python, where ^ is not a power; say so instead of giving a surprise.
-    if (trimmed.includes('^')) return keep('Use ** for a power.')
+    if (trimmed.includes('^')) return keep(message('fieldSide.power'))
     let evaluated
     try {
       evaluated = evaluateExpression(trimmed, new Map())
     } catch {
-      return keep('Not a number.')
+      return keep(message('fieldSide.notNumber'))
     }
-    if (evaluated.kind !== 'scalar' || !Number.isFinite(evaluated.float)) return keep('Not a number.')
+    if (evaluated.kind !== 'scalar' || !Number.isFinite(evaluated.float)) return keep(message('fieldSide.notNumber'))
     if (constraints.integer) {
       fraction = !Number.isInteger(evaluated.float)
       typed = fraction ? BigInt(Math.round(evaluated.float)) : evaluated.int
       result = `= ${fraction ? String(evaluated.float) : evaluated.int.toString()}`
     } else {
-      const rounded = parseNumericCommit(String(evaluated.float), 'FLOAT', spec.options['round'], spec.options['precision'])
+      const rounded = parseNumericCommit(String(evaluated.float), 'FLOAT', spec.options['precision'], spec.options['multiple'])
       typed = rounded.ok ? rounded.value as number : evaluated.float
       result = `= ${String(evaluated.float)}`
     }
@@ -105,7 +107,7 @@ export function resolveTypedNumber(raw: string, spec: WidgetSpec, stored: Intege
   const store = (value: IntegerWidgetValue, problem?: string): TypedNumber => ({
     kind: 'store',
     value,
-    ...(result !== undefined ? { result } : {}),
+    ...(problem !== undefined ? { result: `= ${show(value)}` } : result !== undefined ? { result } : {}),
     ...(problem !== undefined ? { problem } : {}),
   })
   // A declared special value is allowed outside the limits and off the step, so it is stored as typed.
@@ -114,18 +116,18 @@ export function resolveTypedNumber(raw: string, spec: WidgetSpec, stored: Intege
   }
   if (!constraints.integer) {
     const value = typed as number
-    if (value > constraints.max) return store(constraints.max, `Above ${show(constraints.max)}. Enter uses ${show(constraints.max)}.`)
-    if (value < constraints.min) return store(constraints.min, `Below ${show(constraints.min)}. Enter uses ${show(constraints.min)}.`)
+    if (value > constraints.max) return store(constraints.max, message('fieldSide.above', { value: show(constraints.max) }))
+    if (value < constraints.min) return store(constraints.min, message('fieldSide.below', { value: show(constraints.min) }))
     return store(value)
   }
   const value = typed as bigint
   if (constraints.max !== undefined && value > constraints.max) {
     const max = integerWidgetValue(constraints.max)
-    return store(max, `Above ${show(max)}. Enter uses ${show(max)}.`)
+    return store(max, message('fieldSide.above', { value: show(max) }))
   }
   if (constraints.min !== undefined && value < constraints.min) {
     const min = integerWidgetValue(constraints.min)
-    return store(min, `Below ${show(min)}. Enter uses ${show(min)}.`)
+    return store(min, message('fieldSide.below', { value: show(min) }))
   }
   // Whole numbers snap to the step counted from the field's offset (its lower
   // limit when none is declared), as the stepper does; a value that rounds
@@ -140,7 +142,7 @@ export function resolveTypedNumber(raw: string, spec: WidgetSpec, stored: Intege
   if (constraints.min !== undefined && snapped < constraints.min) snapped += step
   if (snapped !== value || fraction) {
     const uses = integerWidgetValue(snapped)
-    return store(uses, `${step === 1n ? 'Whole numbers only.' : `Not a multiple of ${step}.`} Enter uses ${show(uses)}.`)
+    return store(uses, message(step === 1n ? 'fieldSide.wholeNumbers' : 'fieldSide.multiple', { step: String(step), value: show(uses) }))
   }
   return store(integerWidgetValue(value))
 }
@@ -186,7 +188,7 @@ export function parsePrimitiveListCommit(raw: string, spec: WidgetSpec, format: 
         case 'STRING': items.push(line); break
         case 'INT':
         case 'FLOAT': {
-          const parsed = parseNumericCommit(line, element.widgetType, element.options['round'], element.options['precision'])
+          const parsed = parseNumericCommit(line, element.widgetType, element.options['precision'], element.options['multiple'])
           if (!parsed.ok) return { ok: false, error: `Line ${index + 1}: ${parsed.error}` }
           items.push(parsed.value)
           break
@@ -203,7 +205,7 @@ export function parsePrimitiveListCommit(raw: string, spec: WidgetSpec, format: 
   }
   if (spec.element?.widgetType === 'FLOAT') {
     value = value.map((item) => {
-      const parsed = parseNumericCommit(String(item), 'FLOAT', spec.element!.options['round'], spec.element!.options['precision'])
+      const parsed = parseNumericCommit(String(item), 'FLOAT', spec.element!.options['precision'], spec.element!.options['multiple'])
       return parsed.ok ? parsed.value : item
     })
   }
@@ -222,7 +224,7 @@ export function widgetCommitError(
   spec: WidgetSpec,
 ): string | undefined {
   if (kind === undefined) return undefined
-  if (!kind.valueSchema.validate(value, spec)) return `Not a valid ${spec.widgetType} value.`
+  if (!kind.valueSchema.validate(value, spec)) return t('fieldSide.invalidValue', { type: spec.widgetType })
   // MULTI_COMBO vocabulary diagnostics are presentation-only: static OOV
   // values remain authoritative and editable rather than blocking commits.
   if (spec.widgetType === 'MULTI_COMBO') return undefined

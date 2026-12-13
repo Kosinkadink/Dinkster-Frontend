@@ -81,13 +81,13 @@ test('panel window headers render and clear live indicators', async ({ page }) =
   const panel = page.locator('[data-testid="native-panel-window"][data-panel="problems"]')
   await expect(panel).toBeVisible()
 
-  const owner = await page.evaluate(() => {
+  const owner = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
       activeTab(): { id: string } | undefined
-      createWorkflow(): { id: string }
+      createWorkflow(): Promise<{ id: string }>
       reportProblems(owner: string, diagnostics: readonly unknown[]): void
     }
-    const id = (app.activeTab() ?? app.createWorkflow()).id
+    const id = (app.activeTab() ?? await app.createWorkflow()).id
     app.reportProblems(id, [{
       severity: 'warning', source: 'runtime', code: 'proof.panelWindowIndicator',
       message: 'Detached panel indicator proof.',

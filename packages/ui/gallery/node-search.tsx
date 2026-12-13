@@ -1,10 +1,11 @@
 import { For, Show, createSignal } from 'solid-js'
-import { ArrowLeft, Download, Folder, PanelTop, Wrench } from 'lucide-solid'
+import { Download, PanelTop, Wrench } from 'lucide-solid'
 import { autoConnectTarget, cardinalityOf, schemaMatchesPortFilters, typeExprFromTypeId, type NodeSchema, type WidgetRegistry } from '@dinkster/core'
 import { defaultTokens, typeColor } from '@dinkster/canvas'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
-import { BlueprintIcon, ProductButton, ProductIcon, ProductMenu, ProductRecoveryNotice, ProductSearch, ProductSearchNodePreview, ProductSearchTypeLabel, ProductSection, productSearchTypeName, productSearchTypeOptions, type ProductSearchGroup } from '../src/index.js'
+import { BlueprintIcon, ProductButton, ProductMenu, ProductRecoveryNotice, ProductSearch, ProductSearchNodePreview, ProductSearchTypeLabel, ProductSection, ProductToast, productSearchTypeName, productSearchTypeOptions, type ProductSearchGroup, type ProductToastNotification } from '../src/index.js'
 import { NodeDrawing, node } from './search.js'
+import Undo2 from 'lucide-solid/icons/undo-2'
 
 type Kind = 'node' | 'blueprint' | 'utility'
 interface Entry {
@@ -71,19 +72,14 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
     detail: item.notInstalled ? 'Not installed' : wire() ? `into ${target(item)!.port}` : 'dev / image',
     ...(item.notInstalled ? { detailIcon: Download } : {}),
   })
-  const browsing = () => query().trim() === '' && !wire() && category() === undefined && requirements().length === 0
   const groups = (): readonly ProductSearchGroup[] => {
-    if (browsing()) {
-      const recent = RECENT.flatMap((id) => corpus().filter((item) => item.schema.type === id))
-      const categories = [...new Set(corpus().map((item) => item.category))]
-      return [
-        { key: 'recent', label: 'Recent', rows: recent.map(row) },
-        { key: 'categories', label: 'Categories', rows: categories.map((name) => ({
-          key: `category:${name}`, title: name, icon: Folder, kind: 'folder', count: corpus().filter((item) => item.category === name).length,
-        })) },
-      ]
-    }
-    return [{ key: 'entries', label: wire() ? `Nodes that can take an ${wireName()}` : category() ?? 'Nodes', count: found().length, rows: found().map(row) }]
+    const recent = query().trim() === '' ? RECENT.flatMap((id) => found().filter((item) => item.schema.type === id)).slice(0, 8) : []
+    const remaining = found().filter((item) => !recent.includes(item))
+    if (query().trim() === '') remaining.sort((a, b) => a.schema.displayName.localeCompare(b.schema.displayName))
+    return [
+      { key: 'recent', label: 'Recent', rows: recent.map(row) },
+      { key: 'entries', label: 'Nodes', count: remaining.length, rows: remaining.map(row) },
+    ]
   }
   const key = () => {
     const keys = groups().flatMap((group) => group.rows.map((item) => item.key))
@@ -91,17 +87,12 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
   }
   const selected = () => ENTRIES.find((item) => item.schema.type === key())
   const choose = (id: string) => {
-    if (id.startsWith('category:')) {
-      setCategory(id.slice(9))
-      setCurrent(undefined)
-      return
-    }
     const item = ENTRIES.find((candidate) => candidate.schema.type === id)
     if (item === undefined) return
     setChosen(item.notInstalled ? `Install ${item.schema.displayName}` : `Place ${item.schema.displayName}${wire() ? ` connected into ${target(item)!.port}` : ''}`)
   }
-  const typeMenu = (direction: 'Takes' | 'Gives') => {
-    const side = direction === 'Takes' ? 'takes' : 'gives'
+  const typeMenu = (direction: 'Inputs' | 'Outputs') => {
+    const side = direction === 'Inputs' ? 'takes' : 'gives'
     const selected = (type: string) => requirements().some((item) => item.direction === side && item.type === type) || (wire() && side === 'takes' && type === wireType())
     const change = (type: string) => {
       if (wire() && side === 'takes' && type === wireType()) setWire(false)
@@ -116,9 +107,9 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
       align="end"
       label={direction}
       title={direction}
-      filter={{ label: direction === 'Takes' ? 'Filter input types' : 'Filter output types', placeholder: 'Find a type' }}
+      filter={{ label: direction === 'Inputs' ? 'Filter input types' : 'Filter output types', placeholder: 'Find a type' }}
       items={productSearchTypeOptions(['IMAGE', 'list<IMAGE>', 'asset<IMAGE>', 'STRING', 'INT']).map((type) => ({
-        label: `${direction} ${productSearchTypeName(type.toLowerCase())}`,
+        label: side === 'takes' ? `Input: ${productSearchTypeName(type.toLowerCase())}` : `Output: ${productSearchTypeName(type.toLowerCase())}`,
         labelContent: <ProductSearchTypeLabel label={productSearchTypeName(type.toLowerCase())} direction={side} color={typeColor(defaultTokens, type)} shape={cardinalityOf(typeExprFromTypeId(type)) === 'list' ? 'diamond' : 'circle'} />,
         checked: selected(type),
         onSelect: () => change(type),
@@ -127,9 +118,6 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
   }
   return (
     <div class="dinkster-node-search-example">
-      <Show when={category()}>
-        <ProductButton onClick={() => { setCategory(undefined); setCurrent(undefined) }}><ProductIcon icon={ArrowLeft} />All categories</ProductButton>
-      </Show>
       <ProductSearch
         testId={props.id}
         label="Search nodes"
@@ -141,15 +129,25 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
         kind={kind()}
         onKind={setKind}
         chips={[
-          ...(wire() ? [{ label: wireName(), name: `Takes ${wireName()}`, direction: 'takes' as const, color: typeColor(defaultTokens, 'IMAGE'), shape: props.list ? 'diamond' as const : 'circle' as const, removeLabel: 'Remove image constraint', onRemove: () => setWire(false) }] : []),
+          ...(category() === undefined ? [] : [{ label: category()!, name: 'Category', removeLabel: `Remove category: ${category()}`, onRemove: () => { setCategory(undefined); setCurrent(undefined) } }]),
+          ...(wire() ? [{ label: wireName(), name: `Input: ${wireName()}`, direction: 'takes' as const, color: typeColor(defaultTokens, 'IMAGE'), shape: props.list ? 'diamond' as const : 'circle' as const, removeLabel: 'Remove image constraint', onRemove: () => setWire(false) }] : []),
           ...requirements().map((item) => {
             const label = productSearchTypeName(item.type.toLowerCase())
-            const name = `${item.direction === 'takes' ? 'Takes' : 'Gives'} ${label}`
+            const name = item.direction === 'takes' ? `Input: ${label}` : `Output: ${label}`
             return { label, name, direction: item.direction, color: typeColor(defaultTokens, item.type), shape: cardinalityOf(typeExprFromTypeId(item.type)) === 'list' ? 'diamond' as const : 'circle' as const,
               removeLabel: `Remove ${name}`, onRemove: () => setRequirements((items) => items.filter((candidate) => candidate !== item)) }
           }),
         ]}
-        filters={<>{typeMenu('Takes')}{typeMenu('Gives')}</>}
+        filters={<>{typeMenu('Inputs')}{typeMenu('Outputs')}
+          <ProductMenu fill="quiet" align="end" label="Category" filter={{ label: 'Filter categories', placeholder: 'Find a category' }}
+            items={[
+              { label: 'All categories', checked: category() === undefined, onSelect: () => { setCategory(undefined); setCurrent(undefined) } },
+              ...[...new Set(ENTRIES.map((item) => item.category))].sort().map((name) => ({
+                label: `${name} (${ENTRIES.filter((item) => item.category === name).length})`, checked: category() === name,
+                onSelect: () => { setCategory(name); setCurrent(undefined); searchInput.focus({ preventScroll: true }) },
+              })),
+            ]} />
+        </>}
         groups={groups()}
         {...(key() === undefined ? {} : { current: key()! })}
         onCurrent={setCurrent}
@@ -163,12 +161,6 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
           } })}
           {...(props.recovery === 'failed' ? { error: 'Could not enable the packs. The project changed elsewhere.' } : {})} /> : undefined}
         empty={{ title: 'No matches', detail: 'Try another name or type.' }}
-        hints={[
-          { keys: ['Up', 'Down'], label: 'move' },
-          { keys: ['Enter'], label: selected()?.notInstalled ? 'install' : key()?.startsWith('category:') ? 'open category' : wire() ? 'place and connect' : 'place' },
-          { keys: ['Tab'], label: 'filters' },
-          { keys: ['Esc'], label: 'close' },
-        ]}
         preview={<Show when={selected()}>{(item) => (
           <ProductSearchNodePreview
             title={item().schema.displayName}
@@ -185,15 +177,113 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
   )
 }
 
+function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
+  const candidates = [
+    { schema: node('Blend Masked Images', [['image', 'IMAGE'], ['detail', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Mixes two pictures through a mask.'), rows: [], losses: [] },
+    { schema: node('Mask Image', [['image', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Applies a mask to one picture.'), rows: [], losses: [{ label: 'detail from Load Detail', type: 'IMAGE' }] },
+    { schema: node('Invert Image', [['image', 'IMAGE']], [['image', 'IMAGE']], 'Flips every colour of the picture.'), rows: [], losses: [{ label: 'detail from Load Detail', type: 'IMAGE' }, { label: 'mask from Load Image', type: 'MASK' }] },
+    { schema: node('Blend Image Rows', [['image', 'IMAGE'], ['detail', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Mixes pictures without an exposed image group.'), rows: ['images on Blur stack'], losses: [] },
+    { schema: node('Mask Image Rows', [['image', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Applies a mask without an exposed image group.'), rows: ['images on Blur stack'], losses: [{ label: 'image 1 from Load Image', type: 'IMAGE' }, { label: 'image 1 from Load Image', type: 'IMAGE' }] },
+    { schema: node('Latent Passthrough', [['latent', 'LATENT']], [['latent', 'LATENT']], 'Passes a latent without decoding it.'), losses: [
+      { label: 'image from Load Image', type: 'IMAGE' }, { label: 'detail from Load Detail', type: 'IMAGE' },
+      { label: 'mask from Load Image', type: 'MASK' }, { label: 'image to Save Image', type: 'IMAGE' }, { label: 'image to Preview Image', type: 'IMAGE' },
+    ], rows: ['images on Blur stack'] },
+  ]
+  const lossSummary = (item: typeof candidates[number]) => [
+    ...(item.losses.length === 0 ? [] : [`${item.losses.length} ${item.losses.length === 1 ? 'wire' : 'wires'}`]),
+    ...(item.rows.length === 0 ? [] : [`${item.rows.length} subgraph ${item.rows.length === 1 ? 'row' : 'rows'}`]),
+  ].join(' and ')
+  const [query, setQuery] = createSignal('')
+  const [requirements, setRequirements] = createSignal([
+    { direction: 'takes' as const, type: 'IMAGE' },
+    { direction: 'takes' as const, type: 'MASK' },
+    { direction: 'gives' as const, type: 'IMAGE' },
+  ])
+  const [current, setCurrent] = createSignal<string>()
+  const [open, setOpen] = createSignal(true)
+  const [chosen, setChosen] = createSignal('Original selection is unchanged')
+  const [notification, setNotification] = createSignal<ProductToastNotification>()
+  let searchInput!: HTMLInputElement
+  const typeMenu = (direction: 'takes' | 'gives') => {
+    const label = direction === 'takes' ? 'Takes' : 'Gives'
+    const selected = (type: string) => requirements().some((item) => item.direction === direction && item.type === type)
+    return <ProductMenu fill="quiet" align="end" label={label} title={label}
+      filter={{ label: direction === 'takes' ? 'Filter input types' : 'Filter output types', placeholder: 'Find a type' }}
+      items={['IMAGE', 'MASK', 'LATENT'].map((type) => ({
+        label: `${label} ${type.toLowerCase()}`,
+        labelContent: <ProductSearchTypeLabel label={type.toLowerCase()} direction={direction} color={typeColor(defaultTokens, type)} pinAtEnd />,
+        checked: selected(type),
+        onSelect: () => {
+          setRequirements((items) => selected(type)
+            ? items.filter((item) => item.direction !== direction || item.type !== type)
+            : [...items, { direction, type }])
+          setCurrent(undefined)
+          searchInput.focus({ preventScroll: true })
+        },
+      }))} />
+  }
+  const found = () => candidates.filter((item) =>
+    item.schema.displayName.toLowerCase().includes(query().toLowerCase()) && schemaMatchesPortFilters(item.schema, {
+      inputs: requirements().filter((item) => item.direction === 'takes').map((item) => item.type),
+      outputs: requirements().filter((item) => item.direction === 'gives').map((item) => item.type),
+    }),
+  )
+  const selected = () => found().find((item) => item.schema.type === current()) ?? found()[0]
+  const reopen = () => { setOpen(true); setNotification(undefined); setChosen('Original selection is unchanged') }
+  const choose = (key: string) => {
+    const item = found().find((candidate) => candidate.schema.type === key)
+    if (item === undefined) return
+    setChosen(`Replaced with ${item.schema.displayName}`)
+    setOpen(false)
+    setNotification(lossSummary(item) === '' ? undefined : {
+      message: `${lossSummary(item)} removed`,
+      action: { label: 'Undo', icon: Undo2, onSelect: () => { setChosen('Original selection restored'); setNotification(undefined) } },
+    })
+  }
+  return <div class="dinkster-node-search-example" data-testid="node-search-replace-example">
+    <Show when={open()} fallback={<ProductButton onClick={reopen}>Replace selection</ProductButton>}>
+      <ProductSearch testId="node-search-replace" label="Search replacement nodes" placeholder="Replace 2 nodes with..."
+        query={query()} onQuery={setQuery}
+        inputRef={(input) => { searchInput = input }}
+        filters={<>{typeMenu('takes')}{typeMenu('gives')}</>}
+        chips={requirements().map((item) => {
+          const label = productSearchTypeName(item.type.toLowerCase())
+          const name = `${item.direction === 'takes' ? 'Takes' : 'Gives'} ${label}`
+          return { label, name, direction: item.direction, color: typeColor(defaultTokens, item.type), removeLabel: `Remove ${name}`,
+            onRemove: () => setRequirements((items) => items.filter((candidate) => candidate !== item)) }
+        })}
+        groups={[{ key: 'replacements', label: 'Nodes', rows: found().map((item) => ({
+          key: item.schema.type, title: item.schema.displayName, icon: PanelTop, detail: 'dev / image',
+          ...(lossSummary(item) === '' ? {} : { status: `loses ${lossSummary(item)}` }),
+        })) }]}
+        {...(selected() === undefined ? {} : { current: selected()!.schema.type })}
+        onCurrent={setCurrent} onActivate={choose} onClose={() => setOpen(false)}
+        empty={{ title: 'No matches', detail: 'Try another name or type.' }}
+        preview={<Show when={selected()}>{(item) => <ProductSearchNodePreview
+          title={item().schema.displayName} description={item().schema.description ?? ''} place="dev / image - dinkster-nodes-dev"
+          losses={{ label: 'Loses', wires: item().losses.map((wire) => ({ label: wire.label, color: typeColor(defaultTokens, wire.type) })), rows: item().rows, moreLabel: (count) => `and ${count} more`, wireCountLabel: (count) => `${count} wires` }}
+          drawing={<NodeDrawing schema={item().schema} registry={props.registry} />} />}</Show>}
+        previewPlace="floating" />
+    </Show>
+    <p class="dinkster-metadata" data-testid="node-search-replace-chosen">{chosen()}</p>
+    <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
+  </div>
+}
+
 export function NodeSearchGallery() {
   const registry = createWidgetRegistry()
   const [chosenLabel, setChosenLabel] = createSignal('Nothing chosen yet')
   registerCoreWidgets(widgetRegistrationDoors(registry))
-  return <><For each={[
+  return <>
+    <ProductSection title="Replace a selection">
+      <p class="dinkster-description">Takes and Gives start with the boundary wires. Keeping every wire comes first; a lossy choice replaces immediately and offers Undo.</p>
+      <ReplacementSearchExample registry={registry} />
+    </ProductSection>
+    <For each={[
     { title: 'After typing', text: 'The shared search surface with the node drawn beside the list. Packs are named in the preview, not on every row.', id: 'node-search-typed', query: 'image' },
     { title: 'From a dropped wire', text: 'Only installed entries that can take the wire are offered. The row names the input; Enter places and connects.', id: 'node-search-wire', wire: true },
     { title: 'From a dropped list wire', text: 'A list wire finds list inputs and inputs that take either one value or a whole list. A scalar-only input is not offered.', id: 'node-search-list-wire', wire: true, list: true },
-    { title: 'Before you type', text: 'What was placed last and the categories to walk through. Opening a category keeps the same search surface.', id: 'node-search-before' },
+    { title: 'Before you type', text: 'Recently placed nodes, then nodes by name. Category narrows the list without opening another level.', id: 'node-search-before' },
     { title: 'No packs enabled', text: 'Recovery leaves the query in place and brings installed nodes into the same search.', id: 'node-search-disabled', query: 'image', recovery: 'disabled' as const },
     { title: 'Pack-less utilities remain', text: 'The recovery is above utilities that do not need a pack.', id: 'node-search-utilities', query: 'reroute', recovery: 'disabled' as const },
     { title: 'No node packs installed', text: 'Set up opens the existing setup flow.', id: 'node-search-uninstalled', query: 'image', recovery: 'uninstalled' as const },

@@ -18,11 +18,26 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: query === '(prefers-reduced-motion: reduce)', addEventListener() {}, removeEventListener() {},
   }))
+  // happy-dom has no layout; real-browser tests cover offscreen cards.
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+    }
+    unobserve() {}
+    disconnect() {}
+  })
 })
 
 // happy-dom has no top layer; browser tests cover native popover placement.
 if (typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover !== 'function') {
   HTMLElement.prototype.showPopover = () => {}
+}
+
+// happy-dom decodes no video; browser tests check presented frames and seeking.
+if (typeof HTMLVideoElement !== 'undefined' && typeof HTMLVideoElement.prototype.requestVideoFrameCallback !== 'function') {
+  HTMLVideoElement.prototype.requestVideoFrameCallback = () => 0
+  HTMLVideoElement.prototype.cancelVideoFrameCallback = () => {}
 }
 
 // Unit tests have no real canvas; browser E2E measures the bundled fonts.

@@ -1,5 +1,4 @@
 /** Shared numeric stepping keeps canvas controls and queue-time advancement identical. */
-import { formatNumber } from '../i18n/index.js'
 import { formatReadOnlyValue } from '../value-display.js'
 import { comboOptionLabel, isComboValue } from './combo-options.js'
 import { isNumberWidget, type WidgetSpec } from './model.js'
@@ -184,6 +183,7 @@ function nextIntegerValue(current: bigint, direction: -1 | 1, constraints: Integ
 export function correctNumericValue(
   current: IntegerWidgetValue,
   constraints: NumericStepConstraints,
+  roundHalfUp = false,
 ): IntegerWidgetValue | undefined {
   if (!constraints.integer) {
     if (typeof current !== 'number' || !Number.isFinite(current)) return undefined
@@ -206,9 +206,9 @@ export function correctNumericValue(
   const floor = exact ?? BigInt(Math.floor(current as number))
   const lower = offset + floorDiv(floor - offset, step) * step
   const upper = lower + step
-  const nearer = exact !== undefined
-    ? exact - lower <= upper - exact ? lower : upper
-    : (current as number) - Number(lower) <= Number(upper) - (current as number) ? lower : upper
+  const lowerDistance = exact !== undefined ? exact - lower : (current as number) - Number(lower)
+  const upperDistance = exact !== undefined ? upper - exact : Number(upper) - (current as number)
+  const nearer = lowerDistance < upperDistance || lowerDistance === upperDistance && !roundHalfUp ? lower : upper
   return integerWidgetValue(nearer < first ? first : nearer > last ? last : nearer)
 }
 
@@ -217,7 +217,7 @@ export function numericStepPrecision(step: number): number {
   const [coefficient, exponentText] = Math.abs(step).toString().toLowerCase().split('e')
   const fraction = coefficient?.split('.')[1]?.length ?? 0
   const exponent = Number(exponentText ?? 0)
-  return Math.min(20, Math.max(0, fraction - exponent))
+  return Math.min(100, Math.max(0, fraction - exponent))
 }
 
 const quantize = (value: number): number => Math.round(value * 1e12) / 1e12
@@ -238,7 +238,9 @@ export function stepNumericValue(
     return integerWidgetValue(nextIntegerValue(value, direction, constraints) ?? value)
   }
   const numericCurrent = typeof current === 'number' ? current : 0
-  const stepped = quantize(numericCurrent + direction * constraints.step)
+  const stepped = Number((numericCurrent + direction * constraints.step).toFixed(
+    Math.max(numericStepPrecision(Math.abs(numericCurrent)), numericStepPrecision(constraints.step)),
+  ))
   // A step that would pass a limit goes to the nearest special value beyond it, if any.
   if (direction === 1 && stepped > constraints.max) {
     const special = constraints.special.find((value) => value > constraints.max && value > numericCurrent)
@@ -289,7 +291,9 @@ export function dragNumericValue(
   }
   const numericStart = typeof start === 'number' ? start : 0
   if (steps === 0) return numericStart
-  const moved = quantize(numericStart + steps * constraints.step)
+  const moved = Number((numericStart + steps * constraints.step).toFixed(
+    Math.max(numericStepPrecision(Math.abs(numericStart)), numericStepPrecision(constraints.step)),
+  ))
   return Math.min(constraints.max, Math.max(constraints.min, moved))
 }
 
@@ -327,24 +331,26 @@ export function formatReadOnlyWidgetValue(value: unknown, spec: WidgetSpec): str
       ? formatReadOnlyValue(value) : formatWidgetValue(value, spec))
 }
 
+/** Unit text is kept outside editable and copied numeric text. */
+export function numberWidgetUnit(spec: Pick<WidgetSpec, 'widgetType' | 'options'>): string {
+  const unit = spec.options['unit']
+  return isNumberWidget(spec) && typeof unit === 'string' && unit !== ''
+    ? `${spec.options['unitSpace'] === true ? ' ' : ''}${unit}` : ''
+}
+
+export function formatWidgetDisplayValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>): string {
+  const text = formatWidgetValue(value, spec)
+  return (typeof value === 'number' || isCanonicalUnsafeInteger(value)) && specialValueLabel(value, spec) === undefined
+    ? text + numberWidgetUnit(spec) : text
+}
+
 export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>): string {
   const special = specialValueLabel(value, spec)
   if (special !== undefined) return special
   if (spec.widgetType === 'FLOAT' && typeof value === 'number') {
     if (!Number.isFinite(value)) return String(value)
-    const constraints = numericStepConstraints(spec)
-    if (constraints.integer) return String(value)
-    const precision = spec.options['precision']
-    const digits = typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100
-      ? precision : Math.max(1, numericStepPrecision(constraints.step))
-    const shown = formatReadOnlyValue(value)
-    if ((digits <= 4 || Number(value.toFixed(digits)) === 0)
-      && (shown.split('.')[1]?.length ?? 0) >= digits) return shown
-    return formatNumber(value === 0 ? 0 : value, {
-      useGrouping: false,
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    })
+    const shown = String(value)
+    return Number.isInteger(value) && spec.options['precision'] !== 0 && !shown.includes('e') ? `${shown}.0` : shown
   }
   if (spec.widgetType === 'INT' && typeof value === 'number' && Number.isFinite(value)) return String(Math.round(value))
   if (spec.widgetType === 'INT' && isCanonicalUnsafeInteger(value)) return value

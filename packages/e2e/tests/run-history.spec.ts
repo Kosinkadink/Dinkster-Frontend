@@ -95,7 +95,7 @@ async function queueAndComplete(page: Page): Promise<string> {
     }
   })
   await page.mouse.click(p.x, p.y, { button: 'right' })
-  await page.getByTestId('context-menu-item').filter({ hasText: 'Execute up to selection' }).click()
+  await page.locator('[data-item-id="core.node.queueSelection"]').click()
   // Wait on the store, not on the first execution-row: an all-cached rerun
   // completes near-instantly, and with an older completed run in the rail
   // the first row matches 'completed' before the NEW execution registers.
@@ -174,7 +174,6 @@ test('a durable stamped record: click selects, the open action reopens the produ
   await chosenRunMenu(page, entry, 'Details')
   const details = entry.getByTestId('chosen-run-details')
   await expect(details).toContainText(/\d+ nodes ran, \d+ from cache/)
-  await expect(details).toContainText('State')
   await expect(details).not.toContainText(jobId)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await chosenRunMenu(page, entry, 'Copy details')
@@ -203,49 +202,12 @@ test('a durable stamped record: click selects, the open action reopens the produ
   expect(after.type).toBe('dev.image.gradient')
 })
 
-test('a run\'s details name the workflow it was queued under, in both scopes, and say when none was recorded', async ({ page }) => {
-  const jobId = await queueAndComplete(page)
-  await expect.poll(async () => (await durableRecords()).some((record) => record.jobId === jobId)).toBe(true)
-  // Renaming the workflow afterwards leaves the run under the name it was queued with.
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app
-    app.renameTab(app.activeTabId.get(), 'Renamed afterwards')
-  })
-  const workflowLine = (details: Locator) => details.locator('div').filter({ has: page.getByText('Workflow', { exact: true }) })
-
-  await openRailPanel(page, 'Runs')
-  await chooseRunScope(page, 'workflow')
-  const row = page.getByTestId('runs-panel').getByTestId('execution-row').first()
-  await expect(row.getByRole('button', { name: /^More for / })).toBeVisible()
-  await chosenRunMenu(page, row, 'Details')
-  await expect(workflowLine(row.getByTestId('chosen-run-details'))).toHaveText('WorkflowRun History')
-
-  await chooseRunScope(page, 'all')
-  const entry = entryFor(page, jobId)
-  await entry.click()
-  await chosenRunMenu(page, entry, 'Details')
-  await expect(workflowLine(entry.getByTestId('chosen-run-details'))).toHaveText('WorkflowRun History')
-
-  // A record kept before names were stored has none, and its details say so.
-  await page.route('**/api/history?*', async (route) => {
-    const response = await route.fetch()
-    const body = await response.json() as { records: Record<string, unknown>[] }
-    await route.fulfill({ response, json: { ...body, records: body.records.map(({ workflowName: _name, ...record }) => record) } })
-  })
-  await chooseRunScope(page, 'workflow')
-  await chooseRunScope(page, 'all')
-  const unnamed = entryFor(page, jobId)
-  await unnamed.click()
-  await chosenRunMenu(page, unnamed, 'Details')
-  await expect(workflowLine(unnamed.getByTestId('chosen-run-details'))).toHaveText('WorkflowNot recorded')
-})
-
 test('a run\'s row is named after the workflow it was queued under, through a rename and a reload, and keeps its state when none was recorded', async ({ page }) => {
   const jobId = await queueAndComplete(page)
   await expect.poll(async () => (await durableRecords()).some((record) => record.jobId === jobId)).toBe(true)
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.renameTab(app.activeTabId.get(), 'Renamed afterwards')
+    return app.renameTab(app.activeTabId.get(), 'Renamed afterwards')
   })
 
   await openRailPanel(page, 'Runs')
@@ -320,7 +282,7 @@ test('two cached runs collapse into one expandable no-op history row', async ({ 
     // A chosen stored row's Details count what ran and what came from cache.
     await child.click()
     await chosenRunMenu(page, child, 'Details')
-    await expect(child.getByTestId('chosen-run-details')).toContainText(/0 ran, [1-9]\d* from cache/)
+    await expect(child.getByTestId('chosen-run-details')).toContainText(/0 nodes ran, [1-9]\d* from cache/)
   }
 })
 
@@ -332,7 +294,7 @@ test('Delete record and Clear finished act immediately and preserve assets and p
   const clear = runs.getByTestId('collection-source-action')
   await expect(runs.getByTestId('collection-empty')).toHaveAttribute('data-collection-state', 'empty')
   await page.screenshot({ path: info.outputPath('empty-history.png') })
-  await expect(clear).toBeDisabled()
+  await expect(clear).toHaveCount(0)
   const jobId = await queueAndComplete(page)
   const entry = entryFor(page, jobId)
   await expect(entry).toHaveCount(1)
@@ -346,6 +308,9 @@ test('Delete record and Clear finished act immediately and preserve assets and p
   })
   expect(saved.ok).toBe(true)
   const savedFile = await saved.json() as { asset: { digest: string } }
+  // Automatic preview sizing is independent of deleting a run record.
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc
+    .view?.graphs?.g0?.nodes?.grad?.size)).toBeDefined()
   const workflow = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))
   const assetUrl = `${NATIVE_BACKEND}/api/assets/${encodeURIComponent(sourceDoc!)}`
   const before = await fetch(assetUrl)
@@ -402,7 +367,7 @@ test('Delete record and Clear finished act immediately and preserve assets and p
   await expect(clear).toBeDisabled()
   await search.fill('')
   await expect(runs.getByTestId('collection-empty')).toHaveAttribute('data-collection-state', 'empty')
-  await expect(clear).toBeDisabled()
+  await expect(clear).toHaveCount(0)
   expect(new Uint8Array(await (await fetch(assetUrl)).arrayBuffer())).toEqual(assetBytes)
   expect(new Uint8Array(await (await fetch(`${NATIVE_BACKEND}/api/assets/${encodeURIComponent(savedFile.asset.digest)}?scope=local`)).arrayBuffer())).toEqual(savedBytes)
   expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))).toBe(workflow)
@@ -425,13 +390,15 @@ test('a delete failure lands in Problems and keeps the record', async ({ page })
   await chosenRunMenu(page, entry, 'Delete record')
   await expect(entry.locator('.dinkster-confirmation')).toHaveCount(0)
   await expect(entry).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByTestId('problems-panel')).toContainText('history.deleteFailed')
+  await openRailPanel(page, 'Problems')
+  await expect(page.getByTestId('problems-panel')).toContainText('The run record could not be deleted.')
+  await openRailPanel(page, 'Runs')
   await expect(entry).toHaveCount(1)
   await chooseRunScope(page, 'workflow')
   await expect(page.getByTestId('runs-panel').getByTestId('execution-row')).toHaveCount(1)
 })
 
-test('runs lingering through a backend switch can never clear the incoming backend', async ({ page }) => {
+test('switching backends hides stale runs and cannot clear the incoming backend', async ({ page }) => {
   // A second identity for the SAME native server (different host string =>
   // different backend id). Requires a host we know how to alias.
   test.skip(!/127\.0\.0\.1|localhost/.test(NATIVE_BACKEND), 'needs an aliasable backend host')
@@ -443,12 +410,14 @@ test('runs lingering through a backend switch can never clear the incoming backe
   await openRuns(page)
   await expect(entryFor(page, jobId)).toHaveCount(1)
 
-  // HOLD the alt identity's history listing: its first page never commits
-  // while we probe, so the old backend's runs linger on screen while the
-  // current library owner differs from the owner of the displayed entries.
+  // Hold the first read for an unknown identity: no previous owner's rows
+  // or page-scoped actions may appear while its answer is unavailable.
   let releaseHistory!: () => void
   const historyReleased = new Promise<void>((resolve) => { releaseHistory = resolve })
+  let historyRequested!: () => void
+  const pendingHistory = new Promise<void>((resolve) => { historyRequested = resolve })
   await page.route(`${altBackend}/api/history*`, async (route) => {
+    historyRequested()
     await historyReleased
     await route.continue()
   })
@@ -457,11 +426,7 @@ test('runs lingering through a backend switch can never clear the incoming backe
     if (r.method() === 'DELETE' && r.url().includes('/api/history')) clearCalls.push(r.url())
   })
 
-  // Register the alt identity through the bridge (opening the Backends
-  // dock panel would REPLACE the library overlay and unmount the very
-  // panel whose lingering items we are probing), then retarget the active
-  // tab at it: the library owner flips, the runs panel re-pages, and the
-  // replacement page stalls.
+  // Register without navigating away from Runs, then retarget the tab.
   await page.evaluate((url) => {
     window.__dinksterTest!.app.addBackend(url, undefined, true, 'dinkster')
   }, altBackend)
@@ -471,19 +436,16 @@ test('runs lingering through a backend switch can never clear the incoming backe
   await target.press('Escape')
   await selectProductOption(page, target, altBackend)
 
-  // While the replacement page is in flight: the old entries still linger,
-  // but the page-scoped clear is DISABLED (no committed page owner) - two
-  // impatient clicks cannot route a wipe to the incoming backend.
+  await pendingHistory
   const clear = page.getByTestId('collection-source-action')
-  await expect(clear).toBeDisabled()
-  await expect(clear).toHaveText('Clear finished') // never armed
-  await expect(entryFor(page, jobId)).toHaveCount(1)
+  await expect(clear).toHaveCount(0)
+  await expect(entryFor(page, jobId)).toHaveCount(0)
   expect(clearCalls).toEqual([])
 
-  // Releasing the stall recovers: the alt page commits, its owner is
-  // installed, and the clear affordance re-enables against the corpus the
-  // user actually sees.
+  // Only the committed replacement page may offer Clear finished.
   releaseHistory()
+  await expect(entryFor(page, jobId)).toHaveCount(1)
+  await expect(clear).toHaveText('Clear finished')
   await expect(clear).toBeEnabled({ timeout: 10_000 })
   await page.unrouteAll({ behavior: 'wait' })
   expect(clearCalls).toEqual([])
@@ -498,10 +460,10 @@ test('with a page tab in front Runs shows all workflows, and the earlier choice 
   await chooseRunScope(page, 'workflow')
   await expect(page.getByTestId('runs-panel')).toContainText('No runs for this workflow')
   const workflowTab = await page.evaluate(() => window.__dinksterTest!.app.activeTabId.get())
-  const boardTab = await page.evaluate(() => {
+  const boardTab = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     app.settings.set('features.board.enabled', true)
-    ;(app.commands.get('board.new') as { id: string; run(): void }).run()
+    await (app.commands.get('board.new') as { id: string; run(): Promise<void> }).run()
     return app.activeTabId.get()
   })
   await expect(page.locator('.board-page-canvas')).toBeVisible()

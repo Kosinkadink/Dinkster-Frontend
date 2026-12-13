@@ -1,10 +1,26 @@
-import { createEffect, createMemo, createResource, createRoot, createSignal, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
+import { createEffect, createMemo, createRoot, createSignal, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
+import type { LucideIcon } from 'lucide-solid'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Download from 'lucide-solid/icons/download'
+import Square from 'lucide-solid/icons/square'
+import Folder from 'lucide-solid/icons/folder'
+import Eye from 'lucide-solid/icons/eye'
+import LogIn from 'lucide-solid/icons/log-in'
+import Play from 'lucide-solid/icons/play'
+import Link from 'lucide-solid/icons/link'
+import Locate from 'lucide-solid/icons/locate'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import ListChecks from 'lucide-solid/icons/list-checks'
+import Check from 'lucide-solid/icons/check'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductModelDownloads, ProductRadio, ProductTextInput, ProductToast, type ProductModelDownloadRow } from '@dinkster/ui'
+import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDialog, ProductFacts, ProductField, ProductModelDownloads, ProductRadio, ProductTextInput, ProductToast, type ProductModelDownloadRow } from '@dinkster/ui'
+import type { ModelSettingsState } from '@dinkster/client'
 import type { AssetConsentRequest, ModelConsentState } from './dialog-requests.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { ModelProvider } from './ModelProvider.js'
+import { ModelLicenseFacts } from './ModelLicenseFacts.js'
 import { modelDownloadTotals } from './model-downloads.js'
+import { useSignal } from './solid-adapter.js'
 
 const keyOf = (row: ModelConsentState): string => JSON.stringify([row.requirement.name, row.requirement.kind, row.requirement.asset?.digest])
 const folderLabel = (parent: string | undefined, root: string | undefined) =>
@@ -17,18 +33,37 @@ function ModelSourceChoices(props: { readonly sources: readonly string[]; readon
     <For each={props.sources}>{(url) => <ProductRadio name={props.name} label={url} checked={source() === url} onChange={() => setSource(url)} />}</For>
     <div class="dinkster-model-download-source-check">
       <ProductField label={message('modelDownloads.pasteSource')}>{(attributes) => <ProductTextInput id={attributes.id} type="url" value={source()} onInput={(event) => setSource(event.currentTarget.value)} />}</ProductField>
-      <ProductButton disabled={!source()} onClick={() => props.check(source())}>{message('modelDownloads.check')}</ProductButton>
+      <ProductButton icon={RotateCw} disabled={!source()} onClick={() => props.check(source())}>{message('common.refresh')}</ProductButton>
     </div>
   </div>
 }
 
 export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequest; readonly onClose: () => void }) {
   const message = useAppMessage()
-  const [settings] = createResource(() => props.request.fetchModelSettings, (fetch) => fetch().catch(() => undefined))
+  const settingsPage = createPageLoad<ModelSettingsState | undefined>()
+  const settings = createMemo(settingsPage.value)
+  const settingsConnection = createMemo(() => props.request.modelSettingsConnection)
+  const settingsOwner = createMemo(() => {
+    const connection = settingsConnection()
+    const principal = connection?.principalGeneration
+    return { connection, principal: principal ? useSignal(principal) : () => 0 }
+  })
+  createEffect(() => {
+    const owner = settingsOwner()
+    const connection = owner.connection
+    const principal = owner.principal()
+    if (!connection?.fetchModelSettings) {
+      void settingsPage.load(async () => undefined, { retainValue: false })
+      return
+    }
+    const read = retainedPageRead(connection, JSON.stringify(['model-download-settings', principal]),
+      () => connection.fetchModelSettings!())
+    onCleanup(connection.onMountsChanged?.(() => { invalidatePageReads(connection, true); void settingsPage.load(read, { loading: false }) }) ?? (() => {}))
+    untrack(() => { void settingsPage.load(read, { loading: false }) })
+  })
   const [unchecked, setUnchecked] = createSignal<ReadonlySet<string>>(new Set())
   const [sourceOpen, setSourceOpen] = createSignal<ReadonlySet<string>>(new Set())
   const [signInOpen, setSignInOpen] = createSignal<ReadonlySet<string>>(new Set())
-  const [copyError, setCopyError] = createSignal('')
   const [copied, setCopied] = createSignal<{ message: string }>()
   let live = true
   onCleanup(() => { live = false })
@@ -48,13 +83,8 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
   }
   const location = () => locations().find((entry) => entry.id === locationId())
   const copyIdentity = async (revision: string, checksum: string) => {
-    setCopyError('')
-    try {
-      await navigator.clipboard.writeText(`Revision: ${revision}\nSHA-256: ${checksum}`)
-      if (live) setCopied({ message: message('modelDownloads.copied') })
-    } catch {
-      if (live) setCopyError(message('modelDownloads.copyFailed'))
-    }
+    await copyText(`Revision: ${revision}\nSHA-256: ${checksum}`)
+    if (live) setCopied({ message: message('modelDownloads.copied') })
   }
   const kindLabel = useModelKindLabel()
   const indexOf = (key: string) => models().findIndex((row) => keyOf(row) === key)
@@ -107,8 +137,8 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
     const root = selection && locations().find((location) => location.id === locationId() && location.mounts.includes(selection.mount))?.path.replace(/[\\/]+$/, '')
     const folder = folderLabel(parent, root)
     const base = { id: key, name: row.requirement.name, metadata, ...(folder ? { folder } : {}) }
-    const action = (label: string, onClick: () => void) => ({ label: message(label), disabled: row.pending, onClick })
-    const retry = action('modelDownloads.tryAgain', () => review(key))
+    const action = (label: string, onClick: () => void, icon: LucideIcon) => ({ label: message(label), icon, disabled: row.pending, onClick })
+    const retry = { ...action('modelDownloads.tryAgain', () => review(key), RotateCw), pending: row.pending }
     if (row.error || row.interrupted || job?.status === 'failed' || job?.status === 'cancelled') return {
       ...base, state: 'failed', reason: row.error ?? job?.error ?? message('modelDownloads.stopped'), action: retry,
     }
@@ -120,8 +150,17 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
         progressLabel: message(waiting ? 'modelDownloads.waiting' : checking ? 'modelDownloads.checking' : 'modelDownloads.downloading',
           formatByteProgress(job?.received ?? 0, job?.size ?? 0)),
         ...(!waiting && !checking && job?.size ? { progress: job.received / job.size } : {}),
-        ...(!checking ? { stop: action('modelDownloads.stop', () => { void props.request.cancelModel?.(index) }) } : {}),
+        ...(!checking ? { stop: action('modelDownloads.stop', () => { void props.request.cancelModel?.(index) }, Square) } : {}),
       }
+    }
+    if (plan?.status === 'consent-required' && plan.licenseDecision && !plan.licenseDecision.permitted) return {
+      ...base, state: 'needs', reason: message('modelLicenses.refusedOne'),
+      details: <div class="dinkster-model-download-facts"><ProductFacts label={row.requirement.name} items={[
+        { label: message('modelDownloads.from'), value: message('modelDownloads.repository', { repo: plan.repo, host: plan.provider === 'huggingface' ? 'Hugging Face' : 'Civitai' }) },
+        { label: message('modelDownloads.license'), value: plan.license },
+        { label: message('modelLicenses.title'), value: <ModelLicenseFacts decision={plan.licenseDecision} sourceDetails={false} /> },
+        { label: message('modelDownloads.file'), value: plan.destination },
+      ]} /></div>,
     }
     if (plan?.status === 'consent-required') return { ...base, state: 'available', selected: !unchecked().has(key),
       onSelect: (checked) => setUnchecked((current) => { const next = new Set(current); if (checked) next.delete(key); else next.add(key); return next }),
@@ -129,27 +168,28 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
       facts: [
         { label: message('modelDownloads.from'), value: message('modelDownloads.repository', { repo: plan.repo, host: plan.provider === 'huggingface' ? 'Hugging Face' : 'Civitai' }) },
         { label: message('modelDownloads.license'), value: plan.license },
+        ...(plan.licenseDecision ? [{ label: message('modelLicenses.title'), value: <ModelLicenseFacts decision={plan.licenseDecision} sourceDetails={false} /> }] : []),
         { label: message('modelDownloads.file'), value: plan.destination },
       ],
-      factsAction: { label: message('modelDownloads.copyIdentity'), onClick: () => { void copyIdentity(plan.revision, plan.sha256) } },
+      factsAction: { label: message('modelDownloads.copyIdentity'), copy: () => copyIdentity(plan.revision, plan.sha256) },
     }
     if (!plan) return { ...base, state: 'checking', progressLabel: message('modelDownloads.lookingUp') }
     switch (plan.status) {
       case 'picker-required': return { ...base, state: 'needs', reason: message(plan.sources.length ? 'modelDownloads.multipleSources' : 'modelDownloads.noSource'),
-        action: action('modelDownloads.chooseSource', () => setSourceOpen((current) => new Set(current).add(key))), details: details(key) }
+        action: action('modelDownloads.chooseSource', () => setSourceOpen((current) => new Set(current).add(key)), Link), details: details(key) }
       case 'destination-required': return { ...base, state: 'needs', reason: message('modelDownloads.noFolder'),
-        action: action('modelDownloads.chooseFolder', () => props.request.locateModel?.(index)) }
+        action: action('modelDownloads.chooseFolder', () => props.request.locateModel?.(index), Folder) }
       case 'duplicate': return { ...base, state: 'needs', reason: message('modelDownloads.duplicate'),
-        action: action('modelDownloads.chooseOnNode', () => props.request.locateModel?.(index)) }
+        action: action('modelDownloads.chooseOnNode', () => props.request.locateModel?.(index), Locate) }
       case 'folder-disabled': return { ...base, state: 'needs', reason: (() => {
         const folder = settings()?.locations.find((location) => location.id === plan.disabledLocations[0])
         return folder ? message('modelDownloads.alreadyIn', { folder: folder.path }) : plan.detail
       })(),
-        action: { ...action('modelDownloads.useFolder', () => { void props.request.enableModelLocation?.(index, plan.disabledLocations[0]!) }), disabled: row.pending || plan.disabledLocations.length === 0 } }
+        action: { ...action('modelDownloads.useFolder', () => { void props.request.enableModelLocation?.(index, plan.disabledLocations[0]!) }, Folder), disabled: row.pending || plan.disabledLocations.length === 0 } }
       case 'model-hidden': return { ...base, state: 'needs', reason: message('modelDownloads.hidden'),
-        action: action('modelDownloads.show', () => { void props.request.showModel?.(index) }) }
+        action: action('modelDownloads.show', () => { void props.request.showModel?.(index) }, Eye) }
       case 'credential-required': return { ...base, state: 'needs', reason: message('modelDownloads.notSignedIn'),
-        action: action('modelDownloads.signIn', () => setSignInOpen((current) => new Set(current).add(key))), details: details(key) }
+        action: action('modelDownloads.signIn', () => setSignInOpen((current) => new Set(current).add(key)), LogIn), details: details(key) }
       case 'provider-grant-required':
       case 'civitai-access-required': {
         const host = plan.status === 'civitai-access-required' || plan.provider === 'civitai' ? 'Civitai' : 'Hugging Face'
@@ -157,7 +197,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
         try { source = new URL(plan.source ?? row.source ?? '') } catch { /* No provider page was reported. */ }
         const safe = source?.protocol === 'https:' && !source.username && !source.password && ['huggingface.co', 'www.huggingface.co', 'civitai.com', 'www.civitai.com'].includes(source.hostname)
         return { ...base, state: 'needs', reason: message('modelDownloads.noAccess', { host }),
-          action: { label: message('modelDownloads.openHost', { host }), disabled: row.pending || !safe,
+          action: { label: message('modelDownloads.openHost', { host }), icon: ExternalLink, disabled: row.pending || !safe,
             onClick: () => { if (safe) window.open(source!.href, '_blank', 'noopener,noreferrer') } } }
       }
     }
@@ -190,6 +230,14 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
   return <ProductDialog title={message('modelDownloads.title')} onDismiss={props.onClose} size="wide">
     <ProductModelDownloads listLabel={message('modelDownloads.list')}
       destination={{ label: message('modelDownloads.saveTo'), selectedId: locationId(), emptyLabel: message('modelDownloads.chooseFolder'),
+        ...(!settings() && settingsConnection()?.fetchModelSettings ? { status: {
+          label: message(settingsPage.error() ? 'modelDownloads.destinationFailed' : 'modelDownloads.destinationReading'),
+          ...(settingsPage.error() ? { retry: { label: message('modelDownloads.tryAgain'), icon: RotateCw, pending: settingsPage.pending(), onClick: () => {
+            const connection = settingsConnection()!
+            void settingsPage.load(retainedPageRead(connection, JSON.stringify(['model-download-settings', settingsOwner().principal()]),
+              () => connection.fetchModelSettings!()), { loading: false })
+          } } } : {}),
+        } } : {}),
         freeSpace: (() => {
           const observed = location()?.space
           const space = observed?.status === 'available' ? observed.freeBytes : undefined
@@ -200,8 +248,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
         })),
         onSelect: (location) => { void props.request.selectModelLocation?.(location) },
       }}
-      notice={<><Show when={copyError()}><ProductErrorBanner onDismiss={() => setCopyError('')}>{copyError()}</ProductErrorBanner></Show>
-        <ProductToast notification={copied()} onDismiss={() => setCopied(undefined)} /></>}
+      notice={<ProductToast notification={copied()} onDismiss={() => setCopied(undefined)} />}
       summary={message(ready() ? 'modelDownloads.summaryReady' :
       rows().some((row) => row.state === 'needs' || row.state === 'failed') ?
         remaining() === 1 ? 'modelDownloads.summaryNeedsOne' : 'modelDownloads.summaryNeeds' :
@@ -211,6 +258,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
       {...(focusedRow() === undefined ? {} : { focusedRow: focusedRow()! })}
       {...(selectable().length > 1 ? { selection: {
         label: message(allSelected() ? 'modelDownloads.selectNone' : 'modelDownloads.selectAll'),
+        icon: ListChecks,
         onClick: () => {
           const next = new Set(unchecked())
           const clear = allSelected()
@@ -218,8 +266,8 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
           setUnchecked(next)
         },
       } } : {})}
-      {...(selectable().length ? { primary: { label: message(totals().count === 1 ? 'modelDownloads.downloadOne' : 'modelDownloads.download', { count: totals().count }),
+      {...(selectable().length ? { primary: { icon: Download, label: message(totals().count === 1 ? 'modelDownloads.downloadOne' : 'modelDownloads.download', { count: totals().count }),
         disabled: totals().count === 0 || totals().insufficient, onClick: () => { void props.request.downloadModels?.(models().flatMap((row, index) => selected().includes(row) ? [index] : [])) },
-      } } : ready() && props.request.retry ? { primary: { label: message('modelDownloads.run'), onClick: () => { void props.request.retry?.([]) } } } : {})} />
+      } } : ready() && props.request.retry ? { primary: { icon: Play, label: message('modelDownloads.run'), onClick: () => { void props.request.retry?.([]) } } } : {})} />
   </ProductDialog>
 }

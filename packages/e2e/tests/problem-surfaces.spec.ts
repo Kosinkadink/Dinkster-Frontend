@@ -53,7 +53,6 @@ test.beforeEach(async ({ page, proofDocument }) => {
   await page.route('/system_stats', (route) =>
     route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }),
   )
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   if (!proofDocument) return
   await page.goto('/')
   await waitForWorkspaceReady(page)
@@ -90,7 +89,7 @@ for (const state of ['shared', 'isolated', 'host-refused'] as const) {
     })
     const reason = state === 'host-refused'
       ? "Pack 'modifier' requires a writable mount that was not granted."
-      : "Pack 'modifier' cannot receive a resident value from pack 'models' in another process; admit the pack to the shared inference process or use the owner's node through an engine-run node on a reference."
+      : 'This node cannot use a value held by another pack.'
     await page.route('/api/nodes*', (route) => route.fulfill({ json: {
       schemaVersion: 1, epoch: 1,
       dinkster: { version: 'resident-process-test', schemaWire: 2, graphFeatures: ['regions', 'typedLiteral'] },
@@ -192,34 +191,8 @@ for (const state of ['shared', 'isolated', 'host-refused'] as const) {
   })
 }
 
-test('Selection follows canvas selection without changing the full problem count', async ({ page }) => {
-  await reportTwoProblems(page)
-  await widenRail(page)
-  const tab = railTab(page, 'problems')
-  await tab.click()
-  const panel = page.getByTestId('problems-panel')
-  const blocks = panel.locator('.dinkster-problem-block')
-  await expect(blocks).toHaveCount(2)
-  const revisionBefore = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
-  await panel.locator('.dinkster-segment').filter({ hasText: /^Selection$/ }).click()
-  await expect(panel.getByRole('radio', { name: 'Selection' })).toBeChecked()
-  await expect(panel).toContainText('No problems in the selection')
-  await expect(blocks).toHaveCount(0)
-  await expect(tab.getByTestId('panel-indicator').locator('[aria-hidden="true"]')).toHaveText('2')
-  await page.evaluate(() => { window.__dinksterTest!.controller!.setSelection(['source']) })
-  await expect(blocks).toHaveCount(1)
-  await expect(panel.getByRole('group', { name: 'Source proof' })).toContainText('Source node proof problem.')
-  await capture(page, 'problems-selection-node')
-  await page.evaluate(() => { window.__dinksterTest!.controller!.setSelection([]) })
-  await expect(blocks).toHaveCount(0)
-  await panel.locator('.dinkster-segment').filter({ hasText: /^Workflow$/ }).click()
-  await expect(panel.getByRole('radio', { name: 'Workflow' })).toBeChecked()
-  await expect(blocks).toHaveCount(2)
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revisionBefore)
-})
-
 test('the problem indicator is discoverable from every right-panel state and clears at zero', async ({ page }) => {
-  // Extra panels make clipping explicit rather than depending on core tab count.
+  // Extra panels make the strip scroll rather than depending on core tab count.
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     for (let index = 0; index < 3; index++) app.panels.register({
@@ -231,9 +204,14 @@ test('the problem indicator is discoverable from every right-panel state and cle
   const problemsTab = railTab(page, 'problems')
   const overflowButton = page.getByTestId('dock-zone-right').getByTestId('dock-zone-overflow-button')
   await expect(problemsTab).toHaveAttribute('aria-selected', 'false')
+  // Scroll the strip to its end so the Problems tab is out of view.
+  const strip = (await page.getByTestId('dock-zone-right').locator('.product-tablist').boundingBox())!
+  await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2)
+  await page.mouse.wheel(0, 4000)
+  await page.mouse.move(0, 0)
   await expect(overflowButton.getByTestId('panel-indicator')).toHaveCount(0)
 
-  // Clipped Problems tab: the attention aggregates onto the all-tabs
+  // Problems tab out of view: the attention aggregates onto the all-tabs
   // trigger, count and severity intact.
   await reportTwoProblems(page)
   const overflowBadge = overflowButton.getByTestId('panel-indicator')
@@ -275,6 +253,7 @@ test('the whole-document list navigates to a problem\'s owning context', async (
   await widenRail(page)
   await railTab(page, 'problems').click()
   const problemsPanel = page.getByTestId('problems-panel')
+  await problemsPanel.locator('summary').filter({ hasText: 'From the last run' }).click()
   await expect(problemsPanel.locator('.dinkster-problem-block')).toHaveCount(2)
   await capture(page, 'problems-tab-whole-document')
 
@@ -283,10 +262,6 @@ test('the whole-document list navigates to a problem\'s owning context', async (
   await expect(railTab(page, 'problems')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
   expect(await page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual(['target'])
-  await problemsPanel.locator('.dinkster-segment').filter({ hasText: /^Selection$/ }).click()
-  await expect(problemsPanel.getByRole('radio', { name: 'Selection' })).toBeChecked()
-  await expect(problemsPanel.locator('.dinkster-problem-block')).toHaveCount(1)
-  await expect(problemsPanel.getByRole('group', { name: 'Target proof' })).toContainText('Target node proof problem.')
 })
 
 test('rail tabs, counts, and problem navigation stay keyboard and screen-reader accessible', async ({ page }) => {

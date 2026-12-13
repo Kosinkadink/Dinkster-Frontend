@@ -82,6 +82,16 @@ export async function checkRawControls(args) {
       )
     ).match(/--dinkster-[\w-]+(?=['"]:)/gu) ?? [],
   )
+  const components = JSON.parse(
+    await readFile(
+      new URL('../branding/tokens/dinkster-components.json', import.meta.url),
+      'utf8',
+    ),
+  )
+  for (const key of Object.keys(components.layout))
+    declaredTokens.add(
+      `--dinkster-${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`,
+    )
   const tokenReferences = []
   let cssLiterals = 0
   const sharedAppStyles = resolve(root, 'packages/ui/app-styles')

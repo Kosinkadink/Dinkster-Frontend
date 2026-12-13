@@ -1,5 +1,5 @@
 import { Show, createEffect, createSignal, on, onCleanup, type JSX } from 'solid-js'
-import { MAX_INTEGER_WIDGET_VALUE, MIN_INTEGER_WIDGET_VALUE } from '@dinkster/core'
+import { MAX_INTEGER_WIDGET_VALUE, MIN_INTEGER_WIDGET_VALUE, numericStepPrecision } from '@dinkster/core'
 import Minus from 'lucide-solid/icons/minus'
 import Plus from 'lucide-solid/icons/plus'
 import { Icon } from './Icon.js'
@@ -121,7 +121,7 @@ export function ProductNumberInput(props: {
     const min = numeric(props.min)
     const max = numeric(props.max)
     const bounded = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, next))
-    const value = String(Number(bounded.toFixed(12)))
+    const value = String(bounded)
     const changed = value !== committed()
     setRaw(value)
     if (!changed) { setDirty(false); return }
@@ -175,13 +175,9 @@ export function ProductNumberInput(props: {
     }
     const current = valid(raw()) ? Number(raw()) : numeric(props.min) ?? 0
     const amount = numeric(props.step) ?? 1
-    const base = numeric(props.min) ?? 0
-    const index = (current - base) / amount
-    const aligned = Math.abs(index - Math.round(index)) < 1e-9
-    const nextIndex = aligned
-      ? Math.round(index) + multiple
-      : multiple > 0 ? Math.floor(index) + multiple : Math.ceil(index) + multiple
-    setStepped(base + nextIndex * amount)
+    setStepped(Number((current + multiple * amount).toFixed(
+      Math.max(numericStepPrecision(Math.abs(current)), numericStepPrecision(Math.abs(amount))),
+    )))
   }
   const keydown: JSX.EventHandlerUnion<HTMLInputElement, KeyboardEvent> = (event) => {
     if (event.key === 'Escape') {

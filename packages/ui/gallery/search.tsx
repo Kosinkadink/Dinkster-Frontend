@@ -79,24 +79,6 @@ const ICONS: Record<Kind, LucideIcon> = {
   tabs: AppWindow,
 }
 
-const NOUNS: Record<Kind, string> = {
-  nodes: 'nodes',
-  blueprints: 'blueprints',
-  commands: 'commands',
-  settings: 'settings',
-  workflows: 'workflows',
-  tabs: 'tabs',
-}
-
-const ENTER: Record<Kind, string> = {
-  nodes: 'place this node',
-  blueprints: 'place this blueprint',
-  commands: 'run',
-  settings: 'change',
-  workflows: 'open',
-  tabs: 'open',
-}
-
 const type = (name: string): TypeExpr => typeExprFromTypeId(name)
 export const node = (
   title: string,
@@ -165,7 +147,7 @@ const ITEMS: readonly Item[] = [
   { key: 'commands:library', kind: 'commands', title: 'Open workflow library', keys: ['Ctrl', 'O'] },
   { key: 'commands:cancel', kind: 'commands', title: 'Cancel current run' },
   { key: 'settings:minimap', kind: 'settings', title: 'Show minimap', detail: 'Canvas', toggle: true },
-  { key: 'settings:previews', kind: 'settings', title: 'Live sampling previews', note: 'preview images during sampling', detail: 'Runs', toggle: true },
+  { key: 'settings:previews', kind: 'settings', title: 'Live previews', note: 'show images on nodes while they run', detail: 'Runs', toggle: true },
   { key: 'settings:grid', kind: 'settings', title: 'Show dot grid', detail: 'Canvas', toggle: true },
   { key: 'settings:frame-rate', kind: 'settings', title: 'Show frame rate', detail: 'Advanced', toggle: false },
   { key: 'workflows:diner', kind: 'workflows', title: 'Diner establishing shot', detail: 'Film grain tests' },
@@ -219,7 +201,7 @@ export function NodeDrawing(props: { schema: NodeSchema; registry: WidgetRegistr
           links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [],
         })
         const paint = () => {
-          const view = searchNodePreviewViewport(layout, drawing.clientWidth)
+          const view = searchNodePreviewViewport(layout, drawing.clientWidth, parseFloat(getComputedStyle(drawing).maxHeight) || Infinity)
           canvas.style.width = `${view.width}px`
           canvas.style.height = `${view.height}px`
           renderer!.setViewport(view)
@@ -300,15 +282,20 @@ function CtrlKExample(props: {
       const items = found(of)
       if (items.length === 0) return []
       const label = KINDS.find((entry) => entry.id === of)!.label
-      const short = kind() === 'all' && !opened().has(of) && items.length > 3
       return [{
         key: of,
         label,
         count: items.length,
-        rows: [
-          ...(short ? items.slice(0, 3) : items).map(row),
-          ...(short ? [{ key: `more:${of}`, kind: 'more' as const, title: `${items.length - 3} more ${NOUNS[of]}` }] : []),
-        ],
+        rows: items.map(row),
+        ...(kind() === 'all' ? { section: {
+          expanded: opened().has(of), label: opened().has(of) ? 'Show fewer' : 'Show all',
+          onToggle: () => setOpened((previous) => {
+            const next = new Set(previous)
+            if (next.has(of)) next.delete(of)
+            else next.add(of)
+            return next
+          }),
+        } } : {}),
       }]
     })
   }
@@ -325,12 +312,6 @@ function CtrlKExample(props: {
   }
   const currentItem = () => byKey.get(currentKey() ?? '')
   const activate = (key: string) => {
-    if (key.startsWith('more:')) {
-      const of = key.slice(5) as Kind
-      setOpened(new Set([...opened(), of]))
-      setCurrent(found(of)[3]?.key)
-      return
-    }
     const item = byKey.get(key)
     if (item === undefined) return
     if (item.toggle !== undefined) {
@@ -351,12 +332,6 @@ function CtrlKExample(props: {
         {...(item.notInstalled ? { flags: ['Not installed'] } : {})}
       />
     )
-  }
-  const enterLabel = () => {
-    const key = currentKey()
-    if (key?.startsWith('more:')) return 'show all'
-    const item = currentItem()
-    return item === undefined ? 'open' : item.notInstalled ? 'install' : ENTER[item.kind]
   }
   return (
     <div class="dinkster-search-stage">
@@ -380,12 +355,6 @@ function CtrlKExample(props: {
         onActivate={activate}
         onClose={() => setQuery('')}
         empty={{ title: 'No matches', detail: `Nothing is called "${query()}".` }}
-        hints={[
-          { keys: ['Up', 'Down'], label: 'move' },
-          { keys: ['Enter'], label: enterLabel() },
-          { keys: ['Tab'], label: 'next kind' },
-          { keys: ['Esc'], label: 'close' },
-        ]}
         preview={preview()}
         previewPlace="floating"
         testId={props.testId}

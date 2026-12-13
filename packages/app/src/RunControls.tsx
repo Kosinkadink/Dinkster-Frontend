@@ -2,10 +2,14 @@ import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import type { ExecutionState } from '@dinkster/client'
 import { executionKey, formatNumber, formatRelativeTime, t } from '@dinkster/core'
-import { ProductCancelButton, ProductMenu, ProductProgress, ProductRunActivity } from '@dinkster/ui'
+import { createMessageLayout, ProductCancelButton, ProductCopyButton, ProductMenu, ProductProgress, ProductRunActivity } from '@dinkster/ui'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import Clock from 'lucide-solid/icons/clock'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
+import Pin from 'lucide-solid/icons/pin'
+import Play from 'lucide-solid/icons/play'
+import Workflow from 'lucide-solid/icons/workflow'
 import { executionActivity } from './execution-activity.js'
 import { ExecutionOpenButton, executionProgress, executionStatusLabel, type ExecutionProgress } from './ExecutionActivityCard.js'
 import { Icon } from './Icon.js'
@@ -79,6 +83,7 @@ export function RunRow(props: {
   readonly onCancel: () => void
   readonly onOpen: () => void
   readonly testId: string
+  readonly unconfirmed?: boolean | undefined
   readonly nodeTitle?: RunNodeTitle | undefined
   readonly thumbnail?: JSX.Element
   readonly selected?: boolean | undefined
@@ -90,9 +95,10 @@ export function RunRow(props: {
 }) {
   const message = useAppMessage()
   const now = useNow()
-  const status = () => executionStatusLabel(props.entry.status)
+  const status = () => props.entry.status === 'queued' && props.unconfirmed ? 'Unconfirmed' : executionStatusLabel(props.entry.status)
   const progress = () => props.entry.status === 'running' ? executionProgress(props.entry) : undefined
   const detail = (): string | undefined => {
+    if (props.entry.status === 'queued' && props.unconfirmed) return status()
     const current = progress()
     if (current !== undefined) return `${Math.round(current.value * 100)}%`
     const index = placeInLine(props.entry, props.all)
@@ -244,12 +250,31 @@ export interface ChosenRunFact {
   readonly text: string
 }
 
+export function RunDetails(props: {
+  readonly facts: readonly ChosenRunFact[]
+  readonly pinned?: boolean | undefined
+  readonly onPin?: (() => void) | undefined
+  readonly onCopyDetails?: (() => void | Promise<void>) | undefined
+}) {
+  const message = useAppMessage()
+  return <div class="run-details" data-testid="run-details">
+    <dl class="run-chosen-facts" data-testid="chosen-run-details">
+      <For each={props.facts}>{(fact) => <div><dt>{fact.label}</dt><dd>{fact.text}</dd></div>}</For>
+    </dl>
+    <Show when={props.onCopyDetails || props.onPin}>
+      <div class="run-details-actions">
+        <Show when={props.onCopyDetails}>{(copy) => <ProductCopyButton data-density="panel" fill="outline" label={message('library.detail.copy')} copy={async () => { await copy()() }} />}</Show>
+        <Show when={props.onPin}>{(pin) => <ProductButton icon={Pin} size="compact" data-testid="execution-pin" aria-pressed={props.pinned === true} onClick={() => pin()()}>{message('runs.pin')}</ProductButton>}</Show>
+      </div>
+    </Show>
+  </div>
+}
+
 /**
  * Under a chosen finished run's pictures: why it stopped when it was
- * interrupted or failed, then Run again, Open workflow and a menu holding
- * Details, Inspect run, Copy details and Delete record. Details opens a few
+ * interrupted or failed, then Run again and Open workflow. The record's
+ * title-row menu holds Details, Copy details and Delete record. Details opens a few
  * plain lines; diagnostic values are copied from the menu, never shown in them.
- * Inspect run asks the owner to show the run's full inspection.
  */
 export function ChosenRun(props: {
   /** The workflow's name, which the menu's label carries. */
@@ -259,29 +284,23 @@ export function ChosenRun(props: {
   readonly facts: readonly ChosenRunFact[]
   readonly detailsOpen: boolean
   readonly onDetails: (open: boolean) => void
-  /** Whether the owner shows the run's full inspection; absent when the run has none. */
-  readonly inspectOpen?: boolean | undefined
-  readonly onInspect?: ((open: boolean) => void) | undefined
+  readonly pinned?: boolean | undefined
+  readonly onPin?: (() => void) | undefined
   readonly onRunAgain?: (() => void) | undefined
   readonly onOpenWorkflow?: (() => void) | undefined
-  readonly onCopyDetails: () => void
+  readonly onCopyDetails: () => void | Promise<void>
   readonly onDelete?: (() => void) | undefined
-  /**
-   * Where the menu goes when the run has no buttons beside it, such as the
-   * end of its row's title line, so it takes no line of its own.
-   */
+  /** The end of the record's title line, independent of message actions. */
   readonly menuMount?: HTMLElement | undefined
 }) {
   const message = useAppMessage()
   const hasButtons = () => props.onRunAgain !== undefined || props.onOpenWorkflow !== undefined
+  let element!: HTMLDivElement
+  createMessageLayout(() => element)
   const menu = () => (
     <ProductMenu icon={Ellipsis} iconOnly label={message('runs.chosen.actions', { name: props.name })} items={[
       { label: message(props.detailsOpen ? 'runs.chosen.hideDetails' : 'runs.details'), onSelect: () => props.onDetails(!props.detailsOpen) },
-      ...(props.onInspect === undefined ? [] : [{
-        label: message(props.inspectOpen === true ? 'runs.chosen.hideInspect' : 'runs.chosen.inspect'),
-        onSelect: () => props.onInspect?.(props.inspectOpen !== true),
-      }]),
-      { label: message('library.detail.copy'), onSelect: () => props.onCopyDetails() },
+      { label: message('library.detail.copy'), copy: true, onSelect: () => props.onCopyDetails() },
       ...(props.onDelete === undefined ? [] : [
         'separator' as const,
         { label: message('runs.chosen.delete'), intent: 'remove' as const, onSelect: () => props.onDelete?.() },
@@ -289,22 +308,20 @@ export function ChosenRun(props: {
     ]} />
   )
   return (
-    <div class="run-chosen" data-testid="chosen-run" onClick={(event) => event.stopPropagation()}>
-      <Show when={props.reason}>{(reason) => <p class="run-chosen-reason" role="status">{reason()}</p>}</Show>
-      <Show when={props.menuMount === undefined || hasButtons()}><div class="run-chosen-actions">
+    <div ref={element} class="run-chosen" data-testid="chosen-run" onClick={(event) => event.stopPropagation()}>
+      <Show when={props.reason}>{(reason) => <p class="run-chosen-reason" data-message-copy role="status"><Icon icon={CircleAlert} />{reason()}</p>}</Show>
+      <Show when={props.menuMount === undefined || hasButtons()}><div class="run-chosen-actions" data-message-actions={props.reason && hasButtons() ? '' : undefined}>
         <Show when={props.onRunAgain}>{(runAgain) =>
-          <ProductButton type="button" size="compact" data-testid="chosen-run-again" onClick={() => runAgain()()}>{message('runs.chosen.runAgain')}</ProductButton>
+          <ProductButton icon={Play} type="button" size="compact" data-testid="chosen-run-again" onClick={() => runAgain()()}>{message('runs.chosen.runAgain')}</ProductButton>
         }</Show>
         <Show when={props.onOpenWorkflow}>{(open) =>
-          <ProductButton type="button" size="compact" data-testid="chosen-run-open" onClick={() => open()()}>{message('runs.chosen.openWorkflow')}</ProductButton>
+          <ProductButton icon={Workflow} type="button" size="compact" data-testid="chosen-run-open" onClick={() => open()()}>{message('runs.chosen.openWorkflow')}</ProductButton>
         }</Show>
-        <span class="run-chosen-menu">{menu()}</span>
+        <Show when={props.menuMount === undefined}><span class="run-chosen-menu">{menu()}</span></Show>
       </div></Show>
-      <Show when={!hasButtons() && props.menuMount}>{(mount) => <Portal mount={mount()}>{menu()}</Portal>}</Show>
+      <Show when={props.menuMount}>{(mount) => <Portal mount={mount()}>{menu()}</Portal>}</Show>
       <Show when={props.detailsOpen}>
-        <dl class="run-chosen-facts" data-testid="chosen-run-details">
-          <For each={props.facts}>{(fact) => <div><dt>{fact.label}</dt><dd>{fact.text}</dd></div>}</For>
-        </dl>
+        <RunDetails facts={props.facts} pinned={props.pinned} onPin={props.onPin} />
       </Show>
     </div>
   )

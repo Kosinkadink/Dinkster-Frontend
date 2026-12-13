@@ -152,10 +152,6 @@ try {
     if (!entry || entry.baseUrl !== backend.baseUrl)
       throw new Error("Board owner mismatch");
     window.__boardTransferEntry = entry;
-    localStorage.setItem(
-      `dinkster.uploadDestination.${encodeURIComponent(String(backend.id))}.default`,
-      JSON.stringify({ version: 1, mount, folder: "" }),
-    );
     return {
       id: entry.id,
       before: entry.session.doc,
@@ -164,26 +160,31 @@ try {
   }, mount);
   result.context = context;
   assert.deepEqual(context.policy, policy);
-  const input = page.getByTestId("board-media-files");
-  await expect(input).toBeAttached();
+  await page.evaluate(() => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.hidden = true;
+    input.dataset.boardTransferDrop = "";
+    document.body.append(input);
+  });
+  const input = page.locator("input[data-board-transfer-drop]");
   await input.setInputFiles(file);
-  const dialog = page.getByTestId("board-import-dialog");
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(basename(file));
-  await expect(page.getByTestId("upload-destination-mount")).toContainText(
-    mount,
-  );
-  assert.equal(result.uploads.length, 0, "Staging must not upload");
-  assert.deepEqual(
-    await page.evaluate(() => window.__boardTransferEntry.session.doc),
-    context.before,
-  );
-  await page.screenshot({ path: join(artifacts, "board-before.png") });
-  await page.getByTestId("board-import-confirm").click();
-  await expect(dialog).toHaveCount(0, { timeout: 180_000 });
+  await input.evaluate((input) => {
+    const transfer = new DataTransfer();
+    for (const file of input.files) transfer.items.add(file);
+    const board = document.querySelector(".dinkster-board");
+    const bounds = board.getBoundingClientRect();
+    board.dispatchEvent(new DragEvent("drop", {
+      bubbles: true, cancelable: true, dataTransfer: transfer,
+      clientX: bounds.left + bounds.width / 2,
+      clientY: bounds.top + bounds.height / 2,
+    }));
+    input.remove();
+  });
+  await expect(page.getByTestId("board-import-dialog")).toHaveCount(0);
   if (mode === "limited") {
-    await expect(page.locator('.board-page [role="alert"]')).toBeVisible();
-    await expect(page.locator('.board-page [role="alert"]')).toContainText(
+    await expect(page.getByRole("alert").filter({ hasText: basename(file) })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: basename(file) })).toContainText(
       /limit|large|exceed/i,
     );
     assert.equal(result.uploads.length, 0);
@@ -192,10 +193,11 @@ try {
       context.before,
     );
   } else {
-    assert.equal(result.uploads.length, 1);
     await page.waitForFunction(
       () => window.__boardTransferResponses.length === 1,
+      undefined, { timeout: 180_000 },
     );
+    assert.equal(result.uploads.length, 1);
     const response = await page.evaluate(
       () => window.__boardTransferResponses[0],
     );

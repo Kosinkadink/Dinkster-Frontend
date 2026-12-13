@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { asGraphDefId, asLinkId, asNodeId, asPortId, loadDocument, solveGraphTypes, typeDisplayNamesForCatalog, type GraphDef, type NodeSchema, type TypeExpr } from '@dinkster/core'
+import { asGraphDefId, asLinkId, asNodeId, asPortId, documentResolver, loadDocument, solveGraphTypes, typeDisplayNamesForCatalog, type GraphDef, type NodeSchema, type TypeExpr } from '@dinkster/core'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { renamedNodeHeaderOriginalTitle, resolveCanvasTooltip, TooltipController } from '../src/tooltips.js'
 import '../src/locale.js'
@@ -92,6 +92,17 @@ describe('TooltipController', () => {
 })
 
 describe('canvas tooltip provider', () => {
+  it('summarizes regions without implicit fields or redundant single-frame wording', () => {
+    const hover = (region_count: number, region_frames: number, region_fields: string[]) =>
+      resolveCanvasTooltip({ kind: 'link', hit: { link: {} }, regionMetadata: { region_count, region_frames, region_fields } }, { detailed: false })
+    expect(hover(3, 2, ['id', 'label', 'reviewed', 'score'])?.lines).toEqual([
+      '3 regions across 2 frames', 'Fields: id, label, reviewed, score',
+    ])
+    expect(hover(3, 1, ['label'])?.lines).toEqual(['3 regions', 'Fields: label'])
+    expect(hover(0, 2, [])?.lines).toEqual(['0 regions across 2 frames'])
+    expect(hover(2, 1, [])?.lines).toEqual(['2 regions'])
+  })
+
   const node = { node: { type: 'Sampler', values: { steps: 20 } }, layout: { title: 'Sampler' } }
   const schema = {
     type: 'Sampler', displayName: 'Sampler', category: 'test', source: 'v3', isOutputNode: false,
@@ -126,6 +137,27 @@ describe('canvas tooltip provider', () => {
   it('adds the input doc string to detailed pin content', () => {
     const target = { kind: 'pin', hit: { node, direction: 'in', portId: 'model', pin: { label: 'model' }, type: { kind: 'concrete', name: 'MODEL' } } }
     expect(resolveCanvasTooltip(target, { detailed: true }, context)?.detail).toEqual(['Model used for sampling.'])
+    for (const side of ['inputs', 'outputs']) {
+      const direction = side === 'inputs' ? 'out' : 'in'
+      const slot = { portId: 'model', label: 'The whole boundary name', type: target.hit.type }
+      const boundary = { kind: 'boundary-pin', hit: { item: 'model', direction, type: slot.type,
+        bnode: { side, layout: { pins: [{ portId: 'model' }], rows: [{ kind: 'ports', [direction === 'in' ? 'input' : 'output']: slot }] } } } }
+      const ordinary = { ...target, hit: { ...target.hit, direction: side === 'inputs' ? 'in' : 'out', pin: { label: slot.label } } }
+      expect(resolveCanvasTooltip(boundary, { detailed: false }))
+        .toEqual(resolveCanvasTooltip(ordinary, { detailed: false }))
+    }
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'field-pin-help', root: 'root',
+      graphs: { root: { id: 'root', name: 'Body', nextOrdinal: 1,
+        nodes: { sample: { id: 'sample', type: 'Sampler', values: {} } }, links: {}, nets: {}, reroutes: {},
+        boundary: { body: [{ kind: 'input', id: 'count', displayName: 'Iteration count', promoted: true,
+          binds: { kind: 'port', node: 'sample', port: 'steps' } }] } } }, view: { graphs: {} } }).document!
+    const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document,
+      (type) => type === 'Sampler' ? schema as NodeSchema : undefined), tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const panel = scene.boundaryNodes.find((panel) => panel.side === 'inputs')!
+    const fieldPin = panel.layout.pins.find((pin) => pin.portId === 'count')!
+    expect(resolveCanvasTooltip({ kind: 'boundary-pin', hit: { item: 'count', direction: 'out', type: fieldPin.type,
+      bnode: panel } }, { detailed: false })).toMatchObject({ title: 'Iteration count', lines: ['INT'] })
   })
 
   it('names the owning pack only in pin provenance, never from storage or an unowned name', () => {
@@ -329,6 +361,21 @@ describe('canvas tooltip provider', () => {
       .toEqual(['INT, FLOAT or STRING'])
   })
 
+  it('list wire help distinguishes known, estimated and unknown counts without reading values', () => {
+    const read = (facts: object) => resolveCanvasTooltip({ kind: 'link', hit: { link: {
+      fromType: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } }, ...facts,
+      get value() { throw new Error('Value access is forbidden') },
+    } } }, { detailed: false })?.lines
+    expect(read({ listCount: 0 })).toEqual(['list of 0 images'])
+    expect(read({ listCount: 1 })).toEqual(['list of 1 image'])
+    expect(read({ listCount: 4 })).toEqual(['list of 4 images'])
+    expect(read({})).toEqual(['list of images, count unknown'])
+    expect(read({ listCountFact: { kind: 'estimate', count: 3, sources: ['asset'] } }))
+      .toEqual(['list of 3 images (estimate from asset facts)'])
+    expect(read({ listCountFact: { kind: 'estimate', count: 7, sources: ['last-run'] } }))
+      .toEqual(['list of 7 images (estimate from last run)'])
+  })
+
   it('record wire hover lists declared field names and types without reading values', () => {
     const record = { kind: 'record', name: 'pack.settings', displayName: 'Settings', fields: [
       { id: 'stable-seed', name: 'noise', type: { kind: 'concrete', name: 'INT' }, optional: false },
@@ -352,9 +399,9 @@ describe('canvas tooltip provider', () => {
     expect(resolveCanvasTooltip({ kind: 'link', hit: { link: {
       fromType: record, mismatch: true, diagnostics: [{ severity: 'warning', message: 'Field noise must be STRING, got INT' }],
     } } }, { detailed: false })).toEqual({
-      title: 'Type mismatch', lines: ['Field noise must be STRING, got INT'],
+      title: 'Type mismatch', lines: ['Field noise must be STRING, got INT', 'Settings record'],
     })
-    expect(resolveCanvasTooltip({ kind: 'link', hit: { link: { fromType: { kind: 'concrete', name: 'INT' } } } }, { detailed: false })).toBeUndefined()
+    expect(resolveCanvasTooltip({ kind: 'link', hit: { link: { fromType: { kind: 'concrete', name: 'INT' } } } }, { detailed: false })?.lines).toEqual(['whole number'])
   })
 
   it('mismatch link hover shows every retained solver diagnostic', () => {
@@ -363,6 +410,8 @@ describe('canvas tooltip provider', () => {
       hit: {
         link: {
           mismatch: true,
+          fromType: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } },
+          listCountFact: { kind: 'known', count: 4 },
           diagnostics: [
             { severity: 'warning', message: 'IMAGE cannot feed LATENT' },
             { severity: 'error', message: 'type variable has no solution' },
@@ -372,7 +421,7 @@ describe('canvas tooltip provider', () => {
     }
     expect(resolveCanvasTooltip(target, { detailed: false })).toEqual({
       title: 'Type mismatch',
-      lines: ['IMAGE cannot feed LATENT', 'type variable has no solution'],
+      lines: ['IMAGE cannot feed LATENT', 'type variable has no solution', 'list of 4 images'],
     })
   })
 
@@ -392,14 +441,14 @@ describe('canvas tooltip provider', () => {
     const { diagnostics } = solveGraphTypes(graph, resolve)
     expect(diagnostics).toHaveLength(1)
     const warning = { severity: 'warning', message: 'Earlier warning' }
-    const wire = resolveCanvasTooltip({ kind: 'link', hit: { link: { mismatch: true, diagnostics: [warning, ...diagnostics] } } },
+    const wire = resolveCanvasTooltip({ kind: 'link', hit: { link: { mismatch: true, fromType: { kind: 'concrete', name: 'seg-pack.SEGS' }, diagnostics: [warning, ...diagnostics] } } },
       { detailed: false }, { typeDisplayNames })
-    expect(wire).toEqual({ title: 'Type mismatch', lines: ['Earlier warning', 'Consumer: Expected SEGS from other-pack; got SEGS from seg-pack.'] })
+    expect(wire).toEqual({ title: 'Type mismatch', lines: ['Earlier warning', 'Consumer: Expected SEGS from other-pack; got SEGS from seg-pack.', 'SEGS'] })
     expect(diagnostics[0]?.accessibleDescription).toBe('other-pack.SEGS, seg-pack.SEGS')
     const pin = resolveCanvasTooltip({ kind: 'pin', hit: { node: { node: graph.nodes['c'] }, direction: 'in', portId: 'in',
       pin: { label: 'in' }, type: { kind: 'concrete', name: 'other-pack.SEGS' } }, diagnostics: [warning, ...diagnostics] },
       { detailed: false }, { typeDisplayNames, resolveSchema: resolve })
-    expect(pin?.lines?.slice(-2)).toEqual(wire?.lines)
+    expect(pin?.lines?.slice(-2)).toEqual(['Earlier warning', 'Consumer: Expected SEGS from other-pack; got SEGS from seg-pack.'])
     expect(pin?.lineDetails).toEqual({ 0: 'From other-pack' })
   })
 
@@ -419,6 +468,15 @@ describe('canvas tooltip provider', () => {
       title: 'amount', lines: ['Value: 14'], note: 'Not a multiple of 4. Kept until you change it.',
     })
     expect(resolveCanvasTooltip({ ...target, keptNumberNote: undefined }, { detailed: false })?.lines).toEqual(['Value: 14'])
+  })
+
+  it('reads the whole automatic number instead of the declared default, while preserving a stored value', () => {
+    const row = { inputId: 'fps', valueKey: 'fps', label: 'fps',
+      spec: { widgetType: 'FLOAT', options: {}, default: 24 }, automatic: { value: 1234567, state: 'worked-out' } }
+    for (const [values, expected] of [[{}, '1234567'], [{ fps: 99 }, '99']] as const) {
+      const target = { kind: 'widget', hit: { node: { node: { type: 'Source', values } }, row } }
+      expect(resolveCanvasTooltip(target, { detailed: false })?.lines).toEqual([`Value: ${expected}`])
+    }
   })
 
   it('titles a row inside its member box with its full name, as for a kept row', () => {
@@ -490,14 +548,22 @@ describe('canvas tooltip provider', () => {
       kind: 'header',
       hit: { node: { ...node, node: { ...node.node, title: 'My Sampler' }, layout: { title: 'My Sampler' } } },
     }
-    expect(resolveCanvasTooltip(target, { detailed: false }, context)).toMatchObject({
+    expect(resolveCanvasTooltip(target, { detailed: false }, context)).toEqual({ lines: ['Renamed from Sampler'] })
+    expect(resolveCanvasTooltip({ ...target, titleCut: true }, { detailed: false }, context)).toEqual({
       title: 'My Sampler',
       lines: ['Renamed from Sampler'],
     })
     expect(renamedNodeHeaderOriginalTitle(target, context)).toBe('Sampler')
   })
 
-  it('shows the unknown node type on an unrecognized node header', () => {
+  it('never shows the stored node type on a node header and repeats only a cut title', () => {
+    const stored = { ...node, node: { ...node.node, type: 'dinkster.sampling.sampler' } }
+    expect(resolveCanvasTooltip({ kind: 'header', hit: { node: stored } }, { detailed: false }, context)).toBeUndefined()
+    expect(resolveCanvasTooltip({ kind: 'header', hit: { node: stored }, titleCut: true }, { detailed: false }, context))
+      .toEqual({ title: 'Sampler', lines: [] })
+  })
+
+  it('says an unrecognized node is unknown without its stored type', () => {
     const unknown = {
       kind: 'header',
       hit: {
@@ -509,10 +575,7 @@ describe('canvas tooltip provider', () => {
         },
       },
     }
-    expect(resolveCanvasTooltip(unknown, { detailed: false })).toMatchObject({
-      title: 'Custom',
-      lines: ['Unknown node: Missing.Type'],
-    })
+    expect(resolveCanvasTooltip(unknown, { detailed: false })).toEqual({ lines: ['Unknown node'] })
     expect(resolveCanvasTooltip(unknown, { detailed: true })?.detail).toBeUndefined()
   })
 

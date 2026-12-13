@@ -9,7 +9,7 @@
  * specs assert the real scoped-client behavior (dedupe, cache, refresh,
  * failure) without depending on any particular backend endpoint.
  */
-import { expect, test, type Page } from './fixtures.js'
+import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 
 const xy = (p: { x: number; y: number }): [number, number] => [p.x, p.y]
@@ -227,6 +227,10 @@ async function openRemoteWorkflow(page: Page): Promise<void> {
       'Remote',
     )
   }, REMOTE_ROUTE)
+  await waitForWorkspaceReady(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort(),
+  )).toEqual(['r0', 'r1', 's0'])
   await identityViewport(page)
 }
 
@@ -248,10 +252,9 @@ test('remote combo loads options through the scoped client and commits the pick'
   await expect(dropdown).toHaveAttribute('data-lookup', 'ready')
   await dropdown.getByRole('option', { name: 'b.safetensors' }).click()
 
-  const value = await page.evaluate(
+  await expect.poll(() => page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['r0']!.values['model'],
-  )
-  expect(value).toBe('b.safetensors')
+  )).toBe('b.safetensors')
   expect(remote.count()).toBe(1)
 })
 
@@ -300,10 +303,9 @@ test('remote combo: type-to-filter plus Enter commits the highlighted option', a
   // Typing resets the highlight to the first filtered option; Enter takes it.
   await search.fill('be')
   await search.press('Enter')
-  let value = await page.evaluate(
+  await expect.poll(() => page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['r0']!.values['model'],
-  )
-  expect(value).toBe('beta.safetensors')
+  )).toBe('beta.safetensors')
 
   // Arrow keys move the highlight through the (cached) remote options.
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
@@ -311,10 +313,9 @@ test('remote combo: type-to-filter plus Enter commits the highlighted option', a
   await search.press('ArrowDown')
   await search.press('ArrowDown')
   await search.press('Enter')
-  value = await page.evaluate(
+  await expect.poll(() => page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['r0']!.values['model'],
-  )
-  expect(value).toBe('gamma.safetensors')
+  )).toBe('gamma.safetensors')
 })
 
 test('remote combo: blur does not commit or close the in-row list', async ({ page }) => {

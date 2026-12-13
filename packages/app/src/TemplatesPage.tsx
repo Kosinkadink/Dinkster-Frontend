@@ -1,18 +1,24 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import Workflow from 'lucide-solid/icons/workflow'
+import Download from 'lucide-solid/icons/download'
+import LayoutTemplate from 'lucide-solid/icons/layout-template'
+import FolderOpen from 'lucide-solid/icons/folder-open'
 import type { CollectionEntry, WorkflowDocument } from '@dinkster/core'
-import type { ModelDownloadRequirement } from '@dinkster/client'
+import { classifyLibraryChange, type ModelDownloadRequirement } from '@dinkster/client'
 import {
   ProductButton,
   ProductErrorBanner,
+  ProductInlineProblem,
   ProductTemplateDetail,
   ProductTemplateDownload,
   ProductTemplatesPage,
-  ProductTextButton,
   createPageLoad,
+  retainedPageRead,
+  type PageLoadError,
   type ProductTemplateEntry,
 } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
-import { formatByteSize, normalizeTemplateSearch, templatesSource, type TemplateCollectionRef } from './collections.js'
+import { formatByteSize, normalizeTemplateSearch, sortTemplateFamilies, templateFamily, templatesSource, type TemplateCollectionRef } from './collections.js'
 import { lookupAnswersOf } from './lookup-demand.js'
 import { useAppMessage } from './locale.js'
 import type { ModelDownloadState } from './model-downloads.js'
@@ -22,6 +28,7 @@ import { useSignal } from './solid-adapter.js'
 import { RemoteTemplateCatalog } from './template-catalog.js'
 import { workflowModelOccurrences } from './workflow-asset-locations.js'
 import { pageLoadFailure } from './request-failure.js'
+import Square from 'lucide-solid/icons/square'
 
 const makes = ['image', 'video', 'audio', '3d', 'tool'] as const
 
@@ -63,23 +70,32 @@ export function TemplatesPage(props: {
   const available = () => owner() !== undefined
   const load = createMemo(() => {
     const current = owner()
-    const page = createPageLoad<{ entries: readonly CollectionEntry[]; noFolders: boolean }>()
+    const principal = current ? useSignal(current.connection.principalGeneration)() : undefined
+    const page = createPageLoad<{ entries: readonly CollectionEntry[] }>()
     const read = async () => {
-      if (!current) return { entries: [], noFolders: false }
+      if (!current) return { entries: [] }
       try {
-        const [catalog, settings] = await Promise.all([
-          templatesSource(props.app, () => current).page({ query: '', limit: Number.MAX_SAFE_INTEGER }),
-          current.connection.fetchModelSettings(),
-        ])
-        return { entries: catalog.items, noFolders: settings.locations.length === 0 }
+        const catalog = await templatesSource(props.app, () => current).page({ query: '', limit: Number.MAX_SAFE_INTEGER })
+        return { entries: catalog.items }
       } catch (reason) {
         throw pageLoadFailure(reason, message('templatesPage.loadFailed'))
       }
     }
-    return { page, read }
+    return { page, read: current ? retainedPageRead(current.connection, JSON.stringify(['templates', principal]), read) : read }
+  })
+  const folders = createMemo(() => {
+    const current = owner()
+    const principal = current ? useSignal(current.connection.principalGeneration)() : undefined
+    const page = createPageLoad<boolean>()
+    const read = async () => {
+      if (!current) return false
+      try { return (await current.connection.fetchModelSettings()).locations.length === 0 }
+      catch (reason) { throw pageLoadFailure(reason, message('templatesPage.foldersFailed')) }
+    }
+    return { page, read: current ? retainedPageRead(current.connection, JSON.stringify(['template-folders', principal]), read) : read }
   })
   const entries = () => load().page.value()?.entries ?? []
-  const noFolders = () => load().page.value()?.noFolders
+  const noFolders = () => folders().page.value()
   createEffect(() => {
     load().page.value()
     setRequirements(new Map())
@@ -144,7 +160,11 @@ export function TemplatesPage(props: {
     setError('')
     const current = owner()
     if (current) onCleanup(current.connection.onMountsChanged(() => setRefresh((value) => value + 1)))
+    if (current) onCleanup(current.connection.onLibraryChanged((kinds) => {
+      if (classifyLibraryChange(kinds) !== 'authority') setRefresh((value) => value + 1)
+    }))
     void load().page.load(load().read)
+    void folders().page.load(folders().read)
   })
 
   createEffect(() => {
@@ -171,8 +191,7 @@ export function TemplatesPage(props: {
       ? formatByteSize(left.reduce((total, model) => total + model.size!, 0))
       : undefined
   }
-  const family = (entry: CollectionEntry) => ref(entry).template.family
-    ?? message(ref(entry).models.length === 0 ? 'templatesPage.noModels' : 'templateGallery.family.other')
+  const family = (entry: CollectionEntry) => templateFamily(ref(entry), message)
   const inGroup = (entry: CollectionEntry, id: string): boolean => id === 'all'
     || (id.startsWith('makes:') && (ref(entry).template.tags ?? []).includes(id.slice(6)))
     || id === `family:${family(entry)}`
@@ -181,10 +200,7 @@ export function TemplatesPage(props: {
     const count = (id: string) => all.filter((entry) => inGroup(entry, id)).length
     const makeRows = makes.map((id) => ({ id: `makes:${id}`, label: message(`templatesPage.makes.${id}`), count: count(`makes:${id}`) }))
       .filter((row) => row.count > 0)
-    const families = [...new Set(all.map(family))].sort((a, b) => {
-      const none = message('templatesPage.noModels')
-      return a === none ? 1 : b === none ? -1 : a.localeCompare(b)
-    })
+    const families = sortTemplateFamilies(all.map(family), message)
     return [
       { label: message('templatesPage.makes'), rows: [{ id: 'all', label: message('templatesPage.all'), count: all.length }, ...makeRows] },
       ...(all.length === 0 ? [] : [{ label: message('templatesPage.modelFamily'), rows: families.map((label) => ({ id: `family:${label}`, label, count: count(`family:${label}`) })) }]),
@@ -261,7 +277,7 @@ export function TemplatesPage(props: {
     family: family(entry),
     picture: entry.thumbUrl ?? pictures().get(entry.id),
     progress: progress(entry),
-    missing: missing(entry).length === 0 ? undefined : amount(entry) ?? message('templatesPage.missingCount', { count: missing(entry).length }),
+    missing: noFolders() === undefined || missing(entry).length === 0 ? undefined : amount(entry) ?? message('templatesPage.missingCount', { count: missing(entry).length }),
   })
   const drawing = (entry: ProductTemplateEntry) => {
     return <Show when={documents().get(entry.id)} keyed>{(document) =>
@@ -338,12 +354,13 @@ export function TemplatesPage(props: {
       group={group()}
       onGroup={setGroup}
       searchLabel={message('templatesPage.search')}
+      clearSearchLabel={message('common.clearSearch')}
       search={search()}
       onSearch={(value) => {
         if (value.trim() !== '' && search().trim() === '') setGroup('all')
         setSearch(value)
       }}
-      leave={<ProductButton disabled={opening()} onClick={props.onBlank}>{message('templatesPage.blank')}</ProductButton>}
+      leave={<ProductButton icon={Workflow} intent="add" disabled={opening()} onClick={props.onBlank}>{message('templatesPage.blank')}</ProductButton>}
       templates={load().page.value() === undefined ? undefined : shown().map(tile)}
       selected={current()?.id}
       onSelect={(id) => { setSelected(id); setView('result') }}
@@ -363,11 +380,14 @@ export function TemplatesPage(props: {
           description={entry().description}
           needs={models(entry()).length === 0 ? undefined : {
             label: message('templatesPage.needs'),
-            summary: message('templatesPage.hereCount', { count: models(entry()).length - missing(entry()).length, total: models(entry()).length }),
+            summary: noFolders() === undefined ? ''
+              : message('templatesPage.hereCount', { count: models(entry()).length - missing(entry()).length, total: models(entry()).length }),
             hereLabel: message('templatesPage.here'),
             missingLabel: message('templatesPage.missing'),
             downloadingLabel: message('templatesPage.downloadingModel'),
+            pendingLabel: message(folders().page.error() ? 'templatesPage.unknown' : 'templatesPage.checking'),
             models: models(entry()).map((model) => ({ name: model.name, here: model.here,
+              pending: noFolders() === undefined,
               downloading: activeDownloads(entry()).some((row) => row.requirement.name === model.name),
               size: model.size === undefined ? undefined : formatByteSize(model.size) })),
           }}
@@ -376,26 +396,39 @@ export function TemplatesPage(props: {
             { label: message('templatesPage.from'), value: message(ref(entry()).kind === 'remote' ? 'templateGallery.source.remote' : 'templateGallery.source.builtIn') },
           ]}
           actions={<>
+            <span class="templates-page-folder-status">
+            <Show when={models(entry()).length > 0}>
+            <span class="templates-page-folder-answer">
+            <Show when={noFolders() !== undefined}>
             <Show when={missing(entry()).length > 0}>
               <Show when={progress(entry()) !== undefined} fallback={<Show when={noFolders()} fallback={
-                <ProductButton disabled={opening() || noFolders() === undefined} onClick={() => { void download(entry()) }}>
+                <ProductButton icon={Download} disabled={opening() || noFolders() === undefined} onClick={() => { void download(entry()) }}>
                   {message('templatesPage.downloadCount', { count: missing(entry()).length })}
                   <Show when={amount(entry())}>{(size) => <span class="dinkster-template-fact-detail">{size()}</span>}</Show>
                 </ProductButton>
               }>
                 <span class="dinkster-template-folder">
                   <span class="dinkster-description">{message('templatesPage.noFolder')}</span>
-                  <ProductTextButton label={message('templatesPage.openStorage')} onClick={props.onOpenStorage} />
+                  <ProductButton density="panel" icon={FolderOpen} onClick={props.onOpenStorage}>{message('templatesPage.openStorage')}</ProductButton>
                 </span>
               </Show>}>
                 <ProductTemplateDownload
                   label={message('templatesPage.downloading', { count: activeDownloads(entry()).length, percent: Math.round(progress(entry())! * 100) })}
                   progress={progress(entry())!}
-                  stop={<ProductTextButton label={message('templatesPage.stop')} disabled={stopping() || !activeDownloads(entry()).some(cancellable)} onClick={() => { void stop(entry()) }} />}
+                  stop={<ProductButton density="panel" icon={Square} disabled={stopping() || !activeDownloads(entry()).some(cancellable)} onClick={() => { void stop(entry()) }}>{message('templatesPage.stop')}</ProductButton>}
                 />
               </Show>
             </Show>
-            <ProductButton fill="solid" pending={opening()} onClick={() => { void open(entry().id) }}>{message('templatesPage.use')}</ProductButton>
+            </Show>
+            </span>
+            <Show when={folders().page.error()}>{(problem) =>
+              <ProductInlineProblem message={problem().message}
+                retryPending={folders().page.pending()}
+                onRetry={(problem() as PageLoadError).retryable ? () => { void folders().page.load(folders().read) } : undefined} />
+            }</Show>
+            </Show>
+            </span>
+            <ProductButton icon={LayoutTemplate} fill="solid" pending={opening()} onClick={() => { void open(entry().id) }}>{message('templatesPage.use')}</ProductButton>
           </>}
         />}
       </Show>

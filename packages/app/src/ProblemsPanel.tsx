@@ -1,23 +1,27 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
-import { ChevronRight } from 'lucide-solid'
-import { asNodeId, buildGraphConnectivity, canonicalJson, diag, documentNodeResolver, documentPrimitiveResolver, documentResolver, elaborateInterface, occurrenceDynamicView, subgraphDefIdOf, type Diagnostic, type ImportedNodePackResolution } from '@dinkster/core'
-import { outputRowKey } from '@dinkster/canvas'
-import { problemBoxLineKey, problemBoxLines, type ProblemBoxRow } from './problem-box.js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import Eye from 'lucide-solid/icons/eye'
+import Check from 'lucide-solid/icons/check'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import X from 'lucide-solid/icons/x'
+import type { LucideIcon } from 'lucide-solid'
+import { asNodeId, canonicalJson, diag, diagnosticBlocksExecution, documentResolver, messageName, messageParts, subgraphDefIdOf, tNames, type Diagnostic, type ImportedNodePackResolution, type MessageName, type NodeSchema } from '@dinkster/core'
+import { problemBoxLineKey, problemBoxLines } from './problem-box.js'
+import { problemFields } from './problem-fields.js'
+import { sameExecutionDocument, WorkflowViewWorker } from './workflow-view-worker.js'
 import { problemBoxViewLines } from './NodeProblemBox.js'
-import type { CompatSkip, PackInferenceUnavailable, PackInstallPlan, PackPreparationProgress } from '@dinkster/client'
-import { currentGraphId, diagnosticFocusTarget, viewInstancePath, type AppState, type DiagnosticFocusRequest } from './app-state.js'
-import { groupNodeProblems, type NodeProblemGroup } from './problem-display.js'
-import { useAppMessage, useModelKindLabel } from './locale.js'
-import { failureMessage } from './request-failure.js'
+import { PackInstallError, RequestFailure, type CompatSkip, type PackInferenceUnavailable, type PackInstallPlan, type PackPreparationProgress } from '@dinkster/client'
+import { currentGraphId, diagnosticFocusTarget, isReadOnlyTab, viewInstancePath, type AppState, type DiagnosticFocusRequest, type ProjectNeedsReview, type ProjectPackInstallationReview } from './app-state.js'
+import { compilerProblemMessage, groupNodeProblems, type NodeProblemGroup } from './problem-display.js'
+import { useAppMessage, useAppNames } from './locale.js'
+import { failureMessage, ProjectNeedsCheckError } from './request-failure.js'
 import { ProductButton } from './ProductControls.js'
-import type { useSelectionContext } from './selection-context.js'
-import { contextProblems } from './problem-context.js'
 import { PackPreparationStatus } from './PackPreparationStatus.js'
 import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
-import { isNativeProjectBackend } from './desktop-bridge.js'
+import { isNativeProjectBackend, isProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
+import { copyText, ProductButton as SharedButton, ProductCommandBlock, ProductLoading, ProductProblems, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
+import { packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
   editor: Pick<DiagnosticFocusRequest, 'openField' | 'openAssetInput'> = {}): void {
@@ -37,7 +41,10 @@ export function activateProblem(app: AppState, diagnostic: Diagnostic,
 
 export interface ProblemFixAction {
   readonly label: string
+  readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[]
+  readonly message?: string | undefined
+  readonly intent?: ProductRole | undefined
   readonly disabled?: boolean
   readonly run: () => void | Promise<void>
 }
@@ -53,59 +60,111 @@ export interface ProblemsPanelProps {
   readonly compatSkips: () => readonly CompatSkip[]
   readonly packInferenceUnavailable?: () => readonly PackInferenceUnavailable[]
   readonly importedNodes?: () => readonly ImportedNodePackResolution[]
-  readonly selection?: ReturnType<typeof useSelectionContext>
   readonly fixes?: ProblemFixActions
 }
 
 interface PackInstallReview {
   readonly current: () => boolean
   readonly phase: 'planning' | 'review' | 'applying' | 'error'
+  readonly pack?: string
+  readonly managed?: boolean
+  readonly prepared?: ProjectPackInstallationReview
   readonly plan?: PackInstallPlan
   readonly error?: string
+  readonly checkFailed?: boolean
   readonly apply?: () => Promise<void>
+  readonly separate?: () => Promise<void>
 }
 
 export function ProblemsPanel(props: ProblemsPanelProps) {
   const message = useAppMessage()
+  const names = useAppNames()
   const tabs = useSignal(props.app.tabs)
   const activeTabId = useSignal(props.app.activeTabId)
-  const [selectionOnly, setSelectionOnly] = createSignal(false)
-  const [modelsExpanded, setModelsExpanded] = createSignal(false)
-  const modelListId = createUniqueId()
-  const modelKindLabel = useModelKindLabel()
-  const selectedContext = () => {
-    const view = props.selection?.()
-    return view !== undefined && view.context.kind !== 'document' && view.context.kind !== 'subgraph' ? view : undefined
+  const diagnosticsLoading = useSignal(props.app.solveDiagnosticsLoading)
+  const runRequest = useSignal(props.app.runProblems)
+  const dependenciesChanged = useSignal(props.app.workflowDependenciesChanged)
+  const comparisonChanged = useSignal(props.app.comparisonCompilesChanged)
+  const modelDownloadsChanged = useSignal(props.app.modelDownloadTasks)
+  const projectNeeds = useSignal(props.app.projectNeedsReview)
+  const nativeProject = () => {
+    const tab = props.app.activeTab()
+    return tab !== undefined && isNativeProjectBackend(props.app.backendForTab(tab).baseUrl, activeProjectId())
   }
-  const filterDiagnostics = (diagnostics: readonly Diagnostic[]): readonly Diagnostic[] => {
-    if (!selectionOnly()) return diagnostics
-    const view = selectedContext()
-    return view === undefined ? [] : contextProblems(view.context, diagnostics, view)
-  }
+  const installFailure = (error: unknown) => error instanceof Error && !(error instanceof PackInstallError || error instanceof RequestFailure)
+    ? error.message : failureMessage(error)
+  const runDiagnostics = createMemo(() => {
+    dependenciesChanged(); comparisonChanged(); props.diagnostics()
+    const request = runRequest()
+    const tab = tabs().find((candidate) => candidate.id === activeTabId())
+    return request !== undefined && tab?.id === request.tabId && sameExecutionDocument(request.document, tab.store.doc)
+      ? props.app.missingRunAssets(tab).diagnostics : undefined
+  })
   const missingPacks = createMemo(() => {
     const packs = new Map<string, ImportedNodePackResolution[]>()
     for (const node of props.importedNodes?.() ?? []) {
       if (node.status !== 'installable' || node.pack === undefined) continue
-      if (filterDiagnostics([diag('warning', 'schema', 'pack.missing', node.sourceClass, {
-        refs: [{ graphId: node.graphId, nodeId: node.nodeId }],
-      })]).length === 0) continue
       const nodes = packs.get(node.pack) ?? []
       nodes.push(node)
       packs.set(node.pack, nodes)
+    }
+    const review = projectNeeds()
+    if (review !== undefined && isNativeProjectBackend(review.backend.baseUrl, review.project.id)) {
+      for (const { pack } of review.changes) {
+        if (!packs.has(pack)) packs.set(pack, [])
+      }
     }
     return [...packs].sort(([left], [right]) => left.localeCompare(right))
   })
   const [install, setInstall] = createSignal<PackInstallReview>()
   const [progress, setProgress] = createSignal<PackPreparationProgress>()
   let preparationController: AbortController | undefined
-  const [commandsCopied, setCommandsCopied] = createSignal(false)
+  let expiry: ReturnType<typeof setTimeout> | undefined
   createEffect(() => {
     activeTabId()
     tabs()
     props.importedNodes?.()
     if (install() && !install()!.current()) { preparationController?.abort(); setInstall(undefined) }
   })
-  onCleanup(() => { preparationController?.abort(); setInstall(undefined) })
+  onCleanup(() => { preparationController?.abort(); clearTimeout(expiry); setInstall(undefined) })
+  const prepareManaged = async (needs: ProjectNeedsReview, pack: string | undefined, scope: 'every-project' | 'only-project',
+    current: () => boolean, controller: AbortController): Promise<void> => {
+    clearTimeout(expiry)
+    const request: PackInstallReview = { current, phase: 'planning', managed: true, ...(pack === undefined ? {} : { pack }) }
+    setInstall(request)
+    try {
+      const prepared = await props.app.reviewProjectPackInstallation(needs, controller.signal, (value) => {
+        if (install() === request && current()) setProgress(value)
+      }, scope)
+      if (install() !== request || !current()) return
+      if (performance.now() >= prepared.expiresAt) throw new Error(message('search.installExpired'))
+      const review: PackInstallReview = { ...request, phase: 'review', prepared, apply: async () => {
+        if (install() !== review || !current()) return
+        clearTimeout(expiry)
+        if (performance.now() >= prepared.expiresAt) {
+          setInstall({ ...request, phase: 'error', error: message('search.installExpired') })
+          return
+        }
+        const applying: PackInstallReview = { ...request, phase: 'applying' }
+        setInstall(applying)
+        try {
+          await props.app.applyReviewedProjectPacks(needs, prepared)
+          if (install() === applying) setInstall(undefined)
+        } catch (error) {
+          if (install() === applying) setInstall({ ...request, phase: 'error', error: installFailure(error) })
+        }
+      }, separate: async () => {
+        if (install() === review && current()) await prepareManaged(needs, pack, 'only-project', current, controller)
+      } }
+      setInstall(review)
+      if (scope === 'only-project' || prepared.affectedProjects?.length === 0) await review.apply?.()
+      else expiry = setTimeout(() => {
+        if (install() === review) setInstall({ ...request, phase: 'error', error: message('search.installExpired') })
+      }, Math.min(prepared.expiresAt - performance.now(), 2_147_483_647))
+    } catch (error) {
+      if (install() === request && current()) setInstall({ ...request, phase: 'error', error: installFailure(error) })
+    }
+  }
   const planInstall = async (selectedPack?: string) => {
     const tab = props.app.activeTab()
     if (!tab) return
@@ -118,25 +177,38 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         props.app.backendForTab(live) === backend && live.store.revision === revision &&
         canonicalJson(live.store.doc) === document
     }
-    const request = { current, phase: 'planning' as const }
+    const managed = isNativeProjectBackend(backend.baseUrl, activeProjectId())
+    const request: PackInstallReview = { current, phase: 'planning', managed, ...(selectedPack === undefined ? {} : { pack: selectedPack }) }
     preparationController?.abort()
+    clearTimeout(expiry)
     const controller = new AbortController()
     preparationController = controller
     setProgress(undefined)
-    setCommandsCopied(false)
     setInstall(request)
     try {
       const packs = missingPacks().filter(([pack]) => selectedPack === undefined || pack === selectedPack).map(([pack, nodes]) => {
         const versions = new Set(nodes.map((node) => node.version))
-        const version = nodes[0]?.version
+        const review = projectNeeds()
+        const version = nodes[0]?.version ?? review?.changes.find((entry) => entry.pack === pack)?.version
+          ?? review?.needs.installed.find((entry) => entry.pack === pack)?.version
+        if (nodes.length === 0 && version) versions.add(version)
         if (versions.size !== 1 || !version) throw new Error(message('problems.importedPacks.versionConflict'))
         return { pack, version }
       })
-      if (isNativeProjectBackend(backend.baseUrl, activeProjectId())) {
+      if (isProjectBackend(backend.baseUrl, activeProjectId())) {
         await props.app.checkProjectNeeds(backend, packs, () => install() === request && current())
         if (install() === request && current()) {
           const needs = props.app.projectNeedsReview.get()
           if (needs?.backend !== backend || !needs.current()) throw new Error(message('projectNeeds.changed'))
+          if (managed) {
+            if (needs.changes.length === 0) {
+              await props.app.enableReviewedProjectPacks(needs)
+              if (install() === request) setInstall(undefined)
+              return
+            }
+            await prepareManaged(needs, selectedPack, 'every-project', current, controller)
+            return
+          }
           setInstall(undefined)
           props.app.modalPanel.set('')
         }
@@ -166,7 +238,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       } }
       setInstall(review)
     } catch (error) {
-      if (install() === request && current()) setInstall({ current, phase: 'error', error: failureMessage(error) })
+      if (install() === request && current()) setInstall({ ...request, phase: 'error', error: installFailure(error), checkFailed: error instanceof ProjectNeedsCheckError })
     }
   }
   let panel!: HTMLElement
@@ -180,116 +252,159 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     }
   }
   const packDiagnostics = createMemo(() => [
-    ...props.compatSkips().map((skip) => diag('info', 'schema', 'pack.compatSkipped', `${skip.packId}: ${skip.nodeId} - ${skip.reason}`)),
+    ...props.compatSkips().map((skip) => diag('info', 'schema', 'pack.compatSkipped', `${packDisplayName(skip.packId)}: ${skip.reason}`, { data: { ...skip } })),
     ...(props.packInferenceUnavailable?.() ?? []).map((pack) => diag(
       'warning', 'schema', 'pack.inferenceUnavailable', `${pack.pack}: ${pack.reason}`,
       { data: { providers: pack.providers } },
     )),
   ])
-  const missingModels = createMemo(() => {
-    const diagnostics = filterDiagnostics(props.diagnostics())
-    if (!diagnostics.some((entry) => entry.code === 'model.availability.missing' || entry.code === 'asset.availability.missing')) return undefined
-    const tab = tabs().find((candidate) => candidate.id === activeTabId())
-    if (!tab) return undefined
-    const missing = props.app.missingWorkflowModels(tab)
-    if (!missing?.models.length) return undefined
-    const entries = missing.diagnostics.filter((entry) => diagnostics.includes(entry))
-    return entries.length ? { tab, models: missing.models, diagnostics: entries } : undefined
-  })
   const listedDiagnostics = createMemo(() => {
-    const folded = new Set(missingModels()?.diagnostics)
-    return filterDiagnostics([...props.diagnostics(), ...packDiagnostics()]).filter((entry) => !folded.has(entry))
+    return [...new Set([...props.diagnostics(), ...packDiagnostics(), ...(runDiagnostics() ?? [])])]
+      .filter((entry) => entry.code !== 'project.needsCheck' &&
+        !entry.code.startsWith('workspace.recovery.') &&
+        !(entry.code === 'project.needs' && projectNeeds()?.changes.length && nativeProject()))
   })
+  const recoveryProblems = () => props.diagnostics().filter((entry) => entry.code.startsWith('workspace.recovery.'))
+  const recoveryBlock = (): ProductProblemBlock[] => recoveryProblems().length === 0 ? [] : [{
+    key: 'workflow-recovery', group: 'dinkster', title: '', notice: true, lines: recoveryProblems().map((entry) => ({
+      key: entry.data?.['recoveredTabId'] === undefined ? entry.code : `${entry.code}:${entry.data['recoveredTabId']}`,
+      kind: 'warning', message: entry.message,
+      actions: entry.code === 'workspace.recovery.storageFailed' ? [{ id: 'save-recovery', label: message('command.workflow.save') }] : [],
+    })),
+  }]
+  const projectChecks = () => props.diagnostics().filter((entry) => entry.code === 'project.needsCheck')
+  const projectBlock = (): ProductProblemBlock[] => projectChecks().length === 0 ? [] : [{
+    key: 'project-needs-check', group: 'dinkster', title: message('problems.scope.project'), lines: projectChecks().map((entry) => ({
+      key: String(entry.data?.['backendId']), kind: 'warning', working: entry.data?.['checking'] === true,
+      message: message(entry.data?.['checking'] === true ? 'projectNeeds.checking' : 'projectNeeds.checkFailed'),
+      actions: entry.data?.['checking'] === true ? [] : [{ id: 'check-project-needs', label: message('problemFix.checkAgain'), icon: RotateCw }],
+    })),
+  }]
   const groups = createMemo(() => {
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
-    return tab === undefined ? [] : groupNodeProblems(listedDiagnostics(), tab.store.doc, currentGraphId(tab), viewInstancePath(tab))
+    if (tab === undefined) return []
+    const categories = new Map<string | undefined, Diagnostic[]>()
+    for (const diagnostic of listedDiagnostics()) {
+      const missing = diagnostic.code === 'asset.availability.missing' || diagnostic.code === 'widget.ASSET.unresolvedImport'
+      const model = diagnostic.code === 'model.availability.missing' ||
+        missing && String(diagnostic.data?.['kind'] ?? diagnostic.data?.['expectedKind'] ?? '').startsWith('model/')
+      const engine = diagnostic.origin === 'collab' || diagnostic.origin === 'extension' ||
+        /^(?:pack\.|backend\.|supervisor\.)/u.test(diagnostic.code)
+      const category = model ? 'models' : missing ? 'files'
+        : engine ? 'dinkster' : diagnostic.origin === 'runtime' ? 'run' : diagnosticBlocksExecution(diagnostic) ? 'stops' : undefined
+      const entries = categories.get(category) ?? []
+      entries.push(diagnostic)
+      categories.set(category, entries)
+    }
+    return [...categories].flatMap(([category, diagnostics]) =>
+      groupNodeProblems(diagnostics, tab.store.doc, currentGraphId(tab), viewInstancePath(tab)).map((group) =>
+        ({ ...group, category, key: JSON.stringify([category, group.key]) })))
   })
   const problemReveal = useSignal(props.app.problemReveal)
   createEffect(() => {
+    if (problemReveal() !== undefined) {
+      props.app.runProblems.set(undefined)
+    }
+  })
+  const reveal = createMemo(() => {
     const diagnostic = problemReveal()
-    if (diagnostic === undefined) return
-    setSelectionOnly(false)
+    if (diagnostic === undefined) return undefined
     const matches = (candidate: Diagnostic) => candidate.origin === diagnostic.origin &&
       candidate.code === diagnostic.code && candidate.message === diagnostic.message
     const group = groups().find((group) => group.lines.some((line) => matches(line.diagnostic)))
     const line = group?.lines.find((line) => matches(line.diagnostic))
-    if (group === undefined || line === undefined) return
-    queueMicrotask(() => {
-      if (!panel.isConnected || props.app.problemReveal.get() !== diagnostic) return
-      const block = [...panel.querySelectorAll<HTMLElement>('.dinkster-problem-block')].find((block) => block.dataset['key'] === group.key)
-      const target = [...block?.querySelectorAll<HTMLElement>('.problem-box-line') ?? []].find((target) => target.dataset['key'] === problemBoxLineKey(line))
-      if (target === undefined) return
-      target.scrollIntoView({ block: 'nearest' })
-      target.focus({ preventScroll: true })
-      props.app.problemReveal.set(undefined)
-    })
+    return group === undefined || line === undefined ? undefined : { key: group.key, lineKey: problemBoxLineKey(line) }
+  })
+  const [fieldTick, setFieldTick] = createSignal(0)
+  const fieldWorker = new WorkflowViewWorker(() => new Worker(new URL('./problem-fields-worker-entry.ts', import.meta.url), { type: 'module' }),
+    problemFields, () => setFieldTick((tick) => tick + 1), { executionOnly: true })
+  onCleanup(() => fieldWorker.dispose())
+  const emptySchemas = new Map<string, NodeSchema>()
+  const fields = createMemo(() => {
+    fieldTick()
+    const tab = tabs().find((candidate) => candidate.id === activeTabId())
+    if (tab === undefined) { fieldWorker.dispose(); return undefined }
+    const registry = props.app.registryForTab(tab)
+    const input = { document: tab.store.doc, schemas: registry?.schemas ?? emptySchemas,
+      typeAcceptance: registry?.resolve.typeAcceptance?.(), groups: groups().map((group) => ({
+        ...group,
+        lines: group.lines.map((line) => {
+          // Ownership belongs to the page; Symbol owners cannot cross a worker boundary.
+          const { owner: _owner, ...diagnostic } = line.diagnostic as Diagnostic & { owner?: unknown }
+          return { ...line, diagnostic }
+        }),
+      })) }
+    const snapshot = fieldWorker.snapshot(tab.id, input, JSON.stringify(input.groups))
+    // Names may remain visible while checking, but pending fields offer no new actions.
+    return snapshot
   })
   const blocks = createMemo(() => {
+    modelDownloadsChanged()
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) return []
     const doc = tab.store.doc
     const registry = props.app.registryForTab(tab)
+    const missingModels = props.app.missingWorkflowModels(tab)?.models
     const resolve = documentResolver(doc, (type) => registry?.resolve(type))
-    const resolveNode = documentNodeResolver(doc, resolve, documentPrimitiveResolver(doc, resolve))
+    const evaluated = fields()
     return groups().map((group): ProductProblemBlock => {
       const graph = doc.graphs[group.graphId]
       const node = group.nodeId === undefined ? undefined : graph?.nodes[group.nodeId]
-      const schema = node === undefined ? undefined : resolveNode(group.graphId, node, group.instancePath as readonly import('@dinkster/core').NodeId[] | undefined)
-      const rows: ProblemBoxRow[] = []
-      if (schema !== undefined && node !== undefined && graph !== undefined) {
-        const occurrence = occurrenceDynamicView(doc, resolve, group.instancePath ?? [], group.instancePath?.length ? doc.root : group.graphId)
-        const dynamic = occurrence.dynamic.get(node.id)
-        const values = occurrence.values.get(node.id)
-        const controllers = occurrence.controllers.get(node.id)
-        const elaborated = elaborateInterface(schema, { ...node, ...(dynamic === undefined ? {} : { dynamic }),
-          ...(values === undefined ? {} : { values }), ...(controllers === undefined ? {} : { controllers }) }, buildGraphConnectivity(graph)(node.id),
-          { nodeId: node.id, problemRows: new Set(group.lines.flatMap((line) => line.row === undefined ? [] : [line.row])) })
-        for (const item of elaborated.items) {
-          if (item.kind === 'input' && item.recordSelectionRows !== undefined) {
-            for (const [depth, choice] of item.recordSelectionRows.entries()) rows.push({
-              key: depth === 0 ? item.address.port : `$record/${item.spec.id}/${depth}`,
-              name: message('canvas.record.fieldOf', { record: choice.record }), field: true,
-            })
-          } else if (item.kind === 'input' || item.kind === 'output') rows.push({
-            key: item.kind === 'output' ? outputRowKey(item.address.port) : item.address.port,
-            name: item.spec.displayName ?? item.spec.id,
-            field: item.kind === 'input' && item.spec.widget !== undefined,
-            ...(item.kind === 'input' && item.spec.secret === true ? { secret: true } : {}),
-          })
-        }
-      }
+      const field = evaluated?.result?.get(group.key)
+      const rows = (field?.rows ?? []).map((row) => ({ ...row,
+        name: row.record === undefined ? row.name : message('canvas.record.fieldOf', { record: row.record }),
+        field: row.field && evaluated?.pending !== true,
+      }))
       const lines = problemBoxLines(group.lines, rows, () => '', (line) => {
+        const compilerMessage = compilerProblemMessage(line.diagnostic, doc, registry)
+        if (compilerMessage !== undefined) return compilerMessage
         const prefix = group.nodeId === undefined || line.row === undefined ? undefined : `${group.nodeId}.${line.row}: `
         return prefix !== undefined && line.diagnostic.message.startsWith(prefix)
           ? line.diagnostic.message.slice(prefix.length) : line.diagnostic.message
-      }).map((line) => {
+      }, { document: doc, resolve, readOnly: isReadOnlyTab(tab) || evaluated?.pending !== false,
+        listRepairs: field?.listRepairs ?? new Map(), ...(group.nodeId === undefined ? {} : {
+        occurrence: { instancePath: (group.instancePath ?? []).map(asNodeId), node: asNodeId(group.nodeId) },
+      }) }).map((line) => {
         const key = line.problem.diagnostic.data?.['problemFixKey']
         return typeof key === 'string' ? { ...line, key } : line
       }).sort((a, b) => Number(b.kind === 'error') - Number(a.kind === 'error'))
-      const view = problemBoxViewLines(lines, message).map((line, index) => {
+      const view = problemBoxViewLines(lines, message, names).map((line, index) => {
         const diagnostic = lines[index]!.problem.diagnostic
         const fix = props.fixes?.forProblem(diagnostic)
+        if (fix === undefined && (group.category === 'files' || group.category === 'models')) {
+          const data = diagnostic.data
+          const requirement = missingModels?.find((model) =>
+            model.name === data?.['name'] && model.kind === data?.['kind'] && model.asset?.digest === data?.['digest'])
+          const state = requirement === undefined ? undefined
+            : props.app.modelDownloadStateFor(props.app.backendForTab(tab), requirement).get()
+          const source = state?.source ?? (state?.plan !== undefined && 'source' in state.plan ? state.plan.source : undefined) ?? state?.job?.source
+          const action = line.actions.find((action) => action.id === (source === undefined ? 'locate-asset' : 'review-model'))
+          return { ...line, actions: action === undefined ? line.actions : [{ ...action,
+            label: message(source === undefined ? 'problems.action.choose' : 'problems.action.download') }] }
+        }
         return fix === undefined ? { ...line, kind: diagnostic.severity === 'info' ? 'info' as const : line.kind }
-          : { ...line, actions: fix.disabled ? [] : [{ id: 'apply-problem-fix', label: fix.label,
+          : { ...line, message: fix.message ?? line.message, actions: fix.disabled ? [] : [{ id: 'apply-problem-fix', label: fix.label, icon: fix.icon, intent: fix.intent,
             ...(fix.labels === undefined ? {} : { labels: fix.labels }) }] }
       })
       const groupId = group.nodeId === undefined ? undefined : doc.view.graphs[group.graphId]?.groupMembership?.nodes[group.nodeId]
-      const parents: string[] = []
-      let parentGraph = doc.graphs[doc.root]
-      for (const id of group.instancePath ?? []) {
-        if (parentGraph === undefined) break
-        const parent = parentGraph.nodes[id]
-        if (parent === undefined) break
-        const parentSchema = resolveNode(parentGraph.id, parent)
-        parents.push(parent.title || parentSchema?.displayName || parent.type)
-        const child = subgraphDefIdOf(parent.type)
-        parentGraph = child === undefined ? undefined : doc.graphs[child]
-      }
+      const parents = (field?.parents ?? []).map((parent) => parent || message('executionLog.field.node'))
       const containingGroup = groupId === undefined ? undefined : doc.view.graphs[group.graphId]?.groups?.[groupId]?.title
-      const context = [...parents, ...(containingGroup === undefined ? [] : [containingGroup])].join(' / ') ||
-        (group.graphId === doc.root ? undefined : graph?.name)
-      return { key: group.key, title: node?.title || schema?.displayName || node?.type || message('problems.scope.workflow'),
-        ...(context === undefined ? {} : { context: message('problems.inGroup', { group: context }) }), lines: view }
+      // Subgraphs and the workflow are named; a group is plain text.
+      const graphName = graph?.name ? messageName(group.graphId === doc.root ? 'workflow' : 'subgraph', graph.name) : undefined
+      const path: readonly (string | MessageName)[] =
+        [...parents.map((parent) => messageName('subgraph', parent)), ...(containingGroup ? [containingGroup] : [])]
+      const where = path.length > 0 ? path : group.graphId === doc.root || graphName === undefined ? [] : [graphName]
+      const context = where.length === 0 ? undefined : messageParts(...where.flatMap((part, index) => index === 0 ? [part] : [' / ', part]))
+      const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
+      // A node with no title and no readable definition is named only by its type id, which Problems never shows.
+      const definition = node === undefined ? undefined : subgraphDefIdOf(node.type)
+      const name = definition === undefined ? node?.title || field?.name || unreadable?.displayName
+        : doc.graphs[definition]?.name || field?.name
+      return { key: group.key, ...(group.category === undefined ? {} : { group: group.category }),
+        title: name === undefined ? message(node === undefined ? 'problems.scope.workflow' : 'executionLog.field.node')
+          : definition === undefined ? name : [messageName('subgraph', name)],
+        ...(context === undefined ? {} : { context: tNames('problems.inGroup', { group: context }) }),
+        ...(group.places === undefined ? {} : { detail: message('problems.places', { count: group.places }) }), lines: view }
     })
   })
   const diagnosticFor = (group: NodeProblemGroup, diagnostic = group.lines[0]?.diagnostic): Diagnostic | undefined => {
@@ -298,18 +413,60 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       occurrence: { instancePath: (group.instancePath ?? []).map(asNodeId), node: asNodeId(group.nodeId) } } }
   }
   const fixAll = () => {
-    if (blocks().length === 0 || missingPacks().length > 0 || missingModels() !== undefined) return undefined
+    if (blocks().length === 0 || missingPacks().length > 0) return undefined
     const action = props.fixes?.all([...new Set(groups().flatMap((group) => group.lines.map((line) => line.diagnostic)))])
-    return action === undefined || action.disabled ? undefined : { label: action.label, run: () => void runFix(action) }
+    return action === undefined || action.disabled ? undefined : { label: action.label, icon: action.icon, run: () => void runFix(action) }
   }
+
+  const packBlocks = (): ProductProblemBlock[] => {
+    const tab = tabs().find((candidate) => candidate.id === activeTabId())
+    if (tab === undefined) return []
+    return missingPacks().map(([pack, nodes]) => ({
+      key: `pack:${pack}`, group: 'packs', title: packDisplayName(pack),
+      lines: [{ key: pack, kind: 'warning', message: nodes.length === 0 ? message('projectNeeds.title')
+        : message(nodes.length === 1 ? 'problems.packNode' : 'problems.packNodes', { count: nodes.length }),
+        actions: install()?.managed && install()?.pack === pack && install()?.phase === 'review' ? [] : [{ id: 'plan-pack', label: message(nativeProject()
+          ? 'problems.action.install' : 'problems.importedPacks.planOne'), icon: nativeProject() ? Check : Eye,
+          disabled: install()?.phase === 'planning' || install()?.phase === 'applying' ||
+            props.app.projectPackInstallations.has(props.app.backendForTab(tab)) }] }],
+    }))
+  }
+  const allBlocks = createMemo(() => [...recoveryBlock(), ...blocks(), ...packBlocks(), ...projectBlock()])
 
   return (
     <section ref={panel} class="rail-section" aria-label={message('shell.panel.problems.title')} tabIndex={-1} data-testid="problems-panel" data-native-text-scope>
-      <ProductProblems label={message('shell.panel.problems.title')} scope={selectionOnly() ? 'selection' : 'workflow'}
-        workflowLabel={message('problems.scope.workflow')} selectionLabel={message('problems.scope.selection')}
-        emptyLabel={missingPacks().length > 0 || missingModels() !== undefined ? '' : message(selectionOnly() ? 'problems.emptySelection' : 'problems.emptyWorkflow')}
+      <Show when={!diagnosticsLoading() || allBlocks().length > 0} fallback={<ProductLoading label={message('problems.loading')} />}>
+      <ProductProblems label={message('shell.panel.problems.title')}
+        emptyLabel={message('problems.emptyWorkflow')}
         showOnCanvasLabel={message('problems.action.showOnCanvas')} copyDetailsLabel={message('problems.action.copyDetails')}
-        blocks={blocks()} fixAll={fixAll()} onScopeChange={(scope) => setSelectionOnly(scope === 'selection')}
+        groups={[
+          ...(recoveryProblems().length > 0 ? [{ key: 'dinkster', title: message('problems.group.dinkster'), kind: 'info' as const }] : []),
+          { key: 'stops', title: message('problems.group.stops'), kind: 'error' },
+          ...(recoveryProblems().length === 0 ? [{ key: 'dinkster', title: message('problems.group.dinkster'), kind: 'info' as const }] : []),
+          { key: 'files', title: message('problems.group.files') },
+          { key: 'models', title: message('problems.group.models') },
+          { key: 'packs', title: message('problems.group.packs') },
+          { key: 'run', title: message('problems.group.run'), open: false },
+        ]}
+        blocks={allBlocks()} fixAll={fixAll()}
+        details={(block) => <Show when={install()?.managed && block.key === `pack:${install()?.pack}`}><div class="dinkster-problem-details">
+          <Show when={install()?.error}>{(error) => <ProductNotice tone="error">{error()}</ProductNotice>}</Show>
+          <Show when={install()?.phase === 'planning' || install()?.phase === 'applying'}>
+            <p role="status">{install()?.phase === 'applying' ? message('problems.importedPacks.applying') : <PackPreparationStatus progress={progress()} />}</p>
+          </Show>
+          <Show when={install()?.prepared}>{(prepared) => <>
+            <ProductNotice tone="status" action={<>
+              <SharedButton fill="solid" density="panel" onClick={() => void install()?.apply?.()}>{message('problems.action.install')}</SharedButton>
+              <SharedButton density="panel" onClick={() => void install()?.separate?.()}>{message('problems.action.installSeparately')}</SharedButton>
+            </>}>
+              {prepared().affectedProjects === null ? message('projectNeeds.environmentUnknown')
+                : message('projectNeeds.environmentShared', { count: prepared().affectedProjects!.length,
+                  names: prepared().affectedProjects!.map((project) => project.name).join(', ') })}
+            </ProductNotice>
+            <p>{message('projectNeeds.environmentSeparate')}</p>
+          </>}</Show>
+        </div></Show>}
+        reveal={reveal()} onReveal={() => props.app.problemReveal.set(undefined)}
         onActivate={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)
           const diagnostic = group === undefined ? undefined : diagnosticFor(group)
@@ -317,9 +474,16 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         }}
         onCopyDetails={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)
-          if (group !== undefined) void navigator.clipboard.writeText(JSON.stringify(group.lines.map((line) => line.diagnostic), null, 2))
+          if (group !== undefined) return copyText(JSON.stringify(group.lines.map((line) => line.diagnostic), null, 2))
         }}
         onAction={(block, line, action) => {
+          if (action === 'save-recovery') {
+            const ids = recoveryProblems().find((entry) => entry.code === line.key)?.data?.['tabIds']
+            if (Array.isArray(ids)) for (const id of ids) if (typeof id === 'string') void props.app.saveWorkflow(id)
+            return
+          }
+          if (action === 'plan-pack') { void planInstall(line.key); return }
+          if (action === 'check-project-needs') { void props.app.retryProjectNeeds(line.key); return }
           const group = groups().find((candidate) => candidate.key === block.key)
           const problem = group?.lines.find((candidate) => candidate.diagnostic.data?.['problemFixKey'] === line.key ||
             problemBoxLineKey(candidate) === line.key)
@@ -336,7 +500,11 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           const diagnostic = diagnosticFor(group, problem.diagnostic)!
           const tab = diagnosticFocusTarget(props.app.tabs.get(), props.app.activeTabId.get(), diagnostic)?.tab
           if (tab === undefined) return
-          if (action === 'review-model') props.app.reviewModelDownload(tab, diagnostic)
+          if (action === 'clear-unused-slots') {
+            if (group.nodeId !== undefined) props.app.clearUnusedSlots(tab, group.graphId, [group.nodeId], group.instancePath)
+          } else if (action === 'repeat-items' || action === 'use-one-item' || action === 'put-in-list') props.app.repairListInput(tab, diagnostic, action)
+          else if (action === 'remove-wires') props.app.removeProblemWires(tab, diagnostic)
+          else if (action === 'review-model') props.app.reviewModelDownload(tab, problem.diagnostic)
           else if (action === 'model-management' || action === 'model-storage') props.app.openModelStorage(tab, diagnostic)
           else if (action === 'edit-field' || action === 'set-secret' || action === 'replace-secret') {
             activateProblem(props.app, diagnostic, line.row === undefined ? {} : { openField: line.row })
@@ -345,54 +513,24 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             activateProblem(props.app, diagnostic, typeof input === 'string' ? { openAssetInput: input } : {})
           }
         }} />
-      <Show when={missingPacks().length > 0}>
+      <Show when={missingPacks().length > 0 && !nativeProject()}>
         <section class="problems-group imported-packs-report" data-testid="imported-packs-report" data-severity="warning">
-          <div class="problems-group-header">
-            <span class="problems-group-title">{message('problems.importedPacks.title')}</span>
-            <span class="problems-group-count">{missingPacks().length}</span>
-          </div>
-          <p>{message('problems.importedPacks.hint')}</p>
-          <For each={missingPacks()}>{([pack, nodes]) => (
-            <section class="problem" data-pack={pack}>
-              <h3>{pack}</h3>
-              <ul>
-                <For each={nodes}>{(node) => (
-                  <li>
-                    <span>{node.sourceClass}</span>
-                    <code>{node.graphId}/{node.nodeId}</code>
-                    <span class="imported-pack-status">{message('problems.importedPacks.installable')}</span>
-                  </li>
-                )}</For>
-              </ul>
-              <ProductButton variant="secondary" size="compact"
-                disabled={install()?.phase === 'planning' || install()?.phase === 'applying'}
-                onClick={() => void planInstall(pack)}>{message('problems.importedPacks.planOne')}</ProductButton>
-            </section>
-          )}</For>
           <Show when={install()?.plan}>{(plan) => (
             <div class="problem-detail" data-testid="pack-install-review">
               <p>{message(plan().commands === undefined ? 'problems.importedPacks.reviewHint' : 'problems.importedPacks.terminalHint')}</p>
               <pre>{plan().review}</pre>
-              <Show when={plan().commands}>{(commands) => <>
-                <pre>{commands().join('\n')}</pre>
-                <ProductButton variant="secondary" size="compact" onClick={async () => {
+              <Show when={plan().commands}>{(commands) => <div class="dinkster-command-list">
+                <For each={commands()}>{(command) => <ProductCommandBlock value={command} copy={async (text) => {
                   const review = install()
-                  setCommandsCopied(false)
-                  try {
-                    await navigator.clipboard.writeText(commands().join('\n'))
-                    if (install() === review && review?.current()) {
-                      setInstall({ current: review.current, phase: 'review', plan: plan() })
-                      setCommandsCopied(true)
-                    }
-                  } catch {
-                    if (install() === review && review?.current()) setInstall({ ...review, error: message('problems.importedPacks.copyFailed') })
-                  }
-                }}>{message(commandsCopied() ? 'problems.importedPacks.copied' : 'problems.importedPacks.copyCommands')}</ProductButton>
-              </>}</Show>
+                  if (!review?.current()) throw new Error(message('projectNeeds.changed'))
+                  await copyText(text)
+                  if (install() === review && review.current()) setInstall({ current: review.current, phase: 'review', plan: plan() })
+                }} />}</For>
+              </div>}</Show>
             </div>
           )}</Show>
           <Show when={install()?.error}>{(error) => (
-            <ProductNotice tone="error">{error()}</ProductNotice>
+            <ProductNotice tone={install()?.checkFailed ? 'warning' : 'error'}>{error()}</ProductNotice>
           )}</Show>
           <Show when={install()?.phase === 'planning' || install()?.phase === 'applying'}>
             <ProductNotice tone="status">{install()?.phase === 'applying'
@@ -400,44 +538,23 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           </Show>
           <ProductActionFooter>
             <Show when={install()?.phase === 'review'} fallback={
-              <ProductButton variant="secondary" size="compact"
+              <ProductButton icon={Eye} variant="secondary" size="compact"
                 disabled={install()?.phase === 'planning' || install()?.phase === 'applying'}
                 onClick={() => void planInstall()}>{message('problems.importedPacks.plan')}</ProductButton>
             }>
               <Show when={install()?.apply}>
-                <ProductButton variant="primary" size="compact"
+                <ProductButton icon={Check} variant="primary" size="compact"
                   onClick={() => void install()?.apply?.()}>{message('problems.importedPacks.confirm')}</ProductButton>
               </Show>
             </Show>
             <Show when={install()?.phase === 'review' || install()?.phase === 'planning'}>
-              <ProductButton variant="ghost" size="compact"
+              <ProductButton icon={X} variant="ghost" size="compact"
                 onClick={() => { preparationController?.abort(); setInstall(undefined) }}>{message('problems.importedPacks.cancel')}</ProductButton>
             </Show>
           </ProductActionFooter>
         </section>
       </Show>
-      <Show when={missingModels()}>{(missing) => (
-        <section class="problems-models" data-testid="workflow-model-problems">
-          <div class="problems-models-header">
-            <ProductButton variant="ghost" size="compact" class="problems-models-toggle"
-              aria-expanded={modelsExpanded()} aria-controls={modelListId} onClick={() => setModelsExpanded((open) => !open)}>
-              <ProductIcon icon={ChevronRight} />
-              <span>{message(missing().models.length === 1 ? 'problems.modelsMissingOne' : 'problems.modelsMissing', { count: missing().models.length })}</span>
-            </ProductButton>
-            <ProductButton variant="secondary" size="compact" onClick={() => props.app.reviewModelDownload(missing().tab)}>
-              {message('problems.action.reviewModel')}
-            </ProductButton>
-          </div>
-          <div id={modelListId} class="problems-models-list" hidden={!modelsExpanded()}>
-            <For each={missing().diagnostics}>{(diagnostic) => (
-              <ProductButton variant="ghost" size="compact" class="problems-models-item" onClick={() => activateProblem(props.app, diagnostic)}>
-                <span>{diagnostic.data!['name'] as string}</span>
-                <span class="dinkster-model-download-meta">{modelKindLabel(diagnostic.data!['kind'] as string)}</span>
-              </ProductButton>
-            )}</For>
-          </div>
-        </section>
-      )}</Show>
+      </Show>
     </section>
   )
 }

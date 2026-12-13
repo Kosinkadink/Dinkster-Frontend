@@ -1,6 +1,42 @@
 import { expect, test } from '../visual.js'
 import { evidencePath } from './evidence-output.js'
 
+test('first-run setup shows its complete form without an inner scroll box', async ({ page }, testInfo) => {
+  await page.route('**/supervisor/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/supervisor/status') return route.fulfill({ json: { protocol: 1, role: 'home', state: 'stopped', installations: 0 } })
+    if (path === '/supervisor/installations') return route.fulfill({ json: { installations: [] } })
+    if (path === '/supervisor/folders/places') return route.fulfill({ json: { places: [] } })
+    if (path === '/supervisor/setup') return route.fulfill({ json: {
+      plan: {
+        id: 'setup', root: '/installs/nightly', channel: 'nightly', variant: 'cpu',
+        buildLabel: 'CPU only', buildReason: 'Works on this computer', engineRelease: '1.0', baseId: 'base',
+        detectedCards: [], choices: [], gpus: [], graphicsVendor: null,
+        downloadBytes: 3.4e9, runtimeDownloadBytes: null, freeBytes: 182e9, refusal: null,
+        buildDetails: { python: '3.12', pytorch: '2.9', graphicsLibrary: null, dinkster: '1.0' },
+      }, activeJob: null,
+    } })
+    return route.fulfill({ json: { activeJob: null } })
+  })
+  await page.route('**/api/**', (route) => route.fulfill({ json: { items: [], cursor: null } }))
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto('/')
+    const firstRun = page.getByTestId('projects-first-run')
+    const start = firstRun.getByRole('button', { name: 'Set up', exact: true })
+    await expect(start).toBeInViewport()
+    await expect(firstRun.getByText('Details', { exact: true })).toBeInViewport()
+    expect(await firstRun.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
+    await page.screenshot({ path: testInfo.outputPath(`setup-complete-${width}.png`) })
+  }
+  await page.setViewportSize({ width: 640, height: 480 })
+  await page.getByTestId('projects-first-run').getByText('Details', { exact: true }).click()
+  await page.mouse.move(320, 240)
+  await page.mouse.wheel(0, 1000)
+  await expect(page.getByRole('button', { name: 'Set up', exact: true })).toBeInViewport()
+  await page.screenshot({ path: testInfo.outputPath('setup-expanded-640.png') })
+})
+
 test('a sandbox refusal opens its installation without changing settings and hides navigation when unavailable', async ({ page }) => {
   const root = '/installs/Nightly'
   const reason = { code: 'sandbox-unavailable', detail: 'bubblewrap is missing' }
@@ -12,6 +48,7 @@ test('a sandbox refusal opens its installation without changing settings and hid
   await page.route('**/supervisor/**', (route) => {
     const url = new URL(route.request().url())
     if (url.pathname === '/supervisor/status') return route.fulfill({ json: status })
+    if (url.pathname === '/supervisor/projects/default/installation') return route.fulfill({ json: { root } })
     if (url.pathname === '/supervisor/installations') return route.fulfill({ json: {
       installations: [{ root: '/installs/Stable' }, { root }],
     } })
@@ -82,6 +119,7 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
   await page.route('**/supervisor/installations', route => route.fulfill({ json: {
     installations: [{ root, frontend: { wire: 2, selected: null, available: true } }],
   } }))
+  await page.route(`**/supervisor/projects/${project.id}/installation`, route => route.fulfill({ json: { root } }))
   await page.route('**/supervisor/setup**', route => route.fulfill({ json: { activeJob: null } }))
   await page.route('**/supervisor/engine', route => failure === 'start'
     ? route.abort('connectionrefused')
@@ -91,6 +129,7 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
     const path = new URL(route.request().url()).pathname
     if (path === '/api/projects') return route.fulfill({ json: { items: [project], cursor: null } })
     if (path === `/api/projects/${project.id}`) return route.fulfill({ json: { project } })
+    if (path === `/api/projects/${project.id}/needs`) return route.fulfill({ json: { packs: [], extra: [], unknown: [] } })
     return route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: 'stopped' } })
   })
   await page.goto('/')
@@ -100,7 +139,7 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
     await page.getByTestId('projects-open').click()
     const sentence = stage === 'installation' ? 'nightly did not start' : 'Dinkster is not answering'
     await expect(page.locator('[role="option"][data-state="failed"]')).toContainText(sentence)
-    await expect(page.getByRole('alert')).toContainText(`${sentence}, so Mountain lanterns could not open.`)
+    await expect(page.getByRole('alert').filter({ hasText: project.name })).toContainText(`${sentence}, so Mountain lanterns could not open.`)
     await expect(page.getByTestId('projects-open')).toHaveText('Try again')
     const showLog = page.getByRole('button', { name: 'Show log', exact: true })
     if (stage === 'installation') {
@@ -115,19 +154,27 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
   }
 })
 
-test('Projects and editor discovery stay usable while setup planning is unresolved', async ({ page }) => {
+test('Projects and editor discovery do not plan setup for inactive jobs', async ({ page }) => {
   const project = { id: 'default', name: 'Bookshop diorama', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false }
   let retained: null | { state: string } = null
+  let planningRequests = 0
   let finishPlan!: () => void
   const planning = new Promise<void>((resolve) => { finishPlan = resolve })
   await page.route('**/supervisor/status', (route) => route.fulfill({ json: {
     protocol: 1, role: 'home', state: 'stopped', installations: 1,
   } }))
+  await page.route('**/supervisor/projects/default/installation', (route) => route.fulfill({ json: { root: '/installs/bookshop' } }))
+  await page.route('**/supervisor/engine', (route) => route.fulfill({ json: {
+    protocol: 1, role: 'home', state: 'stopped', open: { root: '/installs/bookshop', engine: 'main' },
+  } }))
   await page.route('**/supervisor/installations', (route) => route.fulfill({ json: {
     installations: [{ root: '/installs/bookshop' }],
   } }))
   await page.route('**/supervisor/setup**', async (route) => {
-    if (new URL(route.request().url()).pathname === '/supervisor/setup') await planning
+    if (new URL(route.request().url()).pathname === '/supervisor/setup') {
+      planningRequests++
+      await planning
+    }
     return route.fulfill({ json: { activeJob: retained } })
   })
   await page.route('**/api/**', (route) => {
@@ -146,6 +193,7 @@ test('Projects and editor discovery stay usable while setup planning is unresolv
       await page.goto('/?dinksterProject=default')
       await expect(page.getByTestId('engine-start')).toBeVisible()
       await expect(page.getByTestId('setup-form')).toBeHidden()
+      expect(planningRequests).toBe(0)
     }
   } finally {
     finishPlan()
@@ -180,6 +228,9 @@ test('the native bridge opens Home without owning engine startup and retains its
   } }))
   await page.route('**/supervisor/installations', (route) => route.fulfill({ json: {
     installations: [{ root: '/installs/native', frontend: { wire: 2, selected: null, available: true } }],
+  } }))
+  await page.route(`**/supervisor/projects/${project.id}/installation`, (route) => route.fulfill({ json: {
+    root: '/installs/native',
   } }))
   await page.route('**/supervisor/setup**', (route) => route.fulfill({ json: { activeJob: null } }))
   await page.route('**/api/**', (route) => {
@@ -251,6 +302,9 @@ for (const initialState of ['stopped', 'starting'] as const) {
     await page.route('**/supervisor/installations', (route) => route.fulfill({ json: {
       installations: [{ root, frontend: { wire: 2, selected: null, available: true } }],
     } }))
+    for (const project of projects) {
+      await page.route(`**/supervisor/projects/${project.id}/installation`, (route) => route.fulfill({ json: { root } }))
+    }
     await page.route('**/supervisor/engine', (route) => {
       state = 'starting'
       return route.fulfill({ json: { protocol: 1, role: 'home', state, open: { root, engine: 'main' } } })
@@ -264,6 +318,7 @@ for (const initialState of ['stopped', 'starting'] as const) {
       if (path === '/api/principals' && state === 'ready') return route.fulfill({ json: [
         { principalId: 'local', kind: 'person', categories: {}, self: true },
       ] })
+      if (path === '/api/library' && state === 'ready') return route.fulfill({ json: { records: [], cursor: null } })
       if (path === '/api/nodes' && state === 'ready') return route.fulfill({ json: {
         schemaVersion: 1, epoch: 1, dinkster: { version: 'cold-open', schemaWire: 2 }, nodes: {},
       } })
@@ -303,56 +358,6 @@ for (const initialState of ['stopped', 'starting'] as const) {
   })
 }
 
-test('setup owns engine controls until its registered installation has completed', async ({ page }) => {
-  const root = '/install/nightly'
-  const plan = {
-    id: 'reviewed-plan', root, channel: 'nightly', variant: 'linux-cpu', buildLabel: 'CPU only',
-    buildReason: 'Does not use the graphics card and is much slower.', engineRelease: 'release', baseId: 'base',
-    detectedCards: [], choices: [], gpus: [], downloadBytes: 2048, runtimeDownloadBytes: 2048,
-    freeBytes: 9000, refusal: null,
-  }
-  let installations = 0
-  let job = {
-    id: 'setup-job', root, channel: 'nightly', variant: 'linux-cpu', state: 'running',
-    progress: null, error: null, installation: null as null | { root: string; engine: string },
-  }
-  await page.route('**/supervisor/status', (route) => {
-    return route.fulfill({ json: { protocol: 1, role: 'home', state: 'stopped', installations } })
-  })
-  await page.route('**/supervisor/installations', (route) => route.fulfill({ json: {
-    installations: installations ? [{ root }] : [],
-  } }))
-  await page.route('**/supervisor/setup**', (route) => route.fulfill({ json:
-    route.request().url().includes('/setup/setup-job') ? job : { plan, activeJob: job },
-  }))
-  await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: {
-    error: 'engine-not-ready', state: 'stopped', status: '/supervisor/status',
-  } }))
-
-  await page.goto('/?dinksterProject=default')
-  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible()
-  const registered = page.waitForResponse((response) => response.url().endsWith('/supervisor/status') && response.ok())
-  installations = 1
-  expect((await (await registered).json()).installations).toBe(1)
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))))
-  await expect(page.getByTestId('status-connection')).toContainText('setting up')
-  await expect(page.getByTestId('engine-run-control')).toBeHidden()
-  await expect(page.getByTestId('engine-restart')).toBeHidden()
-  await expect(page.getByTestId('engine-banner')).toBeHidden()
-  await expect(page.getByText('Setting up Dinkster', { exact: true })).toBeVisible()
-  await page.screenshot({ path: evidencePath('issue-1364', 'editor-registered-running.png') })
-
-  job = { ...job, state: 'cancelling' }
-  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
-  await expect(page.getByTestId('status-connection')).toContainText('setting up')
-  await expect(page.getByTestId('engine-restart')).toBeHidden()
-
-  job = { ...job, state: 'completed', installation: { root, engine: 'main' } }
-  await expect(page.getByTestId('setup-form')).toBeHidden()
-  await expect(page.getByTestId('engine-start')).toBeVisible()
-  await page.screenshot({ path: evidencePath('issue-1364', 'editor-completed-stopped.png') })
-})
-
 test('a post-ready engine death surfaces restart and returns to ready', async ({ page }) => {
   let state: 'ready' | 'failed' | 'starting' = 'ready'
   let probes = 0
@@ -374,13 +379,13 @@ test('a post-ready engine death surfaces restart and returns to ready', async ({
   await page.route('**/supervisor/engine/log', (route) => route.fulfill({ json: {
     available: true, text: 'Earlier engine output\n'.repeat(180) + 'Final engine failure', truncated: true,
   } }))
+  await page.route('**/api/**', (route) => route.fulfill({ json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
     dinkster: { version: 'desktop-recovery-test', schemaWire: 2 },
     nodes: {},
   } }))
-  await page.route('**/api/**', (route) => route.fulfill({ json: {} }))
 
   await page.goto('/')
   await expect.poll(() => probes).toBeGreaterThan(0)
@@ -400,11 +405,26 @@ test('a post-ready engine death surfaces restart and returns to ready', async ({
     actionFace: getComputedStyle(document.querySelector('[data-testid="engine-failed"]')!).backgroundColor,
     restart: getComputedStyle(document.querySelector('[data-testid="engine-restart"]')!).backgroundColor,
   }))
+  const failureTokens = await page.getByTestId('status-connection').evaluate((element) => {
+    const probe = document.createElement('span')
+    element.append(probe)
+    const color = (token: string) => {
+      probe.style.color = `var(${token})`
+      return getComputedStyle(probe).color
+    }
+    const tokens = {
+      actionWords: color('--dinkster-action-remove-button-text'),
+      actionFace: color('--dinkster-danger-button-fill'),
+      restart: color('--dinkster-action-neutral-bg'),
+    }
+    probe.remove()
+    return tokens
+  })
   expect(failureColors.words).toBe('rgb(255, 116, 104)')
   expect(failureColors.dot).toBe(failureColors.words)
-  expect(failureColors.actionWords).toBe(failureColors.words)
-  expect(failureColors.actionFace).toBe('rgb(20, 28, 29)')
-  expect(failureColors.restart).toBe('rgb(30, 41, 42)')
+  expect(failureColors.actionWords).toBe(failureTokens.actionWords)
+  expect(failureColors.actionFace).toBe(failureTokens.actionFace)
+  expect(failureColors.restart).toBe(failureTokens.restart)
   await page.getByTestId('engine-failed').click()
   await expect(page.getByRole('dialog', { name: 'Engine failed' })).toContainText('Engine exited with code 3')
   await page.screenshot({ path: evidencePath('issue-92', 'desktop-engine-recovery.png'), fullPage: true })
@@ -425,7 +445,7 @@ test('a post-ready engine death surfaces restart and returns to ready', async ({
   await page.keyboard.press('Escape')
   await page.getByTestId('engine-restart').click()
   await expect.poll(() => restarts).toBe(1)
-  await expect(engine).toHaveCount(0, { timeout: 7000 })
+  await expect(engine).toHaveAttribute('data-state', 'ready', { timeout: 7000 })
   await expect(page.getByTestId('queue-button')).toBeVisible()
   expect(await editor.boundingBox()).toEqual(readyBounds)
   expect(state).toBe('ready')
@@ -435,6 +455,8 @@ test('with no engine open the status bar and Run say so until an engine opens', 
   let status: Record<string, unknown> = { protocol: 1, state: 'stopped', role: 'home', installations: 1 }
   await page.route('**/supervisor/status', (route) => route.fulfill({ json: status }))
   await page.route('**/supervisor/installations', (route) => route.fulfill({ json: { installations: [{ root: '/installs/a' }] } }))
+  await page.route('**/supervisor/projects/default/installation', (route) => route.fulfill({ json: { root: '/installs/a' } }))
+  await page.route('**/supervisor/engine', (route) => route.fulfill({ json: status }))
   await page.route('**/supervisor/setup**', (route) => route.fulfill({ json: { activeJob: null } }))
   await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: 'stopped', status: '/supervisor/status' } }))
   await page.route('**/api/projects/default', (route) => route.fulfill({ json: { project: {
@@ -458,21 +480,67 @@ test('with no engine open the status bar and Run say so until an engine opens', 
   await expect(connection).toHaveAttribute('data-state', 'no-engine')
   await expect(connection).toHaveAttribute('aria-label', 'Local: No engine is running')
   await expect(connection).toContainText('No engine is running')
-  await expect(page.getByTestId('status-bar')).not.toContainText('Loading schemas')
+  await expect(page.getByTestId('status-bar')).not.toContainText('Loading nodes')
   await expect(page.getByTestId('engine-start')).toHaveText('Start engine')
   expect(await page.getByTestId('engine-start').evaluate((element) => ({
     face: getComputedStyle(element).backgroundColor,
     words: getComputedStyle(element).color,
-  }))).toEqual({ face: 'rgb(20, 28, 29)', words: 'rgb(50, 230, 165)' })
+  }))).toEqual({ face: 'rgb(25, 60, 56)', words: 'rgb(50, 230, 197)' })
   await expect(page.getByTestId('queue-button')).toHaveCount(0)
   await expect(page.getByTestId('workflow-queue-toggle')).toBeVisible()
 
   status = { protocol: 1, state: 'starting', role: 'home', installations: 1, open: { root: '/installs/a', engine: 'main' } }
   await expect(connection).not.toHaveAttribute('data-state', 'no-engine', { timeout: 7000 })
-  await expect(page.getByTestId('engine-run-control')).toContainText('Starting engine')
+  await expect(page.getByTestId('engine-run-control')).toHaveAttribute('data-state', 'starting')
+  await expect(page.getByTestId('engine-run-control')).toContainText('Starting')
   await expect(page.getByTestId('workflow-queue-toggle')).toBeVisible()
   await expect(page.locator('.dinkster-project-name')).toHaveText('Bookshop diorama')
   await expect(page.getByTestId('library-toggle')).toBeVisible()
-  await expect(connection).toContainText('Dinkster is starting...')
-  await expect(page.getByTestId('status-bar')).not.toContainText('Loading schemas')
+  await expect(connection).toHaveAttribute('aria-label', 'Local: Dinkster is starting...')
+  await expect(page.getByTestId('status-bar')).not.toContainText('Dinkster is starting...')
+  await expect(page.getByTestId('status-bar')).not.toContainText('Loading nodes')
+})
+
+test('editor setup stays actionable above canvas controls while short windows scroll', async ({ page }, testInfo) => {
+  await page.route('**/supervisor/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/supervisor/status' || path === '/supervisor/engine') return route.fulfill({ json: { protocol: 1, role: 'home', state: 'stopped', installations: 0 } })
+    if (path === '/supervisor/installations') return route.fulfill({ json: { installations: [] } })
+    if (path === '/supervisor/projects/default/installation') return route.fulfill({ json: { root: '/installs/bookshop' } })
+    if (path === '/supervisor/folders/places') return route.fulfill({ json: { places: [] } })
+    if (path === '/supervisor/setup') return route.fulfill({ json: { plan: {
+      id: 'setup', root: '/installs/nightly', channel: 'nightly', variant: 'cpu',
+      buildLabel: 'CPU only', buildReason: 'Works on this computer', engineRelease: '1.0', baseId: 'base',
+      detectedCards: [], choices: [], gpus: [], graphicsVendor: null,
+      downloadBytes: 3.4e9, runtimeDownloadBytes: null, freeBytes: 182e9, refusal: null,
+      buildDetails: { python: '3.12', pytorch: '2.9', graphicsLibrary: null, dinkster: '1.0' },
+    }, activeJob: null } })
+    return route.fulfill({ json: { activeJob: null } })
+  })
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/projects/default') return route.fulfill({ json: { project: {
+      id: 'default', name: 'Bookshop diorama', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
+    } } })
+    if (path === '/api/nodes') return route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'setup-test', schemaWire: 2 }, nodes: {} } })
+    return route.fulfill({ json: { items: [], cursor: null } })
+  })
+  await page.routeWebSocket('**/api/events?*', () => {})
+  for (const [width, height] of [[900, 700], [640, 480]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto('/?dinksterProject=default')
+    const form = page.getByTestId('setup-form')
+    await form.getByText('Details', { exact: true }).click()
+    if (height === 480) {
+      await page.screenshot({ path: testInfo.outputPath('editor-setup-640-expanded.png') })
+      const box = await page.locator('.editor-first-run-setup').boundingBox()
+      if (!box) throw new Error('Missing editor setup scroll area')
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.wheel(0, 1000)
+    }
+    await expect(form.getByRole('button', { name: 'Set up', exact: true })).toBeInViewport()
+    await page.screenshot({ path: testInfo.outputPath(`editor-setup-${width}.png`) })
+    await form.getByRole('button', { name: 'Set up', exact: true }).click({ trial: true })
+    await page.getByTestId('canvas-fit-view').click({ trial: true })
+  }
 })

@@ -1,18 +1,28 @@
-import { decodeSearchHostAction, nodeSearchFields, rankSearch, scoreMatch, searchVisibilityOf, sha256Hex, t, type NodeSchema, type PackInfo, type SearchAction, type SearchProvider, type SearchResult } from '@dinkster/core'
+import { createNodeSearch, decodeSearchHostAction, nodeSearchFields, scoreMatch, searchVisibilityOf, sha256Hex, t, type NodeSchema, type PackInfo, type SearchAction, type SearchProvider, type SearchResult } from '@dinkster/core'
 import { LIBRARY_SCOPE, WORKFLOW_LABEL, type AppState } from './app-state.js'
 import { RemoteNodeCatalog, type CatalogNode } from './node-catalog.js'
 import { activeProjectId } from './projects.js'
 import { palettePreviewSchema, placementSchemaKey } from './palette-node-preview.js'
 import type { SettingsRegistry } from './settings.js'
 import { buildSettingsSearchIndex, querySettingsIndex, searchableSettingsDefinitions, settingsCategoryLabel } from './settings-search.js'
+import { createRoot } from 'solid-js'
+import { createPageLoad, retainedPageRead, retainedPageValue } from '@dinkster/ui'
 
 export const SEARCH_RECENTS_SETTING = 'search.recentActivations'
 const fields = (title: string, detail = '', keywords: readonly string[] = []) => [
   { text: title, weight: 3 }, { text: detail, weight: 1 }, ...keywords.map((text) => ({ text, weight: 1 })),
 ]
-export const catalogNodeKey = (entry: CatalogNode): string => sha256Hex(JSON.stringify([
-  entry.pack.name, entry.pack.version, entry.pack.digest, placementSchemaKey(entry.schema),
-]))
+const catalogKeys = new WeakMap<NodeSchema, { readonly pack: string; readonly key: string }>()
+export const catalogNodeKey = (entry: CatalogNode): string => {
+  const pack = JSON.stringify([entry.pack.name, entry.pack.version, entry.pack.digest])
+  const cached = catalogKeys.get(entry.schema)
+  if (cached?.pack === pack) return cached.key
+  const key = sha256Hex(JSON.stringify([
+    entry.pack.name, entry.pack.version, entry.pack.digest, placementSchemaKey(entry.schema),
+  ]))
+  catalogKeys.set(entry.schema, { pack, key })
+  return key
+}
 const result = (q: string, id: string, title: string, detail: string | undefined, action: SearchAction, keywords: readonly string[] = []): SearchResult | undefined => {
   const score = scoreMatch(q, fields(title, detail, keywords))
   return score === undefined ? undefined : { id, title, ...(detail !== undefined ? { detail } : {}), score, action, keywords }
@@ -42,6 +52,24 @@ export function recordSearchRecent(settings: SettingsRegistry, key: string): voi
 }
 
 export function registerCoreSearchProviders(app: AppState): readonly (() => void)[] {
+  let indexedSchemas: readonly NodeSchema[] = []
+  let indexedPacks: ReadonlyMap<string, PackInfo> | undefined
+  let nodeSearch = createNodeSearch<NodeSchema>([], nodeSearchFields, (schema) => schema.displayName)
+  const workflowRead = (q: string) => {
+    const backend = app.libraryBackend()
+    if (backend === undefined || q.trim() === '') return undefined
+    const project = activeProjectId()
+    return retainedPageRead(backend.connection, JSON.stringify(['workflow-search', backend.id, project, backend.connection.principalGeneration.get(), q]), async (): Promise<readonly SearchResult[]> => {
+      const page = await backend.connection.listLibrary({ scope: LIBRARY_SCOPE, project, query: q, label: WORKFLOW_LABEL, limit: 20 })
+      // The engine ranks the query; keep its order.
+      return page.records.map((record, index) => ({
+        id: record.id, title: record.name,
+        ...(record.folder === undefined ? {} : { detail: record.folder }),
+        score: page.records.length - index,
+        action: { kind: 'host' as const, action: 'workflow.open' as const, params: { id: record.id, backendId: backend.id } },
+      }))
+    })
+  }
   const providers: SearchProvider[] = [
     { id: 'core.commands', label: 'Commands', prefix: '>', priority: 40, query: (q) => app.commands.list().flatMap((command) => {
       const match = result(q, command.id, command.label, app.keybindings.combo(command.id), { kind: 'host', action: 'command.run', params: { id: command.id } })
@@ -60,12 +88,23 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
       const schemas = [...(registry?.schemas.values() ?? []), ...[...externalByType.values()].map((entry) => entry.schema)].filter((schema) => searchVisibilityOf(schema) === 'normal')
       const duplicateNames = duplicateNodeNames(schemas)
       const backendId = tab === undefined ? '' : app.backendForTab(tab).id
-      return rankSearch(q, schemas, nodeSearchFields).map((schema) => {
+      if (indexedPacks !== registry?.packs || schemas.length !== indexedSchemas.length ||
+        schemas.some((schema, index) => schema !== indexedSchemas[index])) {
+        indexedSchemas = schemas
+        indexedPacks = registry?.packs
+        nodeSearch = createNodeSearch(schemas, (schema) => {
+          const pack = externalByType.get(schema.type)?.pack.displayName ??
+            (schema.pack === undefined ? undefined : registry?.packs?.get(schema.pack)?.displayName ?? schema.pack)
+          return [...nodeSearchFields(schema), ...(pack === undefined ? [] : [{ text: pack, weight: 1 }])]
+        }, (schema) => schema.displayName)
+      }
+      const matches = nodeSearch(q)
+      return matches.map((schema, index) => {
         const entry = externalByType.get(schema.type)
         return {
         id: schema.type, title: schema.displayName, detail: entry === undefined ? searchPlace(nodeSearchDetail(schema, duplicateNames, registry?.packs))
           : t('search.notInstalled'),
-        score: scoreMatch(q, nodeSearchFields(schema)) ?? 0,
+        score: q.trim() === '' ? 0 : matches.length - index,
         preview: { version: 1 as const, title: schema.displayName, ...(schema.description === undefined ? {} : { description: schema.description }), fields: [{
           label: 'Where',
           value: [searchPlace(schema.category), entry?.pack.displayName ?? (schema.pack === undefined ? undefined : registry?.packs?.get(schema.pack)?.displayName ?? schema.pack)].filter((part) => part !== undefined && part !== '').join(' - '),
@@ -94,19 +133,21 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
         } }]
       })
     } },
-    { id: 'core.workflows', label: 'Workflows', priority: 20, async: true, query: async (q) => {
-      const backend = app.libraryBackend()
-      if (backend === undefined || q.trim() === '') return []
-      const page = await backend.connection.listLibrary({ scope: LIBRARY_SCOPE, project: activeProjectId(), query: q, label: WORKFLOW_LABEL, limit: 20 })
-      // The engine ranks the query; keep its order.
-      return page.records.map((record, index) => ({
-        id: record.id,
-        title: record.name,
-        ...(record.folder === undefined ? {} : { detail: record.folder }),
-        score: page.records.length - index,
-        action: { kind: 'host' as const, action: 'workflow.open' as const, params: { id: record.id, backendId: backend.id } },
-      }))
-    } },
+    { id: 'core.workflows', label: 'Workflows', priority: 20, async: true,
+      cached: (q) => { const read = workflowRead(q); return read === undefined ? undefined : retainedPageValue(read) },
+      query: (q, context) => {
+        const read = workflowRead(q)
+        if (read === undefined || context.signal.aborted) return []
+        return createRoot((dispose) => {
+          const page = createPageLoad<readonly SearchResult[]>()
+          context.signal.addEventListener('abort', dispose, { once: true })
+          return page.load(read, { loading: false }).then(() => {
+            if (page.error()) throw page.error()
+            return page.value() ?? []
+          }).finally(() => { context.signal.removeEventListener('abort', dispose); dispose() })
+        })
+      },
+    },
     { id: 'core.tabs', label: 'Tabs', prefix: '~', priority: 10, query: (q) => app.tabs.get().flatMap((tab) => {
       const match = result(q, tab.id, tab.title, app.isTabDirty(tab.id) ? t('search.edited') : undefined, { kind: 'host', action: 'tab.activate', params: { id: tab.id } })
       return match ? [match] : []
@@ -118,6 +159,7 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
   let unregisterNodes = disposers[nodesAt]!
   disposers[nodesAt] = () => unregisterNodes()
   disposers.push(app.searchCatalog.subscribe(() => {
+    indexedSchemas = []
     const finish = app.searchRegistry.beginBatch()
     unregisterNodes()
     unregisterNodes = app.searchRegistry.register(nodesProvider)

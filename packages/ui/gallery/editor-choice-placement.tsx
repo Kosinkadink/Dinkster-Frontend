@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { CanvasEditorChoice, CanvasEditorLine, CanvasEditorSpace, CanvasTargetBox, ProductSection } from '../src/index.js'
+import { CanvasEditorChoice, CanvasEditorLine, CanvasEditorSpace, CanvasTargetBox, ProductSection, ProductScrollbar } from '../src/index.js'
 
 /** Both editor choices in small clipped spaces near the canvas edges. */
 export function EditorChoicePlacementGallery() {

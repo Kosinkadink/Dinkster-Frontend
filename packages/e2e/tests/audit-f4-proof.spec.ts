@@ -29,10 +29,13 @@ async function installAssetDocument(page: Page, multi: boolean): Promise<void> {
     }, 'File acquisition proof')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   }, { multi })
-  await page.waitForFunction(() => {
+  await page.waitForFunction((multi) => {
     const tab = window.__dinksterTest!.app.activeTab()
-    return tab !== undefined && 'status' in tab.store
-  })
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'asset')
+    return tab?.store.doc.lineage === `file-proof-${multi ? 'multi' : 'scalar'}` && 'status' in tab.store
+      && node?.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'image')
+      && (multi ? Array.isArray(node.node.values.image) : node.node.values.image === null)
+  }, multi)
 }
 
 async function openAsset(page: Page): Promise<void> {
@@ -43,7 +46,7 @@ async function openAsset(page: Page): Promise<void> {
     return { x: rect.left + node.x + node.layout.width / 2, y: rect.top + node.y + row.y + row.height / 2 }
   })
   await page.mouse.click(point.x, point.y)
-  const browse = page.getByRole('button', { name: 'Browse folders', exact: true })
+  const browse = page.getByRole('button', { name: 'Browse', exact: true })
   if (await browse.isVisible()) await browse.click()
   await expect(page.getByTestId('asset-editor')).toBeVisible()
 }
@@ -56,11 +59,18 @@ test('proves product upload control and hidden workflow picker lifecycle', async
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { records: [], cursor: null } })
   })
+  await page.route('/api/models/settings?project=default', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: {
+      settings: { version: 1, downloadLocation: null, locations: [] },
+      locations: [], revision: 'audit-f4-proof', project: 'default', changesAllowed: true,
+      restartRequired: false, pendingRemovals: [],
+    } })
+  })
   await page.route('/api/models/downloads?scope=local', (route) => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { instance: 'audit-f4-proof', jobs: [] } })
   })
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.route('/api/settings', (route) => route.fulfill({ json: { categories: { granted: [], available: [] }, settings: {} } }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: catalog }))
@@ -73,6 +83,7 @@ test('proves product upload control and hidden workflow picker lifecycle', async
   await page.route('/api/mounts/locations*', (route) => route.fulfill({ json: new URL(route.request().url()).searchParams.has('digest')
     ? { locations: [] } : { mounts: [], activeMounts: [], importMount: null } }))
   await page.route('/api/assets/*', (route) => route.fulfill({ status: 200, contentType: 'image/png', body: '' }))
+  await page.route('/api/assets/*/thumbnail', (route) => route.fulfill({ status: 404 }))
   await page.route('/api/assets/*/metadata?scope=local', (route) => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ status: 404 })
@@ -115,7 +126,7 @@ test('proves product upload control and hidden workflow picker lifecycle', async
   const trigger = editor.getByTestId('asset-upload-trigger')
   const input = editor.locator('input[type=file]')
   await expect(trigger).toHaveRole('button')
-  await expect(trigger).toHaveAccessibleName('Upload a file')
+  await expect(trigger).toHaveAccessibleName('Upload')
   await expect(trigger).toBeEnabled()
   await expect(input).toBeHidden()
 
@@ -234,5 +245,5 @@ test('proves product upload control and hidden workflow picker lifecycle', async
   expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().length)).toBe(problemsBeforeOpenFailure + 1)
   expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().some((problem) =>
     problem.code === 'workflow.importFailed' && problem.message.includes('failed to open workflow file picker: picker blocked by proof')))).toBe(true)
-  await expect(page.locator('.dinkster-toast-message').filter({ hasText: 'picker blocked by proof' })).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'picker blocked by proof' })).toBeVisible()
 })

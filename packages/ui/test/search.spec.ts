@@ -4,7 +4,7 @@ const example = (page: Page, id: string) => page.getByTestId(id)
 const field = (search: Locator) => search.getByRole('combobox', { name: 'Search Dinkster' })
 const current = (search: Locator) => search.locator('[role="option"][aria-selected="true"]')
 
-test('Up and Down move the current row through every group and the "more" row, wrapping at both ends', async ({ page }) => {
+test('Up and Down move through scrolling sections and wrap at both ends', async ({ page }) => {
   await page.goto('/#search')
   const search = example(page, 'search-typed')
   await field(search).focus()
@@ -12,12 +12,12 @@ test('Up and Down move the current row through every group and the "more" row, w
   await page.keyboard.press('ArrowDown')
   await expect(current(search)).toHaveText(/Gradient Image/)
   await page.keyboard.press('ArrowDown')
-  await expect(current(search)).toHaveText('5 more nodes')
-  await page.keyboard.press('ArrowDown')
+  await expect(current(search)).toHaveText(/Image List to Batch/)
+  for (let step = 0; step < 5; step += 1) await page.keyboard.press('ArrowDown')
   await expect(current(search)).toHaveText(/Image to video\s*Blueprint/)
   await expect(field(search)).toHaveAttribute('aria-activedescendant', (await current(search).getAttribute('id'))!)
 
-  for (let step = 0; step < 4; step += 1) await page.keyboard.press('ArrowUp')
+  for (let step = 0; step < 8; step += 1) await page.keyboard.press('ArrowUp')
   await expect(current(search)).toHaveText(/Image Stats/)
   await page.keyboard.press('ArrowUp')
   await expect(current(search)).toHaveText(/Image to video\s*Edited/)
@@ -25,18 +25,23 @@ test('Up and Down move the current row through every group and the "more" row, w
   await expect(current(search)).toHaveText(/Image Stats/)
 })
 
-test('Enter chooses the current row: "more" opens the rest of its group, a command runs, a switch row flips', async ({ page }) => {
+test('Show all opens a section in place, a command runs, and a switch row flips', async ({ page }) => {
   await page.goto('/#search')
   const search = example(page, 'search-typed')
   await field(search).focus()
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Enter')
+  const nodes = search.locator('[data-group="nodes"]')
+  const section = nodes.locator('.dinkster-search-section-rows')
+  const collapsedHeight = (await section.boundingBox())!.height
+  await nodes.getByRole('button', { name: 'Show all' }).click()
+  expect((await section.boundingBox())!.height).toBeGreaterThan(collapsedHeight)
+  await expect(nodes.getByRole('button', { name: 'Show fewer' })).toBeVisible()
   await expect(search.getByRole('group', { name: /^Nodes/ }).getByRole('option')).toHaveCount(8)
   await expect(current(search)).toHaveText(/Image List to Batch/)
 
-  const switchRow = search.getByRole('option', { name: /Live sampling previews/ })
-  const toggle = switchRow.getByRole('switch', { name: 'Live sampling previews' })
+  const switchRow = search.getByRole('option', { name: /Live previews/ })
+  const toggle = switchRow.getByRole('switch', { name: 'Live previews' })
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
   await switchRow.hover()
   await expect(switchRow).toHaveAttribute('aria-selected', 'true')
@@ -90,12 +95,49 @@ test('the preview floats beside the list on a node or blueprint row and is gone 
   await search.getByRole('option', { name: /Upscale image 2x\s*Blueprint/ }).hover()
   await expect(preview.getByRole('heading')).toHaveText('Upscale image 2x')
   expect((await preview.boundingBox())!.y).toBe(panel.y)
-  for (const name of [/Live sampling previews/, /Image to video\s*Film grain tests/, /Image to video\s*Edited/, /5 more nodes/]) {
+  for (const name of [/Live previews/, /Image to video\s*Film grain tests/, /Image to video\s*Edited/]) {
     await search.getByRole('option', { name }).hover()
     await expect(preview).toHaveCount(0)
   }
   await search.getByRole('option', { name: /Gradient Image/ }).hover()
   await expect(preview.getByRole('heading')).toHaveText('Gradient Image')
+})
+
+test('floating node previews stay whole and return to the results after a shorter row', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await page.goto('/#search')
+  const search = example(page, 'search-typed')
+  const preview = search.getByTestId('search-preview')
+  await field(search).fill('Gradient Image')
+  await field(search).focus()
+  await search.evaluate((element) => element.scrollIntoView({ block: 'start' }))
+  await expect(preview.locator('canvas[data-ready]')).toBeVisible()
+  const textSize = await preview.getByRole('heading').evaluate((element) => getComputedStyle(element).fontSize)
+  const originalDrawing = (await preview.locator('canvas').boundingBox())!.height
+  await page.setViewportSize({ width: 1600, height: 300 })
+  await search.evaluate((element) => element.scrollIntoView({ block: 'start' }))
+  await expect(preview).toHaveAttribute('data-fits', 'true')
+  await expect.poll(() => preview.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    return box.top >= 8 && box.bottom <= 292
+  })).toBe(true)
+  expect((await preview.locator('canvas').boundingBox())!.height).toBeLessThan(originalDrawing)
+  expect(await preview.getByRole('heading').evaluate((element) => getComputedStyle(element).fontSize)).toBe(textSize)
+  await field(search).fill('Image Batch to List')
+  await expect(preview.getByRole('heading')).toHaveText('Image Batch to List')
+  await expect.poll(async () => {
+    const results = (await search.locator('.dinkster-search-group').first().boundingBox())!
+    const panel = (await preview.boundingBox())!
+    return Math.abs(panel.y - Math.max(8, Math.min(results.y, 292 - panel.height)))
+  }).toBeLessThanOrEqual(1)
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await search.evaluate((element) => element.scrollIntoView({ block: 'start' }))
+  await expect.poll(async () => {
+    const results = (await search.locator('.dinkster-search-group').first().boundingBox())!
+    return Math.abs((await preview.boundingBox())!.y - results.y)
+  }).toBeLessThanOrEqual(1)
+  await expect(field(search)).toBeFocused()
+  expect(await preview.evaluate((element) => getComputedStyle(element).pointerEvents)).toBe('none')
 })
 
 test('the typed words are marked in each result title', async ({ page }) => {

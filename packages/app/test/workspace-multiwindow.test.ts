@@ -26,6 +26,7 @@ import { SharedWorkerTabConnection, type WorkspaceWorkerPortFactory } from '../s
 import { GLSL_EDITOR_KIND } from '../src/editors.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { preparePersistenceValue } from '../src/workflow-persistence-value.js'
+import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -68,8 +69,8 @@ const memoryStorage = (reverseKeys = false): Storage => {
 }
 
 const editableApps: AppState[] = []
-const createEditableApp = (): AppState => {
-  const app = prepareWorkflowApp(new AppState())
+const createEditableApp = (options?: ConstructorParameters<typeof AppState>[0]): AppState => {
+  const app = prepareWorkflowApp(new AppState(options))
   editableApps.push(app)
   return app
 }
@@ -337,13 +338,13 @@ describe('AppState multi-window workspace', () => {
 
   it('opens incoming App tabs as Graph while preserving exposure in a default-off window', async () => {
     const factory = authorityFactories()
-    const author = prepareWorkflowApp(new AppState())
+    const author = createEditableApp()
     author.settings.set('features.appView.enabled', true)
     const exposed = [{ graphId: 'g0', nodeId: 'n1', inputId: 'amount', label: 'Amount' }]
     await author.openDocument({ ...workflow(), ext: { 'dinkster.exposed': exposed } }, 'Shared app')
     author.setTabEditorKind('multi-window-workflow', 'app')
     await author.enableWorkspaceAuthority(factory.document, factory.workspace)
-    const viewer = prepareWorkflowApp(new AppState())
+    const viewer = createEditableApp()
     viewer.settings.set('features.appView.enabled', false)
     await viewer.enableWorkspaceAuthority(factory.document, factory.workspace)
     await drainTasks()
@@ -401,7 +402,34 @@ describe('AppState multi-window workspace', () => {
     expect(first.activeTabId.get()).toBe(page.id)
     expect(second.pages.tabs().every((tab) => tab.editorKind !== 'page')).toBe(true)
 
-    const created = first.createWorkflow()
+    const concurrent = await Promise.all([first.createWorkflow(), second.createWorkflow()])
+    await drainTasks()
+    expect(concurrent.map((tab) => tab.title)).toEqual(['Untitled 2', 'Untitled 3'])
+    const renames = await Promise.all([
+      first.renameTab(concurrent[0]!.id, 'Contested title'),
+      second.renameTab(concurrent[1]!.id, 'Contested title'),
+    ])
+    await drainTasks()
+    expect(renames.filter((problem) => problem !== undefined)).toEqual(['A workflow with this name already exists.'])
+    expect(first.tabs.get().filter((tab) => tab.title === 'Contested title')).toHaveLength(1)
+    expect(second.tabs.get().map((tab) => tab.title)).toEqual(first.tabs.get().map((tab) => tab.title))
+
+    const firstBoard = await first.boards.create(first.backends.get()[0]!.baseUrl)
+    const secondBoard = await second.boards.create(second.backends.get()[0]!.baseUrl)
+    expect([firstBoard.title, secondBoard.title]).toEqual(['Untitled board', 'Untitled board 2'])
+    await expect(second.boards.rename(secondBoard.id, firstBoard.title)).rejects.toThrow('A board with this name already exists.')
+    const boardRenames = await Promise.allSettled([
+      first.boards.rename(firstBoard.id, 'Board title'), second.boards.rename(secondBoard.id, 'Board title'),
+    ])
+    expect(boardRenames.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    const moreBoards = await Promise.all([
+      first.boards.create(first.backends.get()[0]!.baseUrl), second.boards.create(second.backends.get()[0]!.baseUrl),
+    ])
+    expect(moreBoards.map((entry) => entry.title)).toEqual(['Untitled board', 'Untitled board 3'])
+    first.boards.close(moreBoards[0]!.id)
+    expect((await second.boards.create(second.backends.get()[0]!.baseUrl)).title).toBe('Untitled board')
+
+    const created = await first.createWorkflow()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     expect(second.tabs.get().map((tab) => tab.id)).toContain(created.id)
     first.pages.open('example')
@@ -423,8 +451,8 @@ describe('AppState multi-window workspace', () => {
 
   it('preserves a local GLSL editor when another window publishes tab metadata', async () => {
     const factory = authorityFactories()
-    const first = prepareWorkflowApp(new AppState())
-    const second = prepareWorkflowApp(new AppState())
+    const first = createEditableApp()
+    const second = createEditableApp()
     await first.openDocument(workflow(), 'Shared workflow')
     await second.openDocument(workflow(), 'Shared workflow')
     await Promise.all([
@@ -445,7 +473,7 @@ describe('AppState multi-window workspace', () => {
     first.glslEditorTarget.set(target)
     first.setTabEditorKind(tab.id, GLSL_EDITOR_KIND)
 
-    second.createWorkflow()
+    await second.createWorkflow()
     await drainTasks()
 
     expect(first.tabs.get().find((candidate) => candidate.id === tab.id)?.editorKind).toBe(GLSL_EDITOR_KIND)
@@ -460,8 +488,8 @@ describe('AppState multi-window workspace', () => {
     const right = new EventChannel()
     left.peer = right
     right.peer = left
-    const first = prepareWorkflowApp(new AppState({ workspaceEvents: left }))
-    const second = prepareWorkflowApp(new AppState({ workspaceEvents: right }))
+    const first = createEditableApp({ workspaceEvents: left })
+    const second = createEditableApp({ workspaceEvents: right })
     const ref = { connection: asConnectionId('local'), prompt: asPromptId('run-1') }
 
     left.postMessage({
@@ -503,7 +531,7 @@ describe('AppState multi-window workspace', () => {
     const right = new EventChannel()
     left.peer = right
     right.peer = left
-    const second = prepareWorkflowApp(new AppState({ workspaceEvents: right }))
+    const second = createEditableApp({ workspaceEvents: right })
     const ref = { connection: asConnectionId('local'), prompt: asPromptId('run-worker') }
 
     left.postMessage({
@@ -527,7 +555,7 @@ describe('AppState multi-window workspace', () => {
     const right = new EventChannel()
     left.peer = right
     right.peer = left
-    const app = prepareWorkflowApp(new AppState({ workspaceEvents: right }))
+    const app = createEditableApp({ workspaceEvents: right })
     const registry = buildDinksterRegistry(asConnectionId('local'), {
       schemaVersion: 1,
       dinkster: { version: 'test', schemaWire: 2 },
@@ -569,7 +597,7 @@ describe('AppState multi-window workspace', () => {
     const right = new EventChannel()
     left.peer = right
     right.peer = left
-    const app = prepareWorkflowApp(new AppState({ workspaceEvents: right }))
+    const app = createEditableApp({ workspaceEvents: right })
     const connection = asConnectionId('local')
     const schemas = new Map([
       ['dinkster.utilities.primitive_float', primitive('dinkster.utilities.primitive_float', 'FLOAT')],
@@ -585,7 +613,7 @@ describe('AppState multi-window workspace', () => {
     }
     const author = createEditableApp()
     author.registry.set(registry)
-    const tab = author.createWorkflow()
+    const tab = await author.createWorkflow()
     expect((await author.createRegion(tab, tab.store.doc.root, { x: 0, y: 0 }, 'map')).ok).toBe(true)
     const result = author.compileTab(tab)
     if (!result?.ok) throw new Error(JSON.stringify(result?.diagnostics))
@@ -636,7 +664,6 @@ describe('AppState multi-window workspace', () => {
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
     vi.spyOn(backend.connection, 'getProject').mockResolvedValue(project)
     vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({ packs: [], extra: [], unknown: [], installed: [{ pack: 'film-tools', version: '2.1' }] })
-    vi.spyOn(backend.connection, 'planWorkflowRequirements').mockResolvedValue({ packs: [], assets: [], errors: [] })
     await app.openDocument({ ...workflow(), environment: {
       packs: { 'film-tools': { version: '2.1' } }, nodes: { X: { pack: 'film-tools', signature: 'x' } },
     } }, 'Film')
@@ -686,6 +713,28 @@ describe('AppState multi-window workspace', () => {
     expect(app.problems.get().filter((problem) => problem.code === 'workspace.authority.failed')).toEqual([])
   })
 
+  it('does not report a superseded document attachment as a workspace failure', async () => {
+    const app = createEditableApp()
+    const factories = authorityFactories()
+    await app.enableWorkspaceAuthority(factories.document, factories.workspace)
+    const first = app.openDocument(workflow(), 'First open')
+    await Promise.resolve()
+    const original = workflow()
+    const replacement = {
+      ...original,
+      graphs: { ...original.graphs, g0: {
+        ...original.graphs.g0!,
+        nodes: { n1: { ...original.graphs.g0!.nodes.n1!, title: 'Replacement document' } },
+      } },
+    }
+    await Promise.all([first, app.openDocument(replacement, 'Second open')])
+    await drainTasks()
+    const tab = app.tabs.get().find((candidate) => candidate.id === replacement.lineage)!
+    expect(tab.store.doc.graphs.g0!.nodes.n1!.title).toBe('Replacement document')
+    expect('status' in tab.store && (tab.store.status as { get(): string }).get()).toBe('live')
+    expect(app.problems.get().filter((problem) => problem.code === 'workspace.authority.failed')).toEqual([])
+  })
+
   it('keeps a local edit made while authority promotion is opening', async () => {
     const authority = new SharedWorkerDocumentAuthority()
     const renderers: MemoryPort[] = []
@@ -720,6 +769,369 @@ describe('AppState multi-window workspace', () => {
     expect(other.doc.graphs.g0!.nodes.n1!.title).toBe('Kept locally')
   })
 
+  it('keeps a local edit when another window prevents promotion and it is attempted again', async () => {
+    const authority = new SharedWorkerDocumentAuthority()
+    const renderers: MemoryPort[] = []
+    let opened!: () => void
+    const openResponse = new Promise<void>((resolve) => { opened = resolve })
+    let pause = true
+    const factory: SharedWorkerPortFactory = () => {
+      const renderer = new MemoryPort()
+      const worker = new MemoryPort()
+      renderer.paused = pause
+      renderer.peer = worker
+      worker.peer = renderer
+      const post = worker.postMessage.bind(worker)
+      worker.postMessage = (message) => {
+        post(message)
+        if (isRecord(message) && message['kind'] === 'response' && message['id'] === 1) opened()
+      }
+      renderers.push(renderer)
+      authority.connect(worker)
+      return renderer
+    }
+    const app = createEditableApp()
+    await app.openDocument(workflow(), 'Shared workflow')
+    const tab = app.activeTab()!
+    const workspace = authorityFactories().workspace
+    const promotion = app.enableWorkspaceAuthority(factory, workspace)
+    await openResponse
+    expect(tab.store.dispatch({
+      command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Kept locally' },
+    }).ok).toBe(true)
+    pause = false
+    const peer = await connectSharedWorkerSession(tab.id, workflow(), coreCommandRegistry(), { actorId: 'peer' }, factory)
+    try {
+      renderers.forEach((renderer) => renderer.release())
+      await promotion
+      expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.title).toBe('Kept locally')
+      await app.enableWorkspaceAuthority(factory, workspace)
+      expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.title).toBe('Kept locally')
+      expect(peer.doc.graphs.g0!.nodes.n1!.title).toBeUndefined()
+      expect(app.activeTab()!.store.undo()).toBe(true)
+      expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.title).toBeUndefined()
+    } finally {
+      peer.close()
+      app.dispose()
+    }
+  })
+
+  it('restores recovery over an untouched shared document for every observing window', async () => {
+    const factories = authorityFactories()
+    const initial = workflow()
+    const recovered: WorkflowDocument = {
+      ...initial,
+      graphs: { ...initial.graphs, g0: {
+        ...initial.graphs.g0!, nodes: { n1: { ...initial.graphs.g0!.nodes.n1!, title: 'Recovered edit' } },
+      } },
+    }
+    const peer = await connectSharedWorkerSession(initial.lineage, initial, coreCommandRegistry(), { actorId: 'peer' }, factories.document)
+    localStorage.setItem('dinkster.openTabs', JSON.stringify({
+      v: 1, active: initial.lineage, tabs: [{ title: 'Recovered', doc: recovered }],
+    }))
+    const app = createEditableApp()
+    try {
+      expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.title).toBe('Recovered edit')
+      await app.enableWorkspaceAuthority(factories.document, factories.workspace)
+      expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.title).toBe('Recovered edit')
+      expect(peer.doc.graphs.g0!.nodes.n1!.title).toBe('Recovered edit')
+      expect(app.problems.get().some((problem) => problem.code === 'workspace.authority.changedDuringOpen')).toBe(false)
+      const stale = await SharedWorkerCollabConnection.open(initial.lineage, initial, factories.document, 'stale-recovery')
+      try {
+        expect(await stale.adoptInitial(initial)).toBe(false)
+        expect(peer.doc.graphs.g0!.nodes.n1!.title).toBe('Recovered edit')
+      } finally { stale.close() }
+    } finally {
+      app.dispose()
+      peer.close()
+    }
+  })
+
+  it.each([
+    { otherWindow: 'changed', dismiss: 'none' },
+    { otherWindow: 'changed', dismiss: 'save' },
+    { otherWindow: 'changed', dismiss: 'close' },
+    { otherWindow: 'identical', dismiss: 'none' },
+    { otherWindow: 'untouched', dismiss: 'none' },
+    { otherWindow: 'single window', dismiss: 'none' },
+  ] as const)(
+    'recovers differing edited shared work: $otherWindow, dismissal: $dismiss', async ({ otherWindow, dismiss }) => {
+      const factories = authorityFactories()
+      const initial = workflow()
+      const recovered: WorkflowDocument = {
+        ...initial,
+        graphs: { ...initial.graphs, g0: {
+          ...initial.graphs.g0!, nodes: { n1: { ...initial.graphs.g0!.nodes.n1!, title: 'Recovered edit' } },
+        } },
+      }
+      const peer = otherWindow === 'single window' ? undefined : await connectSharedWorkerSession(
+        initial.lineage, initial, coreCommandRegistry(), { actorId: 'peer' }, factories.document,
+      )
+      if (peer && otherWindow !== 'untouched') {
+        expect(peer.dispatch({ command: 'node.setTitle', params: {
+          graphId: 'g0', nodeId: 'n1', title: otherWindow === 'identical' ? 'Recovered edit' : 'Other window edit',
+        } }).ok).toBe(true)
+        const observer = await connectSharedWorkerSession(
+          initial.lineage, initial, coreCommandRegistry(), { actorId: 'observer' }, factories.document,
+        )
+        try {
+          await vi.waitFor(() => expect(observer.doc.graphs.g0!.nodes.n1!.title).toBe(
+            otherWindow === 'identical' ? 'Recovered edit' : 'Other window edit',
+          ))
+        } finally { observer.close() }
+      }
+      localStorage.setItem('dinkster.openTabs', JSON.stringify({
+        v: 1, active: initial.lineage, tabs: [{ title: 'Workflow', doc: recovered }],
+      }))
+      const app = createEditableApp()
+      try {
+        await app.enableWorkspaceAuthority(factories.document, factories.workspace)
+        const copies = app.tabs.get().filter((tab) => tab.title === 'Workflow (recovered)')
+        const notices = app.problems.get().filter((problem) => problem.code === 'workspace.recovery.differingWindow')
+        expect(copies).toHaveLength(otherWindow === 'changed' ? 1 : 0)
+        expect(notices).toHaveLength(otherWindow === 'changed' ? 1 : 0)
+        const shared = app.tabs.get().find((tab) => tab.id === initial.lineage)!
+        expect(shared.store.doc.graphs.g0!.nodes.n1!.title).toBe(
+          otherWindow === 'changed' ? 'Other window edit' : 'Recovered edit',
+        )
+        if (otherWindow === 'changed') {
+          expect(copies[0]!.id).not.toBe(initial.lineage)
+          expect(copies[0]!.store.doc.graphs.g0!.nodes.n1!.title).toBe('Recovered edit')
+          expect(app.isTabDirty(copies[0]!.id)).toBe(true)
+          expect(peer!.doc.graphs.g0!.nodes.n1!.title).toBe('Other window edit')
+          expect(app.activeTabId.get()).toBe(copies[0]!.id)
+          expect(app.tabs.get().indexOf(copies[0]!)).toBe(app.tabs.get().indexOf(shared) + 1)
+          expect(app.requestCloseTab(copies[0]!.id, () => false)).toBe(false)
+          expect(app.problems.get()).toContain(notices[0])
+        }
+        app.activeTabId.set(shared.id)
+        app.flushPersistTabs()
+        await drainTasks()
+        app.dispose()
+        const refreshed = createEditableApp()
+        await refreshed.enableWorkspaceAuthority(factories.document, factories.workspace)
+        expect(refreshed.activeTabId.get()).toBe(shared.id)
+        expect(refreshed.tabs.get().filter((tab) => tab.title === 'Workflow (recovered)')).toHaveLength(copies.length)
+        expect(refreshed.problems.get().filter((problem) => problem.code === 'workspace.recovery.differingWindow'))
+          .toHaveLength(copies.length)
+        if (otherWindow === 'changed') {
+          expect(refreshed.requestCloseTab(copies[0]!.id, () => false)).toBe(false)
+          if (dismiss === 'save') {
+            vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+              if (String(input).endsWith('/api/assets') && init?.method === 'POST') {
+                return Response.json({ digest: `blake3:${'a'.repeat(64)}` })
+              }
+              if (String(input).includes('/api/library') && init?.method === 'POST') {
+                return Response.json({ id: 'saved-recovery', name: 'Workflow (recovered)', scope: 'local',
+                  digest: `blake3:${'a'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE,
+                  labels: ['workflow'], created: 1, modified: 2, revision: 1 })
+              }
+              return new Response('{}', { status: 404 })
+            })
+            expect(await refreshed.saveWorkflow(copies[0]!.id)).toBe(true)
+            expect(refreshed.isTabDirty(copies[0]!.id)).toBe(false)
+          }
+          if (dismiss === 'close') expect(refreshed.requestCloseTab(copies[0]!.id, () => true)).toBe(true)
+          if (dismiss !== 'none') {
+            expect(refreshed.problems.get().filter((problem) => problem.code === 'workspace.recovery.differingWindow')).toEqual([])
+          }
+        }
+        refreshed.flushPersistTabs()
+        await drainTasks()
+        refreshed.dispose()
+        const twiceRefreshed = createEditableApp()
+        await twiceRefreshed.enableWorkspaceAuthority(factories.document, factories.workspace)
+        expect(twiceRefreshed.activeTabId.get()).toBe(shared.id)
+        expect(twiceRefreshed.tabs.get().filter((tab) => tab.title === 'Workflow (recovered)')).toHaveLength(
+          dismiss === 'close' ? 0 : copies.length,
+        )
+        expect(twiceRefreshed.problems.get().filter((problem) => problem.code === 'workspace.recovery.differingWindow'))
+          .toHaveLength(dismiss === 'none' ? copies.length : 0)
+      } finally {
+        app.dispose()
+        peer?.close()
+      }
+    },
+  )
+
+  it('reports missing nodes after workspace promotion interrupts schema processing', async () => {
+    const app = createEditableApp()
+    const backend = app.backends.get()[0]!
+    backend.registry.set(undefined)
+    await app.openDocument(workflow(), 'Missing node')
+    const local = app.activeTab()!
+    expect(app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType')).toEqual([])
+    let release!: () => void
+    let began!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const snapshot = WorkflowViewWorker.prototype.snapshot
+    let hold = true
+    vi.spyOn(WorkflowViewWorker.prototype, 'snapshot').mockImplementation(function (this: typeof WorkflowViewWorker.prototype, ...args) {
+      const result = snapshot.apply(this, args)
+      if (!hold || !('extraRules' in args[1])) return result
+      hold = false
+      began()
+      return { ...result, pending: true, completion: held }
+    })
+    backend.registry.set(buildDinksterRegistry(backend.id, {
+      schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, nodes: {},
+    }))
+    await started
+    const factories = authorityFactories()
+    await app.enableWorkspaceAuthority(factories.document, factories.workspace)
+    expect(app.activeTab()!.store).not.toBe(local.store)
+    release()
+    await expect.poll(() => app.problems.get().filter((problem) => problem.owner === local.id &&
+      problem.code === 'schema.unresolvedType').map((problem) => problem.data?.['nodeType'])).toEqual(['X'])
+  })
+
+  it('queues upgraded nodes after workspace promotion interrupts their preparation', async () => {
+    const app = createEditableApp()
+    const backend = app.backends.get()[0]!
+    backend.registry.set(undefined)
+    await app.openDocument(workflow(), 'Historical workflow')
+    const local = app.activeTab()!
+    let release!: () => void
+    let began!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const prepare = app.prepareEditInBackground.bind(app)
+    let hold = true
+    vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (...args) => {
+      const result = await prepare(...args)
+      if (hold && args[1].command !== 'dynamic.storeStartState') {
+        hold = false
+        began()
+        await held
+      }
+      return result
+    })
+    backend.registry.set(buildDinksterRegistry(backend.id, {
+      schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, nodes: {
+        Current: { outputNode: true, body: [], replacements: [{ from: 'X', cases: [{ to: 'Current' }] }] },
+      },
+    }))
+    await started
+    const ref = { connection: backend.id, prompt: asPromptId('upgraded-workflow') }
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(`blake3:${'1'.repeat(64)}`)
+    vi.spyOn(backend.connection, 'submit').mockResolvedValue({ ok: true, execution: ref })
+    const queued = app.queue(local)
+    const factories = authorityFactories()
+    await app.enableWorkspaceAuthority(factories.document, factories.workspace)
+    expect(app.activeTab()!.store).not.toBe(local.store)
+    release()
+    await queued
+    expect(app.store.executions.get().values().next().value?.artifact?.prompt.n1?.class_type).toBe('Current')
+    expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.type).toBe('Current')
+    expect(app.activeTab()!.store.undo()).toBe(true)
+    expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.type).toBe('X')
+  })
+
+  it.each(['catalog-first', 'workspace-first', 'unavailable', 'local'] as const)('resumes unfinished edits after %s startup without replaying an undone input', async (order) => {
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('sessionStorage', memoryStorage())
+    const first = createEditableApp()
+    await first.openDocument(workflow(), 'Recover queued edits')
+    const tab = first.activeTab()!
+    const prepare = vi.spyOn(first, 'prepareEditInBackground').mockImplementation(() => new Promise(() => {}))
+    const title = (value: string) => ({ command: 'node.setTitle', params: {
+      graphId: 'g0', nodeId: 'n1', title: value,
+    } })
+    void first.dispatchEditInBackground(tab, title('First submitted title'))
+    void first.dispatchEditInBackground(tab, title('Last submitted title'))
+    void first.dispatchEditInBackground(tab, title('Undone title'))
+    first.commands.get('edit.undo')!.run()
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(false)
+    first.dispose()
+    first.backendsTick.update((value) => value + 1)
+    prepare.mockRestore()
+    const restored = new AppState()
+    editableApps.push(restored)
+    if (order !== 'local') restored.deferPendingEditsUntilWorkspace()
+    const factories = authorityFactories()
+    if (order !== 'workspace-first') prepareWorkflowApp(restored)
+    if (order === 'unavailable') {
+      await expect(restored.enableWorkspaceAuthority(factories.document, () => {
+        throw new Error('Workspace unavailable')
+      })).rejects.toThrow('Workspace unavailable')
+    } else if (order !== 'local') {
+      const promotion = restored.enableWorkspaceAuthority(factories.document, factories.workspace)
+      if (order === 'workspace-first') prepareWorkflowApp(restored)
+      await promotion
+    }
+    await vi.waitFor(() => {
+      const recovered = restored.tabs.get().find((candidate) => candidate.id === tab.id)!
+      expect(recovered.store.doc.graphs.g0!.nodes.n1!.title).toBe('Last submitted title')
+    })
+    const recovered = restored.tabs.get().find((candidate) => candidate.id === tab.id)!
+    expect(recovered.store.undo()).toBe(true)
+    expect(recovered.store.doc.graphs.g0!.nodes.n1!.title).toBe('First submitted title')
+  })
+
+  it('keeps background edits through unchanged promotion but refuses a changed or closed workflow', async () => {
+    for (const change of ['none', 'during-edit', 'edit', 'close'] as const) {
+      const authority = new SharedWorkerDocumentAuthority()
+      const renderers: MemoryPort[] = []
+      const factory: SharedWorkerPortFactory = () => {
+        const renderer = new MemoryPort()
+        const worker = new MemoryPort()
+        renderer.peer = worker
+        worker.peer = renderer
+        renderer.paused = true
+        renderers.push(renderer)
+        authority.connect(worker)
+        return renderer
+      }
+      const app = createEditableApp()
+      await app.openDocument(workflow(), 'Shared workflow')
+      const tab = app.activeTab()!
+      let evaluated!: () => void
+      const ready = new Promise<void>((resolve) => { evaluated = resolve })
+      let release!: () => void
+      const held = new Promise<void>((resolve) => { release = resolve })
+      if (change === 'during-edit') {
+        const prepare = app.prepareEditInBackground.bind(app)
+        vi.spyOn(app, 'prepareEditInBackground').mockImplementationOnce(async (...args) => {
+          const result = await prepare(...args)
+          evaluated()
+          await held
+          return result
+        })
+      }
+      const dispatch = () => app.dispatchEditInBackground(tab, {
+        command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Background edit' },
+      }, () => undefined)
+      let edit = change === 'during-edit' ? dispatch() : undefined
+      if (edit !== undefined) await ready
+      const promotion = app.enableWorkspaceAuthority(factory, authorityFactories().workspace)
+      await vi.waitFor(() => expect(renderers.length).toBeGreaterThan(0))
+      edit ??= dispatch()
+      if (change === 'edit') expect((await app.dispatchTo(tab, {
+        command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Newer edit' },
+      })).ok).toBe(true)
+      if (change === 'close') app.closeTab(tab.id)
+      renderers.forEach((renderer) => renderer.release())
+      await promotion
+      release()
+      const result = await edit
+      const accepted = change === 'none' || change === 'during-edit'
+      expect(result.ok, change).toBe(accepted)
+      const current = app.tabs.get().find((candidate) => candidate.id === tab.id)
+      if (change === 'close') expect(current).toBeUndefined()
+      else {
+        expect(current!.store.doc.graphs.g0!.nodes.n1!.title).toBe(accepted ? 'Background edit' : 'Newer edit')
+        if (accepted) {
+          expect(current!.store.undo()).toBe(true)
+          expect(current!.store.doc.graphs.g0!.nodes.n1!.title).toBeUndefined()
+        }
+      }
+      app.dispose()
+    }
+  })
+
   it('keeps edits and undo when switching editor while authority promotion is opening', async () => {
     const authority = new SharedWorkerDocumentAuthority()
     const renderers: MemoryPort[] = []
@@ -741,7 +1153,7 @@ describe('AppState multi-window workspace', () => {
       authority.connect(worker)
       return renderer
     }
-    const app = prepareWorkflowApp(new AppState())
+    const app = createEditableApp()
     app.settings.set('features.appView.enabled', true)
     await app.openDocument(workflow(), 'Shared workflow')
     const tab = app.activeTab()!
@@ -945,7 +1357,7 @@ describe('AppState multi-window workspace', () => {
     }
     const documentFactory: SharedWorkerPortFactory = () => connect(documentAuthority, documentWorkers)
     const tabFactory: WorkspaceWorkerPortFactory = () => connect(tabAuthority)
-    const app = prepareWorkflowApp(new AppState())
+    const app = createEditableApp()
     await app.openDocument(workflow(), 'Shared workflow')
     await app.enableWorkspaceAuthority(documentFactory, tabFactory)
     const replacement: WorkflowDocument = {
@@ -986,7 +1398,7 @@ describe('AppState multi-window workspace', () => {
     }
     const documentFactory: SharedWorkerPortFactory = () => connect(documentAuthority)
     const tabFactory: WorkspaceWorkerPortFactory = () => connect(tabAuthority)
-    const app = prepareWorkflowApp(new AppState())
+    const app = createEditableApp()
     await app.openDocument(workflow(), 'Shared workflow')
     await app.enableWorkspaceAuthority(documentFactory, tabFactory)
     const appTab = app.tabs.get().find((tab) => tab.id === 'multi-window-workflow')!
@@ -1016,18 +1428,17 @@ describe('AppState multi-window workspace', () => {
     globals.localStorage = memoryStorage()
     try {
       const firstFactory = authorityFactories()
-      const first = prepareWorkflowApp(new AppState())
+      const first = createEditableApp()
       first.flushPersistTabs()
       await first.enableWorkspaceAuthority(firstFactory.document, firstFactory.workspace)
-      const created = first.createWorkflow()
+      const created = await first.createWorkflow()
       first.dispose()
       await drainTasks()
 
       const secondFactory = authorityFactories()
-      const second = prepareWorkflowApp(new AppState())
+      const second = createEditableApp()
       await second.enableWorkspaceAuthority(secondFactory.document, secondFactory.workspace)
-      await drainTasks()
-      expect(second.tabs.get().some((tab) => tab.id === created.id)).toBe(true)
+      await vi.waitFor(() => expect(second.tabs.get().some((tab) => tab.id === created.id)).toBe(true))
       second.flushPersistTabs()
 
       second.closeTab(created.id)
@@ -1035,7 +1446,7 @@ describe('AppState multi-window workspace', () => {
       await drainTasks()
 
       const thirdFactory = authorityFactories()
-      const third = prepareWorkflowApp(new AppState())
+      const third = createEditableApp()
       await third.enableWorkspaceAuthority(thirdFactory.document, thirdFactory.workspace)
       await drainTasks()
       expect(third.tabs.get().some((tab) => tab.id === created.id)).toBe(false)
@@ -1050,16 +1461,16 @@ describe('AppState multi-window workspace', () => {
     globals.localStorage = memoryStorage(true)
     try {
       const firstFactory = authorityFactories()
-      const first = prepareWorkflowApp(new AppState())
+      const first = createEditableApp()
       first.flushPersistTabs()
       await first.enableWorkspaceAuthority(firstFactory.document, firstFactory.workspace)
-      const created = first.createWorkflow()
+      const created = await first.createWorkflow()
       first.closeTab(created.id)
       first.dispose()
       await drainTasks()
 
       const restartedFactory = authorityFactories()
-      const restarted = prepareWorkflowApp(new AppState())
+      const restarted = createEditableApp()
       await restarted.enableWorkspaceAuthority(restartedFactory.document, restartedFactory.workspace)
       await drainTasks()
       expect(restarted.tabs.get().some((tab) => tab.id === created.id)).toBe(false)
@@ -1074,7 +1485,7 @@ describe('AppState multi-window workspace', () => {
     const right = new EventChannel()
     left.peer = right
     right.peer = left
-    const app = prepareWorkflowApp(new AppState({ workspaceEvents: right }))
+    const app = createEditableApp({ workspaceEvents: right })
     const ref = { connection: asConnectionId('local'), prompt: asPromptId('run-duplicate') }
     const message = {
       source: 'peer',

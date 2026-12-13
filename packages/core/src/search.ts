@@ -1,9 +1,7 @@
 /**
- * Shared search scorer: ONE ranking implementation for every search box -
- * the add-node palette, collection views (templates, assets, packs,
- * history), and anything extensions contribute. A single scorer means a
- * query behaves identically everywhere, and ranking quality fixes land
- * once.
+ * Shared search scorer for collection views (templates, assets, packs,
+ * history) and extension contributions. Node search uses the prepared
+ * typo-tolerant matcher in node-search.ts.
  *
  * Design (deliberately NOT broad fzf-style subsequence matching, which
  * floods results with accidental letter-scatter hits):

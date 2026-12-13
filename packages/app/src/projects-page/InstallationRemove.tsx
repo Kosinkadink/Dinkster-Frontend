@@ -1,4 +1,7 @@
 import { createSignal, Show } from 'solid-js'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Eye from 'lucide-solid/icons/eye'
 import { formatByteSize } from '@dinkster/core'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import {
@@ -63,15 +66,15 @@ export function InstallationRemove(props: {
   void page.load(read)
   return <ProductDialog title={message('installations.remove.title', { name: props.name })}
     pending={props.jobs.changing()} onDismiss={props.onDismiss}
-    action={<ProductButton intent="remove" fill="solid"
+    action={<ProductButton icon={Trash2} intent="remove" fill="solid"
       disabled={!page.value() || Boolean(page.value()?.refusal) || invalid() || page.pending() || Boolean(page.error()) || props.jobs.blocked()}
       onClick={() => { void apply() }}>{message(props.running ? 'installations.remove.stopAndRemove' : 'installations.remove.apply')}</ProductButton>}>
     <Show when={error()}>{(problem) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{problem()}</ProductErrorBanner>}</Show>
     <Show when={props.jobs.page.error()}><p class="dinkster-description">{message('installations.jobs.unresolved')}</p>
-      <ProductButton disabled={props.jobs.page.pending()} onClick={() => { void props.jobs.refresh() }}>{message('setup.retry')}</ProductButton>
+      <ProductButton icon={RotateCw} disabled={props.jobs.page.pending()} onClick={() => { void props.jobs.refresh() }}>{message('setup.retry')}</ProductButton>
     </Show>
     <Show when={(invalid() || page.value()?.refusal) && !page.pending() && !page.error()}>
-      <ProductButton disabled={props.jobs.changing()} onClick={() => { void page.load(read) }}>{message('installations.remove.review')}</ProductButton>
+      <ProductButton icon={Eye} disabled={props.jobs.changing()} onClick={() => { void page.load(read) }}>{message('installations.remove.review')}</ProductButton>
     </Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.remove.loading')}>
       {(plan) => <div class="dinkster-page-load-content">

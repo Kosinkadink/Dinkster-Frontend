@@ -12,6 +12,7 @@
 import {
   createSignal,
   diag,
+  documentIdentityOf,
   executionKey,
   isControlEvent,
   parseOccurrenceKey,
@@ -121,6 +122,8 @@ export interface ExecutionState {
   readonly status: ExecutionStatus
   /** runtime node id -> latest progress. */
   readonly nodes: Readonly<Record<string, NodeProgress>>
+  /** Round completion times observed on the live stream, keyed by iteration path. */
+  readonly roundFinishedAt?: Readonly<Record<string, number>>
   /** Reports retain their original position and final facts after node exit. */
   readonly progressReports?: Readonly<Record<string, ExecutionProgressReport>>
   /** runtime node id -> one root-absence explanation. */
@@ -170,6 +173,19 @@ export interface ExecutionState {
   readonly queuedAt: number
   readonly startedAt?: number
   readonly endedAt?: number
+}
+
+function anchorValidationError(state: ExecutionState, diagnostic: Diagnostic): Diagnostic {
+  const runtimeId = diagnostic.data?.['runtimeId']
+  if (diagnostic.origin !== 'validation' || typeof runtimeId !== 'string') return diagnostic
+  const occKey = state.artifact?.provenance.toSource[runtimeId]
+  const inputId = diagnostic.data?.['inputId']
+  const port = typeof inputId === 'string' ? state.artifact?.provenance.inputSources?.[runtimeId]?.[inputId] : undefined
+  return { ...diagnostic, anchor: {
+    ...diagnostic.anchor,
+    ...(occKey === undefined ? {} : { occurrence: parseOccurrenceKey(occKey) }),
+    ...(port === undefined ? {} : { port }),
+  } }
 }
 
 function rejectedSecretName(state: ExecutionState, diagnostic: Diagnostic): string | undefined {
@@ -448,7 +464,7 @@ export class ExecutionStore {
     ref: ExecutionRef,
     artifact: CompileArtifact,
     now: number = Date.now(),
-    identity?: { readonly jobRef?: string; readonly sourceDocument?: string; readonly workflowName?: string },
+    identity?: { readonly jobRef?: string; readonly sourceDocument?: string; readonly workflowName?: string; readonly submittedBy?: ExecutionSubmitter },
   ): void {
     const key = executionKey(ref)
     // A fresh local submission is a new, confirmed run - never late chatter.
@@ -457,7 +473,7 @@ export class ExecutionStore {
     const existing = this.map.get(key)
     if (existing) {
       const state = { ...existing, artifact, ...identity }
-      this.put({ ...state, errors: state.errors.map((error) => namedSecretError(state, error)) })
+      this.put({ ...state, errors: state.errors.map((error) => namedSecretError(state, anchorValidationError(state, error))) })
       return
     }
     // A fresh entry must not inherit a loss verdict left by an evicted
@@ -621,7 +637,9 @@ export class ExecutionStore {
           ...state,
           regions: {
             ...state.regions,
-            [event.runtimeNodeId]: { ...region, finishedIterations: event.iterations },
+            [event.runtimeNodeId]: { ...region, finishedIterations: event.iterations,
+              ...(event.stoppedAtLimit === undefined ? {} : { stoppedAtLimit: event.stoppedAtLimit }),
+            },
           },
         })
         return
@@ -629,8 +647,23 @@ export class ExecutionStore {
       case 'regionIteration': {
         const region = state.regions[event.runtimeNodeId]
         if (region === undefined) return
+        const prefix = `${event.runtimeNodeId}[${event.iteration}]/`
+        const nodes = event.state !== 'cancelled' ? state.nodes
+          : Object.fromEntries(Object.entries(state.nodes).map(([id, node]) => [id,
+            id.startsWith(prefix) && node.state === 'running' ? { ...node, state: 'skipped' as const } : node,
+          ]))
+        const progressReports = event.state !== 'cancelled' ? state.progressReports
+          : Object.fromEntries(Object.entries(state.progressReports ?? {}).map(([id, report]) => [id,
+            id.startsWith(prefix) && report.endedAt === undefined ? { ...report, endedAt: event.timestamp } : report,
+          ]))
         this.put({
           ...state,
+          nodes,
+          ...(progressReports === undefined ? {} : { progressReports }),
+          ...(event.state !== 'completed' ? {} : { roundFinishedAt: {
+            ...state.roundFinishedAt,
+            [`${event.runtimeNodeId}[${event.iteration}]`]: event.timestamp,
+          } }),
           regions: {
             ...state.regions,
             [event.runtimeNodeId]: {
@@ -865,8 +898,8 @@ export class ExecutionStore {
       }
       case 'error': {
         if (this.isAuthoritativeTerminal(state)) return
-        const occKey = event.runtimeNodeId
-          ? state.artifact?.provenance.toSource[event.runtimeNodeId]
+        const occurrence = event.runtimeNodeId
+          ? documentIdentityOf(event.runtimeNodeId, state.artifact?.provenance.toSource)?.occurrence
           : undefined
         const nodes: Record<string, NodeProgress> = event.runtimeNodeId
           ? {
@@ -877,15 +910,21 @@ export class ExecutionStore {
               ),
             }
           : { ...state.nodes }
-        let diagnostic = diag('error', 'runtime', `runtime.${event.detail.exceptionType}`, event.detail.exceptionMessage, {
+        const diagnostic = diag('error', 'runtime', `runtime.${event.detail.exceptionType}`, event.detail.exceptionMessage, {
           runtime: event.detail,
           anchor: {
             execution: event.execution,
-            ...(occKey ? { occurrence: parseOccurrenceKey(occKey) } : {}),
+            ...(occurrence === undefined ? {} : { occurrence }),
           },
           ...(event.runtimeNodeId ? { data: { runtimeId: event.runtimeNodeId } } : {}),
         })
-        diagnostic = namedSecretError(state, diagnostic)
+        const diagnostics = (event.diagnostics ?? [diagnostic]).map((error) => namedSecretError(state, anchorValidationError(state, error)))
+        for (const error of diagnostics) {
+          const runtimeId = error.data?.['runtimeId']
+          if (error.severity === 'error' && typeof runtimeId === 'string') nodes[runtimeId] = preserveExecutionDetails(
+            { state: 'error' }, state.nodes[runtimeId],
+          )
+        }
         const base = this.provisionallyLost.delete(state.key)
           ? withoutLostDiagnostics(state.errors)
           : state.errors
@@ -894,8 +933,8 @@ export class ExecutionStore {
           status: 'error',
           endedAt: event.timestamp,
           nodes,
-          errors: base.some((d) => d.code === diagnostic.code && d.message === diagnostic.message)
-            ? base : [...base, diagnostic],
+          errors: [...base, ...diagnostics.filter((error) => !base.some((d) => d.code === error.code && d.message === error.message &&
+            d.data?.['runtimeId'] === error.data?.['runtimeId'] && d.data?.['inputId'] === error.data?.['inputId']))],
         })
         this.enforcePreviewBudget(event.execution.connection)
         this.evictExecutionEntries(event.execution.connection)

@@ -1,3 +1,5 @@
+import type { ReadonlySignal } from '@dinkster/core'
+
 export interface AssetBrowserItem {
   readonly id: string
   readonly name: string
@@ -17,6 +19,8 @@ export interface AssetBrowserItem {
 
 export interface AssetSourceAdapter {
   readonly id: string
+  readonly readIdentity?: () => { readonly owner: object; readonly key: string }
+  readonly readRevision?: ReadonlySignal<number>
   readonly label: string
   readonly sourceLabel: string
   readonly capabilities: { readonly folders: boolean; readonly query: boolean; readonly kindFilter: boolean; readonly thumbnails: boolean; readonly actions: boolean }

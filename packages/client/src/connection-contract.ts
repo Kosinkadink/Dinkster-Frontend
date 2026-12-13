@@ -7,6 +7,7 @@ import type {
   SchemaResolver,
   TypeDisplayNames,
 } from '@dinkster/core'
+import type { ExecutionSubmitter } from './execution-store.js'
 
 export interface SchemaRegistry {
   readonly connection: ConnectionId
@@ -15,6 +16,8 @@ export interface SchemaRegistry {
   readonly schemas: ReadonlyMap<string, NodeSchema>
   readonly diagnostics: readonly Diagnostic[]
   readonly resolve: SchemaResolver
+  /** Readable identity retained when a catalog declaration cannot be decoded. */
+  readonly unreadableNodes?: ReadonlyMap<string, { readonly displayName?: string; readonly pack?: string }>
   /**
    * Pack presentation table (Dinkster native only; ComfyUI V1 has no pack
    * provenance). Keys are the pack ids NodeSchema.pack refers to.
@@ -65,7 +68,7 @@ export interface SchemaRegistry {
   readonly composing?: true
 }
 
-export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
+export type FetchLike = (url: string, init?: RequestInit & { readonly expectedStatuses?: readonly number[] }) => Promise<Response>
 
 export type SubmitResult =
   | {
@@ -78,5 +81,6 @@ export type SubmitResult =
        * ExecutionRef stays the local handle; jobRef is the server identity.
        */
       readonly jobRef?: string
+      readonly submittedBy?: ExecutionSubmitter
     }
   | { readonly ok: false; readonly diagnostics: readonly Diagnostic[] }

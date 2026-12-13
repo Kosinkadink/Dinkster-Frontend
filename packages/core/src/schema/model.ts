@@ -12,7 +12,9 @@
  */
 
 import type { ReplacementRule } from '../replace/model.js'
+import type { ImportRule } from '../replace/import-model.js'
 import type { GraphDef, Json, NodeData } from '../format/document.js'
+import { t } from '../i18n/index.js'
 
 export type SchemaSource = 'v3' | 'v1' | 'subgraph'
 
@@ -306,6 +308,8 @@ export interface WidgetDescriptorSpec {
   readonly allowUpload?: true
   /** Source-named file, pair, directory or file-free option under exact grants. */
   readonly selection?: true
+  /** A mount-relative place whose members are read at run time. */
+  readonly place?: true
   readonly default?: unknown
   /** Controller slot (control_after_generate / control_after_refresh). */
   readonly controller?: 'after_generate' | 'after_refresh'
@@ -320,12 +324,21 @@ export interface WidgetDescriptorSpec {
   readonly remote?: RemoteSourceSpec
   /** Ordered choices authored on an occurrence, independently of its selected value. */
   readonly editableOptions?: true
+  /** Reserve static option labels in the node's automatic width. */
+  readonly fitOptions?: true
   /** With editableOptions: the hidden list<STRING> input the compiler fills with the authored options. */
   readonly optionsInput?: string
   /** Schema-declared text completion vocabulary (wire 36). */
   readonly textCompletions?: TextCompletionsSpec
   /** A text hint worked out in the field's scope, never a stored value. */
   readonly placeholder?: FormulaSpec
+  /** Number rows sharing one declared chain control. */
+  readonly chain?: {
+    readonly members: readonly string[]
+    readonly behavior: 'follow_picture' | 'keep_ratio' | 'share_number'
+  }
+  /** A known readout beside the zero label, never a stored value. */
+  readonly autoValue?: FormulaSpec
   /**
    * Fields declared as a formula the editor works out or a lookup the host
    * calls, in place of the literal in `options` or `textCompletions`. None of
@@ -451,7 +464,7 @@ export function widgetRepresentationChoices(spec: WidgetSpec, selected: string |
   return {
     choices: set.representations.map((representation) => ({ id: representation.id, label: representation.displayName || representation.id })),
     selected: chosen.id,
-    ...(rangeUnknown ? { note: 'Showing Number until the range is known.' } : {}),
+    ...(rangeUnknown ? { note: t('fieldSide.rangeUnknown') } : {}),
   }
 }
 
@@ -511,8 +524,20 @@ export interface LookupSpec {
   readonly args: readonly (string | FormulaSpec)[]
 }
 
-/** A number field's limits and offset that may be worked out. */
-export type LookedNumberField = 'min' | 'max' | 'step' | 'offset'
+export const UPSTREAM_SETTINGS = ['prompt', 'negative_prompt', 'seed', 'steps', 'cfg', 'sampler', 'scheduler', 'model'] as const
+export type UpstreamSetting = typeof UPSTREAM_SETTINGS[number]
+
+/** A generation setting the editor finds in the workflow feeding `input`, one of the node's own inputs. */
+export interface UpstreamSpec {
+  readonly upstream: UpstreamSetting
+  readonly input: string
+}
+
+export const isUpstreamSpec = (value: unknown): value is UpstreamSpec =>
+  typeof value === 'object' && value !== null && typeof (value as { upstream?: unknown }).upstream === 'string'
+
+/** A number field's constraints and presentation that may be worked out. */
+export type LookedNumberField = 'min' | 'max' | 'step' | 'offset' | 'precision' | 'unit'
 /** Widget fields that may be a formula or a lookup. */
 export type LookedWidgetField = 'options' | 'completions' | LookedNumberField
 
@@ -543,9 +568,11 @@ export interface StepSpec {
 /** A validation rule: a formula that must be true, its message, and an optional fix. */
 export interface RuleSpec {
   readonly check: FormulaSpec
-  readonly message: string
+  readonly message: Formulated<string>
   readonly fix: readonly StepSpec[]
   readonly fixLabel?: string
+  readonly severity?: 'error' | 'warning'
+  readonly automaticFix?: 'itemOutsideList'
 }
 
 // ---------------------------------------------------------------------------
@@ -567,7 +594,7 @@ interface PortSpecBase {
   readonly outer?: OuterScope
   readonly visibleWhen?: readonly ScopedVisibility[]
   /** Derived boundary row with no executable route; its pin is presentation only. */
-  readonly unavailable?: { readonly code: string; readonly message: string; readonly inactive?: true }
+  readonly unavailable?: { readonly code: string; readonly message: string; readonly inactive?: true; readonly construct?: true; readonly source?: { readonly graphId: string; readonly nodeId: string; readonly portId?: string; readonly direction?: 'input' | 'output' }; readonly choice?: { readonly node: string; readonly field: string; readonly option: string } }
   /** Alpha handling at this port; undefined is the default 'preserve'. */
   readonly alphaPolicy?: AlphaPolicy
   readonly maskPolarity?: MaskPolarity
@@ -603,6 +630,14 @@ export interface InputSpec extends PortSpecBase {
   readonly kind: 'input'
   readonly type: TypeExpr
   readonly optional: boolean
+  /** A boundary pin edits the kind stored on its shared inner node. */
+  readonly sharedKind?: {
+    readonly graphId: string
+    readonly nodeId: string
+    readonly construct: string
+    readonly selected?: string
+    readonly variants: readonly { readonly key: string; readonly type: TypeExpr }[]
+  }
   /** Derived boundary input forwarding an edit-time schema literal. */
   readonly outputSchemaSource?: true
   /** Declared record behind a promoted field selector, independent of its saved choice. */
@@ -612,8 +647,12 @@ export interface InputSpec extends PortSpecBase {
   /** The execution accepts storage-backed values directly (wire 39); true or omitted. */
   readonly acceptsStorage?: true
   readonly acceptsStream?: true
-  /** Consume a whole list of the declared type without element mapping or wrapping. */
-  readonly acceptsList?: true
+  /** The execution consumes recorded media edits without materializing them first. */
+  readonly acceptsEdits?: true
+  /** Consume a whole list of the declared type, or the named atom, without mapping or wrapping. */
+  readonly acceptsList?: true | string
+  /** The engine derives one value from this seed for each enclosing round. */
+  readonly seed?: true
   /** Widget backing; when present the input has a value unless connected. */
   readonly widget?: WidgetSpec
   /** A field shown as a pin until the user converts it (declared `pin_first`). */
@@ -638,6 +677,8 @@ export interface InputSpec extends PortSpecBase {
   readonly lazy?: true
   /** Execution binding for a staged Comfy source filename (wire 22). */
   readonly sourceFilename?: SourceFilenameSpec
+  /** The ordinary node that reads a media file tap for a content consumer. */
+  readonly fileReader?: { readonly nodeType: string; readonly input: string; readonly output: string }
   /** Stored and executed, never shown. */
   readonly hidden?: true
   /** Steps the host applies together with the user's own change of this field; kept as declared. */
@@ -655,10 +696,17 @@ export interface InputSpec extends PortSpecBase {
   readonly disabledReason?: Formulated<string>
   /**
    * The value used while nothing is stored for this field: a formula the
-   * editor works out, or a lookup. A field that declares it always has a
-   * default, used when the value cannot be worked out.
+   * editor works out, or a lookup. A field that declares one of those always
+   * has a default, used when the value cannot be worked out. An upstream
+   * setting is found by the editor in the workflow feeding one of the node's
+   * inputs; its field has no default and is left out of a run when nothing
+   * is found.
    */
-  readonly automatic?: FormulaSpec | LookupSpec
+  readonly automatic?: FormulaSpec | LookupSpec | UpstreamSpec
+  /** Store this list input's known count with its causing edit, never from a run. */
+  readonly listCountOf?: string
+  /** The runtime default safely handles facts deferred until execution. */
+  readonly automaticFallbackSafe?: boolean
   /**
    * Set by elaboration, never declared: the flattened id of the field drawn
    * before this one on a line of several fields.
@@ -676,14 +724,16 @@ export interface SourceFilenameSpec {
 export const effectiveAbsentPolicy = (spec: InputSpec): AbsentPolicy =>
   spec.onAbsent ?? (spec.optional ? 'omit' : 'skip')
 
-/** One selected asset that can estimate an output before execution. */
+/** A value the node holds that can estimate an output before execution. */
 export interface OutputRepresents {
-  /** Top-level asset-widget input carrying the selected asset. */
+  /** Top-level asset-widget input carrying the selected asset, or a state row holding a value drawn in the node. */
   readonly input: string
-  /** Client-side conversion from the selected asset to the output. */
+  /** Client-side conversion from the held value to the output. */
   readonly rendition: string
   /** Required choice selections for which the representation is sound. */
   readonly applies?: Readonly<Record<string, readonly string[]>>
+  /** The node states where the representation is sound; elaboration keeps it only where this is true. */
+  readonly when?: FormulaSpec
 }
 
 /** True when this frontend can render the declared output rendition. */
@@ -703,10 +753,18 @@ export interface OutputKnownValue {
   readonly limits?: Readonly<Partial<Record<KnownValueLimit, string>>>
 }
 
+/** A top-level output preserves a list input's count or sums a joining group's contributions. */
+export interface OutputListCount {
+  readonly input: string
+  readonly group?: string
+}
+
 /** An output pin. Inside a group member or an option it exists only with it. */
 export interface OutputSpec extends PortSpecBase {
   readonly kind: 'output'
   readonly type: TypeExpr
+  /** Top-level independent value group whose first present member binds this variable. */
+  readonly typeFromFirst?: string
   /** Set by elaboration, never declared: its `visible` is false. Still part of the run. */
   readonly hidden?: true
   readonly isList?: boolean
@@ -730,8 +788,12 @@ export interface OutputSpec extends PortSpecBase {
   readonly knownValue?: OutputKnownValue
   /** Display-only estimate over held inputs, never an exact known value. */
   readonly mirror?: FormulaSpec
-  /** Layout only: on a subgraph node, never share the line of the input pin above. */
+  /** Layout only: keep a native output at its declared position on a separate row. */
   readonly ownRow?: true
+  /** Pre-run media facts over held inputs, never values sent for execution. */
+  readonly mediaFacts?: Readonly<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', FormulaSpec>>>
+  /** Declared list count or count formula; file-derived answers remain estimates. */
+  readonly listCount?: number | OutputListCount | FormulaSpec
 }
 
 /** A stored value with no pin and no field, written by an editor or an action. */
@@ -887,6 +949,7 @@ export interface GroupSpec {
 export interface OptionSpec {
   readonly key: string
   readonly label?: string
+  readonly info?: string
   readonly rows: readonly OptionRow[]
 }
 
@@ -900,6 +963,8 @@ export interface UseSpec {
   readonly widget?: WidgetSpec | null
   readonly default?: unknown
   readonly required?: boolean
+  /** For an input: replace its edit steps here; an empty list clears them. */
+  readonly onEdit?: readonly StepSpec[]
   /** For a shared choice: which of its option keys are offered here. */
   readonly only?: readonly string[]
   /** For a shared choice: overrides of rows inside it, by id. */
@@ -915,6 +980,7 @@ export interface ChoiceSpec {
   readonly displayName?: Formulated<string>
   readonly tooltip?: Formulated<string>
   readonly visible?: Formulated<boolean>
+  readonly disabled?: Formulated<boolean>
   readonly options: readonly OptionSpec[]
   /** Rows more than one option uses, declared once and named by `UseSpec`. */
   readonly shared: readonly BodyRow[]
@@ -935,6 +1001,8 @@ export interface VariantSpec {
   readonly key: string
   readonly type: TypeExpr
   readonly rows: readonly BodyRow[]
+  /** This variant consumes recorded media edits without materializing them first. */
+  readonly acceptsEdits?: true
   readonly tooltip?: string
 }
 
@@ -951,9 +1019,11 @@ export interface TypeChoiceSpec {
   /** Rows every variant has. */
   readonly rows: readonly BodyRow[]
   readonly required: boolean
+  /** The selected input consumes recorded media edits without materializing them first. */
+  readonly acceptsEdits?: true
   /** Node-level type variable bound by the chosen variant. */
   readonly typeVariable?: string
-  /** On a subgraph node that shows it whole: the variant the definition picks, used while the node stores none. */
+  /** The variant used while the node stores none. */
   readonly default?: string
   readonly outer?: OuterScope
   readonly visibleWhen?: readonly ScopedVisibility[]
@@ -980,6 +1050,12 @@ export interface DescribedSpec {
   readonly visibleWhen?: readonly ScopedVisibility[]
 }
 
+/** Position only; the preview's value decides whether it is a row or a section. */
+export interface PreviewSpec {
+  readonly kind: 'preview'
+  readonly id: string
+}
+
 export type BodyRow =
   | InputSpec
   | OutputSpec
@@ -993,6 +1069,7 @@ export type BodyRow =
   | ChoiceSpec
   | TypeChoiceSpec
   | DescribedSpec
+  | PreviewSpec
 
 /** The rows of one scope with the rows of its sections and lines in their place. */
 export function scopeRowsOf(rows: readonly OptionRow[]): readonly OptionRow[] {
@@ -1187,8 +1264,6 @@ export const selectedMember = (
   return undefined
 }
 
-export type SelectorBranchDisplay = 'active' | 'inactive' | 'neutral'
-
 export type ExecutionArm = 'native' | 'comfyui'
 
 export type MirrorKind = 'expression' | 'glsl'
@@ -1324,6 +1399,8 @@ export interface NodeSchema {
   readonly deprecation?: DeprecationInfo
   /** Rules shipped by the successor; source node schemas need not be served. */
   readonly replacements?: readonly ReplacementRule[]
+  /** Foreign workflow rewrites, excluded from native document migrations. */
+  readonly importRules?: readonly ImportRule[]
   /** Explicit search demotion; omitted = normal. See searchVisibilityOf. */
   readonly searchVisibility?: SearchVisibility
   readonly experimental?: boolean
@@ -1340,26 +1417,6 @@ export interface NodeSchema {
 export function schemaForEditorRole(schemas: Iterable<NodeSchema>, role: string): NodeSchema | undefined {
   const matches = [...schemas].filter((schema) => schema.editorRole === role)
   return matches.length === 1 ? matches[0] : undefined
-}
-
-/**
- * Derive display treatment from the STORED pick: the picked member is active
- * and the others inactive. `members` are the node's member input ids in
- * stored order. A pick the server would refuse is neutral: the server remains
- * authoritative for value validation, and the canvas must not guess which
- * branch will run.
- */
-export const selectorBranchDisplay = (
-  schema: NodeSchema,
-  values: Readonly<Record<string, unknown>>,
-  members: readonly string[],
-): Readonly<Record<string, SelectorBranchDisplay>> | undefined => {
-  const selector = schema.selector
-  if (selector === undefined) return undefined
-  const picked = selectedMember(selector, members, values[selector.input])
-  return Object.fromEntries(
-    members.map((member) => [member, picked === undefined ? 'neutral' : member === picked ? 'active' : 'inactive']),
-  )
 }
 
 /**
@@ -1382,7 +1439,7 @@ export const inputsOf = (s: NodeSchema): readonly InputSpec[] =>
 export const outputsOf = (s: NodeSchema): readonly OutputSpec[] =>
   scopeRowsOf(s.body).filter((row): row is OutputSpec => row.kind === 'output')
 export const hasPreviewSurface = (s: NodeSchema): boolean =>
-  s.emitsPreviews === true || outputsOf(s).some((output) => output.preview === true)
+  s.emitsPreviews === true || allRowsOf(s.body).some((row) => row.kind === 'output' && row.preview === true)
 
 /** Every row of the body at any depth, boxes before the rows they hold. */
 export function allRowsOf(rows: readonly OptionRow[]): readonly OptionRow[] {
@@ -1423,6 +1480,21 @@ export const isComboWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
 export const isAssetWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
   spec.widget?.widgetType === 'ASSET'
 
+/** File rows draw their content type, not their stored file reference. */
+export const fileRowPinType = (spec: InputSpec): TypeExpr => {
+  if (spec.fileReader === undefined) return spec.type
+  const content = spec.type.kind === 'list' ? spec.type.element : spec.type
+  if (content.kind !== 'union') return spec.type
+  const type: TypeExpr = { kind: 'concrete', name: content.names.find((name) => name !== 'ASSET')! }
+  return spec.type.kind === 'list' ? { kind: 'list', element: type } : type
+}
+
+/** The stored value of a file row: a file, or a list of files; other inputs store their declared type. */
+export const fileRowLiteralType = (spec: { readonly type: TypeExpr; readonly fileReader?: InputSpec['fileReader'] | undefined }): TypeExpr => spec.fileReader === undefined
+  ? spec.type
+  : spec.type.kind === 'list' ? { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } }
+    : { kind: 'concrete', name: 'ASSET' }
+
 /** A widget edited as a number field: INT or FLOAT. */
 export const isNumberWidget = (widget: Pick<WidgetSpec, 'widgetType'> | undefined): boolean =>
   widget?.widgetType === 'INT' || widget?.widgetType === 'FLOAT'
@@ -1431,5 +1503,5 @@ export const isImageAssetInput = (spec: InputSpec): boolean => {
   const type = canonicalTypeIdOf(spec.type)
   return spec.hidden !== true && isAssetWidgetInput(spec) &&
     (type === 'asset<IMAGE>' || type === 'asset<comfy.IMAGE>' ||
-      (type === 'ASSET' && spec.widget?.kind === 'media/image'))
+      ((type === 'ASSET' || spec.fileReader !== undefined) && spec.widget?.kind === 'media/image'))
 }

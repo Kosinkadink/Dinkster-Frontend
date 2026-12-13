@@ -9,17 +9,18 @@ const paletteEntry = (type: string, name: string, category: string, pack: string
 })
 
 describe('transient palette preview node', () => {
-  it('uses schema defaults and the first combo option without touching external state', () => {
+  it('holds only declared defaults, as a placed node does, without touching external state', () => {
     const schema: NodeSchema = {
       type: 'PreviewNode', displayName: 'Preview Node', category: 'test', source: 'v3', isOutputNode: false,
       body: [
         { kind: 'input', id: 'count', optional: false, type: { kind: 'concrete', name: 'INT' }, widget: { widgetType: 'INT', options: {}, default: 3 } },
-        { kind: 'input', id: 'mode', optional: false, type: { kind: 'concrete', name: 'STRING' }, widget: { widgetType: 'COMBO', options: { options: ['fast', 'slow'] } } },
+        { kind: 'input', id: 'mode', optional: false, type: { kind: 'concrete', name: 'STRING' }, widget: { widgetType: 'COMBO', options: { options: [{ value: 'fast', label: 'Fast' }, 'slow'] } } },
       ],
     }
     const node = transientPreviewNode(schema)
 
-    expect(node).toMatchObject({ type: 'PreviewNode', title: 'Preview Node', values: { count: 3, mode: 'fast' } })
+    expect(node).toMatchObject({ type: 'PreviewNode', title: 'Preview Node', values: { count: 3 } })
+    expect(node.values).not.toHaveProperty('mode')
     expect(schema.body[1]).not.toHaveProperty('value')
 
     const preview = palettePreviewLayout(schema, defaultTokens, (text) => text.length * 8, () => undefined)

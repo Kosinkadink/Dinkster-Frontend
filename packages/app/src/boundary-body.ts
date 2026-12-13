@@ -132,16 +132,6 @@ export function changeSection(
   })
 }
 
-/** The body with one output's own-row setting turned on or off. */
-export function setOwnRow(entries: readonly BoundaryEntry[], id: string, ownRow: boolean): BoundaryEntry[] {
-  return entries.map((entry): BoundaryEntry => {
-    if (entry.kind === 'section') return { ...entry, rows: setOwnRow(entry.rows, id, ownRow) }
-    if (entry.kind !== 'output' || entry.id !== id) return entry
-    const { ownRow: _ownRow, ...rest } = entry
-    return ownRow ? { ...rest, ownRow: true } : rest
-  })
-}
-
 const sectionIds = (entries: readonly BoundaryEntry[]): string[] =>
   entries.flatMap((entry) => entry.kind === 'section' ? [entry.id, ...sectionIds(entry.rows)] : [])
 
@@ -164,7 +154,7 @@ export function arrangeBody(entries: readonly BoundaryEntry[]): Json[] {
   return entries.map((entry): Json => {
     if (entry.kind === 'button') return { kind: 'button', id: entry.id }
     if (entry.kind === 'input') return { kind: 'input', id: entry.id }
-    if (entry.kind === 'output') return { kind: 'output', id: entry.id, ...(entry.ownRow === true ? { ownRow: true } : {}) }
+    if (entry.kind === 'output') return { kind: 'output', id: entry.id }
     if (entry.kind === 'line') return { kind: 'line', rows: entry.rows.map((row) => ({ kind: 'input', id: row.id })) }
     return {
       kind: 'section',

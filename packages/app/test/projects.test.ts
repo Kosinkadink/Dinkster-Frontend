@@ -4,6 +4,7 @@ import { openProjectEditor } from '../src/project-editor.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
 import seedSubgraph from '../../core/fixtures/workflows/seed-subgraph.json'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
+import { RecentDocuments } from '../src/recent-documents.js'
 import { DEFAULT_PROJECT_ID, initializeProjectScope, migrateBrowserProjects, projectIdFromSearch, PROJECTS_KEY, scopedSharedName, scopedStorageKey } from '../src/projects.js'
 
 function storage(seed?: string): Storage {
@@ -66,6 +67,53 @@ describe('browser project registration', () => {
     expect(store.getItem('dinkster.p.p-film.openTabs')).toBe('local draft')
   })
 
+  it('discards retired browser projects and their state before opening an editor, keeping other projects', async () => {
+    const store = storage(JSON.stringify({ v: 1, projects: [
+      { id: 'p-film', name: 'Old film', createdAt: 17 },
+      { id: 'p-photo', name: 'Photo', createdAt: 29 },
+    ] }))
+    store.setItem('dinkster.p.p-film.openTabs', 'old film draft')
+    store.setItem('dinkster.person.alice.p.p-film.settings', 'old settings')
+    store.setItem('dinkster.p.p-photo.openTabs', 'photo draft')
+    store.setItem('dinkster.openTabs', 'default draft')
+    vi.stubGlobal('localStorage', store)
+    vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
+    const registered = new Map<string, string>()
+    let unavailable = true
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const path = new URL(String(input), 'http://test').pathname
+      if (path === '/api/projects' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { id: string; name: string; browserImport?: boolean }
+        if (body.browserImport && body.id === 'p-film') return new Response('{}', { status: 410 })
+        if (body.id === 'p-photo' && unavailable) return new Response('{}', { status: 503 })
+        registered.set(body.id, body.name)
+        return Response.json({ project: { id: body.id, name: body.name, created: '2026-11-18T12:34:56Z', revision: 1, deleted: false } })
+      }
+      if (path === '/api/principals') return Response.json([{ principalId: 'local', kind: 'human', self: true, categories: {} }])
+      if (path === '/api/library') return Response.json({ records: [] })
+      return new Response('{}', { status: 404 })
+    })
+    let app: AppState | undefined
+    try {
+      await expect(openProjectEditor('p-film')).rejects.toThrow()
+      expect(store.getItem('dinkster.p.p-film.openTabs')).toBe('old film draft')
+      expect(store.getItem(PROJECTS_KEY)).not.toBeNull()
+      unavailable = false
+      app = await openProjectEditor('p-film')
+      expect(scopedStorageKey('dinkster.openTabs')).toBe('dinkster.openTabs')
+      expect(registered.get('p-photo')).toBe('Photo')
+      expect(registered.has('p-film')).toBe(false)
+      expect(store.getItem(PROJECTS_KEY)).toBeNull()
+      expect(store.getItem('dinkster.p.p-film.openTabs')).toBeNull()
+      expect(store.getItem('dinkster.person.alice.p.p-film.settings')).toBeNull()
+      expect(store.getItem('dinkster.p.p-photo.openTabs')).toBe('photo draft')
+      expect(app.tabs.get().map((tab) => tab.title)).toEqual(['Untitled'])
+    } finally {
+      app?.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each(['abort', 'concurrent edit', 'unreadable project', 'retired connection'])('keeps the original browser records on %s', async (reason) => {
     const original = JSON.stringify({ v: 1, projects: reason === 'unreadable project' ? [{ id: 'INVALID' }] : [] })
     const store = storage(original)
@@ -83,6 +131,28 @@ describe('browser project registration', () => {
 })
 
 describe('project scope', () => {
+  it('remembers at most five recent saved documents across reloads without mixing projects or backends', () => {
+    vi.stubGlobal('localStorage', storage())
+    try {
+      initializeProjectScope('p-film')
+      const recent = new RecentDocuments()
+      for (let index = 0; index < 6; index++) recent.remember({
+        kind: index === 5 ? 'board' : 'workflow', recordId: `r${index}`, baseUrl: '', title: `Document ${index}`,
+      })
+      expect(new RecentDocuments().entries.get().map((entry) => entry.title)).toEqual([
+        'Document 5', 'Document 4', 'Document 3', 'Document 2', 'Document 1',
+      ])
+      recent.remember({ kind: 'workflow', recordId: 'r3', baseUrl: '', title: 'Renamed workflow' })
+      recent.remember({ kind: 'workflow', recordId: 'r3', baseUrl: 'http://another-engine', title: 'Other engine' })
+      expect(new RecentDocuments().entries.get().map((entry) => entry.title)).toEqual([
+        'Other engine', 'Renamed workflow', 'Document 5', 'Document 4', 'Document 2',
+      ])
+      initializeProjectScope('p-photo')
+      expect(new RecentDocuments().entries.get()).toEqual([])
+      initializeProjectScope('p-film')
+      expect(new RecentDocuments().entries.get()[2]?.kind).toBe('board')
+    } finally { vi.unstubAllGlobals() }
+  })
 
   it('reads and validates the project id from a window URL', () => {
     expect(projectIdFromSearch('?dinksterProject=p-alpha')).toBe('p-alpha')
@@ -109,11 +179,17 @@ describe('opening a project editor', () => {
     let basicProject = 'p-film'
     let otherProject = 'p-film'
     let basicExists = true
+    let savedNames: string[] = []
     vi.stubGlobal('fetch', async (input: string) => {
       const url = new URL(String(input), 'http://test')
       if (url.pathname === '/api/principals') return Response.json([
         { principalId: person, kind: 'human', self: true, categories: {} },
       ])
+      if (url.pathname === '/api/library') return Response.json({ records: savedNames.map((name, index) => ({
+        id: `saved-${index}`, scope: 'local', project: url.searchParams.get('project'), name,
+        digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE,
+        labels: ['workflow'], created: 1, modified: 2, revision: 1,
+      })) })
       if (url.pathname.startsWith('/api/library/')) {
         const basic = url.pathname.endsWith('/basic')
         if (basic && !basicExists) return new Response('{}', { status: 404 })
@@ -140,6 +216,12 @@ describe('opening a project editor', () => {
     }
     try {
       blank(await open('alice', 'p-film'))
+      savedNames = ['Untitled', 'Untitled 3']
+      expect((await open('bob', 'p-gaps')).tabs.get().map((tab) => tab.title)).toEqual(['Untitled 2'])
+      savedNames.push('Untitled 2')
+      expect((await open('bob', 'p-gaps')).tabs.get().map((tab) => tab.title)).toEqual(['Untitled 2'])
+      savedNames = []
+      blank(await open('alice', 'p-film'))
       await app!.openFromLibrary('basic', 'local')
       await app!.openFromLibrary('other', 'local')
       app!.activeTabId.set(seedBasic.lineage)
@@ -153,7 +235,7 @@ describe('opening a project editor', () => {
       await app!.openFromLibrary('other', 'local')
       expect((await open('alice', 'p-film')).tabs.get().map((tab) => tab.title)).toEqual(['Film workflow'])
       expect((await open('alice', 'p-photo')).tabs.get().map((tab) => tab.title)).toEqual(['Other workflow'])
-      app!.createWorkflow()
+      await app!.createWorkflow()
       blank(await open('alice', 'p-photo'))
       basicExists = false
       blank(await open('alice', 'p-film'))
@@ -168,7 +250,7 @@ describe('opening a project editor', () => {
       expect((await app!.dispatchTo(edited, { command: 'node.setTitle', params: {
         graphId: edited.store.doc.root, nodeId: 'n0', title: 'Unsaved film edit',
       } })).ok).toBe(true)
-      const draft = app!.createWorkflow()
+      const draft = await app!.createWorkflow()
       expect((await app!.dispatchTo(draft, { command: 'node.add', params: {
         graphId: draft.store.doc.root, type: 'TestNode', position: { x: 13, y: 29 },
       } })).ok).toBe(true)

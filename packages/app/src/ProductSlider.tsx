@@ -9,12 +9,15 @@ export function ProductSlider(props: {
   readonly ariaLabelledBy?: string
   readonly class?: string
   readonly disabled?: boolean
+  /** Home and End can select a boundary even when its value is unchanged. */
+  readonly repeatBoundaryInput?: boolean
   readonly onInput: (value: number) => void
-  readonly onCommit?: (value: number) => void
+  readonly onCommit?: (value: number, previousValue: number) => void
 }) {
   const [value, setValue] = createSignal(props.value)
   const [pointerFocus, setPointerFocus] = createSignal(false)
   let track: HTMLDivElement | undefined
+  let rail: HTMLSpanElement | undefined
   let dragging = false
   let dragStartValue = props.value
 
@@ -28,22 +31,24 @@ export function ProductSlider(props: {
     () => [props.value, props.min, props.max] as const,
     ([next]) => setValue(Math.min(props.max, Math.max(props.min, next))),
   ))
-  const update = (candidate: number): number | undefined => {
+  const update = (candidate: number, repeat = false): number | undefined => {
     if (props.disabled === true) return undefined
     const next = normalize(candidate)
-    if (next === value()) return undefined
+    if (next === value() && !repeat) return undefined
     setValue(next)
     props.onInput(next)
     return next
   }
   const updatePointer = (event: PointerEvent): void => {
-    if (!track) return
-    const rect = track.getBoundingClientRect()
+    if (!rail) return
+    // The rail, not the whole control: a host may inset the rail so the thumb stays whole at its ends.
+    const rect = rail.getBoundingClientRect()
     if (rect.width <= 0) return
     update(props.min + Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)) * (props.max - props.min))
   }
   const keydown: JSX.EventHandlerUnion<HTMLDivElement, KeyboardEvent> = (event) => {
     setPointerFocus(false)
+    const previousValue = value()
     const changes: Record<string, number | undefined> = {
       ArrowRight: unit(),
       ArrowUp: unit(),
@@ -56,15 +61,15 @@ export function ProductSlider(props: {
     if (change !== undefined) {
       event.preventDefault()
       const next = update(value() + change)
-      if (next !== undefined) props.onCommit?.(next)
+      if (next !== undefined) props.onCommit?.(next, previousValue)
     } else if (event.key === 'Home') {
       event.preventDefault()
-      const next = update(props.min)
-      if (next !== undefined) props.onCommit?.(next)
+      const next = update(props.min, props.repeatBoundaryInput)
+      if (next !== undefined) props.onCommit?.(next, previousValue)
     } else if (event.key === 'End') {
       event.preventDefault()
-      const next = update(props.max)
-      if (next !== undefined) props.onCommit?.(next)
+      const next = update(props.max, props.repeatBoundaryInput)
+      if (next !== undefined) props.onCommit?.(next, previousValue)
     }
   }
   const percent = (): number => props.max > props.min ? ((value() - props.min) / (props.max - props.min)) * 100 : 0
@@ -101,14 +106,14 @@ export function ProductSlider(props: {
         event.stopPropagation()
         dragging = false
         track?.releasePointerCapture?.(event.pointerId)
-        if (value() !== dragStartValue) props.onCommit?.(value())
+        if (value() !== dragStartValue) props.onCommit?.(value(), dragStartValue)
       }}
       onPointerCancel={() => {
         dragging = false
         if (props.onCommit !== undefined) setValue(props.value)
       }}
     >
-      <span class="product-slider-rail" aria-hidden="true">
+      <span ref={rail} class="product-slider-rail" aria-hidden="true">
         <span class="product-slider-fill" style={{ width: `${percent()}%` }} />
         <span class="product-slider-thumb" style={{ left: `${percent()}%` }} />
       </span>

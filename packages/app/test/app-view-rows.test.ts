@@ -112,7 +112,7 @@ describe('buildParamRows', () => {
       const schema = resolveBoundarySample(type)
       return schema?.type === 'Boundary sample' ? { ...schema, body: schema.body.map((row) =>
         row.kind === 'described' ? { ...row, fixedIds: false, kinds: [...row.kinds, {
-          kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+          kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'MOUNT' }, optional: false,
           widget: { widgetType: 'MOUNT', options: {}, default: 'kind mount' },
         } as InputSpec] } : row) } : schema
     }
@@ -353,7 +353,7 @@ describe('buildParamRows', () => {
       ...detail.boundary!.body.filter((row) => !('id' in row && row.id === 'mode')),
       { kind: 'input', id: 'caption', promoted: true, binds: { kind: 'port', node: 'sample', port: 'mode.text' } },
     ] } })
-    Object.assign(detail.nodes.sample!, { dynamic: { ...detail.nodes.sample!.dynamic, mode: { selected: 'text' } } })
+    Object.assign(detail.nodes.sample!, { dynamic: { ...detail.nodes.sample!.dynamic, mode: { selected: 'text' }, source: { selected: 'image' } } })
     if (depth === 2) {
       const portrait = document.graphs.portrait!
       Object.assign(portrait, { boundary: { body: [
@@ -475,10 +475,7 @@ describe('buildParamRows', () => {
       ]) dispatch('params.expose', { graphId: 'root', nodeId, inputId })
       const rows = (document = store.doc) => buildParamRows(document, resolveBoundarySample)
       const values = () => rows().map((row) => live(row).value)
-      expect(rows().filter((row) => row.kind === 'stale').map((row) => row.entry)).toEqual([
-        { graphId: 'root', nodeId: 'first', inputId: 'source.gain' },
-        { graphId: 'root', nodeId: 'second', inputId: 'source.gain' },
-      ])
+      expect(values()).toEqual([0.2, 0.4, 'first caption', 0.6, 0.8, 0.9, 'second caption', 0.3])
       for (const nodeId of ['first', 'second']) dispatch('link.connect', {
         graphId: 'root', from: port('maskB', 'mask'), to: port(nodeId, 'source'),
       })
@@ -1061,6 +1058,17 @@ describe('buildPreviewRows', () => {
         mediaKind: 'image',
       },
     })
+  })
+
+  it('names a preview by its display name, never its stored type name', () => {
+    const named = (type: string): NodeSchema | undefined =>
+      type === 'Sink' ? { ...schemas['Sink']!, displayName: 'Sink node' } : resolve(type)
+    const card = (label?: string) => buildPreviewRows(doc({
+      exposedPreviews: [{ graphId: 'g0', nodeId: 'sink', ...(label === undefined ? {} : { label }) }],
+    }), named, rendererFor)[0]
+
+    expect(card()).toMatchObject({ kind: 'candidate', label: 'Sink node', context: undefined })
+    expect(card('Result')).toMatchObject({ kind: 'candidate', label: 'Result', context: 'Sink node' })
   })
 
   it('retains entries for missing graphs and nodes as stale rows', () => {

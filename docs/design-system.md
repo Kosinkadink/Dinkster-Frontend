@@ -37,17 +37,13 @@ from that vector and packages the 16-256px PNGs into ICO without resizing.
 ## Source of truth
 
 The dark palette uses cyan-tinted greys: canvas `#0E1414`, panel `#141C1D`,
-raised `#1E292A`, hover `#283537`, pressed `#324143`, and subtle border `#324143`
-(the light theme's pressed is `#D3D9DE`, one step past its hover `#E4E8EC`). The frame role
-is `#090D0D`, exposed as `surface.frame` and `--dinkster-surface-frame`.
-The active workflow tab's top tint, `rgba(120, 205, 210, 0.08)` in both
-themes, is the translucent `interaction.activeTabTint`
+raised `#1E292A`, hover `#283537`, pressed `#324143`, and subtle border `#324143`.
+The frame role is `#090D0D`, exposed as `surface.frame` and `--dinkster-surface-frame`.
+The active workflow tab's top tint, `rgba(120, 205, 210, 0.08)`, is the translucent `interaction.activeTabTint`
 (`--dinkster-interaction-active-tab-tint`); it is not a surface, because text
 never sits on it alone.
-Light-theme colors remain unchanged. The app grid uses the light palette's
-`#D3D9DE` dots rather than retaining the dark constructor color. Queued and
-skipped node outlines keep their existing light values through dedicated
-palette entries.
+Light-theme colors remain unused source data. Queued and skipped node outlines
+use dedicated palette entries.
 
 `branding/tokens/dinkster-colors.json` owns the dark/light palette and brand
 identity values. `dinkster-components.json` beside it owns spacing, typography,
@@ -120,7 +116,7 @@ workflow tabs and confirms closing dirty pages. Pages remain session-only;
 context's `replaceWithWorkflow(tab)` takes the real tab returned by a workflow
 open and retains the page's position in its editor group, including splits.
 
-The Canvas pages include Tabs at controls and content zoom in both themes:
+The Canvas pages include Tabs at controls and content zoom in dark:
 the subgraph mark in the title bar, tabs above and below the node, crowded
 icon strips and an overflow count, on open and minimized nodes. Hover reveals
 a strip's words; clicking a tab or overflow opens its full details. The tab
@@ -168,7 +164,16 @@ every core tab once.
   settling). Both default to rise; callers do not need to choose an arrival.
   Reduced motion disables both animations.
   `pending` covers the whole read, `value` retains the previous answer during
-  refresh, and `error` exposes a failed read. A newer `load` supersedes an older
+  refresh, and `error` retains a failed read's message during a same-scope retry
+  until success replaces it. `ProductRetryButton` owns Try again with a
+  counterclockwise arrow and a visible outline; inside canvas nodes it uses
+  the arrow alone with a Try again tooltip. Pending keeps the message, words
+  and button position, disables another press and replaces the arrow with a
+  spinner. Another failure restores the same action without counts or new
+  words. Refresh uses a clockwise arrow for an unbroken list; Check again
+  re-examines the computer. Named operations such as Run again, Restart engine,
+  Upload again and Sign in again keep their names.
+  A newer `load` supersedes an older
   completion; Solid owner disposal cancels timers and ignores late answers.
   A project list can use `ProductProjectListHeader` with an `id` outside the
   loading region and `ProductProjectRows` with that `labelledBy` inside it;
@@ -178,7 +183,8 @@ every core tab once.
   refresh completion; render functions instead replace the complete answer.
   Project fact values also accept these shared answer regions.
 - `ProductButton` names `intent` as add/remove/neutral and `fill` as
-  solid/outline, and accepts native button attributes. `ProductIconButton` is
+  solid/outline, and accepts native button attributes. The default `outline`
+  API value draws a dim filled body without an outline. `ProductIconButton` is
   the quiet, square icon-only control with a required accessible label and the
   same attributes. A pressed icon-only toggle uses cyan without a box or fill;
   its keyboard focus ring remains visible. It uses the label as a native title
@@ -202,7 +208,7 @@ every core tab once.
   messages are off; field problems are shown by `ProductField`.
   Changing to another record mounts a new form.
 - `ProductMenu` owns click, outside-click, focus-leave and Escape dismissal,
-  keyboard item movement and opener focus restoration; optional `filter={{ label, placeholder }}` opens with a shared text field that matches item labels case-insensitively. The first enabled match is highlighted; Up/Down move that highlight and Enter selects, while focus stays in the field. Descriptions do not affect matches, Home/End retain text editing in the field, and reopening clears the query. `fill="quiet"` gives its text trigger the shared borderless quiet fill and retains its hover fill while open, while absent preserves the outlined trigger. Items keep their buttons
+  keyboard item movement and opener focus restoration; optional `filter={{ label, placeholder }}` opens with a shared text field that matches item labels case-insensitively. The first enabled match is highlighted; Up/Down move that highlight and Enter selects, while focus stays in the field. Descriptions do not affect matches, Home/End retain text editing in the field, and reopening clears the query. `fill="quiet"` gives its text trigger the shared borderless quiet fill and retains its hover fill while open, while absent preserves the dim filled trigger. Items keep their buttons
   by position, so a host that passes new item objects while the menu is open
   (a count arriving) does not move focus or close it. Disabled items are
   skipped; a disabled-only menu remains keyboard-dismissable. The menu aligns
@@ -240,8 +246,8 @@ every core tab once.
   Escape dismissal, keyboard focus wrapping and opener restoration for apps;
   while `pending` it cannot be dismissed, however often Escape is pressed.
 - `ProductList`/`ProductListRow` and `ProductTable` provide bordered data surfaces.
-  Page empty states use `ProductPanelMessage` at the first row's inset. The
-  app-local `ProductEmptyState` adapts its title, hint and action to that block.
+  The app-local `ProductEmptyState` draws plain dim text without a box, with a
+  full stop between its title and hint; optional actions remain available.
   `ProductDialogEmptyState` preserves centered messages only inside dialogs.
   `ProductLoading` is one status region with its label;
   `ProductRunIcon` keeps a supplied Lucide kind icon visible while running,
@@ -262,7 +268,14 @@ every core tab once.
   contain shared links. `ProductCodeBlock` preserves selectable multiline text
   and wraps long values without widening the page. `ProductCopyValue` adds a
   neutral Copy button, holds it pending until the clipboard write finishes,
-  and shows a dismissible error on refusal. Its caller owns success feedback
+  and uses `ProductCopyButton` for transient feedback without reflow. On refusal
+  the button reads Copy failed for two seconds, then returns to its normal
+  label; its copy icon stays. Icon-only copy controls show that label without
+  hover and use a check for two seconds on success. No failure banner is added.
+  Worded controls reserve their widest state label. Copy menu items close before
+  the clipboard result; refusal shows the same small label by a surviving trigger
+  for two seconds, or an ordinary short error toast if there is no visible trigger.
+  Its caller owns success feedback
   through `onCopied` and must discard show-once secrets when the page leaves;
   the component stores nothing. `ProductDisclosure` uses native details/summary
   keyboard behavior for inactive history, initially closed unless `open`.
@@ -363,9 +376,9 @@ artifact is built; the Python service does not need Node to consume it.
 
 ## App semantic projection
 
-The document's `data-theme="light"` selects the light CSS projection; dark
-is the default. Settings -> Dinkster -> Theme switches both DOM and canvas
-chrome immediately and persists across startup and Desktop preparation.
+The app, desktop About and gallery use dark appearance regardless of system,
+stored settings or URL theme choices. There is no theme setting. Light token
+values remain unused source data; restoring light appearance requires a new issue.
 Primary actions use cyan with ink text, never white text on
 cyan. Semantic danger reads the theme's danger entry, not identity coral.
 Status foregrounds use their semantic status colors on panel surfaces.
@@ -549,9 +562,8 @@ The output descriptor editor uses compact `ProductButton` actions,
 containers. The editor retains draft commits, profile probing, read-only
 metadata, exact stored JSON and stale-link disconnection behavior.
 
-Disabled primary buttons use the neutral raised surface and secondary text
-without fading their labels. The missing accent fill distinguishes them from
-enabled primary actions while keeping the action name readable in both themes.
+Disabled primary buttons keep their accent body and fade as a whole, like every
+dimmed button, so the main action stays recognisable while it is not ready.
 
 | Primitive            | Contract                                                                                                                                          | Adopted surfaces                                                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -577,7 +589,7 @@ The raw-control baseline after these adoptions is 441 controls, 70 inline-style
 attributes and 423 CSS color/radius literals. The largest remaining control
 surfaces are App view (60), Canvas host overlays (39), Image document's editor
 controls outside its converted empty state (36), App shell (20), Executed image
-viewer (18), Compositor editor (15), Runtime settings (13), and Video edit,
+viewer (18), Compositor editor (15), Runtime settings (13), and
 Output descriptor and Combo editor (12 each). Their counts may shrink but may
 not grow. This inventory is a migration queue, not a second component system.
 
@@ -603,31 +615,37 @@ elevation or motion tokens. DOM surfaces consume the generated
 
 A control's fill gets stronger at each step: at rest, under the pointer
 (`interaction-hover`), then pressed (`interaction-pressed`, one step past
-hover). No pressed fill is weaker than its hover. A neutral outline follows
-the same order: subtle at rest, the hover outline under the pointer and
-strong only while pressed or open. A control whose outline is a meaning
-colour (an add or remove outline button, Run, an outlined danger action)
-keeps its text in full colour. Its outline rests at 55% of that colour
-(`rest-border`) and is full strength under the pointer and while pressed,
-where it also fills with a quiet wash of that colour: 12% under the pointer
-(`wash`) and 20% while pressed (`wash-pressed`). Plain controls keep the
-neutral hover grey, and solid buttons keep their own fill. A disabled solid
-button turns neutral: the raised fill, the subtle outline and secondary text.
+hover). No pressed fill is weaker than its hover. An add or remove button
+keeps its text and icon in cyan or coral, with a dim body of that same
+colour and no outline: 16% over its containing surface at rest (`button-fill`),
+24% under the pointer (`wash`) and 28% while pressed (`wash-pressed`). In dark
+mode, dim-filled remove buttons use lighter coral `#FF968C` for their words
+and icons in every state and on every surface; other coral marks and solid
+remove buttons keep the product coral. A plain
+button uses primary text over an 8%, 12%, then 16% primary-text tint of its
+containing surface, keeping it visible on pages, panels, raised blocks and
+dialogs without an outline. Quiet buttons and keyboard focus rings are
+unchanged, and solid buttons keep their own fill. An unavailable button keeps
+its own fill, border, icon and words and fades as a whole at the shared
+`interaction-disabled-opacity`, with no hover or pressed look and the plain
+cursor; no button has its own dimmed look. Pending buttons keep their working fill
+and spinner and fade at the same strength, in dialogs too.
 
 Each screen and each dialog shows at most one solid coloured button, the one
-that does its main job. Its other actions are outline buttons of their role.
+that does its main job. Its other actions have dim filled bodies of their role.
 A popover or dialog counts on its own, and so does a confirmation step that
 replaces the button that opened it.
 
 Every scrolling surface in the app, the gallery and the site uses one scrollbar
-from the shared stylesheet: `scrollbar-size` (8 px) with no track or arrows, so
-the surface behind shows, and a fully rounded thumb 1 px clear of each side.
-The thumb is `border-subtle` at rest, `border-hover` under the pointer and
-`border-strong` while dragged. Firefox, which has no `::-webkit-scrollbar`,
-gets `scrollbar-width: thin` with the resting color on a transparent track.
-Chrome ignores the WebKit rules on an element that sets `scrollbar-width` or
-`scrollbar-color`, so a surface does not set either; it may reserve the space
-with `scrollbar-gutter: stable`.
+that Dinkster draws itself, `ProductScrollbar`, and no surface shows the
+browser's, so every browser shows the same bar: `scrollbar-size` (8 px) with
+no track or arrows, so the surface behind shows, and a fully rounded thumb 1 px
+clear of each side. The thumb is `border-subtle` at rest, `border-hover` under
+the pointer and `border-strong` while dragged. Render it right after the
+scrolling element, or inside a popover or floating surface with `inside`. The
+bar overlays the element's inline end; a surface that keeps that space clear
+pads for `--dinkster-scrollbar-size`. The canvas paints a text box's bar the
+same way.
 
 `pnpm check:raw-controls` also rejects undefined `--dinkster-*` references in
 app TypeScript and every app stylesheet. Use a name from the shared projection
@@ -849,9 +867,8 @@ side list under Canvas, in headings Nodes, Tabs and states, Rows, Wires,
 Subgraphs and Zoom. Only the heading holding the current page starts open; a
 heading opens and closes on a click, Enter or Space, and opening a page opens
 its heading. Each page has its own link, `?page=<id>#canvas`. The foot of the
-page links the previous and next page in list order by name. Only the dark
-theme is designed, so the page has no theme control; `&theme=light` in the
-address shows the light theme for checks. Each page
+page links the previous and next page in list order by name. The page is dark
+and has no theme control or URL theme selection. Each page
 has one sentence on what to look at. Each example is its own card: a canvas
 sized to the example's nodes, links, tabs and toolbar, with its name as the
 caption, in rows that wrap. Whole graphs (structural parts, subgraph pages and
@@ -870,7 +887,7 @@ Closed row summaries draws each kind's closed row empty, populated and in a
 narrow node, with incoming values, problems and the pointer readout.
 The default `widgetRowLook: 'raised-editors'` keeps a value typed in its row,
 color included, in an inset field, and raises every row that opens an editor:
-asset, recording, camera, 3D model, crop, compare, save target, video edit,
+asset, recording, camera, 3D model, crop, trim, compare, save target,
 list, colors, curve and camera angle. A raised row has a
 lucide icon for its kind and an opening chevron; an output mount is drawn as a
 choice row. A row whose editor is parked (`PARKED_EDITOR_VIEWS`, today the
@@ -885,8 +902,8 @@ option label, an empty item as `""`. When none fits whole the first is cut,
 unless less of it would stay visible than the count, which then stands alone
 (`3 selected`, `3 items`, `3 assets`). Markdown shows its first line
 with text and its line count, `# Heading (3 lines)`. A crop region reads
-`x 8, y 12; 512 x 768` and a video edit its trim and crop numbers, each with
-a shorter form for a narrow row (`8, 12 / 512 x 768`, `Trim + crop`); a value that fails its kind's
+`x 8, y 12; 512 x 768`, with
+a shorter form for a narrow row (`8, 12 / 512 x 768`); a value that fails its kind's
 validation reads `Invalid value` with its problem outline. The 3D, image
 comparison and camera angle rows say what they open (`Open 3D viewport`,
 `Open image comparison`, `Open camera angle`). Pointing at a row shows its
@@ -949,17 +966,16 @@ current outline (After) on idle, hovered and selected nodes. The app and
 gallery default to the shared subtle idle border; Before overrides only that
 page's `nodeIdleOutline` role to retain the former strong-border comparison.
 
-The app canvas and gallery use contrast-adjusted type colors in both themes.
-The named palette keeps each hue and meets 3:1 against that theme's node body;
+The app canvas and gallery use contrast-adjusted dark type colors.
+The named palette keeps each hue and meets 3:1 against the node body;
 colors already meeting the threshold remain unchanged. Unknown types keep their
-stable hashed hue with theme-specific lightness. Live app theme changes update
-chrome and type paint together. The Pins and links page retains the previous
+stable hashed hue with contrast-adjusted lightness. The Pins and links page retains the previous
 colors as a page-only Before; it cannot change app defaults or other gallery pages.
 
 Node titles retain normal letter widths and end in an ellipsis when they do not
 fit the space left by header marks. The typed `titleOverflow` default applies to
 app canvases and node previews. Node titles and Node titles at content zoom
-compare this current look with Previous squeezing in both themes, using fitting,
+compare this current look with Previous squeezing in dark, using fitting,
 long, renamed and minimized titles in the same production layout. Only those
 gallery pages can select the previous look; it cannot change other pages or the
 app. Title placement, available width and overview title painting are unchanged.
@@ -981,8 +997,8 @@ visibility filter. These gallery-only pages use the shared canvas presentation
 API, not an adopted app-view policy, and draw the run state as the product's
 bottom tab.
 
-`packages/ui/test/canvas-gallery.spec.ts` compares each page in dark and light
-themes in the same Linux Chromium job as the shared component screenshots, and
+`packages/ui/test/canvas-gallery.spec.ts` compares each page in dark
+in the same Linux Chromium job as the shared component screenshots, and
 checks that no page scrolls sideways at 390px and that the column is centered.
 Intentional paint changes include reviewed picture differences; token-only
 moves preserve the pictures. `packages/canvas/src/tokens.ts` owns shared
@@ -1013,12 +1029,7 @@ paint ownership. A measured hex-value label is text, not a paint color.
 ### Extension descriptors
 
 Extensions never receive canvas, DOM, CSS, theme, app-store, socket, network,
-or full-scene handles. The Types lens uses renderer-owned retained text
-descriptors instead of a raw paint callback. Its link-midpoint and node-output
-anchors have stable ids, semantic text/font roles, conservative local bounds,
-the fixed `over-scene` phase, retained scene ordering, host culling/clipping,
-a 512-code-unit text limit, an 8,192-visible-descriptor frame limit, and zero
-authored path segments or hit regions.
+or full-scene handles.
 
 Future adornments use retained typed descriptors containing a namespaced
 stable id, semantic token roles, an anchor, conservative bounds, one fixed
@@ -1257,11 +1268,11 @@ arbitrary environment names are outside this toolbar contract. These are shared
 patterns, not app adoption or OS-input acceptance.
 
 `ProductAbout` renders the bundled theme-specific wordmark, product title and
-version with shared typography and spacing. Its `theme` follows the host
-window's theme; `title` carries the host's identity, including QA markings.
+version with shared typography and spacing. Hosts use the dark wordmark;
+`title` carries the host's identity, including QA markings.
 `ProductStringsProvider` can replace the Version label. The component adds no
 controls, navigation or network activity. The gallery's Desktop information
-page shows dark and light appearances and the QA title at narrow widths.
+page shows the dark appearance and the QA title at narrow widths.
 
 ## Account site assets
 

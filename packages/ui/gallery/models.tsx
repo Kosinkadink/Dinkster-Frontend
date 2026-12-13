@@ -2,10 +2,11 @@ import { createSignal } from 'solid-js'
 import {
   ProductModelList,
   ProductSection,
-  ProductTextButton,
+  ProductButton,
   type ProductModel,
   type ProductModelListHandle,
 } from '../src/index.js'
+import Crosshair from 'lucide-solid/icons/crosshair'
 
 const models: readonly ProductModel[] = [
   {
@@ -114,12 +115,6 @@ export function ModelsGallery() {
           onDownload={(modelId, versionId) =>
             setAction(`Download models: ${modelId}, ${versionId}`)
           }
-          onShowFolder={(modelId, versionId) =>
-            setAction(`Show folder: ${modelId}, ${versionId}`)
-          }
-          onCopyName={(modelId, versionId) =>
-            setAction(`Copy name: ${modelId}, ${versionId}`)
-          }
           onHide={(modelId, versionId) =>
             setAction(`Confirm hide: ${modelId}, ${versionId}`)
           }
@@ -132,10 +127,13 @@ export function ModelsGallery() {
         title="Model field"
         description="Inspect with arrows; chosen versions stay controlled by the field."
       >
-        <ProductTextButton
-          label="Focus field models"
+        <ProductButton
+          density="panel"
+          icon={Crosshair}
           onClick={() => field?.focusFirst()}
-        />
+        >
+          Focus field models
+        </ProductButton>
         <div class="dinkster-model-gallery" data-testid="models-field-gallery">
           <ProductModelList
             label="Field models"

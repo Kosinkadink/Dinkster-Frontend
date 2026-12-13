@@ -167,10 +167,10 @@ describe('Tab editorKind', () => {
     expect(app.tabs.get().find((t) => t.execution)!.editorKind).toBe(GRAPH_EDITOR_KIND)
   })
 
-  it('setTabAppArrange toggles per tab, keeps the session, and never persists', () => {
+  it('setTabAppArrange toggles per tab, keeps the session, and never persists', async () => {
     g.localStorage = makeStorage()
     const app = prepareWorkflowApp(new AppState())
-    app.createWorkflow()
+    await app.createWorkflow()
     const [tab, other] = app.tabs.get()
     if (!tab || !other) throw new Error('fixture needs two tabs')
     expect(tab.appArrange).toBeUndefined()
@@ -254,10 +254,10 @@ describe('Tab editorKind', () => {
     expect(app.glslEditorTarget.get()).toBeUndefined()
   })
 
-  it('clears a GLSL session when another tab activates and never persists it', () => {
+  it('clears a GLSL session when another tab activates and never persists it', async () => {
     g.localStorage = makeStorage()
     const app = prepareWorkflowApp(new AppState())
-    app.createWorkflow()
+    await app.createWorkflow()
     const [tab, other] = app.tabs.get()
     if (!tab || !other) throw new Error('fixture needs two tabs')
     app.activeTabId.set(tab.id)

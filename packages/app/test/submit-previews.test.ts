@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { AppState, type Backend, type Tab } from '../src/app-state.js'
+import { SETTINGS_STORAGE_KEY } from '../src/settings.js'
 import { asPromptId, diag, type DinksterNodesPayload } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
@@ -86,6 +87,22 @@ describe('live preview policy on submit', () => {
     await app.queue(tab)
     expect(submit).toHaveBeenCalledTimes(2)
     expect(submit.mock.calls[1]![1]).toMatchObject({ previews: { mode: 'cheap' } })
+  })
+
+  it('a transport choice stored by an earlier build no longer reaches the wire', async () => {
+    const { backend, tab } = (await nativeSetup())
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ v: 1, values: { 'execution.previewAnimation': 'encoded' } }))
+    app.settings.refreshFromStorage(null)
+    app.settings.set('execution.previews', 'quality')
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'a'.repeat(64))
+    const submit = vi.spyOn(backend.connection, 'submit').mockResolvedValue({
+      ok: false,
+      diagnostics: [diag('error', 'validation', 'submit.expected', 'stop after POST')],
+    })
+
+    await app.queue(tab)
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect((submit.mock.calls[0]![1] as { previews?: unknown }).previews).toEqual({ mode: 'quality' })
   })
 
   it('a workflow document override replaces the global setting', async () => {

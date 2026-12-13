@@ -98,7 +98,8 @@ export function ExposedAssetField(props: {
         return { x: viewport?.offsetLeft ?? 0, y: viewport?.offsetTop ?? 0,
           width: viewport?.width ?? window.innerWidth, height: viewport?.height ?? window.innerHeight }
       }
-      return <Portal><div ref={layer} class="dinkster-root palette-layer widget-popover-layer">
+      return <Portal><div ref={layer} class="dinkster-root palette-layer widget-popover-layer"
+        onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
         <AssetPicker state={{ spec: row.spec!, declaredType: row.item.spec.type, initial: row.value ?? null, label: row.label,
           ...(backend.registry.get()?.mergeableTypes === undefined ? {} : { mergeableTypes: backend.registry.get()!.mergeableTypes! }) }}
           backend={() => backend} current={current} unchanged={unchanged}
@@ -117,7 +118,7 @@ export function ExposedAssetField(props: {
               return false
             } finally { if (live) setPending(false) }
           }}
-          quickList={{ current: unchanged, bounds, look: 'original', focusRow: () => button.focus(),
+          quickList={{ current: unchanged, bounds, look: 'original', labelAbove: true, focusRow: () => button.focus(),
             placement: () => {
               position()
               const box = button.getBoundingClientRect()

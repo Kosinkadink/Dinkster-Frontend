@@ -316,7 +316,11 @@ link from a node socket or reroute,
 that actor's viewport rectangle on the minimap, and the participant list
 in the modal. Presence is ephemeral by contract (the platform pin: NEVER
 stored in shared document state) - the backend relays presence WS frames
-to other subscribers and never persists or echoes them.
+to other subscribers and never persists or echoes their cursor state. A
+server-owned `{v: 1, people: {actorId: identity}}` presence payload supplies
+names for the shared session, including the receiving actor. Guest identities
+carry `guestNumber` and the engine-wide `guestCount`; only session members'
+identities are disclosed, not the engine's other participants.
 
 - The payload schema is owned by the client transport
   (`client/src/presence-payload.ts`, `PRESENCE_VERSION = 1`) since the backend
@@ -370,7 +374,10 @@ to other subscribers and never persists or echoes them.
   Actor colors are a deterministic hash of the actor id, so every
   participant paints every actor the same color with no coordination.
   Participant rows and cursor labels prefer `identity.displayName`, with the
-  actor-id prefix as a fallback. Agents show a badge, owner, and harness.
+  localized Guest or Guest N as the unnamed human fallback. The engine assigns
+  one number across a guest's memberships, retains known numbers through
+  reconnects, and resets numbering only when no guest remains. Agents keep
+  their existing labels, badge, owner, and harness.
 - Agent setting proposals appear as cards in the collaboration panel. The
   browser resolves each proposal against its local settings registry and
   validates the proposed value before enabling Apply. Applying is an explicit

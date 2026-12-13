@@ -136,8 +136,8 @@ describe('UniversalSearch', () => {
     dispose()
   })
 
-  it('after typing shows the best three of each kind, then "N more", which opens the rest in place', async () => {
-    const { root, dispose } = fixture([
+  it('keeps every result reachable across sections and expands a section without replacing its neighbours', async () => {
+    const { app, root, dispose } = fixture([
       { id: 'commands', label: 'Commands', priority: 20, query: () => [row('low', 1), row('high', 10)] },
       { id: 'tabs', label: 'Tabs', priority: 10, query: () => Array.from({ length: 6 }, (_, at) => row(`tab-${at}`, 6 - at)) },
     ])
@@ -148,14 +148,24 @@ describe('UniversalSearch', () => {
     expect(input(root).getAttribute('aria-controls')).toBe(listbox.id)
     expect(input(root).getAttribute('aria-activedescendant')).toBe(options(root)[0]?.id)
     expect(titles(root, 'commands')).toEqual(['high', 'low'])
-    expect(titles(root, 'tabs')).toEqual(['tab-0', 'tab-1', 'tab-2', '3 more tabs'])
+    expect(titles(root, 'tabs')).toEqual(['tab-0', 'tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5'])
     expect(root.querySelector('[role="status"]')?.textContent).toContain('8 results')
     for (let at = 0; at < 5; at += 1) key(root, 'ArrowDown')
-    expect(current(root)?.dataset['kind']).toBe('more')
-    key(root, 'Enter')
+    expect(current(root)?.textContent).toContain('tab-3')
+    key(root, 'ArrowUp')
+    expect(current(root)?.textContent).toContain('tab-2')
+    key(root, 'ArrowDown')
+    const button = root.querySelector<HTMLButtonElement>('[data-group="tabs"] button')!
+    expect(button.textContent).toBe('Show all')
+    button.click()
+    expect(button.textContent).toBe('Show fewer')
+    expect(titles(root, 'commands')).toEqual(['high', 'low'])
     expect(titles(root, 'tabs')).toEqual(['tab-0', 'tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5'])
     expect(current(root)?.textContent).toContain('tab-3')
     expect(document.activeElement).toBe(input(root))
+    app.searchOpen.set(true)
+    key(root, 'Escape')
+    expect(app.searchOpen.get()).toBe(false)
     dispose()
   })
 
@@ -222,7 +232,6 @@ describe('UniversalSearch', () => {
     expect(app.settings.get('demo.flag')).toBe(false)
     expect(root.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false')
     expect([...root.querySelectorAll('[data-group="core.commands"] kbd')].map((chip) => chip.textContent)).toEqual(['Ctrl+Shift+S'])
-    expect([...root.querySelectorAll('.dinkster-search-hints kbd')].map((box) => box.textContent)).toEqual(['Up', 'Down', 'Enter', 'Tab', 'Esc'])
     expect(shortcutKeys('ctrl+enter')).toEqual(['Ctrl', 'Enter'])
     dispose()
   })
@@ -402,13 +411,17 @@ describe('UniversalSearch', () => {
   it('renders sync results immediately, debounces async work, aborts stale queries, and keeps the current row as groups stream', async () => {
     vi.useFakeTimers()
     let resolveAsync: ((rows: readonly SearchResult[]) => void) | undefined
+    let rejectAsync: ((error: unknown) => void) | undefined
+    let resolveHigher: ((rows: readonly SearchResult[]) => void) | undefined
     const signals: AbortSignal[] = []
+    const cached = new Map<string, readonly SearchResult[]>()
     let calls = 0
     const { root, dispose } = fixture([
-      { id: 'async', label: 'Async', priority: 20, async: true, query: (_query, context) => {
+      { id: 'higher', label: 'Higher', priority: 30, async: true, query: () => new Promise((resolve) => { resolveHigher = resolve }) },
+      { id: 'async', label: 'Async', priority: 20, async: true, cached: (query) => cached.get(query), query: (query, context) => {
         calls++
         signals.push(context.signal)
-        return new Promise((resolve) => { resolveAsync = resolve })
+        return new Promise((resolve, reject) => { rejectAsync = reject; resolveAsync = (rows) => { cached.set(query, rows); resolve(rows) } })
       } },
       { id: 'sync', label: 'Sync', priority: 10, query: () => [row('sync-first', 2), row('sync-second', 1)] },
     ])
@@ -416,7 +429,7 @@ describe('UniversalSearch', () => {
     calls = 0
     signals.length = 0
     expect(root.querySelector('[data-group="sync"]')).not.toBeNull()
-    expect(root.querySelector('[data-group="async"] .dinkster-search-note')?.textContent).toBe('Searching async')
+    expect(root.querySelector('[data-group="async"] .dinkster-search-note')).toBeNull()
     expect(calls).toBe(0)
     key(root, 'ArrowDown')
     expect(current(root)?.textContent).toContain('sync-second')
@@ -424,16 +437,75 @@ describe('UniversalSearch', () => {
     expect(calls).toBe(0)
     await vi.advanceTimersByTimeAsync(1)
     expect(calls).toBe(1)
+    await vi.advanceTimersByTimeAsync(80)
+    expect(root.querySelector('[data-group="searching"] .dinkster-search-note')?.textContent).toBe('Searching higher, async')
+    expect(root.querySelector('.dinkster-search-empty')).toBeNull()
+    const known = options(root, 'sync')[1]
+    const tabs = () => [...root.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)
+    expect([...root.querySelectorAll('[data-group]')].map((group) => group.getAttribute('data-group'))).toEqual(['sync', 'searching'])
+    expect(tabs()).toEqual(['All', 'Sync 2'])
     resolveAsync?.([row('async-first', 5)])
-    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(299)
+    expect(titles(root, 'async')).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
     expect(titles(root, 'async')).toEqual(['async-first'])
     expect(current(root)?.textContent).toContain('sync-second')
+    expect(options(root, 'sync')[1]).toBe(known)
+    expect(titles(root)).toEqual(['sync-first', 'sync-second', 'async-first'])
+    expect(tabs()).toEqual(['All', 'Sync 2', 'Async 1'])
+    const answered = options(root, 'async')[0]
+    resolveHigher?.([row('higher-answer', 1)])
+    await Promise.resolve()
+    expect(titles(root)).toEqual(['sync-first', 'sync-second', 'async-first', 'higher-answer'])
+    expect(tabs()).toEqual(['All', 'Sync 2', 'Async 1', 'Higher 1'])
+    expect(options(root, 'async')[0]).toBe(answered)
+    expect(root.querySelector('[data-group="searching"]')).toBeNull()
 
     type(input(root), 'next')
     expect(signals[0]?.aborted).toBe(true)
-    expect(root.querySelector('[data-group="async"] .dinkster-search-note')).not.toBeNull()
+    expect(root.querySelector('[data-group="async"] .dinkster-search-note')).toBeNull()
     await vi.advanceTimersByTimeAsync(120)
     expect(calls).toBe(2)
+    resolveAsync?.([row('next-answer', 1)])
+    await Promise.resolve()
+    type(input(root), 'a')
+    expect(titles(root, 'async')).toEqual(['async-first'])
+    expect(titles(root)).toEqual(['async-first', 'sync-first', 'sync-second'])
+    const retained = options(root, 'async')[0]
+    expect(root.querySelector('[data-group="async"] .dinkster-search-note')).toBeNull()
+    expect(calls).toBe(2)
+    await vi.advanceTimersByTimeAsync(700)
+    expect(options(root, 'async')[0]).toBe(retained)
+    expect(calls).toBe(3)
+    resolveAsync?.([row('inserted', 6), row('async-first', 5)])
+    await Promise.resolve()
+    expect(titles(root, 'async')).toEqual(['inserted', 'async-first'])
+    expect(options(root, 'async')[1]).toBe(retained)
+    type(input(root), 'next')
+    type(input(root), 'a')
+    const beforeFailure = options(root, 'async')[1]
+    await vi.advanceTimersByTimeAsync(120)
+    rejectAsync?.(new Error('/private/search'))
+    await Promise.resolve()
+    expect(titles(root, 'async')).toEqual(['inserted', 'async-first'])
+    expect(options(root, 'async')[1]).toBe(beforeFailure)
+    expect(root.textContent).not.toContain('/private/search')
+    expect(root.querySelector('[data-group="async"] .dinkster-search-note')?.textContent).toContain('could not be searched')
+    type(input(root), 'empty')
+    await vi.advanceTimersByTimeAsync(700)
+    expect(tabs()).toEqual(['All', 'Sync 2'])
+    resolveAsync?.([])
+    await Promise.resolve()
+    expect(titles(root)).toEqual(['sync-first', 'sync-second'])
+    expect(tabs()).toEqual(['All', 'Sync 2'])
+    type(input(root), 'failed')
+    await vi.advanceTimersByTimeAsync(700)
+    rejectAsync?.(new Error('private failure'))
+    resolveHigher?.([])
+    await Promise.resolve()
+    expect(root.querySelector('[data-group="async"] .dinkster-search-note')?.textContent).toBe('Async could not be searched.')
+    expect(tabs()).toEqual(['All', 'Sync 2'])
+    expect(titles(root)).toEqual(['sync-first', 'sync-second'])
     dispose()
   })
 

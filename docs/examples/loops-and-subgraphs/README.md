@@ -13,7 +13,7 @@ cache reads, writes, and same-run single-flight reuse for its body occurrences.
 Nested regions apply their own policy and retain occurrence-scoped identity.
 
 The arithmetic bodies use `dinkster.utilities.primitive_int` to bind their typed
-integer boundaries into members of the `dinkster.utilities.comfy_math_expression`
+integer boundaries into members of the `dinkster.utilities.math_expression`
 `values` group.
 The While body uses the expression's `BOOL` output for its continue flag.
 

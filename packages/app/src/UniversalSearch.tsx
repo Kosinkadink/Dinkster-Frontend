@@ -1,11 +1,20 @@
-import { createDeferred, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
+import { createDeferred, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
 import { createSearchSession, decodeSearchHostAction, type SearchGroup, type SearchHostAction, type SearchResult } from '@dinkster/core'
 import Search from 'lucide-solid/icons/search'
-import { AppWindow, Download, PanelTop, SlidersHorizontal, SquareTerminal, Workflow, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import AppWindow from 'lucide-solid/icons/app-window'
+import Download from 'lucide-solid/icons/download'
+import PanelTop from 'lucide-solid/icons/panel-top'
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
+import SquareTerminal from 'lucide-solid/icons/square-terminal'
+import Workflow from 'lucide-solid/icons/workflow'
 import {
   BlueprintIcon,
   ProductSearch,
   ProductSearchNodePreview,
+  ProductLoading,
+  LOADING_DELAY_MS,
+  LOADING_MINIMUM_MS,
   ProductWindowAction,
   productShortcutKeys as shortcutKeys,
   type ProductSearchGroup,
@@ -17,8 +26,6 @@ import { SchemaPreview } from './SchemaPreview.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage } from './locale.js'
 
-/** How many results of each kind the All tab shows after typing before "N more". */
-const SHOWN = 3
 const RECENT_SHOWN = 5
 
 const KIND_ICONS: Readonly<Record<string, LucideIcon>> = {
@@ -32,14 +39,12 @@ const KIND_ICONS: Readonly<Record<string, LucideIcon>> = {
 
 type RowRef =
   | { readonly kind: 'result'; readonly group: SearchGroup; readonly item: SearchResult }
-  | { readonly kind: 'more'; readonly group: SearchGroup }
 
 const keyOf = (group: SearchGroup, item: SearchResult, place = 'result'): string => `${place}\u0000${group.id}\u0000${item.id}`
-const moreKey = (group: SearchGroup): string => `more\u0000${group.id}`
 
 export { productShortcutKeys as shortcutKeys } from '@dinkster/ui'
 
-export function UniversalSearchTrigger(props: { readonly shortcut?: string | undefined; readonly open?: boolean; readonly onOpen: () => void }) {
+export function UniversalSearchTrigger(props: { readonly shortcut?: string | undefined; readonly open?: boolean; readonly disabled?: boolean; readonly onOpen: () => void }) {
   const message = useAppMessage()
   return (
     <ProductWindowAction
@@ -47,6 +52,7 @@ export function UniversalSearchTrigger(props: { readonly shortcut?: string | und
       icon={Search}
       shortcut={props.shortcut ?? ''}
       data-testid="topbar-search"
+      disabled={props.disabled}
       aria-haspopup="dialog"
       aria-expanded={props.open ?? false}
       onClick={props.onOpen}
@@ -58,6 +64,18 @@ export function UniversalSearch(props: { app: AppState }) {
   const message = useAppMessage()
   const catalog = useSignal(props.app.searchCatalog)
   const settingsChanged = useSignal(props.app.settings.changed)
+  const activeTabId = useSignal(props.app.activeTabId)
+  const backends = useSignal(props.app.backends)
+  const backendsTick = useSignal(props.app.backendsTick)
+  const boards = useSignal(props.app.boards.entries)
+  const backend = createMemo(() => {
+    activeTabId(); backends(); backendsTick(); boards()
+    return props.app.libraryBackend()
+  })
+  const principal = createMemo(() => {
+    const owner = backend()
+    return owner === undefined ? () => undefined : useSignal(owner.connection.principalGeneration)
+  })
   const [query, setQuery] = createSignal('')
   const [kind, setKind] = createSignal('all')
   const [groups, setGroups] = createSignal<readonly SearchGroup[]>([])
@@ -66,28 +84,44 @@ export function UniversalSearch(props: { app: AppState }) {
   const [activating, setActivating] = createSignal(false)
   let live = true
   let searchRevision = 0
+  let groupOrder: readonly string[] = []
+  let initialPending: ReadonlySet<string> = new Set()
+  let firstPublication = true
   const unsubscribeOpen = props.app.searchOpen.subscribe(() => { searchRevision++ })
   const unsubscribeTab = props.app.activeTabId.subscribe(() => { searchRevision++ })
   let dialog!: HTMLDialogElement
   const typed = () => query().trim() !== ''
-  const ready = () => groups().filter((group) => group.status === 'ready' && group.results.length > 0)
+  const ready = () => groups().filter((group) => (group.status === 'ready' || group.status === 'error') && group.results.length > 0)
+  const searching = () => groups().find((group) => (group.status === 'pending' || group.status === 'loading') && (kind() === 'all' || group.id === kind()))
   const session = createSearchSession({
     registry: props.app.searchRegistry,
+    loading: { delayMs: LOADING_DELAY_MS, minimumMs: LOADING_MINIMUM_MS },
     context: () => {
       const tab = props.app.activeTab()
       return { ...(tab ? { activeTab: { id: tab.id, title: tab.title } } : {}), selection: { nodes: props.app.canvasBridge.get()?.selectedNodes() ?? [] } }
     },
     boost: (provider, item) => {
+      if (provider.id === 'core.nodes' && item.score !== 0) return 0
       const index = searchRecents(props.app.settings).indexOf(`${provider.id}:${item.id}`)
       return index < 0 ? 0 : Math.max(0.005, 0.05 - index * 0.005)
     },
-    onReset: () => setExpanded(new Set<string>()),
-    onGroups: setGroups,
+    onReset: () => { groupOrder = []; initialPending = new Set(); firstPublication = true; setExpanded(new Set<string>()) },
+    onGroups: (next) => {
+      // Complete initial answers keep priority; later groups only append.
+      if (firstPublication) {
+        initialPending = new Set(next.filter((group) => group.status === 'pending' || group.status === 'loading').map((group) => group.id))
+        groupOrder = next.filter((group) => !initialPending.has(group.id)).map((group) => group.id)
+        firstPublication = false
+      }
+      groupOrder = [...groupOrder, ...next.filter((group) => !groupOrder.includes(group.id) && (group.results.length > 0 || group.status === 'error')).map((group) => group.id)]
+      const position = (id: string) => { const at = groupOrder.indexOf(id); return at < 0 ? groupOrder.length : at }
+      setGroups([...next].sort((a, b) => position(a.id) - position(b.id)))
+    },
   })
-  createEffect(() => { searchRevision++; session.query(query()) })
+  createEffect(() => { backend(); principal()(); searchRevision++; session.query(query()) })
 
   /** Every row drawn, in order, with what it stands for. */
-  const layout = createMemo((): { readonly groups: readonly { readonly group: SearchGroup | undefined; readonly id: string; readonly label: string; readonly rows: readonly (RowRef & { readonly key: string })[]; readonly note?: string }[] } => {
+  const layout = createMemo((): { readonly groups: readonly { readonly group: SearchGroup | undefined; readonly id: string; readonly label: string; readonly rows: readonly (RowRef & { readonly key: string })[]; readonly note?: JSX.Element }[] } => {
     const chosen = kind()
     if (chosen === 'all' && !typed()) {
       const recents = searchRecents(props.app.settings)
@@ -99,19 +133,15 @@ export function UniversalSearch(props: { app: AppState }) {
         ...(tabs === undefined ? [] : [{ group: tabs, id: tabs.id, label: message('search.group.openTabs'), rows: tabs.results.map((item) => ({ kind: 'result' as const, group: tabs, item, key: keyOf(tabs, item) })) }]),
       ] }
     }
-    return { groups: groups().filter((group) => chosen === 'all' || group.id === chosen).flatMap((group) => {
-      if (group.status === 'loading') return [{ group, id: group.id, label: group.label, rows: [], note: message('search.searching', { kind: group.label.toLocaleLowerCase() }) }]
-      if (group.status === 'error') return [{ group, id: group.id, label: group.label, rows: [], note: message('search.unavailable', { kind: group.label }) }]
-      if (group.results.length === 0) return []
-      const short = chosen === 'all' && !expanded().has(group.id) && group.results.length > SHOWN
+    return { groups: groups().filter((group) => chosen === 'all' || group.id === chosen).flatMap<{ readonly group: SearchGroup; readonly id: string; readonly label: string; readonly rows: readonly (RowRef & { readonly key: string })[]; readonly note?: JSX.Element }>((group) => {
+      if (group.status === 'pending' || group.status === 'loading') return []
+      if (group.results.length === 0 && group.status !== 'error') return []
       return [{
         group,
         id: group.id,
         label: group.label,
-        rows: [
-          ...(short ? group.results.slice(0, SHOWN) : group.results).map((item) => ({ kind: 'result' as const, group, item, key: keyOf(group, item) })),
-          ...(short ? [{ kind: 'more' as const, group, key: moreKey(group) }] : []),
-        ],
+        ...(group.status === 'error' ? { note: message('search.unavailable', { kind: group.label }) } : {}),
+        rows: group.results.map((item) => ({ kind: 'result' as const, group, item, key: keyOf(group, item) })),
       }]
     }) }
   })
@@ -134,14 +164,11 @@ export function UniversalSearch(props: { app: AppState }) {
     return action === 'node.armPlacement' || action === 'node.previewInstall' || action === 'blueprint.armPlacement'
   }
   const row = (ref: RowRef & { readonly key: string }): ProductSearchRow => {
-    if (ref.kind === 'more') {
-      return { key: ref.key, kind: 'more', title: message('search.more', { count: ref.group.results.length - SHOWN, kind: ref.group.label.toLocaleLowerCase() }) }
-    }
     const { group, item } = ref
     const icon = KIND_ICONS[group.id]
     const action = hostAction(item)
     const setting = switchSetting(action)
-    const base: ProductSearchRow = { key: ref.key, title: item.title, ...(icon === undefined ? {} : { icon }) }
+    const base: ProductSearchRow = { key: ref.key, title: item.title, fuzzyTitle: group.id === 'core.nodes', ...(icon === undefined ? {} : { icon }) }
     if (group.id === 'core.commands') return { ...base, ...(item.detail === undefined ? {} : { keys: shortcutKeys(item.detail) }) }
     if (setting !== undefined) {
       return {
@@ -160,34 +187,40 @@ export function UniversalSearch(props: { app: AppState }) {
       ...(action?.action === 'node.previewInstall' ? { detailIcon: Download } : {}),
     }
   }
-  const productGroups = createMemo((): readonly ProductSearchGroup[] => layout().groups.map((group) => ({
-    key: group.id,
-    ...(group.label === '' ? {} : { label: group.label }),
-    ...(group.group !== undefined && typed() && group.group.status === 'ready' ? { count: group.group.results.length } : {}),
-    rows: group.rows.map(row),
-    ...(group.note === undefined ? {} : { note: group.note }),
-  })))
+  const productGroups = createMemo((): readonly ProductSearchGroup[] => {
+    const result: ProductSearchGroup[] = layout().groups.map((group) => ({
+      key: group.id,
+      ...(group.label === '' ? {} : { label: group.label }),
+      ...(group.group !== undefined && typed() && group.group.status === 'ready' ? { count: group.group.results.length } : {}),
+      rows: group.rows.map(row),
+      ...(typed() && kind() === 'all' ? { section: {
+        expanded: expanded().has(group.id),
+        label: message(expanded().has(group.id) ? 'search.showFewer' : 'search.showAll'),
+        onToggle: () => setExpanded((previous) => {
+          const next = new Set(previous)
+          if (next.has(group.id)) next.delete(group.id)
+          else next.add(group.id)
+          return next
+        }),
+      } } : {}),
+      ...(group.note === undefined ? {} : { note: group.note }),
+    }))
+    const loading = groups().filter((group) => group.status === 'loading' && (kind() === 'all' || group.id === kind()))
+    if (loading.length > 0) result.push({ key: 'searching', rows: [], note: <ProductLoading label={message('search.searching', { kind: loading.map((group) => group.label.toLocaleLowerCase()).join(', ') })} /> })
+    return result
+  })
   const kinds = () => [
     { id: 'all', label: message('search.kind.all') },
-    ...props.app.searchRegistry.list()
+    ...[...props.app.searchRegistry.list()]
+      .filter((provider) => groupOrder.includes(provider.id))
+      .filter((provider) => !initialPending.has(provider.id) || groups().some((group) => group.id === provider.id && group.results.length > 0))
+      .sort((a, b) => groupOrder.indexOf(a.id) - groupOrder.indexOf(b.id))
       .filter((provider) => !typed() || kind() === provider.id || groups().some((group) => group.id === provider.id && (group.status !== 'ready' || group.results.length > 0)))
       .map((provider) => {
         const group = groups().find((candidate) => candidate.id === provider.id)
         return { id: provider.id, label: provider.label, ...(typed() && group?.status === 'ready' ? { count: group.results.length } : {}) }
       }),
   ]
-  const enterHint = (): string => {
-    const ref = currentRef()
-    if (ref === undefined) return message('search.hint.open')
-    if (ref.kind === 'more') return message('search.hint.showAll')
-    const action = hostAction(ref.item)?.action
-    if (action === 'node.armPlacement') return message('search.hint.placeNode')
-    if (action === 'blueprint.armPlacement') return message('search.hint.placeBlueprint')
-    if (action === 'node.previewInstall') return message('search.hint.install')
-    if (action === 'command.run' || ref.item.action.kind === 'command') return message('search.hint.run')
-    if (switchSetting(hostAction(ref.item)) !== undefined) return message('search.hint.change')
-    return message('search.hint.open')
-  }
   // Canvas previews yield to row selection and rapid keyboard/pointer movement.
   const previewRef = createDeferred(currentRef)
   const preview = createMemo(() => {
@@ -226,12 +259,6 @@ export function UniversalSearch(props: { app: AppState }) {
     if (activating()) return
     const ref = refs().get(key)
     if (ref === undefined) return
-    if (ref.kind === 'more') {
-      setExpanded(new Set([...expanded(), ref.group.id]))
-      const next = ref.group.results[SHOWN]
-      if (next !== undefined) setCurrent(keyOf(ref.group, next))
-      return
-    }
     const setting = switchSetting(hostAction(ref.item))
     if (setting !== undefined) {
       props.app.settings.set(setting, !props.app.settings.get<boolean>(setting))
@@ -271,9 +298,12 @@ export function UniversalSearch(props: { app: AppState }) {
   const status = (): string => {
     const ref = currentRef()
     const count = ready().reduce((sum, group) => sum + group.results.length, 0)
-    if (ref === undefined) return typed() ? message('search.empty.detail', { query: query() }) : message('search.empty.nothing')
-    const title = ref.kind === 'more' ? message('search.more', { count: ref.group.results.length - SHOWN, kind: ref.group.label.toLocaleLowerCase() }) : ref.item.title
-    return `${count} results. ${title}.`
+    const failed = groups().find((group) => group.status === 'error' && (kind() === 'all' || group.id === kind()))
+    if (ref === undefined) return searching()
+      ? message('search.searching', { kind: searching()!.label.toLocaleLowerCase() })
+      : failed ? message('search.unavailable', { kind: failed.label })
+        : typed() ? message('search.empty.detail', { query: query() }) : message('search.empty.nothing')
+    return `${count} results. ${ref.item.title}.`
   }
   return (
     <dialog
@@ -309,17 +339,11 @@ export function UniversalSearch(props: { app: AppState }) {
           {...(currentKey() === undefined ? {} : { current: currentKey()! })}
           onCurrent={setCurrent}
           onActivate={(key) => { void activate(key) }}
-          empty={typed()
+          {...(searching() || groups().some((group) => group.status === 'error' && (kind() === 'all' || group.id === kind())) ? {} : { empty: typed()
             ? { title: message('search.empty.title'), detail: kind() === 'all'
               ? message('search.empty.detail', { query: query() })
               : message('search.empty.kind', { kind: kinds().find((entry) => entry.id === kind())?.label.toLocaleLowerCase() ?? '', query: query() }) }
-            : { title: message('search.empty.nothing') }}
-          hints={[
-            { keys: ['Up', 'Down'], label: message('search.hint.move') },
-            { keys: ['Enter'], label: enterHint() },
-            { keys: ['Tab'], label: message('search.hint.nextKind') },
-            { keys: ['Esc'], label: message('search.hint.close') },
-          ]}
+            : { title: message('search.empty.nothing') } })}
           preview={preview()}
           previewPlace="floating"
           status={status()}

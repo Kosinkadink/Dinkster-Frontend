@@ -10,8 +10,10 @@
  * the framework-free badge-info.ts helpers), resolved lazily at render.
  */
 
+import { ProductScrollbar } from '@dinkster/ui'
 import { For, Show } from 'solid-js'
 import type { NodeBadge } from '@dinkster/canvas'
+import Check from 'lucide-solid/icons/check'
 import type { DeprecationBadgeInfo, SubgraphBadgeInfo } from './badge-info.js'
 import type { NodeProblemKind } from './problem-display.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
@@ -67,10 +69,9 @@ export function BadgePopover(props: {
             <>
               <div class="badge-popover-title">Subgraph: {info().name}</div>
               <p class="badge-popover-line">
-                definition {info().defId}, {info().nodeCount} nodes (shared; edits affect all instances)
+                {message(info().nodeCount === 1 ? 'badge.subgraph.oneNode' : 'badge.subgraph.nodes', { count: info().nodeCount })}
               </p>
-              <button
-                class="banner-button"
+              <ProductButton size="compact"
                 data-testid="badge-open-subgraph"
                 // mousedown, not click: fires before the popover blurs.
                 onMouseDown={(e) => {
@@ -78,8 +79,8 @@ export function BadgePopover(props: {
                   props.onOpenSubgraph(props.anchor.nodeId)
                 }}
               >
-                Open Subgraph
-              </button>
+                {message('canvas.hover.toolbox.open')}
+              </ProductButton>
             </>
           )}
         </Show>
@@ -107,7 +108,7 @@ export function BadgePopover(props: {
                   )}</For>
                   <For each={item().diagnostics}>{(entry) => <p class="badge-popover-line">{entry.message}</p>}</For>
                   <Show when={item().hops.length > 0 && props.onApplyReplacement}>
-                    <ProductButton size="compact" data-testid="badge-apply-replacement"
+                    <ProductButton icon={Check} size="compact" data-testid="badge-apply-replacement"
                       onMouseDown={(event) => { event.preventDefault(); props.onApplyReplacement?.(props.anchor.nodeId) }}>
                       {message('problems.migration.apply')}
                     </ProductButton>
@@ -135,6 +136,7 @@ export function BadgePopover(props: {
           )}
         </Show>
       </Show>
+      <ProductScrollbar inside />
     </div>
   )
 }

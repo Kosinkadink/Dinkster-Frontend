@@ -86,6 +86,39 @@ async function openNativeFixture(app: AppState): Promise<Tab> {
 
 describe('connection extension worlds', () => {
 
+  it('starts a pack enabled after loading with its saved switch off and retains feature preferences', async () => {
+    const { target, projected } = setup()
+    const world = new ExtensionWorld(asConnectionId('a'), digest, {
+      ...target,
+      initialGates: { packs: { demo: false }, categories: {}, contributions: { 'demo.other': false } },
+    })
+    const snapshot = snapshotFor('setting', 'app-workflow')
+    const entry = snapshot.extensions[0]!.frontend![0]!
+    const extended = { ...snapshot, extensions: [{ ...snapshot.extensions[0]!, frontend: [entry, { ...entry,
+      id: 'demo.other-entry', moduleUrl: `${entry.moduleUrl}.other`,
+      contributions: [{ id: 'demo.other', kind: 'setting' as const }],
+    }] }] }
+    const load = async () => ({ frontendExtension: { activate(context: FrontendActivationContext) {
+      for (const { id } of context.contributions) context.setting(id, {
+        id, name: id, type: 'boolean', defaultValue: true,
+      })
+    } } })
+    world.select(true)
+    await world.activate(extended, '', [], load)
+    expect([...projected]).toEqual([])
+    world.host.setPackEnabled('demo', true)
+    await vi.waitFor(() => expect([...projected]).toEqual(['demo.contribution']))
+    world.host.setContributionEnabled('demo.contribution', false)
+    world.host.setContributionEnabled('demo.other', true)
+    await vi.waitFor(() => expect([...projected]).toEqual(['demo.other']))
+    world.host.setPackEnabled('demo', false)
+    expect([...projected]).toEqual([])
+    world.host.setPackEnabled('demo', true)
+    expect([...projected]).toEqual(['demo.other'])
+    world.dispose()
+    expect([...projected]).toEqual([])
+  })
+
   it('projects node decorations only from the selected extension world', async () => {
     const { target, nodeDecorations } = setup()
     const world = new ExtensionWorld(asConnectionId('a'), digest, target)
@@ -583,7 +616,8 @@ describe('submission-owned extension world lifetime', () => {
     ok: true, execution: { connection: backend.id, prompt: asPromptId(job) },
   })
   const missing = (retryWithAssets: Extract<DinksterSubmitResult, { assetsMissing: unknown }>['retryWithAssets']): DinksterSubmitResult => ({
-    ok: false, diagnostics: [], assetsMissing: { error: 'assets-missing', assets: [] }, retryWithAssets,
+    ok: false, diagnostics: [], assetsMissing: { error: 'assets-missing', assets: [],
+      models: [{ name: 'held.safetensors', kind: 'model/checkpoint' }] }, retryWithAssets,
   })
   const expectFrozenWorld = async (job = 'held') => {
     const ref = accepted(job).execution
@@ -603,6 +637,8 @@ describe('submission-owned extension world lifetime', () => {
     backend = added
     vi.spyOn(backend, 'refreshDiagnostics').mockImplementation(() => {})
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:source')
+    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
+    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
     await refresh('a')
     tab = (await openNativeFixture(app))
     app.setTabTarget(tab.id, backend.id)
@@ -641,6 +677,7 @@ describe('submission-owned extension world lifetime', () => {
     const retry = vi.fn(async (): Promise<DinksterSubmitResult> => ({ ok: false, diagnostics: [] }))
     vi.spyOn(backend.connection, 'submit').mockResolvedValue(missing(retry))
     await app.queue(tab)
+    await app.assetConsent.get()!.reviewModel!(0)
     const request = app.assetConsent.get()!
     expect(request).toBeDefined()
     await refresh('b')

@@ -22,6 +22,7 @@ import {
   canvasTypePaintForTheme,
   createRegistryPainter,
   defaultTokens,
+  presentedType,
   type DesignTokens,
   type LayoutRow,
   type Scene,
@@ -41,6 +42,7 @@ import {
   CanvasRowPopup,
   CanvasSidePart,
   ProductButton,
+  ProductRepeatChoiceLabel,
   ProductSection,
   canvasListLayout,
   canvasListBox,
@@ -49,7 +51,13 @@ import {
   type CanvasListLayout,
   type CanvasListOption,
   type CanvasListStatus,
+  ProductScrollbar,
 } from '../src/index.js'
+import type { LucideIcon } from 'lucide-solid'
+import Pencil from 'lucide-solid/icons/pencil'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import X from 'lucide-solid/icons/x'
 
 type WidgetRow = Extract<LayoutRow, { kind: 'widget' }>
 
@@ -163,7 +171,8 @@ function listScene(
 
 interface SideContent {
   readonly problem?: string
-  readonly facts?: readonly { readonly key: string; readonly value: string; readonly link?: boolean; readonly focused?: boolean }[]
+  readonly facts?: readonly { readonly key: string; readonly value: string; readonly link?: boolean; readonly focused?: boolean; readonly transient?: boolean }[]
+  readonly unbounded?: boolean
   readonly help?: string
 }
 
@@ -206,11 +215,10 @@ const defaultLink = { key: 'default', value: 'portrait', link: true }
 const presetSide: SideContent = { facts: [defaultLink], help: PRESET_HELP }
 const missingSide: SideContent = {
   problem: 'Not in the current list. Kept until you choose another.',
-  facts: [{ key: 'saved', value: 'portrait-old' }, defaultLink],
+  facts: [{ key: 'saved', value: 'portrait-old', transient: true }, defaultLink],
   help: PRESET_HELP,
 }
 const refresh = ['Refresh']
-const refreshing = [{ label: 'Refresh', disabled: true }] as const
 
 const groups: readonly { readonly title: string; readonly examples: readonly ListExample[] }[] = [
   {
@@ -292,16 +300,16 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
         caption: 'Loading options. The stored value stays; nothing can be chosen until these arguments have an answer. Refresh waits for it.',
         node: 'preset',
         open: 'preset',
-        list: { options: [], status: { tone: 'busy', text: 'Loading options' }, actions: refreshing },
+        list: { options: [], status: { tone: 'busy', text: 'Loading options' } },
         side: presetSide,
       },
       {
         id: 'refresh',
         title: 'Refresh in progress',
-        caption: 'The earlier answer for these same arguments stays selectable while it refreshes, and filtering still works. The message sits under the list beside Refresh, so the options do not move.',
+        caption: 'The earlier answer for these same arguments stays selectable while it refreshes, and filtering still works. The message sits under the list, so the options do not move.',
         node: 'preset',
         open: 'preset',
-        list: { options: presets(), highlight: 0, status: { tone: 'busy', text: 'Refreshing options' }, actions: refreshing },
+        list: { options: presets(), highlight: 0, status: { tone: 'busy', text: 'Refreshing options' } },
         side: presetSide,
       },
       {
@@ -346,7 +354,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
         caption: 'Category changed from photo to drawing while photo was loading. The late photo answer is kept for photo and not shown here.',
         node: 'preset',
         open: 'preset',
-        list: { options: [], status: { tone: 'busy', text: 'Loading options' }, actions: refreshing },
+        list: { options: [], status: { tone: 'busy', text: 'Loading options' } },
         side: presetSide,
       },
       {
@@ -410,8 +418,9 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
         },
         side: {
           facts: [
-            { key: 'highlighted', value: 'watercolor-wash-with-soft-edges-and-paper-grain' },
             defaultLink,
+            { key: 'highlighted', value: 'watercolor-wash-with-soft-edges-and-paper-grain' },
+            { key: 'detail', value: 'drawing / painterly' },
           ],
           help: PRESET_HELP,
         },
@@ -432,12 +441,28 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
         side: presetSide,
       },
       {
+        id: 'above-name',
+        title: 'Long name above the field',
+        caption: 'Above the field, names start under their labels at the full column width. The arriving name grows upward, leaving Default next to the field.',
+        node: 'preset',
+        open: 'preset',
+        scale: 0.7,
+        canvas: { height: 340, nodeY: 360 },
+        list: {
+          options: [option('portrait'), option('dinkster_flux_dev_transformer_fp8_e4m3fn_v2_20261201.safetensors')],
+          highlight: 1,
+          actions: refresh,
+        },
+        side: { facts: [defaultLink, { key: 'highlighted', value: 'dinkster_flux_dev_transformer_fp8_e4m3fn_v2_20261201.safetensors', transient: true }] },
+      },
+      {
         id: 'narrow',
         title: 'No side room',
-        caption: 'No room on either side of the node: the side part goes under the node with its own grey border, below the list.',
+        caption: 'No room on either side of the node: the side part sits directly above the field and the list hangs below, inside one outline.',
         node: 'preset',
         open: 'preset',
         place: 'narrow',
+        canvas: { height: 400, nodeY: 110 },
         list: { options: presets(), highlight: 0, actions: refresh },
         side: presetSide,
       },
@@ -550,11 +575,13 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
 /** Every example on the page, in page order. */
 export const rowListExamples: readonly ListExample[] = groups.flatMap((group) => group.examples)
 
+const listActionIcons: Readonly<Record<string, LucideIcon>> = { 'Clear filter': X, Refresh: RotateCw, 'Try again': RotateCcw, 'Edit options': Pencil }
+
 function actionsOf(list: ListContent): CanvasListAction[] {
   return (list.actions ?? []).map((item) =>
     typeof item === 'string'
-      ? { id: item, label: item, onClick: () => undefined }
-      : { id: item.label, label: item.label, disabled: true, onClick: () => undefined },
+      ? { id: item, label: item, icon: listActionIcons[item] ?? Pencil, onClick: () => undefined }
+      : { id: item.label, label: item.label, icon: listActionIcons[item.label] ?? Pencil, disabled: true, onClick: () => undefined },
   )
 }
 
@@ -564,6 +591,8 @@ function sidePart(side: SideContent) {
       {...(side.problem === undefined ? {} : { problem: side.problem })}
       facts={(side.facts ?? []).map((fact) => ({
         key: fact.key,
+        unbounded: side.unbounded !== false,
+        transient: fact.transient === true,
         value: fact.link === true
           ? <CanvasListSideLink focused={fact.focused === true} onClick={() => undefined}>{fact.value}</CanvasListSideLink>
           : fact.value,
@@ -681,8 +710,8 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
     const nodeBelow = ((node.y + node.layout.height) * s - screen.y) / zoom + MARGIN / 2
     const nodeAbove = (screen.y - node.y * s) / zoom + MARGIN / 2
     const layout: CanvasListLayout = example().list === undefined
-      ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeBelow, nodeAbove), listPlace: 'below', sideMaxWidth: bounds.width / zoom }
-      : canvasListLayout(screen, bounds, listSize(), sideSize(), s, nodeBelow, nodeAbove)
+      ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeBelow, nodeAbove), sideHeight: sideSize().height, listPlace: 'below', listHeight: 0, sideMaxWidth: bounds.width / zoom }
+      : canvasListLayout(screen, bounds, listSize(), sideSize(), s)
     return { row, rowWidth: screen.width / zoom, screen, ...layout }
   }
   createEffect(() => {
@@ -695,12 +724,12 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
     const listBottom = current.listPlace === 'below' ? fieldHeight + (current.listMaxHeight ?? listSize()) : fieldHeight
     // The side part's top is measured from the top of the row and list together.
     const columnTop = current.listPlace === 'above' ? -(current.listMaxHeight ?? listSize()) : 0
-    const sideBottom = columnTop + current.sideTop + (current.sideMaxHeight ?? sideSize().height)
+    const sideBottom = columnTop + current.sideTop + Math.min(current.sideMaxHeight ?? Infinity, sideSize().height)
     stage.style.height = `${Math.max(canvas.clientHeight, current.screen.y + Math.max(listBottom, sideBottom) + MARGIN)}px`
   })
   const list = () => example().list
   return (
-    <figure class="dinkster-canvas-example" data-testid={`row-list-${example().id}`}>
+    <><figure class="dinkster-canvas-example" data-testid={`row-list-${example().id}`}>
       <div ref={stage} class="dinkster-canvas-example-stage">
         <canvas ref={canvas} role="img" aria-label={`${example().title} in ${props.theme} theme`} />
         <Show when={example().focus !== undefined && placement()}>
@@ -715,7 +744,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
               onSideSize={setSideSize}
               side={sidePart(
                 example().id === 'locked'
-                  ? { facts: [{ key: 'default', value: '1.00' }], help: 'How strongly the preset applies.' }
+                  ? { facts: [{ key: 'default', value: '1.00' }], unbounded: false, help: 'How strongly the preset applies.' }
                   : { facts: [{ key: 'default', value: 'portrait' }], help: PRESET_HELP },
               )}
             />
@@ -742,7 +771,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
                       text: list()!.status!.text,
                       ...(list()!.status!.action === undefined
                         ? {}
-                        : { action: { id: list()!.status!.action!, label: list()!.status!.action!, onClick: () => undefined } }),
+                        : { action: { id: list()!.status!.action!, label: list()!.status!.action!, icon: listActionIcons[list()!.status!.action!] ?? RotateCcw, onClick: () => undefined } }),
                     },
                   })}
               {...(list()!.empty === undefined ? {} : { empty: list()!.empty! })}
@@ -767,7 +796,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
       <figcaption class="dinkster-metadata">
         <strong>{example().title}.</strong> {example().caption}
       </figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
@@ -775,8 +804,41 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
 export function RowListsGallery(props: { theme: 'dark' | 'light' }) {
   const registry = createWidgetRegistry()
   registerCoreWidgets(widgetRegistrationDoors(registry))
+  const repeatColor = presentedType(defaultTokens, { kind: 'concrete', name: 'INT' }).color
   return (
     <>
+    <ProductSection title="Repeat pin choices">
+      <div class="dinkster-canvas-examples">
+      <For each={[
+        { label: 'out', options: [
+          { value: 'gather', label: 'collect into a list' },
+          { value: 'compact', label: 'collect, skipping empty rounds' },
+          { value: 'flatten', label: "join the rounds' lists" },
+          { value: 'last', label: 'last value' },
+        ] },
+        { label: 'in', options: [
+          { value: 'element', label: 'each item' },
+          { value: 'broadcast', label: 'same every time' },
+        ] },
+      ]}>{(list) => {
+        const [saved, setSaved] = createSignal(0)
+        const [highlight, setHighlight] = createSignal(0)
+        return <figure class="dinkster-canvas-example"><div class="dinkster-canvas-example-stage dinkster-canvas-popup-stage">
+          <CanvasRowList rowWidth={340} place="right" filter={false}
+          label={list.label} inputLabel={`Repeat ${list.label}`} query="" onQuery={() => {}}
+          options={list.options.map((option, index) => ({ key: option.value, label: option.label, saved: saved() === index,
+            labelContent: <ProductRepeatChoiceLabel {...option} color={repeatColor} shape={option.value === 'last' || option.value === 'element' ? 'circle' : 'diamond'} /> }))}
+          highlight={highlight()} onHighlight={setHighlight} onPick={setSaved}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              setHighlight((current) => Math.max(0, Math.min(list.options.length - 1, current + (event.key === 'ArrowDown' ? 1 : -1))))
+            } else if (event.key === 'Enter') { event.preventDefault(); setSaved(highlight()) }
+          }} />
+        </div></figure>
+      }}</For>
+      </div>
+    </ProductSection>
     <For each={groups}>
       {(group) => (
         <ProductSection title={group.title}>
@@ -793,14 +855,13 @@ export function RowListsGallery(props: { theme: 'dark' | 'light' }) {
         <For each={[{ x: 16, scale: 1 }, { x: 180, scale: 1.25 }]}>{(example) => {
           const [query, setQuery] = createSignal('')
           const row = { x: example.x, y: 16, width: 140 * example.scale, height: 26 * example.scale }
-          return <figure class="dinkster-canvas-example">
+          return <><figure class="dinkster-canvas-example">
             <div class="dinkster-canvas-example-stage dinkster-canvas-popup-stage">
               <div class="dinkster-canvas-popup-example" ref={(element) => {
                 element.style.left = `${row.x}px`
                 element.style.top = `${row.y}px`
-                element.style.scale = String(example.scale)
               }}>
-                <CanvasRowField rowWidth={140} place="right" label="File" value={query()} onInput={setQuery} inputLabel="Find a file" />
+                <CanvasRowField rowWidth={row.width} rowScale={example.scale} place="right" label="File" value={query()} onInput={setQuery} inputLabel="Find a file" />
                 <CanvasRowPopup row={row} bounds={{ x: 0, y: 0, width: 360, height: 280 }} scale={example.scale}>
                   <div class="dinkster-canvas-list-entries">
                     <For each={['portrait-reference.png', 'portrait_00013.png', 'portrait_00012.png']}>{(name) => <div class="dinkster-canvas-list-option"><span class="dinkster-canvas-list-label">{name}</span></div>}</For>
@@ -811,7 +872,7 @@ export function RowListsGallery(props: { theme: 'dark' | 'light' }) {
               </div>
             </div>
             <figcaption class="dinkster-metadata">The field stays aligned; the separate file list shifts left at the canvas edge.</figcaption>
-          </figure>
+          </figure><ProductScrollbar /></>
         }}</For>
       </div>
     </ProductSection>

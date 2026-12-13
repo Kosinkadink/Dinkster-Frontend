@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_SCALE, MIN_SCALE } from '@dinkster/canvas'
 import * as core from '@dinkster/core'
 import { AppState } from '../src/app-state.js'
+import { createAppState } from '../src/project-editor.js'
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
 import seedSubgraph from '../../core/fixtures/workflows/seed-subgraph.json'
@@ -63,6 +65,113 @@ afterEach(() => {
 const flush = (): void => void vi.advanceTimersByTime(500)
 
 describe('open-tab persistence', () => {
+  it('restores an edited workflow larger than half the settings quota through durable recovery and pagehide', async () => {
+    vi.useRealTimers()
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    vi.stubGlobal('IDBKeyRange', IDBKeyRange)
+    vi.stubGlobal('sessionStorage', fakeStorage())
+    vi.stubGlobal('window', new EventTarget())
+    const local = g.localStorage!
+    const setItem = local.setItem.bind(local)
+    local.setItem = (key, value) => {
+      const keys = Array.from({ length: local.length }, (_, index) => local.key(index)!)
+      const size = keys.reduce((total, storedKey) => total + (storedKey === key ? 0 : local.getItem(storedKey)!.length), value.length)
+      if (size > 5 * 1024 * 1024) throw new DOMException('Storage quota exceeded', 'QuotaExceededError')
+      setItem(key, value)
+    }
+    const document = structuredClone(seedBasic)
+    document.graphs.g0.name = 'Large workflow ' + 'x'.repeat(3_000_000)
+    local.setItem(TABS_KEY, JSON.stringify({ v: 1, active: document.lineage,
+      tabs: [{ title: 'Large workflow', doc: document }],
+    }))
+    const first = prepareWorkflowApp(await createAppState())
+    editableApps.push(first)
+    const tab = first.activeTab()!
+    expect((await first.dispatchTo(tab, { command: 'node.setTitle', params: {
+      graphId: tab.store.doc.root, nodeId: 'n0', title: 'Keep this edit after refresh',
+    } })).ok).toBe(true)
+    const expected = structuredClone(tab.store.doc)
+    window.dispatchEvent(new Event('pagehide'))
+    first.dispose()
+    const restored = prepareWorkflowApp(await createAppState())
+    editableApps.push(restored)
+    expect(restored.tabs.get().find((entry) => entry.id === tab.id)?.store.doc).toEqual(expected)
+    expect(restored.problems.get().some((problem) => problem.code === 'workspace.recovery.storageFailed')).toBe(false)
+    await vi.waitFor(() => expect(sessionStorage.getItem(`${TABS_KEY}.refresh`)).toBeNull())
+
+    local.setItem = () => { throw new DOMException('Settings quota exceeded', 'QuotaExceededError') }
+    const sessionWrite = sessionStorage.setItem.bind(sessionStorage)
+    sessionStorage.setItem = (key, value) => {
+      if (value.length > 1024) throw new DOMException('Session quota exceeded', 'QuotaExceededError')
+      sessionWrite(key, value)
+    }
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('Disk quota exceeded', 'QuotaExceededError')
+    })
+    const empty = await restored.createWorkflow()
+    const current = restored.tabs.get().find((entry) => entry.id === tab.id)!
+    expect((await restored.dispatchTo(current, { command: 'node.setTitle', params: {
+      graphId: current.store.doc.root, nodeId: 'n0', title: 'Refused edit',
+    } })).ok).toBe(true)
+    restored.flushPersistTabs(true)
+    await vi.waitFor(() => expect(restored.problems.get().some((problem) => problem.code === 'workspace.recovery.storageFailed')).toBe(true))
+    window.dispatchEvent(new Event('pagehide'))
+    restored.dispose()
+    const older = prepareWorkflowApp(await createAppState())
+    editableApps.push(older)
+    expect(older.tabs.get().find((entry) => entry.id === tab.id)?.store.doc).toEqual(expected)
+    expect(older.problems.get().some((problem) => problem.code === 'workspace.recovery.restored')).toBe(true)
+    expect(older.problems.get().filter((problem) => problem.code === 'workspace.recovery.restored')
+      .map((problem) => problem.message).join(' ')).not.toContain(empty.title)
+  })
+
+  it.each(['unsaved', 'saved'] as const)('restores Boards and %s workflows without a reload warning and keeps closed Boards closed', async (state) => {
+    vi.stubGlobal('window', new EventTarget())
+    const first = createEditableApp()
+    first.settings.set('features.board.enabled', true)
+    const board = first.boards.open(core.emptyBoard(), 'Keep notes', first.backends.get()[0]!.baseUrl)
+    first.pages.open(`board:${board.id}`)
+    expect(board.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'note', kind: 'note', text: 'Keep this note', rect: { x: 17, y: 29, width: 180, height: 90 } },
+    ] } }).ok).toBe(true)
+    const workflow = first.tabs.get()[0]!
+    expect((await first.dispatchTo(workflow, { command: 'node.setTitle', params: {
+      graphId: workflow.store.doc.root, nodeId: 'n0', title: 'Latest workflow edit',
+    } })).ok).toBe(true)
+    const expectedBoard = structuredClone(board.session.doc)
+    const expectedWorkflow = structuredClone(workflow.store.doc)
+    if (state === 'saved') {
+      const connection = first.backends.get()[0]!.connection
+      vi.spyOn(connection, 'uploadAsset').mockResolvedValue(`blake3:${'d'.repeat(64)}`)
+      vi.spyOn(connection, 'createLibraryRecord').mockImplementation(async (input) => ({
+        ...input, labels: input.labels ?? [], id: input.name, created: 1, modified: 2, revision: 1,
+      }))
+      for (const tab of first.tabs.get()) {
+        expect(await first.saveWorkflow(tab.id)).toBe(true)
+        expect(first.isTabDirty(tab.id)).toBe(false)
+      }
+    }
+    first.boards.setViewport(board.id, { x: -135, y: 247, scale: 1.24 })
+    const order = first.pages.tabs().map((tab) => tab.id)
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(false)
+    // No debounce advance: pagehide must capture the final edit too.
+    window.dispatchEvent(new Event('pagehide'))
+    const restored = createEditableApp()
+    await restored.openLastProjectWorkflow()
+    expect(restored.boards.entries.get().map((entry) => entry.session.doc)).toEqual([expectedBoard])
+    expect(restored.boards.isDirty(board.id)).toBe(true)
+    expect(restored.boards.viewport(board.id)).toEqual({ x: -135, y: 247, scale: 1.24 })
+    expect(restored.pages.tabs().map((tab) => tab.id)).toEqual(order)
+    expect(restored.activeTabId.get()).toBe(`page:board:${board.id}`)
+    expect(restored.tabs.get().find((tab) => tab.id === workflow.id)?.store.doc).toEqual(expectedWorkflow)
+    restored.pages.close(`page:board:${board.id}`)
+    restored.dispose()
+    const closed = createEditableApp()
+    expect(closed.boards.entries.get()).toEqual([])
+    expect(closed.tabs.get().find((tab) => tab.id === workflow.id)?.store.doc).toEqual(expectedWorkflow)
+  })
 
 
 
@@ -114,8 +223,8 @@ describe('open-tab persistence', () => {
 
   it('keeps a new edited tab dirty through close cancellation and discards it without persistence', async () => {
     const app = createEditableApp()
-    const tab = app.createWorkflow()
-    expect(app.isTabDirty(tab.id)).toBe(true)
+    const tab = await app.createWorkflow()
+    expect(app.isTabDirty(tab.id)).toBe(false)
     const outcome = await app.dispatchTo(tab, {
       command: 'node.add',
       params: { graphId: tab.store.doc.root, type: 'TestNode', position: { x: 10, y: 20 } },
@@ -141,15 +250,15 @@ describe('open-tab persistence', () => {
     expect(prepareWorkflowApp(new AppState()).tabs.get().some((candidate) => candidate.id === tab.id)).toBe(false)
   })
 
-  it('creates and activates a dirty empty workflow tab', () => {
+  it('creates and activates a clean empty workflow tab', async () => {
     const app = prepareWorkflowApp(new AppState())
     const before = app.tabs.get().length
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     expect(app.tabs.get()).toHaveLength(before + 1)
     expect(app.activeTabId.get()).toBe(tab.id)
     expect(tab.title).toBe('Untitled')
     expect(Object.keys(tab.store.doc.graphs[tab.store.doc.root]!.nodes)).toEqual([])
-    expect(app.isTabDirty(tab.id)).toBe(true)
+    expect(app.isTabDirty(tab.id)).toBe(false)
   })
 
   it('round-trips unsaved document mutations and tab set across a restart', async () => {
@@ -294,7 +403,7 @@ describe('open-tab persistence', () => {
     latest.dispose()
   })
 
-  it('rejects persisted graph viewports outside the canvas zoom bounds', () => {
+  it('rejects persisted graph viewports outside the canvas zoom bounds', async () => {
     const first = prepareWorkflowApp(new AppState())
     const [basic, subgraph] = first.tabs.get()
     if (!basic || !subgraph) throw new Error('fixture needs two tabs')
@@ -303,7 +412,7 @@ describe('open-tab persistence', () => {
     first.setGraphViewport(basic.id, basic.store.doc.root, { x: 1, y: 2, scale: 1 })
     first.setGraphViewport(subgraph.id, subgraphRoot, { x: 3, y: 4, scale: 1 })
     first.setGraphViewport(subgraph.id, nestedGraph, { x: 5, y: 6, scale: 2 })
-    flush()
+    await vi.advanceTimersByTimeAsync(500)
 
     const stored = JSON.parse(g.localStorage!.getItem(TABS_KEY)!) as {
       tabs: Array<{
@@ -468,7 +577,7 @@ describe('open-tab persistence', () => {
 
 
 
-  it('does not replay an older dirty window over an already committed document stage', () => {
+  it('keeps edits newer than a committed document stage and refuses older snapshots', () => {
     const canonical = JSON.parse(g.localStorage!.getItem(TABS_KEY)!) as {
       tabs: Array<{
         doc: { lineage: string; root: string; graphs: Record<string, { name: string }> }
@@ -498,6 +607,26 @@ describe('open-tab persistence', () => {
     const reopened = createEditableApp()
     const reopenedDocument = reopened.tabs.get().find((entry) => entry.id === lineage)!.store.doc
     expect(reopenedDocument.graphs[reopenedDocument.root]!.name).toBe('later edit')
+    restored.dispose()
+    reopened.dispose()
+
+    const newer = structuredClone(canonical)
+    newer.tabs[0]!.doc.graphs[tab.doc.root]!.name = 'edit after the committed stage'
+    newer.tabs[0]!.documentRevision = 5
+    newer.tabs[0]!.documentDirty = true
+    for (const snapshots of [[newer], [older, newer], [newer, older]]) {
+      g.localStorage!.clear()
+      g.localStorage!.setItem(TABS_KEY, JSON.stringify(canonical))
+      for (const [index, snapshot] of snapshots.entries()) {
+        g.localStorage!.setItem(`dinkster.openTabsCandidate.window-${index}`, JSON.stringify(snapshot))
+      }
+      g.localStorage!.setItem(`dinkster.openTabsDocumentCandidate.${encodeURIComponent(lineage)}`,
+        JSON.stringify({ v: 1, stageId: 'later-stage', tab }))
+      const recovered = createEditableApp()
+      const latest = recovered.tabs.get().find((entry) => entry.id === lineage)!.store.doc
+      expect(latest.graphs[latest.root]!.name).toBe('edit after the committed stage')
+      recovered.dispose()
+    }
   })
 
   it('keeps independently staged edits for different document lineages', () => {
@@ -525,9 +654,9 @@ describe('open-tab persistence', () => {
     restored.dispose()
   })
 
-  it('keeps a newer document stage that arrives during canonical reconciliation', () => {
+  it('keeps a newer document stage that arrives during canonical reconciliation', async () => {
     const seed = prepareWorkflowApp(new AppState())
-    flush()
+    await vi.advanceTimersByTimeAsync(500)
     const canonical = JSON.parse(g.localStorage!.getItem(TABS_KEY)!) as {
       tabs: Array<{
         doc: { lineage: string; root: string; graphs: Record<string, { name: string }> }
@@ -554,7 +683,7 @@ describe('open-tab persistence', () => {
       }
       setItem(key, value)
     }
-    flush()
+    await vi.advanceTimersByTimeAsync(500)
 
     const restored = prepareWorkflowApp(new AppState())
     const tab = restored.tabs.get().find((entry) => entry.id === lineage)!

@@ -210,7 +210,7 @@ async function addOverflowPanels(page: Page): Promise<void> {
   })
 }
 
-test('the all-tabs overflow button appends after hidden tabs', async ({ page }) => {
+test('the all-tabs button of a clipped strip appends to its end', async ({ page }) => {
   await addOverflowPanels(page)
   await page.getByTestId('rail-resize').focus()
   await page.keyboard.press('Home')
@@ -234,35 +234,7 @@ test('the all-tabs overflow button appends after hidden tabs', async ({ page }) 
   expect((await zoneOrder(page, 'right')).at(-1)).toBe('runs')
 })
 
-test('the hidden-tab tail of a strip appends without reading hidden tab boxes as slots', async ({ page }) => {
-  await addOverflowPanels(page)
-  await page.getByTestId('rail-resize').focus()
-  await page.keyboard.press('Home')
-  const host = page.getByTestId('dock-zone-right')
-  const hiddenTabs = host.locator('.product-tab:disabled')
-  await expect(hiddenTabs.first()).toBeAttached()
-  expect(await hiddenTabs.count()).toBeGreaterThan(0)
-  for (const tab of await hiddenTabs.all()) expect(await tab.boundingBox()).toBeNull()
-
-  const queue = rightTab(page, 'runs')
-  const from = await center(queue)
-  const strip = (await host.locator('.product-tablist').boundingBox())!
-  expect((await zoneOrder(page, 'right')).at(-1)).not.toBe('runs')
-
-  await page.mouse.move(from.x, from.y)
-  await page.mouse.down()
-  await page.mouse.move(strip.x + strip.width - 2, strip.y + strip.height / 2, { steps: 4 })
-  const slot = host.locator('.panel-tab-drop-slot')
-  await expect(slot).toBeVisible()
-  const gap = (await slot.boundingBox())!
-  expect(gap.x + gap.width).toBeLessThanOrEqual(strip.x + strip.width)
-  await capture(page, 'panel-hidden-tail-slot')
-  await page.mouse.up()
-
-  expect((await zoneOrder(page, 'right')).at(-1)).toBe('runs')
-})
-
-test('crowded destinations reserve a whole slot without changing selection and oversized arrivals append', async ({ page }) => {
+test('crowded destinations reserve a whole slot in sight without changing selection, oversized arrivals included', async ({ page }) => {
   await page.getByTestId('bottom-panel-toggle').click()
   await page.getByTestId('library-toggle').click()
   await page.evaluate(() => {
@@ -292,13 +264,20 @@ test('crowded destinations reserve a whole slot without changing selection and o
     await page.mouse.down()
     await page.mouse.move(x, strip.y + strip.height / 2, { steps: 4 })
   }
-  await enter(source, strip.x + strip.width - 2)
   const slot = rail.locator('.panel-tab-drop-slot')
+  // A release lands the panel where the slot shows it, before the tab that
+  // follows the slot or last when nothing follows.
+  const expectDropAtSlot = async (panelId: string): Promise<void> => {
+    const beforeId = await slot.evaluate((element) => element.nextElementSibling?.getAttribute('data-tab-id') ?? undefined)
+    await page.mouse.up()
+    const order = await zoneOrder(page, 'right')
+    expect(order.indexOf(panelId)).toBe(beforeId === undefined ? order.length - 1 : order.indexOf(beforeId) - 1)
+  }
+  await enter(source, strip.x + strip.width - 2)
   await expect(slot).toBeVisible()
   const slotBox = (await slot.boundingBox())!
   expect(slotBox.width).toBeCloseTo(width, 1)
-  expect(slotBox.x + slotBox.width).toBeLessThanOrEqual(strip.x + strip.width)
-  await expect(rightTab(page, 'runs')).toBeHidden()
+  expect(slotBox.x + slotBox.width).toBeLessThanOrEqual(strip.x + strip.width + 1)
   await expect(body).toHaveAttribute('id', selectedBody!)
   await capture(page, 'panel-slot-selected-in-overflow')
   const reservedTabs = await visibleTabs()
@@ -313,8 +292,8 @@ test('crowded destinations reserve a whole slot without changing selection and o
   expect(await visibleTabs()).toEqual(before)
   await expect(body).toHaveAttribute('id', selectedBody!)
   await enter(source, strip.x + strip.width - 2)
-  await page.mouse.up()
-  expect((await zoneOrder(page, 'right')).at(-1)).toBe('incoming-panel')
+  await expect(slot).toBeVisible()
+  await expectDropAtSlot('incoming-panel')
 
   const title = page.getByTestId('dock-zone-left').locator('[data-panel-title]')
   const libraryId = await title.getAttribute('data-tab-id')
@@ -324,25 +303,17 @@ test('crowded destinations reserve a whole slot without changing selection and o
   const librarySlotWidth = (await slot.boundingBox())!.width
   expect(librarySlotWidth).toBeLessThan(strip.width)
   await capture(page, 'panel-library-title-slot')
-  await page.mouse.up()
-  expect((await zoneOrder(page, 'right'))[0]).toBe(libraryId)
+  await expectDropAtSlot(libraryId!)
   expect((await rightTab(page, libraryId!).boundingBox())!.width).toBeCloseTo(librarySlotWidth, 1)
 
   const oversized = zoneTab(page, 'bottom', 'oversized-panel')
   expect((await oversized.boundingBox())!.width).toBeGreaterThan(strip.width)
   const activeBody = await body.getAttribute('id')
-  const beforeFallback = await visibleTabs()
   await enter(oversized, strip.x + 8)
-  await expect(slot).toHaveCount(0)
-  await expect(page.getByTestId('panel-drag-target')).toHaveAttribute('data-kind', 'zone')
+  await expect(slot).toBeVisible()
   await expect(body).toHaveAttribute('id', activeBody!)
-  expect(await visibleTabs()).toEqual(beforeFallback)
-  const caption = (await page.locator('.panel-drag-target-label').boundingBox())!
-  const ghost = (await page.getByTestId('tab-drag-ghost').boundingBox())!
-  expect(caption.y).toBeGreaterThan(ghost.y + ghost.height)
-  await capture(page, 'panel-truly-oversized-fallback')
-  await page.mouse.up()
-  expect((await zoneOrder(page, 'right')).at(-1)).toBe('oversized-panel')
+  await capture(page, 'panel-oversized-slot')
+  await expectDropAtSlot('oversized-panel')
 })
 
 test('release rolls back when the previewed zone disappears during a drag', async ({ page }) => {

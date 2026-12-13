@@ -6,7 +6,6 @@ import {
   type NodeSchema,
   type WidgetRegistry,
   type TypeDisplayNames,
-  inputsOf,
   typeExprFromTypeId,
 } from '@dinkster/core'
 import {
@@ -47,18 +46,10 @@ export function palettePreviewSchema(entry: PaletteEntry, names?: TypeDisplayNam
 
 /** Build the display-only node used by the palette preview. */
 export function transientPreviewNode(schema: NodeSchema): NodeData {
-  const values = defaultValuesOf(schema) as Record<string, Json>
-  for (const item of inputsOf(schema)) {
-    if (item.widget?.widgetType !== 'COMBO' || values[item.id] !== undefined) continue
-    const options = item.widget.options.options
-    if (!Array.isArray(options) || options.length === 0) continue
-    const first = options[0]
-    values[item.id] = (Array.isArray(first) ? first[0] : first) as Json
-  }
   return {
     id: asNodeId('__palette_preview__'),
     type: schema.type,
-    values,
+    values: defaultValuesOf(schema) as Record<string, Json>,
     title: schema.displayName,
   }
 }
@@ -94,12 +85,14 @@ export function paintSchemaPreview(canvas: HTMLCanvasElement, schema: NodeSchema
     const view = widgets.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
     return view ? { viewId, rows: view.measure(spec).rows } : undefined
   }
+  widgetMeasure.unavailable = (spec) => widgets.kind(spec.widgetType) === undefined
   const { node, layout } = palettePreviewLayout(schema, tokens, measure, widgetMeasure)
   const paint = canvasPaintTokens.preview.palette
   const availableWidth = Math.max(1, (canvas.parentElement?.clientWidth ?? layout.width + paint.availableWidthPadding) - paint.availableWidthPadding)
   const scale = Math.min(1, availableWidth / layout.width, paint.maxHeight / layout.height)
   const view = maximize
-    ? searchNodePreviewViewport(layout, canvas.parentElement?.clientWidth ?? layout.width)
+    ? searchNodePreviewViewport(layout, canvas.parentElement?.clientWidth ?? layout.width,
+      canvas.parentElement === null ? Infinity : parseFloat(getComputedStyle(canvas.parentElement).maxHeight) || Infinity)
     : {
       width: Math.max(1, Math.ceil(layout.width * scale + paint.inset * 2)),
       height: Math.max(1, Math.ceil(layout.height * scale + paint.inset * 2)),
@@ -127,9 +120,15 @@ export function paintSchemaPreview(canvas: HTMLCanvasElement, schema: NodeSchema
  * actions whose string params are capped, and real catalog schemas
  * serialize far past that cap.
  */
+const placementKeys = new WeakMap<NodeSchema, string>()
+
 export function placementSchemaKey(schema: NodeSchema): string {
+  const cached = placementKeys.get(schema)
+  if (cached !== undefined) return cached
   const identity = JSON.stringify(placementIdentityWithoutRemotePolicy(schema))
-  return fingerprint(identity, 0x811c9dc5) + fingerprint(identity, 0x01234567)
+  const key = fingerprint(identity, 0x811c9dc5) + fingerprint(identity, 0x01234567)
+  placementKeys.set(schema, key)
+  return key
 }
 
 /** FNV-1a 32-bit over UTF-16 code units, hex-encoded; two seeds give 64 bits. */

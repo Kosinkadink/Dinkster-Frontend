@@ -3,7 +3,7 @@ import { loadDocument, registerCatalog, type NodeSchema } from '@dinkster/core'
 import { CanvasRenderer, buildScene, createRegistryPainter, defaultTokens, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, type TextMeasurer } from '@dinkster/canvas'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import english from '../../app/src/locales/en.json'
-import { ProductButton, ProductCheckbox, ProductSecretDialog, ProductSection, ProductToast } from '../src/index.js'
+import { ProductButton, ProductCheckbox, ProductSecretDialog, ProductSection, ProductToast, ProductScrollbar } from '../src/index.js'
 
 function SecretRows() {
   let canvas!: HTMLCanvasElement
@@ -62,7 +62,7 @@ function SecretRows() {
     <div class="dinkster-canvas-examples">
       <figure class="dinkster-canvas-example">
         <canvas ref={canvas} role="img" aria-label="Secret rows" />
-      </figure>
+      </figure><ProductScrollbar />
     </div>
   </ProductSection>
 }
@@ -86,7 +86,7 @@ export function SecretsGallery() {
       <ProductCheckbox label="Reject the next removal" checked={rejectRemoval()} onChange={(event) => setRejectRemoval(event.currentTarget.checked)} />
       <ProductButton onClick={() => setOpen(true)}>Set caption-service</ProductButton>
       <Show when={open()}>
-        <ProductSecretDialog name="caption-service" names={['caption-service', 'caption-service-work', 'image-host']} contextKey="gallery-account-on-this-host" canManageDeployment={admin()}
+        <ProductSecretDialog name="caption-service" readNames={async () => ({ names: ['caption-service', 'caption-service-work', 'image-host'], canManageDeployment: admin() })} contextKey="gallery-account-on-this-host"
           onRead={async (name) => ({ set: name !== 'caption-service' || personal() || fallback(),
             source: name !== 'caption-service' || personal() ? 'account' : fallback() ? 'deployment' : null,
             fallback: name === 'caption-service' && personal() && fallback() })}

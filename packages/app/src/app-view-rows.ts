@@ -32,12 +32,14 @@ import {
   subgraphDefIdOf,
   valueKeyOf,
   asNodeId,
+  asPortId,
   normalizedComboOptions,
   type Connectivity,
   type CommandInvocation,
   type DocumentNodeResolver,
   type ElaborateOptions,
   type ElaboratedInput,
+  type ElaboratedInterface,
   type ExecutionScope,
   type ExposedParameter,
   type ExposedPreview,
@@ -46,7 +48,6 @@ import {
   type NodeData,
   type NodeId,
   type NodeSchema,
-  type RemoteSourceSpec,
   type WidgetRegistry,
   type WidgetSpec,
   type WidgetView,
@@ -63,6 +64,8 @@ export type ParamRow =
       readonly entry: ExposedParameter
       readonly node: NodeData
       readonly item: ElaboratedInput
+      /** A socketless declaration editor writes its named companion inputs. */
+      readonly editor?: true
       readonly valueKey: string
       readonly label: string
       /** Node title context so identical labels stay tellable-apart. */
@@ -82,8 +85,9 @@ export type PreviewRow =
       readonly entry: ExposedPreview
       readonly node: NodeData
       readonly schema: NodeSchema | undefined
+      readonly elaborated: ElaboratedInterface | undefined
       readonly label: string
-      readonly context: string
+      readonly context: string | undefined
       readonly isSubgraph: boolean
       readonly selectedAsset: SelectedPreviewAsset | undefined
     }
@@ -107,29 +111,56 @@ function resolveRow(
   const elaborated = elaborateInterface(schema, node, connectivity, {
     ...(lookupAnswers === undefined ? {} : { lookupAnswers }), ...(fileFacts === undefined ? {} : { fileFacts }),
   })
-  const item = elabInputsOf(elaborated).find((i) => i.spec.id === entry.inputId)
+  const editor = elaborated.items.find((item) => item.kind === 'editor' && item.id === entry.inputId)
+  const inputs = elabInputsOf(elaborated)
+  const written = editor?.kind === 'editor' ? Object.values(editor.parts.writes) : []
+  const companion = written.length === 1 ? inputs.find((input) => valueKeyOf(input) === written[0]) : undefined
+  const item: ElaboratedInput | undefined = inputs.find((i) => i.spec.id === entry.inputId) ??
+    (editor?.kind !== 'editor' ? undefined : {
+      ...companion,
+      kind: 'input', address: { port: asPortId(editor.id) },
+      spec: { kind: 'input', id: editor.id, type: { kind: 'wildcard' }, optional: false, widget: editor.widget },
+      origin: editor.origin, parts: editor.parts,
+      ...(companion?.derivedValue === undefined ? {} : { readOnly: true as const }),
+      ...(editor.materialize === undefined ? {} : { materialize: editor.materialize }),
+    })
   if (!item) {
     // An exposed option keeps its place and stored value while another is chosen.
-    const census = elabInputsOf(elaborateInterface(schema, node, connectivity, {
+    const census = elaborateInterface(schema, node, connectivity, {
       includeDormant: true,
       ...(lookupAnswers === undefined ? {} : { lookupAnswers }), ...(fileFacts === undefined ? {} : { fileFacts }),
-    }))
-    const dormant = census.some((input) => input.spec.id === entry.inputId) && census.some((input) =>
-      input.origin.kind === 'selector' && entry.inputId.startsWith(`${input.origin.construct}.`))
+    })
+    const dormantInputs = elabInputsOf(census)
+    const dormant = census.items.some((item) => item.kind === 'editor' && item.id === entry.inputId && item.inactiveOption) ||
+      dormantInputs.some((input) => input.spec.id === entry.inputId) && dormantInputs.some((input) =>
+        input.origin.kind === 'selector' && entry.inputId.startsWith(`${input.origin.construct}.`))
     return dormant ? undefined : { kind: 'stale', entry, reason: `input '${entry.inputId}' no longer exists` }
   }
-  const valueKey = valueKeyOf(item)
-  const linked = connectivity.isInputConnected(item.address.port as string)
+  const valueKey = written.length === 1 ? written[0]! : valueKeyOf(item)
+  const linked = connectivity.isInputConnected((companion?.address.port ?? item.address.port) as string)
   const spec = item.spec.widget
   const stored = node.values[valueKey]
-  const derived = item.origin.kind === 'selector' || item.derivedValue !== undefined
+  const derived = editor === undefined && (item.origin.kind === 'selector' || item.derivedValue !== undefined)
   // An automatic field with nothing stored shows the value it has in use.
-  const value = derived ? item.derivedValue : stored ?? item.automatic?.value ?? (spec ? effectiveWidgetDefault(spec) : undefined)
+  let value = derived ? item.derivedValue : stored !== undefined ? stored : item.automatic?.value ??
+    (companion?.spec.widget ? effectiveWidgetDefault(companion.spec.widget) : spec ? effectiveWidgetDefault(spec) : undefined)
+  if (editor?.kind === 'editor' && spec?.widgetType === 'SAVE_TARGET') {
+    const part = (name: string) => {
+      const key = editor.parts.writes[name]
+      const input = inputs.find((candidate) => valueKeyOf(candidate) === key)
+      return key === undefined ? undefined : node.values[key] !== undefined ? node.values[key]
+        : input?.derivedValue ?? input?.automatic?.value ?? (input?.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget))
+    }
+    const mount = part('mount')
+    const prefix = part('name')
+    value = mount === undefined || prefix === undefined ? undefined : { ...(mount === null ? {} : { mount }), prefix }
+  }
   return {
     kind: 'live',
     entry,
     node,
     item,
+    ...(editor === undefined ? {} : { editor: true as const }),
     valueKey,
     label: entry.label ?? item.spec.displayName ?? entry.inputId,
     context: node.title ?? node.type,
@@ -194,13 +225,15 @@ export function buildPreviewRows(
     if (node === undefined) return { kind: 'stale', entry, reason: 'node no longer exists' }
     const schema = resolveSchema?.(node.type)
     let selectedAsset: SelectedPreviewAsset | undefined
+    let elaborated: ElaboratedInterface | undefined
     if (schema !== undefined) {
       let forGraph = connectivity.get(entry.graphId)
       if (forGraph === undefined) {
         forGraph = buildGraphConnectivity(graph)
         connectivity.set(entry.graphId, forGraph)
       }
-      const inputs = elabInputsOf(elaborateInterface(schema, node, forGraph(node.id)))
+      elaborated = elaborateInterface(schema, node, forGraph(node.id))
+      const inputs = elabInputsOf(elaborated)
       selectedAsset = selectedPreviewAssetForRows(
         node.values,
         inputs.flatMap((input) => input.spec.widget === undefined
@@ -209,14 +242,16 @@ export function buildPreviewRows(
         previewRendererFor,
       )
     }
-    const fallback = schema?.displayName ?? node.type
+    const label = entry.label ?? node.title ?? schema?.displayName ?? node.type
     return {
       kind: 'candidate',
       entry,
       node,
       schema,
-      label: entry.label ?? node.title ?? fallback,
-      context: node.title === undefined ? node.type : fallback === node.title ? node.type : fallback,
+      elaborated,
+      label,
+      // The node's kind beside a renamed preview; never its stored type name.
+      context: schema?.displayName === undefined || schema.displayName === label ? undefined : schema.displayName,
       isSubgraph: subgraphDefIdOf(node.type) !== undefined,
       selectedAsset,
     }
@@ -347,39 +382,6 @@ export function appViewWidgetPresentation(
 
 /** Static combo options normalized without changing their stored values. */
 export const comboOptions = normalizedComboOptions
-
-/**
- * Remote COMBO options are already bounded and validated by ScopedClient.
- * This presentation mapping preserves the provider's exact order.
- */
-export function remoteComboOptions(result: readonly string[]): readonly { value: string; label: string }[] {
-  return result.map((value) => ({ value, label: value }))
-}
-
-/** Fetch and normalize one remote COMBO opening, matching WidgetEditor. */
-export async function fetchRemoteComboOptions(
-  route: string,
-  remoteChoices: (
-    route: string,
-    options: {
-      refresh: boolean
-      signal?: AbortSignal
-      timeoutMs?: number
-      maxRetries?: number
-      refreshMs?: number
-    },
-  ) => Promise<readonly string[]>,
-  signal?: AbortSignal,
-  policy: Pick<RemoteSourceSpec, 'timeoutMs' | 'maxRetries' | 'refreshMs'> = {},
-): Promise<readonly { value: string; label: string }[]> {
-  return remoteComboOptions(await remoteChoices(route, {
-    refresh: false,
-    ...(signal ? { signal } : {}),
-    ...(policy.timeoutMs !== undefined ? { timeoutMs: policy.timeoutMs } : {}),
-    ...(policy.maxRetries !== undefined ? { maxRetries: policy.maxRetries } : {}),
-    ...(policy.refreshMs !== undefined ? { refreshMs: policy.refreshMs } : {}),
-  }))
-}
 
 /** Whether a remote request owns the stale -> fresh controller hook. */
 export function remoteComboRefreshCanAdvance(

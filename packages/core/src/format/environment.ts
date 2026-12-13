@@ -251,6 +251,7 @@ export function environmentDrift(
           'environment',
           'env.node-missing',
           `node type '${type}'${packSuffix} was in the producing environment but is not on the connected backend`,
+          { data: { nodeType: type } },
         ),
       )
       if (st.pack !== undefined) packsWithNodeFindings.add(st.pack)
@@ -264,6 +265,7 @@ export function environmentDrift(
           'environment',
           'env.node-drift',
           `node type '${type}'${packSuffix} changed interface since this workflow was saved; review its inputs/outputs`,
+          { data: { nodeType: type } },
         ),
       )
       if (st.pack !== undefined) packsWithNodeFindings.add(st.pack)

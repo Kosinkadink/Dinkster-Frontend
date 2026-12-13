@@ -1,9 +1,8 @@
 /**
  * Singleton async dialog request ownership.
  *
- * The app exposes two singleton dialog slots (asset consent, import asset
- * resolution): one Signal each, where the current request is whatever the
- * slot holds. Multiple async operations can race for a slot, so every
+ * The app exposes a singleton asset consent dialog slot: one Signal holding
+ * the current request. Multiple async operations can race for a slot, so every
  * completion must prove that the slot still holds its own request.
  *
  * The rule here: every write to a slot is owner-checked. An operation only
@@ -16,17 +15,14 @@
  * through the problems channel instead of silently lost.
  */
 
-import type { CommandInvocation, Diagnostic, Json, ReadonlySignal } from '@dinkster/core'
+import type { Diagnostic, ReadonlySignal } from '@dinkster/core'
 import type {
   AssetGuessCandidate,
-  AssetGuessMatch,
   DinksterSubmitResult,
   MissingAsset,
   DinksterConnection,
   ModelDownloadRequirement,
-  ModelSettingsState,
 } from '@dinkster/client'
-import type { ImportAssetPromptReason } from './import-asset-autoresolve.js'
 import type { ModelProviderConnection } from './ModelProvider.js'
 import { ModelDownloadsController, type ModelDownloadState } from './model-downloads.js'
 import { failureMessage } from './request-failure.js'
@@ -46,7 +42,7 @@ export interface AssetConsentRequest {
   readonly providerConnection?: ModelProviderConnection
   readonly providerChanged?: () => void
   readonly providerBackendUrl?: string
-  readonly fetchModelSettings?: () => Promise<ModelSettingsState>
+  readonly modelSettingsConnection?: Partial<Pick<DinksterConnection, 'fetchModelSettings' | 'principalGeneration' | 'onMountsChanged'>>
   readonly models?: readonly ModelConsentState[]
   readonly modelDownloadLocation?: string
   readonly selectModelLocation?: (location: string) => Promise<void>
@@ -61,8 +57,6 @@ export interface AssetConsentRequest {
   readonly assets: readonly MissingAsset[]
   readonly busy: boolean
   readonly retry?: (digests: readonly string[]) => Promise<void>
-  readonly enableLocation?: (location: string) => Promise<void>
-  readonly enablingLocation?: string
 }
 
 export interface ImportAssetReference {
@@ -70,13 +64,6 @@ export interface ImportAssetReference {
   readonly nodeId: string
   readonly inputId: string
   readonly name: string
-}
-
-export interface ImportAssetResolutionRequest {
-  readonly matches: readonly AssetGuessMatch[]
-  readonly reasons: Readonly<Record<string, ImportAssetPromptReason>>
-  readonly accept: (choices: ReadonlyMap<string, AssetGuessCandidate>) => void | Promise<void>
-  readonly cancel: () => void
 }
 
 export interface ImportAssetRef {
@@ -135,7 +122,7 @@ export function installAssetConsent(p: {
   readonly unhideModel?: (identity: string) => Promise<void>
   readonly locateModel?: (requirement: ModelDownloadRequirement, status: 'duplicate' | 'destination-required') => void
   readonly modelDownloads?: {
-    readonly connection: Pick<DinksterConnection, 'planModelDownload' | 'startModelDownload' | 'fetchModelDownloads' | 'fetchModelDownload' | 'cancelModelDownload'> & Partial<Pick<DinksterConnection, 'fetchModelSettings'>>
+    readonly connection: Pick<DinksterConnection, 'planModelDownload' | 'startModelDownload' | 'fetchModelDownloads' | 'fetchModelDownload' | 'cancelModelDownload'> & Partial<Pick<DinksterConnection, 'fetchModelSettings' | 'principalGeneration' | 'onMountsChanged'>>
     readonly project: string
     readonly controller?: ModelDownloadsController
     readonly providerConnection?: ModelProviderConnection
@@ -196,6 +183,12 @@ export function installAssetConsent(p: {
       return true
     })
     const remainingAssets = assets.filter((asset) => !exact.some((requirement) => requirement.asset?.digest === asset.digest))
+    if (requirements.length === 0 && result && 'assetsMissing' in result && p.result) {
+      clearIfOwned()
+      p.onRejected(result.diagnostics)
+      settle()
+      return
+    }
     transfers?.ensure(requirements, result !== undefined)
     const currentModels = (): readonly ModelConsentState[] => requirements.flatMap((requirement) => {
       const row = transfers?.rows.get().find((row) => row.requirement.name === requirement.name && row.requirement.kind === requirement.kind &&
@@ -269,7 +262,7 @@ export function installAssetConsent(p: {
       await transfers.download(indices.flatMap((index) => owner.models?.[index]?.requirement ? [owner.models[index]!.requirement] : []))
       if (owned() && p.beforeRetry && !p.beforeRetry()) clearIfOwned()
     }
-    const retry = async (digests: readonly string[], location?: string): Promise<void> => {
+    const retry = async (digests: readonly string[]): Promise<void> => {
       if (!result || !p.result) return
       // Only this stage's CURRENT request may start a retry, and only once:
       // a stale closure (dialog replaced between render and click, or a
@@ -278,14 +271,13 @@ export function installAssetConsent(p: {
       const current = p.slot.get()
       if (settled || p.signal?.aborted || current === undefined || current !== owner || current !== chain || current.busy) return
       if (current.models?.some((entry) => entry.pending || (entry.plan?.status !== 'local' && entry.job?.status !== 'completed'))) return
-      if (location !== undefined && (!p.enableLocation || !current.assets.some((asset) => asset.disabledLocations?.includes(location)))) return
       if (current.models?.length && remainingAssets.length) {
         if (p.beforeRetry !== undefined && !p.beforeRetry()) { clearIfOwned(); return }
         install(assets, models, result, false)
         return
       }
       inFlight = true
-      const busy: AssetConsentRequest = { ...current, busy: true, ...(location !== undefined ? { enablingLocation: location } : {}) }
+      const busy: AssetConsentRequest = { ...current, busy: true }
       owner = busy
       chain = busy
       p.slot.set(busy)
@@ -293,11 +285,6 @@ export function installAssetConsent(p: {
         if (p.beforeRetry !== undefined && !p.beforeRetry()) {
           clearIfOwned()
           return
-        }
-        if (location !== undefined) {
-          await p.enableLocation!(location)
-          if (!owned() || p.signal?.aborted) return
-          if (p.beforeRetry !== undefined && !p.beforeRetry()) { clearIfOwned(); return }
         }
         const retried = await result.retryWithAssets(digests.filter((digest) =>
           !exact.some((requirement) => requirement.asset?.digest === digest)))
@@ -327,7 +314,7 @@ export function installAssetConsent(p: {
       ...(p.workflowTitle === undefined ? {} : { workflowTitle: p.workflowTitle }),
       ...(p.focusedModel === undefined ? {} : { focusedModel: p.focusedModel }),
       ...(transfers ? { modelDownloadController: transfers } : {}),
-      ...(p.modelDownloads?.connection.fetchModelSettings ? { fetchModelSettings: () => p.modelDownloads!.connection.fetchModelSettings!() } : {}),
+      ...(p.modelDownloads?.connection.fetchModelSettings ? { modelSettingsConnection: p.modelDownloads.connection } : {}),
       ...(result === undefined ? {} : { retry }),
       ...(p.modelDownloads?.providerConnection ? {
         providerConnection: p.modelDownloads.providerConnection,
@@ -347,7 +334,6 @@ export function installAssetConsent(p: {
         ...(p.enableLocation ? { enableModelLocation: (index: number, location: string) => modelAction(index, 'enable', request, location) } : {}),
         ...(p.unhideModel ? { showModel: (index: number) => modelAction(index, 'show', request) } : {}),
       } : {}),
-      ...(p.enableLocation && result ? { enableLocation: (location: string) => retry([], location) } : {}),
     }
     owner = request
     chain = request
@@ -355,60 +341,10 @@ export function installAssetConsent(p: {
     unsubscribeModels = transfers?.rows.subscribe(update)
   }
   if (p.signal?.aborted) settle()
-  else if (p.result) install(p.result.assetsMissing.assets, p.result.assetsMissing.models, p.result)
+  else if (p.result) {
+    install(p.result.assetsMissing.assets, p.result.assetsMissing.models, p.result)
+  }
   else install([], p.models)
   if (!owned()) settle()
   else unsubscribe = p.slot.subscribe(() => { if (!owned()) settle() })
-}
-
-/**
- * Install an import-asset-resolution request whose accept/cancel only act
- * while the slot still holds THIS request. A stale dialog closure (another
- * import replaced the slot between render and click) neither dispatches
- * nor clears; accept for a since-closed tab clears its own dialog without
- * dispatching into a dead session.
- */
-export function installImportAssetResolution(p: {
-  readonly matches: readonly AssetGuessMatch[]
-  readonly refs: readonly ImportAssetReference[]
-  readonly reasons: Readonly<Record<string, ImportAssetPromptReason>>
-  readonly slot: RequestSlot<ImportAssetResolutionRequest>
-  readonly tabStillOpen: () => boolean
-  readonly dispatch: (invocation: CommandInvocation) => boolean | Promise<boolean>
-}): void {
-  let pending = false
-  const clearIfOwned = (): void => {
-    if (p.slot.get() === request) p.slot.set(undefined)
-  }
-  const request: ImportAssetResolutionRequest = {
-    matches: p.matches,
-    reasons: p.reasons,
-    cancel: clearIfOwned,
-    accept: async (choices) => {
-      if (p.slot.get() !== request || pending) return
-      if (p.tabStillOpen()) {
-        const invocations: CommandInvocation[] = []
-        for (const ref of p.refs) {
-          const candidate = choices.get(ref.name)
-          if (!candidate) continue
-          const value = assetGuessCandidateToRef(candidate)
-          if (!value) continue
-          invocations.push({ command: 'node.setValue', params: { graphId: ref.graphId, nodeId: ref.nodeId, inputId: ref.inputId, value: {
-            ...value,
-          } } })
-        }
-        if (invocations.length > 0) {
-          pending = true
-          try {
-            const accepted = await p.dispatch({ command: 'batch', params: { invocations } as unknown as Json })
-            if (!accepted && p.tabStillOpen()) return
-          } finally {
-            pending = false
-          }
-        }
-      }
-      clearIfOwned()
-    },
-  }
-  p.slot.set(request)
 }

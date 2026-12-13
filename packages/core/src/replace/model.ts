@@ -7,9 +7,9 @@
  *
  * Shape: one rule migrates one source node type. Its cases are evaluated
  * top-down against the source node's document state (connections + stored
- * values); the FIRST matching case wins and the last case must be
- * unconditional (the required fallback). "If an input is missing do X,
- * otherwise Y" is exactly one guard pair.
+ * values); the FIRST matching case wins. If no case matches, the source
+ * node stays unchanged. "If an input is missing do X, otherwise Y" is
+ * exactly one guard pair.
  *
  * The vocabulary is deliberately minimal and grows additively (like the
  * workflow format): merge/split widget transforms and programmatic migrators
@@ -18,16 +18,23 @@
 
 import type { Json } from '../format/document.js'
 import { ownJson } from '../format/json.js'
+import { isReplacementJoins, type ReplacementJoin } from './import-model.js'
 
 // ---------------------------------------------------------------------------
 // Predicates (closed, serializable - evaluated against document state)
 // ---------------------------------------------------------------------------
 
 export type ReplacementPredicate =
-  /** Always true - the required fallback case uses this (or omits `when`). */
+  /** Always true - an unconditional fallback uses this (or omits `when`). */
   | { readonly kind: 'always' }
   /** A link or net sink targets this source input. */
   | { readonly kind: 'inputConnected'; readonly input: string }
+  /** A controller supplies this source input's runtime value. */
+  | { readonly kind: 'inputControlled'; readonly input: string }
+  /** A known saved incoming source-output type is outside `types`; unknown never matches. */
+  | { readonly kind: 'inputTypeNotIn'; readonly input: string; readonly types: readonly string[] }
+  /** A link, net sink or exposed graph output consumes this source output. */
+  | { readonly kind: 'outputConnected'; readonly output: string }
   /** A stored value exists for this source input id. */
   | { readonly kind: 'valuePresent'; readonly input: string }
   /** Stored value deep-equals `value` (absent key never matches). */
@@ -45,6 +52,10 @@ export type ValueTransform =
   | { readonly kind: 'enumRename'; readonly map: Readonly<Record<string, string>> }
   /** Numeric `value * factor + offset`; a non-number source is an ERROR. */
   | { readonly kind: 'scale'; readonly factor: number; readonly offset?: number }
+  /** The member at `path` inside a stored object; a missing path leaves the target at its default. */
+  | { readonly kind: 'field'; readonly path: readonly string[] }
+  /** Fixed text before a stored string; a non-string source is an ERROR. */
+  | { readonly kind: 'prefix'; readonly text: string }
 
 // ---------------------------------------------------------------------------
 // Mapping sources (what feeds one TARGET input)
@@ -126,9 +137,29 @@ export interface ReplacementLink {
 // Rule
 // ---------------------------------------------------------------------------
 
+/** Bounded fold of source prefix_1..prefix_N into a chain of target groups. */
+export interface IndexedInputChain {
+  readonly countInput: string
+  readonly minCount: number
+  readonly maxCount: number
+  readonly sourcePrefix: string
+  readonly targetFamily: string
+  readonly targetMember: string
+  readonly memberPrefix: string
+  readonly capacity: number
+}
+
 export interface ReplacementCase {
   /** Guard; omitted means 'always'. First matching case wins. */
   readonly when?: ReplacementPredicate
+  /** A loss the matched replacement must show without blocking execution. */
+  readonly warning?: string
+  /** Discarded inputs explained by the warning; omitted means none. */
+  readonly warningInputs?: readonly string[]
+  /** Exact source pass-through outputs not produced by the target. */
+  readonly joins?: readonly ReplacementJoin[]
+  /** Source connections intentionally ignored by this case; still shown for review. */
+  readonly discardInputs?: readonly string[]
   /** Target node type. */
   readonly to: string
   /** Helper nodes keyed by case-local structural id. */
@@ -154,6 +185,7 @@ export interface ReplacementCase {
   readonly outputs?: Readonly<Record<string, string>>
   /** Top-level count-bound output families on the primary target node. */
   readonly outputFamilies?: Readonly<Record<string, OutputFamilyMapping>>
+  readonly indexedInputs?: IndexedInputChain
 }
 
 export interface ReplacementRule {
@@ -165,6 +197,8 @@ export interface ReplacementRule {
   readonly fromVersion?: string
   /** Human note surfaced in diagnostics/review ('renamed in v0.4'). */
   readonly note?: string
+  /** Import-only schema-wire rows in the source's original conditional order. */
+  readonly sourceBody?: readonly Json[]
   /**
    * Historical inputs: source inputs that no installed schema declares. On a
    * rule whose cases keep the node type they are retired input or
@@ -176,7 +210,7 @@ export interface ReplacementRule {
   readonly migration?: {
     readonly historicalInputs: readonly string[]
   }
-  /** Evaluated top-down; the LAST case must be unconditional. */
+  /** Evaluated top-down; no matching case leaves the source unchanged. */
   readonly cases: readonly ReplacementCase[]
 }
 
@@ -194,6 +228,11 @@ export type RuleLayer = 'schema' | 'pack' | 'core'
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
+export const SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY = 'importer.sourceOutputType'
+
+export const isConcreteTypeId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && !/[*,\s]/u.test(value)
+
 const hasExactKeys = (v: Record<string, unknown>, keys: readonly string[]): boolean => {
   const expected = new Set(keys)
   return Object.keys(v).length === expected.size && Object.keys(v).every((key) => expected.has(key))
@@ -205,8 +244,14 @@ const isPredicate = (v: unknown): v is ReplacementPredicate => {
     case 'always':
       return true
     case 'inputConnected':
+    case 'inputControlled':
     case 'valuePresent':
       return typeof v.input === 'string' && v.input.length > 0
+    case 'inputTypeNotIn':
+      return typeof v.input === 'string' && v.input.length > 0 &&
+        Array.isArray(v.types) && v.types.length > 0 && v.types.every(isConcreteTypeId)
+    case 'outputConnected':
+      return typeof v.output === 'string' && v.output.length > 0
     case 'valueEquals':
       return typeof v.input === 'string' && v.input.length > 0 && 'value' in v
     case 'not':
@@ -221,10 +266,13 @@ const isPredicate = (v: unknown): v is ReplacementPredicate => {
 
 const isTransform = (v: unknown): v is ValueTransform => {
   if (!isObj(v)) return false
+  if (v.kind === 'prefix') return typeof v.text === 'string'
   if (v.kind === 'enumRename')
     return isObj(v.map) && Object.values(v.map).every((x) => typeof x === 'string')
   if (v.kind === 'scale')
     return typeof v.factor === 'number' && (v.offset === undefined || typeof v.offset === 'number')
+  if (v.kind === 'field')
+    return Array.isArray(v.path) && v.path.length > 0 && v.path.every((key) => typeof key === 'string' && key.length > 0)
   return false
 }
 
@@ -285,7 +333,7 @@ const isInputFamilyMapping = (v: unknown): v is InputFamilyMapping => {
     for (const member of v.members) {
       if (!isObj(member) || typeof member.suffix !== 'string' || !STRUCTURAL_ID.test(member.suffix))
         return false
-      if (suffixes.has(member.suffix) || !isObj(member.inputs) || Object.keys(member.inputs).length === 0)
+      if (suffixes.has(member.suffix) || !isObj(member.inputs))
         return false
       suffixes.add(member.suffix)
       if (!Object.entries(member.inputs).every(([id, mapping]) => STRUCTURAL_ID.test(id) && isMapping(mapping)))
@@ -389,12 +437,41 @@ const isReplacementNode = (v: unknown): v is ReplacementNode =>
 const isReplacementLink = (v: unknown): v is ReplacementLink =>
   isObj(v) && typeof v.from === 'string' && typeof v.to === 'string'
 
+const isIndexedInputChain = (v: unknown): v is IndexedInputChain =>
+  isObj(v) && hasExactKeys(v, [
+    'countInput', 'minCount', 'maxCount', 'sourcePrefix', 'targetFamily',
+    'targetMember', 'memberPrefix', 'capacity',
+  ]) && ['countInput', 'sourcePrefix', 'targetFamily', 'targetMember', 'memberPrefix'].every(
+    (key) => typeof v[key] === 'string' && STRUCTURAL_ID.test(v[key]),
+  ) && typeof v.minCount === 'number' && Number.isInteger(v.minCount) &&
+  typeof v.maxCount === 'number' && Number.isInteger(v.maxCount) &&
+  v.minCount >= 2 && v.maxCount >= v.minCount && v.maxCount <= 1000 &&
+  typeof v.capacity === 'number' && Number.isInteger(v.capacity) && v.capacity >= 2 && v.capacity <= 512
+
 const isCase = (v: unknown): v is ReplacementCase => {
   if (!isObj(v)) return false
-  const allowed = new Set(['when', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies'])
+  const allowed = new Set(['when', 'warning', 'warningInputs', 'joins', 'discardInputs', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies', 'indexedInputs'])
   if (Object.keys(v).some((key) => !allowed.has(key))) return false
+  if (v.indexedInputs !== undefined && (
+    !isIndexedInputChain(v.indexedInputs) ||
+    ['nodes', 'links', 'inputFamilies', 'outputFamilies', 'joins'].some((key) => v[key] !== undefined) ||
+    !isObj(v.outputs) || Object.keys(v.outputs).length !== 1 || !STRUCTURAL_ID.test(Object.keys(v.outputs)[0]!)
+  )) return false
   if (typeof v.to !== 'string' || v.to.length === 0) return false
   if (v.when !== undefined && !isPredicate(v.when)) return false
+  if (v.warning !== undefined && typeof v.warning !== 'string') return false
+  if (v.joins !== undefined && !isReplacementJoins(v.joins)) return false
+  if (v.discardInputs !== undefined && !(
+    Array.isArray(v.discardInputs) &&
+    v.discardInputs.every((id) => typeof id === 'string' && id.split('.').every((part) => STRUCTURAL_ID.test(part))) &&
+    new Set(v.discardInputs).size === v.discardInputs.length
+  )) return false
+  if (v.warningInputs !== undefined && !(
+    Array.isArray(v.warningInputs) &&
+    v.warningInputs.every((id) => typeof id === 'string' &&
+      (v.discardInputs as readonly string[] | undefined)?.includes(id)) &&
+    new Set(v.warningInputs).size === v.warningInputs.length
+  )) return false
   if (
     v.nodes !== undefined &&
     !(
@@ -419,6 +496,10 @@ const isCase = (v: unknown): v is ReplacementCase => {
     return false
   if (v.inputs !== undefined && !(isObj(v.inputs) && Object.values(v.inputs).every(isMapping)))
     return false
+  if (v.inputs !== undefined && Object.values(v.inputs as Readonly<Record<string, MappingSource>>).some(
+    (mapping) => (mapping.kind === 'copy' || mapping.kind === 'link') &&
+      (v.discardInputs as readonly string[] | undefined)?.includes(mapping.input),
+  )) return false
   if (
     v.inputFamilies !== undefined &&
     !(
@@ -483,6 +564,10 @@ const isCase = (v: unknown): v is ReplacementCase => {
     sourceOutputs.add(sourceOutput)
   }
   const sourceFamilies = new Set<string>()
+  for (const join of (v.joins ?? []) as readonly ReplacementJoin[]) {
+    if (sourceOutputs.has(join.output)) return false
+    sourceOutputs.add(join.output)
+  }
   for (const family of Object.values(
     (v.outputFamilies as Record<string, OutputFamilyMapping> | undefined) ?? {},
   )) {
@@ -521,18 +606,16 @@ const isCase = (v: unknown): v is ReplacementCase => {
   return true
 }
 
-/**
- * Structural validation of a rule that arrived as Json. Beyond field shapes
- * it enforces the fallback contract: the last case must be unconditional
- * ('always' or omitted `when`), so evaluation can never fall off the end.
- */
+/** Structural validation of a rule that arrived as Json. */
 export const isReplacementRule = (v: unknown): v is ReplacementRule => {
   if (!isObj(v)) return false
+  if ('kind' in v) return false
   if (typeof v.from !== 'string' || v.from.length === 0) return false
   for (const field of ['fromSignature', 'fromVersion']) {
     if (v[field] !== undefined && (typeof v[field] !== 'string' || v[field].length === 0)) return false
   }
   if (v.note !== undefined && typeof v.note !== 'string') return false
+  if (v.sourceBody !== undefined && (!Array.isArray(v.sourceBody) || !ownJson(v.sourceBody).ok)) return false
   if (v.migration !== undefined) {
     if (!isObj(v.migration) || !hasExactKeys(v.migration, ['historicalInputs'])) return false
     const historicalInputs = v.migration.historicalInputs
@@ -543,7 +626,5 @@ export const isReplacementRule = (v: unknown): v is ReplacementRule => {
       new Set(historicalInputs).size !== historicalInputs.length
     ) return false
   }
-  if (!Array.isArray(v.cases) || v.cases.length === 0 || !v.cases.every(isCase)) return false
-  const last = v.cases[v.cases.length - 1] as ReplacementCase
-  return last.when === undefined || last.when.kind === 'always'
+  return Array.isArray(v.cases) && v.cases.length > 0 && v.cases.every(isCase)
 }

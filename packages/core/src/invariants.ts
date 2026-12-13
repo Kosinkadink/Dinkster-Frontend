@@ -65,6 +65,30 @@ export function subgraphDefIdOf(nodeType: string): string | undefined {
   return nodeType.startsWith(SUBGRAPH_PREFIX) ? nodeType.slice(1) : undefined
 }
 
+/** Resolve a concrete instance path without falling back to a shared definition. */
+export function graphAtInstancePath(doc: WorkflowDocument, path: readonly string[]): GraphDef | undefined {
+  let graph = doc.graphs[doc.root]
+  for (const hop of path) {
+    const node = graph !== undefined && Object.hasOwn(graph.nodes, hop) ? graph.nodes[hop] : undefined
+    const childId = node && subgraphDefIdOf(node.type)
+    graph = childId !== undefined && Object.hasOwn(doc.graphs, childId) ? doc.graphs[childId] : undefined
+  }
+  return graph
+}
+
+/** Where a concrete owner passes through a definition; path.length names its terminal node. */
+export function occurrenceGraphDepth(doc: WorkflowDocument, owner: OccurrenceRef, graphId: string): number | undefined {
+  let graph = doc.graphs[doc.root]
+  for (let depth = 0; graph !== undefined; depth++) {
+    if (graph.id === graphId) return depth
+    const hop = owner.instancePath[depth]
+    const node = hop !== undefined && Object.hasOwn(graph.nodes, hop) ? graph.nodes[hop] : undefined
+    const childId = node && subgraphDefIdOf(node.type)
+    graph = childId !== undefined && Object.hasOwn(doc.graphs, childId) ? doc.graphs[childId] : undefined
+  }
+  return undefined
+}
+
 export function checkDocument(doc: WorkflowDocument): readonly Diagnostic[] {
   const diags: Diagnostic[] = []
 
@@ -205,9 +229,11 @@ export function routeMatchesOwnerChain(
     if (bindingMatches.length !== 1)
       return false
     const binding = bindingMatches[0]!
+    if (binding.kind === 'unbound') return side === 'from' && offset + 1 === route.length &&
+      binding.viaReroute !== undefined && graph.reroutes[binding.viaReroute] !== undefined
     if (!isNodeBoundaryBinding(binding)) return false
     if (binding.viaReroute !== undefined &&
-        (side !== 'to' || offset + 1 !== route.length || graph.reroutes[binding.viaReroute] === undefined))
+        (offset + 1 !== route.length || graph.reroutes[binding.viaReroute] === undefined))
       return false
     const targetNode = graph.nodes[binding.node]
     if (targetNode === undefined ||
@@ -277,6 +303,14 @@ function projectedDeliveryEndpoints(
 }
 
 function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): void {
+  for (const [key, state] of Object.entries(doc.occurrenceListCounts ?? {})) {
+    const graph = graphAtInstancePath(doc, state.owner.instancePath)
+    if (key !== occurrenceKey(state.owner) || state.owner.instancePath.length === 0 ||
+        graph?.id !== state.graphId || graph.nodes[state.owner.node] === undefined) {
+      diags.push(diag('error', 'invariant', 'doc.occurrenceListCounts.ownerInvalid',
+        `stored list counts ${JSON.stringify(key)} do not resolve to their node occurrence`))
+    }
+  }
   for (const [key, topology] of Object.entries(doc.occurrenceTopologies ?? {})) {
     const where = `[occurrence topology ${JSON.stringify(key)}]`
     if (occurrenceKey(topology.owner) !== key) {
@@ -306,7 +340,16 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
       ))
       continue
     }
-    const body = doc.graphs[topology.bodyGraph]!
+    const definition = doc.graphs[topology.bodyGraph]!
+    const body = { ...definition, reroutes: { ...definition.reroutes, ...topology.reroutes } }
+    for (const [id, reroute] of Object.entries(topology.reroutes ?? {})) {
+      const parsed = parseAllocatedId(id)
+      const cursor = parsed?.actor === undefined ? topology.nextOrdinal : actorCursorOf(topology.actorCursors, parsed.actor)
+      if (id !== reroute.id || containsNul(id) || definition.reroutes[id] !== undefined || definition.nodes[id] !== undefined ||
+          parsed !== undefined && parsed.ordinal >= cursor) {
+        diags.push(diag('error', 'invariant', 'doc.occurrenceTopology.rerouteIdentity', `${where} has an invalid or colliding junction '${id}'`))
+      }
+    }
     if (topologyIdentityContainsNul(key, topology)) {
       diags.push(diag(
         'error',
@@ -353,8 +396,10 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
       for (const [side, endpoint] of [['from', link.from], ['to', link.to]] as const) {
         if (endpoint.kind === 'body') {
           if (side === 'from' && isPortEndpoint(endpoint.endpoint) &&
-              endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index' &&
-              chain[chain.length - 1]!.node.region !== undefined) continue
+              endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index') continue
+          if (side === 'to' && isPortEndpoint(endpoint.endpoint) &&
+              endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'until' &&
+              chain[chain.length - 1]!.node.region?.kind === 'repeat') continue
           checkOccurrenceBodyEndpoint(body, endpoint.endpoint, side, `${where} link '${link.id}' ${side}`, diags)
           continue
         }
@@ -636,15 +681,22 @@ function checkGraphDef(doc: WorkflowDocument, defId: string, def: GraphDef, diag
         }
         for (const b of [item.binds, ...(item.alsoBinds ?? [])]) {
           if (b.kind === 'unbound') {
+            if (b.fromInput !== undefined && (side !== 'outputs' ||
+                !boundaryItems(def.boundary, 'inputs').some((input) => input.id === b.fromInput)))
+              diags.push(diag('error', 'invariant', 'doc.boundary.missingInput', where(`boundary '${item.id}' passes through a missing input`)))
             if (item.alsoBinds !== undefined || item.promoted !== undefined) diags.push(diag('error', 'invariant', 'doc.boundary.unbound', where(`unattached boundary '${item.id}' cannot fan out or promote a widget`)))
+            if (b.viaReroute !== undefined && (def.reroutes[b.viaReroute] === undefined ||
+                side === 'inputs' && (drivenReroutes.has(b.viaReroute) || boundaryReroutes.has(b.viaReroute))))
+              diags.push(diag('error', 'invariant', 'doc.boundary.rerouteInvalid', where(`boundary '${item.id}' has an invalid junction attachment`)))
+            if (side === 'inputs' && b.viaReroute !== undefined) boundaryReroutes.add(b.viaReroute)
             continue
           }
           if (b.viaReroute !== undefined) {
-            if (side !== 'inputs' || b.kind !== 'port' ||
-                def.reroutes[b.viaReroute] === undefined || drivenReroutes.has(b.viaReroute) || boundaryReroutes.has(b.viaReroute)) {
+            if (def.reroutes[b.viaReroute] === undefined ||
+                side === 'inputs' && (b.kind !== 'port' || drivenReroutes.has(b.viaReroute) || boundaryReroutes.has(b.viaReroute))) {
               diags.push(diag('error', 'invariant', 'doc.boundary.rerouteInvalid', where(`boundary '${item.id}' has an invalid or multiply driven junction attachment`)))
             }
-            boundaryReroutes.add(b.viaReroute)
+            if (side === 'inputs') boundaryReroutes.add(b.viaReroute)
           }
           if (isNodeBoundaryBinding(b) && !nodeExists(b.node)) {
             diags.push(
@@ -702,16 +754,23 @@ function checkRegion(
     Object.values(doc.graphs[graphId]!.links).some((link) =>
       !isRerouteRef(link.to) && !isWidgetTapRef(link.to) &&
       link.to.node === node.id && link.to.port === id) ||
-    Object.values(doc.graphs[graphId]!.nets).some((net) => net.sinks.some((sink) => sink.node === node.id && sink.port === id))
+    Object.values(doc.graphs[graphId]!.nets).some((net) => net.sinks.some((sink) => sink.node === node.id && sink.port === id)) ||
+    boundaryItems(doc.graphs[graphId]!.boundary, 'inputs').some((item) =>
+      [item.binds, ...(item.alsoBinds ?? [])].some((binding) =>
+        binding.kind === 'port' && binding.node === node.id && binding.port === id))
 
   for (const id of elements) {
-    if (!inputIds.has(id)) report('error', 'doc.region.elementPortUndeclared', `element port '${id}' is not a boundary input`, id, 'input')
+    const match = matchBoundaryItem(boundaryItems(body.boundary, 'inputs'), { port: id })
+    if (!match.ok || (match.item.binds.kind === 'construct' &&
+        (region.kind !== 'repeat' || id === match.item.id)))
+      report('error', 'doc.region.elementPortUndeclared', `element port '${id}' is not a boundary input`, id, 'input')
     if (states.has(id)) report('error', 'doc.region.portRoleOverlap', `input '${id}' is both an element and state port`, id, 'input')
     const boundary = boundaryItems(body.boundary, 'inputs').find((item) => item.id === id)
     if (boundary?.promoted === true) {
       report('error', 'doc.region.elementPromoted', `element port '${id}' cannot promote a scalar widget`, id, 'input')
     }
-    if (inputIds.has(id) && !hasInput(id)) report('error', 'doc.region.inputMissing', `element port '${id}' has no outer input`, id, 'input')
+    // Repeat inputs can be unplugged while editing; compilation still requires an outer input.
+    if (region.kind !== 'repeat' && inputIds.has(id) && !hasInput(id)) report('error', 'doc.region.inputMissing', `element port '${id}' has no outer input`, id, 'input')
   }
   for (const id of states) {
     if (!inputIds.has(id)) report('error', 'doc.region.statePortUndeclared', `state port '${id}' is not a boundary input`, id, 'input')
@@ -721,7 +780,7 @@ function checkRegion(
   for (const [id, role] of Object.entries(outputRoles)) {
     const declaredOutput = outputIds.has(id)
     if (!declaredOutput) report('error', 'doc.region.outputUndeclared', `${role.kind} output '${id}' is not a boundary output`, id, 'output')
-    if (id === region.continueOutput) {
+    if (id === region.continueOutput || id === region.untilOutput) {
       report('error', 'doc.region.outputContinueOverlap', `output '${id}' cannot have a role and be the continuation output`, id, 'output')
     }
     if (role.kind === 'state') {
@@ -746,14 +805,27 @@ function checkRegion(
   if (region.continueOutput !== undefined && !outputIds.has(region.continueOutput)) {
     report('error', 'doc.region.continueUndeclared', `continue output '${region.continueOutput}' is not a boundary output`, region.continueOutput, 'output')
   }
-  if (![...outputIds].some((id) => id !== region.continueOutput) && Object.keys(body.nodes).length === 0) {
+  if (region.untilOutput !== undefined && !outputIds.has(region.untilOutput)) {
+    report('error', 'doc.region.untilUndeclared', `until output '${region.untilOutput}' is not a boundary output`, region.untilOutput, 'output')
+  }
+  if (region.kind !== 'repeat' && ![...outputIds].some((id) => id !== region.continueOutput) && Object.keys(body.nodes).length === 0) {
     report('error', 'doc.region.outputRequired', 'region requires an exported boundary output or a declared output node')
   }
   if (region.maxIterations !== undefined && region.maxIterations < 1) {
     report('error', 'doc.region.maxIterations', 'maxIterations must be at least 1')
   }
+  if (region.kind !== 'repeat' && (region.countPort !== undefined || region.untilOutput !== undefined)) {
+    report('error', 'doc.region.repeatSettings', 'count and until are available only on repeat')
+  }
 
-  if (region.kind === 'map') {
+  if (region.kind === 'repeat') {
+    if (region.countPort === undefined && elements.size === 0) report('error', 'doc.region.roundsRequired', 'repeat requires a count or an each-item input')
+    if (region.countPort !== undefined && elements.size > 0) report('error', 'doc.region.countElementOverlap', 'repeat cannot combine a count and each-item inputs')
+    if (region.countPort !== undefined && (inputIds.has(region.countPort) || states.has(region.countPort))) {
+      report('error', 'doc.region.countPortOverlap', 'the repeat count cannot also be a body input', region.countPort, 'input')
+    }
+    if (region.continueOutput !== undefined || region.maxIterations !== undefined) report('error', 'doc.region.repeatLegacySettings', 'repeat uses until and its count instead of continuation and maxIterations')
+  } else if (region.kind === 'map') {
     if (elements.size === 0) report('error', 'doc.region.mapElementRequired', 'map requires at least one element port')
     if (states.size > 0) report('error', 'doc.region.mapStateForbidden', 'map cannot declare state ports')
     if (region.continueOutput !== undefined) report('error', 'doc.region.continueForbidden', 'map cannot declare continueOutput')
@@ -808,12 +880,12 @@ function checkViewState(doc: WorkflowDocument, diags: Diagnostic[]) {
     }
     for (const nodeId of Object.keys(graphView.nodes)) {
       if (!def.nodes[nodeId]) {
-        diags.push(diag('warning', 'invariant', 'doc.view.danglingNode', `[${defId}] view state for missing node '${nodeId}'`))
+        diags.push(diag('warning', 'invariant', 'doc.view.danglingNode', `[${defId}] view state for missing node '${nodeId}'`, { refs: [{ graphId: defId }] }))
       }
     }
     for (const rerouteId of Object.keys(graphView.reroutes ?? {})) {
       if (!def.reroutes[rerouteId]) {
-        diags.push(diag('warning', 'invariant', 'doc.view.danglingReroute', `[${defId}] view state for missing reroute '${rerouteId}'`))
+        diags.push(diag('warning', 'invariant', 'doc.view.danglingReroute', `[${defId}] view state for missing reroute '${rerouteId}'`, { refs: [{ graphId: defId }] }))
       }
     }
     const membership = graphView.groupMembership
@@ -822,7 +894,10 @@ function checkViewState(doc: WorkflowDocument, diags: Diagnostic[]) {
       for (const kind of ['nodes', 'reroutes', 'groups', 'boundary'] as const) {
         for (const [id, parent] of Object.entries(membership[kind])) {
           if (!Object.hasOwn(live[kind], id) || !Object.hasOwn(live.groups, parent))
-            diags.push(diag('warning', 'invariant', 'doc.view.danglingGroupMember', `[${defId}] group membership '${kind}.${id}' references a missing item or group`))
+            diags.push(diag('warning', 'invariant', 'doc.view.danglingGroupMember', `[${defId}] group membership '${kind}.${id}' references a missing item or group`, {
+              refs: [{ graphId: defId, ...(kind === 'nodes' && def.nodes[id] !== undefined ? { nodeId: id } : {}) }],
+              data: { groupName: live.groups[parent]?.title },
+            }))
         }
       }
       for (const id of Object.keys(membership.groups)) {
@@ -830,7 +905,9 @@ function checkViewState(doc: WorkflowDocument, diags: Diagnostic[]) {
         let parent = membership.groups[id]
         while (parent !== undefined) {
           if (seen.has(parent)) {
-            diags.push(diag('warning', 'invariant', 'doc.view.groupCycle', `[${defId}] cyclic group membership at '${id}'`))
+            diags.push(diag('warning', 'invariant', 'doc.view.groupCycle', `[${defId}] cyclic group membership at '${id}'`, {
+              refs: [{ graphId: defId }], data: { groupName: live.groups[id]?.title },
+            }))
             break
           }
           seen.add(parent)
@@ -840,15 +917,17 @@ function checkViewState(doc: WorkflowDocument, diags: Diagnostic[]) {
     }
     for (const netId of graphView.collapsedNets ?? []) {
       if (!def.nets[netId]) {
-        diags.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] collapsedNets references missing net '${netId}'`))
+        diags.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] collapsedNets references missing net '${netId}'`, { refs: [{ graphId: defId }] }))
       }
     }
     const collapsedSet = new Set(graphView.collapsedNets ?? [])
     for (const netId of graphView.guideNets ?? []) {
       if (!def.nets[netId]) {
-        diags.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] guideNets references missing net '${netId}'`))
+        diags.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] guideNets references missing net '${netId}'`, { refs: [{ graphId: defId }] }))
       } else if (!collapsedSet.has(netId)) {
-        diags.push(diag('warning', 'invariant', 'doc.view.guideNotCollapsed', `[${defId}] guideNets entry '${netId}' is not collapsed`))
+        diags.push(diag('warning', 'invariant', 'doc.view.guideNotCollapsed', `[${defId}] guideNets entry '${netId}' is not collapsed`, {
+          refs: [{ graphId: defId }], data: { netName: def.nets[netId]?.name },
+        }))
       }
     }
   }

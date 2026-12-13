@@ -59,20 +59,69 @@ async function fixture(clean = false) {
   return { app, backend, root, queue }
 }
 
-it('keeps Run available as supervisor status arrives and the engine stops and recovers', async () => {
+it('keeps Problems current when held lookup answers change without a workflow edit', async () => {
+  const { app, backend, root } = await fixture(true)
+  try {
+    let cap = 9
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ answer: cap }), {
+      headers: { 'content-type': 'application/json' },
+    }))
+    backend.registry.set(buildDinksterRegistry(backend.id, {
+      schemaVersion: 1, epoch: 2, dinkster: { version: 'lookup-problems', schemaWire: 2 }, nodes: {
+        Width: {
+          displayName: 'Width', body: [
+            { kind: 'input', id: 'width', type: { kind: 'concrete', types: ['INT'] }, default: 17 },
+            { kind: 'input', id: 'cap', type: { kind: 'concrete', types: ['INT'] }, default: 9,
+              automatic: { lookup: 'test.cap', args: [] } },
+          ],
+          validate: [{ check: { formula: 'width <= cap' }, message: 'Width exceeds cap.', fixLabel: 'Use the cap',
+            fix: [{ step: 'set', field: 'width', value: { formula: 'cap' } }] }],
+        },
+      },
+    }))
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'lookup-problems', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Root', nodes: { width: { id: 'width', type: 'Width', values: { width: 17 } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } }, view: { graphs: {} } }, 'Lookup problems')
+    setPanelOpen(app.panels, app.dock, 'problems', 'right', true)
+    const tab = app.activeTab()!
+    const original = tab.store.doc
+    const panel = () => root.querySelector('[data-testid="problems-panel"]')!
+    const call = { nodeType: 'Width', node: 'width', function: 'test.cap', args: [] }
+    await backend.lookups.request(call)
+    await vi.waitFor(() => expect(panel().textContent).toContain('Width exceeds cap.'))
+    cap = 20
+    await backend.lookups.request(call, { refresh: true })
+    await vi.waitFor(() => expect(panel().textContent).not.toContain('Width exceeds cap.'))
+    cap = 4
+    await backend.lookups.request(call, { refresh: true })
+    await vi.waitFor(() => expect(panel().textContent).toContain('Width exceeds cap.'))
+    expect(tab.store.doc).toBe(original)
+  } finally {
+    app.dispose()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('restores Run only after both the supervisor and catalog recover', async () => {
   const { app, backend, root } = await fixture(true)
   try {
     const queue = () => root.querySelector<HTMLButtonElement>('[data-testid="queue-button"]')
     expect(queue()?.disabled).toBe(false)
+    backend.schemaState.set({ status: 'loading' })
     backend.supervisor.set({ protocol: 1, state: 'ready' })
     await vi.waitFor(() => expect(root.querySelector('[data-testid="engine-run-control"]')).not.toBeNull())
+    expect(queue()).toBeNull()
+    backend.schemaState.set({ status: 'ready' })
     expect(queue()?.disabled).toBe(false)
     backend.supervisor.set({ protocol: 1, state: 'stopped' })
     expect(root.querySelector('[data-testid="engine-start"]')?.textContent).toBe('Start engine')
     expect(queue()).toBeNull()
+    backend.schemaState.set({ status: 'loading' })
     backend.supervisor.set({ protocol: 1, state: 'starting' })
-    expect(root.querySelector('[data-testid="engine-run-control"]')?.textContent).toContain('Starting engine')
+    expect(root.querySelector('[data-testid="engine-run-control"]')?.textContent).toContain('Starting')
     backend.supervisor.set({ protocol: 1, state: 'ready' })
+    expect(queue()).toBeNull()
+    backend.schemaState.set({ status: 'ready' })
     expect(queue()?.disabled).toBe(false)
     backend.supervisor.set(undefined)
     expect(root.querySelector('[data-testid="engine-run-control"]')).toBeNull()
@@ -80,9 +129,10 @@ it('keeps Run available as supervisor status arrives and the engine stops and re
   } finally { app.dispose() }
 })
 
-it('shows recovery storage errors until dismissed or saved without losing the edit', async () => {
+it('keeps recovery storage failures in Problems until the edit is protected', async () => {
   const { app, root } = await fixture(true)
   try {
+    setPanelOpen(app.panels, app.dock, 'problems', 'right', true)
     app.flushPersistTabs(true)
     await vi.waitFor(() => expect(localStorage.getItem('dinkster.openTabs')).not.toBeNull())
     const original = localStorage.getItem('dinkster.openTabs')
@@ -92,29 +142,33 @@ it('shows recovery storage errors until dismissed or saved without losing the ed
     } })).ok).toBe(true)
     const write = localStorage.setItem.bind(localStorage)
     let blocked = true
-    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+    const writes = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
       if (blocked && key.startsWith('dinkster.openTabs')) throw new DOMException('Storage full', 'QuotaExceededError')
       write(key, value)
     })
-    const banner = () => root.querySelector('[data-testid="recovery-storage-error"]')
+    const notice = () => root.querySelector('[data-testid="problems-panel"] [data-key="workflow-recovery"]')
     app.flushPersistTabs(true)
-    await vi.waitFor(() => expect(banner()?.querySelector('[role="alert"]') ?? null).not.toBeNull())
-    expect(banner()!.textContent).toContain('Keep this window open and export your workflow')
+    await vi.waitFor(() => expect(notice()).not.toBeNull())
+    expect(notice()!.textContent).toContain('Save it to keep them.')
+    expect(notice()!.querySelector('button')?.textContent).toBe('Save')
+    expect(root.querySelector('[data-testid="recovery-storage-error"]')).toBeNull()
+    // A refused write waits for the next edit or save; it is not tried again on a timer.
+    const refused = writes.mock.calls.length
+    await new Promise((resolve) => setTimeout(resolve, 1300))
+    expect(writes.mock.calls.length).toBe(refused)
     expect(localStorage.getItem('dinkster.openTabs')).toBe(original)
     expect(tab.store.doc.graphs.g0!.nodes.n0!.title).toBe('Keep my unsaved edit')
     app.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('warning', 'validation', 'unrelated', 'Keep this advisory')])
-    banner()!.querySelector<HTMLButtonElement>('[aria-label="Dismiss error"]')!.click()
-    expect(banner()).toBeNull()
-    expect(app.problems.get().some((problem) => problem.code === 'unrelated')).toBe(true)
     app.flushPersistTabs(true)
-    await vi.waitFor(() => expect(banner()).not.toBeNull())
+    await vi.waitFor(() => expect(notice()).not.toBeNull())
     blocked = false
     app.flushPersistTabs(true)
     await vi.waitFor(() => {
-      expect(banner()).toBeNull()
+      expect(notice()).toBeNull()
       const saved = JSON.parse(localStorage.getItem('dinkster.openTabs')!)
       expect(saved.tabs.find((entry: { doc: { lineage: string } }) => entry.doc.lineage === tab.id).doc).toEqual(tab.store.doc)
     })
+    expect(app.problems.get().some((problem) => problem.code === 'unrelated')).toBe(true)
   } finally { app.dispose() }
 })
 

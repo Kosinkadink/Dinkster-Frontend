@@ -50,6 +50,7 @@ const BACKEND_SERIAL_SPECS = [
   // clears the whole local scope.
   'workflow-library.spec.ts',
   'asset-widget.spec.ts',
+  'board-media.spec.ts',
   'run-history.spec.ts',
   'peek-preview.spec.ts',
   'dev-blueprint-live.spec.ts',
@@ -62,7 +63,6 @@ const BACKEND_SERIAL_SPECS = [
   'gallery-live.spec.ts',
   'starter-templates-live.spec.ts',
   'collab-noodle-presence.spec.ts',
-  'dynamic-combo-native-live.spec.ts',
   'string-split-output-lifecycle.spec.ts',
   'text-preview-live.spec.ts',
   'curve-editor.spec.ts',
@@ -70,11 +70,9 @@ const BACKEND_SERIAL_SPECS = [
   'audio-recording-live.spec.ts',
   'recording-3d-editors-live.spec.ts',
   'painter-live.spec.ts',
-  'bounding-box-live.spec.ts',
   'image-compare-live.spec.ts',
   'camera-angle-live.spec.ts',
   'save-target-live.spec.ts',
-  'video-edit.spec.ts',
   'video-frame-stepping-live.spec.ts',
   'glsl-shader.spec.ts',
   'executable-examples-live.spec.ts',
@@ -85,6 +83,7 @@ const BACKEND_SERIAL_SPECS = [
   'output-mount-live.spec.ts',
   'browser-mount-live.spec.ts',
   'local-assets-live.spec.ts',
+  'crop-input-live.spec.ts',
 ]
 
 const NATIVE_STARTUP_SPECS = ['startup-discovery.spec.ts', 'project-last-workflow.spec.ts']

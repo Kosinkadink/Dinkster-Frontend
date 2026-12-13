@@ -186,18 +186,6 @@ const kindCases: readonly KindCase[] = [
     narrow: 212,
   },
   {
-    title: 'Video trim and crop',
-    widgetType: 'VIDEO_EDIT',
-    options: { features: ['trim', 'crop'] },
-    empty: {},
-    populated: {
-      trim: { start_time: 1.5, duration: 2 },
-      crop: { x: 8, y: 12, width: 512, height: 768 },
-    },
-    narrow: 200,
-    wide: 380,
-  },
-  {
     title: 'Color',
     widgetType: 'COLOR',
     empty: '#ffffff',
@@ -213,12 +201,6 @@ const hardest = schema('Load images', [
 const invalid = schema('Saved values with problems', [
   field('selection', 'MULTI_COMBO', [], { options: samplers }),
   field('bounds', 'BOUNDING_BOX', { x: 0, y: 0, width: 512, height: 512 }),
-  field('edit', 'VIDEO_EDIT', {}, { features: ['trim', 'crop'] }),
-])
-
-const trims = schema('Video edits', [
-  field('trimmed', 'VIDEO_EDIT', {}, { features: ['trim', 'crop'] }),
-  field('no_duration', 'VIDEO_EDIT', {}, { features: ['trim', 'crop'] }),
 ])
 
 /** A crop field whose default the side part names while its row has the keyboard. */
@@ -249,14 +231,6 @@ export const rowSummaryReadouts: readonly RowSummaryReadout[] = [
       element: { widgetType: 'STRING', options: {} },
     },
     value: ['', '0.25', 'a, b'],
-  },
-  {
-    label: 'trim and crop',
-    spec: specOf(trims, 'trimmed'),
-    value: {
-      trim: { start_time: 1.5, duration: 2 },
-      crop: { x: 8, y: 12, width: 512, height: 768 },
-    },
   },
 ]
 
@@ -384,7 +358,6 @@ export function rowSummariesGallery(
       values: {
         selection: ['euler', 'lms_karras'],
         bounds: { x: -4, y: 12, width: 0, height: 768 },
-        edit: { crop: { x: 8, y: 12, width: 512.5, height: 768 } },
       },
     },
   ])
@@ -415,19 +388,6 @@ export function rowSummariesGallery(
   ])
   card('Empty values each say what they are', [
     { id: 'blanks', schema: blanks, x: 0, width: NODE_WIDTH },
-  ])
-
-  card('A trim without its duration names the trim', [
-    {
-      id: 'trims',
-      schema: trims,
-      x: 0,
-      width: NODE_WIDTH,
-      values: {
-        trimmed: { trim: { start_time: 1.5, duration: 2 } },
-        no_duration: { trim: { start_time: 1.5 } },
-      },
-    },
   ])
 
   const placed = cards.flatMap((item) => item.nodes)
@@ -500,7 +460,7 @@ export function rowSummariesGallery(
         selection: { value: ['dpmpp_2m', 'euler', 'dpmpp_2m_sde'], state: 'estimate' },
       },
     },
-    rowMarks: { invalid: { selection: 'error', bounds: 'error', edit: 'error' } },
+    rowMarks: { invalid: { selection: 'error', bounds: 'error' } },
     examples: cards.map((item) => ({
       caption: item.caption,
       nodes: item.nodes.map((node) => indexOf(node.id)),
@@ -547,13 +507,6 @@ export function earlierRowSummaries(registry: WidgetRegistry): WidgetRegistry {
         return { text: 'Compare executed images' }
       case 'core.cameraAngle':
         return { text: t('cameraAngleWidget.title') }
-      case 'core.videoEdit': {
-        const sections = [
-          record?.['trim'] === undefined ? undefined : 'trim',
-          record?.['crop'] === undefined ? undefined : 'crop',
-        ].filter(Boolean)
-        return sections.length === 0 ? undefined : { text: sections.join(' + ') }
-      }
       default:
         return undefined
     }

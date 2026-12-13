@@ -6,7 +6,6 @@ test('subgraph badges count problems but never information', async ({ page }, te
     schemaVersion: 1, epoch: 1, dinkster: { version: 'badge-fixture', schemaWire: 2 }, nodes: {},
   } }))
   await mockProjectPacks(page)
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
   await waitForWorkspaceReady(page)
@@ -56,6 +55,7 @@ test('subgraph badges count problems but never information', async ({ page }, te
     app.clearProblems(app.activeTab()!.id)
     app.reportProblems(app.activeTab()!.id, [{ severity: 'info', origin: 'runtime', code: 'badge.info', message: 'Subgraph information.', refs: [{ graphId: 'sub', nodeId: 'node' }] }])
   })
+  await page.getByTestId('problems-panel').locator('[data-group="run"] summary').click()
   await expect(page.getByTestId('problems-panel')).toContainText('Subgraph information.')
   await expect(railBadge).toHaveCount(0)
   await expect(problemsBadge).toHaveCount(0)

@@ -2,7 +2,7 @@
  * A saved workflow drawn the way the minimap draws it: boxes, wires and
  * groups, laid out from the node definitions the project last ran with.
  */
-import { onCleanup, onMount } from 'solid-js'
+import { createEffect, on, onCleanup, onMount } from 'solid-js'
 import { documentResolver, type SchemaResolver, type WidgetRegistry, type WorkflowDocument } from '@dinkster/core'
 import {
   buildScene,
@@ -45,6 +45,7 @@ export function WorkflowPicture(props: {
         const view = props.widgets.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
         return view ? { viewId, rows: view.measure(spec).rows } : undefined
       }
+      widgetMeasure.unavailable = (spec) => props.widgets.kind(spec.widgetType) === undefined
       const scene = buildScene({
         document: props.document,
         graphId: props.document.root,
@@ -96,7 +97,7 @@ export function WorkflowPicture(props: {
       )
       .catch(() => undefined)
     const repaint = () => void fonts.then(paint)
-    repaint()
+    createEffect(on([() => props.document, () => props.resolve, () => props.widgets], repaint))
     const observer = new ResizeObserver(repaint)
     observer.observe(canvas)
     onCleanup(() => observer.disconnect())

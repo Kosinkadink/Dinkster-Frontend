@@ -376,19 +376,6 @@ describe('drawMinimap', () => {
     expect(hovered.dim).toEqual(rest.dim)
   })
 
-  it('keeps the local viewport visible on the light canvas', () => {
-    const { ctx, calls } = fakeCtx()
-    const light = canvasColorsForTheme('light')
-    drawMinimap(ctx, {
-      ...base,
-      tokens: { ...defaultTokens, colors: light },
-      nodes: [box(0, 0, 1000, 1000)],
-      viewport: { x: 0, y: 0, scale: 1, canvasWidth: 800, canvasHeight: 600 },
-    })
-    expect(calls.find((c) => c.kind === 'stroke' && c.alpha === 0.4)?.style).toBe(light.title)
-    expect(calls.find(isOutsideDim)?.style).toBe(light.canvasBackground)
-  })
-
   it('keeps the painted viewport stroke inside the panel inset at edge zoom levels', () => {
     for (const scale of [0.42, 1.13, 2.75]) {
       const { ctx, calls } = fakeCtx()

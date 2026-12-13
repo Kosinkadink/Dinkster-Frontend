@@ -22,6 +22,7 @@
 
 import type { CommandInvocation } from '../commands/contract.js'
 import type { Json, WorkflowDocument } from '../format/document.js'
+import type { OccurrenceRef } from '../ids.js'
 import type { NodeSchema } from '../schema/model.js'
 
 // ---------------------------------------------------------------------------
@@ -31,6 +32,7 @@ import type { NodeSchema } from '../schema/model.js'
 /** What was right-clicked. Plain data mirroring the canvas hit kinds. */
 export type MenuTarget =
   | { readonly kind: 'canvas' }
+  | { readonly kind: 'regionControl'; readonly control: 'counter' | 'until' }
   | { readonly kind: 'button'; readonly nodeId: string; readonly buttonId: string }
   | {
       readonly kind: 'node'
@@ -41,6 +43,8 @@ export type MenuTarget =
   | {
       readonly kind: 'link'
       readonly linkId: string
+      readonly boundary?: true
+      readonly occurrenceOwner?: OccurrenceRef
       /** Set when the noodle renders a named-net fan-out (synthetic link id). */
       readonly netId?: string
       /** Consumer end: a real input or a reroute junction (nets are port-only). */
@@ -48,7 +52,7 @@ export type MenuTarget =
         | { readonly node: string; readonly port: string }
         | { readonly reroute: string }
     }
-  | { readonly kind: 'reroute'; readonly rerouteId: string }
+  | { readonly kind: 'reroute'; readonly rerouteId: string; readonly occurrenceOwner?: OccurrenceRef }
   | {
       readonly kind: 'pin'
       readonly nodeId: string
@@ -132,6 +136,8 @@ export interface MenuContext {
    * consumers; items that need a node's rows then offer nothing.
    */
   readonly resolve?: (nodeType: string) => NodeSchema | undefined
+  /** Nodes whose current occurrence has wired outputs outside its count. */
+  readonly retainedOutputNodeIds?: readonly string[]
   /** Graph definition being edited (root or a drilled-in subgraph). */
   readonly graphId: string
   readonly target: MenuTarget
@@ -170,6 +176,8 @@ interface MenuItemBase {
   readonly disabled?: boolean
   /** Why a disabled row is off, shown as its tooltip. */
   readonly disabledReason?: string
+  /** Draw this row dimmed while disabled instead of leaving it out, for a row that will work later, such as Undo. */
+  readonly keepWhenDisabled?: boolean
 }
 
 /** A terminal row. Invoking it dispatches its command or named host action. */

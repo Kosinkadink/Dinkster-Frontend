@@ -307,6 +307,18 @@ describe('occurrence topology semantic invariants fail closed', () => {
     expect(errorCodes(doc)).not.toContain('doc.occurrenceTopology.suppressionDangling')
   })
 
+  it('removes the last inside target across nested routes and restores both overlay links on Undo', () => {
+    const before = withTopology()
+    const store = new DocumentStore(before, coreCommandRegistry())
+    const result = store.dispatch({ command: 'graph.deleteItems', params: { graphId: 'body', nodeIds: ['sink'] } })
+    expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+    expect(store.doc.occurrenceTopologies![ownerKey]!.links).toEqual({})
+    expect(store.doc.graphs.root!.links.parent).toEqual(before.graphs.root!.links.parent)
+    expect(store.doc.graphs.shell!.boundary!.body[0]).toMatchObject({ id: 'in', binds: binding('side', 'alt') })
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+  })
+
   it.each([
     ['rebind', {
       command: 'boundary.setBinding',
@@ -317,7 +329,8 @@ describe('occurrence topology semantic invariants fail closed', () => {
       params: { graphId: 'body', side: 'inputs', itemId: 'inner', node: 'sink', port: 'in' },
     }],
   ])('refuses definition-level boundary %s before it can stale a persisted route', (_name, invocation) => {
-    const store = new DocumentStore(withTopology(), coreCommandRegistry())
+    const doc = withTopology()
+    const store = new DocumentStore({ ...doc, graphs: { ...doc.graphs, body: { ...doc.graphs.body!, keepUnusedPins: true } } }, coreCommandRegistry())
     const before = JSON.stringify(store.doc)
     const result = store.dispatch(invocation)
     expect(result.ok).toBe(false)

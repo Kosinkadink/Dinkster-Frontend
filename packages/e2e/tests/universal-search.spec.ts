@@ -10,6 +10,12 @@ async function capture(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(proofDir, `${name}.png`), animations: 'disabled' })
 }
 
+async function useNativeProject(page: Page): Promise<void> {
+  for (const path of ['/api/projects?limit=100', '/api/projects/default', '/api/projects/default/needs']) {
+    await page.unroute(path)
+  }
+}
+
 test.beforeEach(async ({ page }) => {
   await mockProjectPacks(page)
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
@@ -17,14 +23,17 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('opens universal search without stale help, restores Tab help and runs a command', async ({ page }) => {
+  await useNativeProject(page)
   await page.goto('/')
+  await waitForWorkspaceReady(page)
   const trigger = page.getByTestId('topbar-search')
   const tooltip = page.getByTestId('app-tooltip')
   const tabs = page.getByTestId('tab-bar').locator('.tab-select')
   await tabs.first().focus()
   await tabs.first().press('ArrowRight')
   await expect(tabs.nth(1)).toBeFocused()
-  await expect(tooltip).toContainText('Subgraph')
+  await expect(tooltip.locator('img')).toBeVisible()
+  await expect(tooltip).toHaveText('')
   await page.mouse.click(900, 700)
   await expect(tooltip).toHaveCount(0)
   await trigger.focus()
@@ -92,6 +101,7 @@ nativeTest('Ctrl+K opens from the canvas but remains suppressed while typing', a
 })
 
 test('node search ghost appears at the selection cursor with zero movement and Escape clears placement affordances', async ({ page }) => {
+  await useNativeProject(page)
   await page.goto('/')
   // Placement needs the app bridge and node schemas; wait for readiness.
   await waitForWorkspaceReady(page)
@@ -148,12 +158,12 @@ test('node search ghost appears at the selection cursor with zero movement and E
   await page.getByTestId('topbar-search').click()
   await page.getByTestId('universal-search-input').fill('@ KSampler')
   await page.locator('[data-group="core.nodes"] [role="option"]', { hasText: 'KSampler' }).first().click()
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
-      createWorkflow(): { id: string }
+      createWorkflow(): Promise<{ id: string }>
       activeTabId: { set(id: string): void }
     }
-    const other = app.createWorkflow()
+    const other = await app.createWorkflow()
     app.activeTabId.set(other.id)
   })
   await expect(page.getByTestId('placement-status')).toHaveCount(0)
@@ -224,25 +234,23 @@ test('search states, grouped overflow, and long results stay reachable and conta
 
   await input.fill('? long')
   const long = page.locator('[data-group="visual.long"]')
-  await expect(long.locator('[role="option"][data-kind="result"]')).toHaveCount(3)
+  await expect(long.locator('[role="option"][data-kind="result"]')).toHaveCount(12)
   await expect(page.locator('[data-group="visual.secondary"]')).toBeVisible()
-  const more = long.locator('[role="option"][data-kind="more"]')
-  await expect(more).toHaveText(/9 more long results/)
+  const showAll = long.getByRole('button', { name: 'Show all', exact: true })
+  await expect(showAll).toBeVisible()
   await input.press('ArrowDown')
   await expect(input).toHaveAttribute('aria-activedescendant', await long.locator('[role="option"]').nth(1).getAttribute('id') ?? '')
   await capture(page, '02-after-populated-long-active-1600x950')
 
-  for (let index = 0; index < 2; index += 1) await input.press('ArrowDown')
-  await expect(input).toHaveAttribute('aria-activedescendant', await more.getAttribute('id') ?? '')
-  await input.press('Enter')
-  await expect(more).toHaveCount(0)
+  await showAll.click()
+  await expect(long.getByRole('button', { name: 'Show fewer', exact: true })).toBeVisible()
   await expect(long.locator('[role="option"]')).toHaveCount(12)
   await expect(input).toBeFocused()
-  for (let index = 0; index < 8; index += 1) await input.press('ArrowDown')
+  for (let index = 0; index < 10; index += 1) await input.press('ArrowDown')
   const activeId = await input.getAttribute('aria-activedescendant')
   expect(activeId).not.toBeNull()
   await expect(page.locator(`[id="${activeId}"]`)).toBeInViewport()
-  await capture(page, '03-after-show-more-tail-1600x950')
+  await capture(page, '03-after-show-all-tail-1600x950')
   await input.press('Enter')
   const settings = page.getByRole('region', { name: 'Settings', exact: true })
   await expect(settings).toBeVisible()
@@ -257,7 +265,7 @@ test('search states, grouped overflow, and long results stay reachable and conta
   await capture(page, '04-after-no-matches-1600x950')
 
   await input.fill('% wait')
-  await expect(page.locator('[data-group="visual.loading"] .dinkster-search-note')).toHaveText('Searching streaming provider')
+  await expect(page.locator('[data-group="searching"]').getByRole('status')).toHaveText('Searching streaming provider')
   await expect(page.locator('[data-group="visual.sync"] [role="option"]')).toBeVisible()
   await capture(page, '05-after-streaming-loading-1600x950')
 
@@ -274,7 +282,7 @@ test('search states, grouped overflow, and long results stay reachable and conta
     await input.fill('? long')
     await expect(long).toBeVisible()
     if (viewport.width === 360) {
-      await long.locator('[role="option"][data-kind="more"]').click()
+      await showAll.click()
       for (let index = 0; index < 11; index += 1) await input.press('ArrowDown')
       const narrowActiveId = await input.getAttribute('aria-activedescendant')
       expect(narrowActiveId).not.toBeNull()
@@ -298,6 +306,16 @@ test('manifest-gated extension providers are kinds of their own, show no preview
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.app.backends.get()[0]?.schemaState.get().status,
   )).toBe('ready')
+  // Catalog readiness precedes the seed's background migration; compare search edits only after it finishes.
+  await expect.poll(() => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()?.store.doc
+    return [
+      doc?.lineage,
+      doc?.graphs.g0?.nodes.n0?.type,
+      doc?.graphs.g0?.nodes.n1?.type,
+      doc?.graphs.g0?.links.l2?.to,
+    ]
+  })).toEqual(['lineage-seed-basic', 'dinkster.image.empty_image', 'dinkster.utilities.preview', { node: 'n1', port: 'input' }])
   expect(await page.evaluate(() => window.__dinksterTest!.app.extensions.register({
     id: 'demo', displayName: 'Demo search pack', contributions: [
       { id: 'demo.search.workflows', category: 'searchProvider' },
@@ -324,6 +342,7 @@ test('manifest-gated extension providers are kinds of their own, show no preview
     })
   }))).toEqual([])
   const documentBefore = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()?.store.doc))
+  for (const region of ['left', 'right', 'bottom'] as const) await setShellRegion(page, region, false)
   await page.getByTestId('topbar-search').click()
   const input = page.getByTestId('universal-search-input')
   await input.fill('? extension')
@@ -360,13 +379,13 @@ test('manifest-gated extension providers are kinds of their own, show no preview
   await expect(page.locator('[data-group="demo.search.workflows"]')).toBeVisible()
   await expect(page.locator('[data-group="demo.search.actions"]')).toHaveCount(0)
   await page.locator('[data-group="demo.search.workflows"] [aria-selected="true"]').click()
-  for (const region of ['left', 'right', 'bottom'] as const) await setShellRegion(page, region, false)
   await expect(page.getByRole('region', { name: 'Settings', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Close Settings', exact: true }).click()
   expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()?.store.doc))).toBe(documentBefore)
 })
 
 test('Search Dinkster keeps the node title center under the placement click at every canvas zoom', async ({ page }) => {
+  await useNativeProject(page)
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {

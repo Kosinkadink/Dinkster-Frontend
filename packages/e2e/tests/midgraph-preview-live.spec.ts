@@ -71,7 +71,7 @@ async function openMidgraphDoc(page: Page, asset: { digest: string; size: number
           li: { id: 'li', type: 'dinkster.image.load_image', values: { image: { digest, name: 'e2e.png', size, mediaType: 'image/png', virtualPath: '' } } },
           pi: { id: 'pi', type: 'dinkster.image.save_image', values: {} },
         },
-        links: { l1: { id: 'l1', from: { node: 'li', port: 'IMAGE' }, to: { node: 'pi', port: 'images' } } },
+        links: { l1: { id: 'l1', from: { node: 'li', port: 'images' }, to: { node: 'pi', port: 'images' } } },
         nets: {}, reroutes: {}, nextOrdinal: 3,
       } },
       view: { graphs: { g0: { nodes: { li: { position: { x: 80, y: 120 } }, pi: { position: { x: 420, y: 120 } } } } } },
@@ -122,7 +122,7 @@ test('a mid-graph image rendition decodes real pixels into the producer node pre
     const latest = executions.sort((a, b) => b.queuedAt - a.queuedAt)[0] as unknown as {
       nodes?: Record<string, { outputs?: Record<string, { typeId?: string }> }>
     }
-    return latest.nodes?.['li']?.outputs?.['IMAGE']?.typeId
+    return latest.nodes?.['li']?.outputs?.['images']?.typeId
   })
   expect(outputType).toBe('IMAGE')
 
@@ -138,7 +138,7 @@ test('a mid-graph image rendition decodes real pixels into the producer node pre
 
   const producerRequests = valueRequests
     .map((url) => new URL(url))
-    .filter((url) => url.searchParams.get('nodeId') === 'li' && url.searchParams.get('outputId') === 'IMAGE')
+    .filter((url) => url.searchParams.get('nodeId') === 'li' && url.searchParams.get('outputId') === 'images')
   const peekAt = producerRequests.findIndex((url) => !url.searchParams.has('rendition'))
   const renditionAt = producerRequests.findIndex((url) => url.searchParams.has('rendition'))
   expect(peekAt).toBeGreaterThanOrEqual(0)

@@ -12,14 +12,205 @@ import chinese from '../src/locales/zh.json'
 const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
 
+it('inspects only visible Storage and coalesces events behind the current inspection', async () => {
+  const [visible, setVisible] = createSignal(false)
+  let changed = () => {}
+  let inspections = 0
+  let active = 0
+  let maximumActive = 0
+  const releases: (() => void)[] = []
+  const connection = new DinksterConnection({ id: asConnectionId('visible-storage'), baseUrl: 'http://storage.test', clientId: 'browser',
+    fetchFn: async (url) => {
+      const path = new URL(url).pathname
+      if (path === '/api/mounts' || path === '/api/mounts/locations') return Response.json({ mounts: [], mountChangesAllowed: true })
+      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, locations: [], downloadLocation: null },
+        locations: [], changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
+      if (path === '/api/mounts/removal') {
+        inspections++
+        maximumActive = Math.max(maximumActive, ++active)
+        await new Promise<void>((resolve) => releases.push(resolve))
+        active--
+        return Response.json({ folders: [], revision: inspections })
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    } })
+  connection.onMountsChanged = (listener) => { changed = listener; return () => { changed = () => {} } }
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" visible={visible()} onOpenAssets={() => {}} />, root))
+  const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve() }
+  changed(); changed()
+  await settle()
+  expect(inspections).toBe(0)
+  setVisible(true)
+  await vi.waitFor(() => expect(inspections).toBe(1))
+  changed(); changed(); changed()
+  await settle()
+  expect(inspections).toBe(1)
+  releases.shift()!()
+  await vi.waitFor(() => expect(inspections).toBe(2))
+  releases.shift()!()
+  await vi.waitFor(() => expect(active).toBe(0))
+  await settle()
+  expect(inspections).toBe(2)
+  changed()
+  await vi.waitFor(() => expect(inspections).toBe(3))
+  changed(); changed()
+  setVisible(false)
+  releases.shift()!()
+  await vi.waitFor(() => expect(active).toBe(0))
+  changed()
+  await settle()
+  expect(inspections).toBe(3)
+  setVisible(true)
+  await vi.waitFor(() => expect(inspections).toBe(4))
+  releases.shift()!()
+  await vi.waitFor(() => expect(active).toBe(0))
+  expect(maximumActive).toBe(1)
+})
+
+it('uses current disk counts and sizes for used and unused folders instead of scan counts', async () => {
+  let files = 11
+  let bytes = 78683
+  let available = true
+  let changed = () => {}
+  const connection = new DinksterConnection({ id: asConnectionId('current-storage'), baseUrl: 'http://storage.test', clientId: 'browser',
+    fetchFn: async (url) => {
+      const path = new URL(url).pathname
+      const mounts = ['input', 'archive'].map((id) => ({ id, path: `/storage/${id}`, mode: 'readwrite', state: 'ready', entryCount: 16,
+        folderSize: available ? { status: 'available', files, bytes, folder: id } : { status: 'unavailable' } }))
+      if (path === '/api/mounts') return Response.json({ mounts: mounts.slice(0, 1), mountChangesAllowed: true })
+      if (path === '/api/mounts/locations') return Response.json({ mounts })
+      if (path === '/api/mounts/removal') return Response.json({ folders: [], revision: 1 })
+      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, locations: [], downloadLocation: null },
+        locations: [], changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
+      throw new Error(`Unexpected request: ${path}`)
+    } })
+  connection.onMountsChanged = (listener) => { changed = () => { connection.invalidateMountSettings(); listener() }; return () => {} }
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  const count = (id: string) => root.querySelector(`[data-mount-id="${id}"] .storage-place-files`)
+  const size = (id: string) => root.querySelector(`[data-mount-id="${id}"] .dinkster-row-trailing`)
+  await vi.waitFor(() => expect(count('input')?.textContent).toBe('11 files'))
+  expect(count('archive')?.textContent).toBe('11 files')
+  expect(size('input')?.textContent).toBe('76.8 KB')
+  expect(size('archive')?.textContent).toBe('76.8 KB')
+  files = 3; bytes = 2048; changed()
+  await vi.waitFor(() => expect(count('input')?.textContent).toBe('3 files'))
+  expect(count('archive')?.textContent).toBe('3 files')
+  expect(size('input')?.textContent).toBe('2 KB')
+  expect(size('archive')?.textContent).toBe('2 KB')
+  available = false; changed()
+  await vi.waitFor(() => expect(count('input')).toBeNull())
+  expect(count('archive')).toBeNull()
+  expect(size('input')?.textContent ?? '').toBe('')
+  expect(size('archive')?.textContent ?? '').toBe('')
+})
+
+it('offers disk cleanup only for available made folders, guards use and access, and keeps partial failures listed', async () => {
+  let folders = ['user-folder', 'archive', 'missing', 'private', 'shared', 'read-only', 'output'].map((id) => ({
+    id, path: `/storage/${id}/input`, name: id === 'output' ? id : 'input', writable: id !== 'read-only', createdByProject: ['user-folder', 'archive'].includes(id) ? null : 'project-uuid',
+    usedBy: id === 'shared' ? [{ id: 'harbour', name: 'Harbour at dawn' }] : [], files: 14, bytes: 96, available: id !== 'missing',
+  }))
+  let partial = true
+  let archiveTracked = true
+  let revision = 7
+  const connection = new DinksterConnection({ id: asConnectionId('storage-cleanup'), baseUrl: 'http://storage.test', clientId: 'browser',
+    fetchFn: async (url, init) => {
+      const path = new URL(url).pathname
+      const mounts = folders.map((folder) => ({ id: folder.id, path: folder.path, mode: folder.writable ? 'readwrite' : 'read', state: 'ready' }))
+      if (path === '/api/mounts') return Response.json({ mounts: [], mountChangesAllowed: true })
+      if (path === '/api/mounts/locations') return Response.json({ mounts })
+      if (path === '/api/models/settings') {
+        const location = { id: 'archive', path: '/storage/user-folder/input', mode: 'readwrite', visibility: 'opt-in' }
+        return Response.json({ settings: { version: 1, locations: archiveTracked ? [location] : [], downloadLocation: null },
+          locations: archiveTracked ? [{ ...location, enabled: false, active: true, mounts: [] }] : [],
+          changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
+      }
+      if (path.endsWith('/removal')) {
+        const id = path.split('/').at(-2)
+        const folder = folders.find((row) => row.id === id)
+        if (init?.method === 'POST') {
+          const body = JSON.parse(String(init.body))
+          if (!folder || folder.usedBy.length || body.revision !== revision) return Response.json({ error: 'In use' }, { status: 409 })
+          if (body.location === 'archive') archiveTracked = false
+          folders = folders.filter((row) => row !== folder)
+          revision++
+          return Response.json({ removed: true, remainingFiles: 0 })
+        }
+        if (init?.method !== 'DELETE') return Response.json({ folders, revision })
+        const body = JSON.parse(String(init.body))
+        if (!folder || folder.usedBy.length || !folder.writable || body.revision !== revision ||
+          !folder.createdByProject) return Response.json({ error: 'Not approved' }, { status: 409 })
+        if (partial) return Response.json({ removed: false, remainingFiles: 3 })
+        folders = folders.filter((row) => row !== folder)
+        revision++
+        return Response.json({ removed: true, remainingFiles: 0 })
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    } })
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  await vi.waitFor(() => expect(root.querySelector('details')).not.toBeNull())
+  root.querySelector('details')!.open = true
+  const menu = (id: string) => root.querySelector<HTMLButtonElement>(`[data-mount-id="${id}"] [aria-haspopup="menu"]`)!.click()
+  const item = () => [...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.textContent?.startsWith('Delete folder and files'))!
+  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((row) => row.textContent === label)!
+  for (const [id, reason] of [['shared', 'Used by "Harbour at dawn"'], ['read-only', 'Dinkster can only read this folder']]) {
+    menu(id!)
+    expect(item().disabled).toBe(true)
+    expect(item().textContent).toContain(reason)
+    item().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  }
+  expect(root.querySelector('[data-mount-id="user-folder"]')?.textContent).toContain('Not used by any project')
+  for (const id of ['user-folder', 'archive', 'missing']) {
+    menu(id)
+    expect(item()).toBeUndefined()
+    const forget = [...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.textContent === 'Remove from list')!
+    expect(forget).toBeDefined()
+    forget.click()
+    await vi.waitFor(() => expect(button('Remove from list').disabled).toBe(false))
+    expect(document.querySelector('dialog')?.textContent).toContain('Dinkster stops tracking this folder. Nothing on disk changes.')
+    expect(document.querySelector('dialog input')).toBeNull()
+    button('Remove from list').click()
+    await vi.waitFor(() => expect(root.querySelector(`[data-mount-id="${id}"]`)).toBeNull())
+  }
+  expect(root.querySelector('[data-model-location="archive"]')).toBeNull()
+  menu('private'); item().click()
+  await vi.waitFor(() => expect(button('Delete folder and files').disabled).toBe(false))
+  expect(document.querySelector('dialog')?.textContent).toContain('Delete folder "private"?')
+  expect(document.querySelector('dialog')?.textContent).toContain('/storage/private/input')
+  expect(document.querySelector('dialog input')).toBeNull()
+  button('Delete folder and files').click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain('3 files could not be removed. "private" stays listed'))
+  expect(root.querySelector('[data-mount-id="private"]')).not.toBeNull()
+  partial = false
+  menu('private'); item().click()
+  await vi.waitFor(() => expect(button('Delete folder and files').disabled).toBe(false))
+  button('Delete folder and files').click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Deleted "private".'))
+  expect(root.querySelector('[data-mount-id="private"]')).toBeNull()
+  menu('output'); item().click()
+  await vi.waitFor(() => expect(button('Delete folder and files').disabled).toBe(false))
+  expect(document.querySelector('dialog')?.textContent).toContain('Delete folder "Outputs"?')
+  expect(document.querySelector('dialog input')).toBeNull()
+  button('Delete folder and files').click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Deleted "Outputs".'))
+  expect(root.querySelector('[data-mount-id="output"]')).toBeNull()
+})
+
 it('shows free room only beside the folder downloads land in and never invents unavailable room', async () => {
   const locations = ['models', 'archive'].map((id) => ({ id, path: `/${id}`, mode: 'readwrite' as const, visibility: 'default-on' as const }))
   let destination = 'models'
   let available = true
   let changed = () => {}
+  let release!: () => void
+  let started!: () => void
+  let gate: Promise<void> | undefined = new Promise<void>((resolve) => { release = resolve })
+  let reading = new Promise<void>((resolve) => { started = resolve })
   const connection = new DinksterConnection({ id: asConnectionId('storage-free-room'), baseUrl: 'http://storage.test', clientId: 'browser',
     fetchFn: async (url) => {
       const path = new URL(url).pathname
+      if (path === '/api/models/settings' && gate) { started(); await gate }
       const body = path === '/api/models/settings' ? {
         settings: { version: 1, locations, downloadLocation: destination },
         locations: locations.map((row, index) => ({ ...row, enabled: true, active: true, mounts: [],
@@ -28,18 +219,102 @@ it('shows free room only beside the folder downloads land in and never invents u
       } : { mounts: [], mountChangesAllowed: true }
       return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
     } })
-  connection.onMountsChanged = (listener) => { changed = listener; return () => {} }
+  connection.onMountsChanged = (listener) => { changed = () => { connection.invalidateMountSettings(); listener() }; return () => {} }
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   const row = (id: string) => root.querySelector(`[data-model-location="${id}"]`)!
-  await vi.waitFor(() => expect(row('models').textContent).toContain('Downloads land here - 1 GB free'))
+  await reading
+  expect(root.querySelector('.storage-places-heading')).toBeNull()
+  expect(root.textContent).not.toContain('No folders used by this project.')
+  release(); gate = undefined
+  await vi.waitFor(() => expect(row('models').textContent).toContain('Model downloads land here - 1 GB free'))
   expect(row('archive').textContent).not.toContain('free')
+  const original = row('models')
+  gate = new Promise<void>((resolve) => { release = resolve })
+  reading = new Promise<void>((resolve) => { started = resolve })
   destination = 'archive'; changed()
-  await vi.waitFor(() => expect(row('archive').textContent).toContain('Downloads land here - 2 GB free'))
+  await reading
+  expect(row('models')).toBe(original)
+  expect(row('models').textContent).toContain('Model downloads land here - 1 GB free')
+  release(); gate = undefined
+  await vi.waitFor(() => expect(row('archive').textContent).toContain('Model downloads land here - 2 GB free'))
   expect(row('models').textContent).not.toContain('free')
   available = false; changed()
   await vi.waitFor(() => expect(row('archive').textContent).not.toContain('free'))
-  expect(row('archive').textContent).toContain('Downloads land here')
+  expect(row('archive').textContent).toContain('Model downloads land here')
+})
+
+it('lists a model folder and a mount on the same folder as one place, biggest first, with stored names read as words', async () => {
+  const size = (bytes: number, folder: string, files = 0) => ({ status: 'available' as const, bytes, folder, files })
+  const mounts: (MountDescriptor & { path: string })[] = [
+    { id: 'imports', path: '/library/imports', mode: 'readwrite', state: 'ready', entryCount: 0, folderSize: size(0, 'imports') },
+    { id: 'models', path: '/home/name/Models/', mode: 'readwrite', state: 'ready', entryCount: 1949, folderSize: size(6 * 1024 ** 4, 'models', 1949) },
+    { id: 'output', path: '/library/output', mode: 'readwrite', state: 'ready', entryCount: 2, folderSize: size(14 * 1024 ** 2, 'output') },
+    { id: 'models-lora', path: '/home/name/Models/loras', mode: 'readwrite', state: 'ready', source: 'shared-models', kind: 'model/lora', entryCount: 161, folderSize: size(1024 ** 3, 'loras') },
+    { id: 'downloads-vae', path: '/mnt/Models/vae', mode: 'readwrite', state: 'ready', source: 'shared-models', kind: 'model/vae', entryCount: 1, folderSize: size(5 * 1024 ** 2, 'vae') },
+  ]
+  const locations = [
+    { id: 'downloads', path: '/mnt/Models', mode: 'readwrite' as const, visibility: 'default-on' as const },
+    { id: 'models', path: '/home/name/Models', mode: 'readwrite' as const, visibility: 'default-on' as const },
+  ]
+  const connection = {
+    principalGeneration: createCoreSignal(0),
+    fetchMountSettings: async () => ({ mounts, outputMount: 'output', mountChangesAllowed: true }),
+    fetchMountLocations: async () => ({ mounts, importMount: 'imports' }),
+    fetchModelLocationChildren: async () => ({ children: { status: 'available', entries: [] } }),
+    fetchModelSettings: async () => ({ settings: { version: 1, locations, downloadLocation: 'downloads' },
+      locations: locations.map((row) => ({ ...row, enabled: true, active: true, mounts: [row.id === 'models' ? 'models-lora' : 'downloads-vae'] })),
+      revision: 'revision', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] }),
+    onMountsChanged: () => () => {},
+  } as unknown as DinksterConnection
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  const rows = () => [...root.querySelectorAll<HTMLElement>('ul[aria-label="Places"] > li')]
+  await vi.waitFor(() => expect(rows()).toHaveLength(4))
+  expect(rows().map((row) => row.querySelector('strong')?.textContent)).toEqual(['Models', 'Outputs', 'Downloads', 'Imports'])
+  expect(root.querySelector('.storage-places-heading')?.textContent).toContain('6 TB in 4 places')
+  const models = rows()[0]!
+  expect(models.getAttribute('data-model-location')).toBe('models')
+  expect(models.getAttribute('data-mount-id')).toBe('models')
+  expect(models.querySelector('.storage-place-files')?.textContent).toBe('1,949 files')
+  expect(rows()[1]!.textContent).toContain('New saves go here')
+  expect(rows()[2]!.textContent).toContain('Model downloads land here')
+  expect(rows()[3]!.textContent).toContain('Added files are copied here')
+  expect(rows()[3]!.querySelector('.dinkster-row-trailing')?.textContent).toBe('0 B')
+  models.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click()
+  const items = [...root.querySelectorAll('[role^="menuitem"]')].map((item) => item.textContent)
+  expect(items).toContain('Open in Assets')
+  expect(items).toContain('Edit model folder')
+  expect(items.filter((item) => item === 'Stop using')).toHaveLength(1)
+})
+
+it.each([[true, false], [false, true], [true, true], [false, false]])('lists a paired folder once when model use is %s and ordinary use is %s', async (modelUsed, folderUsed) => {
+  const mount = { id: 'ordinary', path: '/library/paired', mode: 'readwrite', state: 'ready', entryCount: 0 }
+  const location = { id: 'paired', path: '/library/paired', mode: 'readwrite', visibility: 'opt-in', kind: 'model/lora' }
+  const connection = new DinksterConnection({ id: asConnectionId('paired-use'), baseUrl: 'http://paired.test', clientId: 'browser',
+    fetchFn: async (url) => {
+      const path = new URL(url).pathname
+      if (path === '/api/mounts') return Response.json({ mounts: folderUsed ? [mount] : [], mountChangesAllowed: true })
+      if (path === '/api/mounts/locations') return Response.json({ mounts: [mount] })
+      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, locations: [location], downloadLocation: null },
+        locations: [{ ...location, enabled: modelUsed, active: true, mounts: [] }], changesAllowed: true,
+        revision: 'models', project: 'default', restartRequired: false, pendingRemovals: [] })
+      if (path.endsWith('/removal')) return Response.json({ folders: [], revision: 0 })
+      throw new Error(`Unexpected request: ${path}`)
+    } })
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  await vi.waitFor(() => expect(root.querySelector('[data-model-location="paired"]')).not.toBeNull())
+  for (const details of root.querySelectorAll('details')) details.open = true
+  expect(root.querySelectorAll('[data-mount-id="ordinary"]')).toHaveLength(1)
+  expect(root.querySelectorAll('[data-model-location="paired"]')).toHaveLength(1)
+  expect(root.querySelector('[data-model-location="paired"]')?.getAttribute('data-mount-id')).toBe('ordinary')
+  const used = modelUsed || folderUsed
+  expect(root.querySelector('ul[aria-label="Places"] [data-model-location="paired"]') !== null).toBe(used)
+  root.querySelector<HTMLButtonElement>('[data-model-location="paired"] [aria-haspopup="menu"]')!.click()
+  const labels = [...root.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)
+  expect(labels.includes('Use in this project')).toBe(!used)
+  expect(labels.includes('Stop using')).toBe(used)
 })
 
 it('restarts the Storage engine and keeps its notice until refreshed folder changes are active', async () => {
@@ -84,8 +359,8 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
     throw new Error(`Unexpected request: ${url}`)
   }
   vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => fetchFn(String(url), init))
-  const status = createCoreSignal<'connected' | 'reconnecting'>('connected')
-  Object.assign(selected.connection, { status })
+  const status = selected.connection.status as ReturnType<typeof createCoreSignal<'connected' | 'reconnecting'>>
+  status.set('connected')
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <StoragePanel app={app} focusBackend={{ id: selected.id }} activeBackend={() => active} onOpenAssets={() => {}} onOpenModels={() => {}} />, root)
   disposers.push(() => { unmount(); app.dispose(); localStorage.clear() })
@@ -95,6 +370,10 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   expect(action()).toBeNull()
   selected.supervisor.set({ protocol: 1, state: 'ready' })
   expect(action()?.textContent).toBe('Restart engine')
+  status.set('reconnecting')
+  expect(root.querySelector('[data-model-location="empty"]')?.textContent).toContain('0 files')
+  expect(root.textContent).not.toContain('Engine is not connected')
+  status.set('connected')
   const dialog = () => document.querySelector('dialog')
   const dialogButton = (label: string) => [...dialog()!.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === label)!
   for (const work of ['queued', 'running']) {
@@ -113,30 +392,30 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   dialogButton('Restart engine').click()
   await vi.waitFor(() => expect(app.logs.get().some((row) => row.message.includes('Engine restart refused'))).toBe(true))
   expect(notice()?.textContent).toContain('Could not restart the engine')
-  expect(action()?.textContent).toBe('Try again')
+  expect(action()?.textContent).toBe('Restart engine')
   expect(requests).toEqual(['POST http://storage-restart.test'])
   queued = 0; running = []; queueUnavailable = true
   action()!.click()
-  await vi.waitFor(() => expect(action()?.textContent).toBe('Try again'))
+  await vi.waitFor(() => expect(action()?.getAttribute('aria-busy')).not.toBe('true'))
   expect(requests).toHaveLength(1)
   refused = false; queueUnavailable = false
   action()!.click()
-  expect(action()).toBeNull()
+  expect(action()?.getAttribute('aria-busy')).toBe('true')
   await vi.waitFor(() => expect(requests).toHaveLength(2))
   status.set('reconnecting')
-  expect(notice()?.textContent).toContain('Restart the engine to use these folder changes')
-  expect(action()).toBeNull()
+  expect(notice()?.textContent).toContain('Could not restart the engine')
+  expect(action()?.getAttribute('aria-busy')).toBe('true')
   status.set('connected')
   release()
   await vi.waitFor(() => expect(app.logs.get().filter((row) => row.message === 'requesting engine restart')).toHaveLength(2))
   expect(notice()).not.toBeNull()
-  expect(action()).toBeNull()
+  expect(action()?.getAttribute('aria-busy')).toBe('true')
   required = false
   status.set('reconnecting')
   status.set('connected')
   await vi.waitFor(() => expect(notice()).toBeNull())
   const row = root.querySelector('[data-model-location="empty"]')!
-  expect(row.textContent).toContain('0 models')
+  expect(row.textContent).toContain('0 files')
   row.querySelector<HTMLButtonElement>('.dinkster-row-main[aria-expanded="false"]')!.click()
   await vi.waitFor(() => expect(row.querySelector('.dinkster-row-main[aria-expanded]')).toBeNull())
   expect(row.textContent).not.toContain('Show these models')
@@ -146,6 +425,8 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   status.set('connected')
   await vi.waitFor(() => expect(root.textContent).toContain('Operator access is needed'))
   expect(notice()).toBeNull()
+  expect(root.textContent).not.toContain('No folders used by this project.')
+  expect([...root.querySelectorAll('h3')].map((heading) => heading.textContent)).not.toContain('Model folders')
 })
 
 it('assigns uppercase children with unique valid ids and refuses stale undo without losing another folder', async () => {
@@ -162,8 +443,8 @@ it('assigns uppercase children with unique valid ids and refuses stale undo with
     fetchFn: async (url, init) => {
       const path = new URL(url).pathname
       if (path === '/api/mounts' || path === '/api/mounts/locations') return json({ mounts: [
-        { id: 'models-seedvr2-portraits', path: '/models/SEEDVR2', mode: 'read', state: 'ready', source: 'shared-models', kind: 'model/portraits', entryCount: 7 },
-        ...state.settings.locations.filter((row) => row.kind).map((row) => ({ id: `${row.id}-lora`, path: row.path, mode: 'read', state: 'ready', source: 'shared-models', kind: row.kind, entryCount: 7 })),
+        { id: 'models-seedvr2-portraits', path: '/models/SEEDVR2', mode: 'read', state: 'ready', source: 'shared-models', kind: 'model/portraits', entryCount: 7, folderSize: { status: 'available', files: 7, bytes: 7, folder: 'seedvr2' } },
+        ...state.settings.locations.filter((row) => row.kind).map((row) => ({ id: `${row.id}-lora`, path: row.path, mode: 'read', state: 'ready', source: 'shared-models', kind: row.kind, entryCount: 7, folderSize: { status: 'available', files: 7, bytes: 7, folder: row.path === '/models/SEEDVR2' ? 'seedvr2' : row.id } })),
       ], mountChangesAllowed: true })
       if (path === '/api/models/settings' && init?.method === 'PUT') {
         const body = JSON.parse(init.body as string) as { settings: ModelSettingsState['settings']; revision: string }
@@ -204,7 +485,7 @@ it('assigns uppercase children with unique valid ids and refuses stale undo with
   const before = childNames()
   button('Show these models').click()
   expect(selectedModelLocation).toBe('models')
-  expect(parentRow().textContent).toContain('7 models')
+  expect(parentRow().textContent).toContain('7 files')
   root.querySelector<HTMLButtonElement>('[data-model-child="SEEDVR2"] button')!.click()
   button('LoRAs').click()
   await vi.waitFor(() => expect(state.settings.locations).toHaveLength(3))
@@ -213,7 +494,7 @@ it('assigns uppercase children with unique valid ids and refuses stale undo with
   expect(root.querySelector('[data-model-location="models-seedvr2-2"]')).toBeNull()
   expect(parentRow().querySelector('[data-model-location="models-seedvr2"]')).toBeNull()
   expect(childNames()).toEqual(before)
-  expect(parentRow().textContent).toContain('7 models')
+  expect(parentRow().textContent).toContain('7 files')
   expect(root.querySelector('.dinkster-toast-message')).toBeNull()
   state = { ...state, revision: 'concurrent', settings: { ...state.settings, readFoldersWhileRunning: true } }
   button('Not this kind').click()
@@ -245,7 +526,7 @@ it('assigns uppercase children with unique valid ids and refuses stale undo with
   parentRow().querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
   expect(otherFolders().getAttribute('aria-expanded')).toBe('true')
   await vi.waitFor(() => expect(parentRow().textContent).toContain('Could not read sub-folders'))
-  expect(parentRow().textContent).toContain('7 models')
+  expect(parentRow().textContent).toContain('7 files')
   expect(parentRow().textContent).not.toContain('This folder cannot be reached')
   expect(root.querySelector('[data-model-child="SEEDVR2"]')).toBeNull()
   button('Try again').click()
@@ -307,9 +588,14 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   const studio = { ...location, id: 'studio', path: '/studio' }
   const portraits = { ...location, id: 'portraits', path: '/portraits' }
   const retried: string[] = []
+  let mountsChanged = () => {}
+  let finishInspection!: () => void
+  const inspection = new Promise<void>((resolve) => { finishInspection = resolve })
+  disposers.push(() => finishInspection())
   const connection = {
     status: createCoreSignal('connected'),
     principalGeneration: createCoreSignal(0),
+    folderRemovals: async () => { await inspection; return { folders: [], revision: 1 } },
     fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts }),
     fetchModelLocationChildren: async () => ({ children: { status: 'available', entries: [] }, knownKinds: [] }),
@@ -319,7 +605,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
       { ...studio, enabled: true, active: true, mounts: ['studio-lora', 'studio-vae', 'studio-clip'] },
       { ...portraits, enabled: true, active: true, mounts: ['portraits-checkpoint'] },
     ], changesAllowed: true }),
-    onMountsChanged: () => () => {},
+    onMountsChanged: (listener: () => void) => { mountsChanged = listener; return () => {} },
     retryMount: async (id: string) => { retried.push(id); mounts = mounts.map((row) => row.id === id ? { ...row, state: 'ready', error: '' } : row) },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
@@ -332,7 +618,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   await vi.waitFor(() => expect(root.textContent).toContain('This is not a folder.'))
   expect(root.querySelector('[data-mount-id="restricted"]')?.textContent).toContain('Dinkster is not allowed to read this folder.')
   expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('This folder cannot be reached')
-  const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[data-kind="warning"]')]
+  const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[data-kind="warning"]')].filter((warning) => !warning.closest('[aria-hidden="true"]'))
   expect(warnings('[data-model-location="models"]')).toHaveLength(1)
   expect(root.querySelector('[data-model-location="models"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/models')
   expect(warnings('[data-model-location="models"]')[0]?.querySelector('code')).toBeNull()
@@ -368,7 +654,12 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   }
   expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/offline/archive')
   expect(warnings('[data-mount-id="archive"]')[0]?.querySelector('code')).toBeNull()
-  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(mounts.filter((mount) => mount.state === 'failed').map((mount) => mount.error))
+  const initialFailures = mounts.filter((mount) => mount.state === 'failed').map((mount) => mount.error)
+  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(initialFailures)
+  mounts = [...mounts, { id: 'new-folder', path: '/new-folder', mode: 'read', state: 'ready', error: '' }]
+  mountsChanged()
+  await vi.waitFor(() => expect(root.querySelector('[data-mount-id="new-folder"]')).not.toBeNull())
+  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(initialFailures)
   expect(root.textContent).not.toContain('Permission denied:')
   expect(root.textContent).not.toContain('model root unavailable')
   const retry = (row: Element) => [...row.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
@@ -389,9 +680,18 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(retried).toEqual(['archive', 'models-lora', 'models-vae', 'studio-lora', 'studio-vae'])
   expect(warnings('[data-model-location="studio"]')[0]?.querySelector('code')?.textContent).toBe('clip')
   expect(root.textContent).toContain('Dinkster is not allowed to read this folder.')
+  mounts = mounts.map((mount) => mount.id === 'archive' ? { ...mount, state: 'failed', error: initialFailures[0]! } : mount)
+  mountsChanged()
+  await vi.waitFor(() => expect(warnings('[data-mount-id="archive"]')).toHaveLength(1))
+  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual([...initialFailures, initialFailures[0]])
+  mounts = mounts.map((mount) => mount.id === 'archive' ? { ...mount, error: 'Permission denied: /offline/archive' } : mount)
+  mountsChanged()
+  await vi.waitFor(() => expect(root.querySelector('[data-mount-id="archive"]')?.textContent).toContain('Dinkster is not allowed to read this folder.'))
+  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual([...initialFailures, initialFailures[0], 'Permission denied: /offline/archive'])
 })
 
-it.each([true, false])('adds a model folder with download destination enabled: %s', async (download) => {
+it.each([true, false])('adds a model folder from Model management with download destination enabled: %s, and returns there', async (download) => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ places: [] }))
   const existing = { id: 'models', path: '/existing/models', mode: 'readwrite' as const, visibility: 'default-on' as const }
   let state: ModelSettingsState = {
     settings: { version: 1, locations: [existing], downloadLocation: 'models' },
@@ -403,6 +703,7 @@ it.each([true, false])('adds a model folder with download destination enabled: %
     fetchMountSettings: async () => ({ mounts: [], mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts: [] }),
     fetchModelSettings: async () => state,
+    fetchModelProvider: async () => ({ provider: 'huggingface', configured: false }),
     onMountsChanged: () => () => {},
     updateModelSettings: async (settings: ModelSettingsState['settings'], revision: string) => {
       expect(revision).toBe('before')
@@ -412,7 +713,13 @@ it.each([true, false])('adds a model folder with download destination enabled: %
     },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
-  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} focus={{ addModelFolder: true }} />, root))
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} focus={{ hiddenModels: true }} />, root))
+  const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === text)
+  await vi.waitFor(() => expect(button('Add a model folder')).toBeDefined())
+  expect(root.querySelector('h2')?.textContent).toBe('Model management')
+  button('Add a model folder')!.click()
+  expect(root.querySelector('h2')?.textContent).toBe('Add a model folder')
+  expect(root.querySelector('[aria-label="Back to Model management"]')).not.toBeNull()
   await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')).not.toBeNull())
   const folderLabel = [...root.querySelectorAll('label')].find((label) => label.textContent === 'Folder')!
   const folder = root.querySelector<HTMLInputElement>(`#${folderLabel.htmlFor}`)!
@@ -433,11 +740,13 @@ it.each([true, false])('adds a model folder with download destination enabled: %
   refused = false
   root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await vi.waitFor(() => expect(root.querySelector('[data-model-location="models-2"]')).not.toBeNull())
+  expect(root.querySelector('h2')?.textContent).toBe('Model management')
   expect(state.settings.locations).toEqual([existing, { id: 'models-2', path: '/archive/models', mode: download ? 'readwrite' : 'read', visibility: 'opt-in' }])
   expect(state.settings.downloadLocation).toBe(download ? 'models-2' : 'models')
 })
 
 it.each([true, false])('keeps a refused mount form and adds with saving allowed: %s', async (writable) => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ places: [] }))
   const mounts: MountDescriptor[] = []
   let refused = true
   const connection = {
@@ -455,9 +764,12 @@ it.each([true, false])('keeps a refused mount form and adds with saving allowed:
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
-  await vi.waitFor(() => expect(root.querySelectorAll('.storage-group-heading')).toHaveLength(2))
-  root.querySelectorAll<HTMLButtonElement>('.storage-group-heading button')[1]!.click()
-  expect(root.textContent).toContain('Add a mount')
+  await vi.waitFor(() => expect(root.querySelector('.storage-places-heading')).not.toBeNull())
+  root.querySelector<HTMLButtonElement>('.storage-places-heading button[aria-label="Add"]')!.click()
+  expect([...root.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(['Add a model folder', 'Add a mount'])
+  ;[...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === 'Add a mount')!.click()
+  expect(root.querySelector('h2')?.textContent).toBe('Add a mount')
+  await vi.waitFor(() => expect([...root.querySelectorAll('label')].some((row) => row.textContent === 'Folder')).toBe(true))
   const field = (label: string) => root.querySelector<HTMLInputElement>(`#${[...root.querySelectorAll('label')].find((row) => row.textContent === label)!.htmlFor}`)!
   const folder = field('Folder'); folder.value = '/archive/plates'; folder.dispatchEvent(new Event('input', { bubbles: true }))
   const name = field('Name'); name.value = 'footage'; name.dispatchEvent(new Event('input', { bubbles: true }))
@@ -527,11 +839,11 @@ it('shows live file and byte reading progress for mounts and grouped model folde
   changed()
   await vi.waitFor(() => expect(root.textContent).not.toContain('Waiting for the run'))
   expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('Reading, 5 of 20')
-  mounts = mounts.map(({ scanProgress: _, ...mount }) => ({ ...mount, state: 'ready', entryCount: 12 }))
+  mounts = mounts.map(({ scanProgress: _, ...mount }) => ({ ...mount, state: 'ready', entryCount: 12, folderSize: { status: 'available', files: 12, bytes: 12, folder: mount.id } }))
   changed()
   await vi.waitFor(() => expect(root.querySelectorAll('[role="progressbar"]')).toHaveLength(0))
   expect(root.textContent).not.toContain('Reading,')
-  expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('24 models')
+  expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('24 files')
   expect(root.querySelector('[data-mount-id="input"]')?.textContent).toContain('12 files')
 })
 
@@ -591,7 +903,7 @@ it('groups model grants under one folder and switches project membership without
   const assetsOpened: string[] = []
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={(id) => assetsOpened.push(id!)} focus={{ modelLocationId: 'models' }} onOpenModels={(id) => opened.push(id)} />, root))
   await vi.waitFor(() => expect(root.querySelectorAll('[data-model-location]')).toHaveLength(1))
-  expect([...root.querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual(['Model folders', 'Mounts'])
+  expect([...root.querySelectorAll('ul[aria-label="Places"] > li')].map((row) => row.getAttribute('data-model-location') ?? row.getAttribute('data-mount-id'))).toEqual(['models', 'renders'])
   expect([...root.querySelectorAll('button')].some((button) => button.textContent === 'Default save folder')).toBe(false)
   expect(root.querySelectorAll('[data-mount-id]')).toHaveLength(2)
   const model = root.querySelector('[data-model-location="models"]')!
@@ -609,7 +921,7 @@ it('groups model grants under one folder and switches project membership without
   expect(root.textContent).not.toContain('GB')
   const renders = root.querySelector('[data-mount-id="renders"]')!
   const navigate = renders.querySelector<HTMLButtonElement>('button:not([aria-haspopup])')!
-  expect(navigate.textContent).toContain('11 files')
+  expect(navigate.querySelector('.storage-place-files')).toBeNull()
   expect(navigate.hasAttribute('aria-expanded')).toBe(false)
   navigate.click()
   expect(assetsOpened).toEqual(['renders'])
@@ -643,7 +955,7 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   const app = new AppState()
   const backend = app.addBackend('http://studio.test:8188', 'Studio', false, 'dinkster', false)!
   if (backend.protocol !== 'dinkster') throw new Error('Native backend missing')
-  app.settings.set('dinkster.theme', 'dark')
+  vi.spyOn(backend.connection, 'folderRemovals').mockResolvedValue({ folders: [], revision: 0 })
   const mounts: MountDescriptor[] = [
     { id: 'lora-a', mode: 'read', state: 'ready', kind: 'model/lora', entryCount: 2 },
     { id: 'lora-b', mode: 'read', state: 'ready', kind: 'model/lora', entryCount: 5 },
@@ -677,10 +989,6 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   const dark = colors()
   const darkPins = canvasTypePaintForTheme('dark').typeColors
   expect(dark).toEqual([darkPins.LATENT, darkPins.MODEL, darkPins.VAE, semanticTokensForTheme('dark').text.muted])
-  app.settings.set('dinkster.theme', 'light')
-  await vi.waitFor(() => expect(colors().every((color, index) => color !== dark[index])).toBe(true))
-  const lightPins = canvasTypePaintForTheme('light').typeColors
-  expect(colors()).toEqual([lightPins.LATENT, lightPins.MODEL, lightPins.VAE, semanticTokensForTheme('light').text.muted])
   expect(rows()).toEqual(['LoRAs', 'Checkpoints', 'VAEs', 'Other'])
   mounts[0] = { ...mounts[0]!, entryCount: 1 }
   mounts[1] = { ...mounts[1]!, entryCount: 1 }
@@ -700,7 +1008,7 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   }
   mounts.push({ ...mounts[0]!, id: 'lora-alias' })
   const total = () => root.querySelector('[data-model-location="models"] .dinkster-row-trailing')?.textContent ?? ''
-  const widths = () => [...root.querySelectorAll('.dinkster-count-bar > svg')].map((segment) => Number.parseFloat(segment.getAttribute('width')!))
+  const widths = () => [...root.querySelectorAll('[data-model-location="models"] .dinkster-count-bar > svg')].map((segment) => Number.parseFloat(segment.getAttribute('width')!))
   changed()
   await vi.waitFor(() => expect(values()).toEqual(['8 KB', '4 KB', '3 KB', '768 B']))
   expect(rows()).toEqual(['Checkpoints', 'VAEs', 'LoRAs', 'Other'])
@@ -740,7 +1048,8 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   for (let index = 0; index < mounts.length; index++) mounts[index] = { ...mounts[index]!, folderSize: { status: 'unavailable' } }
   changed()
   await vi.waitFor(() => expect(values()).toEqual(['4', '4', '3', '15']))
-  expect(total()).toBe('26 models')
+  expect(total()).toBe('')
+  expect(root.querySelector('[data-model-location="models"] .storage-place-files')).toBeNull()
   expect(widths()).toHaveLength(4)
 
   mounts.splice(0, mounts.length,
@@ -756,7 +1065,7 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   expect(values()).toEqual(['4 KB', '4 KB', '2 KB', '16 KB'])
   expect(total()).toBe('26 KB')
   expect(widths()).toEqual([4096, 4096, 2048, 16384].map((bytes) => bytes / 26624 * 100))
-  expect([...root.querySelectorAll('.dinkster-count-bar rect')].map((rect) => rect.getAttribute('fill'))).toEqual(colors())
+  expect([...root.querySelectorAll('[data-model-location="models"] .dinkster-count-bar rect')].map((rect) => rect.getAttribute('fill'))).toEqual(colors())
   mounts.reverse()
   changed()
   await vi.waitFor(() => expect(rows()).toEqual(['Checkpoints', 'VAEs', 'Upscalers', 'Other']))
@@ -884,49 +1193,60 @@ it('selects the default save folder from a writable mount menu', async () => {
   expect(root.querySelector('[data-mount-id="renders"]')?.textContent).not.toContain('New saves go here')
 })
 
-it('moves only visible Mounts and disables movement at both ends and for a single Mount', async () => {
+it('orders places in the Order view: the downloads folder stays first, and only the shown rows change places', async () => {
   let mounts: MountDescriptor[] = [
     { id: 'model-a', mode: 'read', state: 'ready', source: 'shared-models' },
     { id: 'alpha', mode: 'readwrite', state: 'ready' },
     { id: 'model-b', mode: 'read', state: 'ready', source: 'shared-models' },
     { id: 'beta', mode: 'readwrite', state: 'ready' },
   ]
-  let changed = () => {}
+  const location = (id: string) => ({ id, path: `/${id}`, mode: 'readwrite', visibility: 'default-on' })
+  let locations = ['hidden', 'old', 'downloads', 'studio'].map(location)
+  const state = () => ({
+    settings: { version: 1, downloadLocation: 'downloads', locations },
+    locations: locations.map((row) => ({ ...row, mounts: [], enabled: row.id !== 'hidden' })),
+    revision: locations.map((row) => row.id).join(), changesAllowed: true,
+  })
+  const saved: string[] = []
   const connection = {
     principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, outputMount: 'alpha', mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts }),
-    fetchModelSettings: async () => ({ locations: [], settings: { locations: [] }, changesAllowed: true }),
-    onMountsChanged: (listener: () => void) => { changed = listener; return () => {} },
+    fetchModelSettings: async () => state(),
+    onMountsChanged: () => () => {},
     updateProjectFolders: async (ids: readonly string[]) => { mounts = ids.map((id) => mounts.find((mount) => mount.id === id)!) },
+    updateModelSettings: async (settings: { locations: typeof locations }, revision: string) => {
+      saved.push(revision)
+      locations = settings.locations
+      return state()
+    },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
-  const order = () => [...root.querySelectorAll('[data-mount-id]')].map((row) => row.getAttribute('data-mount-id'))
-  const open = (id: string) => root.querySelector<HTMLButtonElement>(`[data-mount-id="${id}"] [aria-haspopup="menu"]`)!.click()
-  const item = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((button) => button.textContent === label)!
-  const close = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-  await vi.waitFor(() => expect(order()).toEqual(['alpha', 'beta']))
-  open('alpha')
-  expect(item('Move up').disabled).toBe(true)
-  expect(item('Move down').disabled).toBe(false)
-  item('Move down').click()
-  await vi.waitFor(() => expect(order()).toEqual(['beta', 'alpha']))
+  await vi.waitFor(() => expect(root.querySelectorAll('ul[aria-label="Places"] > li')).toHaveLength(5))
+  expect(root.textContent).not.toContain('Move up')
+  ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Order')!.click()
+  const group = (label: string) => [...root.querySelectorAll(`ul[aria-label="${label}"] > li`)].map((row) => row.getAttribute('data-order-id'))
+  const press = (id: string, key: string) => root.querySelector<HTMLButtonElement>(`[data-order-id="${id}"] button`)!
+    .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+  await vi.waitFor(() => expect(group('Model folders')).toEqual(['downloads', 'old', 'studio']))
+  expect(root.querySelector('h2')?.textContent).toBe('Order')
+  expect(root.querySelector('[data-order-id="downloads"]')?.textContent).toContain('Model downloads land here')
+  expect(root.querySelector('[data-order-id="downloads"] button')).toBeNull()
+  press('studio', 'ArrowUp')
+  await vi.waitFor(() => expect(root.querySelector('[data-order-id="studio"] button')).not.toBeNull())
+  expect(group('Model folders')).toEqual(['downloads', 'studio', 'old'])
+  expect(saved).toEqual(['hidden,old,downloads,studio'])
+  expect(locations.map((row) => row.id)).toEqual(['hidden', 'studio', 'downloads', 'old'])
+  press('studio', 'ArrowUp')
+  expect(group('Model folders')).toEqual(['downloads', 'studio', 'old'])
+  expect(group('Other places')).toEqual(['alpha', 'beta'])
+  press('alpha', 'ArrowDown')
+  await vi.waitFor(() => expect(group('Other places')).toEqual(['beta', 'alpha']))
   expect(mounts.map((mount) => mount.id)).toEqual(['model-a', 'beta', 'model-b', 'alpha'])
-  open('alpha')
-  expect(item('Move down').disabled).toBe(true)
-  expect(item('Move up').disabled).toBe(false)
-  item('Move up').click()
-  await vi.waitFor(() => expect(order()).toEqual(['alpha', 'beta']))
-  mounts = mounts.filter((mount) => mount.id !== 'beta')
-  changed()
-  await vi.waitFor(() => expect(order()).toEqual(['alpha']))
-  open('alpha')
-  expect(item('Move up').disabled).toBe(true)
-  expect(item('Move down').disabled).toBe(true)
-  item('Move down').click()
-  expect(order()).toEqual(['alpha'])
-  close()
+  // Escape from inside the page goes back to the place list.
+  root.querySelector('h2')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(root.querySelector('ul[aria-label="Places"]')).not.toBeNull())
 })
 
 it('keeps a pending folder removal visible when edit controls are activated', async () => {
@@ -959,4 +1279,68 @@ it('keeps a pending folder removal visible when edit controls are activated', as
     finish()
     await vi.waitFor(() => expect(root.querySelector('.dinkster-confirmation')).toBeNull())
   }
+})
+
+it('draws known places before slower reads finish and retries failed location reads in place', async () => {
+  let resolveLocations!: (value: { mounts: MountDescriptor[] }) => void
+  let rejectLocations!: (error: Error) => void
+  let resolveModels!: (value: {
+    settings: { version: number; locations: { id: string; path: string; mode: 'readwrite'; visibility: 'default-on' }[]; downloadLocation: string | null }
+    locations: { id: string; path: string; mode: 'readwrite'; visibility: 'default-on'; enabled: boolean; active: boolean; mounts: string[] }[]
+    revision: string
+    changesAllowed: boolean
+  }) => void
+  let locationCalls = 0
+  const mounts: MountDescriptor[] = [
+    { id: 'outputs', mode: 'readwrite', state: 'ready' },
+  ]
+  const connection = {
+    principalGeneration: createCoreSignal(0),
+    fetchMountSettings: async () => ({ mounts, outputMount: 'outputs', mountChangesAllowed: true }),
+    fetchMountLocations: () => {
+      locationCalls += 1
+      if (locationCalls === 1) {
+        return new Promise<{ mounts: MountDescriptor[] }>((_, reject) => { rejectLocations = reject })
+      }
+      return new Promise<{ mounts: MountDescriptor[] }>((resolve) => { resolveLocations = resolve })
+    },
+    fetchModelSettings: () =>
+      new Promise<Parameters<typeof resolveModels>[0]>((resolve) => {
+        resolveModels = resolve
+      }),
+    onMountsChanged: () => () => {},
+  } as unknown as DinksterConnection
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  await vi.waitFor(() => expect(root.querySelector('[data-mount-id="outputs"]')).not.toBeNull())
+  const originalOutputsRow = root.querySelector('[data-mount-id="outputs"]')!
+  expect(originalOutputsRow.textContent).toContain('Reading path...')
+  rejectLocations(new Error('Could not read paths'))
+  await vi.waitFor(() =>
+    expect(root.querySelector('.storage-places-heading')?.textContent).toContain('Could not read paths'),
+  )
+  expect(root.querySelector('[data-mount-id="outputs"]')).toBe(originalOutputsRow)
+  expect(originalOutputsRow.textContent).not.toContain('Could not read paths')
+  root.querySelector<HTMLButtonElement>('.storage-places-heading button[aria-label="Try again"]')!.click()
+  await vi.waitFor(() => expect(locationCalls).toBe(2))
+  resolveLocations({ mounts: [{ ...mounts[0]!, path: '/data/outputs' }] })
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-mount-id="outputs"]')?.textContent).toContain('/data/outputs'),
+  )
+  expect(root.querySelector('[data-mount-id="outputs"]')).toBe(originalOutputsRow)
+  const studio = { id: 'studio-models', path: '/data/models', mode: 'readwrite' as const, visibility: 'default-on' as const }
+  resolveModels({
+    settings: { version: 1, locations: [studio], downloadLocation: null },
+    locations: [{ ...studio, enabled: true, active: true, mounts: [] }],
+    revision: 'm-1',
+    changesAllowed: true,
+  })
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-model-location="studio-models"]')).not.toBeNull(),
+  )
+  const orderedIds = [...root.querySelectorAll('ul[aria-label="Places"] > li')].map(
+    (row) => row.getAttribute('data-mount-id') ?? row.getAttribute('data-model-location'),
+  )
+  expect(orderedIds).toEqual(['outputs', 'studio-models'])
+  expect(root.querySelector('[data-mount-id="outputs"]')).toBe(originalOutputsRow)
 })

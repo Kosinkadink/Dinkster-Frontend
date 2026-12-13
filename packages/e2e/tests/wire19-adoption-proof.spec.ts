@@ -34,7 +34,7 @@ test('proves all five wire 19 widget facts through the current live wire', async
       signature: 'wire19-proof-node',
       body: [
         { kind: 'input', id: 'rounded', required: true, type: { kind: 'concrete', types: ['FLOAT'] },
-          widget: { type: 'NUMBER', round: 0.25 } },
+          widget: { type: 'NUMBER', multiple: 0.25 } },
         { kind: 'input', id: 'prompt', required: true, type: { kind: 'concrete', types: ['STRING'] },
           widget: { type: 'STRING', multiline: false, placeholder: 'Describe a scene', dynamicPrompts: true } },
         { kind: 'input', id: 'mode', required: true, type: { kind: 'concrete', types: ['COMBO'] },

@@ -152,11 +152,10 @@ describe('NodeOutputPager', () => {
 })
 
 describe('NodeMediaOverlay', () => {
-  it('reports a production video element error to the source failure authority', async () => {
+  it('keeps a production video element failure in the preview without its transport', async () => {
     const root = document.createElement('div')
     document.body.append(root)
     const canvas = document.createElement('canvas')
-    const onMediaError = vi.fn()
     const active = vi.fn()
     const dispose = render(() => (
       <NodeMediaOverlay
@@ -170,21 +169,21 @@ describe('NodeMediaOverlay', () => {
         rect={{ x: 10, y: 20, width: 300, height: 180 }}
         scale={1}
         canvas={canvas}
-        onMediaError={onMediaError}
+        heading={{}}
         onActiveChange={active}
       />
     ), root)
 
     const video = root.querySelector('video')!
-    const download = root.querySelector<HTMLAnchorElement>('.app-preview-download')!
+    const download = root.querySelector<HTMLAnchorElement>('.node-output-heading-download')!
     expect(download.getAttribute('href')).toBe('blob:bounded-preview')
     expect(download.download).toBe('preview.webm')
     expect(root.querySelector('.node-media-count')).toBeNull()
     video.focus()
     expect(active).toHaveBeenLastCalledWith(true)
     video.dispatchEvent(new Event('error'))
-    expect(root.textContent).toContain('Video preview unavailable')
-    expect(onMediaError).toHaveBeenCalledOnce()
+    expect(root.textContent).toContain('This video could not be played.')
+    expect(root.querySelector('.video-preview-controls, video')).toBeNull()
     active.mockClear()
     dispose()
     expect(active).not.toHaveBeenCalled()

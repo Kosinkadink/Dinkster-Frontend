@@ -59,8 +59,8 @@ const boundaryBinding = {
   oneOf: [
     {
       type: 'object', required: ['kind', 'type'],
-      properties: { kind: { const: 'unbound' }, type: { $ref: '#/$defs/typeExpr' } },
-      not: { anyOf: ['node', 'port', 'tap', 'viaReroute'].map((field) => ({ required: [field] })) },
+      properties: { kind: { const: 'unbound' }, type: { $ref: '#/$defs/typeExpr' }, fromInput: { type: 'string', minLength: 1 }, viaReroute: { type: 'string', minLength: 1 } },
+      not: { anyOf: ['node', 'port', 'tap'].map((field) => ({ required: [field] })) },
     },
     {
       type: 'object',
@@ -90,8 +90,9 @@ const boundaryBinding = {
         kind: { const: 'widgetTap' },
         node: { type: 'string', minLength: 1 },
         tap: { type: 'string', minLength: 1 },
+        viaReroute: { type: 'string', minLength: 1 },
       },
-      not: { anyOf: [{ required: ['port'] }, { required: ['viaReroute'] }] },
+      not: { required: ['port'] },
     },
   ],
 } as const
@@ -195,6 +196,17 @@ export const WORKFLOW_SCHEMA = {
     occurrenceTopologies: {
       type: 'object',
       additionalProperties: { $ref: '#/$defs/occurrenceTopology' },
+    },
+    occurrenceListCounts: {
+      type: 'object',
+      additionalProperties: {
+        type: 'object', required: ['owner', 'graphId', 'counts'],
+        properties: {
+          owner: { $ref: '#/$defs/occurrenceRef' },
+          graphId: { type: 'string', minLength: 1 },
+          counts: { type: 'object', additionalProperties: { type: 'integer', minimum: 0, maximum: 9007199254740991 } },
+        },
+      },
     },
     surfaces: {
       type: 'object',
@@ -415,6 +427,7 @@ export const WORKFLOW_SCHEMA = {
         owner: { $ref: '#/$defs/occurrenceRef' },
         bodyGraph: { type: 'string', minLength: 1 },
         links: { type: 'object', additionalProperties: { $ref: '#/$defs/occurrenceLinkData' } },
+        reroutes: { type: 'object', additionalProperties: { $ref: '#/$defs/rerouteData' } },
         suppressedDeliveries: {
           type: 'array',
           minItems: 1,
@@ -460,12 +473,11 @@ export const WORKFLOW_SCHEMA = {
     boundaryOutput: {
       allOf: [
         { $ref: '#/$defs/boundaryItem' },
-        { required: ['kind'], properties: { kind: { const: 'output' }, ownRow: { const: true } } },
+        { required: ['kind'], properties: { kind: { const: 'output' } } },
         { not: { required: ['alsoBinds'] } },
         { not: { required: ['wireHidden'] } },
         { not: { required: ['limits'] } },
         { not: { required: ['visible'] } },
-        { properties: { binds: { not: { required: ['viaReroute'] } } } },
         { properties: { binds: { properties: { kind: { enum: ['port', 'construct', 'widgetTap', 'unbound'] } } } } },
       ],
     },
@@ -518,6 +530,15 @@ export const WORKFLOW_SCHEMA = {
         controllers: {
           type: 'object',
           additionalProperties: { enum: ['fixed', 'increment', 'decrement', 'randomize'] },
+        },
+        numberChains: {
+          type: 'object',
+          additionalProperties: {
+            type: 'object',
+            properties: {
+              ratio: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number', exclusiveMinimum: 0 } },
+            },
+          },
         },
         mode: { enum: ['active', 'muted', 'bypassed'] },
         dynamic: {
@@ -671,6 +692,7 @@ export const WORKFLOW_SCHEMA = {
         views: { type: 'object', additionalProperties: { type: 'string' } },
         textLines: { type: 'object', additionalProperties: { type: 'number' } },
         previewFolded: { type: 'boolean' },
+        previewHeight: { type: 'number', exclusiveMinimum: 0 },
         minimizedPreviewOpen: { type: 'boolean' },
         sections: {
           type: 'object',
@@ -729,6 +751,7 @@ export const WORKFLOW_SCHEMA = {
       required: ['position'],
       properties: {
         position: { $ref: '#/$defs/vec2' },
+        width: { type: 'number', exclusiveMinimum: 0 },
         ext: { $ref: '#/$defs/extData' },
       },
     },
@@ -774,6 +797,9 @@ export const WORKFLOW_SCHEMA = {
       required: ['graphs'],
       properties: {
         graphs: { type: 'object', additionalProperties: { $ref: '#/$defs/graphViewState' } },
+        occurrenceReroutes: { type: 'object', additionalProperties: {
+          type: 'object', additionalProperties: { $ref: '#/$defs/rerouteViewState' },
+        } },
         surfaces: { type: 'object', additionalProperties: { type: 'object' } },
         bookmarks: { type: 'object', additionalProperties: { $ref: '#/$defs/viewBookmark' } },
         ext: { $ref: '#/$defs/extData' },

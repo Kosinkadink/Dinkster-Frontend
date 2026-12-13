@@ -109,6 +109,7 @@ function interactionHarness(scene: Scene) {
     getScene: () => scene, toWorld: (x: number, y: number) => ({ x, y }),
     getViewport: () => ({ x: 0, y: 0, scale: 1 }), getToolboxLayout: () => undefined,
     getDetailLevel: () => 'controls', getDesignTokens: () => defaultTokens,
+    widgetRowStepperZone: () => defaultTokens.rowGeometry.stepperZone,
     cancelViewportAnimation: () => undefined,
     setViewportGesture: () => undefined,
     getBadges: () => ({}), setOverlay: (value: any) => overlays.push(value),
@@ -379,7 +380,7 @@ describe('same-id widget tap vs real output', () => {
             widget: { widgetType: 'STRING', options: {}, default: 'a.png' },
           },
           {
-            kind: 'input', id: 'mount', type: concrete('STRING'), optional: true,
+            kind: 'input', id: 'mount', type: concrete('MOUNT'), optional: true,
             widget: { widgetType: 'MOUNT', options: {}, default: null },
           },
         ],
@@ -395,7 +396,7 @@ describe('same-id widget tap vs real output', () => {
         kind: 'row',
         rows: [
           { kind: 'input', id: 'prefix', type: concrete('STRING'), optional: false, widget: { widgetType: 'STRING', options: {} } },
-          { kind: 'input', id: 'mount', type: concrete('STRING'), optional: true, widget: { widgetType: 'MOUNT', options: {} } },
+          { kind: 'input', id: 'mount', type: concrete('MOUNT'), optional: true, widget: { widgetType: 'MOUNT', options: {} } },
         ],
       },
     ],

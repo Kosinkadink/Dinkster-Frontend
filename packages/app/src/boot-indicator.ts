@@ -5,7 +5,7 @@
  * - The indicator appears only after `showDelayMs` (default 150ms). A fast
  *   boot that renders before then never flashes it.
  * - After `messageDelayMs` (default 3000ms) an extra line names what it is
- *   waiting on (application startup).
+ *   waiting on (loading, or a confirmed engine startup).
  * - `hide()` cancels both timers and removes the element. Calling it before
  *   the show timer fires is a no-op (no DOM was created).
  *
@@ -74,25 +74,27 @@ export function startBootIndicator(opts: BootIndicatorOptions = {}): () => void 
  */
 export function createBootIndicatorElement(): {
   el: HTMLElement
-  showWaitingMessage: () => void
+  showWaitingMessage: (starting?: boolean) => void
 } {
   const el = document.createElement('div')
   el.className = 'boot-indicator'
   el.innerHTML = [
     '<div class="boot-indicator-inner">',
-    '<img class="brand-symbol boot-indicator-pulse" src="/branding/svg/dinkster-symbol-color.svg" alt="" />',
     '<div class="brand-wordmark boot-indicator-name">',
     '<img class="brand-on-dark" src="/branding/svg/dinkster-wordmark-color-dark.svg" alt="Dinkster" />',
     '<img class="brand-on-light" src="/branding/svg/dinkster-wordmark-color-light.svg" alt="Dinkster" />',
     '</div>',
-    '<div class="boot-indicator-waiting" hidden>Starting Dinkster...</div>',
+    '<div class="boot-indicator-waiting" hidden>Loading...</div>',
     '</div>',
   ].join('')
   const waiting = el.querySelector<HTMLElement>('.boot-indicator-waiting')
   return {
     el,
-    showWaitingMessage: () => {
-      if (waiting) waiting.hidden = false
+    showWaitingMessage: (starting = false) => {
+      if (waiting) {
+        waiting.textContent = starting ? 'Starting Dinkster...' : 'Loading...'
+        waiting.hidden = false
+      }
     },
   }
 }

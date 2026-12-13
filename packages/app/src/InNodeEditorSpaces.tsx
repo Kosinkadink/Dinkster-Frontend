@@ -15,10 +15,12 @@ import {
   CanvasRecorderStrip,
   CanvasTargetBox,
   canvasEditorIcons,
+  createPageLoad,
   type CanvasCurveStrip,
 } from '@dinkster/ui'
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import { RequestFailure, type ExecutionState, type MountSettings } from '@dinkster/client'
+import { placeLabel } from './storage-places.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { frameFromVideo, webcamError, type WebcamDimensions } from './webcam.js'
@@ -261,6 +263,8 @@ export function NodeEditorSpaceOverlay(props: {
     }))
   }
   const forwardContextMenu = (event: MouseEvent): void => {
+    // A part of an editor with its own menu, such as a shape's point, keeps the right-click.
+    if (event.target instanceof Element && event.target.closest('[data-own-menu]')) return
     const field = event.target instanceof Element ? event.target.closest('input, textarea, [contenteditable="true"]') : null
     const typing = props.saveTargetMenu === undefined ? field === document.activeElement : typingAtContextPress ?? field === document.activeElement
     typingAtContextPress = undefined
@@ -334,8 +338,9 @@ export function SaveTargetSpace(props: {
   readonly openStorage?: () => void
 }) {
   const message = useAppMessage()
-  const [settings, setSettings] = createSignal<MountSettings>()
-  const [failed, setFailed] = createSignal(false)
+  const places = createPageLoad<MountSettings>()
+  const settings = places.value
+  const failed = () => props.fetchMounts === undefined || places.error() !== undefined
   const [mount, setMount] = createSignal<string | null>(null)
   const [prefix, setPrefix] = createSignal('')
   const [listOpen, setListOpen] = createSignal(false)
@@ -367,22 +372,21 @@ export function SaveTargetSpace(props: {
   createEffect(on(mountState, () => { setListOpen(false); resetMount() }))
   createEffect(on(prefixState, resetPrefix))
   createEffect(on(fetchMounts, (fetch) => {
-    let live = true
-    setSettings(undefined)
-    setFailed(fetch === undefined)
-    void fetch?.().then((value) => { if (live) setSettings(value) }).catch(() => { if (live) setFailed(true) })
-    onCleanup(() => { live = false })
+    void places.load(fetch ?? (() => Promise.reject(new Error('Mounts unavailable'))), { retainValue: false })
   }))
   const ready = () => settings()?.mounts.filter((entry) => entry.mode === 'readwrite' && entry.state === 'ready' && !entry.saveError).map((entry) => entry.id) ?? []
   const noDefault = () => settings() !== undefined && !ready().includes(settings()!.activeOutputMount ?? '')
-  const projectMount = () => settings()?.activeOutputMount ?? message(noDefault() ? 'saveTargetWidget.noOutputMount' : 'saveTargetWidget.projectDefault')
+  const mountName = (id: string) => placeLabel(message, settings()?.mounts.find((entry) => entry.id === id) ?? { id: message('mountWidget.notAvailable') })
+  const projectMount = () => settings()?.activeOutputMount === undefined
+    ? message(settings() === undefined ? 'mountWidget.loading' : 'saveTargetWidget.noOutputMount') : mountName(settings()!.activeOutputMount!)
   const options = () => [
-    { id: '', label: message('saveTargetWidget.projectDefaultIs', { mount: projectMount() }), closedLabel: message('saveTargetWidget.projectDefault') },
-    ...ready().map((id) => ({ id, label: id })),
-    ...(mount() !== null && !ready().includes(mount()!) ? [{ id: mount()!, label: message('saveTargetWidget.notHere', { id: mount()! }), closedLabel: mount()!, unavailable: true }] : []),
+    { id: '', label: projectMount() },
+    ...ready().filter((id) => id !== settings()?.activeOutputMount).map((id) => ({ id, label: mountName(id) })),
+    ...(mount() !== null && !ready().includes(mount()!) ? [{ id: mount()!, label: message('saveTargetWidget.notHere', { id: mountName(mount()!) }), closedLabel: mountName(mount()!), unavailable: true }] : []),
   ]
   const draft = () => saveTargetDraft({ stored: props.value ?? null, mount: mount(), prefix: prefix(),
-    ready: settings() === undefined ? undefined : ready(), projectMount: projectMount() })
+    ready: settings() === undefined ? undefined : ready(), projectMount: projectMount(),
+    names: mount() === null ? {} : { [mount()!]: mountName(mount()!) } })
   createEffect(() => {
     const unchanged = mount() === sourceMount() && prefix() === sourcePrefix()
     const valuePreview = props.wired || blocked() || mountUnknown() || prefixUnknown() || unchanged ? undefined
@@ -392,15 +396,15 @@ export function SaveTargetSpace(props: {
   onCleanup(() => props.preview?.(undefined))
   const mountProblem = () => mountUnknown() ? undefined : failed() ? message('mountWidget.error')
     : settings() === undefined ? undefined
-      : noDefault() && draft().mountGone ? message('saveTargetWidget.notHereNoDefault', { id: mount() ?? '' })
+      : noDefault() && draft().mountGone ? message('saveTargetWidget.notHereNoDefault', { id: mountName(mount() ?? '') })
         : noDefault() && mount() === null ? message('saveTargetWidget.noDefaultMount')
           : ready().length === 0 ? message('saveTargetWidget.noMounts')
-            : draft().mountGone ? message('saveTargetWidget.notHereSaving', { id: mount() ?? '', mount: projectMount() }) : undefined
+            : draft().mountGone ? message('saveTargetWidget.notHereSaving', { id: mountName(mount() ?? ''), mount: projectMount() }) : undefined
   const mountTone = () => mountUnknown() ? undefined : failed() || noDefault() && (mount() === null || draft().mountGone)
     ? 'error' as const : draft().mountGone || settings() !== undefined && ready().length === 0 ? 'warning' as const : undefined
   const mountGone = () => draft().mountGone
   const mountStops = () => noDefault() && (mount() === null || mountGone())
-  const mountWords = () => ({ id: mount() ?? '', mount: projectMount() })
+  const mountWords = () => ({ id: mountName(mount() ?? ''), mount: projectMount() })
   const mountNote = <Show when={mountProblem() !== undefined}>
     <CanvasEditorNote tone={mountTone() === 'warning' ? 'warning' : 'problem'} details={{
       label: message('runs.details'),
@@ -501,10 +505,10 @@ export function SaveTargetSpace(props: {
       mountReadOnly={props.parts?.mount.readOnly === true} prefixReadOnly={props.parts?.name.readOnly === true}
       mountDisabled={props.parts?.mount.disabled === true} prefixDisabled={props.parts?.name.disabled === true}
       mountText={mountUnknown() ? message('inNodeEditor.notKnown') : undefined}
-      words={{ mount: message('assets.fact.mount'), prefix: message('assets.fact.name'),
+      words={{ mount: message('saveTargetWidget.place'), prefix: message('saveTargetWidget.name'),
         loading: message('saveTargetWidget.loading'), none: message('saveTargetWidget.none'), failed: message('saveTargetWidget.couldNotLoad') }}
       mounts={failed() ? 'failed' : settings() === undefined ? 'loading' : ready().length === 0 ? 'none' : 'ready'}
-      options={options()} mount={mount() ?? ''} prefix={prefixUnknown() ? message('inNodeEditor.notKnown') : prefix()} listOpen={listOpen()} {...(highlight() === undefined ? {} : { highlight: highlight()! })}
+      options={options()} mount={mount() === settings()?.activeOutputMount ? '' : mount() ?? ''} prefix={prefixUnknown() ? message('inNodeEditor.notKnown') : prefix()} listOpen={listOpen()} {...(highlight() === undefined ? {} : { highlight: highlight()! })}
       onPrefix={(value) => { if (!prefixBlocked()) setPrefix(value) }} onToggleList={() => listOpen() ? setListOpen(false) : openList()} onHighlight={setHighlight}
       onPick={pick}
       mountProblem={mountNote}

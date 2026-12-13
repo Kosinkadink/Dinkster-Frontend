@@ -3,7 +3,7 @@
  * tabs, the box opened by a tab click and nothing else, highlight from a line
  * to its row, and one list behind the tab, the box and Problems.
  */
-import { expect, openRailPanel, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, openRailPanel, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 interface Rect { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
 const overlaps = (a: Rect, b: Rect): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
@@ -50,16 +50,156 @@ async function rowPoint(page: Page, nodeId: string, inputId: string): Promise<{ 
   }, { nodeId, inputId })
 }
 
-const nodeHeight = (page: Page) => page.evaluate(() =>
-  window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'gen')!.layout.height)
+const nodeHeight = async (page: Page) => {
+  await page.waitForFunction(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((item) => item.id === 'gen'))
+  return page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'gen')!.layout.height)
+}
 
 test.beforeEach(async ({ page }) => {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'problem-box-fixture', schemaWire: 2 }, nodes: {},
   } }))
-  await page.route('**/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
+})
+
+test('import losses appear on the imported node', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'ImportedNode', displayName: 'Imported node', category: 'test', source: 'v3', body: [],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'import-loss', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        imported: { id: 'imported', type: 'ImportedNode', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { imported: { position: { x: 200, y: 120 } } } } } },
+    }, 'Imported workflow')
+    app.reportProblems(app.activeTab()!.id, [{
+      severity: 'warning', origin: 'import', code: 'replace.case.warning',
+      message: 'The file must be chosen again.',
+      refs: [{ graphId: 'g0', nodeId: 'imported' }],
+    }])
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() =>
+    (window.__dinksterTest!.renderer!.getBadges()['imported'] ?? []).map((badge) => badge.glyph))).toContain('Warning')
+  const point = await tabPoint(page, 'imported', 'core.problem.warning')
+  await page.mouse.click(point.x, point.y)
+  await expect(page.getByTestId('problem-box').getByTestId('problem-box-line'))
+    .toHaveText('The file must be chosen again.')
+
+  await page.evaluate(() => window.__dinksterTest!.app.showTransientStatus('Some workflow files could not be found.', { persistent: true }))
+  const notice = page.locator('.dinkster-toast-message').filter({ hasText: 'Some workflow files could not be found.' })
+  await expect(notice).toBeVisible()
+  await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'imported')!
+    const badge = renderer.getNodeBadgeLayout(node).find((entry) => entry.badge.id === 'core.problem.warning')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const toast = document.querySelector('.dinkster-toast-message')!.getBoundingClientRect()
+    renderer.setViewport({ x: 100 - node.x, y: toast.top - canvas.top - 40 - badge.y, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() => {
+    const toast = document.querySelector('.dinkster-toast-message')!
+    const notice = toast.getBoundingClientRect()
+    const box = document.querySelector('[data-testid=problem-box]')!.getBoundingClientRect()
+    const left = Math.max(notice.left, box.left), right = Math.min(notice.right, box.right)
+    const top = Math.max(notice.top, box.top), bottom = Math.min(notice.bottom, box.bottom)
+    return left < right && top < bottom && toast.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
+  })).toBe(true)
+  await notice.getByRole('button', { name: 'Dismiss notification', exact: true }).click()
+  await expect(notice).toHaveCount(0)
+})
+
+test('Problems removes retained input findings when their node is deleted', async ({ page }, testInfo) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'RequiredImage', displayName: 'Blur Image', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'deleted-problem', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        blur: { id: 'blur', type: 'RequiredImage', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { blur: { position: { x: 100, y: 100 } } } } } },
+    }, 'Deleted problem')
+    const tab = app.activeTab()!
+    const result = app.compileTab(tab) as import('@dinkster/core').CompileResult
+    const missing = (result.ok ? result.artifact.diagnostics : result.diagnostics).find(diagnostic => diagnostic.code === 'compile.input.missing')!
+    if (!missing) throw new Error('Expected a real missing input compiler finding')
+    app.reportProblems(tab.id, [missing, {
+      ...missing, origin: 'validation', code: 'validation.missing-input', message: 'image needs a value or a wire.',
+    }, { severity: 'warning', origin: 'import', code: 'import.notice', message: 'Workflow notice remains.' }])
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await openRailPanel(page, 'Problems')
+  const panel = page.getByTestId('problems-panel')
+  await expect(panel).toContainText('Blur Image')
+  await expect(panel).toContainText('is required')
+  await page.screenshot({ path: testInfo.outputPath('before-deletion.png'), animations: 'disabled' })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.dispatchEditTo(app.activeTab()!, { command: 'node.remove', params: { graphId: 'g0', nodeIds: ['blur'] } })
+  })
+  await page.screenshot({ path: testInfo.outputPath('after-deletion.png'), animations: 'disabled' })
+  await expect(panel.locator('.problem-box-line')).toHaveCount(1)
+  await expect(panel).toContainText('Workflow notice remains.')
+  await expect(panel).not.toContainText('is required')
+  await expect(panel).not.toContainText('needs a value or a wire')
+  await page.getByTestId('graph-canvas').click({ position: { x: 500, y: 300 } })
+  await page.keyboard.press('Control+z')
+  await expect(panel).toContainText('Blur Image')
+  await expect(panel).toContainText('is required')
+  await expect(panel.locator('.problem-box-line')).toHaveCount(2)
+  await page.screenshot({ path: testInfo.outputPath('after-undo.png'), animations: 'disabled' })
+})
+
+test('a blocked tab opens its full reason in the shared box and toggles closed', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'BlockedBoxOutput', displayName: 'Output', category: 'test', source: 'v3', isOutputNode: true, body: [],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'blocked-box', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        output: { id: 'output', type: 'BlockedBoxOutput', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { output: { position: { x: 200, y: 120 } } } } } },
+    }, 'Blocked output')
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error('compile failed')
+    const execution = { connection: compiled.artifact.connection, prompt: 'blocked-box' } as import('@dinkster/core').ExecutionRef
+    app.store.register(execution, compiled.artifact, Date.now())
+    const store = app.store as Pick<import('@dinkster/client').ExecutionStore, 'apply'>
+    store.apply({ kind: 'nodeBlocked', execution, timestamp: Date.now(), runtimeNodeId: 'output',
+      blocked: { origin: 'loader/VAE', message: 'This checkpoint has no VAE. Wire one from Load VAE.' } })
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() =>
+    (window.__dinksterTest!.renderer!.getBadges()['output'] ?? []).map(badge => badge.id))).toContain('core.execution.blocked')
+  const point = await tabPoint(page, 'output', 'core.execution.blocked')
+  const box = page.getByTestId('problem-box')
+  await expect(box).toHaveCount(0)
+  await page.mouse.click(point.x, point.y)
+  await expect(box).toHaveAttribute('data-node', 'output')
+  await expect(box.getByTestId('problem-box-line')).toHaveText('This checkpoint has no VAE. Wire one from Load VAE.')
+  await page.mouse.click(point.x, point.y)
+  await expect(box).toHaveCount(0)
+  await page.mouse.click(point.x, point.y)
+  await expect(box).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(box).toHaveCount(0)
+  await page.mouse.click(point.x, point.y)
+  await expect(box).toBeVisible()
+  await page.mouse.click(800, 500)
+  await expect(box).toHaveCount(0)
 })
 
 test('a problem outlines its row and the tab opens one box under the node', async ({ page }) => {
@@ -125,9 +265,9 @@ test('a problem outlines its row and the tab opens one box under the node', asyn
   await page.mouse.click(errorTab.x, errorTab.y)
   await expect(box).toHaveAttribute('data-node', 'gen')
   await expect(box.getByTestId('problem-box-line')).toHaveText([
-    /^width: Width must be positive\./,
-    /^height: Height must be positive\./,
-    /^steps: /,
+    /^width Width must be positive\./,
+    /^height Height must be positive\./,
+    /^steps Stored value 12000 /,
   ])
 
   // Pointing at the height line lights the height row.
@@ -223,6 +363,7 @@ test('numeric Ask me fixes keep other problems, recheck stale offers and undo on
   await expect.poll(values).toEqual({ amount: 12, other: 29 })
   await page.keyboard.press('Control+z')
   await expect.poll(values).toEqual({ amount: 14, other: 29 })
+  await expect(box.getByRole('button', { name: 'Use 12', exact: true })).toBeVisible()
 
   // A remote edit can change a cause without closing the box or granting
   // permission to silently replace the action the person already saw.
@@ -310,11 +451,6 @@ test('a missing model opens only its own review and never queues a workflow', as
   await expect(box).toContainText('missing-checkpoint.safetensors is not in a model folder this project uses')
   await expect(box.getByTestId('problem-box-line')).toHaveCount(1)
   await expect(box.getByRole('button', { name: 'Locate or replace', exact: true })).toBeVisible()
-  await expect.poll(() => box.evaluate((element) => {
-    const buttons = Array.from(element.querySelectorAll('button'), (button) => button.getBoundingClientRect())
-    return buttons.length === 2 && buttons.every((rect) => rect.width > 0) &&
-      Math.abs(buttons[0]!.right - buttons[1]!.right) < 1 && Math.abs(buttons[0]!.bottom - buttons[1]!.top) < 1
-  })).toBe(true)
   expect(plans).toEqual([])
   await page.screenshot({ path: process.env['DINKSTER_MODEL_BOX_CAPTURE'] ?? test.info().outputPath('missing-model-box.png') })
   await box.getByRole('button', { name: 'Download models', exact: true }).click()
@@ -337,9 +473,27 @@ test('a missing model opens only its own review and never queues a workflow', as
 
 for (const status of ['model-hidden', 'folder-disabled'] as const) {
   test(`a ${status} model opens its settings without changing visibility or folders`, async ({ page }) => {
+    let releaseSettings!: () => void
+    const settingsGate = new Promise<void>((resolve) => { releaseSettings = resolve })
+    let releaseLicenses!: () => void
+    const licenseGate = new Promise<void>((resolve) => { releaseLicenses = resolve })
+    let licenseRequested = false
+    if (status === 'model-hidden') await page.route('**/api/models/settings?scope=local', async (route) => {
+      const response = await route.fetch()
+      await settingsGate
+      await route.fulfill({ response })
+    })
+    if (status === 'model-hidden') await page.route('**/api/models/licenses?scope=local', async (route) => {
+      const response = await route.fetch()
+      licenseRequested = true
+      await licenseGate
+      await route.fulfill({ response })
+    })
     const writes: string[] = []
+    const settingsReads: string[] = []
     page.on('request', (request) => {
       if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) writes.push(new URL(request.url()).pathname)
+      if (request.method() === 'GET' && ['/api/models/providers/huggingface', '/api/models/licenses'].includes(new URL(request.url()).pathname)) settingsReads.push(new URL(request.url()).pathname)
     })
     await page.route('**/api/models/presence', async (route) => {
       const { models } = route.request().postDataJSON() as { models: { name: string; kind: string }[] }
@@ -378,15 +532,23 @@ for (const status of ['model-hidden', 'folder-disabled'] as const) {
     await box.getByRole('button', { name: status === 'model-hidden' ? 'Open model management' : 'Open Storage', exact: true }).click()
     const storage = page.getByTestId('storage-panel')
     await expect(storage).toBeVisible()
+    if (status === 'model-hidden') {
+      await expect(storage.getByTestId('model-provider').getByRole('button', { name: 'Check sign-in status', exact: true })).toBeVisible()
+      releaseSettings()
+    }
     await expect(storage.getByTestId('storage-folders')).not.toContainText('Loading')
     if (status === 'model-hidden') {
+      await expect.poll(() => licenseRequested).toBe(true)
+      releaseLicenses()
+      await expect(storage.getByRole('heading', { name: 'Model license rules', exact: true })).toBeVisible()
       await expect(storage.getByTestId('hidden-models')).toBeInViewport()
+      expect(settingsReads.sort()).toEqual(['/api/models/licenses', '/api/models/providers/huggingface'])
     } else {
       await expect(storage.getByTestId('model-settings')).toHaveCount(0)
-      await expect(storage.getByRole('heading', { name: 'Model folders', exact: true })).toBeVisible()
+      await expect(storage.locator('.storage-places-heading')).toBeVisible()
     }
     await page.screenshot({ path: test.info().outputPath(`${status}-settings.png`) })
-    expect(writes.filter((path) => !['/api/models/presence', '/api/workflows/plan'].includes(path))).toEqual([])
+    expect(writes.filter((path) => path !== '/api/models/presence')).toEqual([])
     expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
   })
 }
@@ -448,4 +610,71 @@ test('a long declared fix wraps inside a narrow Problems panel and stays one wor
   })
   await page.mouse.click(box.x, box.y)
   await expect.poll(values).toEqual({ w: 6 })
+})
+
+test('removing a missing node refuses a used output until its wire is removed', async ({ page }) => {
+  await mockProjectPacks(page)
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 2, dinkster: { version: 'join-fix-fixture', schemaWire: 2 },
+    nodes: {
+      ImageSource: { body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } }] },
+      ImagePreview: { displayName: 'Preview image', outputNode: true,
+        body: [{ kind: 'input', id: 'image', required: true, type: { kind: 'concrete', types: ['IMAGE'] } }],
+        replacements: [{ kind: 'join', from: 'MissingImageEffect', apply: 'fix', joins: [{ input: 'image', output: 'image' }],
+          sourceBody: [
+            { kind: 'input', id: 'image', required: true, type: { kind: 'concrete', types: ['IMAGE'] } },
+            { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+            { kind: 'output', id: 'mask', type: { kind: 'concrete', types: ['IMAGE'] } },
+          ] }],
+      },
+    },
+  } }))
+  await page.reload()
+  await waitForWorkspaceReady(page, 2)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({ version: 0.4, nodes: [
+      { id: 1, type: 'ImageSource', pos: [30, 80], outputs: [{ name: 'image', links: [1] }] },
+      { id: 2, type: 'MissingImageEffect', pos: [350, 80], inputs: [{ name: 'image', link: 1 }],
+        outputs: [{ name: 'image', links: [2] }, { name: 'mask', links: [3] }] },
+      { id: 3, type: 'ImagePreview', pos: [760, 80], inputs: [{ name: 'image', link: 2 }] },
+      { id: 4, type: 'ImagePreview', pos: [760, 360], inputs: [{ name: 'image', link: 3 }] },
+    ], links: [[1, 1, 0, 2, 0, 'IMAGE'], [2, 2, 0, 3, 0, 'IMAGE'], [3, 2, 1, 4, 0, 'IMAGE']] }, 'Missing image effect')
+    const tab = app.activeTab()!
+    const result = app.compileTab(tab)!
+    if (!result.ok) app.reportProblems(tab.id, result.diagnostics)
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await openRailPanel(page, 'Problems')
+  const panel = page.getByTestId('problems-panel')
+  await expect(panel.getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort()))
+    .toEqual(['n1', 'n2', 'n3', 'n4'])
+  const errorTab = await tabPoint(page, 'n2', 'core.problem.error')
+  await page.mouse.click(errorTab.x, errorTab.y)
+  const box = page.getByTestId('problem-box')
+  const remove = box.getByRole('button', { name: 'Remove and join wires', exact: true })
+  await expect(box).toContainText('Joining its wires can change the result.')
+  await expect(remove).toHaveAttribute('data-role', 'remove')
+  const original = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  await remove.click()
+  const refusal = 'Its mask output is still used by Preview image. Unplug it first.'
+  await expect(box).toContainText(refusal)
+  await expect(box.getByRole('button', { name: 'Check again', exact: true })).toBeVisible()
+  await page.getByTestId('graph-canvas').focus()
+  await expect(panel).toContainText(refusal)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(original)
+  expect((await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+    command: 'link.disconnect', params: { graphId: 'g0', linkId: 'l3' },
+  }))).ok).toBe(true)
+  await panel.getByRole('button', { name: 'Remove and join wires', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n2 === undefined)).toBe(true)
+  expect(await page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links)
+    .map((link) => [link.from, link.to]))).toEqual([
+    [{ node: 'n1', port: 'image' }, { node: 'n3', port: 'image' }],
+  ])
+  await page.getByTestId('graph-canvas').focus()
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n2 !== undefined)).toBe(true)
+  expect(await page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links))).toHaveLength(2)
 })

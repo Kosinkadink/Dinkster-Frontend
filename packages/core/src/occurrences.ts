@@ -47,10 +47,9 @@ export function runtimeIdsFor(occ: ViewOccurrences, sceneNodeId: string): readon
 const ITERATION_SUFFIX = /\[\d+\]$/
 
 /**
- * Parse a runtime id's document identity: the occurrence key is the FIRST
- * backend path segment with any iteration suffix stripped; anything beyond
- * (more segments, or a stripped suffix) marks the id as decorated - an
- * iteration/inner variant rather than the plain occurrence itself.
+ * Resolve the full native body path through provenance, without iteration
+ * suffixes. Without that provenance, attribute a decorated runtime path to
+ * its first segment rather than guessing which inner definition it names.
  */
 export function documentIdentityOf(
   runtimeId: string,
@@ -60,7 +59,8 @@ export function documentIdentityOf(
   const first = segs[0]!
   const stripped = first.replace(ITERATION_SUFFIX, '')
   if (stripped.length === 0) return undefined
-  const key = toSource?.[runtimeId] ?? toSource?.[stripped] ?? stripped
+  const bodyPath = segs.map((segment) => segment.replace(ITERATION_SUFFIX, '')).join('/')
+  const key = toSource?.[runtimeId] ?? toSource?.[bodyPath] ?? toSource?.[stripped] ?? stripped
   const decorated = segs.length > 1 || stripped !== first
   try {
     return { occurrence: parseOccurrenceKey(key), decorated }

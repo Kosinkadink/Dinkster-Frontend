@@ -1,0 +1,59 @@
+import { lookupArgsJson } from '@dinkster/client'
+import { registerCatalog, setLocale, type ActionViewHost } from '@dinkster/core'
+import { workflowCommand } from './workflow-command.js'
+import type { WorkflowEvaluationInput } from './workflow-command-worker.js'
+import { scanWorkflowProblems } from './workflow-problem-scan.js'
+import type { ViewRead } from './workflow-view-worker.js'
+import { WorkflowWorkerReceiver, type WorkflowWorkerSnapshot } from './workflow-worker-snapshot.js'
+import english from './locales/en.json'
+import chinese from './locales/zh.json'
+
+registerCatalog('en', english)
+registerCatalog('zh', chinese)
+
+const pending = new Map<number, { readonly input: WorkflowEvaluationInput; readonly answers: Map<string, unknown> }>()
+const measureAnswers = new Map<string, unknown>()
+const snapshots = new WorkflowWorkerReceiver()
+let running = Promise.resolve()
+self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown> } & Partial<WorkflowWorkerSnapshot<WorkflowEvaluationInput>>>) => {
+  running = running.then(async () => {
+    try {
+      if (data.releaseLineage !== undefined) {
+        for (const id of snapshots.release(data.releaseLineage, pending)) self.postMessage({ id, error: 'Workflow closed' })
+        return
+      }
+      if (data.input !== undefined) pending.set(data.id, { input: snapshots.receive(data as WorkflowWorkerSnapshot<WorkflowEvaluationInput>), answers: new Map() })
+      const task = pending.get(data.id)
+      if (task === undefined) return
+      snapshots.activate(task.input)
+      for (const [key, answer] of data.answers ?? []) {
+        task.answers.set(key, answer)
+        if (key.startsWith('["measure",')) {
+          if (measureAnswers.size >= 16384) measureAnswers.clear()
+          measureAnswers.set(key, answer)
+        }
+      }
+      const missing = new Map<string, ViewRead>()
+      const requested = new Map<string, ViewRead>()
+      const read = (query: ViewRead): unknown => {
+        if (query.method === 'measure' && measureAnswers.has(query.key)) return measureAnswers.get(query.key)
+        requested.set(query.key, query)
+        if (!task.answers.has(query.key)) missing.set(query.key, query)
+        return task.answers.get(query.key)
+      }
+      setLocale(task.input.locale)
+      const result = 'invocation' in task.input ? await workflowCommand(task.input, read) : scanWorkflowProblems(task.input, {
+        lookupAnswers: (lookup, args) => read({ key: lookupArgsJson(['lookup', lookup, args], true), method: 'lookup', args: [lookup, args] }) as ReturnType<NonNullable<ActionViewHost['lookupAnswers']>>,
+        fileFacts: (digest) => read({ key: JSON.stringify(['file', [digest]]), method: 'file', args: [digest] }) as ReturnType<NonNullable<ActionViewHost['fileFacts']>>,
+      })
+      if (missing.size > 0) self.postMessage({ id: data.id, reads: [...missing.values()] })
+      else {
+        pending.delete(data.id)
+        self.postMessage({ id: data.id, result, dependencies: [...requested.values()] })
+      }
+    } catch (error) {
+      pending.delete(data.id)
+      self.postMessage({ id: data.id, error: error instanceof Error ? error.message : String(error) })
+    }
+  })
+}

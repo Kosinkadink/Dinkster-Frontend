@@ -18,7 +18,6 @@ const earlierEmptyText: Readonly<Record<string, string>> = {
   'core.asset': 'no asset',
   'core.audioRecord': 'no recording',
   'core.webcam': 'no camera frame',
-  'core.videoEdit': 'no edits',
 }
 
 function earlierView(view: WidgetView): WidgetView {

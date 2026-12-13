@@ -710,7 +710,7 @@ export async function localMountScanAdapter(...args) {
           .getByRole("button", { name: "Refresh", exact: true })
           .click();
         await expect(list.getByRole("alert")).toHaveText(
-          "Could not load models Try again",
+          "Could not read models Try again",
         );
         await capture("library-all-failed");
         refuseEntries = "left";

@@ -1,8 +1,9 @@
-import { activeLocale, setLocale } from '@dinkster/core'
+import { activeLocale, setLocale, t } from '@dinkster/core'
 import { logWarningBadge, problemBadge, PROBLEM_WARNING_BADGE } from '@dinkster/canvas'
 import { afterEach, describe, expect, it } from 'vitest'
 import { bindLocale, bindPersistedLocale, LOCALE_SETTING_ID, registerLocaleSetting } from '../src/locale.js'
 import { SETTINGS_STORAGE_KEY, SettingsRegistry } from '../src/settings.js'
+import { resolveTypedNumber } from '../src/widget-commit.js'
 
 function registry(value?: string): SettingsRegistry {
   const stored = value === undefined
@@ -16,6 +17,37 @@ function registry(value?: string): SettingsRegistry {
 afterEach(() => setLocale('en'))
 
 describe('app locale', () => {
+
+  it('pluralizes workflow node counts while preserving the selected count in each shipped locale', () => {
+    for (const [locale, count, selected, expected] of [
+      ['en', 0, 0, '0 nodes, 0 selected'],
+      ['en', 1, 0, '1 node, 0 selected'],
+      ['en', 1, 1, '1 node, 1 selected'],
+      ['en', 5, 2, '5 nodes, 2 selected'],
+      ['zh', 0, 0, '0 \u4e2a\u8282\u70b9\uff0c\u5df2\u9009\u62e9 0 \u4e2a'],
+      ['zh', 1, 0, '1 \u4e2a\u8282\u70b9\uff0c\u5df2\u9009\u62e9 0 \u4e2a'],
+      ['zh', 1, 1, '1 \u4e2a\u8282\u70b9\uff0c\u5df2\u9009\u62e9 1 \u4e2a'],
+      ['zh', 5, 2, '5 \u4e2a\u8282\u70b9\uff0c\u5df2\u9009\u62e9 2 \u4e2a'],
+    ] as const) {
+      setLocale(locale)
+      expect(t('shell.status.workflowContext', { count, selected })).toBe(expected)
+    }
+  })
+
+  it('translates the number side part without changing what Enter keeps or corrects', () => {
+    const field = { widgetType: 'INT', options: { min: -7, max: 83, step: 3 } }
+    setLocale('zh-CN')
+    expect(resolveTypedNumber('not numeric', field, 41)).toEqual({
+      kind: 'keep', problem: '\u4e0d\u662f\u6570\u5b57\u3002', result: 'Enter \u4fdd\u7559 41\u3002',
+    })
+    expect(resolveTypedNumber('100', field, 41)).toEqual({
+      kind: 'store', value: 83, problem: '\u9ad8\u4e8e 83\u3002', result: '= 83',
+    })
+    setLocale('en')
+    expect(resolveTypedNumber('not numeric', field, 41)).toEqual({
+      kind: 'keep', problem: 'Not a number.', result: 'Enter keeps 41.',
+    })
+  })
 
   it('uses desktop locale before browser locale in automatic mode', () => {
     const settings = registry()

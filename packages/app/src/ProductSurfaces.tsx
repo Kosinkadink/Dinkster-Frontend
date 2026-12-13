@@ -1,5 +1,5 @@
 import { Show, type JSX } from 'solid-js'
-import { ProductPanelMessage } from '@dinkster/ui'
+import { createMessageLayout, ProductScrollbar } from '@dinkster/ui'
 
 export function ProductPanelHeader(props: {
   readonly title: JSX.Element
@@ -38,14 +38,21 @@ export function ProductEmptyState(props: {
   readonly testId?: string
 }) {
   const tone = (): ProductEmptyStateTone => props.tone ?? 'empty'
+  let element!: HTMLDivElement
+  createMessageLayout(() => element)
   return (
     <div
+      ref={element}
       class={`product-empty-state${props.class ? ` ${props.class}` : ''}`}
       data-tone={tone()}
+      data-testid={props.testId}
+      role={tone() === 'error' ? 'alert' : 'status'}
+      aria-live={tone() === 'loading' ? 'polite' : undefined}
     >
-      <ProductPanelMessage tone={props.tone === 'empty' ? undefined : props.tone}
-        testId={props.testId} message={<>{props.title}<Show when={props.hint !== undefined}>{' '}{props.hint}</Show></>}
-        action={props.action} />
+      <p class="dinkster-description" data-message-copy>
+        {props.title}<Show when={props.hint !== undefined}>{typeof props.title === 'string' && /[.!?]$/.test(props.title.trimEnd()) ? ' ' : '. '}{props.hint}</Show>
+      </p>
+      <Show when={props.action}><div class="dinkster-message-actions" data-message-actions>{props.action}</div></Show>
     </div>
   )
 }
@@ -98,7 +105,7 @@ export function ProductTable(props: {
   readonly ariaLabel?: string
 }) {
   return (
-    <div class="product-table-scroll" tabindex="0" aria-label={props.ariaLabel}>
+    <><div class="product-table-scroll" tabindex="0" aria-label={props.ariaLabel}>
       <table
         class={`product-table${props.class ? ` ${props.class}` : ''}`}
         classList={{ 'product-table-sticky': props.stickyHeader === true }}
@@ -109,6 +116,6 @@ export function ProductTable(props: {
         </Show>
         {props.children}
       </table>
-    </div>
+    </div><ProductScrollbar /></>
   )
 }

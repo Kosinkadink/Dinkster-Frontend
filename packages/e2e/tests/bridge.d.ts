@@ -7,6 +7,9 @@ interface DinksterBridgeSceneNode {
   id: string
   x: number
   y: number
+  node: { type: string; values: Readonly<Record<string, import('@dinkster/core').Json>>; mode?: 'active' | 'muted' | 'bypassed' }
+  source?: { graphId: string; nodeId: string; instancePath: readonly string[]; frameId: string }
+  frame?: { graphId: string; offsetX: number; offsetY: number }
   color?: string
   virtual?: { text: string; format: 'plain' | 'markdown' }
   unrecognized?: true
@@ -20,6 +23,7 @@ interface DinksterBridgeSceneNode {
     headerHeight: number
     minimized?: true
     preview?: { x: number; y: number; width: number; height: number; compact?: true }
+    textOutput?: { x: number; y: number; width: number; height: number; folded?: true }
     advancedGroup?: { y: number; height: number }
     boxes?: ReadonlyArray<{ id: string; y: number; height: number; closed?: true }>
     rows: ReadonlyArray<{
@@ -31,6 +35,10 @@ interface DinksterBridgeSceneNode {
       inputId?: string
       viewId?: string
       representationId?: string
+      readOnly?: boolean
+      shapeChain?: { peer: string; closed: boolean }
+      repeatPin?: { side: 'in' | 'out'; port: string }
+      derivedValue?: unknown
       /** Field rows: the input port (and members) the row edits. */
       address?: { port: string; members?: readonly string[] }
       /** Field rows shown on the subgraph node without a wire. */
@@ -74,6 +82,7 @@ interface DinksterBridgeSceneNode {
       matchVariable?: string
       /** Display type was inferred through a generic match. */
       inferred?: true
+      repeatChoice?: { value: string }
     }>
   }
 }
@@ -159,6 +168,7 @@ interface DinksterBridgeTab {
       graphs: Record<
         string,
         {
+          keepUnusedPins?: boolean
           nodes: Record<
             string,
             {
@@ -167,7 +177,9 @@ interface DinksterBridgeTab {
               title?: string
               virtual?: true
               values: Record<string, unknown>
+              region?: import('@dinkster/core').RegionContract
               controllers?: Record<string, string>
+              numberChains?: Readonly<Record<string, { readonly ratio?: readonly [number, number] }>>
               dynamic?: Record<string, {
                 selected?: string
                 members?: readonly string[]
@@ -196,6 +208,7 @@ interface DinksterBridgeTab {
             }
           >
           nextOrdinal: number
+          actorCursors?: Readonly<Record<string, number>>
           boundary?: {
             body: ReadonlyArray<
               | { kind: 'input' | 'output'; id: string; binds: { kind: string; node: string; port?: string; tap?: string } }
@@ -240,12 +253,14 @@ interface DinksterBridgeTab {
                 position?: { x: number; y: number }
                 size?: { width: number; height: number }
                 collapsed?: boolean
+                frame?: { readonly open: boolean }
                 video?: { loop: boolean; muted: boolean; autoplay: boolean }
                 sections?: Record<string, { collapsed: boolean }>
                 views?: Record<string, string>
               }
             >
             reroutes?: Record<string, { position: { x: number; y: number } }>
+            groupMembership?: import('@dinkster/core').GroupMembership
             groups?: Record<
               string,
               {
@@ -337,9 +352,14 @@ interface DinksterTestBridge {
       changed: { subscribe(listener: () => void): () => void }
     }
     commands: {
-      get(id: string): { id: string } | undefined
+      get(id: string): { id: string; run(): void | Promise<void> } | undefined
       register(command: { id: string; label: string; run(payload?: import('@dinkster/core').Json): void; enabled?: () => boolean }): () => void
     }
+    boards: {
+      entries: { get(): readonly { id: string; session: import('@dinkster/core').BoardSession }[] }
+      open(document: import('@dinkster/core').BoardDocument, title: string | undefined, baseUrl: string): { id: string }
+    }
+    pages: { open(id: string): void }
     searchRegistry: Pick<import('@dinkster/core').SearchRegistry, 'register'>
     menuRegistry: import('@dinkster/core').MenuRegistry
     flushPersistTabs(forceStage?: boolean): void
@@ -347,9 +367,11 @@ interface DinksterTestBridge {
     setGraphViewport(tabId: string, graphId: string, viewport: { x: number; y: number; scale: number }): void
     confirmStartupOwnership(): Promise<void>
     enableWorkspaceAuthority(): Promise<void>
+    disableWorkspaceAuthority(keepLocalTabs: boolean): void
     activeTab(): DinksterBridgeTab | undefined
-    createWorkflow(): DinksterBridgeTab
-    renameTab(id: string, title: string): void
+    settleWorkflow(tab: DinksterBridgeTab): Promise<DinksterBridgeTab | undefined>
+    createWorkflow(): Promise<DinksterBridgeTab>
+    renameTab(id: string, title: string): Promise<string | undefined>
     executionForTab(tab: DinksterBridgeTab): import('@dinkster/client').ExecutionState | undefined
     executionsForTab(tab: DinksterBridgeTab): readonly import('@dinkster/client').ExecutionState[]
     createRegion(tab: DinksterBridgeTab, graphId: string, position: { x: number; y: number }, kind: 'map' | 'fold' | 'while'):
@@ -359,6 +381,11 @@ interface DinksterTestBridge {
     dispatchTo(tab: DinksterBridgeTab, invocation: { command: string; params: unknown }):
       | { ok: boolean; diagnostics?: readonly unknown[] }
       | Promise<{ ok: boolean; diagnostics?: readonly unknown[] }>
+    dispatchEditTo(tab: DinksterBridgeTab, invocation: import('@dinkster/core').CommandInvocation,
+      reportFailure?: (diagnostics: readonly import('@dinkster/core').Diagnostic[]) => void):
+      import('@dinkster/core').CommandOutcome | Promise<import('@dinkster/core').CommandOutcome>
+    dispatchEditInBackground(tab: DinksterBridgeTab, invocation: import('@dinkster/core').CommandInvocation,
+      reportFailure?: (diagnostics: readonly import('@dinkster/core').Diagnostic[]) => void): Promise<import('@dinkster/core').CommandOutcome>
     /** Queue a tab against its target backend (same path as the queue button). */
     queue(tab: DinksterBridgeTab, scope?: import('@dinkster/core').ExecutionScope): Promise<void>
     queueSelection(tab: DinksterBridgeTab, nodeIds: readonly string[]): Promise<void>
@@ -368,6 +395,10 @@ interface DinksterTestBridge {
     saveWorkflow(tabId: string): Promise<boolean>
     importWorkflowFile(file: Pick<File, 'name' | 'text'>): Promise<boolean>
     selectionExecutionScopes(tab: DinksterBridgeTab, nodeIds: readonly string[]): unknown
+    readonly selectionScopesChanged: import('@dinkster/core').Signal<number>
+    previewSelectionExecutionScopes(tab: DinksterBridgeTab, nodeIds: readonly string[]): {
+      readonly upTo?: import('@dinkster/core').ExecutionScope
+    } | undefined
     /** Compile a tab against its target backend (undefined: no registry). */
     compileTab(tab: DinksterBridgeTab, scope?: import('@dinkster/core').ExecutionScope):
       | { ok: true; artifact: DinksterBridgeCompileArtifact & { snapshot: DinksterBridgeTab['store']['doc']; revision: number } }
@@ -391,8 +422,10 @@ interface DinksterTestBridge {
       setOpen(zone: 'left' | 'right' | 'bottom', open: boolean): void
     }
     problems: { get(): ReadonlyArray<{ severity: string; code: string; message: string; data?: Readonly<Record<string, unknown>> }> }
+    solveDiagnostics: DinksterTestBridge['app']['problems']
     /** Append diagnostic objects under one tab owner (badge lifecycle specs). */
     reportProblems(owner: string, diagnostics: readonly unknown[]): void
+    showTransientStatus(message: string, options?: { readonly persistent?: boolean }): string
     /** Drop every diagnostic held by one owner (badge lifecycle specs). */
     clearProblems(owner: string): void
     /** Pack manifest installation + per-contribution gating (section 11). */
@@ -496,8 +529,10 @@ interface DinksterTestBridge {
         baseUrl: string
         protocol: 'v1' | 'dinkster'
         scopedClient: Pick<import('@dinkster/client').RefreshableScopedClient, 'remoteChoices'>
+        lookups: Pick<import('@dinkster/client').LookupClient, 'request'>
+        lookupGeneration: { update(fn: (value: number) => number): void }
         connection: Pick<import('@dinkster/client').DinksterConnection,
-          'fetchMountSettings' | 'fetchMountLocations' | 'fetchModelSettings' | 'retryMount'> & {
+          'fetchMountSettings' | 'fetchMountLocations' | 'fetchModelSettings' | 'retryMount' | 'principalGeneration'> & {
           status: { get(): string }
           accountStatus(): Promise<unknown>
           ingest(event: Readonly<Record<string, unknown>> & { type: string }): void
@@ -540,6 +575,7 @@ interface DinksterTestBridge {
     fitToScene(margin?: number): void
     getDetailLevel(): 'overview' | 'content' | 'controls'
     getViewport(): { x: number; y: number; scale: number }
+    nodePresentationForPaint(nodeId: string): { opacity: number; scale: number }
     setViewport(viewport: { x: number; y: number; scale: number }): void
     /** Grid preference as the renderer holds it (canvas.grid.visible). */
     getGridVisible(): boolean
@@ -601,6 +637,7 @@ interface DinksterTestBridge {
       count?: number
       index?: number
       state?: 'cached' | 'estimate'
+      dimmed?: boolean
     }>>
     /** Install decoded previews directly (perf workloads bypass the loader). */
     setNodePreviews(
@@ -643,9 +680,11 @@ interface DinksterTestBridge {
         from:
           | { kind: 'port'; node: string; port: string }
           | { kind: 'reroute'; reroute: string }
+          | { kind: 'boundary'; side: 'inputs' | 'outputs'; item: string }
         to:
           | { kind: 'port'; node: string; port: string }
           | { kind: 'reroute'; reroute: string }
+          | { kind: 'boundary'; side: 'inputs' | 'outputs'; item: string }
         x1: number
         y1: number
         x2: number
@@ -655,12 +694,14 @@ interface DinksterTestBridge {
         hidden?: true
         boundary?: true
         mismatch?: true
+        drivesValue?: boolean
       }>
       reroutes: ReadonlyArray<{
         id: string
         x: number
         y: number
         typeName?: string
+        source?: { frameId: string }
       }>
       netStubs: ReadonlyArray<{
         id: string
@@ -687,6 +728,7 @@ interface DinksterTestBridge {
         width: number
         height: number
         color?: string
+        source?: { frameId: string }
       }>
       boundaryNodes: ReadonlyArray<{
         side: 'inputs' | 'outputs'

@@ -7,7 +7,7 @@ shows nothing.
 
 Recorded string outputs also render automatically inside the producing node
 in the Standard view. This makes short text results visible immediately after
-execution without switching to the Data lens.
+execution without switching to the Results lens.
 
 Live compositor state and recorded previews load directly from their captured
 backend. No file list is recorded and no cleanup acknowledgment delays display.
@@ -252,7 +252,7 @@ corners still resize both ways. Once pressed, the bar takes Arrow Up and Arrow
 Down: each press makes the picture 10 units shorter or taller, or an open text
 result one row, until Escape or a press elsewhere. A folded preview, a preview
 that is only its caption row, and a minimized node have no bar. An open text
-result has the same bar; it sizes the text region in whole rows, at least two.
+result has the same bar; it sizes the text region by the pixel, at least two rows.
 Multiline `core.text` rows keep their
 own heights in lines (see "Text box height" in `docs/widget-editors.md`), so
 the preview takes all of the node's resize surplus, down to its 40-unit floor
@@ -298,11 +298,11 @@ previews suppresses local estimates without discarding recorded images.
 
 ## Recorded text results
 
-A text result appears only when the Data lens recorded-output projection finds
+A text result appears only when the Results lens recorded-output projection finds
 exactly one unambiguous inline string output for the node. Numeric, Boolean,
 list, image, and arbitrary object values do not activate this region. Nodes
 with two or more string outputs are deliberately deferred because choosing one
-would be ambiguous. The full value remains available in the Data lens.
+would be ambiguous. The full value remains available in the Results lens.
 
 The result sits under the same "Preview" caption row as a picture, with the
 number of the string's own lines where a picture has its size (line breaks plus one, a final line break adding none, and "empty" for an empty string; like a size, it does not change with the node's width); the row folds it the
@@ -310,8 +310,8 @@ same way, and folded it shows the start of the first line in place of a
 picture, upright and in the caption's quieter text color.
 Text uses the same measured wrapping as multiline canvas text. Without a size
 request the region fits the result, at least two rows and at most six. The
-node's bottom edge (see "Resizing") sizes it past that in whole rows, never
-below two; the text boxes keep their own heights. When the result has more
+node's bottom edge (see "Resizing") sizes it past that by the pixel, never
+below two rows; the text boxes keep their own heights. When the result has more
 rows than the region shows, the final visible row is a `+N more` marker. A
 live value that is no longer proven current after a document edit uses the
 existing stale companion vocabulary: semantic light blue text with a dotted

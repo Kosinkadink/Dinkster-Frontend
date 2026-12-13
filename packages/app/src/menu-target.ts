@@ -7,7 +7,7 @@
  */
 
 import type { Hit, OccurrenceMutationPlanner, Scene } from '@dinkster/canvas'
-import { boundaryItems, constructsOf, coreCommandRegistry, createTransactionBuilder, effectiveOccurrenceTopology, executeCommand, isPortEndpoint, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
+import { boundaryItems, catalogTypesCompatible, constructsOf, coreCommandRegistry, createTransactionBuilder, deriveBoundarySchema, effectiveOccurrenceTopology, elabInputsOf, elabOutputsOf, elaborateInterface, executeCommand, isPortEndpoint, occurrenceDynamicView, subgraphDefIdOf, typesCompatible, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 
 /** Where and on what the menu opened; anchored in canvas-pane CSS px. */
 export interface MenuAnchor {
@@ -64,10 +64,81 @@ export function memberRemovalInvocation(
 /** Flat item list (for keyboard nav); sep marks the first item of a later group. */
 export function menuFlat(groups: readonly ResolvedMenuGroup[]): { item: MenuItem; sep: boolean }[] {
   const out: { item: MenuItem; sep: boolean }[] = []
-  groups.forEach((g, gi) => {
-    g.items.forEach((item, ii) => out.push({ item, sep: gi > 0 && ii === 0 }))
+  groups.forEach((group) => {
+    const items = group.items.flatMap((item): MenuItem[] => {
+      if (item.disabled === true && item.keepWhenDisabled !== true) return []
+      if (item.children === undefined) return [item]
+      const children = menuFlat([{ group: group.group, items: item.children }]).map((entry) => entry.item)
+      return children.length === 0 ? [] : [{ ...item, children }]
+    })
+    const separated = out.length > 0
+    items.forEach((item, index) => out.push({ item, sep: separated && index === 0 }))
   })
   return out
+}
+
+/** A selected frame covers descendants, including through nested frames. */
+export function selectionSurfaces(
+  scene: Scene,
+  selection: { readonly nodes: ReadonlySet<string>; readonly reroutes: ReadonlySet<string>; readonly groups: ReadonlySet<string> },
+) {
+  const nodes = new Map(scene.nodes.map((node) => [node.id, node]))
+  const covered = (frameId: string | undefined): boolean => {
+    while (frameId !== undefined) {
+      if (selection.nodes.has(frameId)) return true
+      frameId = nodes.get(frameId)?.source?.frameId
+    }
+    return false
+  }
+  const selected = scene.nodes.filter((node) => selection.nodes.has(node.id) && !covered(node.source?.frameId))
+  const reroutes = scene.reroutes.filter((point) => selection.reroutes.has(point.id) && !covered(point.source?.frameId))
+  const groups = scene.groups.filter((group) => selection.groups.has(group.id) && !covered(group.source?.frameId))
+  const surfaces = new Set([
+    ...selected,
+    ...reroutes,
+    ...groups,
+  ].map((item) => item.source?.frameId))
+  return [...surfaces].map((frameId) => ({
+    nodes: selected.filter((node) => node.source?.frameId === frameId),
+    reroutes: reroutes.filter((point) => point.source?.frameId === frameId),
+    groups: groups.filter((group) => group.source?.frameId === frameId),
+  }))
+}
+
+export function selectionOnSurface(
+  scene: Scene,
+  selection: { readonly nodes: ReadonlySet<string>; readonly reroutes: ReadonlySet<string>; readonly groups: ReadonlySet<string> },
+) {
+  const surfaces = selectionSurfaces(scene, selection)
+  return surfaces.length === 1 ? surfaces[0] : undefined
+}
+
+/** Group bounds belong to one drawn surface, not merely one graph definition. */
+export function selectionGroupInvocation(
+  scene: Scene,
+  graphId: string,
+  selection: { readonly nodes: ReadonlySet<string>; readonly reroutes: ReadonlySet<string>; readonly groups: ReadonlySet<string> },
+): CommandInvocation | undefined {
+  const selected = selectionOnSurface(scene, selection)?.nodes
+  if (selected === undefined || selected.length === 0) return undefined
+  const source = selected[0]!.source
+  const minX = Math.min(...selected.map((node) => node.x)) - (source?.offsetX ?? 0)
+  const minY = Math.min(...selected.map((node) => node.y)) - (source?.offsetY ?? 0)
+  const maxX = Math.max(...selected.map((node) => node.x + node.layout.width)) - (source?.offsetX ?? 0)
+  const maxY = Math.max(...selected.map((node) => node.y + node.layout.height)) - (source?.offsetY ?? 0)
+  const pad = 20
+  const headroom = 30
+  return {
+    command: 'view.createGroup',
+    params: {
+      graphId: source?.graphId ?? graphId,
+      title: 'Group',
+      bounds: {
+        x: Math.round(minX - pad), y: Math.round(minY - pad - headroom),
+        width: Math.round(maxX - minX + pad * 2), height: Math.round(maxY - minY + pad * 2 + headroom),
+      },
+    },
+  }
 }
 
 /** Resolve a canvas menu, including app-owned availability overrides. */
@@ -77,10 +148,11 @@ export function resolveNodeMenuGroups(
   queueUpToAvailable: boolean,
   createSubgraphAvailable = true,
   queueUpToReason?: string,
+  groupSelectionAvailable = true,
 ): readonly ResolvedMenuGroup[] {
   return registry.resolve(ctx).map((group) => ({
     ...group,
-    items: group.items.map((item) =>
+    items: group.items.filter((item) => item.id !== 'core.node.groupSelection' || groupSelectionAvailable).map((item) =>
       item.id === 'core.node.queueSelection' && !queueUpToAvailable
         ? { ...item, disabled: true, ...(queueUpToReason === undefined ? {} : { disabledReason: queueUpToReason }) }
         : (item.id === 'core.canvas.createSubgraph' || item.id.startsWith('core.canvas.create') && item.id.endsWith('Region')) && !createSubgraphAvailable
@@ -193,19 +265,103 @@ export function widgetRepresentationMenuGroup(input: {
 
 /**
  * Document address for representation view state. Dynamic widgets key view
- * state by their elaborated value key, and a row whose value is stored by a
- * promoted boundary input belongs to that owning instance node rather than
- * the visible node.
+ * state by their elaborated value key. A locked inner row keeps its own
+ * display choice even when an outside input owns its value.
  */
 export function widgetRepresentationAddress(
   hit: Extract<Hit, { kind: 'widget' }>,
   graphId: string,
 ): { readonly graphId: string; readonly nodeId: string; readonly inputId: string } {
+  const owner = hit.row.boundaryOwned === true ? undefined : hit.row.familyOwner
   return {
-    graphId: hit.row.familyOwner?.graphId ?? graphId,
-    nodeId: hit.row.familyOwner?.nodeId ?? hit.node.id,
-    inputId: hit.row.familyOwner?.valueKey ?? hit.row.valueKey,
+    graphId: owner?.graphId ?? graphId,
+    nodeId: owner?.nodeId ?? hit.node.id,
+    inputId: owner?.valueKey ?? hit.row.valueKey,
   }
+}
+
+/** Pair choices use the body-facing types, not collected outer list types. */
+export function carriedPairMenuGroup(input: {
+  readonly document: WorkflowDocument
+  readonly scene: Scene
+  readonly graphId: string
+  readonly nodeId: string
+  readonly instancePath: readonly string[]
+  readonly side: 'in' | 'out'
+  readonly port: string
+  readonly resolve: SchemaResolver
+  readonly disabled: boolean
+}): ResolvedMenuGroup | undefined {
+  const node = input.document.graphs[input.graphId]?.nodes[input.nodeId]
+  const region = node?.region
+  if (node === undefined || region?.kind !== 'repeat') return undefined
+  const bodyId = subgraphDefIdOf(node.type)
+  const body = bodyId === undefined ? undefined : input.document.graphs[bodyId]
+  if (body === undefined || input.side === 'in' &&
+      (region.elementPorts?.includes(input.port) || region.countPort === input.port)) return undefined
+  const schema = deriveBoundarySchema(body, input.resolve).schema
+  if (schema === undefined) return undefined
+  const elab = elaborateInterface(schema, node)
+  const connected = occurrenceDynamicView(input.document, input.resolve, input.instancePath).inputPorts.get(node.id) ?? []
+  const wireless = new Set(boundaryItems(body.boundary, 'inputs')
+    .filter((item) => item.wireHidden === true && !connected.includes(item.id)).map((item) => item.id))
+  const existing = input.side === 'in'
+    ? Object.entries(region.outputRoles ?? {}).find(([, role]) => role.kind === 'state' && role.statePort === input.port)
+    : Object.entries(region.outputRoles ?? {}).find(([id, role]) => id === input.port && role.kind === 'state')
+  const partner = existing?.[1].kind === 'state' ? input.side === 'in' ? existing[0] : existing[1].statePort : undefined
+  const inputs = elabInputsOf(elab).map((pin) => pin.spec)
+    .filter((pin) => !region.elementPorts?.includes(pin.id) && pin.id !== region.countPort &&
+      (!wireless.has(pin.id) || input.side === 'out' && pin.id === partner))
+  const outputs = elabOutputsOf(elab).map((pin) => pin.spec).filter((pin) => pin.id !== region.untilOutput)
+  const action = (inputId: string, outputId: string, carried: boolean) => ({ kind: 'command' as const, invocation: {
+    command: 'region.setCarriedPair', params: { graphId: input.graphId, nodeId: input.nodeId, inputId, outputId, carried },
+  } })
+  const unpair = existing?.[1].kind === 'state' ? {
+    id: 'core.repeat.carry', label: 'Carry to next round', checked: true, disabled: input.disabled,
+    action: action(existing[1].statePort, existing[0], false),
+  } : undefined
+  const target = (input.side === 'in' ? inputs : outputs).find((pin) => pin.id === input.port)
+  if (target === undefined) return unpair === undefined ? undefined : { group: '41-repeat-carry', items: [unpair] }
+  const candidates = (input.side === 'in' ? outputs : inputs).filter((pin) => {
+    if (pin.id === partner) return true
+    const from = input.side === 'in' ? pin.type : target.type
+    const to = input.side === 'in' ? target.type : pin.type
+    return (input.scene.typeAcceptance === undefined ? undefined : catalogTypesCompatible(from, to, input.scene.typeAcceptance))
+      ?? typesCompatible(from, to)
+  }).map((pin): MenuItem => ({
+    id: `core.repeat.carry.${pin.id}`, label: pin.displayName ?? pin.id, disabled: input.disabled,
+    checked: pin.id === partner,
+    action: action(input.side === 'in' ? input.port : pin.id, input.side === 'out' ? input.port : pin.id, pin.id !== partner),
+  }))
+  if (unpair !== undefined && (candidates.length <= 1 || !candidates.some((pin) => pin.checked)))
+    return { group: '41-repeat-carry', items: [unpair] }
+  if (candidates.length === 0) return undefined
+  return { group: '41-repeat-carry', items: [{ id: 'core.repeat.carry', label: 'Carry to next round', disabled: input.disabled,
+    ...(candidates.length === 1 ? { action: candidates[0]!.action! } : { children: candidates }),
+  }] }
+}
+
+/** Until disconnects only the entered occurrence, never its shared body. */
+export function regionControlMenuGroup(input: {
+  readonly document: WorkflowDocument
+  readonly scene: Scene
+  readonly hit: Extract<Hit, { kind: 'boundary-pin' }>
+  readonly resolve: SchemaResolver
+  readonly planner: OccurrenceMutationPlanner | undefined
+  readonly disabled: boolean
+}): ResolvedMenuGroup | undefined {
+  const { scene, hit } = input
+  if (!hit.regionUntil || scene.occurrence === undefined) return undefined
+  const link = scene.links.find((link) => link.to.kind === 'boundary' && link.to.item === hit.item && link.effectiveIdentity !== undefined)
+  if (link?.effectiveIdentity === undefined) return undefined
+  const planned = input.planner?.planOccurrenceLinkMutation(input.document, input.resolve, {
+    kind: 'disconnect', ...scene.occurrence, link: link.effectiveIdentity,
+  })
+  if (planned === undefined || !planned.ok) return undefined
+  return { group: '30-region-control', items: [{
+    id: 'core.region.until.disconnect', label: 'Disconnect', disabled: input.disabled,
+    action: { kind: 'command', invocation: planned.invocation },
+  }] }
 }
 
 /** A curve owns its histogram visibility, independently of its value's owner. */
@@ -309,6 +465,7 @@ export function canvasMenuContext(input: {
   readonly previewCapable?: (nodeType: string) => boolean
   /** Node schemas by type, for items that read a node's rows. */
   readonly resolve?: (nodeType: string) => NodeSchema | undefined
+  readonly retainedOutputNodeIds?: readonly string[]
   readonly shortcuts?: Readonly<Record<string, string>>
 }): MenuContext {
   return {
@@ -318,6 +475,7 @@ export function canvasMenuContext(input: {
     ...(input.nodeHasDocs !== undefined ? { nodeHasDocs: input.nodeHasDocs } : {}),
     ...(input.previewCapable !== undefined ? { previewCapable: input.previewCapable } : {}),
     ...(input.resolve !== undefined ? { resolve: input.resolve } : {}),
+    ...(input.retainedOutputNodeIds !== undefined ? { retainedOutputNodeIds: input.retainedOutputNodeIds } : {}),
     ...(input.shortcuts !== undefined ? { shortcuts: input.shortcuts } : {}),
     graphId: input.graphId,
     target: input.target,
@@ -356,6 +514,9 @@ export function widgetMenuTarget(
 
 /** Canvas hit -> plain menu target. */
 export function menuTargetOf(hit: Hit): MenuTarget {
+  if (hit.kind === 'widget' && hit.row.repeatPin !== undefined) {
+    return { kind: 'pin', nodeId: hit.node.id, portId: hit.row.repeatPin.port, direction: hit.row.repeatPin.side }
+  }
   switch (hit.kind) {
     case 'empty':
       return { kind: 'canvas' }
@@ -363,6 +524,8 @@ export function menuTargetOf(hit: Hit): MenuTarget {
       return {
         kind: 'link',
         linkId: hit.link.id,
+        ...(hit.link.effectiveIdentity?.kind === 'occurrence' ? { occurrenceOwner: hit.link.effectiveIdentity.owner } : {}),
+        ...(hit.link.boundary === true ? { boundary: true as const } : {}),
         ...(hit.link.netId !== undefined ? { netId: hit.link.netId } : {}),
         to:
           hit.link.to.kind === 'port'
@@ -380,7 +543,9 @@ export function menuTargetOf(hit: Hit): MenuTarget {
     // Ghost sockets never reach the context menu (its hitTest does not
     // reveal them), but the junction menu is the right fallback anyway.
     case 'rerouteSocket':
-      return { kind: 'reroute', rerouteId: hit.reroute.id }
+      return { kind: 'reroute', rerouteId: hit.reroute.id,
+        ...(hit.reroute.occurrenceOwner === undefined ? {} : { occurrenceOwner: hit.reroute.occurrenceOwner }),
+      }
     case 'pin':
       // Structural identity (address), not the elab view key: menu items
       // build command endpoints from this.
@@ -445,10 +610,11 @@ export function menuTargetOf(hit: Hit): MenuTarget {
     case 'group-resize':
       return { kind: 'group', groupId: hit.group.id }
     case 'boundary-pin':
+      if (hit.regionIndex || hit.regionUntil) return { kind: 'regionControl', control: hit.regionUntil ? 'until' : 'counter' }
+      return { kind: 'canvas' }
     case 'boundary-header':
     case 'boundary-body':
-      // Boundary pseudo-nodes are derived view affordances, not document
-      // nodes; there is no boundary menu contract yet.
+      // Ordinary boundary panels are view affordances without node actions.
       return { kind: 'canvas' }
     default:
       return { kind: 'node', nodeId: hit.node.id }

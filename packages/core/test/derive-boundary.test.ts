@@ -15,6 +15,7 @@ import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { compile, documentResolver } from '../src/compile/compile.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../src/schema/derive-boundary.js'
+import { solveGraphTypes } from '../src/schema/solve.js'
 import { elaborateInterface, elabInputsOf, type LookupAnswerState } from '../src/schema/elaborate.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { inputsOf, outputsOf, type GroupSpec, type NodeSchema } from '../src/schema/model.js'
@@ -24,6 +25,8 @@ import { boundarySample, boundarySampleSchema, resolveBoundarySample } from './f
 import { loadDocument } from '../src/format/migrate.js'
 import { lifecycleCanonicalHash, lifecycleFlattenFingerprint, lifecycleSelectionFingerprint, planFlattenBoundaryRoutes } from '../src/lifecycle/planner.js'
 import { planFlattenOccurrenceTopology } from '../src/compile/effective-topology.js'
+import { occurrenceDynamicView } from '../src/compile/occurrence-view.js'
+import { buildGraphConnectivity } from '../src/schema/elaborate.js'
 
 /** Build a GraphDef from a plain literal (branded ids make literals noisy). */
 const asDef = (d: unknown): GraphDef => d as GraphDef
@@ -314,6 +317,37 @@ describe('deriveBoundarySchema on the subgraph fixture', () => {
   })
 })
 
+describe('a definition is worked out once', () => {
+  const derivedIn = (document: WorkflowDocument, base: SchemaResolver = resolve): NodeSchema => documentResolver(document, base)('#g1')!
+
+  it('keeps its interface through edits elsewhere, and works it out again when it or a node type inside it changes', () => {
+    const doc = subgraphDoc()
+    const first = derivedIn(doc)
+
+    const editedElsewhere = { ...doc, graphs: { ...doc.graphs, g0: { ...doc.graphs['g0']!, name: 'Renamed' } } }
+    expect(derivedIn(editedElsewhere)).toBe(first)
+
+    const definition = structuredClone(doc.graphs['g1']!) as GraphDef
+    ;(definition.boundary as unknown as { body: { id: string; displayName?: string }[] }).body.find((row) => row.id === 'image')!.displayName = 'Picture'
+    const relabelled = derivedIn({ ...doc, graphs: { ...doc.graphs, g1: definition } })
+    expect(outputsOf(relabelled).map((output) => output.displayName)).toEqual(['Picture'])
+
+    const decodeToMask: NodeSchema = { ...innerSchemas['VAEDecode']!,
+      body: innerSchemas['VAEDecode']!.body.map((row) => row.kind === 'output' ? { ...row, type: { kind: 'concrete', name: 'MASK' } } : row) }
+    const retyped = derivedIn(doc, (type) => type === 'VAEDecode' ? decodeToMask : innerSchemas[type])
+    expect(outputsOf(retyped).map((output) => output.type)).toEqual([{ kind: 'concrete', name: 'MASK' }])
+    expect(outputsOf(derivedIn(doc)).map((output) => output.type)).toEqual([{ kind: 'concrete', name: 'IMAGE' }])
+
+    const renamed = derivedIn({ ...doc, graphs: { ...doc.graphs, g1: { ...doc.graphs['g1']!, name: 'Renamed definition' } } })
+    expect(renamed.displayName).toBe('Renamed definition')
+    const body = doc.graphs['g1']!
+    const direct = deriveBoundarySchema(body, resolve).schema!
+    const throughNodes = deriveBoundarySchema(body, resolve, undefined, (node) => node.type === 'VAEDecode' ? decodeToMask : innerSchemas[node.type]).schema!
+    expect(outputsOf(throughNodes).map((output) => output.type)).toEqual([{ kind: 'concrete', name: 'MASK' }])
+    expect(deriveBoundarySchema(body, resolve, undefined, (node) => innerSchemas[node.type]).schema).toEqual(direct)
+  })
+})
+
 describe('widget promotion vs socket-only', () => {
   const def = (promoted: boolean): GraphDef => asDef({
     id: 'gX',
@@ -576,14 +610,20 @@ describe('boundary structural identity and presentation', () => {
       nextOrdinal: 1,
     })
 
-    const result = deriveBoundarySchema(def, (type) => type === schema.type ? schema : undefined)
-
-    expect(result.diagnostics).toEqual([])
-    expect(inputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'in', kind: 'input' })])
-    expect(outputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'out', kind: 'output' })])
+    for (const input of [schema.body[0]!, {
+      kind: 'typeChoice' as const, id: 'value', required: true, rows: [],
+      variants: [{ key: 'float', type: { kind: 'concrete' as const, name: 'FLOAT' }, rows: [] }],
+    }]) {
+      for (const body of [[input, schema.body[1]!], [schema.body[1]!, input]]) {
+        const result = deriveBoundarySchema(def, (type) => type === schema.type ? { ...schema, body } : undefined)
+        expect(result.diagnostics).toEqual([])
+        expect(inputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'in', kind: 'input' })])
+        expect(outputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'out', kind: 'output' })])
+      }
+    }
   })
 
-  it('preserves exact binding ids and explicit names on both sides without collision numbering', () => {
+  it('names unlabelled rows on both sides as the inner node draws them and keeps explicit names as written', () => {
     const labels = [
       { id: 'positive_prompt' },
       { id: 'masks_m4' },
@@ -618,7 +658,7 @@ describe('boundary structural identity and presentation', () => {
     expect(result.diagnostics).toEqual([])
     for (const ports of [inputsOf(result.schema!), outputsOf(result.schema!)]) {
       expect(ports.map((port) => port.displayName)).toEqual([
-        'positive_prompt', 'masks_m4', 'nested.cfgScale', 'IMAGE', 'IMAGE', 'named_value_m4', 'Custom_name_m7',
+        'positive prompt', 'masks m4', 'nested.cfgScale', 'IMAGE', 'IMAGE 2', 'named_value_m4', 'Custom_name_m7',
       ])
     }
     expect(inputsOf(result.schema!).map((port) => port.id)).toEqual(labels.map((_, index) => `inputs_${index}`))
@@ -643,9 +683,155 @@ describe('boundary structural identity and presentation', () => {
       displayName: 'Latent',
     })
   })
+
+  it('forwards saved dotted output ids through another boundary and still diagnoses a missing output', () => {
+    const inner = asDef({
+      id: 'inner', name: 'inner', nextOrdinal: 1, links: {}, nets: {},
+      nodes: { decode: { id: 'decode', type: 'VAEDecode', values: {} } },
+      boundary: { body: [{ kind: 'output', id: 'result_kind.result', binds: { kind: 'port', node: 'decode', port: 'out0' } }] },
+    })
+    const outer = asDef({
+      id: 'outer', name: 'outer', nextOrdinal: 1, links: {}, nets: {},
+      nodes: { use: { id: 'use', type: '#inner', values: {} } },
+      boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'use', port: 'result_kind.result' } }] },
+    })
+    const saved = JSON.parse(JSON.stringify({ graphs: { inner, outer } })) as WorkflowDocument
+    const result = deriveBoundarySchema(saved.graphs.outer!, documentResolver(saved, resolve))
+    expect(result.diagnostics).toEqual([])
+    expect(outputsOf(result.schema!)).toMatchObject([{ id: 'result', type: { kind: 'concrete', name: 'IMAGE' } }])
+    expect(outputsOf(result.schema!)[0]!.unavailable).toBeUndefined()
+
+    const missing = structuredClone(saved)
+    Object.assign(missing.graphs.inner!, { boundary: { body: [] } })
+    const broken = deriveBoundarySchema(missing.graphs.outer!, documentResolver(missing, resolve))
+    expect(broken.diagnostics.map(({ code }) => code)).toEqual(['boundary.unknownPort'])
+    expect(outputsOf(broken.schema!)[0]!.unavailable?.code).toBe('boundary.unknownPort')
+  })
+})
+
+describe('unlabelled boundary input names', () => {
+  const expression = {
+    ...innerSchemas.KSampler!,
+    type: 'Expression',
+    body: [{
+      kind: 'group', id: 'values', keys: { kind: 'named', names: ['a', 'b'] }, grows: 'hand', minMembers: 0,
+      value: { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'FLOAT' }, optional: false },
+    }],
+  } as unknown as NodeSchema
+  const derive = (labels: readonly (string | undefined)[]) => deriveBoundarySchema(asDef({
+    id: 'gNames', name: 'names', nextOrdinal: 1, links: {}, nets: {},
+    nodes: Object.fromEntries(['m1', 'm2', 'm3'].map((id) => [id, { id, type: 'Expression', values: {}, dynamic: { values: { members: ['a'] } } }])),
+    boundary: { body: labels.map((label, index) => ({
+      kind: 'input', id: `in${index}`, ...(label !== undefined ? { displayName: label } : {}),
+      binds: { kind: 'port', node: `m${index + 1}`, port: 'values.a' },
+    })) },
+  }), (type) => type === 'Expression' ? expression : undefined)
+
+  it('names a group member row after its pin and numbers rows that would read the same', () => {
+    const single = derive([undefined])
+    expect(single.diagnostics).toEqual([])
+    expect(inputsOf(single.schema!).map((port) => port.displayName)).toEqual(['a'])
+    expect(inputsOf(derive([undefined, undefined, 'b']).schema!).map((port) => port.displayName)).toEqual(['a', 'a 2', 'b'])
+    expect(inputsOf(derive(['a', undefined, 'a']).schema!).map((port) => port.displayName)).toEqual(['a', 'a 2', 'a'])
+  })
 })
 
 describe('type choice boundary bindings', () => {
+  it('narrows outside producers by the same body requirements as ordinary wires without changing the definition', () => {
+    const concrete = (name: string) => ({ kind: 'concrete' as const, name })
+    const variable = { kind: 'variable' as const, templateId: 'T' }
+    const base = innerSchemas.MatchedSlotNode!
+    for (const choice of [false, true]) {
+      const target: NodeSchema = { ...base, type: 'Target', body: choice ? [
+        { kind: 'typeChoice', id: 'in', typeVariable: 'T', default: 'video', required: false, rows: [], variants: [
+          { key: 'video', type: concrete('VIDEO'), rows: [] },
+          { key: 'images', type: concrete('IMAGE'), rows: [] },
+        ] },
+      ] : [
+        { kind: 'input', id: 'in', type: variable, optional: false },
+        { kind: 'output', id: 'out', type: { kind: 'list', element: variable } },
+      ] }
+      const sink: NodeSchema = { ...base, type: 'Sink', body: [
+        { kind: 'input', id: 'in', type: { kind: 'list', element: concrete('IMAGE') }, optional: false },
+      ] }
+      const targetNode = (id: string) => ({ id, type: target.type, values: {},
+        ...(choice ? { dynamic: { in: { selected: 'images' } } } : {}) })
+      const demand = (id: string) => ({ id, from: { node: 'target', port: 'out' }, to: { node: 'sink', port: 'in' } })
+      const definition = asDef({ id: 'body', name: 'Body', nodes: { target: targetNode('target'), sink: { id: 'sink', type: sink.type, values: {} } },
+        links: choice ? {} : { demand: demand('demand') }, nets: {}, reroutes: {}, nextOrdinal: 1,
+        boundary: { body: [{ kind: 'input', id: 'feed', binds: { kind: 'port', node: 'target', port: 'in' } }] },
+      })
+      const before = structuredClone(definition)
+      for (const sourceType of [{ kind: 'variable' as const, templateId: 'S' }, { kind: 'wildcard' as const }, concrete('IMAGE')]) {
+        const source: NodeSchema = { ...base, type: 'Source', body: [{ kind: 'output', id: 'out', type: sourceType }] }
+        const derived = deriveBoundarySchema(definition, type => [target, sink].find(schema => schema.type === type))
+        const resolve: SchemaResolver = type => type === '#body' ? derived.schema : [target, sink, source].find(schema => schema.type === type)
+        const graph = asDef({ id: 'root', name: 'Root', nodes: {
+          wrappedSource: { id: 'wrappedSource', type: source.type, values: {} },
+          ordinarySource: { id: 'ordinarySource', type: source.type, values: {} },
+          sub: { id: 'sub', type: '#body', values: {} }, target: targetNode('target'), sink: { id: 'sink', type: sink.type, values: {} },
+        }, links: {
+          wrapped: { id: 'wrapped', from: { node: 'wrappedSource', port: 'out' }, to: { node: 'sub', port: 'feed' } },
+          ordinary: { id: 'ordinary', from: { node: 'ordinarySource', port: 'out' }, to: { node: 'target', port: 'in' } },
+          ...(!choice ? { demand: demand('demand') } : {}),
+        }, nets: {}, reroutes: {}, nextOrdinal: 1 })
+        const solved = solveGraphTypes(graph, resolve)
+        const expected = sourceType.kind === 'wildcard' ? sourceType : concrete('IMAGE')
+        expect(solved.diagnostics).toEqual([])
+        expect(solved.portTypeOf(asNodeId('ordinarySource'), 'output', 'out')).toEqual(expected)
+        expect(solved.portTypeOf(asNodeId('wrappedSource'), 'output', 'out')).toEqual(expected)
+      }
+      expect(definition).toEqual(before)
+    }
+  })
+
+  it('keeps port-bound matched inputs and results independent for each use', () => {
+    const matched = innerSchemas.MatchedSlotNode!
+    const choice = matched.body[0]!
+    if (choice.kind !== 'typeChoice') throw new Error('Expected a type choice')
+    const pass: NodeSchema = { ...matched, body: [
+      { ...choice, variants: [...choice.variants!, { key: 'video', type: { kind: 'concrete', name: 'VIDEO' }, rows: [] }] },
+      ...matched.body.slice(1),
+    ] }
+    const definition = asDef({
+      id: 'body', name: 'Matched pass', nodes: { pass: { id: 'pass', type: pass.type, values: {} } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      boundary: { body: [
+        { kind: 'input', id: 'feed', binds: { kind: 'port', node: 'pass', port: 'source' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'pass', port: 'out' } },
+      ] },
+    })
+    const derived = deriveBoundarySchema(definition, () => pass)
+    const source = (type: string): NodeSchema => ({ ...matched, type, body: [
+      { kind: 'output', id: 'out', type: { kind: 'concrete', name: type } },
+    ] })
+    const catalog: SchemaResolver = (type) => type === '#body' ? derived.schema : source(type)
+    const graph = asDef({
+      id: 'parent', name: 'Parent', nodes: {
+        image: { id: 'image', type: 'IMAGE', values: {} }, mask: { id: 'mask', type: 'MASK', values: {} },
+        a: { id: 'a', type: '#body', values: {} }, b: { id: 'b', type: '#body', values: {} },
+      },
+      links: {
+        image: { id: 'image', from: { node: 'image', port: 'out' }, to: { node: 'a', port: 'feed' } },
+        mask: { id: 'mask', from: { node: 'mask', port: 'out' }, to: { node: 'b', port: 'feed' } },
+      }, nets: {}, reroutes: {}, nextOrdinal: 1,
+    })
+    const before = structuredClone(definition)
+    for (const connected of [false, true]) {
+      const solved = solveGraphTypes({ ...graph, links: connected ? graph.links : {} }, catalog)
+      expect(solved.diagnostics).toEqual([])
+      for (const [id, name] of [['a', 'IMAGE'], ['b', 'MASK']] as const) {
+        const expected = connected ? { kind: 'concrete', name } : {
+          kind: 'variable', templateId: 'pass:T',
+          allowedTypes: ['IMAGE', 'MASK', 'VIDEO'].map((name) => ({ kind: 'concrete', name })),
+        }
+        expect(solved.portTypeOf(asNodeId(id), 'input', 'feed')).toEqual(expected)
+        expect(solved.portTypeOf(asNodeId(id), 'output', 'result')).toEqual(expected)
+      }
+    }
+    expect(definition).toEqual(before)
+  })
+
   const specializedDef = (options: { selected?: boolean; connected?: boolean; two?: boolean } = {}): GraphDef => {
     const ids = options.two ? ['a', 'b'] : ['a']
     return asDef({
@@ -697,7 +883,7 @@ describe('type choice boundary bindings', () => {
   it('binds a selected variant dependent when its slot is connected inside the definition', () => {
     const result = deriveBoundarySchema(specializedDef(), resolve)
     expect(result.diagnostics).toEqual([])
-    expect(inputsOf(result.schema!)[0]).toMatchObject({ id: 'a', type: { kind: 'variable', templateId: 'a:V' }, optional: false })
+    expect(inputsOf(result.schema!)[0]).toMatchObject({ id: 'a', type: { kind: 'concrete', name: 'LATENT' }, optional: false })
   })
 
 })
@@ -706,6 +892,87 @@ describe('whole constructs on the subgraph node', () => {
   const defWith = (nodes: Record<string, unknown>, inputs: readonly unknown[], outputs: readonly unknown[] = []): GraphDef =>
     asDef({ id: 'gW', name: 'whole', nodes, links: {}, nets: {}, boundary: boundaryOf(inputs as BoundaryItem[], outputs as BoundaryItem[]), nextOrdinal: 1 })
   const errors = (def: GraphDef) => deriveBoundarySchema(def, resolve).diagnostics.filter((d) => d.severity === 'error').map((d) => d.code)
+
+  it('grows bound members and delivers whole groups from the first unused inner position through nested uses', () => {
+    const integer = { kind: 'concrete', name: 'INT' } as const
+    const grow: NodeSchema = { type: 'Grow', displayName: 'Grow', category: 'test', source: 'v3', isOutputNode: true, body: [
+      { kind: 'group', id: 'items', keys: { kind: 'numbered', prefix: 'input', start: 1, pad: 0 }, grows: 'link', minMembers: 1,
+        value: { kind: 'input', id: 'value', type: integer, optional: false } },
+      { kind: 'output', id: 'list', type: { kind: 'list', element: integer } },
+    ] }
+    const source: NodeSchema = { ...grow, type: 'Source', body: [{ kind: 'output', id: 'value', type: integer }] }
+    const catalog: SchemaResolver = (type) => type === 'Grow' ? grow : type === 'Source' ? source : undefined
+    const graph = (id: string, nodes: Record<string, unknown>, inputs: unknown[] = []) => asDef({
+      id, name: id, nodes, links: {}, nets: {}, reroutes: {}, nextOrdinal: 100, boundary: boundaryOf(inputs as BoundaryItem[], []),
+    })
+    for (const nested of [false, true]) for (const insideValue of [undefined, 17]) {
+      const child = graph('grow', { list: { id: 'list', type: 'Grow',
+        values: insideValue === undefined ? {} : { 'items.input1': insideValue },
+        dynamic: { items: { members: ['input1'], seq: 1 } } } })
+      const root = graph('root', {
+        use: { id: 'use', type: nested ? '#outer' : '#grow', values: {} },
+        peer: { id: 'peer', type: nested ? '#outer' : '#grow', values: {} },
+        a: { id: 'a', type: 'Source', values: {} }, b: { id: 'b', type: 'Source', values: {} },
+      })
+      const document = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'growing-boundary', root: 'root',
+        graphs: { root, grow: child, ...(nested ? { outer: graph('outer', { inner: { id: 'inner', type: '#grow', values: {} } },
+          [{ id: 'items', binds: { kind: 'construct', node: 'inner', port: 'items' } }]) } : {}) }, view: { graphs: {} } } as unknown as WorkflowDocument
+      const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: (current) => documentResolver(current, catalog) }))
+      const edit = (command: string, params: Record<string, Json>) => {
+        const result = store.dispatch({ command, params })
+        expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+      }
+      edit('boundary.addItem', { graphId: 'grow', side: 'inputs', itemId: 'single', node: 'list', port: 'items.input1' })
+      const bound = store.doc.graphs.grow!
+      expect(elabInputsOf(elaborateInterface(grow, bound.nodes.list!, buildGraphConnectivity(bound)(asNodeId('list'))))
+        .map((row) => row.address.port)).toEqual(['items.input1', 'items.input2'])
+      store.undo()
+      edit('boundary.showOnSubgraphNode', { graphId: 'grow', node: 'list', port: 'items' })
+      for (const [use, count] of [['use', 3], ['peer', 2]] as const) {
+        edit('dynamic.materialize', { graphId: 'root', nodeId: use, frames: [{ construct: 'items', members: Array.from({ length: count }, (_, i) => `input${i + 1}`) }] })
+        for (let i = 1; i <= count; i++) edit('link.connect', { graphId: 'root', from: { node: i % 2 ? 'a' : 'b', port: 'value' }, to: { node: use, port: `items.input${i}` } })
+      }
+      const compiled = compile({ document: store.doc, revision: 1, resolve: catalog, scope: { kind: 'full' }, connection: asConnectionId('grow'), schemaHash: 'grow' })
+      expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+      if (!compiled.ok) throw new Error('Growing group did not compile')
+      for (const [use, count] of [['use', 3], ['peer', 2]] as const) {
+        const path = [use, ...(nested ? ['inner'] : [])]
+        const view = occurrenceDynamicView(store.doc, catalog, path)
+        const inner = { ...store.doc.graphs.grow!.nodes.list!, dynamic: view.dynamic.get('list')! }
+        const ports = view.inputPorts.get('list') ?? []
+        const rows = elabInputsOf(elaborateInterface(grow, inner, { isInputConnected: (port) => ports.includes(port), isOutputConnected: () => false }))
+        const actual = count + (insideValue === undefined ? 0 : 1)
+        expect(rows.map((row) => row.address.port)).toEqual(Array.from({ length: actual + 1 }, (_, i) => `items.input${i + 1}`))
+        expect(rows.at(-1)!.origin).toMatchObject({ ghost: true })
+        const inputs = compiled.artifact.prompt[[...path, 'list'].join('.')]!.inputs
+        expect(Object.keys(inputs)).toEqual(Array.from({ length: actual }, (_, i) => `items.input${i + 1}`))
+        expect(Object.values(inputs)).toEqual([...(insideValue === undefined ? [] : [insideValue]), ...Array.from({ length: count }, (_, i) => [i % 2 ? 'b' : 'a', 0])])
+      }
+    }
+  })
+
+  it('keeps the forwarded match output tied to its use and respects a surviving consumer', () => {
+    const def = defWith({ n: { id: 'n', type: 'MatchedSlotNode', values: {}, dynamic: { source: { selected: 'image' } } } },
+      [{ id: 'feed', binds: { kind: 'construct', node: 'n', port: 'source' } }],
+      [{ id: 'result', binds: { kind: 'port', node: 'n', port: 'out' } }])
+    const { schema } = deriveBoundarySchema(def, resolve)
+    const preview: NodeSchema = { ...innerSchemas.VAEDecode!, type: 'Preview', body: [
+      { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+    ] }
+    const catalog = Object.assign((type: string) => type === '#gW' ? schema : type === 'Preview' ? preview : innerSchemas[type], {
+      typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }),
+    })
+    const graph = asDef({ id: 'parent', name: 'parent', nets: {}, links: {}, nodes: {
+      use: { id: 'use', type: '#gW', values: {}, dynamic: { feed: { selected: 'mask' } } },
+      sink: { id: 'sink', type: 'Preview', values: {} },
+    } })
+    const use = asNodeId('use')
+    expect(solveGraphTypes(graph, catalog).portTypeOf(use, 'output', 'result')).toEqual({ kind: 'concrete', name: 'MASK' })
+    const linked = asDef({ ...graph, links: { consumer: { id: 'consumer', from: { node: use, port: 'result' }, to: { node: 'sink', port: 'image' } } } })
+    const replacement = solveGraphTypes(linked, catalog, { unboundSlot: (node, port) => node === use && port === 'feed' })
+    expect(replacement.portTypeOf(use, 'input', 'feed')).toEqual({ kind: 'concrete', name: 'IMAGE' })
+  })
 
   it('a whole group keeps its template, growth and the definition members inside, and nested members stay per member', () => {
     const def = defWith(
@@ -1161,7 +1428,7 @@ describe('Boundary sample acceptance compilation', () => {
     () => ({ kind: 'initial', schemaResolverFor: (current) => documentResolver(current, resolveBoundarySample) }))
   it('keeps a broken middle binding inert without blocking or changing unrelated rows', () => {
     const doc = boundarySample(2)
-    const store = storeFor(doc)
+    const store = storeFor({ ...doc, graphs: { ...doc.graphs, detail: { ...doc.graphs.detail!, keepUnusedPins: true } } })
     const before = store.doc.graphs.detail!.boundary!.body
     const changed = store.dispatch({ command: 'boundary.unbind', params: {
       graphId: 'detail', side: 'inputs', itemId: 'strength', node: 'sample', port: 'strength',
@@ -1187,16 +1454,14 @@ describe('Boundary sample acceptance compilation', () => {
     const broken: WorkflowDocument = { ...store.doc, graphs: { ...store.doc.graphs, detail } }
     const reopened = loadDocument(JSON.parse(JSON.stringify(broken)))
     expect(reopened.document, JSON.stringify(reopened.diagnostics)).toBeDefined()
-    expect(prompt(reopened.document!)['first.detail.sample']!.inputs.strength).toBe(0.3)
-    expect(prompt(broken)['first.detail.sample']!.inputs.strength).toBe(0.3)
+    expect(prompt(reopened.document!)['first.detail.sample']!.inputs.strength).toBe(0.2)
+    expect(prompt(broken)['first.detail.sample']!.inputs.strength).toBe(0.2)
+    expect(prompt(broken)['second.detail.sample']!.inputs.strength).toBe(0.8)
     expect(prompt(broken)['first.detail.sample']!.inputs.count).toBe(3)
     expect(prompt(broken)['second.detail.sample']!.inputs.count).toBe(2)
     const linked = structuredClone(broken)
     Object.assign(linked.graphs.root!.links, { bad: { id: 'bad', from: { node: 'imageA', port: 'image' }, to: { node: 'first', port: 'strength' } } })
-    const refused = compile({ document: linked, revision: 1, resolve: resolveBoundarySample,
-      scope: { kind: 'full' }, connection: asConnectionId('boundary-grid'), schemaHash: 'boundary-sample' })
-    expect(refused.ok).toBe(false)
-    expect(!refused.ok && refused.diagnostics.some((d) => d.code === 'boundary.danglingNode')).toBe(true)
+    expect(prompt(linked)['first.detail.sample']!.inputs.strength).toEqual(['imageA', 0])
   })
   const edit = (store: DocumentStore, command: string, params: Record<string, Json>) => {
     const before = store.doc
@@ -1215,7 +1480,10 @@ describe('Boundary sample acceptance compilation', () => {
     expect(store.doc).toEqual(after)
     const loaded = loadDocument(JSON.parse(JSON.stringify(after)))
     expect(loaded.diagnostics.filter((d) => d.severity === 'error')).toEqual([])
-    expect(prompt(loaded.document!)).toEqual(prompt(after))
+    const reloaded = prompt(loaded.document!)
+    const compiled = prompt(store.doc)
+    expect(reloaded).toEqual(compiled)
+    return compiled
   }
 
   it('boundary/row-flags carries leaf formulas, pinless unsent fields and port policies through renamed rows', () => {
@@ -1244,7 +1512,7 @@ describe('Boundary sample acceptance compilation', () => {
     const extraction = store.dispatch({ command: 'subgraph.extract', params: {
       graphId: 'detail', instancePath: ['first', 'detail'], selection: { nodeIds: ['sample'] },
       selectionFingerprint: lifecycleSelectionFingerprint(doc, 'detail', { nodeIds: ['sample'] })!,
-      specializedSlotRoots: [], widgetTapSources: [], placementCenter: { x: 0, y: 0 },
+      widgetTapSources: [], placementCenter: { x: 0, y: 0 },
       resolvedGeometry: [{ id: 'sample', kind: 'node', x: 0, y: 0, width: 400, height: 600 }], name: 'Extracted sample',
     } })
     expect(extraction.ok, JSON.stringify(extraction.diagnostics)).toBe(true)
@@ -1948,22 +2216,22 @@ describe('Boundary sample acceptance compilation', () => {
       expect(store.doc).toEqual(selected)
     })
 
-    it(`boundary/counted-outputs/${context}`, () => {
+    it(`boundary/counted-outputs/${context} keeps wired positions through shrink and grow-back`, () => {
       const store = storeFor(boundarySample(level))
       edit(store, 'link.connect', { graphId: 'root', from: { node: 'first', port: 'outputs.o2' }, to: { node: 'sink', port: 'number' } })
       expect(prompt(store.doc).sink!.inputs.number).toEqual([path, 4])
       const wired = store.doc
       const result = store.dispatch({ command: 'node.setValue', params: { graphId: 'root', nodeId: 'first', inputId: 'count', value: 1 } })
       expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
-      expect(Object.values(store.doc.graphs.root!.links)).toEqual([])
+      expect(store.doc.graphs.root!.links).toEqual(wired.graphs.root!.links)
       expect(prompt(store.doc).sink!.inputs).not.toHaveProperty('number')
       expect(store.undo()).toBe(true)
       expect(store.doc).toEqual(wired)
       expect(prompt(store.doc).sink!.inputs.number).toEqual([path, 4])
       expect(store.redo()).toBe(true)
       edit(store, 'node.setValue', { graphId: 'root', nodeId: 'first', inputId: 'count', value: 3 })
-      expect(Object.values(store.doc.graphs.root!.links)).toEqual([])
-      expect(prompt(store.doc).sink!.inputs).not.toHaveProperty('number')
+      expect(store.doc.graphs.root!.links).toEqual(wired.graphs.root!.links)
+      expect(prompt(store.doc).sink!.inputs.number).toEqual([path, 4])
       const second = level === 1 ? 'second.sample' : 'second.detail.sample'
       expect(prompt(store.doc)[second]!.inputs.count).toBe(2)
     })
@@ -2303,11 +2571,12 @@ describe('Boundary sample acceptance compilation', () => {
       edit(store, 'link.connect', { graphId: 'root', from: { node: 'caption', port: 'value' }, to: { node: 'first', port: 'mode.text' } })
       const linked = store.doc
       for (const current of [linked, loadDocument(JSON.parse(JSON.stringify(linked))).document!]) {
-        expect(prompt(current)[path]!.slotVariants?.mode).toBe('text')
-        expect(prompt(current)[path]!.inputs).toMatchObject({ 'mode.text': 'literal outside caption', 'mode.mix': 0.8 })
-        expect(prompt(current)[path]!.inputs).not.toHaveProperty('mode.picture')
+        const compiled = prompt(current)
+        expect(compiled[path]!.slotVariants?.mode).toBe('text')
+        expect(compiled[path]!.inputs).toMatchObject({ 'mode.text': 'literal outside caption', 'mode.mix': 0.8 })
+        expect(compiled[path]!.inputs).not.toHaveProperty('mode.picture')
         expect(current.graphs.root!.links[retainedImage.id]).toEqual(retainedImage)
-        expect(prompt(current)[second]).toEqual(sibling)
+        expect(compiled[second]).toEqual(sibling)
         expect(current.graphs.root!.nodes.first!.values['mode.text']).toBe('dormant occurrence caption')
         expect(current.graphs.root!.nodes.second).toEqual(original.graphs.root!.nodes.second)
         expect(current.graphs.detail).toEqual(original.graphs.detail)
@@ -2315,12 +2584,14 @@ describe('Boundary sample acceptance compilation', () => {
       }
       edit(store, 'dynamic.selectOption', { graphId: 'root', nodeId: 'first', construct: 'mode', option: 'image' })
       expect(store.doc.graphs.root!.links).toEqual(linked.graphs.root!.links)
-      expect(prompt(store.doc)[path]!.slotVariants?.mode).toBe('image')
-      expect(prompt(store.doc)[path]!.inputs).not.toHaveProperty('mode.text')
+      const compiledImage = prompt(store.doc)
+      expect(compiledImage[path]!.slotVariants?.mode).toBe('image')
+      expect(compiledImage[path]!.inputs).not.toHaveProperty('mode.text')
       for (const current of [store.doc, loadDocument(JSON.parse(JSON.stringify(store.doc))).document!]) {
-        expect(prompt(current)[path]).toEqual(imageReceiver)
-        expect(prompt(current)[path]!.inputs['mode.picture']).toEqual(['imageA', 0])
-        expect(prompt(current)[second]).toEqual(sibling)
+        const compiled = current === store.doc ? compiledImage : prompt(current)
+        expect(compiled[path]).toEqual(imageReceiver)
+        expect(compiled[path]!.inputs['mode.picture']).toEqual(['imageA', 0])
+        expect(compiled[second]).toEqual(sibling)
         expect(current.graphs.root!.links).toEqual(linked.graphs.root!.links)
         expect(current.graphs.root!.nodes.first!.values['mode.text']).toBe('dormant occurrence caption')
         expect(current.graphs.root!.nodes.second).toEqual(original.graphs.root!.nodes.second)
@@ -2364,7 +2635,17 @@ describe('Boundary sample acceptance compilation', () => {
     })
 
     for (const scenario of ['fallback', 'links', 'fan-out-text', 'fan-out-image'] as const) it(`boundary/standalone-option-rows/${context}/${scenario}`, () => {
-      const document = boundarySample(level)
+      const sample = (depth: 0 | 1 | 2) => {
+        const document = boundarySample(depth)
+        // Nested weight members are unrelated to standalone choice-row routing.
+        for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
+          if (node.dynamic !== undefined) Object.assign(node, { dynamic: Object.fromEntries(
+            Object.entries(node.dynamic).filter(([key]) => key !== 'nested' && !key.startsWith('nested.')),
+          ) })
+        }
+        return document
+      }
+      const document = sample(level)
       for (const id of ['detail', 'portrait']) {
         const graph = document.graphs[id]
         if (graph !== undefined) Object.assign(graph, { boundary: { body: graph.boundary!.body
@@ -2401,13 +2682,12 @@ describe('Boundary sample acceptance compilation', () => {
       expect(prompt(store.doc)[path]!.inputs['mode.text']).toBe(fallback)
       edit(store, 'node.setValue', { graphId: 'root', nodeId: 'first', inputId: caption, value: 'first caption' })
       edit(store, 'node.setValue', { graphId: 'root', nodeId: 'second', inputId: caption, value: 'sibling caption' })
-      edit(store, 'link.connect', { graphId: 'root', from: { node: 'first', port: 'output91' }, to: { node: 'sink', port: 'number' } })
+      const baseline = edit(store, 'link.connect', { graphId: 'root', from: { node: 'first', port: 'output91' }, to: { node: 'sink', port: 'number' } })
       const original = store.doc
-      const baseline = prompt(original)
       expect(baseline[path]!.inputs['mode.text']).toBe('first caption')
       expect(baseline[second]!.inputs['mode.text']).toBe('sibling caption')
       expect(baseline.sink!.inputs.number).toEqual([path, 6])
-      const plain = storeFor(boundarySample(0))
+      const plain = storeFor(sample(0))
       edit(plain, 'node.setValues', { graphId: 'root', nodeId: 'first', values: {
         'layers.layer0.strength': 0.1, 'layers.layer1.strength': 0.4, 'mode.text': 'first caption',
       } })
@@ -2421,7 +2701,7 @@ describe('Boundary sample acceptance compilation', () => {
       const nativeField = nativeText.options.find((option) => option.key === 'text')!.rows[0]!
       const { outer: _scope, ...field } = fields.find((row) => row.spec.id === caption)!.spec
       expect(field).toEqual({
-        ...nativeField, id: caption, displayName: 'mode.text', optional: true,
+        ...nativeField, id: caption, displayName: 'text', optional: true,
         widget: { widgetType: 'STRING', options: {}, default: fallback },
       })
       expect(fields.some((row) => row.spec.id === picture)).toBe(false)
@@ -2461,25 +2741,20 @@ describe('Boundary sample acceptance compilation', () => {
             expect(compiled[otherExtra]).toEqual(fanned[otherExtra])
           }
         } else {
-          for (const nodeId of ['sample', 'extra']) edit(store, 'dynamic.selectOption', {
-            graphId: 'detail', nodeId, construct: 'mode', option: 'image',
-          })
-          const image = prompt(store.doc)
-          edit(store, 'link.connect', { graphId: 'root', from: { node: 'imageA', port: 'image' }, to: { node: 'first', port: picture } })
-          const linked = prompt(store.doc)
+          edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'sample', construct: 'mode', option: 'image' })
+          const image = edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'extra', construct: 'mode', option: 'image' })
+          const linked = edit(store, 'link.connect', { graphId: 'root', from: { node: 'imageA', port: 'image' }, to: { node: 'first', port: picture } })
           for (const receiver of [path, extra]) expect(linked[receiver]).toEqual({
             ...image[receiver], inputs: { ...image[receiver]!.inputs, 'mode.picture': ['imageA', 0] },
           })
           expect(linked[second]).toEqual(image[second])
           expect(linked[otherExtra]).toEqual(image[otherExtra])
-          edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'extra', construct: 'mode', option: 'text' })
-          const inactive = prompt(store.doc)
+          const inactive = edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'extra', construct: 'mode', option: 'text' })
           expect(inactive[path]).toEqual(linked[path])
           expect(inactive[extra]).toEqual(privateExtra)
           expect(inactive[otherExtra]).toEqual(privateExtra)
           expect(inactive[second]).toEqual(linked[second])
-          edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'sample', construct: 'mode', option: 'text' })
-          const bothInactive = prompt(store.doc)
+          const bothInactive = edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'sample', construct: 'mode', option: 'text' })
           expect(bothInactive[path]).toEqual(baseline[path])
           expect(bothInactive[extra]).toEqual(privateExtra)
           const inactiveSchema = documentResolver(store.doc, resolveBoundarySample)(store.doc.graphs.root!.nodes.first!.type)!
@@ -2489,8 +2764,7 @@ describe('Boundary sample acceptance compilation', () => {
           expect(retained.spec).toMatchObject({ type: { kind: 'concrete', name: 'IMAGE' },
             unavailable: { code: 'boundary.branchInactive', inactive: true } })
           expect(retained.apiName).toBeUndefined()
-          edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'extra', construct: 'mode', option: 'image' })
-          const secondaryActive = prompt(store.doc)
+          const secondaryActive = edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'extra', construct: 'mode', option: 'image' })
           expect(secondaryActive[path]).toEqual(baseline[path])
           expect(secondaryActive[extra]).toEqual(linked[extra])
           expect(secondaryActive[second]).toEqual(baseline[second])
@@ -2505,9 +2779,8 @@ describe('Boundary sample acceptance compilation', () => {
           edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'extra', construct: 'mode', option: 'text' })
         }
         const beforeUnbind = prompt(store.doc)
-        edit(store, 'boundary.unbind', { graphId: 'detail', side: 'inputs', itemId,
+        const unbound = edit(store, 'boundary.unbind', { graphId: 'detail', side: 'inputs', itemId,
           kind: 'port', node: 'extra', port: target })
-        const unbound = prompt(store.doc)
         expect(unbound[extra]).toEqual(privateExtra)
         expect(unbound[otherExtra]).toEqual(privateExtra)
         expect(unbound[path]).toEqual(beforeUnbind[path])

@@ -14,6 +14,7 @@
  */
 
 import type { ExecutionRef, LinkId, NetId, Occurrence, PortRef } from './ids.js'
+import type { MessageParts } from './message-names.js'
 
 export type Severity = 'error' | 'warning' | 'info'
 
@@ -83,6 +84,11 @@ export interface Diagnostic {
   readonly code: string
   /** Human-readable message. */
   readonly message: string
+  /**
+   * The message with the nodes and rows it names marked, when it names any;
+   * `message` is its plain text. Ephemeral like refs.
+   */
+  readonly messageParts?: MessageParts
   /** Canonical identities retained when the visible message uses presentation names. */
   readonly accessibleDescription?: string
   /**
@@ -107,7 +113,7 @@ export const diag = (
   origin: DiagnosticOrigin,
   code: string,
   message: string,
-  rest?: Partial<Pick<Diagnostic, 'accessibleDescription' | 'blocksExecution' | 'refs' | 'hiddenRequiredField' | 'anchor' | 'runtime' | 'data'>>,
+  rest?: Partial<Pick<Diagnostic, 'messageParts' | 'accessibleDescription' | 'blocksExecution' | 'refs' | 'hiddenRequiredField' | 'anchor' | 'runtime' | 'data'>>,
 ): Diagnostic => ({ severity, origin, code, message, ...rest })
 
 /** Error severity always blocks; selected non-errors opt in explicitly. */

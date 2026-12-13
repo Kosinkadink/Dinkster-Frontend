@@ -22,9 +22,11 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { canonicalJson, fnv1a64 } from '../compile/hash.js'
 import { isComboValue } from '../schema/combo-options.js'
+import type { NodeSchema } from '../schema/model.js'
 import { isNodeBoundaryBinding, type ControllerMode, type GraphDef, type Json, type JsonObject, type WorkflowDocument } from '../format/document.js'
-import { asPortId, isExactWidgetTapRef, isPortEndpoint, isWidgetTapRef, samePortRef, type PortRef } from '../ids.js'
+import { asNodeId, asPortId, isExactWidgetTapRef, isPortEndpoint, isWidgetTapRef, samePortRef, type PortRef } from '../ids.js'
 import { graphAllocator } from './alloc.js'
+import { JOIN_COMMANDS } from './join-commands.js'
 import type { CommandDefinition } from './contract.js'
 import {
   REPLACEMENT_MIGRATION_ARCHIVE_EXT_KEY,
@@ -103,12 +105,13 @@ const isTargetSchemaGuard = (v: Json): v is JsonObject & { nodeId: string; type:
   typeof v.nodeId === 'string' && v.nodeId.length > 0 &&
   typeof v.type === 'string' && v.type.length > 0 && !v.type.startsWith('#') &&
   typeof v.schemaHash === 'string' && /^[0-9a-f]{16}$/.test(v.schemaHash)
-const isBoundaryRewire = (v: Json): v is JsonObject & { item: string; side: 'input' | 'output'; fromPort: string; port: string; alsoIndex?: number } =>
+const isBoundaryRewire = (v: Json): v is JsonObject & { item: string; side: 'input' | 'output'; fromPort: string; port: string; node?: string; alsoIndex?: number } =>
   isObj(v) &&
   typeof v.item === 'string' &&
   (v.side === 'input' || v.side === 'output') &&
   typeof v.fromPort === 'string' &&
   typeof v.port === 'string' &&
+  (v.node === undefined || (typeof v.node === 'string' && v.node.length > 0)) &&
   (v.alsoIndex === undefined || typeof v.alsoIndex === 'number')
 const isBoundaryGuard = (v: Json): v is JsonObject & { item: string; side: 'input' | 'output'; port: string; alsoIndex?: number; promoted?: boolean } =>
   isObj(v) &&
@@ -202,6 +205,14 @@ const nodeReplace: CommandDefinition = {
     if (!isObj(params) || !isObj(params.plan))
       return [err('params.invalid', 'node.replace: params must be {plan: NodeReplacePlan}')]
     const p = params.plan
+    if (p.outputJoins !== undefined) {
+      if (!isObj(p.outputJoins) || p.outputJoins.graphId !== p.graphId || p.outputJoins.nodeId !== p.nodeId)
+        return [err('params.invalid', 'The replacement and its joined wires must belong to the same node.')]
+      const joined = JOIN_COMMANDS[0]!.run(doc, { plan: p.outputJoins }, tx, context)
+      if (joined.some((diagnostic) => diagnostic.severity === 'error')) return joined
+      const { outputJoins: _joins, ...replacement } = p
+      return [...joined, ...nodeReplace.run(tx.current, { plan: replacement }, tx, context)]
+    }
     const planHasDynamicSelection = dynamicStateHasSelection(p.dynamic) ||
       (Array.isArray(p.createdNodes) && p.createdNodes.some((created) =>
         isObj(created) && dynamicStateHasSelection(created.dynamic),
@@ -297,9 +308,17 @@ const nodeReplace: CommandDefinition = {
         if (context.schemaResolverFor === undefined)
           return [err('replace.schemaAuthorityUnavailable', 'node.replace: trusted schema authority is unavailable for a dynamic replacement target')]
         const resolve = context.schemaResolverFor(doc)
+        const schemaHashes = new Map<NodeSchema, string>()
         for (const guard of targetSchemaGuards) {
           const schema = resolve(guard.type)
-          if (schema === undefined || fnv1a64(canonicalJson(schema)) !== guard.schemaHash)
+          if (schema === undefined)
+            return [err('replace.stale', `node.replace: target schema for '${guard.nodeId}' changed since planning`)]
+          let hash = schemaHashes.get(schema)
+          if (hash === undefined) {
+            hash = fnv1a64(canonicalJson(schema))
+            schemaHashes.set(schema, hash)
+          }
+          if (hash !== guard.schemaHash)
             return [err('replace.stale', `node.replace: target schema for '${guard.nodeId}' changed since planning`)]
         }
       }
@@ -380,6 +399,7 @@ const nodeReplace: CommandDefinition = {
       ...p.netSourceRewires,
       ...(p.tapRewires ?? []),
       ...(p.viewRewires ?? []),
+      ...(p.boundaryRewires ?? []),
     ]) {
       if (rewire.node !== undefined && !allowedNodes.has(rewire.node))
         return [err('params.invalid', `node.replace: rewire destination '${rewire.node}' is not the primary or a planned helper`)]
@@ -689,12 +709,12 @@ const nodeReplace: CommandDefinition = {
         const alsoBinds = item.alsoBinds !== undefined ? [...item.alsoBinds] : undefined
         for (const r of mine) {
           if (r.alsoIndex === undefined && isNodeBoundaryBinding(binds) && binds.kind !== 'widgetTap') {
-            binds = { ...binds, port: asPortId(r.port) }
+            binds = { ...binds, node: asNodeId(r.node ?? nodeId), port: asPortId(r.port) }
           }
           else if (r.alsoIndex !== undefined && alsoBinds?.[r.alsoIndex] !== undefined) {
             const current = alsoBinds[r.alsoIndex]!
             if (isNodeBoundaryBinding(current) && current.kind !== 'widgetTap') {
-              alsoBinds[r.alsoIndex] = { ...current, port: asPortId(r.port) }
+              alsoBinds[r.alsoIndex] = { ...current, node: asNodeId(r.node ?? nodeId), port: asPortId(r.port) }
             }
           }
         }

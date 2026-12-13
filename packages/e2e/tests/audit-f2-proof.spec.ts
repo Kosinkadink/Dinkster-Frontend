@@ -5,12 +5,14 @@ import { chooseOption } from '../choices.js'
 const proofDir = '/tmp/audit-f2-proof'
 
 async function widgetPoint(page: Page, nodeId: string, inputId: string) {
-  return page.evaluate(({ nodeId, inputId }) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
+  const point = await page.waitForFunction(({ nodeId, inputId }) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)
+    const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)
+    if (node === undefined || row === undefined) return undefined
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
-  }, { nodeId, inputId })
+  }, { nodeId, inputId }, { timeout: 5000 })
+  return (await point.jsonValue())!
 }
 
 async function waitForWorkspacePromotion(page: Page): Promise<void> {
@@ -52,7 +54,7 @@ test('proves product select semantics across the five replacement sites', async 
     }, {
       type: 'SaveProof', displayName: 'Save Proof', category: 'proof', source: 'v3', isOutputNode: true,
       body: [{
-        kind: 'input', id: 'mount', displayName: 'Mount', type: { kind: 'concrete', name: 'STRING' }, optional: true,
+        kind: 'input', id: 'mount', displayName: 'Mount', type: { kind: 'concrete', name: 'MOUNT' }, optional: true,
         widget: { widgetType: 'MOUNT', options: {}, default: null },
       }],
     }])

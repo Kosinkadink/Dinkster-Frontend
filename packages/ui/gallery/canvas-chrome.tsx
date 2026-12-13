@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '../src/scroll.js'
 import { For, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 import { registerCatalog } from '@dinkster/core'
 import {
@@ -16,6 +17,7 @@ import {
   type CanvasCornerMenu,
 } from '../../app/src/CanvasChrome.js'
 import { GRAPH_EDITOR_KIND } from '../../app/src/editors.js'
+import { createCoreLensRegistry } from '../../app/src/lenses.js'
 import { WorkflowQueueControl } from '../../app/src/WorkflowQueueControl.js'
 import type { LineageId } from '@dinkster/core'
 
@@ -46,11 +48,7 @@ const scene = {
   ] as const).map(([x1, y1, x2, y2, typeName]) => ({ from: { x: x1, y: y1 }, to: { x: x2, y: y2 }, typeName })),
 }
 
-const lenses = [
-  { id: 'standard', label: 'Standard', description: 'The standard graph editing view.' },
-  { id: 'types', label: 'Types', description: 'Emphasize pin and noodle data types.' },
-  { id: 'data', label: 'Data', description: 'Show recorded execution states and outputs on node bodies.' },
-]
+const lenses = createCoreLensRegistry().list()
 
 const defaultSwitches: Readonly<Record<string, boolean>> = {
   ...Object.fromEntries(MINIMAP_SWITCHES.map((item) => [item.id, true])),
@@ -133,6 +131,7 @@ function dismissOnOutside(cell: () => HTMLElement | undefined, isOpen: () => boo
 function CornerExampleCard(props: { readonly example: CornerExample }) {
   const [switches, setSwitches] = createSignal(props.example.switches ?? defaultSwitches)
   const [visible, setVisible] = createSignal(props.example.visible)
+  const [wiresShown, setWiresShown] = createSignal(true)
   const [menu, setMenu] = createSignal(props.example.menu)
   const [zoom, setZoom] = createSignal(scene.viewport.scale)
   const [hovered, setHovered] = createSignal(false)
@@ -147,11 +146,12 @@ function CornerExampleCard(props: { readonly example: CornerExample }) {
     })
   })
   return (
-    <figure ref={figure} class="dinkster-canvas-example" data-testid={`canvas-chrome-corner-${props.example.id}`}>
+    <><figure ref={figure} class="dinkster-canvas-example" data-testid={`canvas-chrome-corner-${props.example.id}`}>
       <div class="dinkster-canvas-example-stage dinkster-canvas-chrome-stage" data-shape="tall">
         <CanvasCornerControls
           size={props.example.size}
           minimapVisible={visible()}
+          namedWires={{ scope: props.example.id, shown: wiresShown(), disabled: false, onToggle: () => { setWiresShown((value) => !value); return undefined } }}
           settings={switches()}
           zoom={zoom()}
           menu={menu()}
@@ -171,7 +171,7 @@ function CornerExampleCard(props: { readonly example: CornerExample }) {
         />
       </div>
       <figcaption class="dinkster-metadata">{props.example.caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
@@ -179,14 +179,16 @@ interface ViewExample {
   readonly id: string
   readonly caption: string
   readonly lens: string
+  readonly count?: number
   readonly menu?: 'view' | 'lens'
 }
 
 const views: readonly ViewExample[] = [
-  { id: 'standard', lens: 'standard', caption: 'Standard lens: the view button shows the workflow icon; the lens button shows only the layers icon.' },
-  { id: 'types', lens: 'types', caption: 'Another lens on: the lens button names it in the accent color.' },
-  { id: 'view-menu', lens: 'standard', menu: 'view', caption: 'The view menu: Graph and App, then the named connections.' },
-  { id: 'lens-menu', lens: 'types', menu: 'lens', caption: 'The lens menu.' },
+  { id: 'standard', lens: 'standard', caption: 'Standard lens: the view button shows the workflow icon; the lens button names the lens.' },
+  { id: 'results', lens: 'data', caption: 'Another lens on: the lens button names it in the accent color.' },
+  { id: 'app-inputs', lens: 'exposure', count: 3, caption: 'App inputs: the lens button counts the fields and previews App view shows.' },
+  { id: 'view-menu', lens: 'standard', menu: 'view', caption: 'The view menu: Graph and App.' },
+  { id: 'lens-menu', lens: 'data', menu: 'lens', caption: 'The lens menu: an icon and a name per lens, and the one shortcut.' },
 ]
 
 function ViewExampleCard(props: { readonly example: ViewExample }) {
@@ -197,7 +199,7 @@ function ViewExampleCard(props: { readonly example: ViewExample }) {
   dismissOnOutside(() => figure, () => menu() !== undefined, '.canvas-view-controls', () => setMenu(undefined))
   const active = () => lenses.find((item) => item.id === lens()) ?? lenses[0]!
   return (
-    <figure ref={figure} class="dinkster-canvas-example" data-testid={`canvas-chrome-view-${props.example.id}`}>
+    <><figure ref={figure} class="dinkster-canvas-example" data-testid={`canvas-chrome-view-${props.example.id}`}>
       <div class="dinkster-canvas-example-stage dinkster-canvas-chrome-stage" data-shape={props.example.menu === undefined ? 'bar' : 'top'}>
         <div class="dinkster-canvas-chrome-toolbar">
           <CanvasViewControls
@@ -206,6 +208,7 @@ function ViewExampleCard(props: { readonly example: ViewExample }) {
             activeView={view()}
             appViewEnabled
             activeLens={active()}
+            activeLensCount={lens() === 'exposure' ? props.example.count : undefined}
             lenses={lenses}
             viewMenuOpen={menu() === 'view'}
             lensMenuOpen={menu() === 'lens'}
@@ -213,23 +216,22 @@ function ViewExampleCard(props: { readonly example: ViewExample }) {
             onToggleLensMenu={() => setMenu((value) => value === 'lens' ? undefined : 'lens')}
             onSelectView={(kind) => { setView(kind); setMenu(undefined) }}
             onSelectLens={(id) => { setLens(id); setMenu(undefined) }}
-            onSetAllNetsDisplay={() => undefined}
           />
         </div>
       </div>
       <figcaption class="dinkster-metadata">{props.example.caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
 const runs = [
-  { id: 'ready', canQueue: true, caption: 'Run keeps its green outline; the runs list beside it takes the subtle outline of the canvas bars.' },
-  { id: 'off', canQueue: false, caption: 'With nothing to run, only Run goes quiet: muted text, no fill. The runs list still works and keeps its look.' },
+  { id: 'ready', canQueue: true, caption: 'Run is the add button on its opaque teal fill; the runs list beside it is the ordinary neutral button, joined to Run as one bar.' },
+  { id: 'off', canQueue: false, caption: 'With nothing to run, Run takes the unavailable button look. The runs list still works and keeps its look.' },
 ] as const
 
 function RunExampleCard(props: { readonly example: (typeof runs)[number] }) {
   return (
-    <figure class="dinkster-canvas-example" data-testid={`canvas-chrome-run-${props.example.id}`}>
+    <><figure class="dinkster-canvas-example" data-testid={`canvas-chrome-run-${props.example.id}`}>
       <div class="dinkster-canvas-example-stage dinkster-canvas-chrome-stage" data-shape="bar">
         <div class="dinkster-canvas-chrome-toolbar" data-side="right">
           <WorkflowQueueControl
@@ -242,7 +244,7 @@ function RunExampleCard(props: { readonly example: (typeof runs)[number] }) {
         </div>
       </div>
       <figcaption class="dinkster-metadata">{props.example.caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 

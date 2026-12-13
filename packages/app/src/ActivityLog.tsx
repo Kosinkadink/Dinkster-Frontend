@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { activeLocale, formatDate } from '@dinkster/core'
-import { ProductLogRow, ProductMiddleText } from '@dinkster/ui'
+import { copyText, ProductCopyButton, ProductLogRow, ProductScrollbar } from '@dinkster/ui'
+import { ArrowDownToLine, CircleX } from 'lucide-solid'
 import type { AppLogEntry } from './app-state.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
@@ -26,6 +27,23 @@ export function LogTimestamp(props: { readonly timestamp: number }) {
       {timestamp()}
     </time>
   )
+}
+
+export function LogCopyButton(props: { readonly list: () => HTMLDivElement | undefined }) {
+  const message = useAppMessage()
+  const copy = () => {
+    const lines = Array.from(props.list()?.querySelectorAll('.dinkster-log-row') ?? [], (row) => {
+      const content = row.querySelector('.dinkster-log-message')!.cloneNode(true) as HTMLElement
+      const severity = content.querySelector('.dinkster-log-severity')
+      const level = severity?.textContent ?? message('executionLog.level.info')
+      severity?.remove()
+      return [row.querySelector('time')?.textContent, row.querySelector('.dinkster-log-source')?.textContent, level, content.textContent]
+        .map((value) => (value ?? '').replace(/\r?\n/g, '\\n')).join(' | ')
+    })
+    return copyText(lines.join('\n'))
+  }
+  return <ProductCopyButton data-log-copy="" data-testid="log-copy" label={message('log.copy')}
+    copiedLabel={message('log.copied')} copy={copy} />
 }
 
 export function ActivityLog(props: ActivityLogProps) {
@@ -95,9 +113,10 @@ export function ActivityLog(props: ActivityLogProps) {
             <Show when={filter !== 'all'}><span>{props.entries().filter((entry) => entry.severity === filter).length}</span></Show>
           </ProductButton>}</For>
         </div>
-        <Show when={props.onClear}><ProductButton variant="ghost" size="compact" class="log-clear" data-testid="logs-clear" onClick={props.onClear}>
+        <Show when={props.onClear}><ProductButton icon={CircleX} variant="ghost" size="compact" class="log-clear" data-testid="logs-clear" onClick={props.onClear}>
           {message('shell.action.clear')}
         </ProductButton></Show>
+        <Show when={entries().length > 0}><LogCopyButton list={() => list} /></Show>
       </div>
       <div
         class="activity-log-list dinkster-log-feed"
@@ -122,7 +141,7 @@ export function ActivityLog(props: ActivityLogProps) {
               </Show>
               <ProductLogRow
                 time={<LogTimestamp timestamp={entry.timestamp} />}
-                source={<ProductMiddleText text={entry.source} />}
+                source={entry.source}
                 {...(entry.severity === 'info' ? {} : { severity: { level: entry.severity === 'warn' ? 'warning' as const : 'error' as const, label: message(`executionLog.level.${entry.severity === 'warn' ? 'warning' : 'error'}`) } })}
               >{entry.message}</ProductLogRow>
             </>
@@ -130,8 +149,9 @@ export function ActivityLog(props: ActivityLogProps) {
           </For>
         </Show>
       </div>
+      <ProductScrollbar />
       <Show when={!followsTail() && entries().length > 0}>
-        <ProductButton variant="secondary" size="compact" class="execution-log-resume" data-testid="activity-log-resume" onClick={() => {
+        <ProductButton icon={ArrowDownToLine} variant="secondary" size="compact" class="execution-log-resume" data-testid="activity-log-resume" onClick={() => {
           setFollowsTail(true)
           followTail()
         }}>{message('executionLog.action.jumpLatest')}</ProductButton>

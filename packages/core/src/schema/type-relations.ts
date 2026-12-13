@@ -4,7 +4,21 @@
  * advisory; structural invariants are what document commands enforce.
  */
 
-import { canonicalTypeIdOf, cardinalityOf, listTypeId, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type Cardinality, type RecordField, type TypeExpr } from './model.js'
+import { canonicalTypeIdOf, cardinalityOf, listTypeId, outputsOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type Cardinality, type InputSpec, type NodeSchema, type OutputSpec, type RecordField, type TypeExpr } from './model.js'
+
+/** A file-to-file tap stays a file; a content tap selects the ordinary reader output. */
+export function fileTapOutput(input: InputSpec, target: TypeExpr | undefined, resolve: (type: string) => NodeSchema | undefined): OutputSpec | undefined {
+  const reader = input.fileReader
+  if (reader === undefined) return undefined
+  const element = target?.kind === 'list' ? target.element : target
+  if (element?.kind === 'concrete' && element.name === 'ASSET' || element?.kind === 'union' && element.names.includes('ASSET')) return undefined
+  const schema = resolve(reader.nodeType)
+  if (schema === undefined) return undefined
+  const outputs = outputsOf(schema)
+  const preferred = outputs.find((output) => output.id === reader.output)
+  if (preferred && (target === undefined || typesDirectlyCompatible(preferred.type, target))) return preferred
+  return outputs.find((output) => target !== undefined && typesDirectlyCompatible(output.type, target))
+}
 
 export const containsRecord = (type: TypeExpr): boolean => type.kind === 'record' ||
   ((type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') && containsRecord(type.element)) ||
@@ -93,10 +107,10 @@ export function catalogAdmittedTypeIds(source: string, to: TypeExpr, facts: Type
   return cardinalityOf(to) === 'scalar' && parseListTypeId(target) === undefined && facts.batchMerges.includes(target) && typesDirectlyCompatible(typeExprFromTypeId(target), to) ? [target] : []
 }
 
-/** A whole-list input lifts its declared element type only for a list source. */
-export const admittedInputType = (type: TypeExpr, acceptsList: boolean, sourceCardinality: Cardinality): TypeExpr =>
+/** A whole-list input selects its list element type only for a list source. */
+export const admittedInputType = (type: TypeExpr, acceptsList: boolean | string | undefined, sourceCardinality: Cardinality): TypeExpr =>
   acceptsList && type.kind !== 'list' && sourceCardinality === 'list'
-    ? { kind: 'list', element: type }
+    ? { kind: 'list', element: typeof acceptsList === 'string' ? { kind: 'concrete', name: acceptsList } : type }
     : type
 
 /**

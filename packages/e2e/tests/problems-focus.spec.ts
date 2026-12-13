@@ -10,7 +10,6 @@ test.beforeEach(async ({ page }, testInfo) => {
   await page.route('/system_stats', (route) =>
     route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }),
   )
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {
@@ -40,6 +39,98 @@ test.beforeEach(async ({ page }, testInfo) => {
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
   await openRailPanel(page, 'Problems')
+})
+
+test('Open subgraph problems use each occurrence outer input before entering', async ({ page }) => {
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'NumberSource', displayName: 'Number source', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }],
+    }])
+    return await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-occurrence-problems', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 5, nets: {}, reroutes: {}, nodes: {
+          image: { id: 'image', type: 'ProblemSource', values: {} },
+          number: { id: 'number', type: 'NumberSource', values: {} },
+          bad: { id: 'bad', type: '#body', title: 'Image detail', values: {} },
+          good: { id: 'good', type: '#body', title: 'Number detail', values: {} },
+        }, links: {
+          imageWire: { id: 'imageWire', from: { node: 'image', port: 'out' }, to: { node: 'bad', port: 'input' } },
+          numberWire: { id: 'numberWire', from: { node: 'number', port: 'out' }, to: { node: 'good', port: 'input' } },
+        } },
+        body: { id: 'body', name: 'Detail', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
+          nodes: { target: { id: 'target', type: 'ProblemTarget', values: {} } },
+          boundary: { body: [{ kind: 'input', id: 'input', binds: { kind: 'port', node: 'target', port: 'input' } }] } },
+      },
+      view: { graphs: { root: { nodes: {
+        image: { position: { x: 30, y: 50 } }, number: { position: { x: 30, y: 400 } },
+        bad: { position: { x: 350, y: 50 }, frame: { open: true } },
+        good: { position: { x: 350, y: 400 }, frame: { open: true } },
+      } }, body: { nodes: { target: { position: { x: 60, y: 80 } } } } } },
+    }, 'Occurrence problems')
+  })).toEqual([])
+  const panel = page.getByTestId('problems-panel')
+  const cause = panel.getByTestId('problem-box-line')
+  await expect(cause).toHaveCount(1)
+  await expect(cause).toContainText('Problem Source')
+  await expect.poll(() => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    return Object.fromEntries(renderer.getScene().nodes.filter((node) => node.source?.nodeId === 'target')
+      .map((node) => [node.source!.instancePath[0], renderer.getNodeBadgeLayout(node).map((entry) => entry.badge.id)]))
+  })).toMatchObject({ bad: expect.arrayContaining(['core.problem.error']), good: [] })
+  await expect(panel.getByRole('group', { name: 'Detail', exact: true })).toBeVisible()
+  await expect(panel.getByRole('group', { name: 'Problem Target', exact: true })).toHaveCount(0)
+  await page.screenshot({ path: evidencePath('open-subgraph-problems', 'open.png') })
+  const heading = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((entry) => entry.id === 'bad')!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: rect.left + viewport.x + (node.x + node.layout.width - 12) * viewport.scale,
+      y: rect.top + viewport.y + (node.y + 12) * viewport.scale }
+  })
+  await page.mouse.dblclick(heading.x, heading.y)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual(['bad'])
+  await expect(cause).toHaveCount(1)
+  await expect.poll(() => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((entry) => entry.id === 'target')!
+    return renderer.getNodeBadgeLayout(node).map((entry) => entry.badge.id)
+  })).toContain('core.problem.error')
+  await page.screenshot({ path: evidencePath('open-subgraph-problems', 'entered.png') })
+})
+
+test('Open subgraph declared rules list the inner cause once', async ({ page }) => {
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'LimitedNumber', displayName: 'Limited number', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'number', type: { kind: 'concrete', name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', options: {}, default: 1 } }],
+      validate: [{ check: { formula: 'number <= 6' }, message: 'Use a number no greater than six', fix: [] }],
+    }])
+    return await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-rule-problems', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
+          nodes: { box: { id: 'box', type: '#body', values: {} } } },
+        body: { id: 'body', name: 'Problem body', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
+          boundary: { body: [] }, nodes: { target: { id: 'target', type: 'LimitedNumber', values: { number: 9 } } } },
+      },
+      view: { graphs: { root: { nodes: { box: { frame: { open: true } } } } } },
+    }, 'Open rule problem')
+  })).toEqual([])
+  const panel = page.getByTestId('problems-panel')
+  const cause = panel.getByTestId('problem-box-line').filter({ hasText: 'Use a number no greater than six' })
+  await expect(cause).toHaveCount(1)
+  const inner = panel.getByRole('group', { name: 'Limited number', exact: true })
+  await expect(inner).toContainText('in Problem body')
+  await inner.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual(['box'])
+  await expect(cause).toHaveCount(1)
 })
 
 test('Show on canvas from a block menu centers and selects a warned node', async ({ page }) => {
@@ -95,11 +186,12 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
     ])
   })
   const panel = page.getByTestId('problems-panel')
+  await panel.locator('[data-group="run"] summary').click()
   const warning = panel.getByTestId('problem-box-line').filter({ hasText: 'Root output warning' })
   const global = panel.getByRole('group').filter({ hasText: 'Workflow-wide notice' })
   const root = panel.getByRole('group', { name: 'Root source', exact: true })
-  const first = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in First detail' })
-  const second = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in Second detail' })
+  const first = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'Inner rule failed in first' })
+  const second = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'Inner rule failed in second' })
   for (const occurrence of [undefined, first, second]) {
     if (occurrence !== undefined) {
       await occurrence.click({ button: 'right' })
@@ -111,20 +203,23 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
     await expect(warning).toHaveCount(1)
     await expect(root).toContainText('Root output warning')
     await expect(global).toHaveCount(1)
-    await expect(global.locator('.dinkster-problem-block-heading')).toHaveText('Workflow')
+    await expect(global.locator('strong')).toHaveText('Workflow')
     await expect(first).toContainText('Inner rule failed in first')
+    await expect(first).toContainText('in Detail pass')
     await expect(first).not.toContainText('Inner rule failed in second')
     await expect(second).toContainText('Inner rule failed in second')
+    await expect(second).toContainText('in Detail pass')
     await expect(second).not.toContainText('Inner rule failed in first')
-    await expect(first).toContainText('Definition rule failed')
-    await expect(second).toContainText('Definition rule failed')
+    const shared = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: '2 places' })
+    await expect(shared).toContainText('Definition rule failed')
+    await expect(panel.getByTestId('problem-box-line').filter({ hasText: 'Definition rule failed' })).toHaveCount(1)
   }
   await root.click()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual([])
   await expect(warning).toHaveCount(1)
 })
 
-test('Problems shows each declared rule once per occurrence and edits its intended field', async ({ page }) => {
+test('Problems groups shared rule causes and edits their intended fields', async ({ page }) => {
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     app.registerSchemas([{
@@ -168,10 +263,10 @@ test('Problems shows each declared rule once per occurrence and edits its intend
     ])
   })
   const panel = page.getByTestId('problems-panel')
-  const first = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in First detail' })
-  const second = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in Second detail' })
+  await panel.locator('[data-group="run"] summary').click()
+  const shared = panel.getByRole('group', { name: 'Inner source', exact: true })
   const root = panel.getByRole('group', { name: 'Root source', exact: true })
-  for (const [view, occurrence] of [['root', undefined], ['first', first], ['second', second], ['back-to-root', root]] as const) {
+  for (const [view, occurrence] of [['root', undefined], ['first', shared], ['back-to-root', root]] as const) {
     if (occurrence !== undefined) {
       await occurrence.click({ button: 'right' })
       await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
@@ -179,52 +274,48 @@ test('Problems shows each declared rule once per occurrence and edits its intend
         .toEqual(view === 'back-to-root' ? [] : [view])
       await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
     }
-    for (const block of [first, second]) {
-      const lines = block.getByTestId('problem-box-line')
-      await expect(lines).toHaveCount(3)
-      await expect(lines.filter({ hasText: 'w: Use a smaller even value' })).toHaveCount(2)
-      await expect(lines.filter({ hasText: 'h: Use a smaller even value' })).toHaveCount(1)
-      await expect(block.getByRole('button', { name: 'Edit field', exact: true })).toHaveCount(3)
-    }
+    await expect(shared).toHaveCount(1)
+    await expect(shared).toContainText('2 places')
+    const lines = shared.getByTestId('problem-box-line')
+    await expect(lines).toHaveCount(2)
+    await expect(lines.filter({ hasText: 'w Use a smaller even value' })).toHaveCount(1)
+    await expect(lines.filter({ hasText: 'h Use a smaller even value' })).toHaveCount(1)
+    await expect(shared.getByRole('button', { name: 'Edit field', exact: true })).toHaveCount(2)
     await expect(root.getByTestId('problem-box-line')).toHaveCount(1)
     await expect(panel).toContainText('Workflow information')
     const tabBadge = page.getByTestId('dock-zone-right').locator('[role="tab"][data-tab-id="problems"]').getByTestId('panel-indicator')
     const regionBadge = page.getByTestId('rail-toggle').getByTestId('panel-indicator')
     for (const badge of [tabBadge, regionBadge]) {
-      await expect(badge.locator('[aria-hidden="true"]')).toHaveText('7')
+      await expect(badge.locator('[aria-hidden="true"]')).toHaveText('3')
       await expect(badge).toHaveAttribute('data-severity', 'error')
     }
-    await expect(page.getByTestId('status-problems')).toHaveText('7 problems')
+    await expect(page.getByTestId('status-problems')).toHaveText('3 problems')
     await expect(page.getByTestId('status-problems')).toHaveAttribute('data-severity', 'error')
     const refusal = page.locator('.dinkster-toast-message[data-kind="error"]').filter({ hasText: 'Run refused' })
-    await expect(refusal.locator('.dinkster-toast-detail')).toHaveText('7 problems')
+    await expect(refusal.locator('.dinkster-toast-detail')).toHaveText('3 problems')
     await page.screenshot({ path: evidencePath('problems-rule-causes', `${view}.png`) })
   }
   const input = page.getByTestId('widget-editor').locator('input')
-  for (const [instance, block] of [['first', first], ['second', second]] as const) {
-    for (const [field, value] of [['w', '9'], ['h', '11']] as const) {
-      for (const start of [root, instance === 'first' ? second : first]) {
-        await start.click({ button: 'right' })
-        await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
-        if (field === 'w') await page.evaluate(async () => {
-          const app = window.__dinksterTest!.app
-          await app.dispatchTo(app.activeTab()!, { command: 'view.setSectionCollapsed',
-            params: { graphId: 'inner', nodeId: 'target', sectionId: 'size', collapsed: true } })
-        })
-        const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))
-        await block.getByTestId('problem-box-line').filter({ hasText: `${field}: Use a smaller even value` })
-          .first().getByRole('button', { name: 'Edit field', exact: true }).click()
-        await expect(input).toBeFocused()
-        await expect(input).toHaveValue(value)
-        await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual([instance])
-        expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))).toBe(before)
-        await expect(panel).not.toContainText('This stored asset has no editable ASSET row')
-        await page.screenshot({ path: evidencePath('problems-field-editor', `${instance}-${field}-${start === root ? 'root' : 'other'}.png`) })
-        await input.press('Escape')
-      }
-    }
+  for (const [field, value] of [['w', '9'], ['h', '11']] as const) {
+    await root.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
+    if (field === 'w') await page.evaluate(async () => {
+      const app = window.__dinksterTest!.app
+      await app.dispatchTo(app.activeTab()!, { command: 'view.setSectionCollapsed',
+        params: { graphId: 'inner', nodeId: 'target', sectionId: 'size', collapsed: true } })
+    })
+    const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))
+    await shared.getByTestId('problem-box-line').filter({ hasText: `${field} Use a smaller even value` })
+      .first().getByRole('button', { name: 'Edit field', exact: true }).click()
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue(value)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual(['first'])
+    expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))).toBe(before)
+    await expect(panel).not.toContainText('This stored asset has no editable ASSET row')
+    await page.screenshot({ path: evidencePath('problems-field-editor', `shared-${field}.png`) })
+    await input.press('Escape')
   }
-  await first.getByTestId('problem-box-line').filter({ hasText: 'w: Use a smaller even value' })
+  await shared.getByTestId('problem-box-line').filter({ hasText: 'w Use a smaller even value' })
     .first().getByRole('button', { name: 'Edit field', exact: true }).click()
   await expect(input).toBeFocused()
   await input.fill('4')
@@ -260,7 +351,8 @@ test('a link-only problem selects and centers the anchored link', async ({ page 
       message: 'Target input: connected types do not match', anchor: { link: 'bad' },
     }])
   })
-  await page.getByTestId('problems-panel').getByRole('group')
+  await page.getByTestId('problems-panel').locator('[data-group="run"] summary').click()
+  await page.getByTestId('problems-panel').getByRole('group', { name: 'Workflow', exact: true })
     .filter({ hasText: 'Target input: connected types do not match' }).click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-link-selection', '1')
   await expect.poll(() => page.evaluate(() => {
@@ -313,8 +405,9 @@ test('Problems locale, text selection, Copy details, and canvas activation remai
   })
 
   const panel = page.getByTestId('problems-panel')
-  const error = panel.getByRole('group', { name: 'Problem Source' })
-  const warning = panel.getByRole('group', { name: 'Problem Target' })
+  await panel.locator('[data-group="run"] summary').click()
+  const error = panel.locator('[data-group="run"]').getByRole('group', { name: 'Problem Source' })
+  const warning = panel.locator('[data-group="run"]').getByRole('group', { name: 'Problem Target' })
   await expect(error).toContainText('A long selectable browser proof error message.')
   await expect(warning).toContainText('Warning with nested guidance.')
   // Codes, hints and tracebacks are for bug reports: Copy details carries them, the panel does not draw them.
@@ -347,25 +440,23 @@ test('Problems locale, text selection, Copy details, and canvas activation remai
   const objectInfoRequestsBeforeLocaleChange = objectInfoRequests
   const diagnosticRequestsBeforeLocaleChange = diagnosticRequests
   const localeModule = await (await request.get('/src/locale.ts')).text()
-  const i18nModule = localeModule.match(/from "([^"]*packages\/core\/src\/index\.ts)"/)?.[1]
+  const i18nModule = localeModule.match(/import \{[^}]*\bregisterCatalog\b[^}]*\} from "([^"]+)"/)?.[1]
   expect(i18nModule).toBeDefined()
   await page.evaluate(async ({ i18nModule }) => {
     const { registerCatalog, setLocale } = await import(i18nModule)
     registerCatalog('de-DE', {
       'shell.panel.problems.title': '[Probleme]',
-      'problems.scope.workflow': '[Arbeitsablauf]',
-      'problems.scope.selection': '[Auswahl]',
       'problems.action.showOnCanvas': '[Auf Leinwand zeigen]',
       'problems.action.copyDetails': '[Details kopieren]',
     })
     setLocale('de-DE')
   }, { i18nModule: new URL(i18nModule!, page.url()).href })
-  await expect(panel.getByRole('radio', { name: '[Arbeitsablauf]' })).toBeChecked()
-  await expect(panel.getByRole('radio', { name: '[Auswahl]' })).toBeVisible()
+  await expect(panel).toHaveAttribute('aria-label', '[Probleme]')
   await expect(panel).toHaveAttribute('data-locale-identity', 'panel')
   await expect(error).toHaveAttribute('data-locale-identity', 'error')
   await expect(error).toContainText('A long selectable browser proof error message.')
-  await expect(panel).toContainText('raw-pack: RawNode - raw compatibility refusal')
+  await expect(panel).toContainText('raw-pack: raw compatibility refusal')
+  await expect(panel).not.toContainText('RawNode')
   await expect.poll(() => page.evaluate(() => document.getSelection()?.toString() ?? '')).toContain('A long selectable browser proof error message.')
   await page.waitForTimeout(50)
   expect(objectInfoRequests).toBe(objectInfoRequestsBeforeLocaleChange)
@@ -399,6 +490,7 @@ test('Problems locale, text selection, Copy details, and canvas activation remai
 })
 
 test('pointing at a pin with a problem opens nothing; the message is in the node\'s box', async ({ page }) => {
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'target'))).toBe(true)
   const point = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'target')!
@@ -418,7 +510,19 @@ test('pointing at a pin with a problem opens nothing; the message is in the node
     }
   })
   await page.mouse.move(point.x, point.y)
-  await expect(page.getByTestId('app-tooltip')).toContainText('Input: input', { timeout: 1_500 })
+  await expect(page.getByTestId('app-tooltip')).toContainText('input', { timeout: 1_500 })
+  await expect(page.getByTestId('app-tooltip')).toContainText('INT')
   await expect(page.getByTestId('app-tooltip')).not.toContainText('cannot feed')
   await expect(page.getByTestId('problem-box')).toHaveCount(0)
+})
+
+test('a clicked Problems tab shows no focus ring; keyboard focus does', async ({ page }) => {
+  const tab = page.getByTestId('dock-zone-right').locator('[role="tab"][data-tab-id="problems"]')
+  await tab.click()
+  await expect(tab).toBeFocused()
+  await expect(tab).toHaveCSS('outline-style', 'none')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowRight')
+  await expect(tab).toBeFocused()
+  await expect(tab).toHaveCSS('outline-style', 'solid')
 })

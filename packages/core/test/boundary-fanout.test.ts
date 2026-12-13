@@ -601,13 +601,6 @@ describe('boundary.addBinding / boundary.removeBinding', () => {
     }
   })
 
-  it('addBinding rejects an item whose primary is not a port (boundary.bindKind)', () => {
-    const store = makeStore({ id: 'in', binds: { kind: 'unbound', type: { kind: 'wildcard' } } })
-    const out = store.dispatch({ command: 'boundary.addBinding', params: params('s2') })
-    expect(out.ok).toBe(false)
-    if (!out.ok) expect(out.diagnostics.some((e) => e.code === 'boundary.bindKind')).toBe(true)
-  })
-
   it('removeBinding prunes one target; removing the last drops the alsoBinds key entirely', () => {
     const store = makeStore({ id: 'in', binds: bind('s1', 'in'), alsoBinds: [bind('s2', 'in'), bind('s3', 'in')] })
     expect(store.dispatch({ command: 'boundary.removeBinding', params: params('s2') }).ok).toBe(true)

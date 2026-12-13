@@ -1,20 +1,25 @@
 import { executionDetails, expect, nativeTest as test, type Page, chooseRunScope } from './fixtures.js'
 
-const pointOn = (page: Page, nodeId: string, part: 'header' | 'section' | 'widget' | 'input' | 'output') =>
-  page.evaluate(({ nodeId, part }) => {
+const pointOn = async (page: Page, nodeId: string, part: 'header' | 'section' | 'widget' | 'input' | 'output') => {
+  const point = await page.waitForFunction(({ nodeId, part }) => {
     const renderer = window.__dinksterTest!.renderer!, viewport = renderer.getViewport()
-    const node = renderer.getScene().nodes.find((item) => item.id === nodeId)!
+    const node = renderer.getScene().nodes.find((item) => item.id === nodeId)
+    if (node === undefined) return undefined
     const rect = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
     let x = node.x + node.layout.width / 2, y = node.y + node.layout.headerHeight / 2
     if (part === 'section' || part === 'widget') {
-      const row = node.layout.rows.find((item) => item.kind === part)!
+      const row = node.layout.rows.find((item) => item.kind === part)
+      if (row === undefined) return undefined
       y = node.y + row.y + row.height / 2
     } else if (part === 'input' || part === 'output') {
-      const pin = node.layout.pins.find((item) => !item.widgetTap && item.direction === (part === 'input' ? 'in' : 'out'))!
+      const pin = node.layout.pins.find((item) => !item.widgetTap && item.direction === (part === 'input' ? 'in' : 'out'))
+      if (pin === undefined) return undefined
       x = node.x + (part === 'input' ? 0 : node.layout.width); y = node.y + pin.y
     }
     return { x: rect.left + x * viewport.scale + viewport.x, y: rect.top + y * viewport.scale + viewport.y }
   }, { nodeId, part })
+  return await point.jsonValue() as { x: number; y: number }
+}
 
 const arrangement = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n0!)
 const graph = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0)
@@ -26,6 +31,50 @@ const openRun = async (page: Page) => {
   await expect(page.getByTestId('frozen-banner')).toBeVisible()
   await identityViewport(page)
 }
+
+test('dimmed node bodies hide wires passing behind them', async ({ page }) => {
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app, run = [...app.store.executions.get().values()][0]!
+    app.store.apply({ kind: 'completed', execution: run.ref, timestamp: Date.now() })
+  })
+  await openRun(page)
+  await expect.poll(() => page.evaluate(() => [...window.__dinksterTest!.renderer!.getInactiveNodes() ?? []])).toEqual(['n2'])
+  const changedPixels = await page.evaluate(() => {
+    const handle = window.__dinksterTest!.renderer!
+    const renderer = handle as typeof handle & {
+      setScene(scene: ReturnType<typeof handle.getScene>): void
+      setInactiveNodes(nodes: ReadonlySet<string> | undefined): void
+      setScopeHighlight(scope: { nodes: ReadonlySet<string>; reroutes: ReadonlySet<string> } | undefined): void
+      renderNow(): void
+    }
+    const original = renderer.getScene()
+    const nodes = original.nodes.map((node) => node.id === 'n2' ? { ...node, x: 310, y: 175 } : node)
+    const scene = { ...original, nodes }
+    const node = nodes.find((entry) => entry.id === 'n2')!
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="graph-canvas"]')!
+    const ratio = canvas.width / canvas.clientWidth
+    const read = () => canvas.getContext('2d')!.getImageData(
+      Math.round((node.x + 10) * ratio), Math.round((node.y + 10) * ratio),
+      Math.floor((node.layout.width - 20) * ratio), Math.floor((node.layout.height - 20) * ratio),
+    ).data
+    const differences: number[] = []
+    for (const scope of [false, true]) {
+      renderer.setInactiveNodes(scope ? undefined : new Set(['n2']))
+      renderer.setScopeHighlight(scope ? { nodes: new Set(['n0', 'n1']), reroutes: new Set() } : undefined)
+      renderer.setScene(scene)
+      renderer.renderNow()
+      const wired = read()
+      renderer.setScene({ ...scene, links: [] })
+      renderer.renderNow()
+      const unwired = read()
+      differences.push(wired.reduce((count, value, index) => count + Number(value !== unwired[index]), 0))
+    }
+    renderer.setScene(original)
+    renderer.setScopeHighlight(undefined)
+    return differences
+  })
+  expect(changedPixels).toEqual([0, 0])
+})
 
 test.beforeEach(async ({ page }) => {
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503, json: {} }))
@@ -80,11 +129,17 @@ test('frozen layout is temporary, edits are refused, and copies keep the arrange
   })
   await openRun(page)
   await expect(frozenTab(page).locator('svg.lucide-snowflake')).toBeVisible()
-  // Named by the workflow and the time the run was queued; the job id and state are in the tooltip.
+  // Named by the workflow and the time the run was queued; the state is in the tooltip.
   const queuedAt = await page.evaluate(() => [...window.__dinksterTest!.app.store.executions.get().values()][0]!.queuedAt)
   const clock = (at: Date) => `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
   await expect(frozenTab(page).locator('.tab-title')).toHaveText(`Portrait, ${clock(new Date(queuedAt))}`)
-  await expect(frozenTab(page).getByRole('tab')).toHaveAttribute('data-tooltip-label', 'Frozen run frozen-p, completed')
+  await expect(frozenTab(page).getByRole('tab')).toHaveAttribute('data-tooltip-label', 'Frozen run, completed')
+  await frozenTab(page).getByRole('tab').hover()
+  await expect(page.getByTestId('app-tooltip')).toContainText('Frozen run, completed')
+  await expect(page.getByTestId('app-tooltip').locator('img')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('frozen-tab-tooltip.png') })
+  await page.mouse.move(1100, 700)
+  await expect(page.getByTestId('app-tooltip')).toBeHidden()
   // A frozen tab has no Run button; its run list stays.
   await expect(page.getByTestId('queue-button')).toHaveCount(0)
   await expect(page.getByTestId('workflow-queue-toggle')).toBeVisible()
@@ -153,7 +208,7 @@ test('frozen layout is temporary, edits are refused, and copies keep the arrange
   await expect(editor).toBeVisible()
   await editor.fill('768')
   await editor.press('Enter')
-  expect((await graph(page))!.nodes.n0!.values.width).toBe(768)
+  await expect.poll(async () => (await graph(page))!.nodes.n0!.values.width).toBe(768)
   await page.screenshot({ path: info.outputPath('frozen-open-as-copy.png') })
 
   await liveTab(page).click()
@@ -243,6 +298,7 @@ test('queued and running jobs open frozen and follow only their submitted snapsh
   const editor = page.getByTestId('widget-editor').locator('input').first()
   await editor.fill('256')
   await editor.press('Enter')
+  await expect.poll(async () => (await graph(page))!.nodes.n0!.values.width).toBe(256)
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app, run = [...app.store.executions.get().values()][0]!
     app.store.apply({ kind: 'started', execution: run.ref, timestamp: Date.now() })

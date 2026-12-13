@@ -50,6 +50,7 @@ import {
 } from '../format/document.js'
 import {
   asGraphDefId,
+  asNodeId,
   asPortId,
   isPortEndpoint,
   isRerouteRef,
@@ -67,7 +68,7 @@ import {
 } from '../ids.js'
 import { companionSourcesOf } from '../companion.js'
 import { subgraphDefIdOf } from '../invariants.js'
-import { buildRerouteIndex, rerouteDriverOf, rerouteInputTargets, type RerouteIndex, type TraceVia } from '../reroute.js'
+import { buildRerouteIndex, rerouteDriverOf, rerouteInputTargets, traceEndpointAll, type RerouteIndex, type TraceVia } from '../reroute.js'
 import { effectivePrimitiveSpec, explicitPrimitiveDefault, explicitPrimitiveLimits, primitiveOf, withPrimitiveValue, type EffectivePrimitiveSpec, type FedField } from '../primitive.js'
 import { buildBypassCandidates, matchBypassInput } from './bypass.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../schema/derive-boundary.js'
@@ -98,8 +99,11 @@ import {
   DINKSTER_GRAPH_FEATURE_ABSENT_INPUT,
   DINKSTER_GRAPH_FEATURE_DECIMAL_INT,
   DINKSTER_GRAPH_FEATURE_REGIONS,
+  DINKSTER_GRAPH_FEATURE_SEED_FIELDS,
   DINKSTER_GRAPH_FEATURE_TYPED_LITERAL,
   DINKSTER_REGION_PSEUDO_NODE,
+  DINKSTER_SEEDS_PSEUDO_NODE,
+  asDinksterLink,
   parseDecimalIntegerWire,
   parseTypedLiteralWire,
   typeExprToDinksterWire,
@@ -131,13 +135,18 @@ import type {
   SelectorChoice,
 } from './artifact.js'
 import { semanticHashOf } from './hash.js'
-import { effectiveOccurrenceTopology, type EffectiveLinkIdentity } from './effective-topology.js'
-import { occurrenceTypeSolver } from './occurrence-solve.js'
+import { effectiveOccurrenceTopology, regionUntilSource, type EffectiveLinkIdentity } from './effective-topology.js'
+import { estimatedListCountValues, occurrenceTypeSolver, type ListCountChoices, type OccurrenceListCountEstimate } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
+import { fileRowLiteralType, isUpstreamSpec } from '../schema/model.js'
+import { findUpstreamSetting } from '../upstream-settings.js'
+import { fileTapOutput } from '../schema/type-relations.js'
 
 // ---------------------------------------------------------------------------
 // Schema resolution over a document (backend types + '#<defId>' boundaries)
 // ---------------------------------------------------------------------------
+
+const resolverDocuments = new WeakMap<SchemaResolver, WorkflowDocument>()
 
 /**
  * Wrap a backend-schema resolver so subgraph-instance types ('#<defId>')
@@ -145,6 +154,7 @@ import { boundaryItems } from '../format/document.js'
  * per document instance; create a fresh resolver when the document changes.
  */
 export function documentResolver(doc: WorkflowDocument, base: SchemaResolver): SchemaResolver {
+  if (resolverDocuments.get(base) === doc) return base
   const cache = new Map<string, NodeSchema | undefined>()
   const resolve: SchemaResolver = Object.assign(
     (nodeType: string) => {
@@ -166,6 +176,7 @@ export function documentResolver(doc: WorkflowDocument, base: SchemaResolver): S
       ...(base.typeAcceptance === undefined ? {} : { typeAcceptance: base.typeAcceptance }),
     }
   )
+  resolverDocuments.set(resolve, doc)
   return resolve
 }
 
@@ -180,24 +191,44 @@ export type DocumentPrimitiveResolver = (
   instancePath?: readonly NodeId[],
 ) => EffectivePrimitiveSpec | undefined
 
-export function documentPrimitiveResolver(doc: WorkflowDocument, base: SchemaResolver): DocumentPrimitiveResolver {
+const fedConsumers = new WeakMap<ReturnType<typeof occurrenceTypeSolver>, WeakMap<SchemaResolver, readonly FedConsumer[]>>()
+
+export function documentPrimitiveResolver(
+  doc: WorkflowDocument,
+  base: SchemaResolver,
+  typeSolver = occurrenceTypeSolver(doc, base),
+): DocumentPrimitiveResolver {
   const resolve = documentResolver(doc, base)
+  // The fields primitives feed are found by compiling the whole workflow, once for all readers given the same solver.
+  const fedFields = (): readonly FedConsumer[] => {
+    let known = fedConsumers.get(typeSolver)
+    if (known === undefined) fedConsumers.set(typeSolver, known = new WeakMap())
+    let found = known.get(base)
+    if (found === undefined) known.set(base, found = compileImpl({ query: 'fedFields', document: doc, resolve: base }, true, typeSolver).consumers)
+    return found
+  }
   let consumers: readonly FedConsumer[] | undefined
   const cache = new Map<string, EffectivePrimitiveSpec | undefined>()
+  // One trace of a graph's wires serves every primitive in it.
+  const arrivingIn = new Map<GraphDef, ReturnType<typeof companionSourcesOf>>()
   const resolvePrimitive: DocumentPrimitiveResolver = (graphId, node, instancePath) => {
     const schema = resolve(node.type)
     const shape = schema && primitiveOf(schema)
     if (!shape) return undefined
     const key = JSON.stringify([graphId, node.id, instancePath ?? null])
     if (cache.has(key)) return cache.get(key)
-    consumers ??= compileImpl({ query: 'fedFields', document: doc, resolve: base }, true).consumers
+    consumers ??= fedFields()
     const samePath = (path: readonly NodeId[]): boolean =>
       instancePath === undefined || JSON.stringify(path) === JSON.stringify(instancePath)
     const fed = new Map<string, FedField>()
+    const paths = new Map<string, readonly NodeId[]>()
     for (const consumer of consumers) {
-      const reaches = consumer.sources.some((source) => 'occurrence' in source && source.graph === graphId &&
+      const sources = consumer.sources.filter((source) => 'occurrence' in source && source.graph === graphId &&
         source.occurrence.node === node.id && source.valueKey === shape.value.id && samePath(source.occurrence.instancePath))
-      if (!reaches) continue
+      if (sources.length === 0) continue
+      for (const source of sources) {
+        if ('occurrence' in source) paths.set(JSON.stringify(source.occurrence.instancePath), source.occurrence.instancePath)
+      }
       const storedValue = doc.graphs[consumer.terminal.graph]?.nodes[consumer.terminal.occurrence.node]?.values[consumer.terminal.valueKey]
       fed.set(JSON.stringify([consumer.terminal.graph, occurrenceKey(consumer.terminal.occurrence), consumer.terminal.valueKey]),
         { name: `${consumer.ref.node}.${consumer.input.displayName ?? consumer.input.id}`, input: consumer.input,
@@ -206,9 +237,11 @@ export function documentPrimitiveResolver(doc: WorkflowDocument, base: SchemaRes
     // A limit field holds its typed-in value, or the one its wire brings
     // when that is known before the run, such as another primitive's.
     const def = doc.graphs[graphId]
-    const arriving = def === undefined ? undefined : companionSourcesOf(def, undefined, undefined, resolve).get(node.id)
-    const wired = (inputId: string): boolean => def !== undefined && Object.values(def.links).some((link) =>
-      isPortEndpoint(link.to) && link.to.node === node.id && link.to.port === inputId)
+    let sources = def === undefined ? undefined : arrivingIn.get(def)
+    if (def !== undefined && sources === undefined) arrivingIn.set(def, sources = companionSourcesOf(def, undefined, undefined, resolve))
+    const arriving = sources?.get(node.id)
+    const wired = (inputId: string): boolean => def !== undefined &&
+      buildRerouteIndex(def).inputDriverOf.has(portRefKey({ node: node.id, port: asPortId(inputId) }))
     const limitValue = (inputId: string): Json | undefined => {
       const source = arriving?.get(inputId)
       if (source !== undefined) return source.kind === 'literal' ? source.value : undefined
@@ -258,7 +291,16 @@ export function documentPrimitiveResolver(doc: WorkflowDocument, base: SchemaRes
     for (const limit of ['min', 'max'] as const) {
       if (explicit[limit] !== undefined) explicit[limit] = Math.min(max, Math.max(min, explicit[limit]))
     }
-    const effective = effectivePrimitiveSpec(node.id, shape,
+    let effectiveShape = shape
+    if (shape.value.widget === undefined && shape.value.type.kind !== 'concrete' &&
+      ![...fed.values()].some(({ input }) => input.widget !== undefined)) {
+      const types = [...paths.values()].map((path) => typeSolver.solve(graphId, path)?.result.portTypeOf(node.id, 'output', shape.output.id))
+      const type = types[0]
+      if (type !== undefined && canonicalTypeIdOf(type) !== undefined && types.every((other) => other !== undefined && canonicalTypeIdOf(other) === canonicalTypeIdOf(type))) {
+        effectiveShape = { ...shape, value: { ...shape.value, type } }
+      }
+    }
+    const effective = effectivePrimitiveSpec(node.id, effectiveShape,
       [...fed.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, field]) => field),
       explicit, explicitPrimitiveDefault(shape, limitValue) ?? explicitDefault)
     cache.set(key, effective)
@@ -278,9 +320,116 @@ export function documentNodeResolver(
   doc: WorkflowDocument,
   base: SchemaResolver,
   resolvePrimitive?: DocumentPrimitiveResolver,
-): DocumentNodeResolver {
+): DocumentNodeResolver & {
+  /** Why a subgraph node's own interface did not derive; empty when it did or the node is not a subgraph. */
+  readonly failureOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]) => readonly Diagnostic[]
+  /** Includes the known controls of an incomplete region without making it executable. */
+  readonly displayOf: DocumentNodeResolver
+} {
   const definitionResolve = documentResolver(doc, base)
-  const cache = new Map<string, NodeSchema | undefined>()
+  const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly displaySchema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
+  const checkingAbsence = new Set<string>()
+  const graphIndices = new Map<GraphDef, { reroutes: RerouteIndex; connectivity: ReturnType<typeof buildGraphConnectivity> }>()
+  const incomingOf = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined) => {
+    const graph = doc.graphs[graphId]
+    if (graph === undefined) return []
+    const owner = instancePath?.at(-1)
+    const topology = owner === undefined ? undefined : effectiveOccurrenceTopology(doc, definitionResolve, {
+      instancePath: instancePath!.slice(0, -1), node: owner,
+    })
+    return topology === undefined ? [
+      ...Object.values(graph.links).filter((link) => isPortEndpoint(link.to) && link.to.node === node.id)
+        .map((link) => ({ port: (link.to as PortRef).port, from: { graphId, instancePath, endpoint: link.from } })),
+      ...Object.values(graph.nets).flatMap((net) => net.sinks.filter((sink) => sink.node === node.id)
+        .map((sink) => ({ port: sink.port, from: { graphId, instancePath, endpoint: net.source as LinkEndpoint } }))),
+    ] : [...topology.links, ...topology.projectedParentLinks].flatMap((link) =>
+      link.to.graphId === graphId && isPortEndpoint(link.to.endpoint) && link.to.endpoint.node === node.id
+        ? [{ port: link.to.endpoint.port, from: link.from }] : [])
+  }
+  const inputMayBeAbsent = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, ports?: ReadonlySet<string>): boolean => {
+    const graph = doc.graphs[graphId]
+    const key = JSON.stringify([graphId, node.id, instancePath, ports === undefined ? undefined : [...ports]])
+    if (graph === undefined || checkingAbsence.has(key)) return false
+    checkingAbsence.add(key)
+    try {
+      const sources = incomingOf(graphId, node, instancePath).filter((link) => ports === undefined || ports.has(link.port)).map((link) => link.from)
+      return sources.some((source) => {
+        const sourceGraph = doc.graphs[source.graphId]
+        if (sourceGraph === undefined) return false
+        let indices = graphIndices.get(sourceGraph)
+        if (indices === undefined) {
+          indices = { reroutes: buildRerouteIndex(sourceGraph), connectivity: buildGraphConnectivity(sourceGraph) }
+          graphIndices.set(sourceGraph, indices)
+        }
+        return traceEndpointAll(sourceGraph, source.endpoint, indices.reroutes).some((trace) => {
+          if (trace.kind !== 'output') return false
+          const producer = sourceGraph.nodes[trace.ref.node]
+          if (producer === undefined) return false
+          if (producer.mode === 'muted') return true
+          const schema = resolveNode(source.graphId, producer, source.instancePath)
+          if (schema === undefined) return false
+          const elaborated = elaborateInterface(schema, producer, indices.connectivity(producer.id))
+          const outputs = elabOutputsOf(elaborated).filter((output) => output.wireable !== false)
+          const outputIndex = outputs.findIndex((output) => output.address.port === trace.ref.port)
+          const output = outputs[outputIndex]
+          if (output === undefined) return false
+          if (producer.mode === 'bypassed') {
+            const incoming = incomingOf(source.graphId, producer, source.instancePath)
+            const candidates = buildBypassCandidates(elabInputsOf(elaborated), (input) =>
+              incoming.some((link) => link.port === input.address.port) ? input.address.port : undefined)
+            const selected = matchBypassInput({ index: outputIndex, type: output.spec.type }, candidates)
+            return selected !== undefined && inputMayBeAbsent(source.graphId, producer, source.instancePath, new Set([selected.driver]))
+          }
+          if (output.spec.optional === true) return true
+          const skippedInputs = new Set(elabInputsOf(elaborated).filter((input) => effectiveAbsentPolicy(input.spec) === 'skip').map((input) => input.address.port))
+          return skippedInputs.size > 0 && inputMayBeAbsent(source.graphId, producer, source.instancePath, skippedInputs)
+        })
+      })
+    } finally {
+      checkingAbsence.delete(key)
+    }
+  }
+  const derive = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, defId: string) => {
+    const def = doc.graphs[defId]
+    const exposedKinds = Object.fromEntries(boundaryItems(def?.boundary, 'inputs').flatMap((item) => {
+      const selected = node.dynamic?.[item.id]?.selected
+      return item.binds.kind === 'port' && !item.alsoBinds?.length && selected !== undefined
+        ? [[item.id, { selected }]] : []
+    }))
+    const key = JSON.stringify([graphId, node.id, instancePath, exposedKinds])
+    const cached = cache.get(key)
+    if (cached !== undefined) return cached
+    if (!def) {
+      const missing = { schema: undefined, displaySchema: undefined, diagnostics: [] }
+      cache.set(key, missing)
+      return missing
+    }
+    const childPath = instancePath === undefined ? undefined : [...instancePath, node.id]
+    const projected = Object.keys(exposedKinds).length === 0 ? undefined
+      : projectConstructs(def, { values: {}, dynamic: exposedKinds }, (inner) => resolveNode(def.id, inner, childPath))
+    const effectiveDef = projected === undefined || projected.dynamic.size === 0 ? def : {
+      ...def,
+      nodes: Object.fromEntries(Object.entries(def.nodes).map(([id, inner]) => [id, {
+        ...inner,
+        ...(projected.dynamic.has(inner.id) ? { dynamic: projected.dynamic.get(inner.id)! } : {}),
+      }])),
+    }
+    const derived = deriveBoundarySchema(
+      effectiveDef,
+      definitionResolve,
+      node.region,
+      (inner) => resolveNode(def.id, inner, childPath),
+      node.region?.kind === 'repeat' && regionUntilSource(doc, { instancePath: instancePath ?? [], node: node.id }) !== undefined,
+      node.region !== undefined && inputMayBeAbsent(graphId, node, instancePath),
+    )
+    const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
+    const effective = shape && resolvePrimitive(graphId, node, instancePath)
+    const result = { schema: shape && effective ? withPrimitiveValue(derived.schema!, shape, effective) : derived.schema,
+      displaySchema: derived.displaySchema,
+      diagnostics: derived.schema === undefined ? derived.diagnostics.filter((d) => d.severity === 'error') : [] }
+    cache.set(key, result)
+    return result
+  }
   const resolveNode: DocumentNodeResolver = (graphId, node, instancePath) => {
     const defId = subgraphDefIdOf(node.type)
     if (defId === undefined) {
@@ -289,27 +438,20 @@ export function documentNodeResolver(
       const effective = shape && resolvePrimitive(graphId, node, instancePath)
       return shape && effective ? withPrimitiveValue(schema, shape, effective) : schema
     }
-    const key = JSON.stringify([graphId, node.id, instancePath])
-    if (cache.has(key)) return cache.get(key)
-    const def = doc.graphs[defId]
-    if (!def) {
-      cache.set(key, undefined)
-      return undefined
-    }
-    const childPath = instancePath === undefined ? undefined : [...instancePath, node.id]
-    const derived = deriveBoundarySchema(
-      def,
-      definitionResolve,
-      node.region,
-      (inner) => resolveNode(def.id, inner, childPath),
-    )
-    const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
-    const effective = shape && resolvePrimitive(graphId, node, instancePath)
-    const schema = shape && effective ? withPrimitiveValue(derived.schema!, shape, effective) : derived.schema
-    cache.set(key, schema)
-    return schema
+    return derive(graphId, node, instancePath, defId).schema
   }
-  return resolveNode
+  return Object.assign(resolveNode, {
+    displayOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]): NodeSchema | undefined => {
+      const defId = subgraphDefIdOf(node.type)
+      if (defId === undefined) return resolveNode(graphId, node, instancePath)
+      const derived = derive(graphId, node, instancePath, defId)
+      return derived.schema ?? derived.displaySchema
+    },
+    failureOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]): readonly Diagnostic[] => {
+      const defId = subgraphDefIdOf(node.type)
+      return defId === undefined ? [] : derive(graphId, node, instancePath, defId).diagnostics
+    },
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -365,6 +507,11 @@ export interface CompileInput {
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   /** The same authorized held file facts used when drawing automatic fields. */
   readonly fileFacts?: ElaborateOptions['fileFacts']
+  readonly listCountEstimateOf?: OccurrenceListCountEstimate
+  readonly listCountFallback?: ListCountChoices
+  /** Replay the original count decisions without reading today's held facts. */
+  readonly listCountChoices?: ListCountChoices
+  readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
   /** Submission-only worker hints, keyed by root runtime node id. */
   readonly placement?: Readonly<Record<string, string>>
 }
@@ -419,8 +566,10 @@ const branchNamesOf = (fn: FlatNode): readonly string[] =>
  * dynamic state, and link connectivity, so the elaboration is identical.
  */
 interface NodeElab {
+  readonly diagnostics: readonly Diagnostic[]
   /** All elaborated inputs, in interface order (ghosts included). */
   readonly inputs: readonly ElaboratedInput[]
+  readonly statePaths: ReadonlySet<string>
   /** All elaborated outputs, in interface order (ghosts included). */
   readonly outputs: readonly ElaboratedOutput[]
   /** Stored member keys of each group that holds outputs. */
@@ -459,6 +608,9 @@ const isDynamicScopedValueKey = (key: string): boolean => key.includes('.')
 
 interface ResolvedNodeInput {
   readonly runtimeId: string
+  readonly occ: Occurrence
+  readonly graphId: GraphDefId
+  readonly promotedValue?: Json
   /** The input's flattened id (= spec.id): the FlatNode.inputs staging key. */
   readonly inputId: string
   readonly input: ElaboratedInput
@@ -533,10 +685,11 @@ interface CompileTraversalResult {
  * A would-run artifact must be DISCARDED and never submitted.
  */
 function compileImpl(input: CompileInput, wouldRun: boolean): CompileTraversalResult
-function compileImpl(input: FedFieldsQuery, wouldRun: boolean): { consumers: readonly FedConsumer[] }
+function compileImpl(input: FedFieldsQuery, wouldRun: boolean, typeSolver?: ReturnType<typeof occurrenceTypeSolver>): { consumers: readonly FedConsumer[] }
 function compileImpl(
   input: CompileInput | FedFieldsQuery,
   wouldRun: boolean,
+  typeSolver?: ReturnType<typeof occurrenceTypeSolver>,
 ): CompileTraversalResult | { consumers: readonly FedConsumer[] } {
   const doc = input.document
   const queryingSources = 'query' in input
@@ -561,6 +714,10 @@ function compileImpl(
   const emitAbsentInputs = options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_ABSENT_INPUT) ?? false
   const emitRegions = options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_REGIONS) ?? false
   const diags: Diagnostic[] = []
+  function solvedTypesOf(graphId: string, instancePath: readonly NodeId[]): ReturnType<typeof solveGraphTypes> | undefined {
+    typeSolver ??= occurrenceTypeSolver(doc, resolve)
+    return typeSolver.solve(graphId, instancePath)?.result
+  }
   /** Automatic values copied into a node, by the node that receives each. */
   const automaticTaps: AutomaticTap[] = []
   const automaticCalls: AutomaticCall[] = []
@@ -570,6 +727,8 @@ function compileImpl(
     readonly runtimeId?: string
   }>()
   const flat = new Map<string, FlatNode>()
+  const absentBoundarySources = new Map<Json, DiagnosticRef>()
+  const fileReaders = new Map<string, { readonly source: ResolvedNodeInput; readonly reader: FlatNode }>()
   interface RegionLowering {
     readonly runtimeId: string
     readonly occ: Occurrence
@@ -580,8 +739,22 @@ function compileImpl(
     readonly stateOutputAliases: ReadonlyMap<string, string>
   }
   const regions = new Map<string, RegionLowering>()
+  const regionOfPath = (path: readonly NodeId[]): RegionLowering | undefined => {
+    let owner: RegionLowering | undefined
+    for (const region of regions.values()) {
+      if (path.length < region.childPath.length || !region.childPath.every((segment, i) => path[i] === segment)) continue
+      if (owner === undefined || region.childPath.length > owner.childPath.length) owner = region
+    }
+    return owner
+  }
+  const seedFields = new Map<string, {
+    readonly region: RegionLowering
+    readonly field: NonNullable<DinksterGraphWire['seedFields']>[string]
+  }>()
+  const regionInputs = new Map<string, Map<string, Json>>()
   /** runtimeId -> inputId -> promoted-value override (first write wins: outer beats inner). */
   const overrides = new Map<string, Map<string, Json>>()
+  const wiredLiterals = new Set<string>()
   interface ControllerSource {
     readonly source: ControllerNodeInputSource
     readonly widget: WidgetSpec
@@ -747,6 +920,27 @@ function compileImpl(
     occCtxByPath.set(pathKey(path), ctx)
     return ctx
   }
+  const countValuesCache = new Map<string, ReadonlyMap<string, Readonly<Record<string, number>>>>()
+  const countValuesFor = (defId: string, path: readonly NodeId[]) => {
+    const key = topologyKey(path, defId)
+    let values = countValuesCache.get(key)
+    if (values === undefined) {
+      values = estimatedListCountValues(doc, resolve, defId, path, {
+        ...(options?.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }),
+        ...(options?.listCountEstimateOf === undefined ? {} : { estimateOf: options.listCountEstimateOf }),
+        ...(options?.listCountFallback === undefined ? {} : { fallbackCounts: options.listCountFallback }),
+      }, options?.listCountChoices)
+      countValuesCache.set(key, values)
+    }
+    return values
+  }
+  const valuesAt = (ctx: OccCtx, node: NodeData): Readonly<Record<string, Json>> | undefined => {
+    let values = ctx.values.get(node.id)
+    const stored = doc.occurrenceListCounts?.[occurrenceKey({ instancePath: ctx.path, node: node.id })]
+    if (stored?.graphId === ctx.defId) values = { ...(values ?? node.values), ...stored.counts }
+    const counts = countValuesFor(ctx.defId, ctx.path).get(node.id)
+    return counts === undefined ? values : { ...(values ?? node.values), ...counts }
+  }
   const projectedLegSuppressions = new Set(
     Object.values(doc.occurrenceTopologies ?? {}).flatMap((topology) =>
       (topology.suppressedDeliveries ?? [])
@@ -841,7 +1035,9 @@ function compileImpl(
       const id = `__effective_${index}` as LinkId
       return [id, { id, from: connection.from, to: connection.to }]
     }))
-    return { ...def, links, nets: {} }
+    const owner = path.length === 0 ? undefined : { instancePath: path.slice(0, -1), node: path[path.length - 1]! }
+    const local = owner === undefined ? undefined : doc.occurrenceTopologies?.[occurrenceKey(owner)]?.reroutes
+    return { ...def, reroutes: local === undefined ? def.reroutes : { ...def.reroutes, ...local }, links, nets: {} }
   }
 
   // -- Elaborated interfaces (occurrence-aware, memoized) --------------------
@@ -875,6 +1071,7 @@ function compileImpl(
     if (!ins?.length && !outs?.size) return base
     const inKeys = new Set((ins ?? []).map(({ address }) => portAddressKey(address.port)))
     return {
+      isWidgetTapConnected: (port) => base.isWidgetTapConnected?.(port) ?? false,
       isInputConnected: (p) => inKeys.has(portAddressKey(p)) || base.isInputConnected(p),
       isOutputConnected: (p) => outs?.has(p) === true || base.isOutputConnected(p),
       inputPorts: () => [
@@ -889,11 +1086,11 @@ function compileImpl(
   const occElabCache = new Map<string, NodeElab>()
   const elabAt = (ctx: OccCtx, node: NodeData, schema: NodeSchema): NodeElab => {
     const overlay = ctx.overlays.get(node.id)
-    const valuesOverlay = ctx.values.get(node.id)
+    const valuesOverlay = valuesAt(ctx, node)
     const extraIn = ctx.extraIn.get(node.id)
     const extraOut = ctx.extraOut.get(node.id)
     const runtimeId = occurrenceKey({ instancePath: ctx.path, node: node.id })
-    if (doc.occurrenceTopologies === undefined && overlay === undefined && valuesOverlay === undefined && extraIn === undefined && extraOut === undefined) {
+    if (ctx.path.length === 0 && doc.occurrenceTopologies === undefined && overlay === undefined && valuesOverlay === undefined && extraIn === undefined && extraOut === undefined) {
       return elabOf(ctx.defId, node, schema)
     }
     const hit = occElabCache.get(runtimeId)
@@ -913,7 +1110,8 @@ function compileImpl(
       schema,
       state,
       connectivity,
-      { graphId: ctx.defId, nodeId: node.id, runtimeId },
+      { graphId: ctx.defId, nodeId: node.id, runtimeId, instancePath: ctx.path },
+      countValuesFor(ctx.defId, ctx.path).get(node.id),
     )
     occElabCache.set(runtimeId, elab)
     return elab
@@ -943,7 +1141,8 @@ function compileImpl(
     schema: NodeSchema,
     state: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs'>,
     connectivity: Connectivity,
-    owner: { readonly graphId: GraphDefId; readonly nodeId: NodeId; readonly runtimeId?: string },
+    owner: { readonly graphId: GraphDefId; readonly nodeId: NodeId; readonly runtimeId?: string; readonly instancePath?: readonly NodeId[] },
+    listCountValues?: Readonly<Record<string, number>>,
   ): NodeElab {
     // promoteGhosts: false - promotion is a view affordance for the one
     // frame before normalization persists a just-connected ghost. A compile
@@ -951,10 +1150,18 @@ function compileImpl(
     // persisted link whose lowering is dropped (muted endpoint, undriven
     // reroute) conjure an api-visible member that leaks values/defaults or
     // shifts output wire indexes.
-    const e = elaborateInterface(schema, state, connectivity, {
+    const e = elaborateInterface(schema, { ...state, id: nodeId }, connectivity, {
       promoteGhosts: false, nodeId,
+      listCountOf: (port) => solvedTypesOf(owner.graphId, owner.instancePath ?? [])?.listCountOf(nodeId, 'input', port),
+      ...(listCountValues === undefined ? {} : { listCountValues }),
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
       ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),
+      ...(options?.inputFacts !== undefined ? { inputFacts: (path: string) => options.inputFacts!(owner.graphId, owner.nodeId, path) } : {}),
+      incomingCardinality: (port, source) => {
+        typeSolver ??= occurrenceTypeSolver(doc, resolve)
+        return typeSolver.incomingCardinalityOf(owner.graphId, owner.instancePath ?? [], nodeId, port, source)
+      },
+      upstream: (port, setting) => findUpstreamSetting(doc, resolve, owner.graphId, owner.nodeId, port, setting),
     })
     // Elaboration diagnostics surface once per cache entry: once per
     // definition node normally, once per occurrence for overlaid nodes
@@ -965,14 +1172,19 @@ function compileImpl(
       // The canvas reports an automatic value it cannot work out while the
       // field is shown and drops it the moment a value is fixed; a compiled
       // copy would outlive that fix and list the warning twice.
-      if (d.code === 'automatic.default') continue
+      if (d.code === 'automatic.default' || d.code === 'elab.group.retainedOutputs') continue
       // A failed node rule keeps its data and names its node (and its one
       // field), so the editor's copy and this one read as one cause.
       const rule = d.code === 'node.rule.failed'
+      const keepsMessage = d.code.startsWith('boundary.') || d.code === 'record-field-removed'
+      const occurrence = owner.instancePath === undefined ? undefined : { instancePath: owner.instancePath, node: owner.nodeId }
+      const anchor = d.anchor === undefined && occurrence === undefined ? undefined
+        : { ...d.anchor, ...(occurrence === undefined || d.anchor?.occurrence !== undefined ? {} : { occurrence }) }
       const diagnostic = diag(d.severity, 'compile', d.code, `[${where}] ${d.message}`, {
-        ...(d.anchor !== undefined ? { anchor: d.anchor } : {}),
+        ...(anchor !== undefined ? { anchor } : {}),
         ...(rule ? { refs: ruleProblemRefs(d, owner.graphId, owner.nodeId), data: { ...d.data, nodeMessage: d.message } }
-          : d.refs !== undefined ? { refs: d.refs } : {}),
+          : { refs: (d.refs ?? [{}]).map((ref) => ({ ...ref, graphId: owner.graphId, nodeId: owner.nodeId })),
+            ...(keepsMessage ? { data: { ...d.data, compilerMessage: d.message } } : d.data === undefined ? {} : { data: d.data }) }),
       })
       diags.push(diagnostic)
       elaborationDiagnosticOwners.set(diagnostic, owner)
@@ -1024,7 +1236,7 @@ function compileImpl(
       }
       return dormantInputs.get(port)!
     }
-    return { inputs, outputs, ...(e.outputMembers ? { outputMembers: e.outputMembers } : {}), ...(e.choices ? { choices: e.choices } : {}), submissionValues: e.submissionValues, inputsByValueKey, inputsByAddr, isDormantInput, outputsByAddr, outputIndexByAddr }
+    return { diagnostics: e.diagnostics, inputs, statePaths: new Set(e.statePaths), outputs, ...(e.outputMembers ? { outputMembers: e.outputMembers } : {}), ...(e.choices ? { choices: e.choices } : {}), submissionValues: e.submissionValues, inputsByValueKey, inputsByAddr, isDormantInput, outputsByAddr, outputIndexByAddr }
   }
 
   // -- Structural port resolution (walks definitions only; no flat state) ----
@@ -1046,8 +1258,12 @@ function compileImpl(
   // main list). Note elabOf pushes to the main list directly by design:
   // elaboration facts are definition-level, not edge-level.
 
-  const boundaryProblem = (defId: string, node: NodeData, itemId: string): InputSpec['unavailable'] => {
-    const row = scopeRowsOf(resolveNode(defId, node)?.body ?? []).find((row) => 'id' in row && row.id === itemId)
+  const boundaryProblem = (defId: string, node: NodeData, itemId: string, path: readonly NodeId[]): InputSpec['unavailable'] => {
+    const ctx = occCtxByPath.get(pathKey(path))
+    const state = ctx === undefined ? node : { ...node,
+      ...(ctx.overlays.has(node.id) ? { dynamic: ctx.overlays.get(node.id)! } : {}),
+    }
+    const row = scopeRowsOf(resolveNode(defId, state, path)?.body ?? []).find((row) => 'id' in row && row.id === itemId)
     return row?.kind === 'input' || row?.kind === 'output' ? row.unavailable : undefined
   }
 
@@ -1059,6 +1275,7 @@ function compileImpl(
     delivery?: ParentDeliveryIdentity,
     boundaryRoute: readonly BoundaryRouteLeg[] = [],
     openRegion?: string,
+    readField = false,
   ): readonly ResolvedNodeInput[] | 'muted' | 'bypassed' | undefined {
     const def = graphOf(defId)
     const node = def?.nodes[ref.node]
@@ -1067,9 +1284,17 @@ function compileImpl(
       return undefined
     }
     if ((node.mode ?? 'active') === 'muted') return markMuted(defId, node)
-    if (node.mode === 'bypassed') return 'bypassed'
+    // A field read keeps descending to its declaration even when execution
+    // bypasses that occurrence. Connections still use bypass passthrough.
+    if (node.mode === 'bypassed' && !readField) return 'bypassed'
     const childId = subgraphDefIdOf(node.type)
     if (childId !== undefined) {
+      const child = graphOf(childId)
+      const match = matchBoundaryItem(boundaryItems(child?.boundary, 'inputs'), ref)
+      const problem = match.ok ? boundaryProblem(defId, node, match.item.id, path) : undefined
+      // A missing retained target is absent for ordinary and repeating frames alike.
+      const missingSingleTarget = problem?.code === 'boundary.danglingNode' && match.ok && match.item.alsoBinds === undefined
+      if (missingSingleTarget && match.item.binds.kind !== 'unbound' && child?.nodes[match.item.binds.node] === undefined) return []
       const regionRuntimeId = occurrenceKey({ instancePath: path, node: node.id })
       if (node.region !== undefined && openRegion !== regionRuntimeId) {
         const schema = resolveNode(defId, node)
@@ -1081,15 +1306,13 @@ function compileImpl(
         const elab = ctx ? elabAt(ctx, node, schema) : elabOf(defId, node, schema)
         const input = elab.inputsByAddr.get(portAddressKey(ref.port))
         if (!input || input.apiName === undefined) {
-          sink.push(diag('error', 'compile', 'compile.port.unknownInput', `'${node.type}' has no wireable input '${ref.port}'`, { anchor: anchorOf(path, node.id) }))
+          sink.push(diag('error', 'compile', 'compile.port.unknownInput', `'${node.type}' has no wireable input '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { input: ref.port } }))
           return undefined
         }
         if (routeIsSuppressed(path, delivery, boundaryRoute)) return []
-        return [{ runtimeId: regionRuntimeId, inputId: input.spec.id, input }]
+        return [{ runtimeId: regionRuntimeId, occ: { instancePath: path, node: node.id }, graphId: asGraphDefId(defId), inputId: input.spec.id, input }]
       }
-      const child = graphOf(childId)
       // Boundary item selection goes through the ONE matcher (crossing.ts).
-      const match = matchBoundaryItem(boundaryItems(child?.boundary, 'inputs'), ref)
       if (!child || !match.ok) {
         const ambiguous = child && !match.ok && match.code === 'ambiguous'
         sink.push(diag(
@@ -1104,14 +1327,12 @@ function compileImpl(
         return undefined
       }
       const item = match.item
-      const problem = boundaryProblem(defId, node, item.id)
-      if (problem !== undefined) {
-        if (problem.inactive) {
-          markMuted(defId, node)
-          lastMutedReason = problem.message
-          return 'muted'
-        }
-        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id }] }))
+      // Follow single routes through nested walls; malformed fan-out still fails at its own wall.
+      if (problem !== undefined && !missingSingleTarget) {
+        if (problem.inactive) return []
+        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id, direction: 'input' }],
+          ...(problem.source === undefined ? {} : { data: { boundarySource: problem.source } }),
+        }))
         return undefined
       }
       // Fan-out (alsoBinds): one boundary input drives EVERY bound inner
@@ -1132,21 +1353,30 @@ function compileImpl(
           sink.push(diag('error', 'compile', 'compile.boundary.invalidInputBinding', `subgraph '${childId}' boundary input '${item.id}' cannot bind an output-only widget tap`, { anchor: anchorOf(path, node.id) }))
           continue
         }
+        if (child.nodes[b.node] === undefined) continue
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: b }]
         if (routeIsSuppressed([...path, node.id], delivery, route)) continue
         let inner: PortRef = b
         if (b.kind === 'construct') {
           const port = innerConstructAddress(child, b, item.id, ref.port, (innerNode) => resolveNode(child.id, innerNode))
           if (port === undefined) {
-            sink.push(diag('error', 'compile', 'compile.boundary.missingInput', `subgraph '${childId}' has no row '${ref.port}' in '${item.id}'`, { anchor: anchorOf(path, node.id) }))
-            continue
+            if (missingSingleTarget) {
+              inner = { node: b.node, port: asPortId(`${b.port}${ref.port.slice(item.id.length)}`) }
+            } else {
+              sink.push(diag('error', 'compile', 'compile.boundary.missingInput', `subgraph '${childId}' has no row '${ref.port}' in '${item.id}'`, { anchor: anchorOf(path, node.id) }))
+              continue
+            }
+          } else {
+            inner = { node: b.node, port: asPortId(port) }
           }
-          inner = { node: b.node, port: asPortId(port) }
         }
-        const r = resolveInputPort([...path, node.id], childId, inner, sink, delivery, route, openRegion)
+        const r = resolveInputPort([...path, node.id], childId, inner, sink, delivery, route, openRegion, readField)
         if (r === 'muted') sawMuted = true
         else if (r === 'bypassed') sawBypassed = true
-        else if (r !== undefined) targets.push(...r)
+        else if (r !== undefined) {
+          const promotedValue = readField ? node.values[item.id] : undefined
+          targets.push(...(promotedValue === undefined ? r : r.map((target) => ({ ...target, promotedValue }))))
+        }
       }
       if (targets.length > 0) return targets
       if (sawMuted) return 'muted'
@@ -1161,9 +1391,14 @@ function compileImpl(
     const ctx = occCtxByPath.get(pathKey(path))
     const elab = ctx ? elabAt(ctx, node, schema) : elabOf(defId, node, schema)
     const input = elab.inputsByAddr.get(portAddressKey(ref.port))
+    const choice = input?.spec.sharedKind ?? (input?.origin.kind === 'slot' ? input.origin : undefined)
+    // A present ordinary field cannot become inactive through type solving.
+    // Missing rows and selected type-choice inputs still need the solver.
+    if ((input?.apiName === undefined || choice?.selected !== undefined) &&
+        solvedTypesOf(defId, path)?.inputIsInactive(node.id, ref.port)) return []
     if (!input) {
       if (elab.isDormantInput(ref.port)) return []
-      sink.push(diag('error', 'compile', 'compile.port.unknownInput', `'${node.type}' has no input '${ref.port}'`, { anchor: anchorOf(path, node.id) }))
+      sink.push(diag('error', 'compile', 'compile.port.unknownInput', `'${node.type}' has no input '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { input: ref.port } }))
       return undefined
     }
     if (input.apiName === undefined) {
@@ -1188,7 +1423,7 @@ function compileImpl(
       return undefined
     }
     if (routeIsSuppressed(path, delivery, boundaryRoute)) return []
-    return [{ runtimeId: occurrenceKey({ instancePath: path, node: node.id }), inputId: input.spec.id, input }]
+    return [{ runtimeId: occurrenceKey({ instancePath: path, node: node.id }), occ: { instancePath: path, node: node.id }, graphId: asGraphDefId(defId), inputId: input.spec.id, input }]
   }
 
   function resolveOutputPort(
@@ -1214,6 +1449,10 @@ function compileImpl(
     if (node.mode === 'bypassed') return { bypass: { path, defId, ref } }
     const childId = subgraphDefIdOf(node.type)
     if (childId !== undefined) {
+      const child = graphOf(childId)
+      const match = matchBoundaryItem(boundaryOutputCandidates(child?.boundary), ref)
+      const problem = match.ok ? boundaryProblem(defId, node, match.item.id, path) : undefined
+      if (problem?.code === 'boundary.danglingNode') return 'absent'
       const regionRuntimeId = occurrenceKey({ instancePath: path, node: node.id })
       if (node.region !== undefined && openRegion !== regionRuntimeId) {
         const schema = resolveNode(defId, node)
@@ -1226,13 +1465,11 @@ function compileImpl(
         const addr = portAddressKey(ref.port)
         const outputIndex = elab.outputIndexByAddr.get(addr)
         if (outputIndex === undefined) {
-          sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `'${node.type}' has no wireable output '${ref.port}'`, { anchor: anchorOf(path, node.id) }))
+          sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `'${node.type}' has no wireable output '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { output: ref.port } }))
           return undefined
         }
         return { runtimeId: regionRuntimeId, outputIndex }
       }
-      const child = graphOf(childId)
-      const match = matchBoundaryItem(boundaryOutputCandidates(child?.boundary), ref)
       if (!child || !match.ok) {
         const ambiguous = child && !match.ok && match.code === 'ambiguous'
         sink.push(diag(
@@ -1247,15 +1484,26 @@ function compileImpl(
         return undefined
       }
       const item = match.item
-      const problem = boundaryProblem(defId, node, item.id)
       if (problem !== undefined) {
         if (problem.inactive) {
           markMuted(defId, node)
           lastMutedReason = problem.message
           return 'muted'
         }
-        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id }] }))
+        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id, direction: 'output' }],
+          ...(problem.source === undefined ? {} : { data: { boundarySource: problem.source } }),
+        }))
         return undefined
+      }
+      if (item.binds.kind === 'unbound' && item.binds.fromInput !== undefined) {
+        const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
+        if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined
+        return { structuralSource: { path, defId, endpoint: { node: node.id, tap: asPortId(item.binds.fromInput) } } }
+      }
+      if (item.binds.viaReroute !== undefined) {
+        const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
+        if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined
+        return { structuralSource: { path: [...path, node.id], defId: childId, endpoint: { reroute: item.binds.viaReroute } } }
       }
       if (item.binds.kind === 'unbound') return undefined
       if (item.binds.kind === 'widgetTap') {
@@ -1267,7 +1515,7 @@ function compileImpl(
           sink.push(diag('error', 'compile', 'compile.tap.missingInput', `${item.binds.node}.${item.binds.tap}: tapped input is missing in graph ${childId}`))
           return undefined
         }
-        if (tapped !== 'muted' && tapped.some((input) => canonicalTypeIdOf(input.input.spec.type) === undefined)) {
+        if (tapped !== 'muted' && tapped.some((input) => canonicalTypeIdOf(fileRowLiteralType(input.input.spec)) === undefined)) {
           sink.push(diag('error', 'compile', 'compile.tap.nonConcrete', `${item.binds.node}.${item.binds.tap}: tapped input has no concrete type`))
           return undefined
         }
@@ -1301,7 +1549,9 @@ function compileImpl(
     const addr = portAddressKey(ref.port)
     const output = elab.outputsByAddr.get(addr)
     if (!output) {
-      sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `'${node.type}' has no output '${ref.port}'`, { anchor: anchorOf(path, node.id) }))
+      const wireCount = topologyFor(path, asGraphDefId(defId)).filter(({ from }) =>
+        isPortEndpoint(from) && from.node === ref.node && portAddressKey(from.port) === addr).length
+      sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `'${node.type}' has no output '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { output: ref.port, wireCount } }))
       return undefined
     }
     if (output.kept !== undefined) return 'absent'
@@ -1403,6 +1653,8 @@ function compileImpl(
    * bound by one of this definition's boundary INPUT items ('port' kind),
    * climb to the parent occurrence and look for a driver of the instance's
    * corresponding port - repeatedly, so chained boundary bindings resolve.
+   * A region boundary supplies its body-local input, not its parent's driver:
+   * element and state ports can have a different value on each round.
    */
   function driverOfInput(
     path: readonly NodeId[],
@@ -1435,6 +1687,13 @@ function compileImpl(
       const parentPath = curPath.slice(0, -1)
       const parentCtx = occCtxByPath.get(pathKey(parentPath))
       if (!parentCtx) return undefined
+      if (graphOf(parentCtx.defId)?.nodes[instanceNode]?.region !== undefined) {
+        return {
+          endpoint: { node: DINKSTER_REGION_PSEUDO_NODE as NodeId, port: asPortId(outerPort) },
+          path: curPath,
+          defId: curDefId,
+        }
+      }
       curPath = parentPath
       curDefId = parentCtx.defId
       curNode = instanceNode
@@ -1444,6 +1703,7 @@ function compileImpl(
 
   type BypassTrace =
     | { readonly kind: 'output'; readonly src: ResolvedOutput }
+    | { readonly kind: 'region-input'; readonly inputId: string }
     /**
      * A baked literal. `typeId` is the source's canonical runtime type when
      * one is known (tap fallbacks always carry it), feeding the $typed
@@ -1453,7 +1713,7 @@ function compileImpl(
     /** `node` names the muted node the route reached, for the reason sent with $absent. */
     | { readonly kind: 'muted'; readonly reason: string; readonly node?: string }
     /** `absent`: the wire gives nothing (its field is no longer part of its node), sent as $absent when the server takes it. */
-    | { readonly kind: 'dropped'; readonly reason: string; readonly absent?: true }
+    | { readonly kind: 'dropped'; readonly reason: string; readonly absent?: true; readonly boundarySource?: DiagnosticRef }
 
   type RouteAt =
     | { readonly kind: 'bypass'; readonly bypass: BypassAt }
@@ -1537,6 +1797,9 @@ function compileImpl(
           if (!def) return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `graph definition '${at.defId}' is unavailable` } }] }
           const index = rerouteIndexFor(at.path, at.defId as GraphDefId)
           const endpoint = at.endpoint
+          if (isPortEndpoint(endpoint) && endpoint.node === DINKSTER_REGION_PSEUDO_NODE) {
+            return { steps: [{ kind: 'terminal', terminal: { kind: 'region-input', inputId: endpoint.port } }] }
+          }
           if (isRerouteRef(endpoint)) {
             viaFor?.(at.defId).reroutes.add(endpoint.reroute)
             const driver = rerouteDriverOf(def, endpoint.reroute, index)
@@ -1547,26 +1810,64 @@ function compileImpl(
             return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `reroute '${endpoint.reroute}' is undriven` } }] }
           }
           if (isWidgetTapRef(endpoint)) {
-            const ref: PortRef = { node: endpoint.node, port: endpoint.tap }
-            const driver = index.inputDriverOf.get(portRefKey(ref))
-            const netSource = index.netSourceOf.get(portRefKey(ref))
-            if (driver || netSource) return { steps: [{ kind: 'recurse', at: { kind: 'endpoint', path: at.path, defId: at.defId, endpoint: driver?.from ?? netSource! } }] }
             const inputs = tappedInputs(at.path, at.defId, endpoint.node, endpoint.tap, [])
+            const source = inputs && inputs !== 'muted' ? inputs[0] : undefined
+            const output = source && fileTapOutput(source.input.spec, consumerType, resolve)
+            if (source && output) {
+              const descriptor = source.input.spec.fileReader!
+              const runtimeId = `${source.runtimeId}.$fileReader:${source.inputId}`
+              let entry = fileReaders.get(runtimeId)
+              if (!entry) {
+                const schema = resolve(descriptor.nodeType)!
+                const node: NodeData = { ...flat.get(source.runtimeId)!.node, id: asNodeId(runtimeId), type: descriptor.nodeType, values: {} }
+                const elab = buildElab(runtimeId, node.id, node.type, schema, node, EMPTY_CONNECTIVITY,
+                  { graphId: source.graphId, nodeId: source.occ.node, runtimeId })
+                const reader: FlatNode = { runtimeId, node, elab, occ: source.occ, graphId: source.graphId, inputs: {}, linkedInputs: new Set() }
+                entry = { source, reader }
+                fileReaders.set(runtimeId, entry)
+                flat.set(runtimeId, reader)
+              }
+              const outputIndex = entry.reader.elab.outputs.filter((candidate) => candidate.wireable !== false).findIndex((candidate) => candidate.spec.id === output.id)
+              return { steps: [{ kind: 'terminal', terminal: { kind: 'output', src: { runtimeId, outputIndex } } }] }
+            }
+            // A frame input is already a per-round body-local read. Following
+            // its outer driver would leak a parent-graph link into the body.
+            const driver = inputs !== 'muted' && !(source && regionInputs.get(source.runtimeId)?.has(source.inputId)) && (
+              (source && driverOfInput(source.occ.instancePath, source.graphId, source.occ.node, source.input.address))
+              ?? driverOfInput(at.path, at.defId, endpoint.node, { port: endpoint.tap })
+            )
+            if (driver) return { steps: [{ kind: 'recurse', at: { kind: 'endpoint', ...driver } }] }
             const absent = (inputs === undefined || inputs.length === 0) &&
               tapsAbsentRow(at.defId, endpoint.node, endpoint.tap)
             if (absent) return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `field '${endpoint.node}.${endpoint.tap}' is no longer part of its node`, absent: true } }] }
             const tapped = tapValue(at.path, at.defId, endpoint.node, endpoint.tap, sink)
             if (tapped === 'muted') return { steps: [{ kind: 'terminal', terminal: { kind: 'muted', reason: lastMutedReason ?? `widget tap '${endpoint.node}.${endpoint.tap}' reaches a muted occurrence`, ...(lastMuted !== undefined ? { node: lastMuted } : {}) } }] }
             if (tapped === undefined) {
-              if (selectedProjection === 'exact') sink.push(diag('error', 'compile', 'compile.tap.novalue', `${endpoint.node}.${endpoint.tap}: tapped input has no value`))
+              if (selectedProjection === 'exact') sink.push(diag('error', 'compile', 'compile.tap.novalue', `${endpoint.node}.${endpoint.tap}: tapped input has no value`, {
+                ...(source === undefined ? {} : { data: { inputName: source.input.spec.displayName ?? source.input.spec.id, secret: source.input.spec.secret === true } }),
+              }))
               return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `widget tap '${endpoint.node}.${endpoint.tap}' has no value` } }] }
             }
             return { steps: [{ kind: 'terminal', terminal: { kind: 'value', value: tapped.value, typeId: tapped.typeId,
               ...(tapped.passedAutomatic !== undefined ? { passedAutomatic: tapped.passedAutomatic } : {}) } }] }
           }
+          if (endpoint.node === DINKSTER_REGION_PSEUDO_NODE && endpoint.port === 'index' && regionOfPath(at.path)) {
+            return { steps: [{ kind: 'terminal', terminal: { kind: 'value', value: { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: 'index' } }, typeId: 'INT' } }] }
+          }
           const resolved = resolveOutputPort(at.path, at.defId, endpoint, sink, delivery)
           if (resolved === 'muted') return { steps: [{ kind: 'terminal', terminal: { kind: 'muted', reason: lastMutedReason ?? `producer '${endpoint.node}' is muted or in an inactive occurrence`, ...(lastMuted !== undefined ? { node: lastMuted } : {}) } }] }
-          if (resolved === 'absent') return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `output '${endpoint.node}.${endpoint.port}' is no longer part of its node`, absent: true } }] }
+          if (resolved === 'absent') {
+            const node = def.nodes[endpoint.node]!
+            const schema = resolveNode(at.defId, node)
+            const ctx = occCtxByPath.get(pathKey(at.path))
+            const output = schema && (ctx ? elabAt(ctx, node, schema) : elabOf(at.defId, node, schema))
+              .outputsByAddr.get(portAddressKey(endpoint.port))
+            const name = schema?.source === 'subgraph' ? schema.displayName : nameOf(at.defId, node)
+            const reason = `output '${output?.spec.displayName ?? endpoint.port}' on '${name}' no longer has a source`
+            const boundarySource = output?.spec.unavailable?.code === 'boundary.danglingNode' ? output.spec.unavailable.source : undefined
+            return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason, absent: true,
+              ...(boundarySource === undefined ? {} : { boundarySource }) } }] }
+          }
           if (!resolved) return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `producer endpoint ${JSON.stringify(endpoint)} cannot deliver` } }] }
           return 'bypass' in resolved
             ? { steps: [{ kind: 'recurse', at: { kind: 'bypass', bypass: resolved.bypass } }] }
@@ -1596,7 +1897,9 @@ function compileImpl(
           // or not it holds a value or declares a widget yet.
           if (selectedProjection === 'spec') return { steps: [{ kind: 'terminal', terminal: { kind: 'value', value: tapped?.value ?? null, controllerSources: sources } }] }
           if (tapped === undefined) {
-            if (selectedProjection === 'exact') sink.push(diag('error', 'compile', 'compile.knownValue.novalue', `${knownNode}.${input.spec.id}: the value it passes on is not set`, { anchor: anchorOf(knownPath, knownNode) }))
+            if (selectedProjection === 'exact') sink.push(diag('error', 'compile', 'compile.knownValue.novalue', `${knownNode}.${input.spec.id}: the value it passes on is not set`, { anchor: anchorOf(knownPath, knownNode),
+              data: { inputName: input.spec.displayName ?? input.spec.id, secret: input.spec.secret === true },
+            }))
             return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `'${knownNode}.${input.spec.id}' has no value` } }] }
           }
           const widget = input.spec.widget
@@ -1622,7 +1925,9 @@ function compileImpl(
             if (!requested || !elab.outputIndexByAddr.has(portAddressKey(bypass.ref.port))) {
               sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `${node.type}.${portAddressKey(bypass.ref.port)}: bypass output is not wireable`, { anchor: anchorOf(bypass.path, bypass.ref.node) }))
             } else {
-              sink.push(diag('warning', 'compile', 'compile.bypass.unrouted', `${node.type}.${requested.spec.id}: bypass has no matching driven input`, { anchor: anchorOf(bypass.path, bypass.ref.node) }))
+              sink.push(diag('warning', 'compile', 'compile.bypass.unrouted', `${node.type}.${requested.spec.id}: bypass has no matching driven input`, { anchor: anchorOf(bypass.path, bypass.ref.node),
+                data: { output: requested.spec.id, outputName: requested.spec.displayName ?? requested.spec.id },
+              }))
             }
           }
           }
@@ -1684,7 +1989,7 @@ function compileImpl(
     graphOccurrences.push({ defId, path })
     for (const authored of Object.values(def.nodes)) {
       const overlay = ctx.overlays.get(authored.id)
-      const valuesOverlay = ctx.values.get(authored.id)
+      const valuesOverlay = valuesAt(ctx, authored)
       const node = overlay === undefined && valuesOverlay === undefined
         ? authored
         : { ...authored, ...(overlay !== undefined ? { dynamic: overlay } : {}), ...(valuesOverlay !== undefined ? { values: valuesOverlay } : {}) }
@@ -1712,6 +2017,7 @@ function compileImpl(
           const occ: Occurrence = { instancePath: path, node: node.id }
           const runtimeId = occurrenceKey(occ)
           const elab = elabAt(ctx, node, schema)
+          const count = elab.inputs.find((input) => input.spec.id === node.region?.countPort)
           flat.set(runtimeId, {
             runtimeId,
             occ,
@@ -1719,7 +2025,7 @@ function compileImpl(
             node,
             elab,
             linkedInputs: new Set(),
-            inputs: {},
+            inputs: count === undefined ? {} : { [count.spec.id]: count.spec.widget!.default as Json },
           })
           regions.set(runtimeId, {
             runtimeId,
@@ -1767,7 +2073,7 @@ function compileImpl(
         for (const projected of connected) {
           const match = matchBoundaryItem(boundaryItems(child.boundary, 'inputs'), projected.address)
           if (!match.ok) continue
-          if (boundaryProblem(defId, node, match.item.id) !== undefined) continue
+          if (boundaryProblem(defId, node, match.item.id, path) !== undefined) continue
           if (match.item.binds.kind === 'construct') {
             for (const source of [match.item.binds, ...(match.item.alsoBinds ?? [])]) {
               if (source.kind !== 'construct') continue
@@ -1866,7 +2172,7 @@ function compileImpl(
         for (const input of parentElab?.inputs ?? []) {
           if (!valueKeyOf(input).startsWith(`${item.id}.`) || input.apiName === undefined ||
             input.spec.sent === false || input.spec.widget?.controller !== 'after_generate') continue
-          if (boundaryProblem(parentCtx.defId, node, item.id) !== undefined) continue
+          if (boundaryProblem(parentCtx.defId, node, item.id, parentCtx.path) !== undefined) continue
           let ownerPriority = 0
           for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
             if (binding.kind !== 'construct') continue
@@ -1883,7 +2189,7 @@ function compileImpl(
         continue
       }
       if (item.binds.kind !== 'port') continue
-      if (boundaryProblem(parentCtx.defId, node, item.id) !== undefined) continue
+      if (boundaryProblem(parentCtx.defId, node, item.id, parentCtx.path) !== undefined) continue
       const v = node.values[item.id]
       const ownerInput = item.promoted === true ? parentElab?.inputsByValueKey.get(item.id) : undefined
       if (v === undefined && ownerInput === undefined) continue
@@ -1899,6 +2205,7 @@ function compileImpl(
         : (rerouteInputTargets(child, binding.viaReroute) ?? []).map((target) => ({ kind: 'port' as const, ...target })))
       for (const b of targets) {
         if (b.kind === 'widgetTap' || b.kind === 'unbound') continue
+        if (child.nodes[b.node] === undefined) continue
         const targets = resolveInputPort(childPath, childId, b)
         // Muted/bypassed inner targets compile nothing; a promoted value for
         // them is dormant (bypass forwards connections, never widget values).
@@ -1919,21 +2226,26 @@ function compileImpl(
   /**
    * The runtime type of a widget-held literal when it DIFFERS from the
    * input's declared type. Asset-source references stored by an ASSET widget
-   * on a concrete
+   * or an IMAGE/AUDIO capture editor on a concrete
    * NON-asset-reference input have runtime type asset<T> (one ref: decode
    * arm, incl. asset<list<T>> onto a list<T> input) or list<asset<T>> (N
    * refs: merge arm onto scalar T, lift arm onto list<T>), never the
    * declared type. Undefined everywhere else: asset-REFERENCE destinations
    * (bare ASSET, asset<...>, lists of either) receive refs AS-IS per
    * the joint pins - stamping there would route a valid plain delivery into
-   * the coercion planner, which has no asset-to-asset vocabulary; non-ASSET
+   * the coercion planner, which has no asset-to-asset vocabulary; other
    * widgets and non-ref-shaped values pass through untouched. No scalar-T
    * ASSET binding is schema-expressible today (backend AssetWidget binding
    * policy, 72c0719) - this keeps lowering correct for fixtures and for
    * the ledgered relaxation, with the server planner enforcing anyway.
    */
   const assetSourceTypeOf = (input: ElaboratedInput, value: Json): string | undefined => {
-    if (!isAssetWidgetInput(input.spec)) return undefined
+    const type = input.spec.type
+    const mediaSource = type.kind === 'concrete' && isAssetRefValue(value) && (
+      type.name === 'IMAGE' && value.mediaType.startsWith('image/') ||
+      type.name === 'AUDIO' && value.mediaType.startsWith('audio/')
+    )
+    if (!isAssetWidgetInput(input.spec) && !mediaSource) return undefined
     if (input.spec.widget?.selection === true && input.spec.type.kind === 'union') {
       if (typeof value === 'string') return 'COMBO'
       if (isAssetRefValue(value)) return 'ASSET'
@@ -1949,27 +2261,20 @@ function compileImpl(
     return listTypeId(assetTypeId(element ?? dstTypeId))
   }
 
-  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
-  const solvedTypesOf = (graphId: string, instancePath: readonly NodeId[]): ReturnType<typeof solveGraphTypes> | undefined => {
-    typeSolver ??= occurrenceTypeSolver(doc, resolve)
-    return typeSolver.solve(graphId, instancePath)?.result
-  }
   /**
-   * The type a primitive typed by a type variable holds: the one the fields
-   * it feeds bind the variable to. Its value is a plain literal, so it is
-   * stamped with that type, as the engine binds the variable from it. A
-   * backend without typed literals keeps receiving the plain value.
+   * A generic input's literal uses the type established by its connections.
+   * Stamp it so the engine does not have to infer a type from its value,
+   * including empty lists that carry no element-type evidence.
    */
-  const primitiveValueTypeOf = (fn: FlatNode, input: ElaboratedInput, value: Json): string | undefined => {
+  const boundLiteralTypeOf = (fn: FlatNode, input: ElaboratedInput, value: Json): string | undefined => {
     if (!emitTypedLiterals || input.spec.type.kind !== 'variable' || parseTypedLiteralWire(value) !== undefined) return undefined
-    if (!fn.elab.outputs.some((output) => output.spec.knownValue?.input === input.spec.id)) return undefined
     const bound = solvedTypesOf(fn.graphId, fn.occ.instancePath)?.portTypeOf(fn.node.id, 'input', input.address.port)
     return bound === undefined ? undefined : canonicalTypeIdOf(bound)
   }
 
   /**
    * Lower ONE widget-held literal onto its own declared input: stamp $typed
-   * for a numeric or mount union widget, or an asset source differing from the
+   * for a numeric union widget, or an asset source differing from the
    * declared type, so the backend receives a concrete source type. Concrete numeric
    * inputs keep their plain literals.
    * Stamping needs the typedLiteral capability; without it, REFUSE loudly
@@ -1993,10 +2298,15 @@ function compileImpl(
     sink: Diagnostic[] = diags,
   ): Json | undefined => {
     const type = input.spec.type
-    if (type.kind === 'union' && type.names.includes('MOUNT') && input.spec.widget?.widgetType === 'MOUNT') {
-      if (emitTypedLiterals) return typedLiteralWire('MOUNT', value) as Json
-      sink.push(diag('error', 'compile', 'compile.value.mountUnionUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the mount widget type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
-      return undefined
+    if (input.spec.fileReader !== undefined && value !== null && emitTypedLiterals) {
+      return typedLiteralWire(canonicalTypeIdOf(fileRowLiteralType(input.spec))!, value) as Json
+    }
+    if (emitTypedLiterals && type.kind === 'union' && input.spec.id === fn.selectorInputKey) {
+      const pickType = typeof value === 'boolean' ? 'BOOLEAN'
+        : typeof value === 'string' ? 'STRING'
+          : typeof value === 'number' && Number.isSafeInteger(value) ? 'INT' : undefined
+      if (pickType !== undefined && type.names.includes(pickType))
+        return typedLiteralWire(pickType, value) as Json
     }
     if (emitRegions && type.kind === 'union' && type.names.length === 2 &&
       type.names.includes('FLOAT') && type.names.includes('INT') && input.spec.widget !== undefined) {
@@ -2009,7 +2319,7 @@ function compileImpl(
       sink.push(diag('error', 'compile', 'compile.value.decimalIntUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve this large integer`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
       return undefined
     }
-    const sourceType = assetSourceTypeOf(input, value) ?? primitiveValueTypeOf(fn, input, value)
+    const sourceType = assetSourceTypeOf(input, value) ?? boundLiteralTypeOf(fn, input, value)
     if (sourceType === undefined) return value
     if (emitTypedLiterals) return typedLiteralWire(sourceType, value) as Json
     sink.push(diag('error', 'compile', 'compile.value.assetSourceUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the asset source type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
@@ -2021,11 +2331,14 @@ function compileImpl(
     for (const [key, value] of Object.entries(fn.node.values)) {
       const input = fn.elab.inputsByValueKey.get(key)
       if (!input) {
+        if (fn.elab.statePaths.has(key)) continue
+        // Lists determine the rounds while Repeat keeps the typed count for switching back.
+        if (fn.node.region?.kind === 'repeat' && key === '$times') continue
         // Dormant dynamic-scoped values (inactive combo branches, hidden
         // dependents, removed members) are preserved-by-design state, not
         // junk - never warn, never compile.
         if (!isDynamicScopedValueKey(key)) {
-          nodeDiags.push(diag('warning', 'compile', 'compile.value.unknownInput', `${fn.node.type}.${key}: stored value has no matching input`, { anchor: { occurrence: fn.occ } }))
+          nodeDiags.push(diag('warning', 'compile', 'compile.value.unknownInput', `${fn.node.type}.${key}: stored value has no matching input`, { anchor: { occurrence: fn.occ }, data: { input: key } }))
         }
         continue
       }
@@ -2053,7 +2366,12 @@ function compileImpl(
           nodeDiags.push(diag('error', 'compile', 'compile.internal.overrideUnresolved', `internal: promoted override targets unknown input '${inputId}' on '${fn.node.type}'`, { anchor: { occurrence: fn.occ } }))
           continue
         }
-        const lowered = lowerWidgetLiteral(fn, input, v, nodeDiags)
+        // Elaboration already used the concrete occurrence's saved count;
+        // an older promoted field must not send a different count to execution.
+        const stored = doc.occurrenceListCounts?.[occurrenceKey(fn.occ)]
+        const count = countValuesFor(fn.graphId, fn.occ.instancePath).get(fn.node.id)?.[valueKeyOf(input)] ??
+          (stored?.graphId === fn.graphId ? stored.counts[valueKeyOf(input)] : undefined)
+        const lowered = lowerWidgetLiteral(fn, input, count ?? v, nodeDiags)
         if (lowered !== undefined) fn.inputs[inputId] = lowered
       }
     }
@@ -2078,19 +2396,8 @@ function compileImpl(
     sink: Diagnostic[] = diags,
   ): readonly ResolvedNodeInput[] | 'muted' | undefined => {
     const ref: PortRef = { node: nodeId, port: inputId as PortRef['port'] }
-    const resolved = resolveInputPort(path, defId, ref, sink)
-    if (resolved !== 'bypassed') return resolved
-    // Bypass changes dataflow only. The bypassed node itself is absent from
-    // `flat`, so recover its occurrence-aware elaborated input directly and
-    // use the same staged-value precedence below.
-    const node = graphOf(defId)?.nodes[nodeId]
-    const schema = node && resolveNode(defId, node)
-    const ctx = occCtxByPath.get(pathKey(path))
-    const input = node && schema
-      ? (ctx ? elabAt(ctx, node, schema) : elabOf(defId, node, schema)).inputsByAddr.get(portAddressKey(ref.port))
-      : undefined
-    if (!node || !input) return undefined
-    return [{ runtimeId: occurrenceKey({ instancePath: path, node: nodeId }), inputId: input.spec.id, input }]
+    const resolved = resolveInputPort(path, defId, ref, sink, undefined, [], undefined, true)
+    return resolved === 'bypassed' ? undefined : resolved
   }
 
   /**
@@ -2111,8 +2418,48 @@ function compileImpl(
     if (!inputs || inputs.length === 0) return undefined
     if (inputs.some((entry) => entry.input.spec.secret === true)) return undefined
     const input = inputs[0]!
-    const typeId = canonicalTypeIdOf(input.input.spec.type)
+    const typeId = canonicalTypeIdOf(fileRowLiteralType(input.input.spec))
     if (typeId === undefined) return undefined
+    const sourcePath = input.occ.instancePath
+    const sourceGraph = input.graphId
+    const node = flat.get(input.runtimeId)?.node ?? graphOf(sourceGraph)!.nodes[input.occ.node]!
+    const regionInput = regionInputs.get(input.runtimeId)?.get(input.inputId)
+    if (regionInput !== undefined) return { value: regionInput, typeId }
+    const bindSeed = (value: Json): Json => {
+      const origin = flat.get(input.runtimeId)
+      const region = regionOfPath(sourcePath)
+      if (input.input.spec.seed !== true || !region || queryingSources) return value
+      if (!options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_SEED_FIELDS)) {
+        sink.push(diag('error', 'compile', 'compile.seedFields.unsupported', 'This backend cannot bind seed field taps inside a repeating frame.', { anchor: anchorOf(path, nodeId) }))
+        return value
+      }
+      const key = JSON.stringify([input.runtimeId, input.inputId])
+      const sourceId = occurrenceKey({ instancePath: sourcePath.slice(region.childPath.length), node: node.id })
+      const apiName = input.input.apiName ?? input.inputId
+      const ctx = occCtxByPath.get(pathKey(sourcePath))
+      const sourceElab = apiName.includes('.')
+        ? origin?.elab ?? (ctx ? elabAt(ctx, node, resolveNode(sourceGraph, node)!) : elabOf(sourceGraph, node, resolveNode(sourceGraph, node)!))
+        : undefined
+      seedFields.set(key, {
+        region,
+        field: {
+          node: sourceId,
+          nodeType: node.type,
+          input: apiName,
+          value: isCanonicalUnsafeInteger(value) ? decimalIntegerWire(value) : value,
+          ...(sourceElab ? { context: { [sourceId]: {
+            nodeType: node.type,
+            inputs: Object.fromEntries([
+              ...sourceElab.inputs.flatMap((item) => item.apiName === undefined ? [] : [[item.apiName, null] as const]),
+              ...sourceElab.submissionValues.map((item) => [item.apiPath, item.value] as const),
+            ]),
+            ...(sourceElab.outputMembers ? { outputMembers: sourceElab.outputMembers } : {}),
+            ...(sourceElab.choices ? { slotVariants: sourceElab.choices } : {}),
+          } } } : {}),
+        },
+      })
+      return { $link: { node: DINKSTER_SEEDS_PSEUDO_NODE, output: key } }
+    }
     // The value's TRUE runtime type, not blindly the tapped input's declared
     // type: a staged value may already carry an asset-source stamp (the
     // scalar-T decode/merge arms lower through lowerWidgetLiteral before
@@ -2120,16 +2467,16 @@ function compileImpl(
     // fallback refs on those inputs re-derive the same source type.
     const staged = flat.get(input.runtimeId)?.inputs[input.inputId]
       ?? overrides.get(input.runtimeId)?.get(input.inputId)
+      ?? input.promotedValue
     if (staged !== undefined) {
       const decimalInteger = parseDecimalIntegerWire(staged)
-      if (decimalInteger !== undefined) return { value: decimalInteger, typeId: 'INT' }
+      if (decimalInteger !== undefined) return { value: bindSeed(decimalInteger), typeId: 'INT' }
       const stamped = parseTypedLiteralWire(staged)
-      if (stamped !== undefined) return { value: stamped.value, typeId: stamped.type }
-      return { value: staged, typeId: assetSourceTypeOf(input.input, staged) ?? typeId }
+      if (stamped !== undefined) return { value: bindSeed(stamped.value), typeId: stamped.type }
+      return { value: bindSeed(staged), typeId: assetSourceTypeOf(input.input, staged) ?? typeId }
     }
-    const node = graphOf(defId)?.nodes[nodeId]
-    const stored = node?.values?.[valueKeyOf(input.input)]
-    if (stored !== undefined) return { value: stored, typeId: assetSourceTypeOf(input.input, stored) ?? typeId }
+    const stored = (occCtxByPath.get(pathKey(sourcePath))?.values.get(node.id) ?? node.values)[valueKeyOf(input.input)]
+    if (stored !== undefined) return { value: bindSeed(stored), typeId: assetSourceTypeOf(input.input, stored) ?? typeId }
     // Schema default, then the widget kind's intrinsic value - a tapped INT
     // widget showing 0 taps as 0; only kinds with no intrinsic value (ASSET,
     // remote COMBO, ...) leave the tap valueless.
@@ -2149,7 +2496,37 @@ function compileImpl(
       anchor: { occurrence: { instancePath: path, node: nodeId }, port: { node: nodeId, port: input.input.address.port as PortRef['port'] } },
       ref: { graphId: defId, nodeId, valueKey: valueKeyOf(input.input), direction: 'input' },
     }
-    return { value: fallback, typeId: assetSourceTypeOf(input.input, fallback) ?? typeId, ...(passedAutomatic !== undefined ? { passedAutomatic } : {}) }
+    return { value: bindSeed(fallback), typeId: assetSourceTypeOf(input.input, fallback) ?? typeId, ...(passedAutomatic !== undefined ? { passedAutomatic } : {}) }
+  }
+
+  for (const region of regions.values()) {
+    const child = graphOf(region.childId)
+    if (!child?.boundary) continue
+    for (const input of flat.get(region.runtimeId)!.elab.inputs) {
+      if (input.apiName === undefined || input.spec.sent === false || input.spec.id === region.node.region?.countPort) continue
+      const port = input.address.port
+      const targets = resolveInputPort(
+        region.occ.instancePath,
+        region.parentDefId,
+        { node: region.node.id, port: port as PortRef['port'] },
+        diags,
+        undefined,
+        [],
+        region.runtimeId,
+      )
+      const match = matchBoundaryItem(boundaryItems(child.boundary, 'inputs'), { port })
+      const item = match.ok ? match.item : undefined
+      const recovered = item?.binds.kind === 'port'
+        ? tappedInputs(region.childPath, region.childId, item.binds.node, item.binds.port, [])
+        : undefined
+      const readers = targets && targets !== 'muted' && targets !== 'bypassed' ? targets
+        : recovered && recovered !== 'muted' ? recovered : []
+      for (const target of readers) {
+        let inputs = regionInputs.get(target.runtimeId)
+        if (!inputs) regionInputs.set(target.runtimeId, (inputs = new Map()))
+        inputs.set(target.inputId, { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: port } })
+      }
+    }
   }
 
   for (const { defId, path } of graphOccurrences) {
@@ -2183,9 +2560,9 @@ function compileImpl(
         else wouldRunVia.set(destination.runtimeId, [record])
         let anyCandidateDelivers = false
         for (const terminal of all) {
-          if (terminal.kind === 'value') {
+          if (terminal.kind === 'value' || terminal.kind === 'region-input') {
             anyCandidateDelivers = true
-            if (queryingSources && terminal.controllerSources !== undefined) {
+            if (queryingSources && terminal.kind === 'value' && terminal.controllerSources !== undefined) {
               const consumer = flat.get(destination.runtimeId)!
               // A Switch's Pick that takes names offers its branch names, so
               // a Choice that feeds it lists them.
@@ -2238,14 +2615,17 @@ function compileImpl(
           const into = isPortEndpoint(link.to) ? ` into '${link.to.node}.${link.to.port}'` : ''
           diags.push(diag('warning', 'compile', 'compile.link.dropped',
             `The wire from '${link.from.node}.${link.from.tap}'${into} gives nothing: that field is no longer part of its node. Until a run can send nothing, the input is left out: a field sends its own value, and a required input without one refuses the run.`,
-            { anchor: anchorOf(path, link.from.node) }))
+            { anchor: anchorOf(path, link.from.node), data: { reason: 'fieldGone' } }))
         } else if (!tapped && !givesNothing) {
           diags.push(diag('error', 'compile', 'compile.tap.missingInput', `${link.from.node}.${link.from.tap}: tapped input is missing in graph ${defId}`))
           continue
         } else if (tapped && tapped !== 'muted' && tapped.some((entry) => entry.input.spec.secret === true)) {
-          diags.push(diag('error', 'compile', 'compile.tap.secret', 'A secret-name row cannot pass its value on', { anchor: anchorOf(path, link.from.node) }))
+          const field = tapped.find((entry) => entry.input.spec.secret === true)!.input.spec
+          diags.push(diag('error', 'compile', 'compile.tap.secret', 'A secret-name row cannot pass its value on', {
+            anchor: anchorOf(path, link.from.node), data: { input: link.from.tap, inputName: field.displayName ?? field.id, secret: true },
+          }))
           continue
-        } else if (tapped && tapped !== 'muted' && tapped.some((i) => canonicalTypeIdOf(i.input.spec.type) === undefined)) {
+        } else if (tapped && tapped !== 'muted' && tapped.some((i) => canonicalTypeIdOf(fileRowLiteralType(i.input.spec)) === undefined)) {
           diags.push(diag('error', 'compile', 'compile.tap.nonConcrete', `${link.from.node}.${link.from.tap}: tapped input has no concrete type`))
           continue
         }
@@ -2260,6 +2640,7 @@ function compileImpl(
       // Would-run recording happens before exact lowering and uses the same
       // route engine. Hypothetical branches write no diagnostics.
       if (!isPortEndpoint(link.to)) continue
+      if (link.to.node === DINKSTER_REGION_PSEUDO_NODE && link.to.port === 'until') continue
       recordWouldRunConnection(link.from, link.to, link.delivery)
       if (queryingSources) continue
       connections.push({ from: link.from, to: link.to, what: link.what, ...(link.delivery ? { delivery: link.delivery } : {}) })
@@ -2274,7 +2655,7 @@ function compileImpl(
     const givesNothingFromMuted = (dst: ResolvedNodeInput, reason: string, what: string, defId: string): void => {
       const receiver = emitAbsentInputs ? flat.get(dst.runtimeId) : undefined
       if (receiver === undefined) {
-        diags.push(diag('warning', 'compile', 'compile.link.dropped', `${what} in graph '${defId}': connected node is muted`))
+        diags.push(diag('warning', 'compile', 'compile.link.dropped', `${what} in graph '${defId}': connected node is muted`, { data: { reason: 'muted' } }))
         return
       }
       receiver.inputs[dst.inputId] = absentInputWire(reason)
@@ -2294,7 +2675,7 @@ function compileImpl(
       const enclosingRegion = regionPseudoRef !== undefined
         ? [...regions.values()].find((region) => region.childId === defId && pathKey(region.childPath) === pathKey(path))
         : undefined
-      const regionIndexRef = regionPseudoRef?.port === 'index' && enclosingRegion !== undefined
+      const regionIndexRef = regionPseudoRef?.port === 'index' && path.length > 0
         ? regionPseudoRef
         : undefined
       if (regionPseudoRef !== undefined && regionIndexRef === undefined) {
@@ -2313,7 +2694,7 @@ function compileImpl(
       // consumers along the route from its output.
       if (dsts === 'bypassed') continue
       if (structuralSrc === 'muted' || dsts === 'muted') {
-        diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is muted`))
+        diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is muted`, { data: { reason: 'muted' } }))
         continue
       }
       // An unresolved producer is fatal only if one of these consumers
@@ -2328,7 +2709,9 @@ function compileImpl(
         if (regionIndexRef !== undefined) {
           const consumer = flat.get(dst.runtimeId)
           if (!consumer) continue
-          consumer.inputs[dst.inputId] = { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: 'index' } }
+          consumer.inputs[dst.inputId] = enclosingRegion === undefined
+            ? typedLiteralWire('INT', 0)
+            : { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: 'index' } }
           consumer.linkedInputs.add(dst.inputId)
           recordSuccessfulDelivery(dst)
           continue
@@ -2361,7 +2744,18 @@ function compileImpl(
             const receiver = trace.absent === true && emitAbsentInputs ? flat.get(dst.runtimeId) : undefined
             if (receiver) {
               receiver.inputs[dst.inputId] = absentInputWire(trace.reason)
+              if (trace.boundarySource !== undefined) absentBoundarySources.set(receiver.inputs[dst.inputId] as Json, trace.boundarySource)
               receiver.linkedInputs.delete(dst.inputId)
+              recordSuccessfulDelivery(dst)
+            }
+            continue
+          }
+          if (trace.kind === 'region-input') {
+            diags.push(...routeDiagnostics)
+            const consumer = flat.get(dst.runtimeId)
+            if (consumer) {
+              consumer.inputs[dst.inputId] = { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: trace.inputId } }
+              consumer.linkedInputs.add(dst.inputId)
               recordSuccessfulDelivery(dst)
             }
             continue
@@ -2378,12 +2772,12 @@ function compileImpl(
         }
         diags.push(...routeDiagnostics)
         if (src && !flat.has(src.runtimeId)) {
-          diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is unavailable`))
+          diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is unavailable`, { data: { reason: 'unavailable' } }))
           continue
         }
         const consumer = flat.get(dst.runtimeId)
         if (!consumer) {
-          diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is unavailable`))
+          diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is unavailable`, { data: { reason: 'unavailable' } }))
           continue
         }
         if (baked?.passedAutomatic !== undefined) {
@@ -2399,6 +2793,13 @@ function compileImpl(
             { anchor: passed.anchor, refs: [passed.ref], data: { input: passed.ref.valueKey } }))
         }
         if (baked !== undefined) {
+          if (asDinksterLink(baked.value) !== undefined) {
+            consumer.inputs[dst.inputId] = baked.value
+            consumer.linkedInputs.add(dst.inputId)
+            recordSuccessfulDelivery(dst)
+            continue
+          }
+          wiredLiterals.add(JSON.stringify([dst.runtimeId, dst.inputId]))
           // Passthrough traced to a known value or tap value: bake, same
           // precedence as a connection through one delivery path with no
           // write-through). Same typed-literal lowering as the direct
@@ -2462,33 +2863,32 @@ function compileImpl(
     }
   }
 
-  // Region boundary inputs are body-local reads from the reserved pseudo
-  // node. Resolve each boundary item through the same matcher and fan-out
-  // machinery as ordinary parent deliveries, but open only this region so a
-  // nested region remains an opaque entry in its enclosing body.
-  for (const region of regions.values()) {
-    const child = graphOf(region.childId)
-    if (!child?.boundary) continue
-    for (const item of boundaryItems(child.boundary, 'inputs')) {
-      const targets = resolveInputPort(
-        region.occ.instancePath,
-        region.parentDefId,
-        { node: region.node.id, port: item.id as PortRef['port'] },
-        diags,
-        undefined,
-        [],
-        region.runtimeId,
-      )
-      if (!targets || targets === 'muted' || targets === 'bypassed') continue
-      for (const target of targets) {
-        const bodyNode = flat.get(target.runtimeId)
-        if (!bodyNode) continue
-        bodyNode.inputs[target.inputId] = {
-          $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: item.id },
-        }
-        bodyNode.linkedInputs.add(target.inputId)
-        recordSuccessfulDelivery(target)
+  for (const { source, reader } of fileReaders.values()) {
+    const descriptor = source.input.spec.fileReader!
+    const traces = projectRoute({ kind: 'endpoint', path: source.occ.instancePath, defId: source.graphId,
+      endpoint: { node: source.occ.node, tap: asPortId(source.inputId) } }, wouldRun ? 'would-run' : 'exact', diags, source.input.spec.type)
+    for (const trace of traces) {
+      if (trace.kind === 'output') {
+        reader.inputs[descriptor.input] = [trace.src.runtimeId, trace.src.outputIndex]
+        reader.linkedInputs.add(descriptor.input)
+      } else if (trace.kind === 'value') {
+        reader.inputs[descriptor.input] = emitTypedLiterals && trace.typeId !== undefined
+          ? typedLiteralWire(trace.typeId, trace.value) : trace.value
+      } else if (trace.kind === 'region-input') {
+        reader.inputs[descriptor.input] = { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: trace.inputId } }
+        reader.linkedInputs.add(descriptor.input)
       }
+    }
+  }
+
+  for (const [runtimeId, inputs] of regionInputs) {
+    const bodyNode = flat.get(runtimeId)
+    if (!bodyNode) continue
+    for (const [inputId, value] of inputs) {
+      bodyNode.inputs[inputId] = value
+      bodyNode.linkedInputs.add(inputId)
+      const input = bodyNode.elab.inputs.find((candidate) => candidate.spec.id === inputId)!
+      recordSuccessfulDelivery({ runtimeId, occ: bodyNode.occ, graphId: bodyNode.graphId, inputId, input })
     }
   }
 
@@ -2702,6 +3102,12 @@ function compileImpl(
   // dinksterTargets is paired with dinksterGraph: an artifact whose regions are all
   // excluded from scope keeps the ordinary region-free shape.
   if (includedRegions.length === 0) dinksterTargets = undefined
+  for (const region of includedRegions) {
+    for (const problem of solvedTypesOf(region.parentDefId, region.occ.instancePath)?.diagnostics ?? []) {
+      if (problem.code === 'solve.region.unequalCounts' && problem.anchor?.port?.node === region.node.id)
+        diags.push({ ...problem, origin: 'compile', anchor: { ...problem.anchor, occurrence: region.occ } })
+    }
+  }
   if (!emitRegions) {
     for (const region of includedRegions) {
       diags.push(diag(
@@ -2757,6 +3163,12 @@ function compileImpl(
 
   for (const fn of flat.values()) {
     if (!validatesNode(fn.runtimeId)) continue
+    for (const diagnostic of fn.elab.diagnostics) {
+      if (diagnostic.code !== 'elab.group.retainedOutputs') continue
+      diags.push({ ...diagnostic, origin: 'compile',
+        anchor: { occurrence: fn.occ }, refs: [{ graphId: fn.graphId, nodeId: fn.node.id }],
+      })
+    }
     const unavailableReason = resolveNode(fn.graphId, fn.node)?.unavailableReason
     if (unavailableReason !== undefined) {
       diags.push(diag('error', 'compile', 'dinksterGraph.nodeUnavailable', unavailableReason, { anchor: { occurrence: fn.occ } }))
@@ -2770,6 +3182,13 @@ function compileImpl(
       // An automatic field with nothing stored stays out of the prompt, shown
       // or not: the engine works it out when the run is queued.
       if (value === undefined && spec.automatic !== undefined) {
+        // A setting found upstream is sent as if stored; one not found is left out.
+        if (isUpstreamSpec(spec.automatic)) {
+          if (input.automatic?.state !== 'worked-out') continue
+          const lowered = lowerWidgetLiteral(fn, input, input.automatic.value)
+          if (lowered !== undefined) fn.inputs[spec.id] = lowered
+          continue
+        }
         const call = input.automatic?.call
         if (call !== undefined) automaticCalls.push({ runtimeNodeId: fn.runtimeId, inputId: spec.id, lookup: call.lookup, args: call.args })
         continue
@@ -2800,6 +3219,8 @@ function compileImpl(
       }
       // A visible-hidden row is revealed; a declaration-hidden field belongs to the node.
       if (missingInputValue(input, value)) {
+        // A cleared file is missing, not a literal for native type validation.
+        delete fn.inputs[spec.id]
         // Server-side validation is authoritative; surface early as a warning.
         const hidden = input.hiddenByDeclaration === true
         const label = spec.displayName ?? spec.id
@@ -2836,11 +3257,20 @@ function compileImpl(
       selected === undefined
         ? `${fn.node.type}.${input.origin.construct}: connected slot has no stored variant`
         : `${fn.node.type}.${input.origin.construct}: unknown slot variant '${selected}'`,
-      { anchor: { occurrence: fn.occ } }))
+      { anchor: { occurrence: fn.occ }, ...(selected === undefined ? {} : { data: { selected } }) }))
   }
 
+  const missingCarriedOutputs = includedRegions.flatMap((region) =>
+    boundaryItems(graphOf(region.childId)?.boundary, 'outputs').flatMap((item) =>
+      item.binds.kind === 'unbound' && region.node.region?.outputRoles?.[item.id]?.kind === 'state'
+        ? [diag('warning', 'compile', 'compile.input.missing', `Carried output '${item.displayName ?? item.id}' has no value or connection`, {
+          blocksExecution: true,
+          anchor: { occurrence: region.occ, port: { node: region.node.id, port: asPortId(item.id) } },
+          refs: [{ graphId: region.parentDefId, nodeId: region.node.id, portId: item.id, direction: 'output' }],
+        })] : []))
+  diags.push(...missingCarriedOutputs)
   const errors = diags.filter((d) => d.severity === 'error')
-  if (errors.length > 0) return { result: { ok: false, diagnostics: diags } }
+  if (errors.length > 0 || missingCarriedOutputs.length > 0) return { result: { ok: false, diagnostics: diags } }
 
   // -- Assemble artifact -------------------------------------------------------
 
@@ -2983,9 +3413,11 @@ function compileImpl(
         if (!absent && (from === undefined || !skipped.has(from.runtimeId))) continue
         if (absent) {
           const reason = String(((v as { $absent: { reason?: unknown } }).$absent).reason ?? 'it receives nothing')
+          const boundarySource = absentBoundarySources.get(v as Json)
           diags.push(diag('warning', 'compile', 'compile.input.skipped',
             `Receives nothing because ${reason}, so this node is skipped in the run.`,
-            { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port as PortRef['port'] } } }))
+            { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port as PortRef['port'] } },
+              ...(boundarySource === undefined ? {} : { data: { boundarySource } }) }))
         }
         skipped.add(fn.runtimeId)
         grew = true
@@ -2998,15 +3430,7 @@ function compileImpl(
       'Nothing would run: every output this run asks for is skipped, because an input it needs receives nothing. The warning on the first skipped node says why.'))
   }
 
-  const ownerRegionOf = (fn: FlatNode): RegionLowering | undefined => {
-    let owner: RegionLowering | undefined
-    for (const region of regions.values()) {
-      if (fn.occ.instancePath.length < region.childPath.length) continue
-      if (!region.childPath.every((segment, index) => fn.occ.instancePath[index] === segment)) continue
-      if (owner === undefined || region.childPath.length > owner.childPath.length) owner = region
-    }
-    return owner
-  }
+  const ownerRegionOf = (fn: FlatNode): RegionLowering | undefined => regionOfPath(fn.occ.instancePath)
   const localRuntimeId = (runtimeId: string, scopeRegion?: RegionLowering): string => {
     if (scopeRegion === undefined) return runtimeId
     const fn = flat.get(runtimeId)
@@ -3036,19 +3460,24 @@ function compileImpl(
   const nativeInputs = (compiled: PromptNode, scopeRegion?: RegionLowering) =>
     Object.fromEntries(Object.entries(compiled.inputs)
       .map(([inputId, value]) => [inputId, wireInput(value, scopeRegion)]))
-  const sourceForBoundaryOutput = (
+  const sourceForRegionOutput = (
     region: RegionLowering,
     outputId: string,
+    endpoint?: LinkEndpoint,
   ): { readonly node: string; readonly output: string } | undefined => {
-    const source = resolveOutputPort(
-      region.occ.instancePath,
-      region.parentDefId,
-      { node: region.node.id, port: outputId as PortRef['port'] },
-      diags,
-      undefined,
-      [],
-      region.runtimeId,
-    )
+    if (endpoint === undefined && outputId !== region.node.region?.continueOutput && outputId !== region.node.region?.untilOutput &&
+      boundaryProblem(region.parentDefId, region.node, outputId, region.occ.instancePath)?.code === 'boundary.danglingNode') return undefined
+    const source = endpoint !== undefined
+      ? { structuralSource: { path: region.childPath, defId: region.childId, endpoint } }
+      : resolveOutputPort(
+          region.occ.instancePath,
+          region.parentDefId,
+          { node: region.node.id, port: outputId as PortRef['port'] },
+          diags,
+          undefined,
+          [],
+          region.runtimeId,
+        )
     const fail = (reason: string): undefined => {
       diags.push(diag('error', 'compile', 'compile.region.outputUnresolved', `region output '${outputId}' ${reason}`, { anchor: { occurrence: region.occ } }))
       return undefined
@@ -3063,6 +3492,14 @@ function compileImpl(
         : 'knownValue' in source
           ? projectRoute({ kind: 'known', known: source.knownValue }, 'exact', diags)
           : [{ kind: 'output' as const, src: source }]
+    if (resolved.some((terminal) => terminal.kind === 'muted')) return fail('is driven by a muted occurrence')
+    if (resolved.length === 1 && resolved[0]?.kind === 'value') {
+      const link = asDinksterLink(resolved[0].value)
+      if (link?.node === DINKSTER_SEEDS_PSEUDO_NODE || link?.node === DINKSTER_REGION_PSEUDO_NODE) return link
+    }
+    if (resolved.length === 1 && resolved[0]!.kind === 'region-input') {
+      return { node: DINKSTER_REGION_PSEUDO_NODE, output: resolved[0]!.inputId }
+    }
     const outputs = resolved.filter((terminal): terminal is Extract<BypassTrace, { readonly kind: 'output' }> => terminal.kind === 'output')
     if (outputs.length !== 1 || resolved.length !== 1) return fail('does not resolve to exactly one body output')
     const output = outputIdOf(outputs[0]!.src)
@@ -3083,6 +3520,7 @@ function compileImpl(
     const port = typeof value === 'object' && value !== null && !Array.isArray(value)
       ? (value as { $link?: { node?: string; output?: string } }).$link
       : undefined
+    if (port?.node === DINKSTER_SEEDS_PSEUDO_NODE) return { kind: 'concrete', name: 'INT' }
     if (port?.node === DINKSTER_REGION_PSEUDO_NODE && port.output !== undefined) {
       if (port.output === 'index') return { kind: 'concrete', name: 'INT' }
       const owner = ownerRegionOf(fn)
@@ -3104,7 +3542,7 @@ function compileImpl(
     let type: TypeExpr | undefined
     const region = regions.get(runtimeId)
     if (region) {
-      const source = sourceForBoundaryOutput(region, output.address.port)
+      const source = sourceForRegionOutput(region, output.address.port)
       const producer = source && [...flat.values()].find((candidate) => ownerRegionOf(candidate)?.runtimeId === runtimeId && localRuntimeId(candidate.runtimeId, region) === source.node)
       const producerIndex = producer?.elab.outputs.filter((item) => item.wireable !== false).findIndex((item) => nativeOutputId(producer.runtimeId, item) === source?.output)
       const inner = producer && producerIndex !== undefined && producerIndex >= 0 ? nativeOutputType(producer.runtimeId, producerIndex) : undefined
@@ -3112,7 +3550,7 @@ function compileImpl(
       type = inner === undefined ? undefined : role?.kind === 'flatten' || role?.kind === 'last' || role?.kind === 'state' ? inner : { kind: 'list', element: inner }
     } else {
       const items = [
-        ...fn.elab.inputs.map((input, i) => ({ kind: 'input' as const, id: `input_${i}`, type: input.spec.type, optional: input.spec.optional, ...(input.spec.acceptsList ? { acceptsList: true as const } : {}) })),
+        ...fn.elab.inputs.map((input, i) => ({ kind: 'input' as const, id: `input_${i}`, type: input.spec.type, optional: input.spec.optional, ...(input.spec.acceptsList ? { acceptsList: input.spec.acceptsList } : {}) })),
         ...fn.elab.outputs.map((item, i) => ({ kind: 'output' as const, id: `output_${i}`, type: item.spec.type })),
       ]
       const schema = { ...resolveNode(fn.graphId, fn.node)!, body: items }
@@ -3170,8 +3608,10 @@ function compileImpl(
         port: output.address.port as PortRef['port'],
       }
     }
+    const title = fn.node.title || resolveNode(fn.graphId, fn.node)?.displayName
     return {
       anchor: { occurrence: fn.occ },
+      ...(title ? { title } : {}),
       inputTypes,
       inputPorts,
       outputTypes,
@@ -3182,7 +3622,7 @@ function compileImpl(
         ? { residentAffinity: resolveNode(fn.graphId, fn.node)!.residentAffinity } : {}),
     }
   }
-  const buildNativeGraph = (scopeRegion?: RegionLowering, prefix = ''): DinksterGraphWire => {
+  const buildNativeGraph = (scopeRegion?: RegionLowering, prefix = '', exports: readonly { readonly node: string; readonly output: string }[] = []): DinksterGraphWire => {
     const nodes: Record<string, DinksterGraphEntryWire> = {}
     for (const fn of flat.values()) {
       if (!included.has(fn.runtimeId) || ownerRegionOf(fn)?.runtimeId !== scopeRegion?.runtimeId) continue
@@ -3191,11 +3631,16 @@ function compileImpl(
       const region = regions.get(fn.runtimeId)
       const compiled = prompt[fn.runtimeId]
       if (!compiled) continue
+      toSource[path] = occurrenceKey(fn.occ)
       validationContext.set(path, validationNode(fn))
       if (!region) {
+        const fixedSeedInputs = fn.elab.inputs.filter((input) => input.spec.seed === true && input.apiName !== undefined &&
+          !fn.linkedInputs.has(input.spec.id) && wiredLiterals.has(JSON.stringify([fn.runtimeId, input.spec.id])))
+          .map((input) => input.apiName!)
         nodes[nodeId] = {
           nodeType: compiled.class_type,
           inputs: nativeInputs(compiled, scopeRegion),
+          ...(fixedSeedInputs.length > 0 ? { fixedSeedInputs } : {}),
           ...(compiled.outputMembers ? { outputMembers: compiled.outputMembers } : {}),
           ...(compiled.slotVariants ? { slotVariants: compiled.slotVariants } : {}),
         }
@@ -3203,13 +3648,15 @@ function compileImpl(
       }
       const contract = region.node.region!
       const child = graphOf(region.childId)!
-      const boundarySchema = deriveBoundarySchema(child, resolve, undefined, (inner) => resolveNode(child.id, inner)).schema
       const ports: Record<string, Json> = {}
-      for (const item of boundarySchema?.body ?? []) {
-        if (item.kind !== 'input') continue
+      if (contract.countPort !== undefined) ports[contract.countPort] = { kind: 'concrete', types: ['INT'] }
+      for (const input of fn.elab.inputs) {
+        if (input.apiName === undefined || input.spec.sent === false || input.spec.id === contract.countPort) continue
+        const item = input.spec
         const incoming = nativeInputType(fn, item.id)
         const bodyType = contract.elementPorts?.includes(item.id) && incoming?.kind === 'list' ? incoming.element : incoming
-        const encoded = typeExprToDinksterWire(canonicalTypeIdOf(item.type) === undefined && bodyType !== undefined && canonicalTypeIdOf(bodyType) !== undefined ? bodyType : item.type)
+        const declared = contract.elementPorts?.includes(item.id) && item.type.kind === 'list' ? item.type.element : item.type
+        const encoded = typeExprToDinksterWire(canonicalTypeIdOf(declared) === undefined && bodyType !== undefined && canonicalTypeIdOf(bodyType) !== undefined ? bodyType : declared)
         if (encoded === undefined) {
           diags.push(diag('error', 'compile', 'compile.region.portTypeUnsupported', `region port '${item.id}' has a type expression that cannot be emitted`, { anchor: { occurrence: region.occ } }))
           continue
@@ -3218,8 +3665,8 @@ function compileImpl(
       }
       const outputs: Record<string, DinksterRegionOutputWire> = {}
       for (const item of boundaryItems(child.boundary, 'outputs')) {
-        if (item.id === contract.continueOutput) continue
-        const source = sourceForBoundaryOutput(region, item.id)
+        if (item.id === contract.continueOutput || item.id === contract.untilOutput) continue
+        const source = sourceForRegionOutput(region, item.id)
         if (!source) continue
         const role = contract.outputRoles?.[item.id]
         const outputId = region.stateOutputAliases.get(item.id) ?? item.id
@@ -3232,16 +3679,23 @@ function compileImpl(
       }
       const continueSource = contract.continueOutput === undefined
         ? undefined
-        : sourceForBoundaryOutput(region, contract.continueOutput)
+        : sourceForRegionOutput(region, contract.continueOutput)
+      const untilEndpoint = contract.kind === 'repeat' ? regionUntilSource(doc, region.occ) : undefined
+      const untilSource = untilEndpoint !== undefined
+        ? sourceForRegionOutput(region, 'until', untilEndpoint)
+        : contract.untilOutput === undefined ? undefined
+        : sourceForRegionOutput(region, contract.untilOutput)
       nodes[nodeId] = {
         region: {
           kind: contract.kind,
           ports,
+          ...(contract.countPort !== undefined ? { countPort: contract.countPort } : {}),
+          ...(untilSource !== undefined ? { untilSource } : {}),
           ...(contract.elementPorts !== undefined ? { elementPorts: contract.elementPorts } : {}),
           ...(contract.statePorts !== undefined ? { statePorts: contract.statePorts } : {}),
           ...(contract.binding !== undefined ? { binding: contract.binding } : {}),
           inputs: nativeInputs(compiled, scopeRegion),
-          body: buildNativeGraph(region, path),
+          body: buildNativeGraph(region, path, [...Object.values(outputs).map((output) => output.source), ...(continueSource ? [continueSource] : [])]),
           outputs,
           ...(contract.maxIterations !== undefined ? { maxIterations: contract.maxIterations } : {}),
           ...(continueSource !== undefined ? { continueSource } : {}),
@@ -3249,7 +3703,23 @@ function compileImpl(
         },
       }
     }
-    return { nodes }
+    const bindings: Record<string, NonNullable<DinksterGraphWire['seedFields']>[string]> = {}
+    const used = new Set([
+      ...exports,
+      ...Object.values(nodes).flatMap((node) => Object.values('region' in node ? node.region.inputs : node.inputs).flatMap((value) => {
+        const link = asDinksterLink(value)
+        return link ? [link] : []
+      })),
+    ].filter((link) => link.node === DINKSTER_SEEDS_PSEUDO_NODE).map((link) => link.output))
+    for (const [key, binding] of seedFields) {
+      if (binding.region.runtimeId !== scopeRegion?.runtimeId || !used.has(key)) continue
+      bindings[key] = binding.field
+      const source = nodes[binding.field.node]
+      if (source && !('region' in source)) {
+        nodes[binding.field.node] = { ...source, inputs: { ...source.inputs, [binding.field.input]: { $link: { node: DINKSTER_SEEDS_PSEUDO_NODE, output: key } } } }
+      }
+    }
+    return { nodes, ...(Object.keys(bindings).length > 0 ? { seedFields: bindings } : {}) }
   }
   const dinksterGraph = emitRegions && included.size > 0 ? buildNativeGraph() : undefined
   if (dinksterGraph !== undefined) diags.push(...validateDinksterGraph(dinksterGraph, validationContext, options?.placement))
@@ -3259,8 +3729,8 @@ function compileImpl(
     if (!included.has(fn.runtimeId) || regions.has(fn.runtimeId)) continue
     if (fn.selector !== undefined && !Array.isArray(fn.inputs[fn.selectorInputKey!])) continue
     for (const conflict of solvedTypesOf(fn.graphId, fn.occ.instancePath)?.diagnostics ?? []) {
-      if (conflict.code === 'solve.linkMismatch' && conflict.severity === 'error' && conflict.anchor?.port?.node === fn.node.id) {
-        diags.push(diag('error', 'compile', 'compile.inputTypeMismatch', conflict.message, {
+      if ((conflict.code === 'solve.linkMismatch' || conflict.code === 'solve.listIntoScalar' || conflict.code === 'solve.scalarIntoList') && conflict.severity === 'error' && conflict.anchor?.port?.node === fn.node.id) {
+        diags.push(diag('error', 'compile', conflict.code === 'solve.linkMismatch' ? 'compile.inputTypeMismatch' : conflict.code, conflict.message, {
           ...(conflict.accessibleDescription === undefined ? {} : { accessibleDescription: conflict.accessibleDescription }),
           anchor: { occurrence: fn.occ, port: conflict.anchor.port },
           ...(conflict.refs === undefined ? {} : { refs: conflict.refs }),
@@ -3282,6 +3752,10 @@ function compileImpl(
   }
 
   const snapshot = deepFreeze(structuredClone(doc) as WorkflowDocument)
+  const listCountChoices = Object.fromEntries([...flat.values()].flatMap(fn => {
+    const counts = countValuesFor(fn.graphId, fn.occ.instancePath).get(fn.node.id)
+    return counts === undefined ? [] : [[occurrenceKey(fn.occ), counts]]
+  }))
   const provenance: Provenance = deepFreeze({
     toSource,
     fromSource,
@@ -3310,6 +3784,7 @@ function compileImpl(
     ...(partialTargets ? { partialTargets: deepFreeze(structuredClone(partialTargets)) } : {}),
     provenance,
     ...(selectorChoices.length > 0 ? { choices: deepFreeze(structuredClone(selectorChoices)) } : {}),
+    ...(Object.keys(listCountChoices).length > 0 ? { listCountChoices: deepFreeze(structuredClone(listCountChoices)) } : {}),
     ...(() => {
       const taps = automaticTaps.filter((tap) => included.has(tap.receiverRuntimeId))
       return taps.length > 0 ? { automaticTaps: deepFreeze(structuredClone(taps)) } : {}

@@ -6,10 +6,13 @@
  * (Dinkster issue #368).
  */
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import ArrowDownToLine from 'lucide-solid/icons/arrow-down-to-line'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import LocateFixed from 'lucide-solid/icons/locate-fixed'
 import { activeLocale, formatDate, formatNumber, type RuntimeErrorDetail } from '@dinkster/core'
 import type { ExecutionLogEntry, ExecutionState } from '@dinkster/client'
-import { ProductLogRow, ProductMiddleText, ProductProgress } from '@dinkster/ui'
-import { LogTimestamp } from './ActivityLog.js'
+import { ProductButton as SharedProductButton, ProductLogRow, ProductProgress, ProductScrollbar } from '@dinkster/ui'
+import { LogCopyButton, LogTimestamp } from './ActivityLog.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
 import { ProductButton } from './ProductControls.js'
@@ -95,6 +98,7 @@ export interface ExecutionLogPanelProps {
   /** Focus/center the node on canvas. */
   readonly onFocusNode?: (execution: ExecutionState, runtimeNodeId: string) => void
   readonly canFocusNode?: (execution: ExecutionState, runtimeNodeId: string) => boolean
+  readonly onShowProjects?: () => void
   /**
    * External ask to show one scene node's rows, as the set of runtime ids
    * attributed to it; the token distinguishes repeats.
@@ -109,7 +113,7 @@ const LEVELS = ['all', 'warning', 'error'] as const
 export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
-  // '' = follow the active tab's run; a key pins one specific run.
+  // An empty key follows the newest run; a key pins one specific run.
   const [selectedKey, setSelectedKey] = createSignal('')
   const activeKey = createMemo(() => props.active()?.key)
   const [levelFilter, setLevelFilter] = createSignal<(typeof LEVELS)[number]>('all')
@@ -125,11 +129,9 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
     setGroupFilter(undefined)
   })
 
-  const execution = (): ExecutionState | undefined => {
-    const key = selectedKey()
-    if (key === '') return props.active()
-    return props.executions().find((entry) => entry.key === key) ?? props.active()
-  }
+  const executions = createMemo(() => [...props.executions()].sort((a, b) => b.queuedAt - a.queuedAt))
+  const execution = (): ExecutionState | undefined =>
+    executions().find((entry) => entry.key === selectedKey()) ?? executions()[0]
 
   const rows = createMemo((): readonly ExecutionLogRow[] => {
     const entry = execution()
@@ -216,7 +218,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
     const request = props.filterRequest?.()
     if (request === undefined || request.token === appliedFilterToken) return
     appliedFilterToken = request.token
-    setSelectedKey('')
+    setSelectedKey(props.active()?.key ?? '')
     if (request.runtimeNodeIds.length === 1) {
       setGroupFilter(undefined)
       setNodeFilter(request.runtimeNodeIds[0]!)
@@ -233,10 +235,8 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
     status: message(`executionLog.status.${entry.status}`),
   })
 
-  const runOptions = (): readonly ProductSelectOption<string>[] => [
-    { id: '', label: props.active() === undefined ? message('executionLog.option.noRun') : runLabel(props.active()!), value: '' },
-    ...props.executions().map((entry) => ({ id: entry.key, label: runLabel(entry), value: entry.key })),
-  ]
+  const runOptions = (): readonly ProductSelectOption<string>[] =>
+    executions().map((entry) => ({ id: entry.key, label: runLabel(entry), value: entry.key }))
 
   const nodeOptions = (): readonly ProductSelectOption<string>[] => [
     ...(groupFilter() === undefined ? [] : [{ id: '__focused_group__', label: message('executionLog.option.focusedNode', { count: groupFilter()!.size }), value: '__focused_group__' }]),
@@ -256,19 +256,17 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
     const entry = execution()
     if (row.runtimeNodeId === undefined || entry === undefined) return <span class="execution-log-node-empty">{message('executionLog.field.run')}</span>
     const id = row.runtimeNodeId
-    if (props.onFocusNode === undefined || props.canFocusNode?.(entry, id) === false) return <ProductMiddleText text={nodeTitle(entry, id)} />
+    if (props.onFocusNode === undefined || props.canFocusNode?.(entry, id) === false) return <span>{nodeTitle(entry, id)}</span>
     return (
-      <ProductButton
-        type="button"
-        variant="ghost"
-        size="compact"
-        class="execution-log-node"
+      <SharedProductButton
+        density="panel"
+        icon={LocateFixed}
         data-testid="execution-log-node"
-        title={message('executionLog.title.showNode', { id: nodeTitle(entry, id) })}
+        data-tooltip-label={message('executionLog.title.showNode', { id: nodeTitle(entry, id) })}
         onClick={() => props.onFocusNode?.(entry, id)}
       >
-        <ProductMiddleText text={nodeTitle(entry, id)} />
-      </ProductButton>
+        {nodeTitle(entry, id)}
+      </SharedProductButton>
     )
   }
 
@@ -276,17 +274,17 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
     <section class="execution-log" data-testid="execution-log-panel" aria-label={message('executionLog.aria.contents')}>
       <div class="execution-log-controls">
         {props.scopeControl?.()}
+        <Show when={execution() !== undefined}>
         <label class="execution-log-run">
-          <ProductSelect testId="execution-log-run-select" ariaLabel={message('executionLog.field.run')} selectedId={selectedKey()} options={runOptions()} onSelect={(option) => setSelectedKey(option.value)}
-            selectedLabel={<Show when={execution()} fallback={message('executionLog.option.noRun')}>{(entry) =>
-              <span class="execution-log-run-label"><ProductMiddleText text={entry().workflowName ?? message('executionLog.field.run')} /><span>{message('executionLog.run.suffix', {
+          <ProductSelect testId="execution-log-run-select" ariaLabel={message('executionLog.field.run')} selectedId={execution()?.key ?? ''} options={runOptions()} onSelect={(option) => setSelectedKey(option.value)}
+            selectedLabel={<Show when={execution()}>{(entry) =>
+              <span class="execution-log-run-label"><span class="execution-log-run-name" data-tooltip-label={entry().workflowName ?? message('executionLog.field.run')} data-tooltip-visible-label>{entry().workflowName ?? message('executionLog.field.run')}</span><span>{message('executionLog.run.suffix', {
                 time: (locale(), formatDate(entry().startedAt ?? entry().queuedAt, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })),
                 status: message(`executionLog.status.${entry().status}`),
               })}</span></span>
             }</Show>}
           />
         </label>
-        <Show when={execution() !== undefined}>
         <label>
           <ProductSelect
             testId="execution-log-node-select"
@@ -320,6 +318,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
           </For>
         </div>
         </Show>
+        <Show when={visibleRows().length > 0}><LogCopyButton list={() => list} /></Show>
       </div>
       <div
         class="execution-log-list dinkster-log-feed"
@@ -356,10 +355,18 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                   detail={row().runtime === undefined ? undefined : <Show when={row().runtime}>{(runtime) => <>
                     <Show when={runtime().hints?.length}><RuntimeErrorHints hints={runtime().hints!} /></Show>
                     <pre class="traceback">{runtime().traceback.join('\n')}</pre>
-                    <Show when={runtime().currentInputs}><pre class="traceback">{JSON.stringify(runtime().currentInputs, null, 2)}</pre></Show>
+                    <ProductScrollbar />
+                    <Show when={runtime().currentInputs}><pre class="traceback">{JSON.stringify(runtime().currentInputs, null, 2)}</pre><ProductScrollbar /></Show>
                   </>}</Show>}
                 >
-                  <Show when={row().progress} fallback={<span classList={{ 'execution-log-console': row().rewriteId !== undefined }}>{row().message}</span>}>{(progress) => {
+                  <Show when={row().progress} fallback={<>
+                    <span classList={{ 'execution-log-console': row().rewriteId !== undefined }}>{row().message}</span>
+                    <Show when={row().runtime?.exceptionType === 'project-environment' && props.onShowProjects}>
+                      {' '}<SharedProductButton intent="neutral" icon={FolderOpen} onClick={() => props.onShowProjects?.()}>
+                        {message('shell.panel.projects.title')}
+                      </SharedProductButton>
+                    </Show>
+                  </>}>{(progress) => {
                     const count = (lowercase = false) => progress().total !== undefined && progress().total! > 0
                       ? message(lowercase ? 'executionLog.progress.phaseCount' : 'executionLog.progress.count', { step: progress().step ?? 0, total: progress().total! })
                       : message(lowercase ? 'executionLog.progress.phaseStep' : 'executionLog.progress.step', { step: progress().step ?? 0 })
@@ -386,8 +393,10 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
           </Show>
         </Show>
       </div>
+      <ProductScrollbar />
       <Show when={!followsTail() && visibleRows().length > 0}>
         <ProductButton
+          icon={ArrowDownToLine}
           type="button"
           variant="secondary"
           size="compact"

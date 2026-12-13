@@ -50,7 +50,7 @@ export function install(options: DesktopChromeOptions): void {
       )
     } else {
       mount.className = 'dinkster-window-fallback'
-      mount.dataset.theme = options.theme
+      mount.dataset.theme = 'dark'
       document.body.prepend(mount)
     }
     const tooltips = new TooltipController()
@@ -95,7 +95,7 @@ export function install(options: DesktopChromeOptions): void {
     }
     current.dataset.desktopChrome = ''
     current.dataset.platform = options.platform
-    current.dataset.theme = options.theme
+    current.dataset.theme = 'dark'
     if (options.fullScreen) current.dataset.fullScreen = ''
     else delete current.dataset.fullScreen
     clear = () => {

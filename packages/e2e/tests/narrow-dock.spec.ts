@@ -28,12 +28,13 @@ test('mobile dock contents fit their sheets without changing desktop size prefer
     right: window.__dinksterTest!.app.settings.get<number>('shell.layout.right.width'),
   }))
   expect(await preferences()).toEqual({ left: 380, right: 300 })
-  await page.getByTestId('library-toggle').click()
-  await page.getByRole('radiogroup', { name: 'Library collection' }).getByText('Models', { exact: true }).click()
+  await page.getByTestId('assets-toggle').click()
+  const kind = page.locator('[data-testid=asset-kind][data-kind=models]')
+  await kind.click()
   const dock = page.getByTestId('dock-panel')
   const rail = page.getByRole('complementary', { name: 'Inspector panels' })
-  const refresh = dock.getByRole('button', { name: 'Refresh', exact: true })
-  await expect(refresh).toBeVisible()
+  const versions = dock.getByTestId('asset-models').getByText('3 versions', { exact: true })
+  await expect(versions).toBeVisible()
   const fits = async (surface: Locator): Promise<void> => {
     await expect.poll(async () => surface.evaluate((element) => {
       const outer = element.getBoundingClientRect()
@@ -44,31 +45,17 @@ test('mobile dock contents fit their sheets without changing desktop size prefer
   }
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 844 })
-    await page.getByRole('radiogroup', { name: 'Library collection' }).getByText('Models', { exact: true }).click()
-    await expect(refresh).toBeVisible()
+    await kind.click()
+    await expect(versions).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`dock-${width}.png`) })
     await testInfo.attach(`bounds-${width}`, { contentType: 'application/json', body: JSON.stringify(await dock.evaluate((element) => ({
       outer: element.getBoundingClientRect().toJSON(), inner: element.querySelector(':scope > .dock-zone')!.getBoundingClientRect().toJSON(),
     }))) })
     await fits(dock)
     await fits(rail)
-    const box = (await refresh.boundingBox())!
     const edge = (await dock.boundingBox())!
-    expect(box.x + box.width).toBeLessThanOrEqual(edge.x + edge.width)
-    await expect(dock.getByText('3 versions', { exact: true })).toBeVisible()
-    const total = (await dock.getByText('3 versions', { exact: true }).boundingBox())!
+    const total = (await versions.boundingBox())!
     expect(total.x + total.width).toBeLessThanOrEqual(edge.x + edge.width)
-    await setShellRegion(page, 'right', false)
-    await dock.getByRole('button').filter({ hasText: '3 versions' }).click()
-    await dock.locator('.dinkster-models .dinkster-row-details .dinkster-row-main').first().click()
-    const copy = dock.getByRole('button', { name: 'Copy name', exact: true })
-    await expect(copy).toBeVisible()
-    await copy.scrollIntoViewIfNeeded()
-    const actions = (await copy.boundingBox())!
-    expect(actions.x + actions.width).toBeLessThanOrEqual(edge.x + edge.width)
-    await page.screenshot({ path: testInfo.outputPath(`facts-${width}.png`) })
-    await refresh.click()
-    await expect(dock.getByRole('region', { name: 'Models', exact: true })).toHaveAttribute('aria-busy', 'false')
     await setShellRegion(page, 'right', true)
     for (const side of ['left', 'right'] as const) {
       const surface = side === 'left' ? dock : rail

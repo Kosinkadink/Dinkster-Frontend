@@ -20,7 +20,7 @@ const painterEditor = (schema: NodeSchema) => {
   return { spec: row.widget, target: { kind: 'input' as const, nodeId: 'n1', valueKey: 'mask', parts: row.parts } }
 }
 
-it.each(['live', 'refused', 'closed', 'edited', 'disconnected', 'disposed'] as const)(
+it.each(['live', 'refused', 'closed', 'edited', 'paint-edited', 'disconnected', 'disposed'] as const)(
   'keeps the connected IMAGE receipt the Painter row reads through decode and draw: %s', async (scenario) => {
     const nodeType = 'dinkster.image.painter'
     const schema = parseDinksterSchema(nodeType, { body: [
@@ -67,12 +67,15 @@ it.each(['live', 'refused', 'closed', 'edited', 'disconnected', 'disposed'] as c
     }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
     try {
       if (scenario === 'refused') {
-        await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).not.toBeNull())
+        await vi.waitFor(() => expect([...root.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent).join(' ')).toContain('Run the connected image source'))
         return
       }
       await vi.waitFor(() => expect(decode).toHaveBeenCalledOnce())
       if (scenario === 'closed') dispose()
       if (scenario === 'edited') tab.store.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Edited while decoding' } })
+      if (scenario === 'paint-edited') tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'mask',
+        value: { digest: `blake3:${'a'.repeat(64)}`, name: 'changed.png', size: 1, mediaType: 'image/png', virtualPath: '' },
+      } })
       if (scenario === 'disconnected') {
         vi.stubGlobal('WebSocket', class { close() {} })
         app.connection.connect(); app.connection.disconnect()
@@ -80,8 +83,8 @@ it.each(['live', 'refused', 'closed', 'edited', 'disconnected', 'disposed'] as c
       if (scenario === 'disposed') app.dispose()
       finish()
       await vi.waitFor(() => expect(bitmap.close).toHaveBeenCalledOnce())
-      expect(context.drawImage).toHaveBeenCalledTimes(scenario === 'live' ? 1 : 0)
-      if (scenario === 'live') {
+      expect(context.drawImage).toHaveBeenCalledTimes(scenario === 'live' || scenario === 'edited' ? 1 : 0)
+      if (scenario === 'live' || scenario === 'edited') {
         expect(context.drawImage).toHaveBeenCalledWith(bitmap, 0, 0)
         expect(root.querySelector('canvas')?.width).toBe(13)
       }
@@ -110,6 +113,7 @@ it.each(['apply', 'local', 'failure', 'cancel', 'retarget', 'closed'] as const)(
   const pending = new Promise<void>((resolve) => { finish = resolve })
   let requested = false
   const connection = {
+    principalGeneration: createSignal(0),
     fetchMountSettings: async () => ({ mounts: [] }),
     fetchMountLocations: async () => ({ activeMounts: [] }),
     onMountsChanged: () => () => {},
@@ -181,6 +185,8 @@ it.each(['live', 'closed-decode', 'edited', 'disconnected'] as const)(
     const decode = vi.fn(() => new Promise<typeof bitmap>((resolve) => { finish = () => resolve(bitmap) }))
     vi.stubGlobal('createImageBitmap', decode)
     const fetch = vi.spyOn(app.backendForTab(tab).connection, 'fetchAssetBytes').mockResolvedValue(new Uint8Array([1]).buffer)
+    vi.spyOn(app.backendForTab(tab).connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
+    vi.spyOn(app.backendForTab(tab).connection, 'fetchMountLocations').mockResolvedValue({ mounts: [], activeMounts: [] })
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <WidgetEditor app={app} ed={{
       tab, graphId: 'g0', ...painterEditor(schema), label: 'Mask',
@@ -203,7 +209,7 @@ it.each(['live', 'closed-decode', 'edited', 'disconnected'] as const)(
       expect(context.drawImage).toHaveBeenCalledTimes(visible ? 1 : 0)
       if (visible) {
         expect(context.drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 512, 512)
-        expect(Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Apply')?.disabled).toBe(false)
+        await vi.waitFor(() => expect(Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Apply')?.disabled).toBe(false))
       }
     } finally { finish?.(); dispose(); app.dispose() }
   },

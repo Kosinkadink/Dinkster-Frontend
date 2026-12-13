@@ -1,7 +1,8 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
+import { Check, CircleX, Eraser, Images, X } from 'lucide-solid'
 import { defaultRenditionOf, RequestFailure } from '@dinkster/client'
 import { asNodeId, asPortId, buildRerouteIndex, companionSourcesOf, isAssetRefValue, occurrencesForView, portRefKey } from '@dinkster/core'
-import { ProductColorInput } from '@dinkster/ui'
+import { ProductColorInput, ProductScrollbar } from '@dinkster/ui'
 import { createSignal, onCleanup, onMount, Show, type Component } from 'solid-js'
 import { viewInstancePath } from '../app-state.js'
 import { liveExactnessFor } from '../companion-display.js'
@@ -23,7 +24,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   const backends = useSignal(props.editor.app.backends)
   const project = activeProjectId()
   const [destination, setDestination] = createSignal(readUploadDestination(String(backend.id), project))
-  const revision = ed.tab.store.revision
+  const [destinationAvailable, setDestinationAvailable] = createSignal(false)
   const target = ed.target
   const graphId = target.kind === 'input' ? target.familyOwner?.graphId ?? ed.graphId : ed.graphId
   const graph = ed.tab.store.doc.graphs[graphId]
@@ -53,9 +54,31 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   let sourceCurrent = (): boolean => true
   let point: { x: number; y: number } | undefined
   const abort = new AbortController()
-  const current = (): boolean => live && !abort.signal.aborted &&
-    props.editor.app.backendForTab(ed.tab).connection === backend.connection &&
-    activeProjectId() === project && ed.tab.store.revision === revision && sourceCurrent()
+  const inputState = (): string => {
+    const currentGraph = ed.tab.store.doc.graphs[graphId]
+    const currentNode = target.kind === 'input'
+      ? currentGraph?.nodes[target.familyOwner?.nodeId ?? target.nodeId] : undefined
+    const sources = currentGraph && currentNode && companionSourcesOf(currentGraph, undefined, undefined,
+      props.editor.app.registryForTab?.(ed.tab)?.resolve).get(currentNode.id)
+    const keys = target.kind === 'input'
+      ? [...new Set([target.valueKey, ...Object.values(target.parts?.reads ?? {}), ...Object.values(target.parts?.writes ?? {})])] : []
+    return JSON.stringify([currentNode?.type, keys.map((key) => [key, currentNode?.values[key], sources?.get(key)])])
+  }
+  const inputsAtOpen = inputState()
+  let checkedStore = ed.tab.store
+  let checkedRevision = checkedStore.revision
+  let inputsUnchanged = true
+  const current = (): boolean => {
+    if (!live || abort.signal.aborted || props.editor.app.backendForTab(ed.tab).connection !== backend.connection ||
+      activeProjectId() !== project) return false
+    if (checkedStore !== ed.tab.store || checkedRevision !== ed.tab.store.revision) {
+      checkedStore = ed.tab.store
+      checkedRevision = checkedStore.revision
+      inputsUnchanged = inputState() === inputsAtOpen
+    }
+    return inputsUnchanged && sourceCurrent()
+  }
+  ed.contentCurrent = current
   const requireCurrent = (): void => {
     if (!current()) throw new Error(message('painterWidget.stale'))
   }
@@ -118,6 +141,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
           return backend.connection.values() === values && props.editor.app.executionForTab(ed.tab)?.key === execution.key && fresh?.ok === true
             && fresh.artifact.schemaHash === compiled.artifact.schemaHash && navigation?.length === path.length
             && navigation.every((id, index) => id === path[index])
+            && liveExactnessFor(fresh.artifact, execution.artifact)?.(runtimeId) === true
         }
         const outputId = execution.artifact.provenance.outputAliases?.[runtimeId]?.[source.output] ?? source.output
         const query = { jobId: execution.ref.prompt, nodeId: runtimeId, outputId }
@@ -177,7 +201,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
         await load()
       }
       ready = true
-    })().catch((reason: unknown) => { if (live) setError(failureMessage(reason, message('painterWidget.unavailable'))) })
+    })().catch((reason: unknown) => { if (live) setError(reason instanceof RequestFailure ? failureMessage(reason, message('painterWidget.unavailable')) : reason instanceof Error ? reason.message : message('painterWidget.unavailable')) })
       .finally(() => { if (live) setBusy(false) })
   })
   const pickFile = async (file: File): Promise<void> => {
@@ -244,9 +268,9 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       <ProductField controlId="painter-size" label={message('painterWidget.size')} layout="compact">
         <ProductNumberInput id="painter-size" value={size()} min={1} max={512} integer disabled={busy()} onCommit={(raw) => setSize(Math.max(1, Math.min(512, Number(raw) || 1)))} />
       </ProductField>
-      <ProductButton disabled={busy()} aria-pressed={erase()} onClick={() => setErase(!erase())}>{message('painterWidget.erase')}</ProductButton>
-      <ProductButton disabled={busy()} onClick={() => { canvas.getContext('2d')?.clearRect(0, 0, width, height); ready = baseReady; if (baseReady) setError(undefined) }}>{message('painterWidget.clear')}</ProductButton>
-      <ProductButton disabled={busy()} onClick={() => fileInput.click()}>{message('painterWidget.choose')}</ProductButton>
+      <ProductButton icon={Eraser} disabled={busy()} aria-pressed={erase()} onClick={() => setErase(!erase())}>{message('painterWidget.erase')}</ProductButton>
+      <ProductButton icon={CircleX} disabled={busy()} onClick={() => { canvas.getContext('2d')?.clearRect(0, 0, width, height); ready = baseReady; if (baseReady) setError(undefined) }}>{message('painterWidget.clear')}</ProductButton>
+      <ProductButton icon={Images} disabled={busy()} onClick={() => fileInput.click()}>{message('painterWidget.choose')}</ProductButton>
       <ProductFileInput ref={fileInput} accept="image/*" onChange={(event) => {
         const file = event.currentTarget.files?.[0]
         if (file) void pickFile(file)
@@ -260,18 +284,20 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       onPointerUp={(event) => { if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId); point = undefined }}
       onPointerCancel={() => { point = undefined }} onLostPointerCapture={() => { point = undefined }} />
     </div>
-    <UploadDestination connection={backend.connection} machine={backend.label} multipleMachines={backends().length > 1} value={destination()} disabled={busy()} onChange={setDestination} />
+    <UploadDestination connection={backend.connection} machine={backend.label} multipleMachines={backends().length > 1} value={destination()} disabled={busy()} onChange={setDestination} onAvailabilityChange={setDestinationAvailable} />
     <Show when={error()}>{(detail) => <ProductNotice tone="error">{detail()}</ProductNotice>}</Show>
     </div>
+    <ProductScrollbar />
     <ProductActionFooter>
-      <ProductButton onClick={props.close}>{message('common.cancel')}</ProductButton>
-      <ProductButton variant="primary" disabled={busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
+      <ProductButton icon={X} onClick={props.close}>{message('common.cancel')}</ProductButton>
+      <ProductButton icon={Check} variant="primary" disabled={!destinationAvailable() || busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
     </ProductActionFooter>
+    <ProductScrollbar inside />
   </div>
 }
 
 export const PainterWidgetEditor: Component<WidgetEditorProps> = (props) => {
   const message = useAppMessage()
   return <WidgetEditorController {...props} implementation={PainterImplementation}
-    modal={{ type: 'PAINTER', help: <>{message('painterWidget.help')}</> }} />
+    modal={{ type: 'PAINTER', title: props.ed.label, help: <>{message('painterWidget.help')}</> }} />
 }

@@ -1,3 +1,4 @@
+import { ProductLoading, ProductScrollbar } from '@dinkster/ui'
 import { createEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { semanticDesignTokens } from '@dinkster/core'
@@ -114,7 +115,7 @@ export function SuggestionSurface<T extends SuggestionSurfaceItem>(props: {
   readonly boundary?: HTMLElement
   readonly state: SuggestionSurfaceState<T>
   readonly interaction: SuggestionInteraction<T>
-  readonly alert?: { readonly id: string; readonly message: string }
+  readonly alert?: { readonly id: string; readonly message: string } | undefined
   readonly onAccept: (item: T, index: number) => void
 }) {
   const margin = semanticDesignTokens.space[8]
@@ -249,6 +250,7 @@ export function SuggestionSurface<T extends SuggestionSurfaceItem>(props: {
             </div>
           )}</For>
         </div>
+        <ProductScrollbar />
         <div
           id={props.interaction.statusId}
           class="suggestion-surface-status"
@@ -257,7 +259,9 @@ export function SuggestionSurface<T extends SuggestionSurfaceItem>(props: {
           aria-atomic="true"
         >
           <span class="suggestion-surface-announcement">{status()}</span>
-          <span aria-hidden="true">{visibleStatus()}</span>
+          <Show when={props.state.status === 'loading'} fallback={<span aria-hidden="true">{visibleStatus()}</span>}>
+            <div aria-hidden="true"><ProductLoading label={status()} /></div>
+          </Show>
         </div>
       </div>
     </Portal>

@@ -9,6 +9,9 @@
 import { expect, openRailPanel, nativeTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 async function pinPoint(page: Page, nodeId: string, portId: string): Promise<{ x: number; y: number }> {
+  await page.waitForFunction(({ nodeId, portId }) => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.id === nodeId && node.layout.pins.some((pin) => pin.portId === portId)),
+  { nodeId, portId }, { timeout: 5_000 })
   return page.evaluate(({ nodeId, portId }) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
     const pin = node.layout.pins.find((item) => item.portId === portId)!
@@ -37,13 +40,17 @@ async function drillInto(page: Page, nodeId: string): Promise<void> {
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
 }
 
-const pinPresentation = (page: Page, nodeId: string, portId: string, direction?: 'in' | 'out') =>
-  page.evaluate(({ nodeId, portId, direction }) => {
+const pinPresentation = async (page: Page, nodeId: string, portId: string, direction?: 'in' | 'out') => {
+  await page.waitForFunction(({ nodeId, portId, direction }) => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.id === nodeId && node.layout.pins.some((pin) => pin.portId === portId &&
+      (direction === undefined || pin.direction === direction))), { nodeId, portId, direction }, { timeout: 5_000 })
+  return page.evaluate(({ nodeId, portId, direction }) => {
     const pin = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === nodeId)!
       .layout.pins.find((candidate) => candidate.portId === portId &&
         (direction === undefined || candidate.direction === direction))!
     return { type: pin.type, matchVariable: pin.matchVariable, inferred: pin.inferred }
   }, { nodeId, portId, direction })
+}
 
 test.beforeEach(async ({ page }) => {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
@@ -331,9 +338,7 @@ test('drilled group-member MatchType resolves each occurrence independently and 
     }, 'Boundary Match Type')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
-  const type = (nodeId: string, portId: string) => page.evaluate(({ nodeId, portId }) =>
-    window.__dinksterTest!.renderer!.getScene().nodes.find((n) => n.id === nodeId)!
-      .layout.pins.find((p) => p.portId === portId)!.type, { nodeId, portId })
+  const type = async (nodeId: string, portId: string) => (await pinPresentation(page, nodeId, portId)).type
 
   const listOf = (name: string) => ({ kind: 'list', element: { kind: 'concrete', name } })
   for (const id of ['i1', 'i2']) expect(await type(id, 'out')).toEqual({

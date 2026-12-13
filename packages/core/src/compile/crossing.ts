@@ -129,7 +129,7 @@ export function innerConstructAddress(
   const { target, row } = found
   if (row.kind !== 'group' || rest === '') return `${binding.port}${rest}`
   const [, key, ...more] = rest.split('.')
-  const inner = innerMemberKey(row, interiorMembersOf(row, target.dynamic?.[binding.port]), key!)
+  const inner = innerMemberKey(row, interiorMembersOf(row, target, binding.port, child), key!)
   return inner === undefined ? undefined : [binding.port, inner, ...more].join('.')
 }
 
@@ -152,7 +152,7 @@ export function outerConstructAddress(
   const { target, row } = found
   if (row.kind !== 'group' || rest === '') return `${itemId}${rest}`
   const [, key, ...more] = rest.split('.')
-  const outer = outerMemberKey(row, interiorMembersOf(row, target.dynamic?.[binding.port]), key!)
+  const outer = outerMemberKey(row, interiorMembersOf(row, target, binding.port, child), key!)
   return outer === undefined ? undefined : [itemId, outer, ...more].join('.')
 }
 
@@ -195,7 +195,7 @@ export function projectConstructs(
   const projectedConstructs: { target: NodeData; schema: NodeSchema; binding: ConstructBoundaryBinding; itemId: string }[] = []
   const schema = deriveBoundarySchema(child, () => undefined, undefined, resolveNode).schema
   const unavailable = new Set(scopeRowsOf(schema?.body ?? []).flatMap((row) =>
-    (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined ? [row.id] : []))
+    (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined && !row.unavailable.inactive ? [row.id] : []))
   const dynamicOf = (node: NodeData): Record<string, DynamicPortState> => {
     let found = dynamic.get(node.id)
     if (!found) dynamic.set(node.id, (found = { ...(base.get(node.id) ?? node.dynamic) }))
@@ -217,6 +217,18 @@ export function projectConstructs(
   }
   for (const item of [...(boundaryItems(child.boundary, 'inputs') ?? []), ...(boundaryItems(child.boundary, 'outputs') ?? [])]) {
     if (schema === undefined || unavailable.has(item.id)) continue
+    if (boundaryItems(child.boundary, 'inputs').some((input) => input.id === item.id) &&
+        item.binds.kind === 'port' && !item.alsoBinds?.length) {
+      const binding = item.binds
+      const found = constructAt(child, { kind: 'construct', node: binding.node, port: binding.port }, resolveNode)
+      if (found?.row.kind === 'typeChoice' && found.row.variants !== undefined) {
+        const selected = instance.dynamic?.[item.id]?.selected
+        if (selected !== undefined) dynamicOf(found.target)[binding.port] = {
+          ...dynamicOf(found.target)[binding.port], selected,
+        }
+        own(found.target, binding.port, item.id)
+      }
+    }
     if (item.binds.kind === 'port' && item.promoted === true && Object.hasOwn(instance.values, item.id)) {
       // A field the subgraph node shows reaches its inner field before the
       // inner node's formulas read it, as a group count or a choice leader does.
@@ -234,7 +246,7 @@ export function projectConstructs(
       const found = constructAt(child, binding, resolveNode)
       if (found === undefined) continue
       const { target, schema, row } = found
-      const interior = row.kind === 'group' ? interiorMembersOf(row, target.dynamic?.[binding.port]) : undefined
+      const interior = row.kind === 'group' ? interiorMembersOf(row, target, binding.port, child) : undefined
       const map = (key: string): string | undefined => innerConstructAddress(child, binding, item.id, key, resolveNode)
       const outerOf = (key: string): string | undefined => outerConstructAddress(child, binding, item.id, key, resolveNode)
       if (row.kind === 'group' && typeof row.grows === 'string') {
@@ -280,18 +292,14 @@ export function projectConstructs(
       projectedConstructs.push({ target, schema, binding, itemId: item.id })
     }
   }
-  const interfaces = new Map<NodeId, ReturnType<typeof elaborateInterface>>()
   for (const { target, schema, binding, itemId } of projectedConstructs) {
-    let shown = interfaces.get(target.id)
-    if (shown === undefined) {
-      const dynamicNow = dynamic.get(target.id) ?? base.get(target.id) ?? target.dynamic
-      shown = elaborateInterface(schema, {
-        values: values.get(target.id) ?? target.values,
-        ...(dynamicNow !== undefined ? { dynamic: dynamicNow } : {}),
-        ...(target.additionalInputs !== undefined ? { additionalInputs: target.additionalInputs } : {}),
-      })
-      interfaces.set(target.id, shown)
-    }
+    const dynamicNow = dynamic.get(target.id) ?? base.get(target.id) ?? target.dynamic
+    const shown = elaborateInterface(schema, {
+      id: target.id,
+      values: values.get(target.id) ?? target.values,
+      ...(dynamicNow !== undefined ? { dynamic: dynamicNow } : {}),
+      ...(target.additionalInputs !== undefined ? { additionalInputs: target.additionalInputs } : {}),
+    })
     for (const key of [...elabInputsOf(shown).map((input) => input.address.port), ...shown.constructs]) {
       const outer = outerConstructAddress(child, binding, itemId, key, resolveNode)
       if (outer !== undefined) own(target, key, outer)

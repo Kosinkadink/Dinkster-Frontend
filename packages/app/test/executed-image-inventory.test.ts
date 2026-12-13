@@ -62,6 +62,36 @@ describe('executedImageInventory', () => {
     expect(await unsupported[1]!.load!(new AbortController().signal)).toMatchObject({ available: false, reason: 'no-rendition' })
   })
 
+  it('loads every image in list order, including each batch, without losing its element address', async () => {
+    const image = (count: number, width: number) => ({ typeId: 'IMAGE', fingerprint: `image-${width}`, meta: { shape: [count, 8, width, 3] } })
+    const first = image(2, 16)
+    const second = image(1, 9)
+    const third = image(3, 24)
+    const list = { typeId: 'list<IMAGE>', fingerprint: 'list', length: 3, elements: [first, second, third] }
+    const values: PeekValues = {
+      peek: async (query) => ({ available: true, descriptor: list.elements[query.element![0]!]!, renditions: [
+        { kind: 'png', mime: 'image/png', parameters: ['batch'] },
+      ] }),
+      rendition: async (query, kind, options) => ({ available: true, mime: 'image/png', kind,
+        fingerprint: options!.descriptor!.fingerprint,
+        bytes: new TextEncoder().encode(`${query.element!.join('.')}:${options!.batch}`).buffer,
+      }),
+    }
+    const images = executedImageInventory(execution({ preview: { images: list } }), { values, assetUrlForExecution: () => '' })
+    const rendered = await Promise.all(images.map(async (item) => {
+      const result = await item.load!(new AbortController().signal)
+      if (!result.available) throw new Error(result.reason)
+      return [new TextDecoder().decode(result.bytes), result.fingerprint]
+    }))
+    expect(rendered).toEqual([
+      ['0:0', 'image-16'], ['0:1', 'image-16'], ['1:0', 'image-9'],
+      ['2:0', 'image-24'], ['2:1', 'image-24'], ['2:2', 'image-24'],
+    ])
+    expect(new Set(images.map((item) => item.key)).size).toBe(6)
+    expect(executedImageInventory(execution({ preview: { images: { ...list, length: 0, elements: [] } } }),
+      { values, assetUrlForExecution: () => '' })).toEqual([])
+  })
+
   it('keeps typed assets and saved images scoped to their original execution URL', () => {
     const state = { ...execution({ node: { image: asset(digest('a'), 'typed.png') } }),
       artifacts: [{ nodeId: 'save', digest: digest('b'), name: 'saved.webp', mediaType: 'image/webp', size: 3, virtualPath: '' }] }

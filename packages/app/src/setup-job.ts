@@ -9,6 +9,7 @@ const fetchRequest = requestFetch((url, init) => fetch(url, init))
 export interface SetupProblem {
   readonly code: string
   readonly message: string
+  readonly detail?: string
 }
 
 export interface UnusableGraphicsCard {
@@ -34,7 +35,7 @@ export interface SetupPlan {
   readonly buildDetails?: {
     readonly python: string
     readonly pytorch: string
-    readonly cuda: string | null
+    readonly graphicsLibrary: { readonly name: string; readonly version: string } | null
     readonly dinkster: string
   } | null
   readonly detectedCards: readonly {
@@ -90,8 +91,8 @@ export interface SetupQuery {
 }
 
 class SetupRequestError extends RequestFailure {
-  constructor(readonly code: string, failure: RequestFailure) {
-    super(failure.method, failure.path, failure.status, failure.serverMessage)
+  constructor(override readonly code: string, failure: RequestFailure) {
+    super(failure.method, failure.path, failure.status, failure.serverMessage, undefined, code)
   }
 }
 

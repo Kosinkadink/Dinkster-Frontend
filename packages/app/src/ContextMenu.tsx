@@ -4,11 +4,11 @@
  * and viewport-aware placement. A keyed host mount resets all per-open state.
  */
 
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show } from 'solid-js'
 import { semanticDesignTokens, type MenuActionItem, type MenuItem, type MenuSubmenuItem } from '@dinkster/core'
-import { Ban, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
+import { ArrowLeftRight, Ban, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
 import { SUBGRAPH_ICON } from '@dinkster/canvas'
-import { BlueprintIcon, createProductMenuPresence } from '@dinkster/ui'
+import { BlueprintIcon, createProductMenuPresence, ProductScrollbar } from '@dinkster/ui'
 import { placeFloatingSurface, type FloatingSurfacePlacement } from '@dinkster/core/floating-surface'
 import { Icon } from './Icon.js'
 import { ProductShortcut } from '@dinkster/ui'
@@ -37,11 +37,11 @@ interface RectLike {
 
 const MENU_MARGIN = semanticDesignTokens.space[8]
 const SUBMENU_GAP = semanticDesignTokens.space[4]
-const MENU_MAX_HEIGHT = 400
 
 const Subgraph: LucideIcon = (props) => <LucideBaseIcon {...props} iconNode={SUBGRAPH_ICON as IconNode} />
 
 const MENU_ICONS: Readonly<Record<string, LucideIcon>> = {
+  'arrow-left-right': ArrowLeftRight,
   ban: Ban,
   blueprint: BlueprintIcon,
   'circle-play': CirclePlay,
@@ -54,6 +54,7 @@ const MENU_ICONS: Readonly<Record<string, LucideIcon>> = {
   'minimize-2': Minimize2,
   palette: Palette,
   pencil: Pencil,
+  repeat: Repeat,
   'sliders-horizontal': SlidersHorizontal,
   'square-dashed': SquareDashed,
   subgraph: Subgraph,
@@ -94,7 +95,6 @@ const placeRootPanel = (
   panel: { readonly width: number; readonly height: number },
   anchor: { readonly x: number; readonly y: number },
   bounds: { readonly width: number; readonly height: number },
-  maxHeight = MENU_MAX_HEIGHT,
 ): FloatingSurfacePlacement =>
   placeFloatingSurface({
     surface: panel,
@@ -103,7 +103,6 @@ const placeRootPanel = (
     direction: 'point',
     margin: MENU_MARGIN,
     gap: 0,
-    maxHeight,
   })
 
 export function rootPanelPosition(
@@ -128,7 +127,6 @@ const placeSubmenuPanel = (
     direction: 'inline',
     margin: MENU_MARGIN,
     gap: SUBMENU_GAP,
-    maxHeight: MENU_MAX_HEIGHT,
   })
 
 export function submenuPanelPosition(
@@ -146,8 +144,6 @@ export function ContextMenu(props: {
   /** Invoke a terminal item; the host closes and routes its command/action. */
   onInvoke: (item: MenuActionItem) => void
   onClose: (reason?: 'escape' | 'focusout') => void
-  /** The root panel's height cap; submenus keep the shared cap. The window still bounds it. */
-  maxHeight?: number
   closing?: boolean
 }) {
   const rootEntries = createMemo(() => menuFlat(props.menu.groups))
@@ -155,7 +151,7 @@ export function ContextMenu(props: {
   const [indices, setIndices] = createSignal<readonly number[]>([firstEnabled(rootEntries())])
   const [activeDepth, setActiveDepth] = createSignal(0)
   const [positions, setPositions] = createSignal<readonly PanelPosition[]>([
-    { x: props.menu.x, y: props.menu.y, maxWidth: 180, maxHeight: props.maxHeight ?? MENU_MAX_HEIGHT },
+    { x: props.menu.x, y: props.menu.y, maxWidth: 180, maxHeight: Number.POSITIVE_INFINITY },
   ])
   let focusRoot!: HTMLDivElement
   const panelElements = new Map<number, HTMLDivElement>()
@@ -221,7 +217,7 @@ export function ContextMenu(props: {
   })
 
   const panelPosition = (depth: number): PanelPosition =>
-    positions()[depth] ?? { x: props.menu.x, y: props.menu.y, maxWidth: 180, maxHeight: depth === 0 ? props.maxHeight ?? MENU_MAX_HEIGHT : MENU_MAX_HEIGHT }
+    positions()[depth] ?? { x: props.menu.x, y: props.menu.y, maxWidth: 180, maxHeight: Number.POSITIVE_INFINITY }
 
   const setIndex = (depth: number, index: number): void => {
     setIndices((current) => {
@@ -264,7 +260,6 @@ export function ContextMenu(props: {
       { width: rootElement.offsetWidth, height: intrinsicPanelHeight(rootElement) },
       props.menu,
       bounds,
-      props.maxHeight,
     )
     next.push({ x: rootPosition.left, y: rootPosition.top, maxWidth: rootPosition.maxWidth, maxHeight: rootPosition.maxHeight })
     for (let depth = 1; depth < panels().length; depth += 1) {
@@ -276,7 +271,9 @@ export function ContextMenu(props: {
       // Layout coordinates exclude the parent's arrival scale and translation.
       const left = parentPanel.offsetLeft + parentPanel.clientLeft + parent.offsetLeft - parentPanel.scrollLeft
       const top = parentPanel.offsetTop + parentPanel.clientTop + parent.offsetTop - parentPanel.scrollTop
-      const parentRect = { left, top, right: left + parent.offsetWidth }
+      // Align the first child row, not the panel's border, before viewport clamping.
+      const inset = panel.clientTop + Number.parseFloat(getComputedStyle(panel).paddingTop)
+      const parentRect = { left, top: top - inset, right: left + parent.offsetWidth }
       const placed = placeSubmenuPanel(
         { width: panel.offsetWidth, height: intrinsicPanelHeight(panel) },
         parentRect,
@@ -310,7 +307,7 @@ export function ContextMenu(props: {
     schedulePosition()
     const reposition = (): void => schedulePosition()
     window.addEventListener('resize', reposition)
-    queueMicrotask(() => { if (!props.closing) focusRoot.focus() })
+    queueMicrotask(() => { if (!props.closing) focusRoot?.focus() })
     onCleanup(() => window.removeEventListener('resize', reposition))
   })
 
@@ -353,6 +350,7 @@ export function ContextMenu(props: {
   }
 
   return (
+    <Show when={rootEntries().length > 0}>
     <div
       class="context-menu-cascade"
       data-closing={props.closing ? '' : undefined}
@@ -408,14 +406,13 @@ export function ContextMenu(props: {
                 left: `${position().x}px`,
                 top: `${position().y}px`,
                 'max-width': `${position().maxWidth}px`,
-                'max-height': `${position().maxHeight}px`,
+                'max-height': Number.isFinite(position().maxHeight) ? `${position().maxHeight}px` : undefined,
               }}
               onScroll={schedulePosition}
             >
-              <For each={panel.entries}>
-                {(entry, indexAccessor) => {
-                  const index = indexAccessor()
-                  const hasChildren = () => menuHasChildren(entry.item)
+              <Index each={panel.entries}>
+                {(entry, index) => {
+                  const hasChildren = () => menuHasChildren(entry().item)
                   const itemKey = `${depth}:${index}`
                   let itemElement: HTMLDivElement | undefined
                   onCleanup(() => {
@@ -423,25 +420,25 @@ export function ContextMenu(props: {
                   })
                   return (
                     <>
-                      <Show when={entry.sep}>
+                      <Show when={entry().sep}>
                         <div class="menu-separator" role="separator" />
                       </Show>
                       <div
                         classList={{
                           'menu-item': true,
                           active: index === indices()[depth],
-                          checked: entry.item.checked === true,
-                          disabled: entry.item.disabled === true,
+                          checked: entry().item.checked === true,
+                          disabled: entry().item.disabled === true,
                         }}
                         data-testid="context-menu-item"
-                        data-item-id={entry.item.id}
+                        data-item-id={entry().item.id}
                         id={`context-menu-item-${depth}-${index}`}
                         role="menuitem"
-                        aria-disabled={entry.item.disabled === true}
-                        data-tooltip-label={entry.item.disabled === true ? entry.item.disabledReason : undefined}
-                        aria-haspopup={entry.item.children !== undefined ? 'menu' : undefined}
-                        aria-expanded={hasChildren() ? openPath()[depth] === entry.item : undefined}
-                        aria-controls={hasChildren() && openPath()[depth] === entry.item
+                        aria-disabled={entry().item.disabled === true}
+                        data-tooltip-label={entry().item.disabled === true ? entry().item.disabledReason : undefined}
+                        aria-haspopup={entry().item.children !== undefined ? 'menu' : undefined}
+                        aria-expanded={hasChildren() ? openPath()[depth] === entry().item : undefined}
+                        aria-controls={hasChildren() && openPath()[depth] === entry().item
                           ? `context-menu-panel-${depth + 1}`
                           : undefined}
                         ref={(element) => {
@@ -450,41 +447,43 @@ export function ContextMenu(props: {
                         }}
                         onMouseDown={(event) => {
                           event.preventDefault()
-                          invokeOrOpen(depth, entry.item, index)
+                          invokeOrOpen(depth, entry().item, index)
                         }}
                         onMouseEnter={() => {
                           setActiveDepth(depth)
-                          openChildren(depth, entry.item, index)
+                          openChildren(depth, entry().item, index)
                         }}
                       >
                         <Show when={checkColumn}>
                           <span class="menu-check" />
                         </Show>
                         <Show when={iconColumn}>
-                          <span class="menu-icon" data-testid={menuIcon(entry.item) ? 'menu-icon' : undefined}>
-                            <Show when={menuIcon(entry.item)}>{(icon) => <Icon icon={icon()} />}</Show>
+                          <span class="menu-icon" data-testid={menuIcon(entry().item) ? 'menu-icon' : undefined}>
+                            <Show when={menuIcon(entry().item)}>{(icon) => <Icon icon={icon()} />}</Show>
                           </span>
                         </Show>
-                        <span class="menu-label">{entry.item.label}</span>
-                        <Show when={entry.item.shortcut}>
-                          <span class="menu-shortcut" data-testid="menu-shortcut"><ProductShortcut keys={entry.item.shortcut!} /></span>
+                        <span class="menu-label">{entry().item.label}</span>
+                        <Show when={entry().item.shortcut}>
+                          <span class="menu-shortcut" data-testid="menu-shortcut"><ProductShortcut keys={entry().item.shortcut!} /></span>
                         </Show>
-                        <Show when={entry.item.hint}>
-                          <span class="menu-hint">{entry.item.hint}</span>
+                        <Show when={entry().item.hint}>
+                          <span class="menu-hint">{entry().item.hint}</span>
                         </Show>
-                        <Show when={entry.item.children !== undefined}>
+                        <Show when={entry().item.children !== undefined}>
                           <span class="menu-submenu-caret" aria-hidden="true" />
                         </Show>
                       </div>
                     </>
                   )
                 }}
-              </For>
+              </Index>
+              <ProductScrollbar inside />
             </div>
           )
           }}</Show>
         }}
       </For>
     </div>
+    </Show>
   )
 }

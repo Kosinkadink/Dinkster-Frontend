@@ -280,8 +280,24 @@ export function accountView(options: AccountViewOptions) {
       <For each={items()}>
         {(row) => (
           <ProductListRow
+            dataAttributes={{ 'data-account-row': '' }}
             title={row.label}
             description={row.detail}
+            status={
+              row.actions.some(
+                (control) => typeof control.disabled === 'string',
+              ) ? (
+                <For each={row.actions}>
+                  {(control) => (
+                    <Show when={typeof control.disabled === 'string'}>
+                      <span class="dinkster-description">
+                        {control.disabled}
+                      </span>
+                    </Show>
+                  )}
+                </For>
+              ) : undefined
+            }
             action={
               <div class="dinkster-actions">
                 <For each={row.actions}>

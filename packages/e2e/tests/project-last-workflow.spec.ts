@@ -10,8 +10,8 @@ function document(lineage: string, name: string) {
   return {
     format: 'dinkster-workflow', formatVersion: 1, lineage, root: 'g0',
     meta: { description: name },
-    graphs: { g0: { id: 'g0', name, nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
-    view: { graphs: { g0: { nodes: {} } } },
+    graphs: { g0: { id: 'g0', name, nodes: { n0: { id: 'n0', type: 'std.math.add_ints', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+    view: { graphs: { g0: { nodes: { n0: { position: { x: 120, y: 80 } } } } } },
   }
 }
 
@@ -30,15 +30,156 @@ async function home(page: Page) {
   await expect(page.getByTestId('projects-page')).toBeVisible()
 }
 
-test('Projects Open restores only this person and project selection without losing unsaved work', async ({ page }, testInfo) => {
-  let person = 'alice'
-  let homeAvailable = true
-  let availability: 'saved' | 'deleted' | 'moved' = 'saved'
-  let installationRoot = '/installs/test'
-  let openedRoot = installationRoot
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status === testInfo.expectedStatus) return
+  const diagnostics = await page.evaluate(() => {
+    const workers = Reflect.get(window, '__projectWorkerRequests')
+    return workers === undefined ? undefined : { capturedAt: performance.now(), workers }
+  })
+  if (diagnostics === undefined) return
+  await testInfo.attach('project-worker-requests', {
+    body: JSON.stringify(diagnostics, null, 2), contentType: 'application/json',
+  })
+})
+
+test('Projects counts only this browser and person recoverable unsaved workflows', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    const workers: {
+      url: string
+      name: string
+      pending: Record<number, { kind: string; startedAt: number }>
+      replies: number
+      errors: string[]
+    }[] = []
+    Reflect.set(window, '__projectWorkerRequests', workers)
+    window.SharedWorker = new Proxy(window.SharedWorker, {
+      construct(target, args, newTarget) {
+        const worker = Reflect.construct(target, args, newTarget) as SharedWorker
+        const state = { url: String(args[0]), name: String(args[1]?.name ?? ''),
+          pending: {} as Record<number, { kind: string; startedAt: number }>, replies: 0, errors: [] as string[] }
+        workers.push(state)
+        worker.port.postMessage = new Proxy(worker.port.postMessage, {
+          apply(send, port, args) {
+            const request = args[0]
+            if (typeof request?.id === 'number' && typeof request.kind === 'string') {
+              state.pending[request.id] = { kind: request.kind, startedAt: performance.now() }
+            }
+            return Reflect.apply(send, port, args)
+          },
+        })
+        worker.port.addEventListener('message', ({ data }) => {
+          if (typeof data?.id !== 'number') return
+          delete state.pending[data.id]
+          state.replies++
+          if (data.kind === 'error') state.errors.push(String(data.message))
+        })
+        worker.addEventListener('error', (error) => state.errors.push(error.message))
+        return worker
+      },
+    })
+  })
+  const entries = [...projects, { ...projects[0]!, id: 'empty', name: 'Saved work' }]
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/supervisor/**', route => {
     const path = new URL(route.request().url()).pathname
+    const project = entries.find(candidate => path === `/supervisor/projects/${candidate.id}/installation`)
+    return route.fulfill({ json: project ? { root: '/installs/test', project }
+      : path.endsWith('/installations') ? { installations: [{ root: '/installs/test', name: 'Stable', frontend: { wire: 2, selected: null, available: true } }] }
+        : path.includes('/setup') ? { activeJob: null }
+          : { protocol: 1, role: 'home', state: 'ready', installations: 1, open: { root: '/installs/test', engine: 'main' } } })
+  })
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/principals') return route.fulfill({ json: [{ principalId: 'alice', kind: 'person', categories: {}, self: true }] })
+    if (path === '/api/projects') return route.fulfill({ json: { items: entries, cursor: null } })
+    if (path === '/api/library') return route.fulfill({ json: { records: [], cursor: null } })
+    if (path.endsWith('/outputs')) return route.fulfill({ json: { assets: [], cursor: null } })
+    if (path.endsWith('/needs')) return route.fulfill({ json: { packs: [], extra: [], unknown: [] } })
+    const project = entries.find(candidate => path === `/api/projects/${candidate.id}`)
+    if (project) return route.fulfill({ json: { project } })
+    if (path === '/api/nodes') return route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'unsaved-count-test', schemaWire: 2 }, nodes: {} } })
+    return route.fulfill({ status: 404, json: { error: 'not-found' } })
+  })
+  await page.goto('/')
+  await expect(page.getByTestId('projects-page')).toBeVisible()
+  await page.evaluate(({ dirty, clean }) => {
+    const write = (person: string, project: string, tabs: unknown[], suffix = '') => localStorage.setItem(
+      `dinkster.person.${person}.p.${project}.openTabs${suffix}`, JSON.stringify({ v: 1, active: '', tabs }),
+    )
+    write('alice', 'bookshop', [...dirty, dirty[0], clean, { title: 'Broken document', doc: {}, unsaved: true }])
+    write('alice', 'mountains', [dirty[0]])
+    write('alice', 'empty', [clean])
+    write('bob', 'empty', dirty)
+    write('alice', 'empty', dirty, 'Candidate.stale')
+    localStorage.setItem('dinkster.person.alice.p.empty.openTabs', JSON.stringify({ v: 1, workspaceRevision: 2, active: '', tabs: [clean] }))
+    window.dispatchEvent(new StorageEvent('storage', { key: 'dinkster.person.alice.p.bookshop.openTabs' }))
+  }, {
+    dirty: Array.from({ length: 5 }, (_, index) => ({ title: `Draft ${index + 1}`, doc: document(`draft-${index}`, `Draft ${index + 1}`), unsaved: true })),
+    clean: { title: 'Saved workflow', doc: document('clean', 'Saved workflow'), unsaved: false },
+  })
+  const row = (name: string) => page.getByRole('option').filter({ has: page.locator('.dinkster-project-row-name', { hasText: name }) })
+  await expect(row('Bookshop diorama')).toContainText('5 unsaved workflows')
+  await expect(row('Mountain lanterns')).toContainText('1 unsaved workflow')
+  await expect(row('Saved work')).not.toContainText('unsaved')
+  for (const [name, count] of [['Bookshop diorama', 5], ['Mountain lanterns', 1], ['Saved work', 0]] as const) {
+    await row(name).click()
+    const header = page.locator('.dinkster-project-header')
+    await expect(header).toContainText(name)
+    if (count) {
+      await expect(row(name)).not.toContainText('Never opened')
+      await expect(header).not.toContainText('Never opened')
+    } else {
+      await expect(row(name)).toContainText('Never opened')
+      await expect(header).toContainText('Never opened')
+    }
+    if (count) await expect(header).toContainText(`${count} unsaved workflow${count === 1 ? '' : 's'}`)
+    else await expect(header).not.toContainText('unsaved')
+    await expect(page.getByText(count ? 'No saved workflows yet' : 'No workflows yet', { exact: true })).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath(`unsaved-${count}.png`) })
+  }
+  const opened = { ...entries[0]!, lastOpenedAt: new Date(Date.now() - 3 * 60_000).toISOString() }
+  entries[0] = opened
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await row('Bookshop diorama').click()
+  await expect(row('Bookshop diorama')).toContainText('Opened 3 minutes ago - 5 unsaved workflows')
+  await expect(page.locator('.dinkster-project-header')).toContainText('Opened 3 minutes ago - 5 unsaved workflows')
+  await page.screenshot({ path: testInfo.outputPath('unsaved-opened.png') })
+  await openProject(page, 'Bookshop diorama')
+  await expect(page.locator('.tab')).toHaveCount(5)
+  await home(page)
+  await expect(row('Bookshop diorama')).toContainText('5 unsaved workflows')
+  await openProject(page, 'Mountain lanterns')
+  await page.locator('.tab.active').hover()
+  await page.locator('.tab.active').getByTestId('tab-close').click()
+  await page.getByRole('dialog', { name: 'Close "Draft 1"?' })
+    .getByRole('button', { name: 'Close and discard' }).click()
+  await home(page)
+  await expect(row('Mountain lanterns')).not.toContainText('unsaved')
+})
+
+for (const scenario of ['navigation layout', 'deleted saved selection', 'moved saved selection', 'saved selection', 'unsaved recovery'] as const)
+test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
+  let person = 'alice'
+  let homeAvailable = true
+  let reachable = true
+  let homeState: 'ready' | 'starting' = 'ready'
+  let submissions = 0
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/jobs') submissions++
+  })
+  let availability: 'saved' | 'deleted' | 'moved' = 'saved'
+  let installationRoot = '/installs/test'
+  let openedRoot = installationRoot
+  let releaseRecord!: () => void
+  let recordRead!: () => void
+  let recordGate: Promise<void> | undefined = new Promise(resolve => { releaseRecord = resolve })
+  const recordStarted = new Promise<void>(resolve => { recordRead = resolve })
+  let releaseTables!: () => void
+  let tablesGate: Promise<void> | undefined = new Promise(resolve => { releaseTables = resolve })
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('**/supervisor/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (!reachable) return route.abort('connectionrefused')
     const project = projects.find(candidate => path === `/supervisor/projects/${candidate.id}/installation`)
     if (project) return route.fulfill({ json: { root: installationRoot, project } })
     if (path === '/supervisor/engine' && route.request().method() === 'POST') {
@@ -47,30 +188,43 @@ test('Projects Open restores only this person and project selection without losi
     return route.fulfill({ json: path.endsWith('/installations')
       ? { installations: ['/installs/test', '/installs/second'].map(root => ({ root, frontend: { wire: 2, selected: null, available: true } })) }
       : path.includes('/setup') ? { activeJob: null }
-        : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: 'ready', installations: 2, open: { root: openedRoot, engine: 'main' } } })
+        : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: homeState, installations: 2, open: { root: openedRoot, engine: 'main' } } })
   })
-  await page.route('**/api/**', route => {
+  await page.route('**/api/**', async route => {
+    if (!reachable) return route.abort('connectionrefused')
     const path = new URL(route.request().url()).pathname
     if (path === '/api/principals') return route.fulfill({ json: [{ principalId: person, kind: 'person', categories: {}, self: true }] })
     if (path === '/api/projects') return route.fulfill({ json: { items: projects, cursor: null } })
     if (projects.some(project => path === `/api/projects/${project.id}/needs`)) return route.fulfill({ json: { packs: [], extra: [], unknown: [] } })
     const project = projects.find(candidate => path === `/api/projects/${candidate.id}`)
     if (project) return route.fulfill({ json: { project } })
-    if (path === '/api/nodes') return route.fulfill({ json: {
-      schemaVersion: 1, epoch: 1, dinkster: { version: 'project-opening-test', schemaWire: 2 }, nodes: {},
-    } })
-    if (path === '/api/library/chosen') return availability === 'deleted'
-      ? route.fulfill({ status: 404 })
-      : route.fulfill({ json: {
+    if (path === '/api/nodes') {
+      await tablesGate
+      return route.fulfill({ json: {
+        schemaVersion: 1, epoch: 1, dinkster: { version: 'project-opening-test', schemaWire: 2 },
+        nodes: { 'test.note': { schemaVersion: 2, displayName: 'Saved note', pack: 'test', signature: 'note', body: [] } },
+      } })
+    }
+    if (path === '/api/library') return route.fulfill({ json: { records: [], cursor: null } })
+    if (path === '/api/library/chosen') {
+      recordRead()
+      await recordGate
+      return availability === 'deleted' ? route.fulfill({ status: 404 }) : route.fulfill({ json: {
         id: 'chosen', scope: 'local', name: openedRoot === '/installs/second' ? 'Second installation workflow' : 'Selected saved workflow', digest: 'chosen-asset',
         mediaType: 'application/x-dinkster-workflow+json', labels: [], created: 1, modified: 1, revision: 1,
         project: availability === 'moved' ? 'mountains' : 'bookshop',
       } })
-    if (path === '/api/assets/chosen-asset') return route.fulfill({ json: document('chosen-document', 'Saved contents') })
+    }
+    if (path === '/api/assets/chosen-asset') {
+      const saved = document('chosen-document', 'Saved contents')
+      saved.graphs.g0.nodes = { n0: { id: 'n0', type: 'test.note', values: {} } }
+      return route.fulfill({ json: saved })
+    }
     return route.fulfill({ status: 404, json: { error: 'not-found' } })
   })
   await page.goto('/')
   await expect(page.getByTestId('projects-page')).toBeVisible()
+  if (scenario === 'navigation layout') {
   const projectsPage = page.getByTestId('projects-page')
   for (const width of [1440, 900, 769, 768, 480]) {
     await page.setViewportSize({ width, height: 900 })
@@ -96,6 +250,31 @@ test('Projects Open restores only this person and project selection without losi
     expect(mark.top).toBe(mark.bottom)
   }
   await page.setViewportSize({ width: 1440, height: 900 })
+  return
+  }
+
+  if (scenario === 'deleted saved selection' || scenario === 'moved saved selection') {
+    recordGate = undefined
+    releaseRecord()
+    tablesGate = undefined
+    releaseTables()
+    availability = scenario === 'deleted saved selection' ? 'deleted' : 'moved'
+    await page.evaluate(selected => {
+      localStorage.setItem('dinkster.person.alice.p.bookshop.openTabs', JSON.stringify({
+        v: 1, active: selected.lineage, tabs: [{
+          title: 'Unavailable selected', doc: selected, unsaved: false,
+          library: { recordId: 'chosen', revision: 1, baseUrl: '' },
+        }],
+      }))
+    }, document('chosen-document', 'Unavailable saved contents'))
+    await openProject(page, projects[0]!.name)
+    await expect(page.locator('.tab')).toHaveCount(1)
+    await expect(page.locator('.tab.active')).toContainText('Untitled')
+    await home(page)
+    return
+  }
+
+  if (scenario === 'saved selection') {
   await page.evaluate(({ selected, background }) => {
     const prefix = 'dinkster.person.alice.p.bookshop.'
     localStorage.setItem(`${prefix}openTabs`, JSON.stringify({
@@ -107,11 +286,44 @@ test('Projects Open restores only this person and project selection without losi
     }))
   }, { selected: document('chosen-document', 'Old selected contents'), background: document('background', 'Background contents') })
 
-  await openProject(page, projects[0]!.name)
+  await page.goto('/?dinksterProject=bookshop')
+  await recordStarted
+  await expect(page.locator('.dinkster-window-toolbar-host')).toBeVisible()
+  await expect(page.locator('nav.left-sidebar')).toBeVisible()
+  await expect(page.locator('.canvas-pane')).toBeVisible()
+  await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
+  await expect(page.getByTestId('dinkster-menu-button')).toBeDisabled()
+  await expect(page.getByTestId('topbar-search')).toBeDisabled()
+  const pendingRuns = page.getByTestId('runs-panel')
+  await expect(pendingRuns).toContainText('Loading...')
+  await expect(pendingRuns.getByTestId('runs-scope')).toHaveAttribute('data-selected-id', 'workflow')
+  await expect(pendingRuns.getByRole('radio', { name: 'This workflow', exact: true })).toBeDisabled()
+  await expect(pendingRuns.getByRole('radio', { name: 'All workflows', exact: true })).toBeDisabled()
+  await expect(pendingRuns.getByTestId('collection-panel')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('pending-recovery-runs.png') })
+  await home(page)
+  recordGate = undefined
+  releaseRecord()
+  await expect(page.getByTestId('app-shell-editor').locator('.shell')).toHaveCount(0)
+  await expect(page.getByTestId('projects-page')).toBeVisible()
+  await page.getByRole('option').filter({ hasText: projects[0]!.name }).click()
+  await page.getByTestId('projects-open').click()
+  await expect(page.locator('.dinkster-project-name')).toHaveText(projects[0]!.name)
   await expect(page.locator('.tab')).toHaveCount(1)
   await expect(page.locator('.tab.active')).toContainText('Selected saved workflow')
+  await expect(page.locator('.canvas-stage-toolbar')).toBeVisible()
+  await expect(page.getByTestId('engine-run-control').getByText('Starting', { exact: true }).last()).toBeVisible()
+  await expect(page.getByTestId('queue-button')).toHaveCount(0)
+  await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
+  tablesGate = undefined
+  releaseTables()
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await expect(page.getByTestId('runs-scope')).toHaveAttribute('data-selected-id', 'workflow')
+  await expect(page.getByTestId('runs-panel').getByRole('radio', { name: 'This workflow', exact: true })).toBeEnabled()
+  await page.screenshot({ path: testInfo.outputPath('recovered-workflow-runs.png') })
   await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app.activeTab()!.store.doc as unknown as WorkflowDocument).meta?.description)).toBe('Saved contents')
   expect(await page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
+  await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
   for (const [index, event] of ['focus', 'visibilitychange', 'popstate', 'pageshow'].entries()) {
     installationRoot = index % 2 === 0 ? '/installs/second' : '/installs/test'
     await page.evaluate(event => {
@@ -154,28 +366,19 @@ test('Projects Open restores only this person and project selection without losi
   await expect(page.locator('.tab.active')).toContainText('Untitled')
   await home(page)
   person = 'alice'
+  await page.reload()
+  await expect(page.getByTestId('projects-page')).toBeVisible()
   await openProject(page, projects[0]!.name)
   await expect(page.locator('.tab.active')).toContainText('Selected saved workflow')
   await home(page)
 
-  for (const missing of ['deleted', 'moved'] as const) {
-    availability = missing
-    await page.goto('/')
-    await expect(page.getByTestId('projects-page')).toBeVisible()
-    await page.evaluate(selected => {
-      localStorage.setItem('dinkster.person.alice.p.bookshop.openTabs', JSON.stringify({
-        v: 1, active: selected.lineage, tabs: [{
-          title: 'Unavailable selected', doc: selected, unsaved: false,
-          library: { recordId: 'chosen', revision: 1, baseUrl: '' },
-        }],
-      }))
-    }, document('chosen-document', 'Unavailable saved contents'))
-    await openProject(page, projects[0]!.name)
-    await expect(page.locator('.tab')).toHaveCount(1)
-    await expect(page.locator('.tab.active')).toContainText('Untitled')
-    await home(page)
+  return
   }
 
+  recordGate = undefined
+  releaseRecord()
+  tablesGate = undefined
+  releaseTables()
   person = 'bob'
   await page.evaluate(({ selected, background, clean }) => {
     localStorage.setItem('dinkster.person.bob.p.mountains.openTabs', JSON.stringify({
@@ -198,7 +401,74 @@ test('Projects Open restores only this person and project selection without losi
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.tabs.get().map(tab => (tab.store.doc as unknown as WorkflowDocument).meta?.description))).toEqual([
     'Background unsaved contents', 'Selected unsaved contents',
   ])
+  await expect(page.getByTestId('canvas-opening')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('dirty-preserved.png') })
+
+  // A failed focus read must not replace this editor or any of its unsaved tabs.
+  await page.evaluate(() => { (window as unknown as { retainedEditor: unknown }).retainedEditor = window.__dinksterTest!.app })
+  await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'))
+  reachable = false
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByTestId('engine-run-control')).toContainText('Starting')
+  await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
+  await expect(page.locator('.tab')).toContainText(['Unsaved background', 'Unsaved selected'])
+  await expect(page.getByTestId('queue-button')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('engine-reconnecting.png') })
+  await page.evaluate(() => { void window.__dinksterTest!.app.queue(window.__dinksterTest!.app.activeTab()!) })
+  const refusal = page.getByRole('alert').filter({ hasText: 'Run refused' })
+  await expect(refusal).toContainText('Dinkster is not answering. Run again when it is back.')
+  expect(submissions).toBe(0)
+  await refusal.getByRole('button', { name: 'Dismiss notification' }).evaluate(button => {
+    button.addEventListener('click', () => setTimeout(() => {
+      window.__dinksterTest!.app.reportProblems('dismiss-refresh', [{
+        severity: 'info', origin: 'runtime', code: 'notification.refresh', message: 'Background status refreshed.',
+      }])
+    }, 0), { once: true })
+  })
+  await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
+  await expect(refusal).toHaveCount(0)
+  reachable = true
+  homeState = 'starting'
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByTestId('engine-run-control')).toContainText('Restarting')
+  await page.screenshot({ path: testInfo.outputPath('engine-restarting.png') })
+  reachable = false
+  await page.clock.setFixedTime(new Date('2026-12-01T12:01:01Z'))
+  await expect(page.getByTestId('engine-run-control')).toHaveText('Not responding')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByTestId('status-bar')).not.toContainText('Dinkster is not answering')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get()
+    .filter(problem => problem.code === 'engine.notResponding').length)).toBe(1)
+  await page.screenshot({ path: testInfo.outputPath('engine-not-responding.png') })
+  await page.evaluate(() => { void window.__dinksterTest!.app.queue(window.__dinksterTest!.app.activeTab()!) })
+  await expect(refusal).toContainText('Dinkster is not answering. Run again when it is back.')
+  expect(submissions).toBe(0)
+  await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
+  await expect(refusal).toHaveCount(0)
+  homeState = 'ready'
+  reachable = true
+  await expect(page.getByTestId('queue-button')).toBeEnabled()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get()
+    .filter(problem => problem.code === 'engine.notResponding').length)).toBe(0)
+  await expect(page.getByTestId('status-bar')).not.toContainText('Dinkster is not answering')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(await page.evaluate(() => (window as unknown as { retainedEditor: unknown }).retainedEditor === window.__dinksterTest!.app)).toBe(true)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.tabs.get().map(tab => (tab.store.doc as unknown as WorkflowDocument).meta?.description))).toEqual([
+    'Background unsaved contents', 'Selected unsaved contents',
+  ])
+
+  await home(page)
+  await expect(page.getByTestId('projects-open')).toBeVisible()
+  reachable = false
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByTestId('projects-page').getByText('reconnecting', { exact: true })).toBeVisible()
+  await expect(page.getByRole('option')).toHaveCount(2)
+  await expect(page.getByRole('option').filter({ hasText: 'Mountain lanterns' })).toBeVisible()
+  await page.getByTestId('projects-open').click()
+  reachable = true
+  await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await expect(page.getByText('Dinkster is restarting', { exact: true })).toHaveCount(0)
 })
 
 for (const mode of ['pan-only', 'edited', 'stopped-then-failed'] as const) {

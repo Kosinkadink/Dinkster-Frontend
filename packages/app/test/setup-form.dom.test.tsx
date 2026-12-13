@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
+import { ProductCanvasHint } from '@dinkster/ui'
 import '../src/locale.js'
 import { SetupForm } from '../src/SetupForm.js'
 import { EditorFirstRunSetup } from '../src/EditorFirstRunSetup.js'
@@ -37,7 +40,7 @@ it.each(['browser', 'linux', 'darwin', 'win32'])('offers WSL only through capabl
     locale: async () => 'en', info: async () => ({}), wslStatus: async () => ({ available: false }),
     ...(platform === 'win32' ? {} : { prepareWsl: async () => {}, wslProjectRoot: async () => '', wslJob: async () => {}, cancelWslJob: async () => {} }),
   })
-  vi.stubGlobal('fetch', async () => answer({ plan, activeJob: null }))
+  vi.stubGlobal('fetch', async (url: string) => answer(url.endsWith('/folders/places') ? { places: [] } : { plan, activeJob: null }))
   dispose = render(() => <SetupForm surface="projects" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
@@ -99,7 +102,7 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   expect(document.body.textContent).toContain('Downloading Linux environment')
   expect(button('Set up')).toBeUndefined()
   expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
-  expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
+  expect(document.querySelector('.setup-form .dinkster-field')?.textContent).toBe('Engine hostWSL2')
   button('Cancel').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain('Cancelled')
@@ -139,7 +142,7 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   dispose = render(() => <SetupForm surface="editor" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
-  expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
+  expect(document.querySelector('.setup-form .dinkster-field')?.textContent).toBe('Engine hostWSL2')
   expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')).toBeNull()
   expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(root)
   expect(button('Cancel').disabled).toBe(false)
@@ -267,7 +270,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   await vi.advanceTimersByTimeAsync(0)
   if (operation === 'prepare') {
     expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
-    expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
+    expect(document.querySelector('.setup-form .dinkster-field')?.textContent).toBe('Engine hostWSL2')
     expect(button(action)).toBeUndefined()
     expect(button('Set up')).toBeUndefined()
   } else {
@@ -287,7 +290,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
     button('Set up').click()
     await vi.advanceTimersByTimeAsync(0)
     expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
-    expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
+    expect(document.querySelector('.setup-form .dinkster-field')?.textContent).toBe('Engine hostWSL2')
     expect(button('Prepare Linux environment')).toBeUndefined()
     expect(document.querySelector('.setup-actions button')).toBeNull()
     expect(document.body.textContent).toContain('A WSL2 operation may have started. Its outcome is not known.')
@@ -299,13 +302,21 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
 it.each(['projects', 'editor'] as const)('shows only the reviewed build versions in Details on %s', async (surface) => {
   vi.useFakeTimers()
   let missing = false
+  const builds = [
+    { variant: 'linux-nvidia', vendor: 'nvidia', label: 'NVIDIA graphics', torch: '2.14.1+cu132', library: { name: 'CUDA', version: '13.2' } },
+    { variant: 'linux-amd', vendor: 'amd', label: 'AMD graphics', torch: '2.14.0+rocm10.2.0', library: { name: 'ROCm', version: '10.2.0' } },
+    { variant: 'linux-intel', vendor: 'intel', label: 'Intel graphics', torch: '2.14.1+xpu', library: { name: 'Intel oneAPI', version: '2026.1.0' } },
+    { variant: 'linux-cpu', vendor: null, label: 'CPU only', torch: '2.14.0+cpu', library: null },
+  ] as const
   vi.stubGlobal('fetch', async (url: string) => {
-    const cpu = new URL(url, location.href).searchParams.get('variant') === 'linux-cpu'
-    return answer({ plan: { ...plan, variant: cpu ? 'linux-cpu' : plan.variant,
-      buildLabel: cpu ? 'CPU only' : plan.buildLabel, graphicsVendor: cpu ? null : 'nvidia',
-      buildDetails: missing ? null : cpu
-        ? { python: '3.14.1', pytorch: '2.14.0+cpu', cuda: null, dinkster: '0.0.19.dev125' }
-        : { python: '3.13.8', pytorch: '2.14.1+cu132', cuda: '13.2', dinkster: '0.0.19.dev125' },
+    if (url.endsWith('/folders/places')) return answer({ places: [] })
+    const selected = builds.find((build) => build.variant === new URL(url, location.href).searchParams.get('variant')) ?? builds[0]
+    return answer({ plan: { ...plan, variant: selected.variant, choices: builds.map((build) => ({ ...build, reason: 'Available build.' })),
+      buildLabel: selected.label, graphicsVendor: selected.vendor,
+      buildDetails: missing ? null : {
+        python: selected.vendor ? '3.13.8' : '3.14.1', pytorch: selected.torch,
+        graphicsLibrary: selected.library, dinkster: '0.0.19.dev125',
+      },
     }, activeJob: null })
   })
   dispose = render(() => <SetupForm surface={surface} />, document.body)
@@ -320,15 +331,26 @@ it.each(['projects', 'editor'] as const)('shows only the reviewed build versions
   expect(versions()).toEqual([
     ['Python', '3.13.8'], ['PyTorch', '2.14.1+cu132'], ['CUDA', '13.2'], ['Dinkster', '0.0.19.dev125'],
   ])
+  for (const build of builds.slice(1)) {
+    button('Change build').click()
+    document.querySelector<HTMLElement>(`[role="menuitemcheckbox"][aria-label="${build.label}"]`)!.click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(versions()).toEqual([
+      ['Python', build.vendor ? '3.13.8' : '3.14.1'], ['PyTorch', build.torch],
+      ...(build.library ? [[build.library.name, build.library.version]] : []),
+      ['Dinkster', '0.0.19.dev125'],
+    ])
+    expect(document.querySelector('[aria-label="Build versions"]')?.textContent).not.toContain('Not used')
+  }
   button('Change build').click()
-  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="CPU only"]')!.click()
+  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="NVIDIA graphics"]')!.click()
   await vi.advanceTimersByTimeAsync(0)
   expect(versions()).toEqual([
-    ['Python', '3.14.1'], ['PyTorch', '2.14.0+cpu'], ['CUDA', 'Not used'], ['Dinkster', '0.0.19.dev125'],
+    ['Python', '3.13.8'], ['PyTorch', '2.14.1+cu132'], ['CUDA', '13.2'], ['Dinkster', '0.0.19.dev125'],
   ])
   missing = true
   button('Change build').click()
-  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="NVIDIA graphics"]')!.click()
+  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="CPU only"]')!.click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('details')).toBeNull()
   expect(document.body.textContent).not.toContain('3.14.1')
@@ -346,6 +368,7 @@ it.each([
     ...(source ? { driverSource: source } : {}), ...(minimum ? { minimumDriver: minimum } : {}) }
   let selected: string | null = null
   vi.stubGlobal('fetch', async (url: string) => {
+    if (url.endsWith('/folders/places')) return answer({ places: [] })
     selected = new URL(url, location.href).searchParams.get('variant')
     return answer({ plan: { ...plan, variant: selected, graphicsVendor: selected === 'linux-nvidia' ? 'nvidia' : null,
       buildLabel: selected === 'linux-nvidia' ? 'NVIDIA graphics' : selected ? 'CPU only' : null,
@@ -376,7 +399,7 @@ it.each([
 ] as const)('shows the Intel driver requirement for $reason with installed version $driver and minimum $minimum', async ({ reason, driver, minimum, warning }) => {
   vi.useFakeTimers()
   let otherGraphicsSelected = false
-  vi.stubGlobal('fetch', async () => answer({ plan: {
+  vi.stubGlobal('fetch', async (url: string) => url.endsWith('/folders/places') ? answer({ places: [] }) : answer({ plan: {
     ...plan, variant: null, graphicsVendor: null, buildLabel: null, gpus: [],
     choices: [plan.choices![1]!], system: 'linux',
     unusableCards: [{ id: '0', name: 'Intel Arc B570', vendor: 'intel', reason, driver, ...(minimum ? { minimumDriver: minimum } : {}), tool: 'libze_intel_gpu' }],
@@ -414,6 +437,7 @@ it.each(['projects', 'editor'] as const)('requires an explicit CPU choice for re
   let repaired = false
   let selectedPlan: SetupPlan = repairable
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/folders/places')) return answer({ places: [] })
     if (init?.method === 'POST') return answer({ ...job, variant: selectedPlan.variant! }, 202)
     const variant = new URL(url, location.href).searchParams.get('variant')
     selectedPlan = variant === cpu.variant ? { ...repairable, id: 'explicit-cpu', variant: cpu.variant, buildLabel: cpu.label }
@@ -480,7 +504,7 @@ it('keeps CPU selected for unfixable cards and explains grouped cards with unkno
       { id: '1', name: null, vendor: 'intel', reason: 'no-published-build' },
       { id: '2', name: null, vendor: null, reason: 'no-published-build' },
     ] }
-  vi.stubGlobal('fetch', async () => answer({ plan: current, activeJob: null }))
+  vi.stubGlobal('fetch', async (url: string) => answer(url.endsWith('/folders/places') ? { places: [] } : { plan: current, activeJob: null }))
   dispose = render(() => <SetupForm surface="projects" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="note"]')?.textContent).toBe([
@@ -498,6 +522,7 @@ it.each(['build', 'no-published-build', 'driver-too-old'] as const)('shows card 
   vi.useFakeTimers()
   const cpu = plan.choices![1]!
   for (const [reported, displayed] of [
+    ['Intel graphics', 'Intel graphics'],
     ['Intel(R) Arc(TM) B570 Graphics', 'Intel Arc B570 Graphics'],
     ['Intel (R) Arc (TM) B570 (C) Graphics', 'Intel Arc B570 Graphics'],
     ['(C) Intel(R)(TM) Arc  B570 Graphics (R)', 'Intel Arc  B570 Graphics'],
@@ -512,10 +537,10 @@ it.each(['build', 'no-published-build', 'driver-too-old'] as const)('shows card 
       detectedCards: [{ id: '0', vendor: 'intel', name: reported, driver: '32.0.101.6257', computeCapability: null, memoryMiB: 8192 }],
       unusableCards: state === 'build' ? [] : [{ id: '0', vendor: 'intel', name: reported, reason: state, driver: '32.0.101.6257', minimumDriver: '32.0.101.8801' }],
     }
-    vi.stubGlobal('fetch', async () => answer({ plan: current, activeJob: null }))
+    vi.stubGlobal('fetch', async (url: string) => answer(url.endsWith('/folders/places') ? { places: [] } : { plan: current, activeJob: null }))
     dispose = render(() => <SetupForm surface="projects" />, document.body)
     await vi.advanceTimersByTimeAsync(0)
-    if (state === 'build') expect([...document.querySelectorAll('.setup-facts p')].map((node) => node.textContent)).toEqual([displayed])
+    if (state === 'build') expect([...document.querySelectorAll('.setup-facts p')].map((node) => node.textContent)).toEqual(displayed === 'Intel graphics' ? [] : [displayed])
     else expect(document.querySelector('[role="note"]')?.textContent).toContain(state === 'no-published-build'
       ? `${displayed}: no build for Intel graphics on Windows yet.`
       : `${displayed}: needs Intel driver 32.0.101.8801 or newer, has 32.0.101.6257.`)
@@ -529,6 +554,7 @@ it.each(['projects', 'editor'] as const)('starts the same process-owned job from
   vi.useFakeTimers()
   let current = job
   const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (_url.endsWith('/folders/places')) return answer({ places: [] })
     if (init?.method === 'POST') return answer(current, 202)
     if (init?.method === 'DELETE') { current = { ...job, state: 'cancelling' }; return answer(current, 202) }
     return answer(_url.includes('/job-1') ? current : { plan, activeJob: null })
@@ -579,7 +605,7 @@ it.each(['amd', 'intel', 'nvidia'] as const)('shows only product names below the
   vi.useFakeTimers()
   const brand = { amd: 'AMD', intel: 'Intel', nvidia: 'NVIDIA' }[vendor]
   let name = ''
-  vi.stubGlobal('fetch', async () => answer({ plan: {
+  vi.stubGlobal('fetch', async (url: string) => answer(url.endsWith('/folders/places') ? { places: [] } : { plan: {
     ...plan, graphicsVendor: vendor, buildLabel: `${brand} graphics`,
     detectedCards: [{ id: '0', vendor, name, driver: '31.2', computeCapability: null, memoryMiB: 8192 }],
     choices: [{ ...plan.choices![0]!, vendor }],
@@ -624,6 +650,7 @@ it.each([
     { variant: 'win-cpu', label: 'CPU only', reason: 'Does not use the graphics card and is much slower.' },
   ]
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/folders/places')) return answer({ places: [] })
     if (init?.method === 'POST') return answer({ ...job, variant }, 202)
     const selected = choices.find((choice) => choice.variant === new URL(url, location.href).searchParams.get('variant')) ?? choices[0]!
     return answer({ plan: { ...plan, id: selected.variant, variant: selected.variant, buildLabel: selected.label, choices,
@@ -660,7 +687,7 @@ it.each([
 it.each(['projects', 'editor'] as const)('keeps exact, estimated and minimum downloads distinct on %s', async (surface) => {
   vi.useFakeTimers()
   let current: SetupPlan = { ...plan, downloadEstimate: { kind: 'upper-bound', bytes: 7000000000, reason: 'Includes wheel alternatives' }, freeBytes: 5000000000 }
-  vi.stubGlobal('fetch', async () => answer({ plan: current, activeJob: null }))
+  vi.stubGlobal('fetch', async (url: string) => answer(url.endsWith('/folders/places') ? { places: [] } : { plan: current, activeJob: null }))
   dispose = render(() => <SetupForm surface={surface} />, document.body)
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain('About 6.5 GB - 4.7 GB free')
@@ -720,7 +747,7 @@ it.each([
 
 it('keeps a failed setup error visible without a dismiss action and removes active progress', async () => {
   vi.useFakeTimers()
-  vi.stubGlobal('fetch', async () => answer({ plan, activeJob: { ...job, state: 'failed', progress: { stage: 'downloading', completed: 200, total: 1000, unit: 'bytes' }, error: { code: 'download-failed', message: 'The download stopped. Try again.' } } }))
+  vi.stubGlobal('fetch', async (url: string) => url.endsWith('/folders/places') ? answer({ places: [] }) : answer({ plan, activeJob: { ...job, state: 'failed', progress: { stage: 'downloading', completed: 200, total: 1000, unit: 'bytes' }, error: { code: 'download-failed', message: 'The download stopped. Try again.' } } }))
   dispose = render(() => <SetupForm surface="projects" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="alert"]')?.textContent).toBe('The download stopped. Try again.')
@@ -746,6 +773,35 @@ it('delays the first loading sign and keeps it for the minimum before revealing 
   expect(document.body.textContent).toBe('Checking this computer')
   await vi.advanceTimersByTimeAsync(1)
   expect(document.body.textContent).toContain('NVIDIA graphics card build')
+})
+
+it.each([true, false])('keeps the empty canvas hint, with no loading sign, until a slow first-run check offers setup (eligible %s)', async (eligible) => {
+  vi.useFakeTimers()
+  const styles = document.createElement('style')
+  styles.textContent = readFileSync(resolve('../ui/styles.css'), 'utf8')
+  document.head.append(styles)
+  let release!: (response: Response) => void
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/supervisor/status') return new Promise<Response>((resolve) => { release = resolve })
+    if (url === '/supervisor/installations') return answer({ installations: eligible ? [] : [{ root: '/existing' }] })
+    if (url.endsWith('/folders/places')) return answer({ places: [] })
+    return answer({ plan, activeJob: null })
+  })
+  dispose = render(() => <div>
+    <EditorFirstRunSetup backendUrl="" />
+    <ProductCanvasHint hint="Double-click to add a node" or="or" />
+  </div>, document.body)
+  const hint = () => getComputedStyle(document.querySelector('.dinkster-canvas-hint')!).visibility
+  try {
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(document.querySelector('.editor-first-run-setup')).toBeNull()
+    expect(document.body.textContent).toBe('Double-click to add a node')
+    expect(hint()).not.toBe('hidden')
+    release(answer({ role: 'home', state: 'stopped' }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(Boolean(document.querySelector('[data-testid="setup-form"]'))).toBe(eligible)
+    expect(hint() === 'hidden').toBe(eligible)
+  } finally { styles.remove() }
 })
 
 it.each(['unavailable', 'installed', 'remote', 'unknown', 'standalone'] as const)('does not offer local setup for an %s editor backend', async (state) => {
@@ -784,13 +840,14 @@ it('offers the editor form only after a confirmed empty supervisor and leaves it
   vi.useFakeTimers()
   const completed = { ...job, state: 'completed', installation: { root: job.root, engine: 'main' } }
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/folders/places')) return answer({ places: [] })
     if (init?.method === 'POST') return answer(completed, 202)
     if (url.startsWith('/supervisor/setup')) return answer({ plan, activeJob: null })
     return answer(url.includes('installations') ? { installations: [] } : { role: 'home', state: 'stopped' })
   }))
   dispose = render(() => <EditorFirstRunSetup backendUrl="" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
-  expect(document.body.textContent).toContain('Set up Dinkster on this computer')
+  expect(document.querySelector('.dinkster-title')?.textContent).toBe('Set up Dinkster')
   button('Set up').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()

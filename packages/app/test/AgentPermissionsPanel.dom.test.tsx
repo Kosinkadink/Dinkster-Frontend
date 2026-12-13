@@ -73,7 +73,7 @@ describe('AgentPermissionsPanel', () => {
     } finally { unmount() }
   })
 
-  it('waits for delegations before the first answer and retains drafts through failed rereads without publishing an old principal', async () => {
+  it('publishes known permissions before delegations and retains drafts through failed rereads without publishing an old principal', async () => {
     let answer!: (value: readonly Delegation[]) => void
     let fail!: (error: Error) => void
     const self = agent({ principalId: 'user-one', kind: 'human', self: true, scopes: ['shared'] })
@@ -82,7 +82,12 @@ describe('AgentPermissionsPanel', () => {
     const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === text)!
     try {
       await flush()
-      expect(root.querySelector('[data-testid="connect-agent"]')).toBeNull()
+      expect(root.querySelector('[data-testid="connect-agent"]')).not.toBeNull()
+      fail(new Error('unreachable'))
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions'))
+      expect(root.querySelector('[data-testid="connect-agent"]')).not.toBeNull()
+      button('Try again').click()
+      await flush()
       const delegation: Delegation = { id: 'first', displayName: 'Known delegation', kind: 'agent', scope: 'shared', sessionId: null }
       answer([delegation])
       await vi.waitFor(() => expect(root.textContent).toContain('Known delegation'))
@@ -108,12 +113,12 @@ describe('AgentPermissionsPanel', () => {
       button('Create delegation').click()
       await flush()
       fail(new Error('unreachable'))
-      await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions'))
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not refresh'))
       expect(root.textContent).toContain('Known delegation')
       expect(root.querySelector('#delegate-name')).toBe(name)
       expect(name.value).toBe('Keep my draft')
       expect(document.activeElement).toBe(name)
-      button('Try again').click()
+      root.querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
       await flush()
       const oldAnswer = answer
       connection.fetchPrincipals.mockResolvedValue([agent({ principalId: 'new-agent', categories: { execute: true } })])
@@ -161,7 +166,7 @@ describe('AgentPermissionsPanel', () => {
     setLocale('de-DE')
     expect(root.querySelector('h3')?.textContent).toBe('[Agentenrechte]')
     expect(root.querySelector('section')?.getAttribute('aria-label')).toBe('[Rechte: Local]')
-    expect(root.querySelector('[data-category="edit"]')?.getAttribute('aria-label')).toBe('[user-one: [Dokumente bearbeiten]]')
+    expect(root.querySelector('[data-category="edit"]')?.getAttribute('aria-label')).toBe('[You: [Dokumente bearbeiten]]')
     expect(root.querySelector('label[for="delegate-name"]')?.textContent).toBe('[Agentenname]')
     expect(root.querySelector<HTMLInputElement>('#delegate-name')?.value).toBe('My agent')
     expect(root.textContent).toContain('Run jobs')
@@ -219,18 +224,19 @@ describe('AgentPermissionsPanel', () => {
     expect(connection.updatePrincipalPermissions).toHaveBeenCalledWith('user-one', { execute: true })
   })
 
-  it('renders agent rows in category order and excludes humans', async () => {
+  it('renders agent rows in category order, names the signed-in person You, and excludes other humans', async () => {
     const { root } = mount(async () => [
       agent({ categories: { future: true, queue: false, edit: true, read: false } }),
       agent({ principalId: 'human-one', kind: 'human', categories: { edit: true } }),
+      agent({ principalId: 'local', kind: 'human', local: true, self: true, categories: { read: true } }),
     ])
     await flush()
 
     expect(root.querySelector('[data-testid="agent-permissions"]')).not.toBeNull()
-    expect(root.querySelectorAll('[data-testid="agent-permissions-row"]')).toHaveLength(1)
-    expect(root.textContent).toContain('agent-one')
+    const identities = [...root.querySelectorAll('[data-testid="agent-permissions-row"] .agent-permissions-identity')].map((item) => item.textContent)
+    expect(identities).toEqual(['agent-oneagent', 'You'])
     expect(root.textContent).not.toContain('human-one')
-    expect([...root.querySelectorAll('[data-testid="agent-permission-toggle"]')].map((item) => item.getAttribute('data-category'))).toEqual(['edit', 'read', 'queue', 'future'])
+    expect([...root.querySelectorAll('[data-testid="agent-permissions-row"]')[0]!.querySelectorAll('[data-testid="agent-permission-toggle"]')].map((item) => item.getAttribute('data-category'))).toEqual(['edit', 'read', 'queue', 'future'])
     expect(root.textContent).toContain('Edit documents')
     expect(root.textContent).toContain('future')
   })

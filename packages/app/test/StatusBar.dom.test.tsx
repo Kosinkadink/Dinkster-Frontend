@@ -41,6 +41,10 @@ it('counts only the focused workflow and opens its explanatory panels without to
     extensions={<span>Extension state</span>} openPanel={(id) => opened.push(id)} openRuns={() => opened.push('workflow')}
     openAppLog={() => opened.push('app-log')} />, root)
   expect(root.querySelector('[data-testid="status-run"]')?.textContent).toContain('Idle')
+  backend.supervisor.set({ protocol: 1, state: 'starting' })
+  expect(root.querySelector('[data-testid="status-run"]')).toBeNull()
+  backend.supervisor.set(undefined)
+  expect(root.querySelector('[data-testid="status-run"]')?.textContent).toContain('Idle')
   expect(root.querySelector('[data-testid="status-problems"]')).toBeNull()
   const tab = app.activeTab()!
   const artifact = { snapshot: tab.store.doc, prompt: { first: {}, second: {} }, scope: { kind: 'full' }, provenance: { toSource: {}, toRuntime: {} }, schemaHash: 'test' }
@@ -68,7 +72,7 @@ it('counts only the focused workflow and opens its explanatory panels without to
   setSetupStatus('not-set-up')
   app.backendsTick.update((value) => value + 1)
   expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain('not set up')
-  expect(root.textContent).not.toContain('Loading schemas')
+  expect(root.textContent).not.toContain('Loading nodes')
   backend.supervisor.set({ protocol: 1, state: 'stopped', role: 'home', installations: 1 })
   setSetupStatus('setting-up')
   app.backendsTick.update((value) => value + 1)
@@ -105,15 +109,19 @@ it('counts only the focused workflow and opens its explanatory panels without to
     ['failed', 'Engine failed', 'failed'],
   ] as const) {
     backend.supervisor.set({ protocol: 1, state })
-    expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain(words)
+    if (state === 'starting') expect(root.querySelector('[data-testid="status-connection"]')?.textContent).not.toContain(words)
+    else expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain(words)
     expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('data-state')).toBe(dot)
     expect(root.querySelector('[data-testid="status-catalog"]')).toBeNull()
   }
   backend.supervisor.set({ protocol: 1, state: 'ready' })
-  expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain('disconnected')
+  expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('aria-label')).toContain('disconnected')
   expect(root.querySelector('[data-testid="status-catalog"]')).toBeNull()
   status.set('connected')
-  expect(root.querySelector('[data-testid="status-catalog"]')?.textContent).toContain('Loading schemas...')
+  expect(root.querySelector('[data-testid="status-catalog"]')).toBeNull()
+  expect(root.textContent).not.toContain('Idle')
+  backend.schemaState.set({ status: 'error', message: 'Unavailable' })
+  expect(root.querySelector('[data-testid="status-catalog"]')?.textContent).toContain('Nodes not loaded')
 })
 
 it('combines connected backend work, opens App log and withdraws stale work on disconnect', async () => {
@@ -251,4 +259,32 @@ it('shows the fullest measured graphics card and omits CPU, unknown and disconne
   expect(memoryButton.hasAttribute('data-stale')).toBe(true)
   status.set('disconnected')
   expect(root.querySelector('[data-testid="status-memory"]')).toBeNull()
+})
+
+it('does not poll mounts or model downloads while idle', async () => {
+  vi.useFakeTimers()
+  try {
+    app = createWorkflowApp(null)
+    const backend = app.backends.get()[0]!
+    const status = backend.connection.status as Signal<ConnectionStatus>
+    const downloads = vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
+    const mounts = vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: true })
+    vi.spyOn(backend.connection, 'fetchMemoryStatus').mockResolvedValue({
+      devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: {}, leases: [],
+    })
+    status.set('connected')
+    const root = document.createElement('div')
+    document.body.append(root)
+    dispose = render(() => <StatusBar app={app} backend={() => backend} tab={() => undefined} problems={() => undefined}
+      context={() => undefined} visible={() => true} placement={() => undefined} extensions={null}
+      openPanel={() => {}} openRuns={() => {}} openAppLog={() => {}} />, root)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(downloads).toHaveBeenCalledTimes(1)
+    expect(mounts).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(downloads).toHaveBeenCalledTimes(1)
+    expect(mounts).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
 })

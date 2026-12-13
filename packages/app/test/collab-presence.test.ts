@@ -7,7 +7,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Json } from '@dinkster/core'
-import { actorColor, PresenceChannel, PresenceProjector, PRESENCE_HEARTBEAT_MS, PRESENCE_THROTTLE_MS, PRESENCE_TTL_MS, PRESENCE_VERSION, type RemotePresence, type PresenceSession } from '../src/collab-presence.js'
+import { actorColor, actorLabel, PresenceChannel, PresenceProjector, PRESENCE_HEARTBEAT_MS, PRESENCE_THROTTLE_MS, PRESENCE_TTL_MS, PRESENCE_VERSION, type RemotePresence, type PresenceSession } from '../src/collab-presence.js'
+import '../src/locale.js'
 
 class StubSession implements PresenceSession {
   readonly sent: Json[] = []
@@ -60,6 +61,22 @@ describe('PresenceChannel', () => {
   })
 
   const local = (x: number) => ({ graph: 'root', cursor: { x, y: 0 }, selection: [] as string[] })
+
+  it('uses server guest names for self and cursors, including count changes without pointer movement', () => {
+    const me = { kind: 'human', guestNumber: 1, guestCount: 3 }
+    const third = { kind: 'human', guestNumber: 3, guestCount: 3 }
+    const named = { kind: 'human', displayName: 'Avery' }
+    session.receive('_people', { v: 1, people: { me, third, named } })
+    session.receive('third', frame())
+    session.receive('named', frame())
+    expect(actorLabel('me', channel.selfIdentity.get())).toBe('Guest 1')
+    expect(actorLabel('third', channel.remotes.get().get('third')?.identity)).toBe('Guest 3')
+    expect(actorLabel('named', channel.remotes.get().get('named')?.identity)).toBe('Avery')
+    session.receive('_people', { v: 1, people: { me: { ...me, guestCount: 1 }, named } })
+    expect(actorLabel('me', channel.selfIdentity.get())).toBe('Guest')
+    expect(channel.remotes.get().has('third')).toBe(false)
+    expect(actorLabel('named', channel.remotes.get().get('named')?.identity)).toBe('Avery')
+  })
 
   describe('egress', () => {
     it('sends the first state immediately', () => {
@@ -144,6 +161,27 @@ describe('PresenceChannel', () => {
   })
 
   describe('ingress', () => {
+    it('keeps arrival order through camera and graph changes, resets on workflow changes, and ignores malformed locations', () => {
+      const workflow = { source: { kind: 'library', recordId: 'saved' }, documentId: 'flow',
+        graphStack: ['root'], instancePath: [] }
+      session.receive('peer', frame({ workflow }))
+      const enteredAt = channel.remotes.get().get('peer')!.enteredAt
+      vi.advanceTimersByTime(100)
+      session.receive('peer', frame({ graph: 'child', workflow: { ...workflow,
+        graphStack: ['root', 'child'], instancePath: ['occurrence'] }, view: { x: 17, y: -29, w: 400, h: 200 } }))
+      expect(channel.remotes.get().get('peer')).toMatchObject({ enteredAt,
+        workflow: { graphStack: ['root', 'child'], instancePath: ['occurrence'] } })
+      session.receive('peer', frame({ workflow: { ...workflow, source: { kind: 'library', recordId: 'other' } } }))
+      expect(channel.remotes.get().get('peer')!.enteredAt).toBe(enteredAt + 100)
+      for (const malformed of [null, [], { ...workflow, graphStack: ['root', 'child'] },
+        { ...workflow, instancePath: ['wrong'] }, { ...workflow, documentId: '' },
+        { ...workflow, source: { kind: 'pack', packId: 'p', blueprintId: 'b', digest: 'not-a-digest' } }]) {
+        session.receive('peer', frame({ workflow: malformed, cursor: { x: 31, y: 47 } }))
+        expect(channel.remotes.get().get('peer')?.workflow).toBeUndefined()
+        expect(channel.remotes.get().get('peer')?.cursor).toEqual({ x: 31, y: 47 })
+      }
+    })
+
     it('a valid frame lands in remotes with the actor id', () => {
       session.receive('peer', frame())
       const r = channel.remotes.get().get('peer')

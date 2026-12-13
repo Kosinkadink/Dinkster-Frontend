@@ -1,7 +1,8 @@
-import { defaultTokens, presentedType } from '@dinkster/canvas'
+import { defaultTokens, presentedType, type PinLayout } from '@dinkster/canvas'
 import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
-import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
+import { wireDescription } from './wire-description.js'
+import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, RegionOutputMetadata, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
 import type { TooltipContent, TooltipResolveOptions } from '@dinkster/ui'
 export { attachDomTooltips, DOM_TOOLTIP_SESSION_GRACE_MS, TooltipController, type DomTooltipTarget, type TooltipContent, type TooltipResolveOptions, type TooltipProvider, type TooltipAnchor, type VisibleTooltip } from '@dinkster/ui'
 
@@ -46,6 +47,20 @@ function widgetValueLines(readout: readonly string[], context: CanvasTooltipCont
 
 const joinedPorts = (ports: readonly string[] | undefined): string => ports?.join(', ') || translate('canvas.hover.region.inputs')
 
+function repeatMarkTooltip(pin: PinLayout): TooltipContent | undefined {
+  const choice = pin.repeatChoice
+  if (choice === undefined) return undefined
+  return {
+    title: `${pin.label ?? pin.portId}: ${choice.choices.find((item) => item.value === choice.value)?.label ?? choice.value}`,
+    lines: [
+      translate(`canvas.repeat.markHelp.${choice.value}`),
+      ...(pin.direction === 'out' && (choice.value === 'gather' || choice.value === 'compact' || choice.value === 'flatten') &&
+        canonicalTypeIdOf(pin.wallType ?? pin.type) === undefined
+        ? [translate('canvas.repeat.markHelp.typeUnknown')] : []),
+    ],
+  }
+}
+
 /** The row a flattened port id names on this node, as its elaborated interface shows it. */
 const portSpecOf = (schema: NodeSchema | undefined, node: NodeData, side: 'input' | 'output', port: string): InputSpec | OutputSpec | undefined => {
   if (schema === undefined) return undefined
@@ -67,6 +82,7 @@ const absentPolicyLine = (input: InputSpec): readonly string[] => {
 }
 
 export function regionContractTooltip(region: RegionContract, continuationLabel?: string): TooltipContent {
+  if (region.kind === 'repeat') return { title: translate('canvas.hover.region.repeatTitle'), lines: [] }
   const detail = Object.entries(region.outputRoles ?? {}).flatMap(([id, role]) => role.kind === 'flatten'
     ? [translate('canvas.hover.region.flatten', { id })]
     : role.kind === 'compact'
@@ -113,6 +129,7 @@ export function nodeHeaderTooltipImmediate(
 /** Resolve painted-canvas targets. Kept pure so provider content is unit-testable. */
 export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOptions, context: CanvasTooltipContext = {}): TooltipContent | undefined {
   const t = target as any
+  if (t.kind === 'preview-caption' && t.message !== undefined) return { lines: [t.message] }
   if (t.kind === 'badge' && t.tooltip) return {
     ...(t.tooltip.title === undefined ? {} : { title: t.tooltip.title }),
     lines: [t.tooltip.summary],
@@ -156,7 +173,19 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const diagnostics = t.hit.link.diagnostics as readonly Diagnostic[]
     return {
       title: translate('canvas.hover.typeMismatch'),
-      lines: diagnostics.map((diagnostic) => diagnostic.message),
+      lines: [...diagnostics.map((diagnostic) => diagnostic.message), wireDescription(t.hit.link, context.typeDisplayNames)],
+    }
+  }
+  if (t.kind === 'link' && t.regionMetadata !== undefined) {
+    const meta = t.regionMetadata as RegionOutputMetadata
+    return {
+      title: translate('canvas.hover.regions.title'),
+      lines: [
+        translate(meta.region_frames === 1 ? 'canvas.hover.regions.singleFrameCount' : 'canvas.hover.regions.count', { count: meta.region_count, frames: meta.region_frames }),
+        ...(meta.region_count > 0 && meta.region_fields.length > 0
+          ? [translate('canvas.hover.regions.fields', { fields: meta.region_fields.join(', ') })]
+          : []),
+      ],
     }
   }
   if (t.kind === 'link' && t.hit.link.fromType?.kind === 'record') {
@@ -173,12 +202,20 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       ...(Object.keys(lineEnds).length === 0 ? {} : { lineEnds }),
     }
   }
-  if (t.kind === 'pin') {
-    const schema = context.resolveSchema?.(t.hit.node.node.type)
-    const port = portSpecOf(schema, t.hit.node.node, t.hit.direction === 'in' ? 'input' : 'output', t.hit.portId)
+  if (t.kind === 'link') return { lines: [wireDescription(t.hit.link, context.typeDisplayNames)] }
+  if (t.kind === 'pin' || t.kind === 'boundary-pin') {
+    const boundary = t.kind === 'boundary-pin'
+    const input = boundary ? t.hit.bnode.side === 'inputs' : t.hit.direction === 'in'
+    const schema = boundary ? undefined : context.resolveSchema?.(t.hit.node.node.type)
+    const port = boundary ? undefined : portSpecOf(schema, t.hit.node.node, input ? 'input' : 'output', t.hit.portId)
+    const row = boundary ? t.hit.bnode.layout.rows.find((row: any) =>
+      row.kind === 'ports' && (row.input ?? row.output)?.portId === t.hit.item) : undefined
+    const boundaryPin = boundary ? t.hit.bnode.layout.pins?.find((pin: any) => pin.portId === t.hit.item) : undefined
+    const pin = boundary ? { ...boundaryPin, label: boundaryPin?.label ?? (row?.input ?? row?.output)?.label ?? t.hit.item } : t.hit.pin
+    if (pin.repeatChoice !== undefined) return repeatMarkTooltip(pin)
     const type = presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, t.hit.type)
-    const matchVariable: string | undefined = t.hit.pin.matchVariable
-    const matchConstraint = t.hit.pin.matchConstraint as TypeExpr | undefined
+    const matchVariable: string | undefined = pin.matchVariable
+    const matchConstraint = pin.matchConstraint as TypeExpr | undefined
     const acceptedTypes = matchConstraint === undefined
       ? undefined
       : presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, matchConstraint)
@@ -190,7 +227,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       translate('canvas.hover.pin.match'),
     ]
     const lines = [
-      ...(t.hit.pin.inferred === true
+      ...(pin.inferred === true
         ? [acceptedTypes === undefined ? translate('canvas.hover.pin.resolved', { type: type.tooltip }) : translate('canvas.hover.pin.constrained', { type: type.tooltip, constraint: acceptedTypes.tooltip })]
         : matchVariable === undefined
           ? type.tooltip.split('\n')
@@ -198,12 +235,12 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
             ? [translate('canvas.hover.type.any')]
             : [translate('canvas.hover.pin.accepts', { type: acceptedTypes.tooltip })]),
       ...matchDescription,
-      ...(t.hit.direction === 'in' && port?.kind === 'input' ? absentPolicyLine(port) : []),
-      ...(t.hit.direction === 'out' && t.hit.pin.maybeAbsent === true ? [translate('canvas.hover.pin.maybeAbsent')] : []),
+      ...(input && port?.kind === 'input' ? absentPolicyLine(port) : []),
+      ...(!input && pin.maybeAbsent === true ? [translate('canvas.hover.pin.maybeAbsent')] : []),
     ]
     const diagnostics = (t.diagnostics ?? []) as readonly Diagnostic[]
     return {
-      title: translate(t.hit.direction === 'in' ? 'canvas.hover.pin.input' : 'canvas.hover.pin.output', { name: t.hit.pin.label ?? t.hit.portId }),
+      title: translate(input ? 'canvas.hover.pin.input' : 'canvas.hover.pin.output', { name: pin.label ?? t.hit.portId }),
       lines: [...lines, ...diagnostics.map((diagnostic) => diagnostic.message)],
       ...(owner === undefined ? {} : { lineDetails: { 0: translate('canvas.hover.from', { owner }) } }),
       ...(opts.detailed && port?.tooltip ? { detail: [port.tooltip] } : {}),
@@ -224,11 +261,19 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
   if (t.kind === 'widget' && t.hit.row.kept !== undefined) return { title: t.hit.row.name ?? t.hit.row.label, lines: [t.hit.row.kept] }
   if (t.kind === 'widget') {
     const row = t.hit.row
+    if (row.repeatPin !== undefined) {
+      const pin = (t.hit.node.layout.pins as readonly PinLayout[]).find((pin) => pin.portId === row.repeatPin!.port && pin.direction === row.repeatPin!.side)
+      return pin === undefined ? undefined : repeatMarkTooltip(pin)
+    }
     const options = row.spec.options ?? {}
     const values = t.hit.node.node.values ?? {}
     const value = Object.prototype.hasOwnProperty.call(values, row.valueKey)
       ? values[row.valueKey]
-      : effectiveWidgetDefault(row.spec)
+      : row.automatic?.value ?? effectiveWidgetDefault(row.spec)
+    if (!t.connected && row.viewId === 'core.asset' && row.spec.selection !== true && row.spec.place !== true &&
+      row.spec.kind?.split('/', 1)[0] !== 'model' && typeof value === 'string') {
+      return { lines: [translate('canvas.hover.widget.missingFile', { name: value.split(/[\\/]/).filter(Boolean).at(-1) ?? value })] }
+    }
     const schema = context.resolveSchema?.(t.hit.node.node.type)
     const input = portSpecOf(schema, t.hit.node.node, 'input', row.inputId)
     const saveTarget = row.viewId === 'core.saveTarget'
@@ -301,12 +346,15 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       ...(schema?.description ? [schema.description] : []),
       ...(schema?.pack ? [translate('canvas.hover.node.pack', { name: pack?.displayName ?? schema.pack })] : []),
     ]
+    // The title is already on the node, so it repeats here only when painted cut.
+    const lines = unrecognized ? [translate('canvas.hover.node.unknown')]
+      : renamed ? [translate('canvas.hover.node.original', { title: originalTitle })] : []
+    const shown = opts.detailed && detail.length > 0
+    if (t.titleCut !== true && lines.length === 0 && !shown) return undefined
     return {
-      title: t.hit.node.layout.title,
-      lines: unrecognized
-        ? [translate('canvas.hover.node.unknown', { type: t.hit.node.node.type })]
-        : [...(renamed ? [translate('canvas.hover.node.original', { title: originalTitle })] : [t.hit.node.node.type]), ...(schema?.hasDocs === true ? [translate('nodeHelp.tooltip.full')] : [])],
-      ...(opts.detailed && detail.length ? { detail } : {}),
+      ...(t.titleCut === true ? { title: t.hit.node.layout.title } : {}),
+      lines,
+      ...(shown ? { detail } : {}),
     }
   }
   return undefined

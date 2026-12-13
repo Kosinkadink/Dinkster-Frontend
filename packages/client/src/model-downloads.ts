@@ -1,4 +1,5 @@
 import type { AssetRef, Json } from '@dinkster/core'
+import { decodeModelLicenseDecision, type ModelLicenseDecision } from './model-licenses.js'
 
 export interface ModelRequirement {
   readonly name: string
@@ -40,6 +41,7 @@ export type ModelDownloadSpace =
 
 export type ModelDownloadPlan =
   | (ModelDownloadSelection & { readonly status: 'consent-required'; readonly planId: string
+      readonly licenseDecision?: ModelLicenseDecision
       readonly destinationSpace?: ModelDownloadSpace })
   | (ModelRequirement & { readonly status: 'local' })
   | { readonly status: 'folder-disabled'; readonly disabledLocations: readonly string[]; readonly detail: string }
@@ -139,6 +141,7 @@ export function decodeModelDownloadPlan(raw: unknown): ModelDownloadPlan {
         }
       }
       return { ...selection(row), status: 'consent-required', planId: text(row, 'planId'),
+        ...(row['licenseDecision'] === undefined ? {} : { licenseDecision: decodeModelLicenseDecision(row['licenseDecision']) }),
         ...(destinationSpace === undefined ? {} : { destinationSpace }),
       }
     }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { asConnectionId, compile, type DinksterGraphWire, type NodeSchema } from '@dinkster/core'
+import { asConnectionId, compile, validateDinksterGraph, type DinksterGraphWire, type NodeSchema } from '@dinkster/core'
 import { dynamicPromptInputsForArtifact, expandDynamicPromptsInGraph } from '../src/dinkster-connection.js'
 import { expandDynamicPrompt } from '../src/dynamic-prompts.js'
 
@@ -52,6 +52,25 @@ describe('dynamic prompt expansion pinned to ComfyUI_frontend bdc0345d', () => {
     expect((expandedNested.nodes.region as any).region.body.nodes.prompt.inputs.enabled).toBe('first')
     expect((nested.nodes.region as any).region.inputs.outer).toBe('{left|right}')
     expect((nested.nodes.region as any).region.body.nodes.prompt.inputs.enabled).toBe('{first|second}')
+  })
+
+  it('keeps repeating Seed field taps valid through submission expansion', () => {
+    const body: DinksterGraphWire = {
+      seedFields: { field: { node: 'seed', nodeType: 'Seed', input: 'seed', value: 17 } },
+      nodes: {
+        seed: { nodeType: 'Seed', inputs: { seed: { $link: { node: '$seeds', output: 'field' } } } },
+        receiver: { nodeType: 'Int', inputs: { value: { $link: { node: '$seeds', output: 'field' } } } },
+      },
+    }
+    const graph: DinksterGraphWire = { nodes: { repeat: { region: {
+      kind: 'repeat', ports: { times: { kind: 'concrete', types: ['INT'] } },
+      countPort: 'times', inputs: { times: 3 }, body,
+      outputs: { result: { source: { node: 'receiver', output: 'INT' } } },
+    } } } }
+    const expanded = expandDynamicPromptsInGraph(graph, () => undefined)
+    expect(validateDinksterGraph(expanded)).toEqual([])
+    expect(expanded).toEqual(graph)
+    expect(expandDynamicPromptsInGraph(body, () => undefined).seedFields).toEqual(body.seedFields)
   })
 
   it('uses the representation selected in the compiled snapshot', () => {

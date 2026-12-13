@@ -4,7 +4,8 @@ import seedBasic from '../../core/fixtures/workflows/seed-basic.json' with { typ
 const BACKEND = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
 const fixture = structuredClone(seedBasic)
 fixture.graphs.g0.nodes.n0.type = 'dinkster.image.empty_image'
-fixture.graphs.g0.nodes.n1.type = 'dinkster.image.preview_image'
+fixture.graphs.g0.nodes.n1.type = 'dinkster.utilities.preview'
+fixture.graphs.g0.links.l2.to.port = 'input'
 fixture.graphs.g0.links.l2.from.port = 'IMAGE'
 
 test('a remote link drag paints a presence noodle and clears on release', async ({ browser }) => {
@@ -45,7 +46,7 @@ test('a remote link drag paints a presence noodle and clears on release', async 
         { resolve(type: string): unknown } | undefined
       return tab !== undefined && 'status' in tab.store &&
         registry?.resolve('dinkster.image.empty_image') !== undefined &&
-        registry.resolve('dinkster.image.preview_image') !== undefined
+        registry.resolve('dinkster.utilities.preview') !== undefined
     })))
     const openFailures = await owner.evaluate(
       async (document) => (await window.__dinksterTest!.app.openDocument(document, 'Collab noodle presence')),

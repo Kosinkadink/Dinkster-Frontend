@@ -1,6 +1,14 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Index, onCleanup, onMount, Show } from 'solid-js'
-import { LockKeyhole } from 'lucide-solid'
-import { createPageLoad, PageLoadError, ProductPageLoad, ProductLoading, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
+import LockKeyhole from 'lucide-solid/icons/lock-keyhole'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import Plus from 'lucide-solid/icons/plus'
+import { ProductRetryButton } from '@dinkster/ui'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Check from 'lucide-solid/icons/check'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import { createPageLoad, retainedPageRead, retainedPageValue, invalidatePageReads, PageLoadError, ProductPageLoad, ProductPageRefreshProblem, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import {
   RuntimeSettingsError,
   type DinksterConnection,
@@ -14,6 +22,9 @@ import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, failureReason, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
+import { engineRead } from './engine-reads.js'
+import Pencil from 'lucide-solid/icons/pencil'
+import X from 'lucide-solid/icons/x'
 
 type SettingsConnection = Pick<DinksterConnection, 'fetchRuntimeSettings' | 'updateRuntimeSetting' | 'clearRuntimeSetting'> & Partial<Pick<DinksterConnection, 'principalGeneration'>>
 
@@ -138,29 +149,29 @@ function EngineSettingRows(props: {
     }
     return <ProductSettingRow id={id} controlId={controlId} label={message(definition.label)} description={description() || undefined}
       error={error()?.id === id ? error()?.text : undefined} fullWidth={definition.kind === 'list' && editing()}
-      modified={modified()} disabled={!props.editable} resetLabel={message('runtimeSettings.action.reset')} menuLabel={message('settingsPage.actions', { name: message(definition.label) })} copyIdLabel={message('runtimeSettings.page.copyId')}
-      onReset={() => { void save(id, next(defaultValue()), true, definition.part || undefined).then((saved) => { if (saved) setEditing(false) }) }} onCopyId={() => props.onCopyId(id)} menuItems={[{ label: message('runtimeSettings.page.copyId'), description: id, onSelect: () => props.onCopyId(id) }]}>
+      modified={props.editable && modified()} resetLabel={defaultValue() === undefined ? '' : message('runtimeSettings.action.reset')} menuLabel={message('settingsPage.actions', { name: message(definition.label) })} copyIdLabel={message('runtimeSettings.page.copyId')}
+      onReset={() => { void save(id, next(defaultValue()), true, definition.part || undefined).then((saved) => { if (saved) setEditing(false) }) }} onCopyId={() => props.onCopyId(id)} menuItems={[{ label: message('runtimeSettings.page.copyId'), description: id, copy: true, onSelect: () => props.onCopyId(id) }]}>
       <Show when={props.editable && definition.kind !== 'locked'} fallback={<output id={controlId} class="dinkster-setting-locked">{shown()}</output>}>
         <Show when={definition.kind === 'precision' || definition.kind === 'level'}><SharedProductSelect id={controlId} aria-label={message(definition.label)} aria-describedby={error()?.id === id ? `${controlId}-error` : undefined} value={String(current())}
           options={(definition.kind === 'precision' ? ['auto', 'float16', 'bfloat16', 'float32'] : ['debug', 'info', 'warning', 'error', 'critical']).map((item) => ({ value: item, label: optionLabel(item) }))}
           onChange={(value) => { void save(id, next(value)) }} /></Show>
         <Show when={definition.kind === 'switch'}><ProductSwitch id={controlId} label={message(definition.label)} checked={current() === true} onChange={(item) => { void save(id, next(item)) }} /></Show>
         <Show when={definition.kind === 'number'}><ProductNumberInput id={controlId} ariaLabel={message(definition.label)} ariaDescribedBy={error()?.id === id ? `${controlId}-error` : undefined} value={Number(current())} min={1} integer onCommit={(raw) => { void save(id, next(Number(raw))) }} /></Show>
-        <Show when={definition.kind === 'list'}><Show when={editing()} fallback={<><span class="dinkster-setting-none">{shown()}</span><ProductTextButton id={controlId} label={message('runtimeSettings.page.edit')} aria-label={message('runtimeSettings.page.editList', { name: message(definition.label) })} onClick={beginList} /></>}>
+        <Show when={definition.kind === 'list'}><Show when={editing()} fallback={<><span class="dinkster-setting-none">{shown()}</span><SharedButton density="panel" icon={Pencil} id={controlId} aria-label={message('runtimeSettings.page.editList', { name: message(definition.label) })} onClick={beginList}>{message('runtimeSettings.page.edit')}</SharedButton></>}>
           <div class="dinkster-stack">
           <Show when={props.category === 'worker-comfy-args'} fallback={<>
             <Index each={loggersDraft()}>{(row) => <div class="dinkster-actions">
               <ProductTextInput aria-label={message('runtimeSettings.logging.loggerName')} value={row().name} onInput={(event) => setLoggersDraft((rows) => rows.map((item) => item.id === row().id ? { ...item, name: event.currentTarget.value } : item))} />
               <ProductTextInput aria-label={message('runtimeSettings.logging.logLevel', { logger: row().name || message('runtimeSettings.logging.newLogger') })} value={row().level} onInput={(event) => setLoggersDraft((rows) => rows.map((item) => item.id === row().id ? { ...item, level: event.currentTarget.value } : item))} />
-              <ProductTextButton label={message('runtimeSettings.action.remove')} onClick={() => setLoggersDraft((rows) => rows.filter((item) => item.id !== row().id))} />
+              <SharedButton density="panel" icon={Trash2} onClick={() => setLoggersDraft((rows) => rows.filter((item) => item.id !== row().id))}>{message('runtimeSettings.action.remove')}</SharedButton>
             </div>}</Index>
-            <ProductTextButton label={message('runtimeSettings.logging.addOverride')} onClick={() => setLoggersDraft((rows) => [...rows, { id: ++loggingRowId, name: '', level: 'info' }])} />
+            <SharedButton density="panel" icon={Plus} onClick={() => setLoggersDraft((rows) => [...rows, { id: ++loggingRowId, name: '', level: 'info' }])}>{message('runtimeSettings.logging.addOverride')}</SharedButton>
           </>}>
-            <Index each={argumentsDraft()}>{(row, index) => <div class="dinkster-actions"><ProductTextInput aria-label={message('runtimeSettings.worker.input', { number: index + 1 })} value={row().value} onInput={(event) => setArgumentsDraft((rows) => rows.map((item) => item.id === row().id ? { ...item, value: event.currentTarget.value } : item))} /><ProductTextButton label={message('runtimeSettings.action.remove')} onClick={() => setArgumentsDraft((rows) => rows.filter((item) => item.id !== row().id))} /></div>}</Index>
-            <ProductTextButton label={message('runtimeSettings.worker.addArgument')} onClick={() => setArgumentsDraft((rows) => [...rows, { id: ++comfyArgRowId, value: '' }])} />
+            <Index each={argumentsDraft()}>{(row, index) => <div class="dinkster-actions"><ProductTextInput aria-label={message('runtimeSettings.worker.input', { number: index + 1 })} value={row().value} onInput={(event) => setArgumentsDraft((rows) => rows.map((item) => item.id === row().id ? { ...item, value: event.currentTarget.value } : item))} /><SharedButton density="panel" icon={Trash2} onClick={() => setArgumentsDraft((rows) => rows.filter((item) => item.id !== row().id))}>{message('runtimeSettings.action.remove')}</SharedButton></div>}</Index>
+            <SharedButton density="panel" icon={Plus} onClick={() => setArgumentsDraft((rows) => [...rows, { id: ++comfyArgRowId, value: '' }])}>{message('runtimeSettings.worker.addArgument')}</SharedButton>
           </Show>
-          <div class="dinkster-actions"><ProductTextButton label={message('runtimeSettings.page.done')} onClick={() => { void finishList() }} />
-          <ProductTextButton label={message('runtimeSettings.page.cancel')} onClick={() => { setEditing(false); setError(undefined) }} />
+          <div class="dinkster-actions"><SharedButton density="panel" icon={Check} onClick={() => { void finishList() }}>{message('runtimeSettings.page.done')}</SharedButton>
+          <SharedButton density="panel" icon={X} onClick={() => { setEditing(false); setError(undefined) }}>{message('runtimeSettings.page.cancel')}</SharedButton>
           </div></div>
         </Show></Show>
       </Show>
@@ -294,12 +305,12 @@ function CategoryEditor(props: {
               controlId={fieldId(`argument-${row().id}`)}
               label={message('runtimeSettings.worker.argument', { number: index + 1 })}
               layout="compact"
-              actions={<ProductButton size="compact" type="button" aria-label={message('runtimeSettings.worker.removeArgument', { number: index + 1 })} onClick={() => syncComfyArgs(comfyArgRows().filter((item) => item.id !== row().id))}>{message('runtimeSettings.action.remove')}</ProductButton>}
+              actions={<ProductButton icon={Trash2} size="compact" type="button" aria-label={message('runtimeSettings.worker.removeArgument', { number: index + 1 })} onClick={() => syncComfyArgs(comfyArgRows().filter((item) => item.id !== row().id))}>{message('runtimeSettings.action.remove')}</ProductButton>}
             >
               <ProductTextInput id={fieldId(`argument-${row().id}`)} aria-label={message('runtimeSettings.worker.input', { number: index + 1 })} value={row().value} onInput={(event) => syncComfyArgs(comfyArgRows().map((item) => item.id === row().id ? { ...item, value: event.currentTarget.value } : item))} />
             </ProductField>
           )}</Index>
-          <ProductButton size="compact" type="button" class="product-form-add" onClick={() => syncComfyArgs([...comfyArgRows(), { id: ++comfyArgRowId, value: '' }])}>{message('runtimeSettings.worker.addArgument')}</ProductButton>
+          <ProductButton icon={Plus} size="compact" type="button" class="product-form-add" onClick={() => syncComfyArgs([...comfyArgRows(), { id: ++comfyArgRowId, value: '' }])}>{message('runtimeSettings.worker.addArgument')}</ProductButton>
         </Show>
         <Show when={props.category === 'jobs'}>
           <ProductField controlId={fieldId('maximum-running')} label={message('runtimeSettings.jobs.maximumRunning')} layout="stack">
@@ -327,17 +338,17 @@ function CategoryEditor(props: {
                 controlId={fieldId(`level-${row().id}`)}
                 label={message('runtimeSettings.logging.level')}
                 layout="compact"
-                actions={<ProductButton size="compact" type="button" aria-label={message('runtimeSettings.logging.removeOverride', { logger: row().name || message('runtimeSettings.logging.newLogger') })} onClick={() => syncLogging(logging()['level'], loggingRows().filter((item) => item.id !== row().id))}>{message('runtimeSettings.action.remove')}</ProductButton>}
+                actions={<ProductButton icon={Trash2} size="compact" type="button" aria-label={message('runtimeSettings.logging.removeOverride', { logger: row().name || message('runtimeSettings.logging.newLogger') })} onClick={() => syncLogging(logging()['level'], loggingRows().filter((item) => item.id !== row().id))}>{message('runtimeSettings.action.remove')}</ProductButton>}
               >
                 <ProductTextInput id={fieldId(`level-${row().id}`)} aria-label={message('runtimeSettings.logging.logLevel', { logger: row().name || message('runtimeSettings.logging.newLogger') })} value={row().level} onInput={(event) => syncLogging(logging()['level'], loggingRows().map((item) => item.id === row().id ? { ...item, level: event.currentTarget.value } : item))} />
               </ProductField>
             </div>
           )}</Index>
-          <ProductButton size="compact" type="button" class="product-form-add" onClick={() => syncLogging(logging()['level'], [...loggingRows(), { id: ++loggingRowId, name: '', level: 'info' }])}>{message('runtimeSettings.logging.addOverride')}</ProductButton>
+          <ProductButton icon={Plus} size="compact" type="button" class="product-form-add" onClick={() => syncLogging(logging()['level'], [...loggingRows(), { id: ++loggingRowId, name: '', level: 'info' }])}>{message('runtimeSettings.logging.addOverride')}</ProductButton>
         </Show>
         <ProductActionFooter status={message(saving() ? 'runtimeSettings.status.savingChanges' : dirty() ? 'runtimeSettings.status.unsavedChanges' : 'runtimeSettings.status.clean')}>
-          <ProductButton size="compact" type="button" disabled={!dirty() || saving()} onClick={reset}>{message('runtimeSettings.action.reset')}</ProductButton>
-          <ProductButton size="compact" type="submit" variant="primary" disabled={!dirty() || saving()}>{message(saving() ? 'runtimeSettings.status.saving' : 'runtimeSettings.action.apply')}</ProductButton>
+          <ProductButton icon={RotateCcw} size="compact" type="button" disabled={!dirty() || saving()} onClick={reset}>{message('runtimeSettings.action.reset')}</ProductButton>
+          <ProductButton icon={Check} labels={[message('runtimeSettings.status.saving'), message('runtimeSettings.action.apply')]} size="compact" type="submit" variant="primary" disabled={!dirty() || saving()}>{message(saving() ? 'runtimeSettings.status.saving' : 'runtimeSettings.action.apply')}</ProductButton>
         </ProductActionFooter>
       </fieldset>
       <Show when={error()}><ProductNotice tone="error" detail={<Show when={rejected()}>{(detail) => message('runtimeSettings.error.rejectedFlag', { flag: detail().offendingFlag, owner: detail().owner })}</Show>}>{error()}</ProductNotice></Show>
@@ -345,7 +356,7 @@ function CategoryEditor(props: {
   )
 }
 
-export function RuntimeSettingsPanel(props: { readonly connection: SettingsConnection; readonly backendLabel?: string; readonly categories?: readonly string[] | ((category: string) => boolean); readonly alwaysOpen?: boolean; readonly settingsPage?: boolean; readonly onCopyId?: (id: string) => void; readonly initialRead?: () => Promise<RuntimeSettings> }) {
+export function RuntimeSettingsPanel(props: { readonly connection: SettingsConnection; readonly backendLabel?: string; readonly categories?: readonly string[] | ((category: string) => boolean); readonly alwaysOpen?: boolean; readonly settingsPage?: boolean; readonly onCopyId?: (id: string) => void }) {
   const principal = createMemo(() => {
     const signal = props.connection.principalGeneration
     return signal ? useSignal(signal) : () => 0
@@ -357,42 +368,47 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
 function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0]) {
   const message = useAppMessage()
   const [open, setOpen] = createSignal(props.alwaysOpen === true)
-  const page = createPageLoad<{ settings?: RuntimeSettings; failure?: PageLoadError; request: number }>()
+  const page = createPageLoad<RuntimeSettings>()
   const loading = page.pending
   const [data, setData] = createSignal<RuntimeSettings>()
+  const [diagnosticFailure, setDiagnosticFailure] = createSignal<PageLoadError>()
   let requestSequence = 0
+  let answerSequence = 0
   let activeSaves = 0
-  let initialRead = props.initialRead
   onCleanup(() => { requestSequence++ })
   const invalidateLoad = (): (() => void) => {
+    const connection = props.connection
+    invalidatePageReads(connection)
     requestSequence += 1
     activeSaves++
-    return () => { activeSaves--; requestSequence++ }
+    return () => { activeSaves--; requestSequence++; invalidatePageReads(connection) }
   }
-  const read = async () => {
+  const fetchSettings = async () => {
     const request = ++requestSequence
     try {
-      const initial = initialRead
-      initialRead = undefined
-      return { settings: await (initial ? initial() : props.connection.fetchRuntimeSettings()), request }
+      const settings = await entity()
+      answerSequence = request
+      if (request === requestSequence && activeSaves === 0) setDiagnosticFailure(undefined)
+      return settings
     } catch (cause) {
       const current = data()
-      if ((request !== requestSequence || activeSaves > 0) && current) return { settings: current, request: requestSequence }
-      return { failure: props.settingsPage
+      if ((request !== requestSequence || activeSaves > 0) && current) return current
+      const failure = props.settingsPage
         ? pageLoadFailure(cause, message('runtimeSettings.engine.loadFailed'), message('runtimeSettings.engine.accessDenied'))
-        : pageLoadFailure(cause, message('request.settingsLoadFailed')), request }
+        : pageLoadFailure(cause, message('request.settingsLoadFailed'))
+      if (!props.settingsPage) setDiagnosticFailure(failure)
+      throw failure
     }
   }
-  const retry = createPageLoad<Awaited<ReturnType<typeof read>>>()
-  const retryFailure = async () => {
-    await retry.load(read, { retainValue: false })
-    const answer = retry.value()
-    if (answer) await page.load(async () => answer)
-  }
-  const load = () => page.load(read)
+  const entity = engineRead(props.connection, 'fetchRuntimeSettings')
+  const read = retainedPageRead(entity.retained.owner, entity.retained.key, fetchSettings,
+    () => answerSequence === requestSequence && activeSaves === 0)
+  const known = retainedPageValue(read)
+  if (known) setData(known)
+  const load = () => page.load(read, { loading: diagnosticFailure() === undefined })
   createEffect(() => {
     const answer = page.value()
-    if (answer?.request === requestSequence && activeSaves === 0 && answer.settings) setData(answer.settings)
+    if (answerSequence === requestSequence && activeSaves === 0 && answer) setData(answer)
   })
   const toggle = (): void => {
     const next = !open()
@@ -404,7 +420,8 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
     const current = data()
     if (!current) return []
     const all = [...current.categories.available, ...Object.keys(current.settings).filter((category) => !current.categories.available.includes(category))]
-    return all.filter((category) => props.categories === undefined || (typeof props.categories === 'function' ? props.categories(category) : props.categories.includes(category)))
+    return all.filter((category) => (!props.settingsPage || (knownEditor(category) && current.settings[category] !== undefined))
+      && (props.categories === undefined || (typeof props.categories === 'function' ? props.categories(category) : props.categories.includes(category))))
   }
   const editable = (category: string, section: RuntimeSettingSection): boolean =>
     (data()?.categories.granted.length ?? 0) > 0 && data()!.categories.granted.includes(category) && section.writable
@@ -433,15 +450,15 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
 
   return (
     <Show when={props.settingsPage} fallback={<section class="runtime-settings" data-testid="runtime-settings" aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
-      <Show when={props.alwaysOpen !== true}><ProductButton size="compact" class="runtime-settings-toggle" aria-expanded={open()} onClick={toggle}><span>{message('runtimeSettings.panel.title')}</span>{' '}<span>{message(open() ? 'runtimeSettings.action.hide' : 'runtimeSettings.action.show')}</span></ProductButton></Show>
+      <Show when={props.alwaysOpen !== true}><ProductButton icon={open() ? ChevronDown : ChevronRight} size="compact" class="runtime-settings-toggle" aria-expanded={open()} onClick={toggle}><span>{message('runtimeSettings.panel.title')}</span>{' '}<span>{message(open() ? 'runtimeSettings.action.hide' : 'runtimeSettings.action.show')}</span></ProductButton></Show>
       <Show when={open()}>
-        <ProductPageLoad page={page} read={read} loadingLabel={message('runtimeSettings.status.loading')}>
-        <Show when={page.value()?.failure} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-          action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={loading()} onClick={() => void load()} /> : undefined} />}</Show>
+        <Show when={diagnosticFailure()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+          action={failure.retryable ? <ProductRetryButton pending={loading()} onClick={load} /> : undefined} />}</Show>
+        <ProductPageLoad page={page} read={read} feedback={!diagnosticFailure()} loadingLabel={message('runtimeSettings.status.loading')}>
         <div class="runtime-settings-body">
           <Show when={data()}><div class="runtime-settings-toolbar">
             <div><Show when={props.alwaysOpen === true}><h3>{message('runtimeSettings.panel.title')}</h3></Show><p>{message('runtimeSettings.panel.description')}</p></div>
-            <ProductButton size="compact" type="button" disabled={loading()} aria-label={message('runtimeSettings.action.refreshAriaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backendLower') })} onClick={() => void load()}>{message(loading() ? 'runtimeSettings.status.refreshing' : 'runtimeSettings.action.refresh')}</ProductButton>
+            <ProductButton icon={RotateCw} labels={[message('runtimeSettings.status.refreshing'), message('runtimeSettings.action.refresh')]} size="compact" type="button" disabled={loading()} aria-label={message('runtimeSettings.action.refreshAriaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backendLower') })} onClick={() => void load()}>{message(loading() ? 'runtimeSettings.status.refreshing' : 'runtimeSettings.action.refresh')}</ProductButton>
           </div></Show>
           <Show when={data()}>{(settings) => (
             <>
@@ -455,7 +472,7 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
                   </summary>
                   <div class="runtime-setting-content">
                     <dl class="runtime-setting-metadata">
-                      <div><dt>{message('runtimeSettings.metadata.effectiveValue')}</dt><dd><code>{JSON.stringify(item().value)}</code></dd></div>
+                      <div><dt>{message('runtimeSettings.metadata.effectiveValue')}</dt><dd><code>{JSON.stringify(item().value)}</code><ProductScrollbar /></dd></div>
                       <div><dt>{message('runtimeSettings.metadata.source')}</dt><dd>{item().source}</dd></div>
                       <div><dt>{message('runtimeSettings.metadata.mutability')}</dt><dd>{item().mutability}</dd></div>
                       <div><dt>{message('runtimeSettings.metadata.persistence')}</dt><dd>{message(item().persistence.available ? item().persistence.persisted ? 'runtimeSettings.persistence.persisted' : 'runtimeSettings.persistence.notPersisted' : 'runtimeSettings.persistence.unavailable')}</dd></div>
@@ -474,16 +491,20 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
         </ProductPageLoad>
       </Show>
     </section>}>
-      <section class="dinkster-stack dinkster-engine-settings" data-testid="runtime-settings" data-empty={page.value()?.settings && categories().length === 0 ? '' : undefined} aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
-        <ProductPageLoad page={page} read={read} loadingLabel={message('runtimeSettings.engine.loading')}>
-        <Show when={page.value()?.failure} keyed>{(failure) => <div class="dinkster-engine-settings-failure" data-loading={retry.loading() ? '' : undefined}>
-          <ProductPanelMessage tone="error" message={failure.message}
-            action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={retry.pending()} onClick={() => void retryFailure()} /> : undefined} />
-          <Show when={retry.loading()}><ProductLoading label={message('runtimeSettings.engine.loading')} /></Show>
-        </div>}</Show>
+      <section class="dinkster-stack dinkster-engine-settings" data-testid="runtime-settings" data-empty={page.value() && categories().length === 0 && !page.error() ? '' : undefined} aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
+        <ProductPageLoad page={page} read={read} reserve="list" presentation="inline" feedback={data() === undefined || categories().length === 0} arrival="none" loadingLabel={message('runtimeSettings.engine.loading')}
+          initialReservation={<ProductSettingsSection title={`${props.backendLabel ?? message('runtimeSettings.backend')} - ${message('runtimeSettings.page.immediate')}`}>
+            <For each={Array.from({ length: 5 }, () => ({}))}>{() => <ProductSettingRow id={createUniqueId()} label={message('runtimeSettings.engine.loading')} modified={false} resetLabel="" menuLabel="" copyIdLabel="" onReset={() => {}} onCopyId={() => {}}>
+              <ProductNumberInput value={undefined} disabled />
+            </ProductSettingRow>}</For>
+          </ProductSettingsSection>}>
         <Show when={data()}>
           <For each={[true, false, null]}>{(workers) => <Show when={pageCategories(workers).length > 0}>
-            <ProductSettingsSection title={<><Show when={workers === null}><ProductIcon icon={LockKeyhole} /></Show>{props.backendLabel ?? message('runtimeSettings.backend')}<Show when={workers !== null}>{` - ${message(workers ? 'runtimeSettings.page.workerNotice' : 'runtimeSettings.page.immediate')}`}</Show></>}>
+            <ProductSettingsSection title={<><Show when={workers === null}><ProductIcon icon={LockKeyhole} /></Show>{props.backendLabel ?? message('runtimeSettings.backend')}<Show when={workers !== null}>{` - ${message(workers ? 'runtimeSettings.page.workerNotice' : 'runtimeSettings.page.immediate')}`}</Show>
+              <Show when={workers === ([true, false, null] as const).find((group) => pageCategories(group).length > 0)}>
+                <ProductPageRefreshProblem page={page} read={read} message={message('request.refreshFailed')} />
+              </Show>
+            </>}>
           <Show when={workers === null}><p class="dinkster-settings-note">{message('runtimeSettings.page.locked')}</p></Show>
           <For each={pageCategories(workers)}>{(category) => <Show when={data()?.settings[category]}>{(section) => <EngineSettingRows category={category} section={section()}
             editable={editable(category, section()) && knownEditor(category)}

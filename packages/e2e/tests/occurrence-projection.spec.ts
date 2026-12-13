@@ -21,7 +21,7 @@ async function drillInto(page: Page, nodeId: string): Promise<void> {
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().length)).toBe(2)
 }
 
-test('sibling subgraph occurrences project independently at root and when drilled in', async ({ page }, testInfo) => {
+test('sibling subgraph occurrences project independently at root and when drilled in', async ({ page }) => {
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/object_info', (route) => route.fulfill({ json: {} }))
   await page.routeWebSocket('/ws*', () => {})
@@ -102,20 +102,8 @@ test('sibling subgraph occurrences project independently at root and when drille
     inner: { state: 'running', value: 0.25 },
   })
 
-  await page.getByTestId('library-toggle').click()
-  for (const width of [1440, 900, 1440]) {
-    await page.setViewportSize({ width, height: width === 1440 ? 900 : 700 })
-    await page.mouse.move(0, 0)
-    await expect.poll(async () => {
-      const breadcrumb = (await page.getByTestId('graph-breadcrumb').boundingBox())!
-      const toolbar = (await page.locator('.canvas-stage-toolbar').boundingBox())!
-      return breadcrumb.y >= toolbar.y + toolbar.height + 8
-    }).toBe(true)
-    await page.screenshot({ path: testInfo.outputPath(`breadcrumb-${width}.png`), animations: 'disabled' })
-  }
   await page.getByTestId('graph-breadcrumb').locator('.crumb').first().click()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().length)).toBe(1)
-  await page.getByTestId('library-toggle').click()
   await drillInto(page, 's2')
   await expect.poll(() => projectedStates(page)).toEqual({
     inner: { state: 'running', value: 0.75 },

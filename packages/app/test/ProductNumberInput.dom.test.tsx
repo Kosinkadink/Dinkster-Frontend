@@ -156,7 +156,7 @@ describe('ProductNumberInput', () => {
     const commits = vi.fn()
     const root = document.createElement('div')
     document.body.append(root)
-    render(() => <ProductNumberInput value="1" min={1} max={20} step={2} onCommit={commits} />, root)
+    render(() => <ProductNumberInput value="1" min={1} max={20} step={2} integer={true} onCommit={commits} />, root)
 
     input(root).value = '6'
     input(root).dispatchEvent(new InputEvent('input', { bubbles: true }))

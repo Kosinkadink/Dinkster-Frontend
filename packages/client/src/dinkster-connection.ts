@@ -25,7 +25,9 @@
 
 import { credentialFetch, mintDelegation, type CollabCredentials, type Delegation, type MintDelegation } from './credentials.js'
 import { requestWithDeadline } from './request-deadline.js'
+import { registryFetch } from './registry-fetch.js'
 import { RequestFailure, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
+import { decodeModelLicenseDecision, decodeModelLicenseSettings, type ModelLicenseDecision, type ModelLicenseSettings } from './model-licenses.js'
 import { decodeModelProviderStatus, decodeModelProviderSignIn, decodeModelProviderPoll,
   type ModelProviderStatus, type ModelProviderSignIn, type ModelProviderPoll } from './model-provider.js'
 import { decodeModelDownloadPlan, decodeModelDownloadJob, decodeModelDownloadJobs, decodeModelPresence, ModelDownloadBusyError,
@@ -48,6 +50,7 @@ import {
   packsFromDinksterWire,
   parseDinksterNodes,
   parseDinksterSchema,
+  isImportRule,
   isReplacementRule,
   sha256Hex,
   graphFeaturesFromDinksterWire,
@@ -102,6 +105,16 @@ import { expandDynamicPrompt } from './dynamic-prompts.js'
 import { callPackFunction } from './pack-functions.js'
 import { createLookupClient, type LookupClient } from './lookups.js'
 import { parseResultAssetOffer, type ResultAssetOffer } from './result-asset-offer.js'
+
+/** Only additions preserve existing byte authority; unknown changes must retire held answers. */
+export function classifyLibraryChange(kinds: readonly string[] | undefined): 'view' | 'additions' | 'authority' {
+  if (kinds === undefined || kinds.length === 0) return 'authority'
+  const view = new Set(['project', 'record', 'workflow', 'history', 'acquisition-receipt',
+    'provenance', 'derivation', 'dependencies', 'policy'])
+  const files = kinds.filter((kind) => !view.has(kind))
+  if (files.length === 0) return 'view'
+  return files.every((kind) => kind === 'grant' || kind === 'observation') ? 'additions' : 'authority'
+}
 
 /** Existing /api/nodes capability flag for the placement submission sidecar. */
 export const DINKSTER_GRAPH_FEATURE_PLACEMENT = 'placement'
@@ -216,7 +229,7 @@ export function expandDynamicPromptsInGraph(
     const inputs = expandInputs(entry.inputs, dynamicInputs)
     return [nodeId, { ...entry, inputs }]
   }))
-  return { nodes }
+  return { ...graph, nodes }
 }
 
 export function dynamicPromptInputsForArtifact(
@@ -976,17 +989,6 @@ export interface MissingAsset {
   readonly packagedFrom?: readonly string[]
 }
 
-export interface WorkflowRequirementPlan {
-  readonly packs: readonly { readonly pack: string; readonly version: string | null }[]
-  readonly assets: readonly {
-    readonly digest: string
-    readonly name: string
-    readonly sources: readonly string[]
-    readonly packagedFrom?: readonly string[]
-  }[]
-  readonly errors: readonly string[]
-}
-
 export interface PackPreparationProgress {
   readonly sequence: number
   readonly stage: string
@@ -1031,6 +1033,8 @@ export class PackInstallError extends Error {
   }
 }
 
+export class PackPreparationError extends Error {}
+
 export interface AssetSelectionOption {
   readonly name: string
   readonly shape: 'file' | 'pair' | 'directory' | 'literal'
@@ -1038,6 +1042,7 @@ export interface AssetSelectionOption {
 
 export interface MountDescriptor {
   readonly id: string
+  readonly name?: string
   /**
    * Server vocabulary (dinkster_assets MOUNT_MODES): 'read' | 'readwrite'.
    * The frontend briefly invented 'readonly' here, which silently hid
@@ -1052,12 +1057,28 @@ export interface MountDescriptor {
   readonly kind?: string
   /** Server-reported catalog size when the mount index provides it. */
   readonly entryCount?: number
+  /** The kinds of the files a ready mount holds, such as media/image. */
+  readonly kinds?: readonly string[]
   readonly folderSize?:
-    | { readonly status: 'available'; readonly bytes: number; readonly folder: string; readonly hardlinks?: Readonly<Record<string, number>> }
+    | { readonly status: 'available'; readonly bytes: number; readonly files?: number; readonly folder: string; readonly hardlinks?: Readonly<Record<string, number>> }
     | { readonly status: 'unavailable' }
   readonly scanProgress?: MountScanProgress
   readonly error?: string
   readonly saveError?: string
+}
+
+function validFolderSize(value: unknown): value is MountDescriptor['folderSize'] {
+  if (value === undefined) return true
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const size = value as Record<string, unknown>
+  if (size['status'] === 'unavailable') return size['bytes'] === undefined && size['files'] === undefined && size['folder'] === undefined
+  return size['status'] === 'available' &&
+    typeof size['bytes'] === 'number' && Number.isSafeInteger(size['bytes']) && size['bytes'] >= 0 &&
+    (size['files'] === undefined || (typeof size['files'] === 'number' && Number.isSafeInteger(size['files']) && size['files'] >= 0)) &&
+    typeof size['folder'] === 'string' && size['folder'] !== '' &&
+    (size['hardlinks'] === undefined || (typeof size['hardlinks'] === 'object' && size['hardlinks'] !== null &&
+      !Array.isArray(size['hardlinks']) && Object.entries(size['hardlinks']).every(([file, bytes]) =>
+        file !== '' && typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= (size['bytes'] as number))))
 }
 
 export interface MountGrantOptions {
@@ -1111,28 +1132,37 @@ export interface ModelSettings {
 }
 
 /** Names only: a truncated list cannot establish absence, and links are not traversed. */
+export type ModelFolderChildren =
+  | { readonly status: 'available' | 'truncated'; readonly entries: readonly {
+    readonly name: string
+    readonly kinds: readonly string[]
+    readonly state: 'available' | 'unavailable' | 'symlink'
+  }[] }
+  | { readonly status: 'unavailable'; readonly reason: 'changed' | 'missing' | 'permission-denied' | 'read-failed' | 'unsupported' }
+
 export interface ModelLocationChildren {
   readonly location: string
   readonly revision: string
   readonly knownKinds: readonly string[]
-  readonly children:
-    | { readonly status: 'available' | 'truncated'; readonly entries: readonly {
-      readonly name: string
-      readonly kinds: readonly string[]
-      readonly state: 'available' | 'unavailable' | 'symlink'
-    }[] }
-    | { readonly status: 'unavailable'; readonly reason: 'changed' | 'missing' | 'permission-denied' | 'read-failed' | 'unsupported' }
+  readonly children: ModelFolderChildren
 }
 
-function decodeModelLocationChildren(value: unknown, location: string, revision: string): ModelLocationChildren {
+/** One level of a folder the operator is about to add, read before it is saved. */
+export interface ModelFolderInspection {
+  readonly path: string
+  readonly knownKinds: readonly string[]
+  readonly children: ModelFolderChildren
+}
+
+function decodeFolderChildren(value: Record<string, unknown>): { knownKinds: string[]; children: ModelFolderChildren } {
   const invalid = (): never => { throw new Error('Malformed model folder children') }
-  if (!record(value) || value['location'] !== location || value['revision'] !== revision || !record(value['children']) ||
-    !Array.isArray(value['knownKinds']) || !value['knownKinds'].every((kind: unknown) => nonemptyString(kind) && kind.startsWith('model/'))) return invalid()
+  if (!record(value['children']) || !Array.isArray(value['knownKinds']) ||
+    !value['knownKinds'].every((kind: unknown) => nonemptyString(kind) && kind.startsWith('model/'))) return invalid()
   const knownKinds = [...new Set(value['knownKinds'] as string[])]
   const children = value['children']
   if (children['status'] === 'unavailable') {
     if (!oneOf(children['reason'], ['changed', 'missing', 'permission-denied', 'read-failed', 'unsupported'])) return invalid()
-    return { location, revision, knownKinds, children: { status: 'unavailable', reason: children['reason'] } }
+    return { knownKinds, children: { status: 'unavailable', reason: children['reason'] } }
   }
   if (!oneOf(children['status'], ['available', 'truncated']) || !Array.isArray(children['entries'])) return invalid()
   const entries = children['entries'].map((raw: unknown) => {
@@ -1142,7 +1172,17 @@ function decodeModelLocationChildren(value: unknown, location: string, revision:
     return { name: raw['name'], kinds: raw['kinds'] as string[], state: raw['state'] }
   })
   if (new Set(entries.map((row) => row.name)).size !== entries.length) return invalid()
-  return { location, revision, knownKinds, children: { status: children['status'], entries } }
+  return { knownKinds, children: { status: children['status'], entries } }
+}
+
+function decodeModelLocationChildren(value: unknown, location: string, revision: string): ModelLocationChildren {
+  if (!record(value) || value['location'] !== location || value['revision'] !== revision) throw new Error('Malformed model folder children')
+  return { location, revision, ...decodeFolderChildren(value) }
+}
+
+function decodeModelFolderInspection(value: unknown): ModelFolderInspection {
+  if (!record(value) || !nonemptyString(value['path'])) throw new Error('Malformed model folder children')
+  return { path: value['path'], ...decodeFolderChildren(value) }
 }
 
 export interface ModelSettingsState {
@@ -1151,6 +1191,8 @@ export interface ModelSettingsState {
   readonly revision: string
   readonly project: string
   readonly changesAllowed: boolean
+  /** True when saved folder changes wait for an engine restart (pack sandboxing is on). */
+  readonly changesNeedRestart?: boolean
   readonly restartRequired: boolean
   readonly pendingRemovals: readonly string[]
   readonly hiddenModels?: readonly { readonly name: string; readonly kind: string; readonly identities: readonly string[] }[]
@@ -1171,6 +1213,7 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
     (settings['readFoldersWhileRunning'] !== undefined && typeof settings['readFoldersWhileRunning'] !== 'boolean') ||
     !Array.isArray(settings['locations']) || !Array.isArray(value['locations']) || !nonemptyString(value['revision']) ||
     !nonemptyString(value['project']) || typeof value['changesAllowed'] !== 'boolean' || typeof value['restartRequired'] !== 'boolean' ||
+    (value['changesNeedRestart'] !== undefined && typeof value['changesNeedRestart'] !== 'boolean') ||
     !Array.isArray(value['pendingRemovals']) || !value['pendingRemovals'].every((id) => typeof id === 'string')) return invalid()
   const locations = settings['locations'].map(location)
   if (new Set(locations.map((row) => row.id)).size !== locations.length ||
@@ -1207,7 +1250,7 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
   return { settings: { version: 1, downloadLocation: settings['downloadLocation'], locations,
     ...(typeof settings['readFoldersWhileRunning'] === 'boolean' ? { readFoldersWhileRunning: settings['readFoldersWhileRunning'] } : {}) }, locations: facts,
     revision: value['revision'], project: value['project'], changesAllowed: value['changesAllowed'],
-    restartRequired: value['restartRequired'], pendingRemovals: value['pendingRemovals'], hiddenModels: hidden }
+    changesNeedRestart: value['changesNeedRestart'] === true, restartRequired: value['restartRequired'], pendingRemovals: value['pendingRemovals'], hiddenModels: hidden }
 }
 
 export interface MountScanProgress {
@@ -1232,7 +1275,7 @@ export interface MountEntry {
 
 export interface MountEntryPage {
   readonly entries: readonly MountEntry[]
-  /** Immediate subfolder names, present only on a non-recursive first page. */
+  /** Folder paths, present only on a first page: see listMountEntries. */
   readonly folders?: readonly string[]
   readonly folderCounts?: Readonly<Record<string, number>>
   readonly cursor?: string
@@ -1486,7 +1529,11 @@ export interface AccountProjectChoices {
 }
 
 export interface ProjectCreation {
+  /** Automatic recovery of a legacy browser list cannot resurrect a deleted ID. */
+  readonly browserImport?: true
   readonly filesFolder?: string
+  /** Only an automatically proposed Files directory may be removed when empty. */
+  readonly defaultFilesFolder?: boolean
   readonly startWith?:
     | { readonly kind: 'empty' }
     | { readonly kind: 'workflow'; readonly name: string; readonly content: string }
@@ -1520,8 +1567,57 @@ export interface LibraryProject {
   ) | null
 }
 
-/** One row of an asset list (`assets.list`): an identity with its aliases and every observation in `project`. */
-function decodeAssetCatalogEntry(raw: unknown, project: string, endpoint: string): LocalAssetCatalogEntry {
+export interface FolderRemovalPreview {
+  readonly id: string
+  readonly path: string
+  readonly name: string
+  readonly writable: boolean
+  readonly createdByProject: string | null
+  readonly usedBy: readonly { readonly id: string; readonly name: string }[]
+  readonly files: number | null
+  readonly bytes: number | null
+  readonly available: boolean
+  readonly canDelete?: boolean
+}
+
+export interface ProjectRemoval {
+  readonly project: LibraryProject
+  readonly workflows: number
+  readonly boards: number
+  readonly history: number
+  readonly runs: number
+  readonly sessions: number
+  readonly folders: readonly FolderRemovalPreview[]
+  readonly folderRevision: number
+  readonly projectFoldersRevision: number
+}
+
+export interface FolderDeletion {
+  readonly removed: boolean
+  readonly remainingFiles: number
+}
+
+export interface ProjectDeletion {
+  readonly deleted: true
+  readonly folders?: readonly (FolderDeletion & { readonly id: string; readonly path: string; readonly error?: string })[]
+}
+
+function decodeRemovalFolder(value: unknown): FolderRemovalPreview {
+  const invalid = () => new Error('Malformed folder removal preview')
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw invalid()
+  const row = value as Record<string, unknown>
+  if (!['id', 'path', 'name'].every((key) => typeof row[key] === 'string' && row[key] !== '') ||
+    typeof row['writable'] !== 'boolean' || typeof row['available'] !== 'boolean' ||
+    !(row['createdByProject'] === null || typeof row['createdByProject'] === 'string') ||
+    !['files', 'bytes'].every((key) => row[key] === null || Number.isSafeInteger(row[key]) && Number(row[key]) >= 0) ||
+    !Array.isArray(row['usedBy']) || !row['usedBy'].every((owner: unknown) => typeof owner === 'object' && owner !== null &&
+      typeof (owner as Record<string, unknown>)['id'] === 'string' && typeof (owner as Record<string, unknown>)['name'] === 'string') ||
+    row['canDelete'] !== undefined && typeof row['canDelete'] !== 'boolean') throw invalid()
+  return row as unknown as FolderRemovalPreview
+}
+
+/** One row of an asset list: an identity with its aliases and observations from permitted projects. */
+function decodeAssetCatalogEntry(raw: unknown, projects: readonly string[], endpoint: string): LocalAssetCatalogEntry {
   const asset = uploadedAssetRef(raw, undefined, endpoint)
   const row = raw as Record<string, unknown>
   if (!Array.isArray(row['aliases']) || !row['aliases'].every((alias) => typeof alias === 'string') ||
@@ -1532,7 +1628,7 @@ function decodeAssetCatalogEntry(raw: unknown, project: string, endpoint: string
     const origin = observation['origin']
     if (ref.digest !== asset.digest || typeof observation['id'] !== 'string' ||
         typeof observation['originalName'] !== 'string' || typeof observation['kind'] !== 'string' ||
-        observation['project'] !== project || typeof observation['created'] !== 'number' ||
+        typeof observation['project'] !== 'string' || !projects.includes(observation['project']) || typeof observation['created'] !== 'number' ||
         !Number.isFinite(observation['created']) || observation['created'] < 0 ||
         typeof origin !== 'object' || origin === null || Array.isArray(origin) ||
         !Object.values(origin).every((field) => typeof field === 'string')) {
@@ -1540,7 +1636,7 @@ function decodeAssetCatalogEntry(raw: unknown, project: string, endpoint: string
     }
     return {
       id: observation['id'], asset: ref, originalName: observation['originalName'], kind: observation['kind'],
-      origin: { ...origin } as Record<string, string>, project, created: observation['created'],
+      origin: { ...origin } as Record<string, string>, project: observation['project'], created: observation['created'],
     }
   })
   return { asset, aliases: [...row['aliases']] as string[], observations }
@@ -1942,6 +2038,8 @@ const templateDescriptor = (value: unknown): TemplateDescriptor | undefined => {
 export interface DocsAssetDescriptor {
   readonly digest: string
   readonly mediaType: string
+  readonly width?: number
+  readonly height?: number
 }
 
 export interface DocsLocaleDescriptor {
@@ -2002,7 +2100,12 @@ const docsDescriptor = (value: unknown): DocsDescriptor | undefined => {
         typeof asset['digest'] !== 'string' || !SHA256_DIGEST.test(asset['digest']) ||
         typeof asset['mediaType'] !== 'string' || asset['mediaType'] === ''
       ) return undefined
-      assets[source] = { digest: asset['digest'], mediaType: asset['mediaType'] }
+      assets[source] = {
+        digest: asset['digest'], mediaType: asset['mediaType'],
+        ...(typeof asset['width'] === 'number' && asset['width'] > 0 && Number.isFinite(asset['width']) &&
+          typeof asset['height'] === 'number' && asset['height'] > 0 && Number.isFinite(asset['height'])
+          ? { width: asset['width'], height: asset['height'] } : {}),
+      }
     }
     locales[locale] = {
       title: entry['title'],
@@ -2172,8 +2275,9 @@ export class DinksterConnection {
   private readonly problemListeners = new Set<(problem: Diagnostic) => void>()
   private readonly liveTerminalListeners = new Set<(execution: ExecutionRef) => void>()
   private readonly memoryListeners = new Set<(status: MemoryStatus) => void>()
-  private readonly mountListeners = new Set<() => void>()
-  private readonly libraryListeners = new Set<() => void>()
+  private readonly mountListeners = new Set<(progressOnly?: boolean) => void>()
+  private readonly modelDownloadListeners = new Set<() => void>()
+  private readonly libraryListeners = new Set<(kinds: readonly string[] | undefined) => void>()
   private readonly lookupListeners = new Set<(functions: readonly string[]) => void>()
   private readonly socket: ReconnectingSocket
   private readonly jobIdFactory: () => string
@@ -2185,6 +2289,8 @@ export class DinksterConnection {
    * compiled with).
    */
   private registry: SchemaRegistry | undefined
+  private schemaBody: string | undefined
+  private decodedSchemas: SchemaRegistry | undefined
   private schemaRequestGeneration = 0
   private newestSchemaFetch: { generation: number; promise: Promise<SchemaRegistry> } | undefined
   private localUploadSupported = false
@@ -2212,13 +2318,28 @@ export class DinksterConnection {
   readonly status: ReadonlySignal<ConnectionStatus>
   private readonly principalChanges = createSignal(0)
   readonly principalGeneration: ReadonlySignal<number> = this.principalChanges
+  private readonly secretChanges = createSignal(0)
+  readonly secretRevision: ReadonlySignal<number> = this.secretChanges
   private principalRevision: string | undefined
   private principalRequests = new AbortController()
   private accountRequestGeneration = 0
+  private readonly memoryReads = new Map<boolean, { principal: AbortSignal; promise: Promise<MemoryStatus> }>()
   private readonly mountErrors = createSignal<string | undefined>(undefined)
   readonly mountError: ReadonlySignal<string | undefined> = this.mountErrors
+  private readonly folderReads = new Map<string, { readonly controller: AbortController; readonly promise: Promise<unknown> }>()
   private mountRequestGeneration = 0
   private newestMountFetch: { generation: number; promise: Promise<MountSettings> } | undefined
+  private mountSettingsInFlight: {
+    readonly key: string
+    readonly generation: number
+    readonly promise: Promise<MountSettings>
+  } | undefined
+  private mountSettingsCache: {
+    readonly key: string
+    readonly fetchedAt: number
+    readonly value: MountSettings
+  } | undefined
+  private mountLocationsRead: { readonly key: string; readonly promise: Promise<MountLocations>; settledAt: number | undefined } | undefined
 
   constructor(config: DinksterConnectionConfig) {
     this.id = config.id
@@ -2227,7 +2348,7 @@ export class DinksterConnection {
     this.project = config.project
     this.keepSchemas = config.keepSchemas
     const fetchFn = requestFetch(config.fetchFn ?? ((url: string, init?: RequestInit) => fetch(url, init)))
-    this.registryFetchFn = fetchFn
+    this.registryFetchFn = requestFetch(registryFetch(config.fetchFn))
     this.registryStaticUrl = config.registryStaticUrl ?? (() => '')
     const authenticatedFetch = config.token !== undefined || config.actorKind !== undefined
       ? credentialFetch(config, fetchFn)
@@ -2279,7 +2400,10 @@ export class DinksterConnection {
       onResumed: () => { for (const listener of [...this.resumedListeners]) listener() },
     })
     this.status = this.socket.status
-    this.status.subscribe(() => { this.valuesClient = undefined })
+    this.status.subscribe(() => {
+      this.valuesClient = undefined
+      this.invalidateMountSettings()
+    })
   }
 
   /** Subscribe to normalized events. Returns unsubscribe. */
@@ -2327,14 +2451,44 @@ export class DinksterConnection {
     return () => this.memoryListeners.delete(listener)
   }
 
-  /** Mount notifications invalidate the project snapshot, never carry host paths. */
-  onMountsChanged(listener: () => void): () => void {
+  /** Progress refreshes storage displays without retiring reads or changing authority. */
+  onMountsChanged(listener: (progressOnly?: boolean) => void): () => void {
     this.mountListeners.add(listener)
     return () => this.mountListeners.delete(listener)
   }
 
-  /** Library pings carry no records; consumers refetch through authorized routes. */
-  onLibraryChanged(listener: () => void): () => void {
+  /** Download start, completion, failure, or cancellation pings so idle clients avoid polling. */
+  onModelDownloadsChanged(listener: () => void): () => void {
+    this.modelDownloadListeners.add(listener)
+    return () => this.modelDownloadListeners.delete(listener)
+  }
+
+  /** Drop cached and in-flight mount snapshots so the next read fetches fresh mount state. */
+  invalidateMountSettings(): void {
+    this.mountSettingsCache = undefined
+    this.mountSettingsInFlight = undefined
+    this.mountLocationsRead = undefined
+    for (const read of this.folderReads.values()) read.controller.abort()
+    this.folderReads.clear()
+  }
+
+  private readFolderMetadata<T>(key: string, read: (signal: AbortSignal) => Promise<T>, fresh = false): Promise<T> {
+    const previous = this.folderReads.get(key)
+    if (previous && !fresh) return previous.promise as Promise<T>
+    previous?.controller.abort()
+    const controller = new AbortController()
+    const promise = requestWithDeadline(read, undefined, AbortSignal.any([this.principalRequests.signal, controller.signal]))
+    const current = { controller, promise }
+    this.folderReads.set(key, current)
+    const settle = (): void => {
+      if (this.folderReads.get(key) === current) this.folderReads.delete(key)
+    }
+    void promise.then(settle, settle)
+    return promise
+  }
+
+  /** Change kinds carry no record identities; missing kinds require a full refresh. */
+  onLibraryChanged(listener: (kinds: readonly string[] | undefined) => void): () => void {
     this.libraryListeners.add(listener)
     return () => this.libraryListeners.delete(listener)
   }
@@ -2351,8 +2505,25 @@ export class DinksterConnection {
 
   private emitRaw(raw: DinksterRawMessage, live: boolean): void {
     if (live && !(raw instanceof ArrayBuffer) && (raw.type === 'mounts_changed' || raw.type === 'library_changed')) {
-      for (const listener of [...this.mountListeners]) listener()
-      if (raw.type === 'library_changed') for (const listener of [...this.libraryListeners]) listener()
+      if (raw.type === 'mounts_changed') {
+        const progressOnly = raw['progressOnly'] === true
+        if (progressOnly) this.mountSettingsCache = undefined
+        else this.invalidateMountSettings()
+        for (const listener of [...this.mountListeners]) listener(progressOnly)
+      } else {
+        const kinds = raw['kinds']
+        const checked = Array.isArray(kinds) && kinds.length > 0 && kinds.every((kind): kind is string => typeof kind === 'string')
+          ? kinds : undefined
+        if (classifyLibraryChange(checked) === 'authority') {
+          this.invalidateMountSettings()
+          for (const listener of [...this.mountListeners]) listener(false)
+        }
+        for (const listener of [...this.libraryListeners]) listener(checked)
+      }
+      return
+    }
+    if (live && !(raw instanceof ArrayBuffer) && raw.type === 'model_downloads_changed') {
+      for (const listener of [...this.modelDownloadListeners]) listener()
       return
     }
     if (live && !(raw instanceof ArrayBuffer) && raw.type === 'lookups_changed') {
@@ -2404,6 +2575,7 @@ export class DinksterConnection {
         const signal = AbortSignal.any([principal, lifetime, AbortSignal.timeout(3000)])
         const response = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-challenge`, {
           method: 'POST', headers, body: JSON.stringify({ origin: window.location.origin }), signal,
+          expectedStatuses: [400, 403],
         })
         if (!response.ok) return
         const challenge = await response.json() as { challenge?: unknown; port?: unknown }
@@ -2428,9 +2600,13 @@ export class DinksterConnection {
         signal.throwIfAborted()
         this.localUploadCapability = { value: lease.capability, expires: Date.now() + lease.expiresIn * 1000 }
         clearTimeout(this.localUploadTimer)
+        // Renewal keeps the limits already shown, so only a failed renewal is a policy change.
         this.localUploadTimer = setTimeout(() => {
-          this.localUploadCapability = undefined
-          this.uploadPolicyChanges.update((value) => value + 1)
+          void this.proveLocalUpload().then(() => {
+            if (this.localUploadCapability === undefined && !lifetime.aborted) {
+              this.uploadPolicyChanges.update((value) => value + 1)
+            }
+          })
         }, Math.max(1, lease.expiresIn - 30) * 1000)
       } catch {
         // Browser network restrictions, an absent listener or stale proof keep ordinary caps.
@@ -2484,7 +2660,18 @@ export class DinksterConnection {
       if (gate) throw new EngineNotReadyError(gate.state)
     }
     if (!res.ok) throw await requestFailure(res)
-    const raw: unknown = await res.json()
+    const body = await res.text()
+    signal.throwIfAborted()
+    if (body === this.schemaBody && this.decodedSchemas !== undefined) {
+      const registry = this.decodedSchemas
+      if (generation === this.schemaRequestGeneration) {
+        this.registry = registry
+        const pair = registry.extensionSnapshotPair
+        if (pair) this.extensionSnapshots.set(pair.digest, pair.snapshot)
+      }
+      return registry
+    }
+    const raw: unknown = JSON.parse(body)
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       throw new Error('GET /api/nodes: malformed schema payload')
     }
@@ -2507,6 +2694,9 @@ export class DinksterConnection {
     if (typeof payload.nodes !== 'object' || payload.nodes === null || Array.isArray(payload.nodes)) {
       throw new Error('GET /api/nodes: malformed or unsupported schema payload')
     }
+    // A partial catalog cannot establish that a node is missing. The composition
+    // event retries this read; all consumers keep the last complete table meanwhile.
+    if (payload.composing === true) throw new EngineNotReadyError('starting')
     let extensionSnapshotPair: { readonly digest: string; readonly snapshot: EffectiveExtensionSnapshot } | undefined
     if (payload.extensionSnapshotDigest !== undefined) {
       try {
@@ -2552,14 +2742,14 @@ export class DinksterConnection {
     signal.throwIfAborted()
     if (generation === this.schemaRequestGeneration) {
       this.registry = registry
+      this.schemaBody = body
+      this.decodedSchemas = registry
       if (extensionSnapshotPair) this.extensionSnapshots.set(extensionSnapshotPair.digest, extensionSnapshotPair.snapshot)
-      if (payload.composing !== true) {
-        const persistentHeader = payload.dinkster as Record<string, unknown> | undefined
-        this.keepSchemas?.(persistentHeader?.['uploadLimitsPartial'] === true
-          ? { ...payload, dinkster: { ...persistentHeader,
-              uploadLimits: persistentHeader['uploadLimitsDefault'], uploadLimitsPartial: false } }
-          : payload)
-      }
+      const persistentHeader = payload.dinkster as Record<string, unknown> | undefined
+      this.keepSchemas?.(persistentHeader?.['uploadLimitsPartial'] === true
+        ? { ...payload, dinkster: { ...persistentHeader,
+            uploadLimits: persistentHeader['uploadLimitsDefault'], uploadLimitsPartial: false } }
+        : payload)
     }
     return registry
   }
@@ -2761,15 +2951,19 @@ export class DinksterConnection {
   }
 
   async saveSecret(name: string, value: string, scope: SecretScope = 'account'): Promise<SecretPresence> {
-    return this.requestSecret(name, '', {
+    const presence = await this.requestSecret(name, '', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ value, scope }),
     })
+    this.secretChanges.update((revision) => revision + 1)
+    return presence
   }
 
   async removeSecret(name: string, scope: SecretScope = 'account'): Promise<SecretPresence> {
-    return this.requestSecret(name, `?scope=${encodeURIComponent(scope)}`, { method: 'DELETE' })
+    const presence = await this.requestSecret(name, `?scope=${encodeURIComponent(scope)}`, { method: 'DELETE' })
+    this.secretChanges.update((revision) => revision + 1)
+    return presence
   }
 
   private async requestSecret(name: string, query: string, init: RequestInit): Promise<SecretPresence> {
@@ -2823,11 +3017,21 @@ export class DinksterConnection {
 
   /** Read memory telemetry. Item-level consumer details are opt-in. */
   async fetchMemoryStatus(details = false): Promise<MemoryStatus> {
-    const res = await this.fetchFn(`${this.baseUrl}/memory/status${details ? '?details=1' : ''}`)
-    if (!res.ok) throw await requestFailure(res)
-    const status = decodeMemoryStatus(await res.json())
-    if (status === undefined) throw new Error('GET /memory/status: malformed response')
-    return status
+    const principal = this.principalRequests.signal
+    const pending = this.memoryReads.get(details)
+    if (pending?.principal === principal) return pending.promise
+    const promise = requestWithDeadline(async (signal) => {
+      const res = await this.fetchFn(`${this.baseUrl}/memory/status${details ? '?details=1' : ''}`, { signal })
+      if (!res.ok) throw await requestFailure(res)
+      const status = decodeMemoryStatus(await res.json())
+      if (status === undefined) throw new Error('GET /memory/status: malformed response')
+      return status
+    }, undefined, principal)
+    this.memoryReads.set(details, { principal, promise })
+    try { return await promise }
+    finally {
+      if (this.memoryReads.get(details)?.promise === promise) this.memoryReads.delete(details)
+    }
   }
 
   async resetMemoryPeak(device: string): Promise<void> {
@@ -3041,11 +3245,13 @@ export class DinksterConnection {
       ...(options?.previews !== undefined ? { previews: options.previews } : {}),
       ...(placementNodeIds.length > 0 ? { placement } : {}),
     }
-    const post = async (acquireAssets?: readonly string[]): Promise<DinksterSubmitResult> => {
+    const principal = this.principalRequests.signal
+    const post = async (acquireAssets?: readonly string[], jobId = body.jobId): Promise<DinksterSubmitResult> => {
+      principal.throwIfAborted()
       const res = await this.fetchFn(`${this.baseUrl}/api/jobs`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, ...(acquireAssets !== undefined ? { acquireAssets } : {}) }),
+        body: JSON.stringify({ ...body, jobId, ...(acquireAssets !== undefined ? { acquireAssets } : {}) }),
       })
       if (!res.ok) {
         const rejection = await rejectionDetails(res, artifact)
@@ -3057,7 +3263,7 @@ export class DinksterConnection {
             ok: false,
             diagnostics: rejection.diagnostics,
             assetsMissing: rejection.assetsMissing,
-            retryWithAssets: post,
+            retryWithAssets: (digests) => post(digests, jobId),
           }
         }
         return { ok: false, diagnostics: rejection.diagnostics }
@@ -3070,10 +3276,12 @@ export class DinksterConnection {
         | Record<string, unknown>
         | undefined
       const jobRef = typeof accepted?.['jobRef'] === 'string' ? accepted['jobRef'] : undefined
+      const submittedBy = decodeExecutionSubmitter(accepted?.['submittedBy'])
       return {
         ok: true,
         execution: this.executionFor(jobId),
         ...(jobRef !== undefined ? { jobRef } : {}),
+        ...(submittedBy !== undefined ? { submittedBy } : {}),
       }
     }
     return post()
@@ -3110,7 +3318,7 @@ export class DinksterConnection {
    * history eviction or a restart).
    */
   async fetchJob(jobId: string, operation = 'inspect'): Promise<DinksterJobRecord | undefined> {
-    const res = await this.fetchFn(this.jobUrl(jobId))
+    const res = await this.fetchFn(this.jobUrl(jobId), { expectedStatuses: [404, 410] })
     if (res.status === 404 || res.status === 410) return undefined
     if (!res.ok) throw await this.failExecutionRequest(res, operation)
     return this.decodeJobRecord(await res.json(), jobId)
@@ -3119,7 +3327,7 @@ export class DinksterConnection {
   /** Inspect a stored run without changing this connection's submission identity. */
   async fetchHistoryJob(run: HistoryRunRecord): Promise<DinksterJobRecord | undefined> {
     const jobRef = run.jobRef ?? run.runId
-    const res = await this.fetchFn(`${this.baseUrl}/api/jobs/by-ref/${encodeURIComponent(jobRef)}`)
+    const res = await this.fetchFn(`${this.baseUrl}/api/jobs/by-ref/${encodeURIComponent(jobRef)}`, { expectedStatuses: [404, 410] })
     if (res.status === 404 || res.status === 410) return undefined
     if (!res.ok) throw await this.failExecutionRequest(res, 'inspect')
     const job = this.decodeJobRecord(await res.json(), run.jobId, run.clientId)
@@ -3501,7 +3709,7 @@ export class DinksterConnection {
         (payload.cursor !== undefined && (typeof payload.cursor !== 'string' || payload.cursor === ''))) {
       throw new Error(`${endpoint}: malformed response`)
     }
-    const assets = payload.assets.map((raw) => decodeAssetCatalogEntry(raw, project, endpoint))
+    const assets = payload.assets.map((raw) => decodeAssetCatalogEntry(raw, [project, ''], endpoint))
     return { assets, ...(typeof payload.cursor === 'string' ? { cursor: payload.cursor } : {}) }
   }
 
@@ -3526,7 +3734,7 @@ export class DinksterConnection {
         (payload.cursor !== null && (typeof payload.cursor !== 'string' || payload.cursor === ''))) {
       throw new Error(`${endpoint}: malformed response`)
     }
-    const assets = payload.assets.map((raw) => decodeAssetCatalogEntry(raw, project, endpoint))
+    const assets = payload.assets.map((raw) => decodeAssetCatalogEntry(raw, [project], endpoint))
     return { assets, ...(typeof payload.cursor === 'string' ? { cursor: payload.cursor } : {}) }
   }
 
@@ -3637,6 +3845,7 @@ export class DinksterConnection {
     const payload: unknown = await res.json()
     const asset = uploadedAssetRef(payload, undefined, 'POST /api/assets')
     if ((payload as Record<string, unknown>)['digest'] !== asset.digest) throw new Error('POST /api/assets: malformed response')
+    this.invalidateMountSettings()
     return asset
   }
 
@@ -3740,7 +3949,9 @@ export class DinksterConnection {
     if (options.expectedDigest !== undefined) headers.set('X-Dinkster-Digest', options.expectedDigest)
     const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets/media?${query}`, file, headers, options)
     if (!res.ok) throw await requestFailure(res)
-    return uploadedAssetRef(await res.json(), options.kind, 'POST /api/assets/media')
+    const asset = uploadedAssetRef(await res.json(), options.kind, 'POST /api/assets/media')
+    this.invalidateMountSettings()
+    return asset
   }
 
   /** Upload a validated safetensors latent and adopt the server-authored AssetRef. */
@@ -3759,6 +3970,18 @@ export class DinksterConnection {
       { 'Content-Type': 'application/x-comfy-latent' }, options)
     if (!res.ok) throw await requestFailure(res)
     return uploadedAssetRef(await res.json(), 'data/latent', 'POST /api/assets/latent')
+  }
+
+  async resolveAssetPath(path: string, scope: string): Promise<MediaAssetRef | undefined> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/resolve-path`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, scope, project: this.project ?? 'default' }),
+    })
+    if (!res.ok) throw await requestFailure(res)
+    const payload = await responsePayload(res)
+    if (payload?.['status'] === 'refused' && payload['reason'] === 'not-resolvable') return undefined
+    if (payload?.['status'] !== 'resolved') throw new Error('POST /api/mounts/resolve-path: malformed response')
+    return uploadedAssetRef(payload, undefined, 'POST /api/mounts/resolve-path')
   }
 
   /** Resolve legacy asset names without acquiring bytes or changing a document. */
@@ -3847,7 +4070,8 @@ export class DinksterConnection {
         return Promise.all(row['candidates'].map(async (candidate: Record<string, unknown>): Promise<ComfyTranslation> => {
           if (typeof candidate['pack'] !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(candidate['pack']) ||
             typeof candidate['version'] !== 'string' || !/^[0-9][a-zA-Z0-9.!+_-]*$/.test(candidate['version']) ||
-            typeof candidate['target'] !== 'string' || !isReplacementRule(candidate['rule'])) throw new Error('Malformed ComfyUI translation candidate')
+            typeof candidate['target'] !== 'string' ||
+            (!isReplacementRule(candidate['rule']) && !isImportRule(candidate['rule']))) throw new Error('Malformed ComfyUI translation candidate')
           const schemas = await interfaces(candidate['pack'], candidate['version'])
           const schema = schemas.find((schema) => schema.type === candidate['target'])
           if (!schema) throw new Error(`Missing ComfyUI import interface: ${candidate['target']}`)
@@ -3898,11 +4122,11 @@ export class DinksterConnection {
         }
         if (snapshot['state'] === 'failed') {
           const error = snapshot['error']
-          throw new Error(error === 'preparation-stalled' ? 'Pack preparation reported no progress for 120 seconds. No installation was confirmed.'
+          throw new PackPreparationError(error === 'preparation-stalled' ? 'Pack preparation reported no progress for 120 seconds. No installation was confirmed.'
             : error === 'preparation-expired' ? 'Pack preparation exceeded 30 minutes. No installation was confirmed.'
               : 'Pack preparation failed. No installation was confirmed. Request a new review after checking the host diagnostics.')
         }
-        if (snapshot['state'] === 'cancelled') throw new Error('Pack preparation was cancelled. No installation was confirmed.')
+        if (snapshot['state'] === 'cancelled') throw new PackPreparationError('Pack preparation was cancelled. No installation was confirmed.')
         if (snapshot['state'] !== 'preparing') throw new Error('Malformed pack preparation state')
         await new Promise<void>((resolve, reject) => {
           const abort = () => { clearTimeout(timer); reject(signal!.reason) }
@@ -3965,42 +4189,6 @@ export class DinksterConnection {
       added: activation['added'] as string[], removed: activation['removed'] as string[],
       reloaded: activation['reloaded'] as string[], unchanged: activation['unchanged'] as string[],
     } }
-  }
-
-  /** Read host requirements without granting download or installation consent. */
-  async planWorkflowRequirements(document: WorkflowDocument): Promise<WorkflowRequirementPlan> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/workflows/plan`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workflows: [document], ...(this.project === undefined ? {} : { project: this.project }) }),
-    })
-    if (!res.ok) throw await requestFailure(res)
-    const raw: unknown = await res.json()
-    const invalid = () => new Error('invalid workflow requirement plan')
-    if (typeof raw !== 'object' || raw === null) throw invalid()
-    const body = raw as Record<string, unknown>
-    if (!Array.isArray(body['packs']) || !Array.isArray(body['assets']) ||
-      !Array.isArray(body['errors']) || !body['errors'].every((error) => typeof error === 'string')) throw invalid()
-    const packs = body['packs'].map((raw: unknown) => {
-      if (typeof raw !== 'object' || raw === null) throw invalid()
-      const pack = raw as Record<string, unknown>
-      if (typeof pack['pack'] !== 'string' || pack['pack'] === '' ||
-        (pack['version'] !== null && (typeof pack['version'] !== 'string' || pack['version'] === ''))) throw invalid()
-      return { pack: pack['pack'], version: pack['version'] }
-    })
-    const assets = body['assets'].map((raw: unknown) => {
-      if (typeof raw !== 'object' || raw === null) throw invalid()
-      const asset = raw as Record<string, unknown>
-      if (typeof asset['digest'] !== 'string' || !/^blake3:[0-9a-f]{64}$/.test(asset['digest']) ||
-        typeof asset['name'] !== 'string' || !Array.isArray(asset['sources']) ||
-        !asset['sources'].every((source) => typeof source === 'string') ||
-        (asset['packagedFrom'] !== undefined && (!Array.isArray(asset['packagedFrom']) ||
-          !asset['packagedFrom'].every((pack) => typeof pack === 'string')))) throw invalid()
-      return {
-        digest: asset['digest'], name: asset['name'], sources: asset['sources'] as string[],
-        ...(Array.isArray(asset['packagedFrom']) ? { packagedFrom: asset['packagedFrom'] as string[] } : {}),
-      }
-    })
-    return { packs, assets, errors: body['errors'] as string[] }
   }
 
   /** Fetch asset bytes as text; undefined when not held (or no library). */
@@ -4145,8 +4333,35 @@ export class DinksterConnection {
     }, 'Hugging Face request timed out. Check sign-in status before retrying.', signal)
   }
 
-  async fetchModelSettings(): Promise<ModelSettingsState> {
+  async fetchModelLicenseSettings(): Promise<ModelLicenseSettings> {
+    return decodeModelLicenseSettings(await this.modelLicenseRequest('', 'GET'))
+  }
+
+  async updateModelLicenseSettings(settings: ModelLicenseSettings): Promise<ModelLicenseSettings> {
+    return decodeModelLicenseSettings(await this.modelLicenseRequest('', 'PUT', {
+      rules: settings.rules, revision: settings.revision,
+    }))
+  }
+
+  async reviewModelLicenses(models: readonly ModelRequirement[]): Promise<readonly ModelLicenseDecision[]> {
+    const raw = await this.modelLicenseRequest('/review', 'POST', { models, project: this.project ?? 'default', scope: 'local' })
+    if (!record(raw) || !Array.isArray(raw['models'])) throw new Error('Malformed model license review')
+    return raw['models'].map(decodeModelLicenseDecision)
+  }
+
+  private async modelLicenseRequest(path: string, method: string, body?: Record<string, unknown>): Promise<unknown> {
     return requestWithDeadline(async (signal) => {
+      const res = await this.fetchFn(`${this.baseUrl}/api/models/licenses${path}?scope=local`, {
+        method, signal, cache: 'no-store',
+        ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      })
+      if (!res.ok) throw await requestFailure(res, 'error')
+      return res.json() as Promise<unknown>
+    })
+  }
+
+  async fetchModelSettings(): Promise<ModelSettingsState> {
+    return this.readFolderMetadata('model-settings', async (signal) => {
       const query = new URLSearchParams({ project: this.project ?? 'default' })
       const res = await this.fetchFn(`${this.baseUrl}/api/models/settings?${query}`, { signal, cache: 'no-store' })
       if (!res.ok) throw await requestFailure(res)
@@ -4165,6 +4380,17 @@ export class DinksterConnection {
     }, 'Model folder discovery timed out. Refresh before trying again.', signal)
   }
 
+  async inspectModelFolder(path: string, signal?: AbortSignal): Promise<ModelFolderInspection> {
+    return requestWithDeadline(async (deadline) => {
+      const res = await this.fetchFn(`${this.baseUrl}/api/models/inspect`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }),
+        signal: deadline, cache: 'no-store', redirect: 'error',
+      })
+      if (!res.ok) throw await requestFailure(res)
+      return decodeModelFolderInspection(await res.json())
+    }, 'Reading the folder timed out.', signal)
+  }
+
   async updateModelSettings(settings: ModelSettings, revision: string): Promise<ModelSettingsState> {
     const query = new URLSearchParams({ project: this.project ?? 'default' })
     const res = await this.fetchFn(`${this.baseUrl}/api/models/settings?${query}`, {
@@ -4172,6 +4398,7 @@ export class DinksterConnection {
     })
     if (res.status === 409) throw new RequestFailure('PUT', '/api/models/settings', 409)
     if (!res.ok) throw await requestFailure(res, 'error')
+    this.invalidateMountSettings()
     return decodeModelSettingsState(await res.json())
   }
 
@@ -4180,6 +4407,7 @@ export class DinksterConnection {
       method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled }),
     })
     if (!res.ok) throw await requestFailure(res)
+    this.invalidateMountSettings()
     return decodeModelSettingsState(await res.json())
   }
 
@@ -4197,37 +4425,68 @@ export class DinksterConnection {
         method, signal, cache: 'no-store', redirect: 'error', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       })
       if (!res.ok) throw await requestFailure(res)
+      this.invalidateMountSettings()
       return decodeModelSettingsState(await res.json())
     })
   }
 
-  async fetchMountSettings(): Promise<MountSettings> {
+  private mountSettingsCacheKey(): string {
+    return `${this.project ?? 'default'}\0${this.principalGeneration.get()}`
+  }
+
+  async fetchMountSettings(options: { readonly fresh?: boolean } = {}): Promise<MountSettings> {
     const principal = this.principalRequests.signal
+    const cacheKey = this.mountSettingsCacheKey()
+    if (!options.fresh) {
+      const cached = this.mountSettingsCache
+      if (cached !== undefined && cached.key === cacheKey && Date.now() - cached.fetchedAt < 5_000) {
+        principal.throwIfAborted()
+        return cached.value
+      }
+      const inFlight = this.mountSettingsInFlight
+      if (inFlight !== undefined && inFlight.key === cacheKey) {
+        return inFlight.promise
+      }
+    }
     const generation = ++this.mountRequestGeneration
-    const promise = requestWithDeadline((signal) => this.readMountSettings(signal))
-    this.newestMountFetch = { generation, promise }
+    const rawPromise = this.readFolderMetadata('mount-settings', (signal) => this.readMountSettings(signal), true)
+    this.newestMountFetch = { generation, promise: rawPromise }
     // Every consumer must see the newest snapshot, including callers whose
     // earlier response arrives after another consumer has refreshed mounts.
-    let current = { generation, promise }
-    for (;;) {
-      const newest = (): { generation: number; promise: Promise<MountSettings> } =>
-        this.newestMountFetch ?? current
-      try {
-        const settings = await current.promise
-        principal.throwIfAborted()
-        if (newest().generation === current.generation) {
-          this.mountErrors.set(undefined)
-          return settings
+    const resolvedPromise = (async (): Promise<MountSettings> => {
+      let current = { generation, promise: rawPromise }
+      for (;;) {
+        const newest = (): { generation: number; promise: Promise<MountSettings> } =>
+          this.newestMountFetch ?? current
+        try {
+          const settings = await current.promise
+          principal.throwIfAborted()
+          if (newest().generation === current.generation) {
+            this.mountErrors.set(undefined)
+            const hasActiveScans = settings.mounts.some((mount) => mount.state === 'pending' || mount.state === 'scanning')
+            if (!hasActiveScans && this.mountSettingsCacheKey() === cacheKey) {
+              this.mountSettingsCache = { key: cacheKey, fetchedAt: Date.now(), value: settings }
+            }
+            return settings
+          }
+        } catch (error) {
+          principal.throwIfAborted()
+          if (newest().generation === current.generation) {
+            if (!(error instanceof DOMException && error.name === 'AbortError')) {
+              this.mountErrors.set(requestFailureReason(error) ?? 'Folders could not be loaded.')
+            }
+            throw error
+          }
+        } finally {
+          if (this.mountSettingsInFlight?.generation === generation) {
+            this.mountSettingsInFlight = undefined
+          }
         }
-      } catch (error) {
-        principal.throwIfAborted()
-        if (newest().generation === current.generation) {
-          this.mountErrors.set(requestFailureReason(error) ?? 'Folders could not be loaded.')
-          throw error
-        }
+        current = newest()
       }
-      current = newest()
-    }
+    })()
+    this.mountSettingsInFlight = { key: cacheKey, generation, promise: resolvedPromise }
+    return resolvedPromise
   }
 
   private async readMountSettings(signal: AbortSignal): Promise<MountSettings> {
@@ -4245,17 +4504,7 @@ export class DinksterConnection {
     const mounts = rows.filter((value): value is MountDescriptor => {
       if (typeof value !== 'object' || value === null) return false
       const row = value as Record<string, unknown>
-      const folderSize = row['folderSize']
-      const size = typeof folderSize === 'object' && folderSize !== null
-        ? folderSize as Record<string, unknown> : undefined
-      const validSize = folderSize === undefined || (size !== undefined && (
-        size['status'] === 'available'
-          ? typeof size['bytes'] === 'number' && Number.isSafeInteger(size['bytes']) && size['bytes'] >= 0 &&
-            typeof size['folder'] === 'string' && size['folder'] !== '' &&
-            (size['hardlinks'] === undefined || (typeof size['hardlinks'] === 'object' && size['hardlinks'] !== null &&
-              !Array.isArray(size['hardlinks']) && Object.entries(size['hardlinks']).every(([file, bytes]) =>
-                file !== '' && typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= (size['bytes'] as number))))
-          : size['status'] === 'unavailable' && size['bytes'] === undefined && size['folder'] === undefined))
+      const validSize = validFolderSize(row['folderSize'])
       const scanProgress = row['scanProgress']
       const progress = typeof scanProgress === 'object' && scanProgress !== null
         ? scanProgress as Record<string, unknown>
@@ -4270,11 +4519,13 @@ export class DinksterConnection {
         (progress['bytesDone'] as number) <= (progress['bytesTotal'] as number))
       return typeof row['id'] === 'string' && (row['mode'] === 'read' || row['mode'] === 'readwrite') &&
         typeof row['state'] === 'string' && (row['path'] === undefined || typeof row['path'] === 'string') &&
+        (row['name'] === undefined || typeof row['name'] === 'string') &&
         (row['error'] === undefined || typeof row['error'] === 'string') &&
         (row['saveError'] === undefined || typeof row['saveError'] === 'string') &&
         (row['kind'] === undefined || typeof row['kind'] === 'string') &&
         (row['source'] === undefined || typeof row['source'] === 'string') &&
-        (row['entryCount'] === undefined || (typeof row['entryCount'] === 'number' && Number.isSafeInteger(row['entryCount']) && row['entryCount'] >= 0)) && validSize && validProgress
+        (row['entryCount'] === undefined || (typeof row['entryCount'] === 'number' && Number.isSafeInteger(row['entryCount']) && row['entryCount'] >= 0)) &&
+        (row['kinds'] === undefined || (Array.isArray(row['kinds']) && row['kinds'].every((kind) => typeof kind === 'string'))) && validSize && validProgress
     })
     if (payload.importMount !== undefined && (typeof payload.importMount !== 'string' || payload.importMount === '')) throw new Error('GET /api/mounts: malformed import mount')
     if (payload.revision !== undefined && typeof payload.revision !== 'string') throw new Error('GET /api/mounts: malformed revision')
@@ -4294,6 +4545,20 @@ export class DinksterConnection {
     }
   }
 
+  private decodeAssetLocation(value: unknown, label: string): AssetLocation {
+    if (typeof value !== 'object' || value === null || typeof (value as Record<string, unknown>)['path'] !== 'string') {
+      throw new Error(`${label}: malformed location`)
+    }
+    const row = value as Record<string, unknown>
+    const path = row['path'] as string
+    if (row['storage'] === 'vault') return { storage: 'vault', path }
+    if (row['storage'] === 'mount' && typeof row['mount'] === 'string' && typeof row['virtualPath'] === 'string' &&
+        row['virtualPath'].startsWith(`mounts/${row['mount']}/`)) {
+      return { storage: 'mount', path, mount: row['mount'], virtualPath: row['virtualPath'] }
+    }
+    throw new Error(`${label}: malformed location`)
+  }
+
   async fetchAssetLocations(digest: string, signal?: AbortSignal): Promise<readonly string[]> {
     return (await this.fetchAssetLocationDetails(digest, signal)).map((location) => location.path)
   }
@@ -4304,23 +4569,98 @@ export class DinksterConnection {
     if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { locations?: unknown }
     if (!Array.isArray(payload.locations)) throw new Error('GET asset locations: malformed response')
-    return payload.locations.map((value: unknown): AssetLocation => {
-      if (typeof value !== 'object' || value === null || typeof (value as Record<string, unknown>)['path'] !== 'string') {
-        throw new Error('GET asset locations: malformed location')
+    return payload.locations.map((value: unknown): AssetLocation => this.decodeAssetLocation(value, 'GET asset locations'))
+  }
+
+  async fetchAssetLocationsBatch(digests: readonly string[], signal?: AbortSignal): Promise<ReadonlyMap<string, readonly AssetLocation[]>> {
+    const unique = [...new Set(digests)]
+    const result = new Map<string, readonly AssetLocation[]>()
+    if (unique.length === 0) return result
+    const project = this.project ?? 'default'
+    for (let offset = 0; offset < unique.length; offset += 500) {
+      const chunk = unique.slice(offset, offset + 500)
+      const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ digests: chunk, scope: 'local', project }),
+        ...(signal === undefined ? {} : { signal }),
+      })
+      if (res.status === 404 || res.status === 405) {
+        await Promise.all(chunk.map(async (digest) => {
+          const details = await this.fetchAssetLocationDetails(digest, signal)
+          result.set(digest, details)
+        }))
+        continue
       }
-      const row = value as Record<string, unknown>
-      const path = row['path'] as string
-      if (row['storage'] === 'vault') return { storage: 'vault', path }
-      if (row['storage'] === 'mount' && typeof row['mount'] === 'string' && typeof row['virtualPath'] === 'string' &&
-          row['virtualPath'].startsWith(`mounts/${row['mount']}/`)) {
-        return { storage: 'mount', path, mount: row['mount'], virtualPath: row['virtualPath'] }
+      if (!res.ok) throw await requestFailure(res)
+      const payload = await res.json() as { locationsByDigest?: unknown }
+      if (typeof payload.locationsByDigest !== 'object' || payload.locationsByDigest === null || Array.isArray(payload.locationsByDigest)) {
+        throw new Error('POST asset locations: malformed response')
       }
-      throw new Error('GET asset locations: malformed location')
+      const map = payload.locationsByDigest as Record<string, unknown>
+      for (const digest of chunk) {
+        const rows = map[digest]
+        if (rows === undefined) {
+          result.set(digest, [])
+          continue
+        }
+        if (!Array.isArray(rows)) throw new Error('POST asset locations: malformed response')
+        result.set(digest, rows.map((value: unknown) => this.decodeAssetLocation(value, 'POST asset locations')))
+      }
+    }
+    return result
+  }
+
+  async folderRemovals(id?: string): Promise<{ readonly folders: readonly FolderRemovalPreview[]; readonly revision: number }> {
+    return this.readFolderMetadata(`folder-removals:${id ?? ''}`, async (signal) => {
+      const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${id === undefined ? '' : `${encodeURIComponent(id)}/`}removal`, { cache: 'no-store', signal })
+      if (!res.ok) throw await requestFailure(res)
+      const raw = await res.json() as { folders?: unknown; revision?: unknown } | null
+      if (!raw || !Array.isArray(raw.folders) || !Number.isSafeInteger(raw.revision) || Number(raw.revision) < 0) throw new Error('Malformed folder removal preview')
+      return { folders: raw.folders.map(decodeRemovalFolder), revision: raw.revision as number }
     })
   }
 
+  async deleteFolder(id: string, revision: number, confirmation?: string): Promise<FolderDeletion> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/removal`, {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision, ...(confirmation === undefined ? {} : { confirmation }) }),
+    })
+    if (!res.ok) throw await requestFailure(res)
+    const raw = await res.json() as FolderDeletion | null
+    if (!raw || typeof raw.removed !== 'boolean' || !Number.isSafeInteger(raw.remainingFiles) || raw.remainingFiles < 0) throw new Error('Malformed folder deletion result')
+    this.invalidateMountSettings()
+    return raw
+  }
+
+  async forgetFolder(id: string, revision: number, location?: string): Promise<FolderDeletion> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/removal`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision, ...(location === undefined ? {} : { location }) }),
+    })
+    if (!res.ok) throw await requestFailure(res)
+    this.invalidateMountSettings()
+    return { removed: true, remainingFiles: 0 }
+  }
+
   async fetchMountLocations(): Promise<MountLocations> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations`)
+    const key = this.mountSettingsCacheKey()
+    const previous = this.mountLocationsRead
+    if (previous?.key === key && (previous.settledAt === undefined || Date.now() - previous.settledAt < 5_000)) return previous.promise
+    const read = {
+      key, settledAt: undefined as number | undefined,
+      promise: this.readFolderMetadata('mount-locations', (signal) => this.readMountLocations(signal), true),
+    }
+    this.mountLocationsRead = read
+    void read.promise.then(() => { read.settledAt = Date.now() }, () => {
+      if (this.mountLocationsRead === read) this.mountLocationsRead = undefined
+    })
+    return read.promise
+  }
+
+  private async readMountLocations(signal: AbortSignal): Promise<MountLocations> {
+    const query = this.project && this.project !== 'default' ? `?${new URLSearchParams({ project: this.project })}` : ''
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations${query}`, { signal })
     if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { mounts?: unknown; activeMounts?: unknown; importMount?: unknown }
     if (!Array.isArray(payload.mounts)) throw new Error('GET /api/mounts/locations: malformed response')
@@ -4330,11 +4670,13 @@ export class DinksterConnection {
       const row = value as Record<string, unknown> | null
       if (row === null || typeof row !== 'object' || typeof row['id'] !== 'string' || typeof row['path'] !== 'string') throw new Error('GET /api/mounts/locations: malformed location')
       if ((row['mode'] !== undefined && row['mode'] !== 'read' && row['mode'] !== 'readwrite') ||
-        ['state', 'source', 'kind', 'error', 'saveError'].some((key) => row[key] !== undefined && typeof row[key] !== 'string') ||
+        ['name', 'state', 'source', 'kind', 'error', 'saveError'].some((key) => row[key] !== undefined && typeof row[key] !== 'string') ||
+        !validFolderSize(row['folderSize']) ||
         (row['entryCount'] !== undefined && (typeof row['entryCount'] !== 'number' || !Number.isSafeInteger(row['entryCount']) || row['entryCount'] < 0))) {
         throw new Error('GET /api/mounts/locations: malformed location facts')
       }
       return { id: row['id'], path: row['path'],
+        ...(typeof row['name'] === 'string' ? { name: row['name'] } : {}),
         ...(row['mode'] === 'read' || row['mode'] === 'readwrite' ? { mode: row['mode'] } : {}),
         ...(typeof row['state'] === 'string' ? { state: row['state'] } : {}),
         ...(typeof row['error'] === 'string' ? { error: row['error'] } : {}),
@@ -4342,6 +4684,7 @@ export class DinksterConnection {
         ...(typeof row['source'] === 'string' ? { source: row['source'] } : {}),
         ...(typeof row['kind'] === 'string' ? { kind: row['kind'] } : {}),
         ...(typeof row['entryCount'] === 'number' ? { entryCount: row['entryCount'] } : {}),
+        ...(row['folderSize'] !== undefined ? { folderSize: row['folderSize'] as NonNullable<MountDescriptor['folderSize']> } : {}),
       }
     }
     if (payload.activeMounts !== undefined && !Array.isArray(payload.activeMounts)) throw new Error('GET /api/mounts/locations: malformed active mounts')
@@ -4354,17 +4697,20 @@ export class DinksterConnection {
       ...(payload.importMount !== undefined ? { importMount: payload.importMount as string | null } : {}) }
   }
 
-  async updateProjectFolders(mounts: readonly string[], outputMount: string | null): Promise<void> {
+  /** `inputMount` names the folder files added to this project are copied to; omitted keeps it. */
+  async updateProjectFolders(mounts: readonly string[], outputMount: string | null, inputMount?: string): Promise<void> {
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts/projects/${encodeURIComponent(this.project ?? 'default')}`, {
       method: 'PUT', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mounts, outputMount }),
+      body: JSON.stringify({ mounts, outputMount, ...(inputMount === undefined ? {} : { inputMount }) }),
     })
     if (!res.ok) throw await requestFailure(res, 'error')
+    this.invalidateMountSettings()
   }
 
   async retryMount(id: string): Promise<void> {
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/retry`, { method: 'POST' })
     if (!res.ok) throw await requestFailure(res)
+    this.invalidateMountSettings()
   }
 
   async listMounts(): Promise<readonly MountDescriptor[]> {
@@ -4405,6 +4751,7 @@ export class DinksterConnection {
         body: JSON.stringify({ id }),
       })
       if (!res.ok) throw await requestFailure(res, 'error')
+      this.invalidateMountSettings()
     }
     // Folder ordering can already have pinned the default project's output.
     // Keep that override in sync with the persisted library default.
@@ -4421,6 +4768,7 @@ export class DinksterConnection {
     const value = await res.json() as Record<string, unknown>
     if (typeof value['id'] !== 'string' || (value['mode'] !== 'read' && value['mode'] !== 'readwrite') ||
       typeof value['state'] !== 'string') throw new Error('POST /api/mounts: malformed response')
+    this.invalidateMountSettings()
     return value as unknown as MountDescriptor
   }
 
@@ -4432,14 +4780,21 @@ export class DinksterConnection {
       body: JSON.stringify({ mode, revision }),
     })
     if (!res.ok) throw await requestFailure(res, 'error')
+    this.invalidateMountSettings()
   }
 
   async removeMount(id: string): Promise<void> {
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(id)}`, { method: 'DELETE' })
     if (!res.ok) throw await requestFailure(res)
+    this.invalidateMountSettings()
   }
 
-  async listMountEntries(mountId: string | undefined, req: { readonly mountIds?: readonly string[]; readonly q?: string; readonly path?: string; readonly recursive?: boolean; readonly sort?: 'path' | 'name' | 'newest'; readonly cursor?: string; readonly limit?: number; readonly kind?: string; readonly signal?: AbortSignal } = {}): Promise<MountEntryPage> {
+  /**
+   * `kind` is exact, or `namespace/*` for every kind under it. `folders` asks
+   * a first page for folder rows even when it is recursive: a single mount's
+   * immediate folders, or with `q` the folders whose own name matches.
+   */
+  async listMountEntries(mountId: string | undefined, req: { readonly mountIds?: readonly string[]; readonly q?: string; readonly path?: string; readonly recursive?: boolean; readonly sort?: 'path' | 'name' | 'newest'; readonly cursor?: string; readonly limit?: number; readonly kind?: string; readonly folders?: boolean; readonly signal?: AbortSignal } = {}): Promise<MountEntryPage> {
     if (req.mountIds?.length === 0) return { entries: [], total: 0 }
     const params = new URLSearchParams({ project: this.project ?? 'default' })
     for (const id of req.mountIds ?? []) params.append('mount', id)
@@ -4450,6 +4805,7 @@ export class DinksterConnection {
     if (req.cursor) params.set('cursor', req.cursor)
     if (req.limit !== undefined) params.set('limit', String(req.limit))
     if (req.kind) params.set('kind', req.kind)
+    if (req.folders === true) params.set('folders', 'true')
     const route = mountId === undefined ? '/api/mounts/entries' : `/api/mounts/${encodeURIComponent(mountId)}/entries`
     const res = await this.fetchFn(`${this.baseUrl}${route}?${params}`, req.signal !== undefined ? { signal: req.signal } : undefined)
     if (!res.ok) throw await requestFailure(res)
@@ -4719,14 +5075,13 @@ export class DinksterConnection {
     return { id: row['id'], snapshot: row['snapshot'] }
   }
 
-  /** One page of projects; deleted ones only when `includeDeleted` asks for them. */
-  async listProjects(cursor?: string, signal?: AbortSignal, includeDeleted = false): Promise<{
+  /** One page of live projects. */
+  async listProjects(cursor?: string, signal?: AbortSignal): Promise<{
     readonly items: readonly LibraryProject[]
     readonly cursor: string | null
   }> {
     const query = new URLSearchParams({ limit: '100' })
     if (cursor !== undefined) query.set('cursor', cursor)
-    if (includeDeleted) query.set('includeDeleted', 'true')
     const res = await this.fetchFn(`${this.baseUrl}/api/projects?${query}`, { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
     if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as Record<string, unknown> | null
@@ -4758,6 +5113,7 @@ export class DinksterConnection {
     const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}`, { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
     if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { project?: unknown } | null
+    if (payload?.project === null) throw new RequestFailure('GET', `/api/projects/${encodeURIComponent(id)}`, 404, 'Project is unavailable')
     const project = decodeLibraryProject(payload?.project)
     if (project.id !== id) throw new Error('Library returned another project')
     if (project.deleted) throw new Error('Project is unavailable')
@@ -4825,6 +5181,7 @@ export class DinksterConnection {
       this.runLogBackfills.clear()
       this.runLogCursors.clear()
       this.normalizer.reset()
+      this.invalidateMountSettings()
       this.principalChanges.update((value) => value + 1)
       this.socket.disconnect()
       if (reconnect) this.socket.connect()
@@ -4909,32 +5266,37 @@ export class DinksterConnection {
     return this.patchProject(id, revision, { name }, signal)
   }
 
-  /** Marks the project deleted at `revision`; the library keeps its files, and refuses the default project. */
-  async deleteProject(id: string, revision: number, signal?: AbortSignal): Promise<LibraryProject> {
+  async projectRemoval(id: string, signal?: AbortSignal): Promise<ProjectRemoval> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}/removal`, {
+      cache: 'no-store', ...(signal === undefined ? {} : { signal }),
+    })
+    if (!res.ok) throw await requestFailure(res)
+    const raw: unknown = await res.json()
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Malformed project removal preview')
+    const row = raw as Record<string, unknown>
+    const project = decodeLibraryProject(row['project'])
+    if (project.id !== id || project.deleted ||
+      !['workflows', 'boards', 'history', 'runs', 'sessions', 'folderRevision', 'projectFoldersRevision'].every((key) =>
+        Number.isSafeInteger(row[key]) && Number(row[key]) >= 0) || !Array.isArray(row['folders'])) throw new Error('Malformed project removal preview')
+    const folders = row['folders'].map(decodeRemovalFolder)
+    if (folders.some((folder) => typeof folder.canDelete !== 'boolean')) throw new Error('Malformed project removal preview')
+    return { ...row, project, folders } as unknown as ProjectRemoval
+  }
+
+  /** Permanently removes the project. Files stay unless the reviewed folder revisions are supplied. */
+  async deleteProject(id: string, revision: number, folders?: Pick<ProjectRemoval, 'folderRevision' | 'projectFoldersRevision'>, signal?: AbortSignal): Promise<ProjectDeletion> {
     const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}`, {
       method: 'DELETE', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision }), ...(signal === undefined ? {} : { signal }),
+      body: JSON.stringify({ revision, ...(folders ? { deleteFolders: true,
+        folderRevision: folders.folderRevision, projectFoldersRevision: folders.projectFoldersRevision } : {}) }), ...(signal === undefined ? {} : { signal }),
     })
     if (res.status === 409) throw new Error('Project changed elsewhere. Refresh before deleting.')
     if (!res.ok) throw await requestFailure(res)
-    const payload = await res.json() as { project?: unknown } | null
-    const project = decodeLibraryProject(payload?.project)
-    if (project.id !== id || !project.deleted) throw new Error('Library did not delete the project')
-    return project
-  }
-
-  /** Clears the project's deleted mark at `revision`; its workflows and outputs come back with it. */
-  async restoreProject(id: string, revision: number, signal?: AbortSignal): Promise<LibraryProject> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}/restore`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision }), ...(signal === undefined ? {} : { signal }),
-    })
-    if (res.status === 409) throw new Error('Project changed elsewhere. Refresh before restoring.')
-    if (!res.ok) throw await requestFailure(res)
-    const payload = await res.json() as { project?: unknown } | null
-    const project = decodeLibraryProject(payload?.project)
-    if (project.id !== id || project.deleted) throw new Error('Library did not restore the project')
-    return project
+    const payload = await res.json() as ProjectDeletion | null
+    if (!payload || payload.deleted !== true || payload.folders !== undefined && (!Array.isArray(payload.folders) || payload.folders.some((folder) =>
+      !folder || typeof folder.id !== 'string' || typeof folder.path !== 'string' || typeof folder.removed !== 'boolean' ||
+      !Number.isSafeInteger(folder.remainingFiles) || folder.remainingFiles < 0))) throw new Error('Library did not delete the project')
+    return payload
   }
 
   setProjectExtraPacks(id: string, extra: readonly string[], revision: number, signal?: AbortSignal): Promise<LibraryProject> {
@@ -4991,7 +5353,7 @@ export class DinksterConnection {
       // A new record belongs to this window's project; without it the engine files it in Default.
       body: JSON.stringify({ ...args, ...(this.project !== undefined ? { project: this.project } : {}) }),
     })
-    if (!res.ok) throw await requestFailure(res)
+    if (!res.ok) throw await requestFailure(res, 'error')
     const payload: unknown = await res.json()
     if (!isLibraryRecord(payload)) throw new Error('POST /api/library: malformed response')
     return payload
@@ -5020,7 +5382,7 @@ export class DinksterConnection {
       body: JSON.stringify(patch),
     })
     if (res.status === 409) return { ok: false, conflict: true }
-    if (!res.ok) throw await requestFailure(res)
+    if (!res.ok) throw await requestFailure(res, 'error')
     const payload: unknown = await res.json()
     if (!isLibraryRecord(payload)) throw new Error('PATCH /api/library: malformed response')
     return { ok: true, record: payload }
@@ -5250,6 +5612,14 @@ async function rejectionDetails(
   } catch {
     payload = undefined
   }
+  if (res.status === 409 && payload?.['error'] === 'model-license-required' && Array.isArray(payload['models'])) {
+    return { diagnostics: payload['models'].map((raw) => {
+      const decision = decodeModelLicenseDecision(raw)
+      const category = { commercial: 'Commercial use allowed', 'non-commercial': 'Non-commercial only', unknown: 'Unknown' }[decision.category]
+      return diag('error', 'validation', 'submit.modelLicenseRequired',
+        `${decision.name ?? 'This model'} cannot be used. Its license is ${category}, which is set to Refuse in Model license rules.`)
+    }) }
+  }
   const assetsMissing = res.status === 409 ? parseAssetsMissingRejection(payload) : undefined
   if (assetsMissing !== undefined && assetsMissing.assets.length > 0) {
     const lines = assetsMissing.assets.map((asset) => {
@@ -5360,6 +5730,17 @@ export function buildDinksterRegistry(
 ): SchemaRegistry {
   const parsed = parseDinksterNodes(raw)
   const schemas = new Map(parsed.schemas)
+  const unreadableNodes = new Map<string, { displayName?: string; pack?: string }>()
+  if (typeof raw.nodes === 'object' && raw.nodes !== null) {
+    for (const [type, entry] of Object.entries(raw.nodes)) {
+      if (schemas.has(type)) continue
+      const wire = typeof entry === 'object' && entry !== null ? entry as Record<string, unknown> : {}
+      unreadableNodes.set(type, {
+        ...(typeof wire['displayName'] === 'string' && wire['displayName'].trim() !== '' ? { displayName: wire['displayName'] } : {}),
+        ...(typeof wire['pack'] === 'string' ? { pack: wire['pack'] } : {}),
+      })
+    }
+  }
   const server = serverInfoFromDinksterWire(raw)
   const graphFeatures = graphFeaturesFromDinksterWire(raw)
   const mergeableTypes = mergeableTypesFromDinksterWire(raw)
@@ -5382,6 +5763,7 @@ export function buildDinksterRegistry(
     schemas,
     diagnostics: parsed.diagnostics,
     resolve,
+    unreadableNodes,
     packs,
     typeDisplayNames,
     ...(server !== undefined ? { server } : {}),

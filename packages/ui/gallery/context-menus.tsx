@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '../src/scroll.js'
 import { For } from 'solid-js'
 import type { MenuItem, ResolvedMenuGroup } from '@dinkster/core'
 import { ContextMenu } from '../../app/src/ContextMenu.js'
@@ -22,7 +23,7 @@ const examples: readonly MenuExample[] = [
     groups: [
       { group: 'a', items: [submenu('mode', 'Mode', 'sliders-horizontal'), submenu('color', 'Color', 'palette')] },
       { group: 'b', items: [item('copy', 'Copy', { icon: 'copy', shortcut: 'ctrl+c' }), item('delete', 'Delete', { icon: 'trash-2', shortcut: 'delete' })] },
-      { group: 'c', items: [item('up-to', 'Execute up to selection', { icon: 'circle-play', disabled: true })] },
+      { group: 'c', items: [item('up-to', 'Run up to selection', { icon: 'circle-play', disabled: true })] },
     ],
   },
   {
@@ -37,7 +38,7 @@ const examples: readonly MenuExample[] = [
     id: 'mixed',
     caption: 'A node menu: Group, Minimize and Rename have icons; Reset name has none, and its label starts in the same column.',
     groups: [
-      { group: 'a', items: [item('up-to', 'Execute up to selection', { icon: 'circle-play', disabled: true })] },
+      { group: 'a', items: [item('up-to', 'Run up to selection', { icon: 'circle-play', disabled: true })] },
       { group: 'b', items: [submenu('mode', 'Mode', 'sliders-horizontal')] },
       {
         group: 'c',
@@ -76,7 +77,7 @@ export function ContextMenuGallery() {
     <div class="dinkster-canvas-examples">
       <For each={examples}>
         {(example) => (
-          <figure class="dinkster-canvas-example" data-testid={`context-menu-example-${example.id}`}>
+          <><figure class="dinkster-canvas-example" data-testid={`context-menu-example-${example.id}`}>
             <div class="dinkster-canvas-example-stage dinkster-context-menu-stage">
               <ContextMenu
                 menu={{ x: 12, y: 12, worldX: 0, worldY: 0, groups: example.groups }}
@@ -85,7 +86,7 @@ export function ContextMenuGallery() {
               />
             </div>
             <figcaption class="dinkster-metadata">{example.caption}</figcaption>
-          </figure>
+          </figure><ProductScrollbar /></>
         )}
       </For>
     </div>

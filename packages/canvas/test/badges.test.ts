@@ -15,7 +15,7 @@ import {
 import { historicalSchemas as schemas } from './historical-schemas.js'
 import { BYPASSED_BADGE, DEPRECATED_BADGE, ERROR_BADGE, executionErrorBadge, hitTestBadge, layoutNodeBadges, nodeBadgeBounds, LOG_INFO_BADGE, MUTED_BADGE, SUBGRAPH_BADGE, subgraphBadge, type BadgeMap, type NodeBadge } from '../src/badges.js'
 import { buildScene, nodeStatesForGraph, type Scene } from '../src/scene.js'
-import { executionNodePresentation } from '../src/badges.js'
+import { executionNodePresentation, regionIterationBadge, regionLimitBadge } from '../src/badges.js'
 import type { NodeProgress } from '@dinkster/core'
 import { defaultTokens } from '../src/tokens.js'
 import type { TextMeasurer, WidgetMeasure } from '../src/layout.js'
@@ -202,6 +202,37 @@ describe('badge layout', () => {
     expect(entry!.width).toBe(12 + 14 + 4 + 120)
     expect(entry!.compact).toBe(false)
   })
+
+  it('keeps the limit mark after the stepper, wrapping only the mark when the full pair no longer fits', () => {
+    const list = [ERROR_BADGE, regionIterationBadge('iteration 5 of 5', { runtimeId: 'r', index: 4, count: 5 }), regionLimitBadge(5)]
+    const wide = { ...original, layout: { ...original.layout, width: 600 } }
+    const options = { tokens, measureLabel }
+    const [error, stepper, limit] = layoutNodeBadges(wide, list, options)
+    expect(limit!.x).toBeGreaterThan(stepper!.x + stepper!.width)
+    expect(limit!.y).toBe(stepper!.y)
+    const edge = limit!.x + limit!.width - wide.x
+    for (const [width, wraps] of [[edge, false], [edge - 1, true]] as const) {
+      const node = { ...wide, layout: { ...wide.layout, width } }
+      const entries = layoutNodeBadges(node, list, options)
+      expect(entries[0]!.width).toBe(error!.width)
+      expect(entries[1]!.width).toBe(stepper!.width)
+      expect(entries[2]!.badge.iterationArrows).toBeUndefined()
+      expect(entries[2]!.compact).toBe(false)
+      expect(entries[2]!.y > entries[1]!.y).toBe(wraps)
+      expect(nodeBadgeBounds(node, list, options).height).toBe(entries[2]!.y + entries[2]!.height - node.y)
+    }
+  })
+
+  it('reserves the same chip space with hidden arrows, including the adjacent limit mark', () => {
+    const iteration = { runtimeId: 'r', index: 1, count: 3 }
+    for (const width of [240, 600]) {
+      const node = { ...original, layout: { ...original.layout, width } }
+      const entries = (open: boolean) => layoutNodeBadges(node, [
+        regionIterationBadge('iteration 2 of 3', iteration, false, true, open), regionLimitBadge(3),
+      ], { tokens, measureLabel }).map(({ x, y, width, height, compact }) => ({ x, y, width, height, compact }))
+      expect(entries(false)).toEqual(entries(true))
+    }
+  })
 })
 
 describe('hitTestBadge', () => {
@@ -263,7 +294,7 @@ describe('hitTestBadge', () => {
     expect(hitTestBadge(scene, belowBadges, info.x + 1, info.y + 1, layout)?.badge.id).toBe('core.log.info')
   })
 
-  it('does not hit a lower node badge hidden behind a later-drawn node body', () => {
+  it('hits badges only above overlapping frame and ordinary bodies', () => {
     const lower = scene.nodes[0]!
     const badge = { id: 'test.arm', glyph: 'N', placement: 'above' as const, color: '#286a55' }
     const rect = rectOf(lower, [badge], badge.id)
@@ -271,5 +302,11 @@ describe('hitTestBadge', () => {
     const stacked: Scene = { ...scene, nodes: [lower, blocker] }
 
     expect(hitTestBadge(stacked, { [lower.id]: [badge] }, rect.x + 1, rect.y + 1, layout)).toBeUndefined()
+    const framed: Scene = { ...stacked, nodes: [lower, { ...blocker, frame: {
+      graphId: 'inner', instancePath: ['frame'], depth: 0, offsetX: 0, offsetY: 0, stripHeight: 30,
+    } }] }
+    expect(hitTestBadge(framed, { [lower.id]: [badge] }, rect.x + 1, rect.y + 1, layout)).toBeUndefined()
+    const behind = { ...framed, nodes: [...framed.nodes].reverse() }
+    expect(hitTestBadge(behind, { [lower.id]: [badge] }, rect.x + 1, rect.y + 1, layout)?.node.id).toBe(lower.id)
   })
 })

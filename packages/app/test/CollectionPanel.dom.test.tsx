@@ -23,6 +23,29 @@ afterEach(() => {
 })
 
 describe('CollectionPanel folder navigation', () => {
+  it('ignores obsolete partial answers after replacing a source with the same id', async () => {
+    let request!: CollectionPageRequest
+    let finish!: (page: CollectionPage) => void
+    const [source, setSource] = createSignal<CollectionSource>({ id: 'blueprints', label: 'Blueprints',
+      page: (next) => { request = next; return new Promise((resolve) => { finish = resolve }) },
+    })
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <CollectionPanel sources={[source()]} />, root)
+    try {
+      await vi.waitFor(() => expect(request).toBeDefined())
+      request.onPage?.({ items: [file('known')] })
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="known"]')).not.toBeNull())
+      expect(root.querySelector('[data-testid="collection-total"]')).toBeNull()
+      setSource({ id: 'blueprints', label: 'Blueprints', page: async () => ({ items: [file('current')] }) })
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="current"]')).not.toBeNull())
+      expect(request.signal?.aborted).toBe(true)
+      request.onPage?.({ items: [file('obsolete')] })
+      finish({ items: [file('obsolete-final')] })
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      expect([...root.querySelectorAll('[data-entry]')].map((row) => row.getAttribute('data-entry'))).toEqual(['current'])
+    } finally { dispose() }
+  })
+
   it('shows finished-list controls only with entries, retaining search for no matches', async () => {
     const [tick, refresh] = createSignal(0)
     let records: CollectionEntry[] = []
@@ -88,7 +111,7 @@ describe('CollectionPanel folder navigation', () => {
       expect(field.getAttribute('role')).toBe('combobox')
       field.value = 'match'; field.dispatchEvent(new InputEvent('input', { bubbles: true }))
       field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-      root.querySelector<HTMLElement>('[data-testid="collection-entry"]')!.click()
+      expect(root.querySelector('[data-testid="collection-entry"]')).toBeNull()
       expect(picked).not.toHaveBeenCalled()
       await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
       finish()
@@ -128,6 +151,18 @@ describe('CollectionPanel folder navigation', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(root.querySelector('[data-entry="landscape"]')).not.toBeNull()
       expect(root.querySelector('[data-entry="portrait"]')).toBeNull()
+      root.querySelector<HTMLButtonElement>('[data-source="empty"]')!.click()
+      expect(root.querySelector('[data-entry="landscape"]')).toBeNull()
+      expect(root.querySelector('[data-collection-state="empty"]')).not.toBeNull()
+      root.querySelector<HTMLButtonElement>('[data-source="files"]')!.click()
+      const row = root.querySelector('[data-entry="landscape"]')
+      expect(row).not.toBeNull()
+      expect(root.querySelector('.collection-content')?.getAttribute('data-arrival')).toBe('none')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(root.querySelector('[data-collection-state="loading"]')).toBeNull()
+      finish({ items: [file('landscape')] })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector('[data-entry="landscape"]')).toBe(row)
     } finally {
       dispose()
       vi.useRealTimers()
@@ -184,6 +219,8 @@ describe('CollectionPanel folder navigation', () => {
       await vi.waitFor(() => expect([...root.querySelectorAll('.collection-title')].map((row) => row.textContent)).toEqual(['newer.bin', 'older.bin']))
       expect(requests.at(-1)!.searchParams.getAll('mount')).toEqual(['input', 'output'])
       root.querySelector<HTMLButtonElement>('[data-source="mount:output"]')!.click()
+      await settle()
+      expect(viewport.scrollTop).toBe(0)
       const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
       search.value = 'newer'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
       await vi.waitFor(() => expect(requests.at(-1)!.searchParams.get('q')).toBe('newer'))
@@ -285,7 +322,8 @@ describe('CollectionPanel folder navigation', () => {
     const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
     search.value = 'workflow'
     search.dispatchEvent(new InputEvent('input', { bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector('[data-entry="saved"]')).toBeNull())
+    await settle()
+    expect(root.querySelector('[data-entry="saved"]')).toBeNull()
     expect(root.querySelector('[data-badge="workflow"]')).toBeNull()
     expect(root.querySelector('[data-badge="review"]')).not.toBeNull()
     expect(root.querySelector('[data-testid="collection-total"]')).toBeNull()
@@ -654,5 +692,28 @@ describe('CollectionPanel folder navigation', () => {
     await vi.waitFor(() => expect(root.querySelector('[data-entry="current"]')).not.toBeNull())
     expect(root.querySelector('[data-entry="current"]')?.getAttribute('aria-selected')).toBe('false')
     unmount()
+  })
+})
+
+describe('CollectionPanel dialogs opened from a row', () => {
+  it('keeps presses and Escape inside a row dialog from selecting the row or closing the panel', async () => {
+    const source: CollectionSource = { id: 'runs', label: 'Runs', page: async () => ({ items: [file('run')] }) }
+    const activate = vi.fn()
+    const escape = vi.fn()
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <CollectionPanel sources={[source]} listOnly onActivate={activate} onEscape={escape}
+      entryContent={() => <dialog open><button type="button">Details</button></dialog>} />, root)
+    try {
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="run"]')).not.toBeNull())
+      const inside = root.querySelector<HTMLButtonElement>('dialog button')!
+      inside.click()
+      inside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      expect(activate).not.toHaveBeenCalled()
+      expect(escape).not.toHaveBeenCalled()
+      root.querySelector<HTMLElement>('[data-entry="run"]')!.click()
+      expect(activate).toHaveBeenCalledTimes(1)
+    } finally {
+      dispose()
+    }
   })
 })

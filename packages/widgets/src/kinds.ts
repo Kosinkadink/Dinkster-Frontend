@@ -23,7 +23,7 @@ import type {
   SaveTarget,
   ProjectDefaultTarget,
 } from '@dinkster/core'
-import { isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
+import { isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetDisplayValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
 
 // ---------------------------------------------------------------------------
 // Kind helpers
@@ -123,10 +123,8 @@ export const intKind: WidgetKind<IntegerWidgetValue> = {
 }
 
 /**
- * NumberWidget edits quantize by positive round, then toFixed(precision), then
- * clamp to bounds; absent precision uses max(0, -floor(log10(round))). False or
- * absent round preserves parsed precision. Step and display formatting do not
- * round stored values. The app commit gate owns this editing-only conversion.
+ * NumberWidget commits use precision and multiple independently of step.
+ * Formatting shows the stored value without hiding digits.
  */
 export const floatKind: WidgetKind<number> = {
   type: 'FLOAT',
@@ -171,6 +169,16 @@ export const imageCompareKind: WidgetKind<null> = {
   defaultValue: () => null,
   validate: () => [],
   defaultView: () => 'core.imageCompare',
+}
+
+export const cropKind: WidgetKind<null> = { ...imageCompareKind, type: 'CROP', defaultView: () => 'core.crop' }
+export const trimKind: WidgetKind<null> = { ...imageCompareKind, type: 'TRIM', defaultView: () => 'core.trim' }
+export const shapeKind: WidgetKind<null> = { ...imageCompareKind, type: 'SHAPE', defaultView: () => 'core.shape' }
+export const regionsKind: WidgetKind<null> = { ...imageCompareKind, type: 'REGIONS', defaultView: () => 'core.regions' }
+export const videoFramesKind: WidgetKind<null> = {
+  ...imageCompareKind,
+  type: 'VIDEO_FRAMES',
+  defaultView: () => 'core.videoFrames',
 }
 
 /** The painter: an editor row that writes a mask file; it has no value of its own. */
@@ -566,7 +574,9 @@ export const isAssetRefList = (v: unknown): v is readonly AssetRef[] =>
 export const assetKind: WidgetKind<Json> = {
   type: 'ASSET',
   valueSchema: { version: 1, validate: (v: unknown, spec?: WidgetSpec): v is Json =>
-    spec?.selection === true
+    spec?.place === true
+      ? v === null || typeof v === 'string' && /^mounts\/[a-z0-9][a-z0-9-]*(?:\/[^\\]+)?$/.test(v)
+      : spec?.selection === true
       ? v === null || typeof v === 'string' || (spec.kind === 'model/vae' && isAssetRef(v))
       : v === null || isAssetRef(v) || isAssetRefList(v) },
   defaultValue: (spec) => assetKind.valueSchema.validate(spec.default, spec) ? spec.default as Json : null,
@@ -610,35 +620,6 @@ export const load3dKind: WidgetKind<Json> = {
   defaultView: () => 'core.load3d',
 }
 
-const finiteField = (value: unknown): boolean =>
-  value === undefined || (typeof value === 'number' && Number.isFinite(value))
-
-const integerField = (value: unknown): boolean =>
-  value === undefined || (typeof value === 'number' && Number.isSafeInteger(value))
-
-export const videoEditKind: WidgetKind<Json> = {
-  type: 'VIDEO_EDIT',
-  // Unknown object fields are imported workflow data. They remain valid so
-  // editing one known section never makes another producer's data disappear.
-  valueSchema: { version: 1, validate: (value): value is Json => isJsonObject(value) },
-  defaultValue: (spec) => isJsonObject(spec.default) ? spec.default : {},
-  validate: (value) => {
-    const edit = value as Record<string, Json>
-    const diagnostics: Diagnostic[] = []
-    if (edit.trim !== undefined && (!isJsonObject(edit.trim)
-      || !finiteField(edit.trim.start_time) || !finiteField(edit.trim.duration))) {
-      diagnostics.push(diag('warning', 'schema', 'widget.VIDEO_EDIT.invalidTrim', 'trim must contain finite start_time and duration values'))
-    }
-    if (edit.crop !== undefined && (!isJsonObject(edit.crop)
-      || !integerField(edit.crop.x) || !integerField(edit.crop.y)
-      || !integerField(edit.crop.width) || !integerField(edit.crop.height))) {
-      diagnostics.push(diag('warning', 'schema', 'widget.VIDEO_EDIT.invalidCrop', 'crop must contain integer x, y, width, and height values'))
-    }
-    return diagnostics
-  },
-  defaultView: () => 'core.videoEdit',
-}
-
 // ---------------------------------------------------------------------------
 // Compact views
 // ---------------------------------------------------------------------------
@@ -675,9 +656,9 @@ const positioned = (count: string, items: readonly string[]): string[] =>
 const fmt = (v: unknown): string =>
   typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '.0')) : String(v ?? '')
 
-/** FLOAT compact text keeps schema precision as its minimum, never hiding a nonzero value. */
+/** FLOAT compact text shows the stored value, with one decimal for whole values. */
 export function formatCompactFloat(value: number, spec: WidgetSpec): string {
-  return formatWidgetValue(value, spec)
+  return formatWidgetDisplayValue(value, spec)
 }
 
 export { numericStepPrecision }
@@ -735,7 +716,7 @@ function drawCompactNumber(
 export const numberView: WidgetView<IntegerWidgetValue> = {
   ...makeCompactView<IntegerWidgetValue>('core.number', 'INT'),
   drawCompact(ctx, value, spec, state) {
-    drawCompactNumber(ctx, value, spec, state, formatWidgetValue(value, spec))
+    drawCompactNumber(ctx, value, spec, state, formatWidgetDisplayValue(value, spec))
   },
 }
 export const floatNumberView: WidgetView<number> = {
@@ -772,6 +753,7 @@ export const buttonView: WidgetView<null> = {
       root: {
         kind: 'action', key: 'core.button',
         label: typeof options.display_name === 'string' ? options.display_name : 'Button',
+        ...(typeof options.icon === 'string' ? { icon: options.icon } : {}),
         command,
         payload: { value: data.value ?? null, target: data.target ?? null },
         disabled: options.disabled === true || typeof options.command !== 'string',
@@ -1006,6 +988,14 @@ export const assetView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.asset', 'ASSET'),
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
+    if (spec.place === true && typeof value === 'string') {
+      const counts = state.hostFacts?.['IMAGE_PLACES']
+      const count = isJsonObject(counts) ? counts[value] : undefined
+      const name = assetText(value, spec)
+      compactRow(ctx, label, typeof count === 'number' ? `${name} (${t('assets.place.imageCount', { count })})` : name,
+        state, 'widget.edit')
+      return
+    }
     if (isAssetRefList(value) && value.length > 1) {
       // Every file counts, repeated names too: as many names as fit, in
       // stored order, then how many more, or the count alone.
@@ -1015,21 +1005,24 @@ export const assetView: WidgetView<Json> = {
       return
     }
     const text = assetText(value, spec)
-    const populated = (spec.selection === true && typeof value === 'string') || isAssetRef(value)
+    const missing = typeof value === 'string' && spec.selection !== true && spec.place !== true && !spec.kind?.startsWith('model/')
+    const populated = ((spec.selection === true || spec.place === true) && typeof value === 'string') || isAssetRef(value)
       || (isAssetRefList(value) && value.length > 0)
-    compactRow(ctx, label, text, state, 'widget.edit', !populated)
+    compactRow(ctx, label, text, state, 'widget.edit', !populated && !missing, missing ? { warning: true } : {})
   },
   readout: (value, spec) => isAssetRefList(value) && value.length > 1
     ? positioned(t('widgetSummary.assets', { count: value.length }), value.map((asset) => asset.name))
     : [assetText(value, spec)],
 }
 
-/** One asset's name, a model selection as written, or what an empty row asks for. */
+/** One asset's name or a model selection as written; empty rows show only their label. */
 function assetText(value: Json, spec: WidgetSpec): string {
-  return spec.selection === true && typeof value === 'string' ? value
+  return spec.place === true && typeof value === 'string' ? value.slice('mounts/'.length)
+    : spec.selection === true && typeof value === 'string' ? value
+    : typeof value === 'string' && !spec.kind?.startsWith('model/') ? value.split(/[\\/]/).filter(Boolean).at(-1) ?? value
     : isAssetRef(value) ? value.name
     : isAssetRefList(value) && value.length > 0 ? value[0]!.name
-    : emptyAssetText(spec)
+    : ''
 }
 export const audioRecordView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.audioRecord', 'AUDIO_RECORD'),
@@ -1109,6 +1102,42 @@ export const imageCompareView: WidgetView<null> = {
   },
   readout: () => [],
 }
+export const cropView: WidgetView<null> = {
+  ...makeCompactView<null>('core.crop', 'CROP'),
+  drawCompact(ctx, _value, spec, state) {
+    compactRow(ctx, (spec.options['display_name'] as string | undefined) ?? '', t('cropWidget.open'), state, 'widget.edit', false, { labelFirst: true })
+  },
+  readout: () => [],
+}
+export const shapeView: WidgetView<null> = {
+  ...makeCompactView<null>('core.shape', 'SHAPE'),
+  drawCompact(ctx, _value, spec, state) {
+    compactRow(ctx, (spec.options['display_name'] as string | undefined) ?? '', t(spec.options['points'] === true ? 'inNodeShape.points' : 'shapeWidget.open'), state, 'widget.edit', false, { labelFirst: true })
+  },
+  readout: () => [],
+}
+export const regionsView: WidgetView<null> = {
+  ...makeCompactView<null>('core.regions', 'REGIONS'),
+  drawCompact(ctx, _value, spec, state) {
+    compactRow(ctx, (spec.options['display_name'] as string | undefined) ?? '', t('regionsWidget.open'), state, 'widget.edit', false, { labelFirst: true })
+  },
+  readout: () => [],
+}
+export const trimView: WidgetView<null> = {
+  ...makeCompactView<null>('core.trim', 'TRIM'),
+  drawCompact(ctx, _value, spec, state) {
+    compactRow(ctx, (spec.options['display_name'] as string | undefined) ?? '', t('trimWidget.open'), state, 'widget.edit', false, { labelFirst: true })
+  },
+  readout: () => [],
+}
+export const videoFramesView: WidgetView<null> = {
+  ...makeCompactView<null>('core.videoFrames', 'VIDEO_FRAMES'),
+  drawCompact(ctx, _value, spec, state) {
+    compactRow(ctx, (spec.options['display_name'] as string | undefined) ?? '',
+      t('inNodeFrames.open'), state, 'widget.edit', false, { labelFirst: true })
+  },
+  readout: () => [],
+}
 export const painterView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.painter', 'PAINTER'),
   drawCompact(ctx, _value, spec, state) {
@@ -1129,11 +1158,13 @@ export const cameraAngleView: WidgetView<string> = {
 /**
  * What the host tells a closed save target row about this machine's
  * mounts, under the SAVE_TARGET key of the row's host facts: the project's
- * default output mount and the ready writable mounts.
+ * default output mount, the ready writable mounts, and the names the host
+ * shows for mounts (Storage's place names).
  */
 export interface SaveTargetFacts {
   readonly projectMount?: string
   readonly ready: readonly string[]
+  readonly names?: Readonly<Record<string, string>>
 }
 
 const saveTargetFacts = (facts: Readonly<Record<string, Json>> | undefined): SaveTargetFacts | undefined => {
@@ -1142,23 +1173,27 @@ const saveTargetFacts = (facts: Readonly<Record<string, Json>> | undefined): Sav
   const ready = entry['ready']
   if (!Array.isArray(ready) || !ready.every((id) => typeof id === 'string')) return undefined
   const projectMount = entry['projectMount']
-  return { ready: ready as string[], ...(typeof projectMount === 'string' ? { projectMount } : {}) }
+  const names = entry['names']
+  return { ready: ready as string[], ...(typeof projectMount === 'string' ? { projectMount } : {}),
+    ...(isJsonObject(names) ? { names: Object.fromEntries(Object.entries(names).filter((row): row is [string, string] => typeof row[1] === 'string')) } : {}) }
 }
 
 /**
- * The closed save target row. A target on Project default names the mount
- * it means here in italics, "Project default" while that is not known, or
- * "no output mount" when the project has none; a stored mount this machine
- * lacks is struck through, followed by the mount the run uses in italics,
- * if there is one. An empty target reads as Project default with the
- * input's default name when it declares one.
+ * The closed save target row names the destination folder, or shows loading
+ * until the host knows it. An unavailable folder keeps its warning without
+ * suggesting that the stored target has changed. An empty target uses the
+ * project's output folder and the input's declared filename prefix.
  */
+// The place is what a save row says; its field name gives way first when the row is narrow.
+const VALUE_FIRST = { valueFirst: true } as const
+
 export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null> = {
   ...makeCompactView<SaveTarget | ProjectDefaultTarget | null>('core.saveTarget', 'SAVE_TARGET'),
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     const facts = saveTargetFacts(state.hostFacts)
-    const projectMount = facts?.projectMount ?? t(facts === undefined ? 'saveTargetWidget.projectDefault' : 'saveTargetWidget.noOutputMount')
+    const name = (id: string) => facts?.names?.[id] ?? t(facts === undefined ? 'mountWidget.loading' : 'mountWidget.notAvailable')
+    const projectMount = facts?.projectMount !== undefined ? name(facts.projectMount) : t(facts === undefined ? 'mountWidget.loading' : 'saveTargetWidget.noOutputMount')
     const declared = isSaveTarget(spec.default) || isProjectDefaultTarget(spec.default) ? spec.default : undefined
     const shown: SaveTarget | ProjectDefaultTarget | null = value === null && declared !== undefined ? { prefix: declared.prefix } : value
     const named = isSaveTarget(shown) ? shown : undefined
@@ -1167,16 +1202,23 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
       if (severity !== undefined) ctx.rect(0, 0, 1, 1, { role: 'widgetProblem', severity })
     }
     if (shown === null) {
-      compactRow(ctx, label, t('saveTargetWidget.default'), state, 'widget.edit', true)
+      compactRow(ctx, label, projectMount, state, 'widget.edit', true, VALUE_FIRST)
       return
     }
     if (named !== undefined && (facts === undefined || facts.ready.includes(named.mount))) {
-      compactRow(ctx, label, `${named.mount}/${named.prefix}`, state, 'widget.edit', false)
+      compactRow(ctx, label, `${name(named.mount)}/${named.prefix}`, state, 'widget.edit', false, VALUE_FIRST)
       return
     }
-    compactRow(ctx, label, named !== undefined ? `${named.mount}/${named.prefix}` : `${projectMount}/${shown.prefix}`, state, 'widget.edit', false, {
+    // A stored place this machine lacks shows as stored, in the warning colour: the fix is offered
+    // in the open box, so the row does not suggest the save already goes elsewhere.
+    if (named !== undefined) {
+      const text = `${name(named.mount)}/${named.prefix}`
+      compactRow(ctx, label, text, state, 'widget.edit', false, { ...VALUE_FIRST, parts: [{ text, look: 'warning' }] })
+      return
+    }
+    compactRow(ctx, label, `${projectMount}/${shown.prefix}`, state, 'widget.edit', false, {
+      ...VALUE_FIRST,
       parts: [
-        ...(named !== undefined ? [{ text: named.mount, look: 'gone' }] : []),
         { text: projectMount, look: 'resolved' },
         { text: `/${shown.prefix}` },
       ],
@@ -1186,56 +1228,8 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
     const declared = isSaveTarget(spec.default) || isProjectDefaultTarget(spec.default) ? spec.default : undefined
     const shown = value === null && declared !== undefined ? { prefix: declared.prefix } : value
     return [shown === null ? t('saveTargetWidget.default')
-      : `${isSaveTarget(shown) ? shown.mount : t('saveTargetWidget.projectDefault')}/${shown.prefix}`]
+      : `${t('saveTargetWidget.place')}/${shown.prefix}`]
   },
-}
-
-/**
- * A video edit's summary: its stored trim and crop numbers when every one a
- * section names is present, and the section names alone as the shorter
- * form. Nothing is worked out from the source video, and fields this view
- * does not know are never shown.
- */
-function videoEditForms(value: Json, spec: WidgetSpec): { readonly text: string; readonly shorter?: string; readonly empty?: true } {
-  const edit = isJsonObject(value) ? value : {}
-  if (edit.trim === undefined && edit.crop === undefined) return { text: 'No edits', empty: true }
-  if (videoEditKind.validate(edit, spec).length > 0) return { text: t('widgetSummary.invalid') }
-  const trim = isJsonObject(edit.trim) ? edit.trim : undefined
-  const crop = isJsonObject(edit.crop) ? edit.crop : undefined
-  const names = edit.trim === undefined ? t('widgetSummary.crop')
-    : edit.crop === undefined ? t('widgetSummary.trim') : t('widgetSummary.trimAndCrop')
-  const trimDetail = trim?.start_time !== undefined && trim.duration !== undefined
-    ? t('widgetSummary.trimDetail', { start: String(trim.start_time), duration: String(trim.duration) })
-    : undefined
-  const cropDetail = crop?.x !== undefined && crop.y !== undefined && crop.width !== undefined && crop.height !== undefined
-    ? t('widgetSummary.cropDetail', { x: String(crop.x), y: String(crop.y), width: String(crop.width), height: String(crop.height) })
-    : undefined
-  if (trimDetail === undefined && cropDetail === undefined) return { text: names }
-  const parts = [
-    edit.trim === undefined ? undefined : trimDetail ?? t('widgetSummary.trim'),
-    edit.crop === undefined ? undefined : cropDetail ?? t('widgetSummary.crop'),
-  ].filter((part) => part !== undefined)
-  // A later part continues the sentence the first one starts.
-  const text = parts.map((part, index) => index === 0 ? part : part.charAt(0).toLocaleLowerCase() + part.slice(1))
-    .join('; ')
-  return { text, shorter: names }
-}
-
-export const videoEditView: WidgetView<Json> = {
-  ...makeCompactView<Json>('core.videoEdit', 'VIDEO_EDIT'),
-  drawCompact(ctx, value, spec, state) {
-    const forms = videoEditForms(value, spec)
-    compactRow(
-      ctx,
-      (spec.options['display_name'] as string | undefined) ?? '',
-      forms.text,
-      state,
-      'widget.edit',
-      forms.empty === true,
-      forms.shorter === undefined ? {} : { shorter: [forms.shorter] },
-    )
-  },
-  readout: (value, spec) => [videoEditForms(value, spec).text],
 }
 
 const mediaPreviewRenderer = (
@@ -1255,6 +1249,7 @@ const mediaPreviewRenderer = (
 
 export const imagePreviewRenderer = mediaPreviewRenderer('core.image-preview', 'image', 'image')
 export const videoPreviewRenderer = mediaPreviewRenderer('core.video-preview', 'video', 'video')
+export const audioPreviewRenderer = mediaPreviewRenderer('core.audio-preview', 'audio', 'audio')
 // model3d claims the model/* MIME family (model/gltf-binary and model/ply
 // gaussian splats today); the host
 // renders a poster still in-canvas and mounts an orbit viewport on demand.
@@ -1277,14 +1272,14 @@ export const widgetRegistrationDoors = (registry: WidgetRegistry): WidgetRegistr
 
 export function registerCoreWidgets(doors: WidgetRegistrationDoors): void {
   for (const kind of [intKind, floatKind, stringKind, secretKind, booleanKind, comboKind, multiComboKind,
-    listKind, colorKind, curveKind, compositorKind, assetKind, mountKind, load3dKind, videoEditKind, buttonKind, markdownKind, audioRecordKind, webcamKind, boundingBoxKind, imageCompareKind, painterKind, cameraAngleKind, saveTargetKind]) {
+    listKind, colorKind, curveKind, compositorKind, assetKind, mountKind, load3dKind, cropKind, trimKind, shapeKind, regionsKind, buttonKind, markdownKind, audioRecordKind, webcamKind, boundingBoxKind, imageCompareKind, videoFramesKind, painterKind, cameraAngleKind, saveTargetKind]) {
     doors.widgetKind(kind.type, kind as WidgetKind)
   }
   for (const view of [numberView, floatNumberView, floatSliderView, lineView, textView, toggleView, selectView,
-    multiSelectView, listView, colorView, integerColorView, curveView, compositorView, assetView, secretView, mountView, load3dView, videoEditView, buttonView, markdownView, audioRecordView, webcamView, boundingBoxView, imageCompareView, painterView, cameraAngleView, saveTargetView]) {
+    multiSelectView, listView, colorView, integerColorView, curveView, compositorView, assetView, secretView, mountView, load3dView, cropView, trimView, shapeView, regionsView, buttonView, markdownView, audioRecordView, webcamView, boundingBoxView, imageCompareView, videoFramesView, painterView, cameraAngleView, saveTargetView]) {
     doors.widgetView(view.id, view as WidgetView)
   }
-  for (const renderer of [imagePreviewRenderer, videoPreviewRenderer, model3dPreviewRenderer]) {
+  for (const renderer of [imagePreviewRenderer, videoPreviewRenderer, audioPreviewRenderer, model3dPreviewRenderer]) {
     doors.previewRenderer(renderer.id, renderer)
   }
 }

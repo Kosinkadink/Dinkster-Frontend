@@ -11,8 +11,9 @@
  * degrades to "no estimate" rather than an error surface.
  */
 import { companionOccurrenceGraph, companionSourceOf } from '../companion.js'
+import { solveOccurrenceTypes } from '../compile/occurrence-solve.js'
 import type { GraphDef, Json, WorkflowDocument } from '../format/document.js'
-import { asPortId, portRefKey } from '../ids.js'
+import { asNodeId, asPortId, portRefKey } from '../ids.js'
 import { buildRerouteIndex, traceEndpoint } from '../reroute.js'
 import {
   buildGraphConnectivity,
@@ -20,12 +21,14 @@ import {
   elabOutputsOf,
   elaborateInterface,
   valueKeyOf,
+  type ElaborateOptions,
   type ElaboratedInput,
   type ElaboratedInterface,
   type ElaboratedOutput,
   type PortAddress,
 } from '../schema/elaborate.js'
 import { allRowsOf, outputsOf, type NodeSchema, type TypeExpr } from '../schema/model.js'
+import { solveGraphTypes, type SolveResult } from '../schema/solve.js'
 import { effectiveWidgetDefault } from '../schema/widget-defaults.js'
 import { Formula, FormulaRefused, UNKNOWN, type FormulaScalar, type FormulaValue, type Unknown } from './formula.js'
 import {
@@ -56,6 +59,9 @@ export interface MirrorEstimateOptions {
    * The caller owns provenance and must omit stale or otherwise unproven data.
    */
   readonly producerValue?: (nodeId: string, outputId: string, instancePath?: readonly string[]) => Json | undefined
+  /** Authorized metadata already held for chosen files; never starts requests. */
+  readonly fileFacts?: ElaborateOptions['fileFacts']
+  readonly inputFacts?: (nodeId: string, inputId: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
   /** Resolve incoming boundary deliveries in the exact entered occurrence. */
   readonly occurrence?: { readonly document: WorkflowDocument; readonly instancePath: readonly string[] }
 }
@@ -165,17 +171,20 @@ function deriveGraphMirrorEstimates(
   const evaluating = new Set<string>()
   let index: ReturnType<typeof buildRerouteIndex> | undefined
   let connectivity: ReturnType<typeof buildGraphConnectivity> | undefined
-  const elaborated = new Map<string, ElaboratedInterface>()
+  let solved: SolveResult | undefined
+  const typeOf = (nodeId: string, side: 'input' | 'output', port: string, declared: TypeExpr): TypeExpr => {
+    solved ??= options.occurrence === undefined ? solveGraphTypes(def, resolveSchema)
+      : solveOccurrenceTypes(options.occurrence.document, resolveSchema, stored.id, options.occurrence.instancePath.map(asNodeId))
+    return solved?.portTypeOf(asNodeId(nodeId), side, port) ?? declared
+  }
   const interfaceOfNode = (nodeId: string): ElaboratedInterface | undefined => {
-    const cached = elaborated.get(nodeId)
-    if (cached) return cached
     const node = def.nodes[nodeId]
     const schema = node ? resolveSchema(node.type) : undefined
     if (!node || !schema) return undefined
     connectivity ??= buildGraphConnectivity(def)
-    const result = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false, nodeId: node.id })
-    elaborated.set(nodeId, result)
-    return result
+    return elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false, nodeId: node.id,
+      ...(options.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }),
+      ...(options.inputFacts === undefined ? {} : { inputFacts: (path) => options.inputFacts!(node.id, path) }) })
   }
   const inputsOfNode = (nodeId: string): readonly ElaboratedInput[] | undefined => {
     const result = interfaceOfNode(nodeId)
@@ -236,7 +245,7 @@ function deriveGraphMirrorEstimates(
             }
             if (origin === undefined || origin.kept !== undefined || ('wireable' in origin && origin.wireable === false) || !(origin.ancestry ?? []).every((ancestor) =>
               originInterface?.mirrorMembers?.[ancestor.construct]?.includes(ancestor.member))) return UNKNOWN
-            type = origin.spec.type
+            type = typeOf(originId!, trace.kind === 'tapValue' ? 'input' : 'output', origin.address.port, origin.spec.type)
           } else if (source?.kind === 'producer') {
             const proven = options.producerValue?.(source.node, source.output)
             value = proven !== undefined ? proven : estimateNode(source.node)?.outputs[source.output]
@@ -246,7 +255,7 @@ function deriveGraphMirrorEstimates(
             if (producerOutput === undefined) return UNKNOWN
             if (!(producerOutput.ancestry ?? []).every((ancestor) =>
               producerInterface?.mirrorMembers?.[ancestor.construct]?.includes(ancestor.member))) return UNKNOWN
-            type = producerOutput.spec.type
+            type = typeOf(source.node, 'output', source.output, producerOutput.spec.type)
           }
           const element = type.kind === 'list' ? type.element : type
           const hasIntegralNumber = Array.isArray(value)
@@ -270,7 +279,7 @@ function deriveGraphMirrorEstimates(
           if (binding === undefined) {
             const path = context.paths.get(name)
             const input = path === undefined ? undefined : inputs.find((item) => item.address.port === path)
-            if (input !== undefined) return active.includes(input) ? readInput(input) : UNKNOWN
+            if (input !== undefined && context.scope.names.get(name) !== 'choice') return active.includes(input) ? readInput(input) : UNKNOWN
             return context.values.read === undefined
               ? context.values.values?.get(name) : context.values.read(name, availability)
           }

@@ -1,17 +1,56 @@
-import { createSignal, createUniqueId } from 'solid-js'
+import { createSignal, createUniqueId, For, Show } from 'solid-js'
 import {
   createPageLoad,
   ProductButton,
+  ProductRetryButton,
+  ProductList,
+  ProductListRow,
   ProductPageAnswer,
   ProductPageLoad,
+  ProductPageRefreshProblem,
   ProductProjectHeader,
   ProductProjectFacts,
   ProductProjectListHeader,
   ProductProjectRows,
   ProductProjectSection,
   ProductProjectsView,
+  ProductReservedControl,
   ProductSection,
+  ProductSettingsSection,
+  ProductPanelMessage,
+  ProductInlineProblem,
+  ProductTile,
+  ProductTileGrid,
 } from '../src/index.js'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+
+function RetryGallery() {
+  const page = createPageLoad<string>()
+  const [attempts, setAttempts] = createSignal(0)
+  const [succeed, setSucceed] = createSignal(false)
+  const read = async () => {
+    setAttempts((count) => count + 1)
+    await new Promise<void>((resolve) => setTimeout(resolve, 1000))
+    if (!succeed()) throw new Error('The account could not be read.')
+    return 'Account ready'
+  }
+  return <ProductSection title="Retry a failed read">
+    <p class="dinkster-description">The message and action keep their place until the attempt finishes.</p>
+    <div class="dinkster-actions">
+      <ProductButton onClick={() => { setSucceed(false); void page.load(read) }}>Fail read</ProductButton>
+      <ProductButton onClick={() => setSucceed(true)}>Next attempt succeeds</ProductButton>
+    </div>
+    <ProductPageLoad page={page} read={read} loadingLabel="Loading account">
+      {(answer) => <p>{answer}</p>}
+    </ProductPageLoad>
+    <div class="dinkster-actions">
+      <ProductRetryButton iconOnly onClick={() => page.load(read)} pending={page.pending()} />
+      <ProductButton icon={RotateCw}>Refresh</ProductButton>
+      <ProductButton icon={RotateCw}>Check again</ProductButton>
+    </div>
+    <p role="status">Attempts: {attempts()}</p>
+  </ProductSection>
+}
 
 export function PageLoadingGallery(props: { activity: string }) {
   const page = createPageLoad<[string, string]>()
@@ -40,6 +79,7 @@ export function PageLoadingGallery(props: { activity: string }) {
   }
   return (
     <>
+      <RetryGallery />
       <ProductSection title="Page loading">
         <p class="dinkster-description">
           The account and its settings arrive together. A quick read has no
@@ -91,7 +131,297 @@ export function PageLoadingGallery(props: { activity: string }) {
           )}
         </ProductPageAnswer>
       </ProductSection>
+      <ReservedAnswerGallery />
+      <RememberedListGallery />
+      <ProductSection title="Independent project sections">
+        <ProductProjectSection title="Workflows">
+          <Show when={page.value()} fallback={<ProductPanelMessage message={page.error() ? 'Could not read workflows' : 'Reading workflows'} />}>
+            <ProductTileGrid size="wide">
+              <ProductTile label="Evening study" caption="Evening study" empty={<>Workflow</>} onClick={() => {}} />
+              <ProductTile label="Lighting study" caption="Lighting study" empty={<>Workflow</>} onClick={() => {}} />
+              <ProductTile label="Material study" caption="Material study" empty={<>Workflow</>} onClick={() => {}} />
+            </ProductTileGrid>
+          </Show>
+        </ProductProjectSection>
+        <Show when={page.value()}><ProductProjectSection title="Latest outputs">
+          <ProductTileGrid size="narrow">
+            <ProductTile label="Evening result.png" disabled empty={<><span>Evening result.png</span>
+              <span>{page.error() ? undefined : 'Reading...'}</span></>} onClick={() => {}} />
+          </ProductTileGrid>
+          <ProductInlineProblem message={page.error() ? 'Could not check output files' : undefined}
+            onRetry={() => { void read(80) }} />
+        </ProductProjectSection></Show>
+      </ProductSection>
     </>
+  )
+}
+
+function RememberedListGallery() {
+  const owner = {}
+  const [visit, setVisit] = createSignal(0)
+  const [rows, setRows] = createSignal(1)
+  const List = () => {
+    const page = createPageLoad<readonly string[]>()
+    let fail = false
+    const read = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      if (fail) {
+        fail = false
+        throw new Error('Could not read entries')
+      }
+      return Array.from({ length: rows() }, (_, index) => `Entry ${index + 1}`)
+    }
+    void page.load(read)
+    return (
+      <ProductSettingsSection
+        title={
+          <>
+            Entries
+            <ProductPageRefreshProblem
+              page={page}
+              read={read}
+              message="Could not refresh"
+            />
+          </>
+        }
+      >
+        <ProductButton
+          onClick={() => {
+            fail = true
+            void page.load(read)
+          }}
+        >
+          Fail remembered refresh
+        </ProductButton>
+        <ProductPageLoad
+          page={page}
+          read={read}
+          feedback={page.value() === undefined}
+          reserve="list"
+          reserveKey={{ owner, key: 'entries' }}
+          initialReservation={
+            <ProductList label="Initial entries" variant="plain">
+              <For each={Array.from({ length: 5 }, (_, index) => index)}>
+                {(index) => <ProductListRow title={`Entry ${index + 1}`} />}
+              </For>
+            </ProductList>
+          }
+          presentation="inline"
+          arrival="none"
+          loadingLabel="Reading remembered entries"
+        >
+          {(entries) => (
+            <ProductList label="Remembered entries" variant="plain">
+              <For each={entries}>
+                {(entry) => <ProductListRow title={entry} />}
+              </For>
+            </ProductList>
+          )}
+        </ProductPageLoad>
+      </ProductSettingsSection>
+    )
+  }
+  return (
+    <ProductSection title="Remembered list height">
+      <div class="dinkster-actions">
+        <ProductButton
+          onClick={() => {
+            setRows(1)
+            setVisit(visit() + 1)
+          }}
+        >
+          Visit one entry
+        </ProductButton>
+        <ProductButton
+          onClick={() => {
+            setRows(5)
+            setVisit(visit() + 1)
+          }}
+        >
+          Visit five entries
+        </ProductButton>
+        <ProductButton
+          onClick={() => {
+            setRows(8)
+            setVisit(visit() + 1)
+          }}
+        >
+          Visit eight entries
+        </ProductButton>
+      </div>
+      <Show when={{ visit: visit() }} keyed>
+        {(current) => {
+          void current
+          return <List />
+        }}
+      </Show>
+      <p class="dinkster-metadata">Known content after the list</p>
+    </ProductSection>
+  )
+}
+
+export function ReservedAnswerGallery() {
+  const page = createPageLoad<readonly string[]>()
+  const [controlVisible, setControlVisible] = createSignal(false)
+  let reject = false
+  const read = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    if (reject) throw new Error('The entries could not be read.')
+    return [
+      'Image tools',
+      'Video tools',
+      'Local utilities',
+      'Model tools',
+      'Training tools',
+      'Other tools',
+    ]
+  }
+  return (
+    <ProductSection title="Reserved answers">
+      <p class="dinkster-description">
+        Lists keep their reserved places while answers arrive. Other sections
+        fit their content and use quiet read feedback. Refresh failures follow
+        the retained answer.
+      </p>
+      <div class="dinkster-actions">
+        <ProductButton
+          onClick={() => {
+            reject = false
+            void page.load(read)
+          }}
+        >
+          Read entries
+        </ProductButton>
+        <ProductButton
+          onClick={() => {
+            reject = true
+            void page.load(read)
+          }}
+        >
+          Fail to read entries
+        </ProductButton>
+      </div>
+      <ProductPageLoad
+        page={page}
+        read={read}
+        reserve="list"
+        arrival="none"
+        loadingLabel="Reading entries"
+      >
+        {(entries) => (
+          <ProductList label="Entries" variant="plain">
+            <For each={entries}>
+              {(entry) => <ProductListRow title={entry} />}
+            </For>
+          </ProductList>
+        )}
+      </ProductPageLoad>
+      <ProductReservedControl
+        layout="block"
+        visible={false}
+        fallback={
+          <ProductPageLoad
+            page={page}
+            read={read}
+            presentation="inline"
+            arrival="none"
+            loadingLabel="Reading action"
+          >
+            <ProductButton>Open entries</ProductButton>
+          </ProductPageLoad>
+        }
+      >
+        <div class="dinkster-stack">
+          <p class="dinkster-description">Entries are available.</p>
+          <div class="dinkster-actions">
+            <ProductButton>Open entries</ProductButton>
+            <ProductButton>Check entries</ProductButton>
+          </div>
+        </div>
+      </ProductReservedControl>
+      <ProductPageLoad
+        page={page}
+        read={read}
+        reserve="heading"
+        arrival="none"
+        loadingLabel="Reading heading"
+      >
+        <strong>Entries</strong>
+      </ProductPageLoad>
+      <ProductPageLoad
+        page={page}
+        read={read}
+        reserve="summary"
+        arrival="none"
+        loadingLabel="Reading summary"
+      >
+        {(entries) => <p class="dinkster-metadata">{entries.length} entries</p>}
+      </ProductPageLoad>
+      <ProductPageLoad
+        page={page}
+        read={read}
+        presentation="inline"
+        arrival="none"
+        loadingLabel="Reading section"
+      >
+        {(entries) => (
+          <ProductList label="Section entries" variant="plain">
+            <For each={entries}>
+              {(entry) => <ProductListRow title={entry} />}
+            </For>
+          </ProductList>
+        )}
+      </ProductPageLoad>
+      <p class="dinkster-metadata">This known text stays in place.</p>
+      <ProductProjectsView>
+        <ProductProjectFacts
+          label="Reserved project facts"
+          columns={[
+            [
+              { label: 'Folder', value: '/studio/models' },
+              {
+                label: 'Models',
+                value: 'On the Linux disk',
+                get visible() {
+                  return controlVisible()
+                },
+                note: (
+                  <ProductButton density="panel">Copy models</ProductButton>
+                ),
+              },
+            ],
+            [
+              {
+                label: 'Version',
+                value: '1.2',
+                reserveAction: true,
+                action: (
+                  <For each={controlVisible() ? [true] : []}>
+                    {() => (
+                      <ProductButton density="panel">
+                        Update to 2.0
+                      </ProductButton>
+                    )}
+                  </For>
+                ),
+              },
+            ],
+          ]}
+        />
+      </ProductProjectsView>
+      <div class="dinkster-actions">
+        <ProductButton onClick={() => setControlVisible(!controlVisible())}>
+          Show or hide action
+        </ProductButton>
+        <ProductReservedControl
+          visible={controlVisible()}
+          fallback="Waiting for action"
+        >
+          <ProductButton>Conditional action</ProductButton>
+        </ProductReservedControl>
+        <ProductButton>Known action</ProductButton>
+      </div>
+    </ProductSection>
   )
 }
 
@@ -129,7 +459,15 @@ export function ProjectLoadingGallery() {
                 {
                   label: 'Owner',
                   value: (
-                    <ProductPageAnswer page={page}>
+                    <ProductPageAnswer
+                      page={page}
+                      arrival="none"
+                      fallback={
+                        <span class="dinkster-metadata" role="status">
+                          Reading
+                        </span>
+                      }
+                    >
                       {(account) => account[0]}
                     </ProductPageAnswer>
                   ),
@@ -139,7 +477,15 @@ export function ProjectLoadingGallery() {
                 {
                   label: 'Email',
                   value: (
-                    <ProductPageAnswer page={page}>
+                    <ProductPageAnswer
+                      page={page}
+                      arrival="none"
+                      fallback={
+                        <span class="dinkster-metadata" role="status">
+                          Reading
+                        </span>
+                      }
+                    >
                       {(account) => account[1]}
                     </ProductPageAnswer>
                   ),

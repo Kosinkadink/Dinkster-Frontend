@@ -23,6 +23,8 @@
  */
 
 import type { GraphDef, LinkData } from './format/document.js'
+import { oncePerGraph } from './once-per-graph.js'
+import { boundaryItems, type BoundaryItem } from './format/document.js'
 import {
   isRerouteRef,
   isWidgetTapRef,
@@ -33,6 +35,7 @@ import {
   type RerouteId,
   type NodeId,
   type PortId,
+  type WidgetTapRef,
 } from './ids.js'
 import { inputsOf, outputsOf, type NodeSchema, type TypeExpr } from './schema/model.js'
 
@@ -54,13 +57,45 @@ export interface RerouteIndex {
   readonly netSourceOf: ReadonlyMap<string, PortRef>
 }
 
+/** The endpoint feeding a junction chain, retaining a field-value source as authored. */
+export function rerouteOutputSource(def: GraphDef, reroute: string): PortRef | WidgetTapRef | undefined {
+  const index = buildRerouteIndex(def)
+  const visited = new Set<string>()
+  let id = reroute
+  while (def.reroutes[id] !== undefined && !visited.has(id)) {
+    visited.add(id)
+    const from = index.driverOf.get(id)?.from
+    if (from === undefined) return undefined
+    if (!isRerouteRef(from)) return from
+    id = from.reroute
+  }
+  return undefined
+}
+
+/** The entering boundary slot feeding a junction chain, if no local node does. */
+export function rerouteBoundaryInput(def: GraphDef, reroute: string): BoundaryItem | undefined {
+  const index = buildRerouteIndex(def)
+  const visited = new Set<string>()
+  let id = reroute
+  while (def.reroutes[id] !== undefined && !visited.has(id)) {
+    visited.add(id)
+    const from = index.driverOf.get(id)?.from
+    if (from === undefined) return boundaryItems(def.boundary, 'inputs').find((item) =>
+      [item.binds, ...(item.alsoBinds ?? [])].some((binding) => binding.viaReroute === id))
+    if (!isRerouteRef(from)) return undefined
+    id = from.reroute
+  }
+  return undefined
+}
+
 /** Downstream input ports of a boundary-fed junction, in authored link order. */
 export function rerouteInputTargets(def: GraphDef, reroute: string): readonly PortRef[] | undefined {
   const index = buildRerouteIndex(def)
   const visit = (id: string, path: ReadonlySet<string>): PortRef[] | undefined => {
     if (!def.reroutes[id] || path.has(id)) return undefined
     const successors = index.successorsOf.get(id)
-    if (!successors?.length) return undefined
+    if (!successors?.length) return boundaryItems(def.boundary, 'outputs').some((item) => item.binds.viaReroute === id)
+      ? [] : undefined
     const next = new Set([...path, id])
     const targets: PortRef[] = []
     for (const link of successors) {
@@ -78,7 +113,9 @@ export function rerouteInputTargets(def: GraphDef, reroute: string): readonly Po
 }
 
 /** Build a {@link RerouteIndex} for one definition (single pass over links). */
-export function buildRerouteIndex(def: GraphDef): RerouteIndex {
+export const buildRerouteIndex: (def: GraphDef) => RerouteIndex = oncePerGraph(rerouteIndexOf, (index) => index)
+
+function rerouteIndexOf(def: GraphDef): RerouteIndex {
   const driverOf = new Map<string, LinkData>()
   const successorsOf = new Map<string, LinkData[]>()
   const inputDriverOf = new Map<string, LinkData>()
@@ -156,14 +193,16 @@ export function traceEndpoint(
       const key = `t:${portRefKey(ref)}`
       if (visited.has(key)) return { kind: 'tapCycle', node: current.node, input: current.tap }
       visited.add(key)
-      const driver = index?.inputDriverOf.get(portRefKey(ref)) ?? Object.values(def.links).find((l) =>
-        !isRerouteRef(l.to) && !isWidgetTapRef(l.to) && portRefKey(l.to) === portRefKey(ref))
+      // The index lists every driven input, so a miss in it is final.
+      const refKey = portRefKey(ref)
+      const driver = index ? index.inputDriverOf.get(refKey) : Object.values(def.links).find((l) =>
+        !isRerouteRef(l.to) && !isWidgetTapRef(l.to) && portRefKey(l.to) === refKey)
       if (driver) {
         lastLink = driver
         current = driver.from
         continue
       }
-      const source = index?.netSourceOf.get(portRefKey(ref)) ?? Object.values(def.nets).find((n) => n.sinks.some((s) => portRefKey(s) === portRefKey(ref)))?.source
+      const source = index ? index.netSourceOf.get(refKey) : Object.values(def.nets).find((n) => n.sinks.some((s) => portRefKey(s) === refKey))?.source
       if (source) return lastLink ? { kind: 'output', ref: source, lastLink } : { kind: 'output', ref: source }
       return lastLink ? { kind: 'tapValue', node: current.node, input: current.tap, lastLink } : { kind: 'tapValue', node: current.node, input: current.tap }
     }

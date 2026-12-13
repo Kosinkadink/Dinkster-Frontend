@@ -9,9 +9,17 @@ import VolumeX from 'lucide/dist/esm/icons/volume-x.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Circle from 'lucide/dist/esm/icons/circle.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Minus from 'lucide/dist/esm/icons/minus.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import X from 'lucide/dist/esm/icons/x.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import EllipsisVertical from 'lucide/dist/esm/icons/ellipsis-vertical.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Lock from 'lucide/dist/esm/icons/lock.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Link from 'lucide/dist/esm/icons/link.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Unlink from 'lucide/dist/esm/icons/unlink.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import KeyRound from 'lucide/dist/esm/icons/key-round.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
@@ -72,6 +80,8 @@ import Box from 'lucide/dist/esm/icons/box.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Crop from 'lucide/dist/esm/icons/crop.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Shapes from 'lucide/dist/esm/icons/shapes.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Columns2 from 'lucide/dist/esm/icons/columns-2.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import FolderOutput from 'lucide/dist/esm/icons/folder-output.mjs'
@@ -98,10 +108,69 @@ import Archive from 'lucide/dist/esm/icons/archive.mjs'
 import Unplug from 'lucide/dist/esm/icons/unplug.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Repeat from 'lucide/dist/esm/icons/repeat.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Workflow from 'lucide/dist/esm/icons/workflow.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import DraftingCompass from 'lucide/dist/esm/icons/drafting-compass.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Type from 'lucide/dist/esm/icons/type.mjs'
+import type { BoardItemKind } from '@dinkster/core'
 import type { ToolboxButton } from './toolbox.js'
 import { canvasPaintTokens } from './tokens.js'
 
 export type IconNode = readonly (readonly [string, Readonly<Record<string, string>>])[]
+
+/** The Repeat choice mark, shared by the wall button and its choices. */
+export function paintRepeatChoice(ctx: CanvasRenderingContext2D, value: string, x: number, y: number, width: number, color: string): void {
+  const paint = canvasPaintTokens.region
+  ctx.save()
+  ctx.strokeStyle = color
+  ctx.lineWidth = paint.glyphStroke
+  ctx.lineCap = 'butt'
+  const leftMany = value === 'element' || value === 'flatten' || value === 'last'
+  const rightMany = value === 'gather' || value === 'compact' || value === 'flatten'
+  const middle = x + width / 2
+  const line = (x1: number, y1: number, x2: number, y2: number): void => {
+    ctx.beginPath()
+    ctx.moveTo(x1, y1)
+    ctx.lineTo(x2, y2)
+    ctx.stroke()
+  }
+  if (value === 'broadcast') line(x + paint.markInset, y, x + width - paint.markInset, y)
+  else {
+    const gap = paint.markLineGap
+    line(middle, y - gap, middle, y + gap)
+    for (const side of ['left', 'right'] as const) {
+      const many = side === 'left' ? leftMany : rightMany
+      for (const level of many ? [-1, 0, 1] : [0]) {
+        ctx.save()
+        if (value === 'last' && side === 'left' && level < 1) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
+        if (value === 'compact' && side === 'right' && level === 0) ctx.setLineDash([paint.glyphStroke, paint.glyphStroke])
+        const edge = side === 'left' ? x + paint.markInset : x + width - paint.markInset
+        if (value === 'last' && side === 'left' && level === 1) {
+          ctx.beginPath()
+          ctx.moveTo(edge, y + gap)
+          ctx.lineTo(middle - paint.markInset, y + gap)
+          ctx.lineTo(middle - paint.markInset, y)
+          ctx.lineTo(middle, y)
+          ctx.stroke()
+        } else line(edge, y + level * gap, side === 'left' && value === 'last'
+          ? middle - paint.markInset : middle, y + level * gap)
+        ctx.restore()
+      }
+    }
+  }
+  ctx.restore()
+}
+
+export const BOARD_MINIMAP_ICONS: Record<Exclude<BoardItemKind, 'section'>, IconNode> = {
+  workflow: Workflow,
+  blueprint: DraftingCompass,
+  picture: Image,
+  video: Film,
+  sound: AudioLines,
+  note: Type,
+}
 
 /**
  * The subgraph icon in Lucide's 24-unit element form, so DOM menus draw the
@@ -152,6 +221,7 @@ const ICONS: Record<NonNullable<ToolboxButton['icon']>, IconNode> = {
   camera: Camera,
   box: Box,
   crop: Crop,
+  shapes: Shapes,
   'columns-2': Columns2,
   'folder-output': FolderOutput,
   film: Film,
@@ -176,6 +246,10 @@ const ICONS: Record<NonNullable<ToolboxButton['icon']>, IconNode> = {
   ],
   'trash-2': Trash2,
   circle: Circle,
+  // The outlined circle; 'circle' paints a filled dot.
+  ring: Circle,
+  minus: Minus,
+  x: X,
   'ellipsis-vertical': EllipsisVertical,
   'folder-open': FolderOpen,
   group: Group,
@@ -193,6 +267,8 @@ const ICONS: Record<NonNullable<ToolboxButton['icon']>, IconNode> = {
   unplug: Unplug,
   repeat: Repeat,
   lock: Lock,
+  link: Link,
+  unlink: Unlink,
 }
 
 /** Whether a name from outside the canvas, such as an extension badge's icon, is one the canvas paints. */
@@ -250,7 +326,7 @@ export function paintSeedModeIcon(
 }
 
 /** Paint Lucide's 24px SVG node data, `size` pixels square at (x, y). */
-export function paintIconNodes(ctx: CanvasRenderingContext2D, nodes: IconNode, x: number, y: number, size: number, color: string): void {
+export function paintIconNodes(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, nodes: IconNode, x: number, y: number, size: number, color: string): void {
   const scale = size / canvasPaintTokens.icon.viewBoxSize
   ctx.save()
   ctx.translate(x, y)

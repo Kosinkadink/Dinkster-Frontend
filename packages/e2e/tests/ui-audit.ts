@@ -14,8 +14,8 @@ export interface LayoutFinding {
 }
 
 /** Audit every interactive element inside rootSelector. */
-export function auditLayout(page: Page, rootSelector: string): Promise<LayoutFinding[]> {
-  return page.evaluate((selector) => {
+export function auditLayout(page: Page, rootSelector: string, numberHitWidth?: number): Promise<LayoutFinding[]> {
+  return page.evaluate(({ selector, numberHitWidth }) => {
     const findings: { element: string; finding: string }[] = []
     const describe = (el: Element): string => {
       const tag = el.tagName.toLowerCase()
@@ -72,7 +72,13 @@ export function auditLayout(page: Page, rootSelector: string): Promise<LayoutFin
 
     const interactive = Array.from(root.querySelectorAll('button, select, input, textarea, [role=option], [role=listbox]'))
     const visible: { el: Element; raw: DOMRect; clipped: DOMRect }[] = []
-    for (const el of interactive) {
+    for (const control of interactive) {
+      const controlStyle = getComputedStyle(control)
+      // Clipped native inputs use their visible labels as the hit target.
+      const label = control instanceof HTMLInputElement &&
+        (controlStyle.clip !== 'auto' || controlStyle.clipPath !== 'none') && control.clientWidth <= 1 && control.clientHeight <= 1
+        ? control.labels?.[0] : undefined
+      const el = label !== undefined && root.contains(label) ? label : control
       const style = getComputedStyle(el)
       if (style.display === 'none' || style.visibility === 'hidden') continue
       const raw = el.getBoundingClientRect()
@@ -86,15 +92,30 @@ export function auditLayout(page: Page, rootSelector: string): Promise<LayoutFin
         if (raw.width < 100) findings.push({ element: describe(el), finding: `list surface is a ${Math.round(raw.width)}px sliver (minimum 100px)` })
         continue
       }
-      // Every control must be large enough to read and hit.
-      if (raw.width < 24) findings.push({ element: describe(el), finding: `control is ${Math.round(raw.width)}px wide (minimum 24px)` })
+      // A fitted canvas number input draws only its text; the closed row's
+      // value area opens the editor. Its measured pointer target supplies
+      // the width check without changing drawn-control geometry audits.
+      const canvasNumber = control.matches('.widget-in-row-field:is([data-editor-mode="INT"], [data-editor-mode="FLOAT"]) input')
+      const hitWidth = canvasNumber && numberHitWidth !== undefined ? numberHitWidth : raw.width
+      if (hitWidth < 24) findings.push({ element: describe(el), finding: `control is ${Math.round(hitWidth)}px wide (minimum 24px)` })
       if (raw.height < 16) findings.push({ element: describe(el), finding: `control is ${Math.round(raw.height)}px tall (minimum 16px)` })
       // And single-line controls must not be stretched into blocks. Options
       // (tiles) and textareas are legitimately tall.
-      const tag = el.tagName.toLowerCase()
-      const singleLine = tag === 'select' || tag === 'button' || (tag === 'input' && (el as HTMLInputElement).type !== 'file')
+      const tag = control.tagName.toLowerCase()
+      const singleLine = tag === 'select' || tag === 'button' || (tag === 'input' && (control as HTMLInputElement).type !== 'file')
       if (role !== 'option' && singleLine && raw.height > 48) {
-        findings.push({ element: describe(el), finding: `control stretched to ${Math.round(raw.height)}px tall (maximum 48px)` })
+        const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        const rects: DOMRect[] = []
+        while (text.nextNode()) {
+          const node = text.currentNode
+          if (!node.textContent?.trim() || getComputedStyle(node.parentElement!).visibility === 'hidden') continue
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          rects.push(...Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0))
+        }
+        rects.sort((a, b) => a.top - b.top)
+        const multiline = rects.length > 0 && rects.some((rect) => rect.top >= rects[0]!.bottom)
+        if (!multiline) findings.push({ element: describe(el), finding: `control stretched to ${Math.round(raw.height)}px tall (maximum 48px)` })
       }
     }
 
@@ -111,5 +132,5 @@ export function auditLayout(page: Page, rootSelector: string): Promise<LayoutFin
       }
     }
     return findings
-  }, rootSelector)
+  }, { selector: rootSelector, numberHitWidth })
 }

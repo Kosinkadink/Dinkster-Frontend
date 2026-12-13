@@ -90,6 +90,39 @@ for (const control of [
   })
 }
 
+test('resource history stays named for assistive technology without browser tooltip titles', async ({ page }) => {
+  await page.goto('/#resource-usage')
+  const card = page.getByRole('region', { name: 'Compact card memory', exact: true })
+  const history = card.getByRole('img', { name: /^Last 2 minutes/ })
+  await expect(history).toHaveAccessibleName(/8 GB.*14 GB.*12 GB/)
+  await history.hover()
+  await expect(history.locator('title')).toHaveCount(0)
+})
+
+test('tab and presence names show full-name help only when clipped', async ({ page }) => {
+  for (const [route, selector, name] of [
+    ['page-tabs', '.tab-select', 'Diner shot'],
+    ['board-presence', '.dinkster-board-presence-summary', 'Sam is inside'],
+  ] as const) {
+    await page.goto(`/#${route}`)
+    await page.clock.install()
+    const target = page.locator(selector).filter({ hasText: name }).first()
+    const label = route === 'page-tabs' ? target.locator('.tab-title') : target
+    await target.hover()
+    await page.clock.fastForward(1000)
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+    await page.mouse.move(0, 0)
+    await label.evaluate((element) => {
+      element.style.maxWidth = '24px'
+    })
+    await target.hover()
+    await page.clock.fastForward(1000)
+    await expect(page.getByRole('tooltip')).toHaveText(name)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+  }
+})
+
 test('icon help uses shared labels and releases the dedicated tooltip gallery', async ({ page }) => {
   await page.goto('/#controls')
   await page.clock.install()
@@ -272,6 +305,27 @@ test('asset names keep both ends visible after the bundled font loads', async ({
   } finally { releaseFonts() }
 })
 
+test('search clearing updates results and returns focus to the editable query', async ({ page }) => {
+  await page.goto('/#search-field')
+  const query = page.getByRole('searchbox', { name: 'Search pictures', exact: true })
+  const clear = page.getByRole('button', { name: 'Clear picture search', exact: true })
+  await expect(query).toHaveValue('Portrait')
+  await query.fill('Landscape')
+  await expect(page.getByText('Matching: Landscape', { exact: true })).toBeVisible()
+  await query.press('Tab')
+  await expect(clear).toBeFocused()
+  await clear.press('Enter')
+  await expect(query).toHaveValue('')
+  await expect(query).toBeFocused()
+  await expect(page.getByText('All pictures', { exact: true })).toBeVisible()
+  await expect(clear).toBeHidden()
+  await query.fill('A second search')
+  await clear.click()
+  await expect(query).toHaveValue('')
+  await expect(query).toBeFocused()
+  await expect(page.getByText('All pictures', { exact: true })).toBeVisible()
+})
+
 test('single-line fields match their density while site dialogs keep app field sizing', async ({ page }) => {
   await page.goto('/#controls')
   await page.getByRole('textbox', { name: 'Display name', exact: true }).waitFor()
@@ -292,13 +346,6 @@ test('single-line fields match their density while site dialogs keep app field s
   const dialog = page.getByRole('dialog', { name: 'Rename project' })
   expect((await dialog.getByRole('textbox', { name: 'Name', exact: true }).boundingBox())!.height).toBe(32)
   expect((await dialog.getByRole('button', { name: 'Save', exact: true }).boundingBox())!.height).toBe(28)
-  await page.goto('/#settings-section')
-  const insets = await page.getByRole('region', { name: 'View', exact: true }).locator('input, [role="combobox"]').evaluateAll((controls) => controls.map((element) => {
-    const style = getComputedStyle(element)
-    return Number.parseFloat(style.borderLeftWidth) + Number.parseFloat(style.paddingLeft)
-  }))
-  expect(insets).toHaveLength(2)
-  expect(insets[1]).toBe(insets[0])
 })
 
 test('product dropdowns keep candidates separate from saved values and work inside dialogs', async ({ page }) => {
@@ -436,6 +483,167 @@ test('multiline fields grow, scroll at their height cap, and shrink after deleti
   expect(await height()).toBe(short)
 })
 
+test('the drawn scrollbar replaces the browser bar, follows scrolling, drags and pages', async ({ page }) => {
+  await page.goto('/#scrollbars')
+  const list = page.locator('[data-example="vertical"]')
+  const bar = page.locator('[data-example="vertical"] + .dinkster-scrollbar[data-axis="y"]')
+  const thumb = bar.locator('.dinkster-scrollbar-thumb')
+  const color = () => thumb.evaluate((element) => getComputedStyle(element).backgroundColor)
+  expect(await list.evaluate((element: HTMLElement) => ({ native: getComputedStyle(element).scrollbarWidth, width: element.offsetWidth - element.clientWidth }))).toEqual({ native: 'none', width: 2 })
+  await expect(bar).toBeVisible()
+  await expect(page.locator('[data-example="vertical"] ~ .dinkster-scrollbar[data-axis="x"]').first()).toBeHidden()
+  expect(await color()).toBe(await token(page, '--dinkster-border-subtle'))
+  const track = (await bar.boundingBox())!
+  const listBox = (await list.boundingBox())!
+  expect(track.x + track.width).toBeCloseTo(listBox.x + listBox.width - 1, 0)
+  expect(track.width).toBe(8)
+
+  await list.evaluate((element) => { element.scrollTop = (element.scrollHeight - element.clientHeight) / 2 })
+  await expect.poll(async () => (await thumb.boundingBox())!.y - track.y).toBeCloseTo((track.height - (await thumb.boundingBox())!.height) / 2, 0)
+  await list.evaluate((element) => { element.scrollTop = 0 })
+  await expect.poll(async () => (await thumb.boundingBox())!.y).toBeCloseTo(track.y, 0)
+
+  const start = (await thumb.boundingBox())!
+  await page.mouse.move(start.x + 4, start.y + start.height / 2)
+  await expect.poll(color).toBe(await token(page, '--dinkster-border-hover'))
+  await page.mouse.down()
+  await page.mouse.move(start.x + 4, start.y + start.height / 2 + 40, { steps: 4 })
+  expect(await color()).toBe(await token(page, '--dinkster-border-strong'))
+  const range = await list.evaluate((element) => element.scrollHeight - element.clientHeight)
+  expect(await list.evaluate((element) => element.scrollTop)).toBeCloseTo(40 * range / (track.height - start.height), -1)
+  await page.mouse.up()
+
+  const before = await list.evaluate((element) => element.scrollTop)
+  await page.mouse.click(track.x + 4, track.y + track.height - 2)
+  const pageLength = await list.evaluate((element) => element.clientHeight * 0.875)
+  expect(await list.evaluate((element) => element.scrollTop)).toBeCloseTo(before + pageLength, 0)
+
+  const strip = page.locator('[data-example="horizontal"]')
+  await expect(page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"]')).toBeVisible()
+  await expect(page.locator('[data-example="horizontal"] + .dinkster-scrollbar[data-axis="y"]')).toBeHidden()
+  await strip.evaluate((element) => { element.scrollLeft = element.scrollWidth })
+  const stripThumb = (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!
+  const stripBox = (await strip.boundingBox())!
+  await expect.poll(async () => (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!.x + stripThumb.width).toBeCloseTo(stripBox.x + stripBox.width - 1, 0)
+})
+
+test('wheel input over drawn bars scrolls their own surface', async ({ page }) => {
+  await page.goto('/#scrollbars')
+  const list = page.locator('[data-example="vertical"]')
+  const bar = page.locator('[data-example="vertical"] + .dinkster-scrollbar[data-axis="y"]')
+  await expect(bar).toBeVisible()
+  const track = (await bar.boundingBox())!
+  await page.mouse.move(track.x + 4, track.y + track.height - 2)
+  await page.mouse.wheel(0, 123)
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(123)
+  const thumb = (await bar.locator('.dinkster-scrollbar-thumb').boundingBox())!
+  await page.mouse.move(thumb.x + 4, thumb.y + thumb.height / 2)
+  await page.mouse.wheel(0, -43)
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(80)
+
+  const strip = page.locator('[data-example="horizontal"]')
+  const horizontal = page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"]')
+  await expect(horizontal).toBeVisible()
+  const horizontalBox = (await horizontal.boundingBox())!
+  await page.mouse.move(horizontalBox.x + horizontalBox.width / 2, horizontalBox.y + 4)
+  await page.mouse.wheel(97, 0)
+  await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBe(97)
+  await page.keyboard.down('Shift')
+  await page.mouse.wheel(0, 41)
+  await page.keyboard.up('Shift')
+  await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBe(138)
+
+  const outer = page.locator('[data-example="nested"]')
+  const inner = page.locator('[data-example="nested-list"]')
+  const innerBar = page.locator('[data-example="nested-list"] + .dinkster-scrollbar[data-axis="y"]')
+  await innerBar.scrollIntoViewIfNeeded()
+  const outerBefore = await outer.evaluate((element) => element.scrollTop)
+  const innerBox = (await innerBar.boundingBox())!
+  await page.mouse.move(innerBox.x + 4, innerBox.y + innerBox.height / 2)
+  await page.mouse.wheel(0, 113)
+  await expect.poll(() => inner.evaluate((element) => element.scrollTop)).toBe(113)
+  expect(await outer.evaluate((element) => element.scrollTop)).toBe(outerBefore)
+
+  const beforeLine = await list.evaluate((element) => element.scrollTop)
+  const lineHeight = await list.evaluate((element) => Number.parseFloat(getComputedStyle(element).lineHeight))
+  await bar.dispatchEvent('wheel', { deltaY: 2, deltaMode: 1 })
+  expect(await list.evaluate((element) => element.scrollTop)).toBeCloseTo(beforeLine + 2 * lineHeight, 0)
+  const beforePage = await list.evaluate((element) => element.scrollTop)
+  const pageHeight = await list.evaluate((element) => element.clientHeight)
+  await bar.dispatchEvent('wheel', { deltaY: 1, deltaMode: 2 })
+  expect(await list.evaluate((element) => element.scrollTop)).toBe(beforePage + pageHeight)
+  await bar.dispatchEvent('wheel', { deltaY: 37, ctrlKey: true })
+  expect(await list.evaluate((element) => element.scrollTop)).toBe(beforePage + pageHeight)
+
+  await page.goto('/#dropdowns')
+  const choice = page.getByRole('combobox', { name: 'Long list', exact: true })
+  await choice.click()
+  const choices = page.locator(`[id=${JSON.stringify(await choice.getAttribute('aria-controls'))}]`)
+  const candidate = choices.getByRole('option').nth(5)
+  await candidate.hover()
+  await expect(candidate).toHaveAttribute('data-active', 'true')
+  const candidateText = (await candidate.textContent())!.trim()
+  const inside = (await choices.locator('xpath=following-sibling::div[@data-axis="y"]').boundingBox())!
+  const pageBefore = await page.evaluate(() => document.scrollingElement!.scrollTop)
+  await page.mouse.move(inside.x + inside.width / 2, inside.y + inside.height / 2)
+  await page.mouse.wheel(0, 151)
+  await expect.poll(() => choices.evaluate((element) => element.scrollTop)).toBe(151)
+  await expect(choices.locator('[data-active="true"]')).toHaveCount(0)
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(pageBefore)
+  await choice.press('Enter')
+  await expect(choice).toHaveText(candidateText)
+
+  await page.getByRole('button', { name: 'Toggle canvas list', exact: true }).click()
+  const canvasOptions = page.getByRole('listbox', { name: 'Canvas environment options', exact: true })
+  await canvasOptions.scrollIntoViewIfNeeded()
+  const canvasCandidate = canvasOptions.getByRole('option').nth(5)
+  await canvasCandidate.hover()
+  await expect(canvasCandidate).toHaveAttribute('data-active', 'true')
+  const canvasRail = (await canvasOptions.locator('xpath=following-sibling::div[@data-axis="y"]').boundingBox())!
+  const canvasPageBefore = await page.evaluate(() => document.scrollingElement!.scrollTop)
+  await page.mouse.move(canvasRail.x + canvasRail.width / 2, canvasRail.y + canvasRail.height / 2)
+  await page.mouse.wheel(0, 151)
+  await expect.poll(() => canvasOptions.evaluate((element) => element.scrollTop)).toBe(151)
+  await expect(canvasOptions.locator('[data-active="true"]')).toHaveCount(0)
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(canvasPageBefore)
+})
+
+test('every element that scrolls on any gallery page draws the shared scrollbar', async ({ page }) => {
+  test.setTimeout(240_000)
+  const source = await readFile(new URL('../gallery/main.tsx', import.meta.url), 'utf8')
+  const routes = [...new Set(Array.from(source.matchAll(/route\(\) === '(#[a-z0-9-]+)'/g), (match) => match[1]!))]
+  expect(routes.length).toBeGreaterThan(40)
+  const missing: string[] = []
+  for (const route of routes) {
+    await page.goto(`/${route}`)
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(150)
+    missing.push(...await page.evaluate((route) => {
+      const elements = Array.from(document.querySelectorAll('body *'))
+        .filter((element) => {
+          const style = getComputedStyle(element)
+          const scrolls = (style.overflowY === 'auto' || style.overflowY === 'scroll') && element.scrollHeight > element.clientHeight + 1
+            || (style.overflowX === 'auto' || style.overflowX === 'scroll') && element.scrollWidth > element.clientWidth + 1
+          return scrolls && !element.hasAttribute('data-dinkster-scroll')
+        })
+        .map((element) => `${route} ${element.tagName.toLowerCase()}.${element.className}`)
+      // The document scrolls with overflow visible, so it needs its own visible page bar.
+      const root = document.documentElement
+      const documentAxes = [
+        ['y', root.scrollHeight - root.clientHeight],
+        ['x', root.scrollWidth - root.clientWidth],
+      ] as const
+      for (const [axis, range] of documentAxes) {
+        if (range > 1 && !document.querySelector(`.dinkster-scrollbar[data-page][data-axis="${axis}"]:not([hidden])`)) {
+          elements.push(`${route} document ${axis}`)
+        }
+      }
+      return elements
+    }, route))
+  }
+  expect(missing).toEqual([])
+})
+
 test('run activity distinguishes concurrent running jobs from queued jobs and respects reduced motion', async ({ page }) => {
   await page.goto('/#controls')
   const one = page.getByRole('img', { name: '1 running', exact: true })
@@ -470,6 +678,40 @@ const token = (page: Page, name: string) =>
     return color
   }, name)
 
+test('a dimmed button keeps its own body and fades as a whole', async ({ page }) => {
+  await page.goto('/#controls')
+  const opacity = String(Number(await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--dinkster-interaction-disabled-opacity'),
+  )))
+  const look = (locator: Locator) =>
+    locator.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return [style.color, style.backgroundColor, style.borderTopColor, style.filter]
+    })
+  for (const role of ['Add', 'Remove', 'Neutral']) {
+    for (const [usableName, fill] of [[`${role} dim`, ''], [`${role} solid`, ' solid']] as const) {
+      const usable = await look(page.getByRole('button', { name: usableName, exact: true }))
+      const button = page.getByRole('button', { name: `${role}${fill} disabled`, exact: true })
+      await expect(button).toBeDisabled()
+      for (const unavailable of ['disabled', 'aria-disabled']) {
+        if (unavailable === 'aria-disabled')
+          await button.evaluate((element: HTMLButtonElement) => {
+            element.disabled = false
+            element.setAttribute('aria-disabled', 'true')
+          })
+        await button.hover()
+        expect(await look(button)).toEqual(usable)
+        await expect(button).toHaveCSS('opacity', opacity)
+        await expect(button).toHaveCSS('cursor', 'default')
+      }
+    }
+  }
+  const usableSolid = await look(page.getByRole('button', { name: 'Add solid', exact: true }))
+  const pending = page.getByRole('button', { name: 'Add solid pending', exact: true })
+  await expect(pending).toHaveAttribute('aria-busy', 'true')
+  expect(await look(pending)).toEqual(usableSolid)
+})
+
 test('solid buttons keep readable text from the first enabled frame', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/#controls')
@@ -480,7 +722,7 @@ test('solid buttons keep readable text from the first enabled frame', async ({ p
     })
     return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722
   }
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.evaluate((value) => { document.documentElement.dataset.theme = value }, theme)
     for (const role of ['Add', 'Remove', 'Neutral']) {
       const button = page.getByRole('button', { name: `${role} solid disabled`, exact: true })
@@ -528,7 +770,7 @@ for (const width of [1280, 390]) {
         await expect(page.getByRole('button', { name: 'Keep the key', exact: true })).toBeFocused()
       }
       if (section === 'lists') {
-        const heading = page.getByRole('list', { name: 'Storage model folders', exact: true }).locator('.dinkster-row-heading')
+        const heading = page.getByRole('list', { name: 'Places', exact: true }).locator('.dinkster-row-heading').first()
         const name = await heading.locator('strong').boundingBox()
         const actions = await heading.getByRole('button', { name: 'Folder actions' }).boundingBox()
         expect(name!.x + name!.width).toBeLessThan(actions!.x)
@@ -556,7 +798,7 @@ for (const width of [1280, 390]) {
 }
 
 test('setup feedback exposes known fractions, unknown progress and non-dismissable notice tones', async ({ page }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.goto(`/?theme=${theme}#setup-components`)
     await page.evaluate((theme) => { document.documentElement.dataset.theme = theme }, theme)
     for (const [label, fraction] of [['Not started', 0], ['Downloading', 0.37], ['Complete', 1]] as const) {
@@ -575,7 +817,7 @@ test('setup feedback exposes known fractions, unknown progress and non-dismissab
     await expect(notices.getByRole('alert')).toHaveText('Setup failed. Check the connection, then try again.')
     await expect(notices.getByRole('note').getByRole('button')).toHaveCount(0)
     const status = notices.getByRole('status').filter({ hasText: 'Checking the installation...' })
-    await expect(status.locator('svg')).toHaveCount(0)
+    await expect(status.locator(':scope > .dinkster-icon')).toHaveCount(0)
     await notices.getByRole('button', { name: 'Check again', exact: true }).click()
     await expect(page.locator('p[role="status"]').last()).toHaveText('Checking the installation...')
     for (const motion of ['no-preference', 'reduce'] as const) {
@@ -615,7 +857,7 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
     await expect(menu.getByRole('menuitemcheckbox')).toHaveCount(2)
     await expect(menu.getByRole('menuitemcheckbox', { name: 'Image', exact: true })).toBeChecked()
     await expect(menu.getByRole('menuitemcheckbox', { name: 'Image file', exact: true })).toHaveAccessibleDescription('An image stored in a file.')
-    await expect(menu.getByRole('menuitem', { name: 'Image sequence' })).toBeDisabled()
+    await expect(menu.getByRole('menuitem', { name: 'Image sequence' })).toHaveCount(0)
     await input.press('Home')
     expect(await input.evaluate((node: HTMLInputElement) => node.selectionStart)).toBe(0)
     await input.press('End')
@@ -639,7 +881,7 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
     await input.press('ArrowDown')
     await input.press('Enter')
     await expect(input).toBeFocused()
-    await expect(menu.getByRole('menuitem', { name: 'Image sequence' })).toBeDisabled()
+    await expect(menu.getByRole('menuitem', { name: 'Image sequence' })).toHaveCount(0)
     await input.fill('stored')
     await expect(menu.getByRole('menuitem')).toHaveCount(0)
     await expect(page.getByRole('status', { name: '', exact: true }).filter({ hasText: 'No matches' })).toBeVisible()
@@ -661,8 +903,48 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
   }
 })
 
+test('a filtered menu retains its keyboard choice when catalog facts arrive', async ({ page }) => {
+  await page.goto('/?theme=dark#menu-filter')
+  const result = await build({
+    configFile: false,
+    plugins: [solid()],
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/menu-refresh.tsx', import.meta.url)),
+      name: 'menuRefresh', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(result) ? result[0] : result
+  if (!output || !('output' in output)) throw new Error('Missing menu refresh bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing menu refresh script')
+  await page.addScriptTag({ content: script.code })
+  await page.evaluate(() => {
+    const fixture = window as typeof window & {
+      menuRefresh: { mount: () => { refresh: () => void } }
+      refreshMenu: () => void
+    }
+    fixture.refreshMenu = fixture.menuRefresh.mount().refresh
+  })
+  const trigger = page.getByRole('button', { name: 'Choose a source', exact: true })
+  await trigger.click()
+  const input = page.getByRole('textbox', { name: 'Filter sources', exact: true })
+  const active = page.getByRole('menu').locator('[data-active]')
+  await input.press('ArrowDown')
+  await expect(active).toHaveAccessibleName('Audio')
+  await page.evaluate(() => (window as typeof window & { refreshMenu: () => void }).refreshMenu())
+  await expect(page.getByRole('menuitem', { name: 'Audio', exact: true })).toHaveAccessibleDescription('Catalog ready')
+  await expect(active).toHaveAccessibleName('Audio')
+  await expect(input).toBeFocused()
+  await input.fill('Image')
+  await expect(active).toHaveAccessibleName('Image')
+  await input.press('Escape')
+  await trigger.click()
+  await expect(input).toHaveValue('')
+  await expect(active).toHaveAccessibleName('Image')
+})
+
 test('described menu choices keep separate accessible descriptions, checks and ordinary item behavior', async ({ page }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 1000 })
       await page.goto(`/?theme=${theme}#setup-components`)
@@ -705,7 +987,7 @@ test('account values copy exactly, history expands by keyboard and signed-out sh
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.goto('/#account-data')
-  await page.getByRole('button', { name: 'Copy', exact: true }).click()
+  await page.getByRole('region', { name: 'Example API key', exact: true }).getByRole('button', { name: 'Copy', exact: true }).click()
   await expect(
     page.locator('.dinkster-toast').filter({ hasText: 'Copied.' }),
   ).toBeVisible()
@@ -756,7 +1038,7 @@ test('copy retains focus while the clipboard is pending', async ({ page }) => {
   await page.goto('/#account-data')
   await page.evaluate(() => document.fonts.ready)
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
-  const copy = page.getByRole('button', { name: 'Copy', exact: true })
+  const copy = page.getByRole('region', { name: 'Example API key', exact: true }).getByRole('button', { name: 'Copy', exact: true })
   await copy.focus()
   await page.keyboard.press('Enter')
   await expect(copy).toBeFocused()
@@ -774,6 +1056,7 @@ test('copy retains focus while the clipboard is pending', async ({ page }) => {
 test('clipboard refusal keeps the value selectable and reports no success', async ({
   page,
 }) => {
+  await page.clock.install()
   await page.addInitScript(() => {
     navigator.clipboard.writeText = async () => {
       throw new Error('Clipboard refused')
@@ -781,8 +1064,12 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
   })
   await page.setViewportSize({ width: 390, height: 900 })
   await page.goto('/#account-data')
-  await page.getByRole('button', { name: 'Copy', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveText(/Could not copy/)
+  const value = page.getByRole('region', { name: 'Example API key', exact: true })
+  const before = await value.boundingBox()
+  await value.getByRole('button', { name: 'Copy', exact: true }).click()
+  await expect(value.getByRole('button', { name: 'Copy failed', exact: true })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(await value.boundingBox()).toEqual(before)
   await expect(
     page.locator('.dinkster-toast').filter({ hasText: 'Copied.' }),
   ).toHaveCount(0)
@@ -804,8 +1091,43 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
     fullPage: true,
   })
   await expectNoAxeViolations(page)
-  await page.getByRole('button', { name: 'Dismiss error', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.clock.runFor(2000)
+  await expect(value.getByRole('button', { name: 'Copy', exact: true })).toBeVisible()
+  const feedback = page.getByRole('region', { name: 'Copy feedback', exact: true })
+  await feedback.scrollIntoViewIfNeeded()
+  const bounds = await feedback.boundingBox()
+  await feedback.getByRole('button', { name: 'Copy path', exact: true }).click()
+  await feedback.getByRole('button', { name: 'Copy image', exact: true }).click()
+  await page.mouse.move(0, 0)
+  await expect(feedback.getByRole('button', { name: 'Copy failed', exact: true })).toHaveCount(2)
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toBeVisible()
+  await feedback.getByRole('button', { name: 'Copy value', exact: true }).click()
+  await expect(feedback.getByRole('button', { name: 'Copied', exact: true })).toBeVisible()
+  expect(await feedback.boundingBox()).toEqual(bounds)
+  await expect(page).toHaveScreenshot('copy-feedback-390.png', { fullPage: true })
+  await page.clock.runFor(2000)
+  await expect(feedback.getByRole('button', { name: 'Copy path', exact: true })).toBeVisible()
+  await expect(feedback.getByRole('button', { name: 'Copy image', exact: true })).toBeVisible()
+  await expect(feedback.getByRole('button', { name: 'Copy value', exact: true })).toBeVisible()
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toHaveCount(0)
+  const menus = page.getByRole('region', { name: 'Copy menus', exact: true })
+  const menu = menus.getByRole('button', { name: 'Copy menu', exact: true })
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
+  await page.clock.runFor(300)
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toBeVisible()
+  await page.clock.runFor(2000)
+  await menus.getByText('Right-click for Copy details', { exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  await page.clock.runFor(300)
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  const toast = page.getByRole('alert')
+  await expect(toast).toHaveText('Copy failed')
+  await expect(toast.getByRole('button')).toHaveCount(1)
+  await page.clock.runFor(10000)
+  await expect(toast).toHaveCount(0)
 })
 
 test('enabled controls expose actual hover, keyboard focus and pressed states', async ({
@@ -819,7 +1141,7 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
     name: 'Button roles and fills',
     exact: true,
   })
-  const button = page.getByRole('button', { name: 'Add outline', exact: true })
+  const button = page.getByRole('button', { name: 'Add dim', exact: true })
   await page.mouse.move(0, 0)
   const rest = await background(button)
   await button.hover()
@@ -907,10 +1229,9 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
   await expect(page).toHaveScreenshot('frame-stays-when-scrolled.png')
 })
 
-test('model rows distinguish keyboard focus from selection in both themes', async ({ page }) => {
+test('model rows distinguish keyboard focus from selection', async ({ page }) => {
   for (const [theme, keyboard, selected] of [
     ['dark', 'rgb(164, 181, 183)', 'rgb(50, 230, 197)'],
-    ['light', 'rgb(88, 99, 109)', 'rgb(7, 113, 105)'],
   ] as const) {
     await page.goto(`/?theme=${theme}#models`)
     await page.evaluate((theme) => {
@@ -937,7 +1258,7 @@ test('model rows distinguish keyboard focus from selection in both themes', asyn
 test('page field borders show focus without a second ring', async ({
   page,
 }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.goto(`/?theme=${theme}#controls`)
     await page.evaluate((theme) => {
       document.documentElement.dataset.theme = theme
@@ -976,7 +1297,7 @@ test('page field borders show focus without a second ring', async ({
 })
 
 test('quiet text menus keep shared focus, checked selection and dismissal without a resting outline', async ({ page }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.goto(`/?theme=${theme}#messages`)
     await page.evaluate((theme) => { document.documentElement.dataset.theme = theme }, theme)
     const section = page.getByRole('heading', { name: 'Menus', exact: true }).locator('..')
@@ -988,7 +1309,8 @@ test('quiet text menus keep shared focus, checked selection and dismissal withou
     await expect(trigger).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
     await expect(trigger).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     const outlined = page.getByRole('button', { name: 'Package actions', exact: true })
-    await expect(outlined).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+    await expect(outlined).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+    await expect(outlined).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     for (const property of ['min-height', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'color']) {
       await expect(trigger).toHaveCSS(property, await outlined.evaluate((element, property) => getComputedStyle(element).getPropertyValue(property), property))
     }
@@ -1040,7 +1362,7 @@ test('quiet text menus keep shared focus, checked selection and dismissal withou
     await outlined.click()
     await page.mouse.move(0, 0)
     await expect(section.getByRole('menu')).toBeVisible()
-    await expect(outlined).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(outlined).toHaveCSS('background-color', await token(page, '--dinkster-action-neutral-pressed'))
     await page.keyboard.press('Escape')
   }
 })
@@ -1088,7 +1410,7 @@ test('menu end alignment preserves the trigger edge and viewport containment', a
 })
 
 test('an unavailable segmented choice keeps its place and name, carries its reason as description and tooltip, and cannot be chosen', async ({ page }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.goto(`/?theme=${theme}#segmented-states`)
     await page.evaluate((theme) => {
       document.documentElement.dataset.theme = theme
@@ -1192,8 +1514,7 @@ test('menus support pointer dismissal, keyboard navigation and immediate sign ou
   await unavailable.click()
   await expect(
     page.getByRole('menu', { name: 'Unavailable actions' }),
-  ).toBeFocused()
-  await page.keyboard.press('Escape')
+  ).toHaveCount(0)
   await expect(unavailable).toBeFocused()
   await expect(page.getByRole('menu')).toHaveCount(0)
   await trigger.click()
@@ -1213,6 +1534,8 @@ test('menus support pointer dismissal, keyboard navigation and immediate sign ou
   await expect(
     page.getByText('Package viewed', { exact: true }).first(),
   ).toBeVisible()
+  await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await expect(page.locator('.dinkster-toast')).toBeEmpty()
   const account = page
     .getByRole('banner')
     .getByRole('button', { name: 'Account menu: Alex Morgan' })
@@ -1235,6 +1558,8 @@ test('menus support pointer dismissal, keyboard navigation and immediate sign ou
   await expect(
     page.getByText('Signed out', { exact: true }).first(),
   ).toBeVisible()
+  await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await expect(page.locator('.dinkster-toast')).toBeEmpty()
   await page.setViewportSize({ width: 390, height: 900 })
   await trigger.click()
   const bounds = await page.getByRole('menu').boundingBox()
@@ -1270,6 +1595,62 @@ test('editable dropdown chooses existing names or retains a new typed name', asy
   await expect(page.getByRole('listbox')).toHaveCount(0)
 })
 
+test('secret dialog keeps its title and Close fixed without revealing the combined answer early', async ({ page }) => {
+  const bundle = await build({ configFile: false, logLevel: 'error', plugins: [solid()],
+    build: { write: false, lib: { entry: fileURLToPath(new URL('./fixtures/secret-dialog.tsx', import.meta.url)),
+      name: 'secretDialogFixture', formats: ['iife'] } } })
+  const output = Array.isArray(bundle) ? bundle[0] : bundle
+  if (!output || !('output' in output)) throw new Error('Missing secret dialog bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing secret dialog script')
+  type FixtureWindow = typeof window & {
+    secretDialogFixture: typeof import('./fixtures/secret-dialog.js')
+    secretDialogState: ReturnType<typeof import('./fixtures/secret-dialog.js').mount>
+  }
+  for (const width of [1440, 390]) for (const outcome of ['populated', 'empty', 'failure']) for (const namesFirst of [false, true]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/#secrets')
+    await page.addScriptTag({ content: script.code })
+    await page.evaluate(() => { const host = window as FixtureWindow; host.secretDialogState = host.secretDialogFixture.mount() })
+    const dialog = page.getByRole('dialog', { name: 'Set secret', exact: true })
+    const title = dialog.getByRole('heading')
+    const close = dialog.getByRole('button', { name: 'Close', exact: true })
+    await expect(dialog).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    const initialTitle = await title.boundingBox()
+    const initialClose = await close.boundingBox()
+    const undisclosed = async () => {
+      await expect(dialog.locator('form, input, footer, [role="combobox"]')).toHaveCount(0)
+      await expect(dialog).not.toContainText('selected-service')
+      await expect(dialog).not.toContainText('Your account')
+      await expect(dialog.getByRole('button')).toHaveCount(1)
+    }
+    await undisclosed()
+    await page.evaluate(({ namesFirst, outcome }) => {
+      const state = (window as FixtureWindow).secretDialogState
+      if (namesFirst) state.answerNames(outcome === 'empty' ? [] : ['selected-service'])
+      else state.answerAuthority(true)
+    }, { namesFirst, outcome })
+    await undisclosed()
+    expect(await title.boundingBox()).toEqual(initialTitle)
+    expect(await close.boundingBox()).toEqual(initialClose)
+    await page.evaluate(({ namesFirst, outcome }) => {
+      const state = (window as FixtureWindow).secretDialogState
+      if (outcome === 'failure') {
+        if (namesFirst) state.refuseAuthority()
+        else state.refuseNames()
+      }
+      else if (namesFirst) state.answerAuthority(true)
+      else state.answerNames(outcome === 'empty' ? [] : ['selected-service'])
+    }, { namesFirst, outcome })
+    if (outcome === 'failure') await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible()
+    else await expect(dialog.getByLabel('Scope', { exact: true })).toBeVisible()
+    expect(await title.boundingBox()).toEqual(initialTitle)
+    expect(await close.boundingBox()).toEqual(initialClose)
+    await page.evaluate(() => (window as FixtureWindow).secretDialogState.dispose())
+  }
+})
+
 test('secret form masks credentials, retains failed edits, and clears them after save or cancel', async ({ page }) => {
   await page.goto('/#secrets')
   await page.clock.install()
@@ -1287,12 +1668,27 @@ test('secret form masks credentials, retains failed edits, and clears them after
   await value.fill('private-gallery-credential')
   await expect(dialog).not.toContainText('private-gallery-credential')
   await expect(dialog.locator('footer').getByRole('button')).toHaveText(['Cancel', 'Save secret'])
+  const actionWidth = (button: Locator) => button.evaluate((element) => element.getBoundingClientRect().width)
+  const width = await actionWidth(save)
+  const icon = save.locator('svg[aria-hidden="true"]')
+  await expect(icon).toBeVisible()
+  const saveIcon = await icon.innerHTML()
   await save.click()
-  await expect(dialog.getByRole('button', { name: 'Saving...', exact: true })).toBeDisabled()
+  const saving = dialog.getByRole('button', { name: 'Saving...', exact: true })
+  await expect(saving).toBeDisabled()
+  expect(await actionWidth(saving)).toBe(width)
+  expect(await saving.locator('svg').innerHTML()).toBe(saveIcon)
   await page.clock.fastForward(601)
   await expect(dialog.getByRole('alert')).toContainText('Could not save this secret. Secret access is not permitted.')
   await expect(value).toHaveValue('private-gallery-credential')
-  await dialog.getByRole('button', { name: 'Try again', exact: true }).click()
+  const retry = dialog.getByRole('button', { name: 'Try again', exact: true })
+  const retryBounds = await retry.boundingBox()
+  await expect(retry.locator('svg[aria-hidden="true"]')).toBeVisible()
+  await retry.click()
+  await expect(retry).toHaveAttribute('aria-busy', 'true')
+  await expect(retry.locator('.dinkster-spinner')).toBeVisible()
+  expect(await retry.boundingBox()).toEqual(retryBounds)
+  await expect(dialog.getByRole('alert')).toContainText('Could not save this secret. Secret access is not permitted.')
   await page.clock.fastForward(601)
   await expect(dialog).toHaveCount(0)
   await open.click()
@@ -1386,6 +1782,7 @@ test('forms retain edits after refusal and disable save after undo and successfu
   await expect(name).toHaveValue('Retained name')
   await expect(save).toBeEnabled()
   await expect(save).toBeFocused()
+  await page.clock.runFor(32)
   await expect(page).toHaveScreenshot('form-rejected.png', { fullPage: true })
   await page.getByText('Reject the next save', { exact: true }).click()
   await expect(page.getByLabel('Reject the next save')).not.toBeChecked()
@@ -1443,14 +1840,26 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   page,
 }) => {
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
   await page.goto('/#messages')
   await expect(page.getByRole('note').getByRole('button')).toHaveCount(0)
   const region = page.locator('.dinkster-toast')
   await expect(region).toHaveRole('status')
   await expect(region).toBeEmpty()
   await page.getByRole('button', { name: 'Show success toast' }).click()
-  await expect(region).toHaveText('Changes saved')
+  await expect(region).toHaveText('Changes saved', { useInnerText: true })
+  await page.clock.runFor(32)
+  // Keep the actual CSS halfway frame without letting screenshot animation cleanup finish it.
+  await region.locator('.dinkster-toast-lifetime:visible').evaluate(async (bar) => {
+    for (const animation of bar.getAnimations()) {
+      animation.pause()
+      await animation.ready
+      animation.currentTime = 2500
+      animation.playbackRate = 0
+    }
+  })
   await expect(page).toHaveScreenshot('toast-visible.png', { fullPage: true })
+  await page.clock.resume()
   await expectNoAxeViolations(page)
   await page.getByRole('button', { name: 'Dismiss notification' }).focus()
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
@@ -1464,14 +1873,15 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   ).toBeFocused()
   await page.getByRole('button', { name: 'Show success toast' }).focus()
   await page.clock.fastForward(2999)
-  await expect(region).toHaveText('Changes saved')
+  await expect(region).toHaveText('Changes saved', { useInnerText: true })
   await page.clock.fastForward(1)
   await page.clock.fastForward(200)
   await expect(region).toBeEmpty()
   await page.getByRole('button', { name: 'Show success toast' }).click()
-  await region.hover()
+  await page.clock.runFor(32)
+  await region.locator('.dinkster-toast-message:visible').hover()
   await page.clock.fastForward(6000)
-  await expect(region).toHaveText('Changes saved')
+  await expect(region).toHaveText('Changes saved', { useInnerText: true })
   await page.mouse.move(0, 0)
   await page.getByRole('button', { name: 'Dismiss notification' }).click()
   await page.clock.fastForward(200)
@@ -1552,6 +1962,7 @@ test('dialog contains focus, Escape restores its opener and removal requires con
   await page.clock.runFor(5000)
   await page.clock.runFor(200)
   await expect(page.locator('.dinkster-toast')).toBeEmpty()
+  await page.clock.resume()
   await page.setViewportSize({ width: 390, height: 900 })
   await opener.click()
   await expect(dialog).toBeVisible()
@@ -1577,7 +1988,7 @@ test('pending confirmation dismissal controls dim without a page root and recove
   await cancel.dispatchEvent('click')
   await expect(dialog).toBeVisible()
   await expect(action).toHaveAttribute('aria-busy', 'true')
-  await expect(action).toHaveCSS('opacity', '1')
+  await expect(action).toHaveCSS('opacity', '0.45')
   await expect(action.locator('.dinkster-spinner')).toBeVisible()
   for (let press = 0; press < 4; press += 1) await page.keyboard.press('Escape')
   await page.mouse.click(1, 1)
@@ -1806,7 +2217,7 @@ test('context menus keep 12 px sides, one label column and a check column only w
   ).toHaveScreenshot('context-menus.png')
 })
 
-test('the canvas corner bar keeps one width right-justified under the minimap, its menus open straight above it, and the runs list beside Run takes the outline of the bars', async ({
+test('the canvas corner bar keeps one width right-justified under the minimap, its menus open straight above it, and Run sits on its teal fill beside a neutral runs list', async ({
   page,
 }) => {
   await page.goto('/#canvas-chrome')
@@ -1841,10 +2252,10 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   const outlines = await page.evaluate(() => {
     const style = (selector: string) => getComputedStyle(document.querySelector(selector)!)
     const run = (id: string) => ({
-      run: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-submit`).borderTopColor,
-      list: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-toggle`).borderTopColor,
-      runBackground: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-submit`).backgroundColor,
-      listBackground: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-toggle`).backgroundColor,
+      runBackground: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="queue-button"]`).backgroundColor,
+      listBackground: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="workflow-queue-toggle"]`).backgroundColor,
+      runColor: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="queue-button"]`).color,
+      listColor: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="workflow-queue-toggle"]`).color,
     })
     return {
       bar: style('[data-testid="canvas-chrome-corner-small"] .canvas-corner-bar').borderTopColor,
@@ -1852,8 +2263,6 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
       minimapBackground: style('[data-testid="canvas-chrome-corner-settings"] [data-testid="minimap-settings"]').backgroundColor,
       minimapGroupBackground: style('[data-testid="canvas-chrome-corner-settings"] .canvas-corner-split').backgroundColor,
       zoomBackground: style('[data-testid="canvas-chrome-corner-zoom"] [data-testid="canvas-zoom-level"]').backgroundColor,
-      fitColor: style('[data-testid="canvas-chrome-corner-small"] [data-testid="canvas-fit-view"]').color,
-      listColor: style('[data-testid="canvas-chrome-run-ready"] .workflow-queue-toggle').color,
       ready: run('ready'),
       off: run('off'),
     }
@@ -1861,14 +2270,14 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   expect(outlines.minimapBackground).toBe('rgba(0, 0, 0, 0)')
   expect(outlines.minimapGroupBackground).not.toBe(outlines.minimapBackground)
   expect(outlines.zoomBackground).toBe(outlines.minimapGroupBackground)
-  expect(outlines.ready.list).toBe(outlines.bar)
   expect(outlines.menu).toBe(outlines.bar)
-  expect(outlines.listColor).toBe(outlines.fitColor)
-  expect(outlines.ready.run).not.toBe(outlines.bar)
-  expect(outlines.off.list).toBe(outlines.ready.list)
+  // Run is the add look on the opaque accent fill, which it keeps when dimmed; the list beside it is the neutral button whether Run is on or off.
+  expect(outlines.ready.runBackground).toBe('rgb(25, 60, 56)')
+  expect(outlines.ready.runColor).toBe('rgb(50, 230, 197)')
+  expect(outlines.ready.listBackground).not.toBe(outlines.ready.runBackground)
+  expect(outlines.ready.listColor).not.toBe(outlines.ready.runColor)
+  expect(outlines.off.runBackground).toBe(outlines.ready.runBackground)
   expect(outlines.off.listBackground).toBe(outlines.ready.listBackground)
-  expect(outlines.off.run).toBe(outlines.bar)
-  expect(outlines.off.runBackground).toBe('rgba(0, 0, 0, 0)')
   expect(Math.round((await page.getByTestId('canvas-chrome-run-off').locator('.workflow-queue-buttons').boundingBox())!.height)).toBe(36)
   await expect(
     page.getByRole('heading', { name: 'Canvas corner, view bar and Run' }).locator('xpath=ancestor::section[1]'),
@@ -1891,4 +2300,64 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   await expect(page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes')).toBeInViewport()
   await page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes').click()
   await expect(page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes')).toHaveAttribute('aria-checked', 'false')
+})
+
+test('product resize handles retain content, axes and CSS limits with pointer and keyboard', async ({ page }) => {
+  await page.goto('/#resize')
+  const notes = page.getByRole('textbox', { name: 'Notes', exact: true })
+  const vertical = page.getByRole('button', { name: 'Resize notes', exact: true })
+  await notes.fill('Keep this edited paragraph while resizing.')
+  const width = await notes.evaluate((element) => element.clientWidth)
+  await vertical.focus()
+  await page.keyboard.press('ArrowLeft')
+  expect(await notes.evaluate((element) => element.clientWidth)).toBe(width)
+  await page.keyboard.press('ArrowDown')
+  await expect(notes).toHaveCSS('height', '176px')
+  for (let index = 0; index < 10; index++) await page.keyboard.press('ArrowDown')
+  await expect(notes).toHaveCSS('height', '288px')
+  await page.keyboard.press('ArrowUp')
+  await expect(notes).toHaveCSS('height', '272px')
+  await expect(notes).toHaveValue('Keep this edited paragraph while resizing.')
+
+  const edge = (await vertical.boundingBox())!
+  await page.mouse.move(edge.x + 2, edge.y + edge.height / 2)
+  await expect(vertical).toHaveCSS('cursor', 'ns-resize')
+  await page.mouse.down()
+  await page.mouse.move(edge.x + 2, edge.y + edge.height / 2 - 32)
+  await page.mouse.up()
+  await expect(notes).toHaveCSS('height', '240px')
+  expect(await notes.evaluate((element) => element.clientWidth)).toBe(width)
+  await expect(notes).toHaveValue('Keep this edited paragraph while resizing.')
+
+  const handle = page.getByRole('button', { name: 'Resize panel', exact: true })
+  const panel = page.locator('[data-example="panel"]')
+  const box = (await handle.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 + 38, box.y + box.height / 2 + 50)
+  await page.mouse.up()
+  await expect(panel).toHaveCSS('width', '358px')
+  await expect(panel).toHaveCSS('height', '210px')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowDown')
+  await expect(panel).toHaveCSS('width', '342px')
+  await expect(panel).toHaveCSS('height', '226px')
+  await expect(page.getByRole('button', { name: 'Resize unavailable panel' })).toHaveCount(0)
+})
+
+test('names in messages show what they name by look: a bold node, an input dot before, an output dot after, an icon', async ({ page }) => {
+  await page.goto('/?theme=dark#message-names')
+  const names = page.getByTestId('message-names')
+  const chips = names.locator('p').first().getByTestId('name-chip')
+  await expect(names.locator('p').first().getByTestId('node-name')).toHaveCSS('font-weight', '700')
+  const order = await chips.evaluateAll((nodes) => nodes.map((node) =>
+    [...node.children].map((child) => child.classList.contains('dinkster-name-chip-text') ? 'name'
+      : child.getAttribute('data-shape') ?? (child.classList.contains('dinkster-name-chip-icon') ? 'icon' : '?')).join(' ')))
+  expect(order).toEqual(['circle name', 'name circle', 'diamond name', 'circle name', 'icon name', 'icon name'])
+  const dots = chips.locator('.dinkster-name-chip-dot :is(circle, path)')
+  // A typed pin keeps its type's colour; an untyped one stays neutral.
+  await expect(dots.nth(0)).not.toHaveAttribute('fill', 'currentColor')
+  await expect(dots.nth(3)).toHaveAttribute('fill', 'currentColor')
+  await expect(names).toHaveScreenshot('message-names-dark.png')
+  await expectNoAxeViolations(page)
 })

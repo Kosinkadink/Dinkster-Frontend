@@ -191,7 +191,7 @@ test('switch names align with their first line and changing a setting does not m
       if (kind === 'select') await chooseOption(row.getByRole('combobox'), 'Pan')
       else if (kind === 'shortcut') {
         await row.locator('[data-shortcut-capture]').click()
-        await page.keyboard.press('Control+Shift+S')
+        await page.keyboard.press('Control+Alt+S')
       } else {
         const input = row.getByRole(kind === 'number' ? 'spinbutton' : 'textbox')
         await input.fill(kind === 'number' ? '650' : 'https://example.org/nodes')
@@ -247,13 +247,25 @@ test('frame-rate diagnostics default off and persist with an optional status rea
   await page.screenshot({ path: info.outputPath('frame-rate-settings-on.png') })
   await page.getByRole('button', { name: 'Close Settings', exact: true }).click()
   const readout = page.getByTestId('frame-rate')
-  await expect(readout).toHaveText(/^\d+ FPS \/ slowest \d+\.\d ms$/)
+  const pan = async () => {
+    const box = (await page.locator('canvas.graph-canvas').boundingBox())!
+    await page.mouse.move(box.x + 200, box.y + 200)
+    await page.mouse.down({ button: 'middle' })
+    await page.mouse.move(box.x + 400, box.y + 300, { steps: 80 })
+    await expect(readout).toHaveText(/^\d+ FPS \/ slowest \d+\.\d ms \/ work peak \d+\.\d ms$/)
+    await expect(readout).not.toHaveAttribute('data-held', '')
+    await page.screenshot({ path: info.outputPath('frame-rate-live.png') })
+    await page.mouse.up({ button: 'middle' })
+  }
+  await pan()
+  await expect(readout).toHaveText(/^\d+ FPS \/ slowest \d+\.\d ms \/ work peak \d+\.\d ms$/)
+  await expect(readout).toHaveAttribute('data-held', '')
   await page.screenshot({ path: info.outputPath('frame-rate-on.png') })
   await page.setViewportSize({ width: 900, height: 700 })
   await expect(readout).toBeVisible()
   await page.screenshot({ path: info.outputPath('frame-rate-narrow.png') })
   await page.reload()
-  await expect(readout).toHaveText(/^\d+ FPS \/ slowest \d+\.\d ms$/)
+  await expect(readout).toBeVisible()
   await page.getByTestId('settings-button').click()
   const restored = page.getByRole('region', { name: 'Settings', exact: true })
   await restored.getByRole('link', { name: 'Advanced', exact: true }).click()

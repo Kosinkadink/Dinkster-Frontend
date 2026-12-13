@@ -211,6 +211,13 @@ test('executes, previews, diagnoses, applies, reloads, undoes, and refuses inval
       'bools.u_bool0': true,
       'curves.u_curve0': CURVE,
     },
+    outputMembers: {
+      images: ['image0', 'image1'],
+      floats: ['u_float0'],
+      ints: ['u_int0'],
+      bools: ['u_bool0'],
+      curves: ['u_curve0'],
+    },
     slotVariants: { size_mode: 'from_input' },
   })
   await expect.poll(() => page.evaluate((prompt) => {
@@ -231,9 +238,9 @@ test('executes, previews, diagnoses, applies, reloads, undoes, and refuses inval
   await expect(editor.getByText('u_float0')).toBeVisible()
   await chooseOption(editor.getByLabel('Preview output'), 'fragColor2')
   await expect(editor.locator('canvas[aria-label="GLSL browser preview"]')).toBeVisible({ timeout: 15_000 })
-  const browserPixel = await editor.locator('canvas').evaluate((canvas) =>
-    [...(canvas as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, 1, 1).data])
-  expect(browserPixel).toEqual([77, 128, 128, 255])
+  await expect.poll(() => editor.locator('canvas').evaluate((canvas) =>
+    [...(canvas as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, 1, 1).data]))
+    .toEqual([77, 128, 128, 255])
 
   await editor.getByLabel('Fragment shader source').fill('#version 300 es\nthis is not GLSL')
   await expect(editor.getByRole('alert')).toContainText(/ERROR|syntax|compile/i)

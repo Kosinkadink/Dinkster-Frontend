@@ -79,10 +79,10 @@ stored value, a wire, a cache key or what a run sends.
   including a field that shares a line; its stored value is kept.
 - An input pin also says whether it may be left empty. The nodes inside
   decide that; it is not a setting.
-- **Remove from subgraph node** opens a confirmation that says how many places
-  change. Confirming removes the row in one batch of `boundary.unbind`, the
-  row's extra bindings first and its primary binding last. Unattached rows
-  have no Remove.
+- **Remove from subgraph node** removes the row immediately in every use.
+  A toast gives the number of places and offers Undo, which restores the row
+  and its outside wires. Removing all disconnected pins is one undo step;
+  hiding an exposed button also offers Undo and leaves its inner action intact.
 - **Force its own row on the node**, for an output: the node draws it on a
   row of its own instead of beside an input.
 

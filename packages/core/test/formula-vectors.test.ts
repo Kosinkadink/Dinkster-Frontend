@@ -18,7 +18,7 @@ import {
 
 // The engine checks the same file (Dinkster tests/fixtures/formula_v1.json),
 // so a formula gives the same answer in the editor and when a run is submitted.
-const VECTORS_SHA256 = '01491d32e4dd0d17ce33c2914b282e13a54fa89706b0b9cb1e87a4a924a68011'
+const VECTORS_SHA256 = '4c6b0f465a8befc2b00798121b76aabf12488ed9bc30a54143b1a6a3461e8687'
 const vectorBytes = readFileSync(new URL('./fixtures/formula_v1.json', import.meta.url))
 
 type Encoded = Readonly<Record<string, unknown>>
@@ -146,6 +146,36 @@ function run(testCase: VectorCase): string | undefined {
 }
 
 describe('formula vector file', () => {
+  it('evaluates list bounds and pairing from held counts without reading opaque values', () => {
+    const scope: FormulaScope = {
+      names: new Map([['left', 'opaque'], ['right', 'opaque'], ['index', 'int']]),
+      inputs: new Set(['left', 'right', 'index']),
+    }
+    const bounds = Formula.parse('-list_count(left) <= index < list_count(left)', scope)
+    const paired = Formula.parse('list_count(left) == list_count(right)', scope)
+    const available = Formula.parse('known(list_count(left))', scope)
+    for (const [index, expected] of [[-5n, false], [-4n, true], [3n, true], [4n, false]] as const) {
+      const values: FormulaValues = {
+        values: new Map([['index', index]]),
+        facts: new Map([['list_count(left)', 4n], ['list_count(right)', 3n]]),
+      }
+      expect(bounds.evaluate(values)).toEqual({ kind: 'value', value: expected })
+      expect(paired.evaluate(values)).toEqual({ kind: 'value', value: false })
+      expect(available.evaluate(values)).toEqual({ kind: 'value', value: true })
+    }
+    const empty: FormulaValues = { values: new Map([['index', 0n]]), facts: new Map([['list_count(left)', 0n]]) }
+    expect(bounds.evaluate(empty)).toEqual({ kind: 'value', value: false })
+    expect(available.evaluate(empty)).toEqual({ kind: 'value', value: true })
+    expect(paired.evaluate(empty)).toEqual({ kind: 'unknown' })
+    expect(bounds.evaluate({ values: new Map([['index', 0n]]) })).toEqual({ kind: 'unknown' })
+    expect(available.evaluate({})).toEqual({ kind: 'value', value: false })
+    expect(paired.evaluate({ facts: new Map([['list_count(left)', 4n], ['list_count(right)', 4n]]) }))
+      .toEqual({ kind: 'value', value: true })
+    for (const text of ['list_count(missing)', 'list_count("left")', 'len(left)']) {
+      expect(() => Formula.parse(text, scope)).toThrow(FormulaRefused)
+    }
+  })
+
   it('enumerates ordered group keys without treating an inactive group as empty', () => {
     const scope = { names: new Map<string, FormulaNameKind>([['layers', 'group'], ['mode.layers', 'group'], ['count', 'int']]) }
     const formula = Formula.parse('join(",", keys(layers))', scope)
@@ -209,6 +239,41 @@ describe('formula vector file', () => {
     // Positions count characters, so a character outside the Basic Multilingual Plane is one.
     expect(() => Formula.parse("'\u{1f600}' +\r1", scope)).toThrow(/U\+000D at position 6/)
     expect(() => Formula.parse("'\u{1f600}' +\u00e91", scope)).toThrow(/U\+00E9 at position 6/)
+  })
+
+  it('uses whole clip counts without accepting invalid or missing counts', () => {
+    const scope: FormulaScope = { names: new Map([['latent', 'opaque']]), inputs: new Set(['latent']) }
+    const second = Formula.parse('max(0, clip_count(latent) - 2)', scope)
+    const known = Formula.parse('known(clip_count(latent))', scope)
+    for (const [count, remaining] of [[0n, 0n], [1n, 0n], [5n, 3n]] as const) {
+      const facts = new Map<string, FormulaValue>([['clip_count(latent)', count]])
+      expect(second.evaluate({ facts })).toEqual({ kind: 'value', value: remaining })
+      expect(known.evaluate({ facts })).toEqual({ kind: 'value', value: true })
+    }
+    for (const count of [null, true, -1n, 2.5, '5', [5n]] as const) {
+      const facts = new Map<string, FormulaValue>([['clip_count(latent)', count]])
+      expect(second.evaluate({ facts })).toEqual({ kind: 'unknown' })
+      expect(known.evaluate({ facts })).toEqual({ kind: 'value', value: false })
+    }
+    expect(second.evaluate({})).toEqual({ kind: 'unknown' })
+  })
+
+  it('keeps zero-frame guide cells out of frame range sums', () => {
+    const scope: FormulaScope = { names: new Map([['latent', 'opaque']]), inputs: new Set(['latent']) }
+    const count = Formula.parse('sum(frame_sizes(latent))', scope)
+    const cut = Formula.parse('sum([frame_sizes(latent)[i] for i in range(2)])', scope)
+    const known = Formula.parse('known(frame_sizes(latent))', scope)
+    const facts = new Map<string, FormulaValue>([['frame_sizes(latent)', [1n, 4n, 0n, 3n, 0n]]])
+    expect(count.evaluate({ facts })).toEqual({ kind: 'value', value: 8n })
+    expect(cut.evaluate({ facts })).toEqual({ kind: 'value', value: 5n })
+    expect(known.evaluate({ facts })).toEqual({ kind: 'value', value: true })
+    expect(count.evaluate({ facts: new Map([['frame_sizes(latent)', []]]) })).toEqual({ kind: 'value', value: 0n })
+    for (const fact of [null, '1,4', [true], [1.5], [-1n], ['4']] as const) {
+      const facts = new Map<string, FormulaValue>([['frame_sizes(latent)', fact]])
+      expect(count.evaluate({ facts })).toEqual({ kind: 'unknown' })
+      expect(known.evaluate({ facts })).toEqual({ kind: 'value', value: false })
+    }
+    expect(count.evaluate({})).toEqual({ kind: 'unknown' })
   })
 
   it('gives every answer the engine gives', () => {

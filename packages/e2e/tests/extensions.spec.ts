@@ -9,7 +9,7 @@
  */
 import { mkdirSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, openRailPanel, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const xy = (p: { x: number; y: number }): [number, number] => [p.x, p.y]
 const editorProofDir = process.env['DINKSTER_EXTENSION_EDITOR_PROOF_DIR']
@@ -49,6 +49,8 @@ async function expectStatusBarContained(page: Page): Promise<void> {
 
 /** Page coordinates of a node's header center (assumes identity viewport). */
 async function headerPoint(page: Page, nodeId: string): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((nodeId) => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === nodeId),
+    nodeId, { timeout: 5000 })
   return page.evaluate((nodeId) => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()
@@ -260,29 +262,28 @@ test('pack doors render a center editor and right panel through host UI', async 
 })
 
 test('installed pack lists in the Extensions panel and its menu item serves', async ({ page }) => {
-  await expect(page.getByTestId('extensions-empty')).toHaveText('No packs installed')
+  await expect(page.getByTestId('extensions-empty')).toHaveText('No extensions')
   expect(await installDemoPack(page)).toEqual([])
 
   const panel = page.getByTestId('extensions-panel')
   await expect(panel).toBeVisible()
   await expect(panel.getByTestId('extension-pack')).toHaveAttribute('data-pack', 'demo')
   await expect(panel.getByTestId('extension-contribution')).toHaveCount(4)
-  await expect(panel.getByTestId('extension-category')).toHaveCount(4)
   expect(await hasWidgetKind(page)).toBe(true)
 
   await openNodeMenu(page)
   await expect(menuItem(page, 'demo.menu.hello.item')).toBeVisible()
   await page.keyboard.press('Escape')
 
-  const menuCategoryToggle = panel.locator('[data-category="menu"]').getByTestId('extension-category-toggle')
-  await menuCategoryToggle.click()
-  await expect(menuCategoryToggle).toBeFocused()
-  await expect(menuCategoryToggle).toHaveAttribute('aria-checked', 'false')
+  const menuToggle = panel.locator('[data-contribution="demo.menu.hello"]').getByRole('switch')
+  await menuToggle.click()
+  await expect(menuToggle).toBeFocused()
+  await expect(menuToggle).toHaveAttribute('aria-checked', 'false')
   await openNodeMenu(page)
   await expect(menuItem(page, 'demo.menu.hello.item')).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await menuCategoryToggle.click()
-  await expect(menuCategoryToggle).toHaveAttribute('aria-checked', 'true')
+  await menuToggle.click()
+  await expect(menuToggle).toHaveAttribute('aria-checked', 'true')
   await openNodeMenu(page)
   await expect(menuItem(page, 'demo.menu.hello.item')).toBeVisible()
   await page.keyboard.press('Escape')
@@ -337,6 +338,7 @@ test('fixture WidgetView opens a bounded host-rendered editor and dispatches dec
 
   await page.getByRole('button', { name: 'Toggle right rail' }).click()
   await page.getByTestId('extensions-toggle').click()
+  await expect(page.locator('.body > :is(.dock-panel, .rail)')).toHaveCount(0)
   await page.setViewportSize({ width: 360, height: 640 })
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -120, y: 80, scale: 1 }))
   await page.mouse.click(...xy(await widgetPoint(page, 'n0', 'stars')))
@@ -396,8 +398,26 @@ test('an open canvas menu closes when a menu contribution is gated off', async (
   await installDemoPack(page)
   await openNodeMenu(page)
   await expect(menuItem(page, 'demo.menu.hello.item')).toBeVisible()
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    return (await app.dispatchTo(app.activeTab()!, {
+      command: 'node.move', params: { graphId: 'g0', positions: { n0: { x: 220, y: 160 } } },
+    })).ok
+  })).toBe(true)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'n0')?.x)).toBe(220)
+  await expect(menuItem(page, 'demo.menu.hello.item')).toBeVisible()
   await page.evaluate(() => window.__dinksterTest!.app.extensions.setContributionEnabled('demo.menu.hello', false))
   await expect(menu(page)).toHaveCount(0)
+  await captureEditorProof(page, 'extension-menu-gated-after')
+  await openNodeMenu(page)
+  await expect(menuItem(page, 'demo.menu.hello.item')).toHaveCount(0)
+  await captureEditorProof(page, 'extension-menu-reopened-disabled')
+  await page.evaluate(() => window.__dinksterTest!.app.extensions.setContributionEnabled('demo.menu.hello', true))
+  await expect(menu(page)).toHaveCount(0)
+  await openNodeMenu(page)
+  await expect(menuItem(page, 'demo.menu.hello.item')).toBeVisible()
+  await captureEditorProof(page, 'extension-menu-restored')
 })
 
 test('pack-level toggle disables every contribution at once', async ({ page }) => {
@@ -456,12 +476,13 @@ test('declarative status failures surface once in Problems and clear independent
     }).map((item) => item.code)
   })
   expect(diagnostics).toEqual(['extension.activate-failed', 'extension.rollback-complete'])
-  await expect(page.locator('[data-pack="demo.broken"]')).toContainText('Activation failed')
-  await expect(page.locator('[data-pack="demo.broken"]')).toContainText('injected activation failure')
+  await expect(page.locator('[data-pack="demo.broken"]')).toContainText('Could not start.')
+  await expect(page.locator('[data-pack="demo.broken"] [role="switch"]')).toHaveCount(0)
   await expect(page.locator('[data-host-ui-contribution="demo.monitor.status"]')).toContainText('monitor ready')
   await expect(page.locator('[data-host-ui-contribution="demo.broken.status"]')).toHaveCount(0)
   await expect(page.locator('[data-contribution="demo.vhs.preview-enabled"]')).toHaveAttribute('data-active', 'true')
   await expect(page.locator('[data-host-ui-contribution="demo.provider-failure.status"] [role=alert]')).toBeVisible()
+  await openRailPanel(page, 'Problems')
   const providerProblems = page.getByTestId('problems-panel').getByText(/Host UI provider proof failure/)
   await expect(providerProblems).toHaveCount(1)
 
@@ -593,25 +614,25 @@ test('event-consumer alone never imports presentation or calls its route', async
   expect(fixture.assetRequests()).toBe(0)
   expect(fixture.routeRequests()).toBe(0)
   await expect(page.locator(`[data-host-ui-contribution="${previewPack}.preview.status"]`)).toHaveCount(0)
-  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('lacks a required frontend privilege')
+  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('Could not start.')
 })
 
 test('missing event privilege prevents imports but does not block native schemas', async ({ page }) => {
   const fixture = await installSnapshot(page, { privileges: ['app-workflow'] })
   expect(fixture.assetRequests()).toBe(0)
-  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('lacks a required frontend privilege')
+  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('Could not start.')
   expect(await page.evaluate(() => window.__dinksterTest!.app.backendForTab(window.__dinksterTest!.app.activeTab()!).registry.get()!.schemas.has('video-preview.initialize'))).toBe(true)
 })
 
 test('snapshot activation failure rolls back a staged event consumer', async ({ page }) => {
   await installSnapshot(page, { source: previewModule.replace('context.onDispose', "throw new Error('proof activation failure'); context.onDispose") })
-  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('proof activation failure')
-  await expect(page.locator(`[data-contribution="${previewContribution}"]`)).toHaveAttribute('data-active', 'false')
+  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('Could not start.')
+  await expect(page.locator(`[data-contribution="${previewContribution}"]`)).toHaveCount(0)
   await captureEditorProof(page, 'snapshot-activation-rollback')
 })
 
 test('module digest mismatch rejects asset bytes without executing them', async ({ page }) => {
   await installSnapshot(page, { corruptAsset: true })
-  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('digest mismatch')
-  await expect(page.locator(`[data-contribution="${previewContribution}"]`)).toHaveAttribute('data-active', 'false')
+  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('Could not start.')
+  await expect(page.locator(`[data-contribution="${previewContribution}"]`)).toHaveCount(0)
 })

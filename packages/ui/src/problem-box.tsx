@@ -1,34 +1,45 @@
 /**
  * The node's problem box, drawn as a part of the node: one row-high line per
  * problem with the kind's icon, its row's name, the message and its action at
- * the right end, the action drawn as a list status line's action. Only the
- * icon and the message take the problem's color. It hangs below the node
+ * the right end, the action drawn as a quiet button in its product role.
+ * The icon and the message take the problem's color. It hangs below the node
  * as wide as its longest line up to a limit, where its lines wrap; the caller
  * places it and sets the limit.
  */
-import { createEffect, For, onCleanup, onMount, Show } from 'solid-js'
-import { CircleX, Info, TriangleAlert } from 'lucide-solid'
+import { createEffect, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import CircleX from 'lucide-solid/icons/circle-x'
+import Info from 'lucide-solid/icons/info'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
+import type { LucideIcon } from 'lucide-solid'
 import { canvasPaintTokens } from '@dinkster/canvas'
-import { ProductTextButton } from './controls.js'
+import type { MessageName, MessageParts } from '@dinkster/core'
+import { ProductButton, ProductSpinner, type ProductRole } from './controls.js'
+import { ProductMessageText } from './name-chip.js'
+import { ProductScrollbar } from './scroll.js'
+import { createMessageLayout } from './message-layout.js'
 
 export type ProblemBoxKind = 'error' | 'warning' | 'info'
 
 export interface ProblemBoxViewAction {
   readonly id: string
   readonly label: string
+  readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[]
   readonly disabled?: boolean
+  readonly intent?: ProductRole | undefined
 }
 
 export interface ProblemBoxViewLine {
   /** Unique among the box's lines. */
   readonly key: string
   readonly kind: ProblemBoxKind
+  readonly working?: boolean
   /** The row the problem is on; absent for a problem of the node as a whole. */
   readonly row?: string
-  /** The row's name as the node shows it. */
-  readonly rowName?: string
-  readonly message: string
+  /** The row's name as the node shows it; a plain name is an input's. */
+  readonly rowName?: string | MessageName
+  /** The sentence; its marked names are drawn as names. */
+  readonly message: string | MessageParts
   readonly accessibleDescription?: string
   readonly actions: readonly ProblemBoxViewAction[]
 }
@@ -78,6 +89,7 @@ export function ProblemBox(props: {
     props.lines.some((line) => line.kind === 'error') ? 'error'
       : props.lines.some((line) => line.kind === 'warning') ? 'warning' : 'info'
   return (
+    <>
     <div
       ref={(el) => {
         element = el
@@ -93,8 +105,14 @@ export function ProblemBox(props: {
     >
       <Show when={props.notice}>{(notice) => <p class="problem-box-notice">{notice()}</p>}</Show>
       <ProblemLines lines={props.lines} highlighted={props.highlighted}
+        availableWidth={() => {
+          const style = getComputedStyle(element!)
+          return parseFloat(style.maxWidth) - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth)
+        }}
         onPointLine={props.onPointLine} onAction={props.onAction} />
     </div>
+    <ProductScrollbar target={() => element} />
+    </>
   )
 }
 
@@ -104,6 +122,8 @@ const quotedRun = /("[^"\n]+"[.,;:!?)]*)/
 /** The same problem sentence and actions in a node box or a Problems block. */
 export function ProblemLines(props: {
   readonly lines: readonly ProblemBoxViewLine[]
+  readonly availableWidth?: () => number
+  readonly leading?: () => JSX.Element
   readonly highlighted?: string | undefined
   readonly onPointLine?: ((line: ProblemBoxViewLine | undefined) => void) | undefined
   readonly onAction?: ((line: ProblemBoxViewLine, action: string) => void) | undefined
@@ -113,40 +133,7 @@ export function ProblemLines(props: {
         {(key) => {
           const line = () => props.lines.find((candidate) => candidate.key === key)!
           let element!: HTMLDivElement
-          let text!: HTMLParagraphElement
-          let actions: HTMLDivElement | undefined
-          const placeAction = () => {
-            if (!element.isConnected) return
-            if (!actions || line().actions.length !== 1) {
-              delete element.dataset.actionsBelow
-              delete element.dataset.actionWraps
-              return
-            }
-            const style = getComputedStyle(element)
-            const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
-            element.dataset.measuringAction = 'true'
-            const actionWidth = actions.getBoundingClientRect().width
-            const range = document.createRange()
-            range.selectNodeContents(text)
-            const messageWidth = range.getBoundingClientRect().width
-            delete element.dataset.measuringAction
-            const iconWidth = element.querySelector('svg')!.getBoundingClientRect().width
-            element.dataset.actionWraps = String(actionWidth > width - iconWidth - parseFloat(style.columnGap))
-            // Beside a wrapped sentence the action reads as part of it, so it
-            // sits beside the message only when the whole message fits on one line.
-            element.dataset.actionsBelow = String(messageWidth + actionWidth + iconWidth + 2 * parseFloat(style.columnGap) > width)
-          }
-          createEffect(() => {
-            line()
-            queueMicrotask(placeAction)
-          })
-          onMount(() => {
-            const observer = new ResizeObserver(placeAction)
-            observer.observe(element)
-            if (actions) observer.observe(actions)
-            void document.fonts?.ready.then(placeAction)
-            onCleanup(() => observer.disconnect())
-          })
+          createMessageLayout(() => element, props.availableWidth)
           return <div
             ref={element}
             class="problem-box-line"
@@ -154,42 +141,42 @@ export function ProblemLines(props: {
             data-key={key}
             tabIndex={-1}
             data-kind={line().kind}
+            data-working={line().working ? 'true' : undefined}
             aria-description={line().accessibleDescription}
             data-run={line().actions.some((action) => action.id === 'show-log') ? 'true' : undefined}
-            data-stacked-actions={line().actions.length > 1 ? 'true' : undefined}
             data-row={line().row}
             data-highlighted={props.highlighted === key ? 'true' : undefined}
             onPointerEnter={() => props.onPointLine?.(line())}
           >
-            <Show
+            <Show when={line().working} fallback={<Show
               when={line().kind === 'error'}
               fallback={<Show when={line().kind === 'warning'} fallback={<Info class="problem-box-icon" aria-hidden="true" />}>
                 <TriangleAlert class="problem-box-icon" aria-hidden="true" />
               </Show>}
             >
               <CircleX class="problem-box-icon" aria-hidden="true" />
-            </Show>
-            <p ref={text} class="problem-box-text">
+            </Show>}><span class="problem-box-icon"><ProductSpinner /></span></Show>
+            <p class="problem-box-text" data-message-copy>
+              {props.leading?.()}
               <Show when={line().rowName}>
-                {(name) => <span class="problem-box-row">{name()}: </span>}
+                {(name) => <><span class="problem-box-row"><ProductMessageText
+                  parts={[typeof name() === 'string' ? { kind: 'input', text: name() as string } : name() as MessageName]} /></span>{' '}</>}
               </Show>
               <span class="problem-box-message">
-                <For each={line().message.split(quotedRun)}>{(part, index) =>
-                  index() % 2 === 1 ? <span class="problem-box-quoted">{part}</span> : part}</For>
+                <ProductMessageText parts={line().message} text={(run) => <For each={run.split(quotedRun)}>{(part, index) =>
+                  index() % 2 === 1 ? <span class="problem-box-quoted">{part}</span> : part}</For>} />
               </span>
             </p>
             <Show when={line().actions.length > 0}>
-              <div ref={actions} class="problem-box-actions">
+              <div class="problem-box-actions" data-message-actions>
                 <For each={line().actions.map((action) => action.id)}>
                   {(id) => {
                     const action = () => line().actions.find((candidate) => candidate.id === id)!
-                    return <ProductTextButton
-                      label={action().label}
-                      labels={action().labels}
-                      data-testid={`problem-box-${id}`}
-                      disabled={action().disabled}
-                      onClick={() => props.onAction?.(line(), id)}
-                    />
+                    return <ProductButton density="panel"
+                      intent={action().intent ?? 'neutral'}
+                      icon={action().icon} labels={action().labels}
+                      data-testid={`problem-box-${id}`} disabled={action().disabled}
+                      onClick={() => props.onAction?.(line(), id)}>{action().label}</ProductButton>
                   }}
                 </For>
               </div>

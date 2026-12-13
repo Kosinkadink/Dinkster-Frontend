@@ -37,7 +37,7 @@ describe('graph navigation helpers', () => {
 
   it('creates an empty subgraph, drills into it, and one undo removes it and repairs navigation', async () => {
     const app = createWorkflowApp()
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     const root = tab.store.doc.root
     const outcome = await app.createEmptySubgraph(tab, root, { x: 12, y: 34 })
     expect(outcome.ok).toBe(true)
@@ -54,7 +54,7 @@ describe('graph navigation helpers', () => {
 
   it.each([false, true])('waits for empty-subgraph acceptance %s before drilling in', async (accepted) => {
     const app = createWorkflowApp()
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     const root = tab.store.doc.root
     const dispatch = app.dispatchTo.bind(app)
     let settle!: () => void
@@ -74,7 +74,7 @@ describe('graph navigation helpers', () => {
 
   it.each(['navigation', 'tab', 'closed', 'reopened'] as const)('does not steal navigation after %s changes during creation', async (change) => {
     const app = createWorkflowApp()
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     const root = tab.store.doc.root
     const dispatch = app.dispatchTo.bind(app)
     let settle!: () => void

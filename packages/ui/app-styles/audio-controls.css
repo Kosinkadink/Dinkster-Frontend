@@ -1,4 +1,0 @@
-.audio-recorder { border: 1px solid var(--dinkster-border-subtle); border-radius: 6px; margin: 8px; padding: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.audio-recorder p { width: 100%; margin: 0; }
-.audio-recorder label { display: flex; align-items: center; gap: 6px; }
-.audio-recorder input[type=number] { width: 65px; }

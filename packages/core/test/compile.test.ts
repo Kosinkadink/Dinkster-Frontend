@@ -15,7 +15,7 @@ import type { Diagnostic } from '../src/diagnostics.js'
 import type { LookupAnswerState } from '../src/schema/elaborate.js'
 import { elaborateInterface, elabInputsOf } from '../src/schema/elaborate.js'
 import { loadDocument } from '../src/format/migrate.js'
-import { asConnectionId, asNodeId } from '../src/ids.js'
+import { asConnectionId, asNodeId, occurrenceKey } from '../src/ids.js'
 import { historicalSchemas as schemas } from './fixtures/historical-schemas.js'
 import { parseDinksterSchema, type DinksterWireSchema } from '../src/schema/dinkster-wire.js'
 import { DINKSTER_GRAPH_FEATURE_ABSENT_INPUT, DINKSTER_GRAPH_FEATURE_DECIMAL_INT, DINKSTER_GRAPH_FEATURE_REGIONS } from '../src/compile/dinkster-graph.js'
@@ -135,8 +135,16 @@ describe('golden pairs', () => {
     expect(document).toEqual(before)
   })
 
-  it('refuses a run on a failed rule without a fix, runs with a warning when it has one, and names the node and its one field', () => {
-    const schemaWith = (fix: unknown[]) => parseDinksterSchema('Ruled', {
+  it.each([
+    { severity: undefined, fixed: false, accepted: false, level: 'error' },
+    { severity: undefined, fixed: true, accepted: true, level: 'warning' },
+    { severity: 'warning', fixed: false, accepted: true, level: 'warning' },
+    { severity: 'warning', fixed: true, accepted: true, level: 'warning' },
+    { severity: 'error', fixed: false, accepted: false, level: 'error' },
+    { severity: 'error', fixed: true, accepted: false, level: 'error' },
+  ] as const)('honors rule severity $severity with fix=$fixed without changing the workflow', ({ severity, fixed, accepted, level }) => {
+    const fix = fixed ? [{ step: 'Set', row: 'w', value: { value: 6 } }] : []
+    const schema = parseDinksterSchema('Ruled', {
       schemaVersion: 2,
       nodeType: 'Ruled',
       outputNode: true,
@@ -145,8 +153,9 @@ describe('golden pairs', () => {
         { kind: 'input', id: 'h', type: { kind: 'concrete', types: ['INT'] }, required: true, default: 3, widget: { type: 'NUMBER', min: 0 } },
       ],
       validate: [
-        { check: { formula: 'w <= 6' }, message: 'Width must be 6 or less', fix, ...(fix.length > 0 ? { fixLabel: 'Use 6' } : {}) },
-        { check: { formula: 'w + h <= 10' }, message: 'Too big', fix, ...(fix.length > 0 ? { fixLabel: 'Use 6' } : {}) },
+        { check: { formula: 'w <= 6' }, message: 'Width must be 6 or less', fix, ...(fixed ? { fixLabel: 'Use 6' } : {}), ...(severity === undefined ? {} : { severity }) },
+        { check: { formula: 'w + h <= 10' }, message: 'Too big', fix, ...(fixed ? { fixLabel: 'Use 6' } : {}), ...(severity === undefined ? {} : { severity }) },
+        { check: { formula: '1 // 0 > 0' }, message: 'Unknown checks pass', ...(severity === undefined ? {} : { severity }) },
       ],
     } as never).schema!
     const base = loadWorkflow('minimal')
@@ -156,15 +165,14 @@ describe('golden pairs', () => {
     const rules = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((item) => item.code === 'node.rule.failed')
       .map((item) => [item.severity, item.refs, item.data])
 
-    const refused = compile(compileInput(document, { kind: 'full' }, () => schemaWith([])))
-    expect(refused.ok).toBe(false)
-    if (!refused.ok) expect(rules(refused.diagnostics)).toEqual([
-      ['error', [{ graphId: base.root, nodeId: 'n0', portId: 'w', valueKey: 'w', direction: 'input' }], { rule: 0, hasFix: false, fields: ['w'], nodeMessage: 'Width must be 6 or less' }],
-      ['error', [{ graphId: base.root, nodeId: 'n0' }], { rule: 1, hasFix: false, fields: ['w', 'h'], nodeMessage: 'Too big' }],
+    const before = structuredClone(document)
+    const result = compile(compileInput(document, { kind: 'full' }, () => schema))
+    expect(result.ok).toBe(accepted)
+    expect(rules(result.ok ? result.artifact.diagnostics : result.diagnostics)).toEqual([
+      [level, [{ graphId: base.root, nodeId: 'n0', portId: 'w', valueKey: 'w', direction: 'input' }], { rule: 0, hasFix: fixed, fields: ['w'], nodeMessage: 'Width must be 6 or less' }],
+      [level, [{ graphId: base.root, nodeId: 'n0' }], { rule: 1, hasFix: fixed, fields: ['w', 'h'], nodeMessage: 'Too big' }],
     ])
-    const warned = compile(compileInput(document, { kind: 'full' }, () => schemaWith([{ step: 'Set', row: 'w', value: { value: 6 } }])))
-    expect(warned.ok).toBe(true)
-    if (warned.ok) expect(rules(warned.artifact.diagnostics).map(([severity]) => severity)).toEqual(['warning', 'warning'])
+    expect(document).toEqual(before)
   })
 
   it('requires explicit supported type stamps for nonconcrete additional literals', () => {
@@ -750,9 +758,9 @@ const dynSchemas: Record<string, NodeSchema> = {
     ...dynSchemaOf('BooleanSrc', [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'BOOLEAN' } }]),
     isOutputNode: false,
   },
-  MountSrc: dynSchemaOf('MountSrc', [{ kind: 'output', id: 'mount', type: { kind: 'concrete', name: 'STRING' } }]),
+  MountSrc: dynSchemaOf('MountSrc', [{ kind: 'output', id: 'mount', type: { kind: 'concrete', name: 'MOUNT' } }]),
   MountSink: dynSchemaOf('MountSink', [dynInput('mount', {
-    type: { kind: 'concrete', name: 'STRING' },
+    type: { kind: 'concrete', name: 'MOUNT' },
     optional: true,
     widget: {
       widgetType: 'MOUNT',
@@ -1055,6 +1063,50 @@ const dynDoc = (parts: {
 const dynCompile = (doc: WorkflowDocument, scope: ExecutionScope = { kind: 'full' }) =>
   compile({ ...compileInput(doc, scope), resolve: dynResolve })
 
+it('warns for cleared required file lists without rejecting optional or non-file empty lists', () => {
+  const file: TypeExpr = { kind: 'asset', element: IMAGE }
+  const list: TypeExpr = { kind: 'list', element: file }
+  const schema = dynSchemaOf('Files', [
+    dynInput('required', { type: list, widget: { widgetType: 'ASSET', options: {} } }),
+    dynInput('optional', { type: list, optional: true, widget: { widgetType: 'ASSET', options: {} } }),
+    dynInput('single', { type: file, widget: { widgetType: 'ASSET', options: {} } }),
+    dynInput('numbers', { type: { kind: 'list', element: INT } }),
+  ])
+  for (const element of [file, { kind: 'concrete', name: 'ASSET' }] as const) {
+    const resolve = () => ({ ...schema, body: schema.body.map((row) =>
+      row.kind === 'input' && (row.id === 'required' || row.id === 'optional')
+        ? { ...row, type: { kind: 'list' as const, element } } : row) })
+    const run = (values: Record<string, unknown>) => {
+      const result = compile({ ...compileInput(dynDoc({ nodes: { files: { type: 'Files', values } } })), resolve })
+      expect(result.ok).toBe(true)
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+      return result.artifact.diagnostics.filter((diagnostic) => diagnostic.code === 'compile.input.missing')
+    }
+    const cleared = run({ required: [], optional: [], single: null, numbers: [] })
+    const unset = run({ single: null, numbers: [] })
+    expect(cleared).toEqual(unset)
+    expect(cleared.map((diagnostic) => diagnostic.anchor?.port?.port)).toEqual(['required', 'single'])
+    expect(cleared.every((diagnostic) => diagnostic.blocksExecution)).toBe(true)
+  }
+  const native = parseDinksterSchema('LoadVideo', {
+    schemaVersion: 2, nodeType: 'LoadVideo', outputNode: true, body: [
+      { kind: 'input', id: 'file', required: true, type: { kind: 'union', types: ['ASSET', 'VIDEO'] },
+        widget: { type: 'ASSET', kind: 'media/video', accept: ['video/*'], allowUpload: true },
+        sourceFilename: { kind: 'media/video', category: 'input' },
+        fileReader: { nodeType: 'LoadVideo', input: 'file', output: 'video' } },
+    ],
+  }).schema!
+  for (const values of [{}, { file: null }]) {
+    const result = compile({ ...compileInput(dynDoc({ nodes: { load: { type: 'LoadVideo', values } } })),
+      resolve: () => native, graphFeatures: ['typedLiteral', 'absentInput'],
+    })
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+    expect(result.artifact.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['compile.input.missing'])
+    expect(result.artifact.diagnostics[0]!.anchor?.port?.port).toBe('file')
+  }
+})
+
 describe('secret names', () => {
   it('refuses outgoing name taps on active and bypassed nodes, including selected choice fields', () => {
     const concrete = (name: string) => ({ kind: 'concrete', types: [name] })
@@ -1221,6 +1273,27 @@ describe('small flow nodes', () => {
     graphFeatures: ['regions', 'typedLiteral'],
   })
 
+  it('stamps an empty Or else fallback from its linked list type, not the literal contents', () => {
+    const source = dynSchemaOf('ListSource', [{ ...dynOutput('items'), type: { kind: 'list', element: INT } }])
+    for (const linked of [true, false]) {
+      const document = dynDoc({
+        nodes: {
+          source: { type: source.type },
+          flow: { type: 'dinkster.utilities.or_else', values: { 'values.2': [] }, dynamic: { values: { members: ['1', '2'] } } },
+        },
+        links: linked ? [[['source', 'items'], ['flow', 'values.1']]] : [],
+      })
+      const result = compile({
+        ...compileInput(document, { kind: 'partial', targets: [{ instancePath: [], node: asNodeId('flow') }] }),
+        resolve: (type) => type === source.type ? source : resolve(type),
+        graphFeatures: ['regions', 'typedLiteral'],
+      })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(linked)
+      if (result.ok) expect(result.artifact.prompt.flow!.inputs['values.2']).toEqual({ $typed: { type: 'list<INT>', value: [] } })
+      else expect(result.diagnostics.map((item) => item.code)).toContain('dinksterGraph.literalOnNonConcrete')
+    }
+  })
+
   it('submits Unpack output members from the stored count without inventing document state', () => {
     for (const count of [0, 3, 512]) {
       const document = dynDoc({ nodes: { unpack: { type: 'dinkster.utilities.unpack', values: { count } } } })
@@ -1236,17 +1309,22 @@ describe('small flow nodes', () => {
     }
   })
 
-  it('rejects Unpack outputs outside the stored count and malformed output names', () => {
+  it('keeps wired Unpack positions past the count and rejects invalid output names', () => {
     for (const port of ['items.2', 'items.02', 'items.512', 'items.2.unknown']) {
       const document = dynDoc({
         nodes: { unpack: { type: 'dinkster.utilities.unpack', values: { count: 2 } },
           sink: { type: 'dinkster.utilities.has_value' } },
         links: [[['unpack', port], ['sink', 'value']]],
       })
+      const before = structuredClone(document)
       const result = compile({ ...compileInput(document), resolve,
         graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] })
-      expect(result.ok).toBe(false)
+      expect(result.ok, port).toBe(port === 'items.2')
+      if (result.ok) expect(result.artifact.dinksterGraph?.nodes.sink).toMatchObject({
+        inputs: { value: { $absent: expect.anything() } },
+      })
       if (!result.ok) expect(result.diagnostics.some((d) => d.code === 'compile.port.unknownOutput')).toBe(true)
+      expect(document).toEqual(before)
     }
     const forwarded = dynDoc({
       nodes: { box: { type: '#inner' }, sink: { type: 'dinkster.utilities.has_value' } },
@@ -1254,10 +1332,78 @@ describe('small flow nodes', () => {
       subgraphs: { inner: { nodes: { unpack: { type: 'dinkster.utilities.unpack', values: { count: 2 } } },
         boundary: { outputs: [{ id: 'third', binds: { kind: 'port', node: 'unpack', port: 'items.2' } }] } } },
     })
+    const before = structuredClone(forwarded)
     const throughBoundary = compile({ ...compileInput(forwarded), resolve,
       graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] })
-    expect(throughBoundary.ok).toBe(false)
-    if (!throughBoundary.ok) expect(throughBoundary.diagnostics.some((d) => d.code === 'compile.port.unknownOutput')).toBe(true)
+    expect(throughBoundary.ok).toBe(true)
+    if (throughBoundary.ok) expect(throughBoundary.artifact.dinksterGraph?.nodes.sink).toMatchObject({
+      inputs: { value: { $absent: expect.anything() } },
+    })
+    expect(forwarded).toEqual(before)
+  })
+
+  it('shrinks estimated Unpack outputs without editing stored counts and replays the submitted decision', () => {
+    const parsed = resolve('dinkster.utilities.unpack')!
+    const unpack = { ...parsed, body: parsed.body.map(row => row.kind === 'input' && row.id === 'count'
+      ? { ...row, listCountOf: 'list' } : row) }
+    const source = parseDinksterSchema('Estimated images', { body: [
+      { kind: 'output', id: 'images', type: { kind: 'list', element: { kind: 'concrete', types: ['IMAGE'] } } },
+    ] } as never).schema!
+    const document = dynDoc({
+      nodes: { source: { type: source.type }, unpack: { type: 'dinkster.utilities.unpack', values: { count: 3 } },
+        first: { type: 'dinkster.utilities.has_value' }, sink: { type: 'dinkster.utilities.has_value' } },
+      links: [[['source', 'images'], ['unpack', 'list']], [['unpack', 'items.0'], ['first', 'value']],
+        [['unpack', 'items.2'], ['sink', 'value']]],
+    })
+    const before = JSON.stringify(document)
+    const input = { ...compileInput(document), resolve: (type: string) => type === source.type ? source : type === unpack.type ? unpack : resolve(type),
+      graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] }
+    for (const count of [1, 0, 3, 5, undefined]) {
+      const result = compile({ ...input, listCountEstimateOf: () => count === undefined ? undefined
+        : { kind: 'estimate', count, sources: ['last-run'] } })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) continue
+      const shrunk = count !== undefined && count < 3
+      const warnings = result.artifact.diagnostics.filter(diagnostic => diagnostic.code === 'elab.group.retainedOutputs')
+      expect(warnings.length).toBe(shrunk ? 1 : 0)
+      if (shrunk) expect(warnings[0]).toMatchObject({ severity: 'warning', data: { construct: 'items' } })
+      const sink = result.artifact.dinksterGraph?.nodes.sink
+      expect(sink).toMatchObject({ inputs: { value: shrunk ? { $absent: expect.anything() }
+        : { $link: { node: 'unpack', output: 'items.2' } } } })
+      if (count !== 0) expect(result.artifact.dinksterGraph?.nodes.unpack).toMatchObject({
+        inputs: { count: shrunk ? count : 3 }, outputMembers: { items: shrunk ? ['0'] : ['0', '1', '2'] },
+      })
+      const replay = compile({ ...input, document: result.artifact.snapshot,
+        listCountChoices: result.artifact.listCountChoices ?? {},
+        listCountEstimateOf: () => ({ kind: 'estimate', count: 2, sources: ['last-run'] }) })
+      expect(replay.ok).toBe(true)
+      if (replay.ok) expect(replay.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
+      expect(result.artifact.snapshot).toEqual(document)
+    }
+    expect(JSON.stringify(document)).toBe(before)
+    for (const nested of [false, true]) {
+      const independent = dynDoc({
+        nodes: { source: { type: nested ? '#sourceBox' : source.type }, unpack: { type: unpack.type, values: { count: 3 } },
+          sink: { type: 'dinkster.utilities.has_value' },
+          otherSource: { type: nested ? '#sourceBox' : source.type }, otherUnpack: { type: unpack.type, values: { count: 4 } },
+          otherSink: { type: 'dinkster.utilities.has_value' } },
+        links: [[['source', 'images'], ['unpack', 'list']], [['unpack', 'items.2'], ['sink', 'value']],
+          [['otherSource', 'images'], ['otherUnpack', 'list']], [['otherUnpack', 'items.3'], ['otherSink', 'value']]],
+        ...(nested ? { subgraphs: { sourceBox: { nodes: { producer: { type: source.type } },
+          boundary: { outputs: [{ id: 'images', binds: { kind: 'port', node: 'producer', port: 'images' } }] } } } } : {}),
+      })
+      const fallback = { [occurrenceKey({ instancePath: [], node: asNodeId('otherUnpack') })]: { count: 1 } }
+      for (const count of [undefined, 2]) {
+        const result = compile({ ...input, document: independent, listCountFallback: fallback,
+          listCountEstimateOf: (path, node) => (nested ? path[0] === 'source' : node === 'source') && count !== undefined
+            ? { kind: 'estimate', count, sources: ['last-run'] } : undefined })
+        expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+        if (!result.ok) continue
+        expect(result.artifact.dinksterGraph?.nodes.otherSink).toMatchObject({ inputs: { value: { $absent: expect.anything() } } })
+        expect(result.artifact.dinksterGraph?.nodes.otherUnpack).toMatchObject({ inputs: { count: 1 }, outputMembers: { items: ['0'] } })
+        expect(result.artifact.snapshot).toEqual(independent)
+      }
+    }
   })
 
   it.each([
@@ -1465,41 +1611,24 @@ describe('dynamic interfaces', () => {
   })
 
   it('compiles saved mount names and project defaults with a concrete mount type', () => {
-    const mountSchema = dynSchemaOf('MountSink', [dynInput('mount', {
-      type: { kind: 'union', names: ['MOUNT', 'STRING'] },
-      optional: true,
-      widget: { widgetType: 'MOUNT', options: {}, default: null },
-    })])
-    const resolve = (type: string) => type === 'MountSink' ? mountSchema : dynResolve(type)
     for (const values of [{ mount: 'archive' }, { mount: null }, {}]) {
       const stored = dynDoc({ nodes: { save: { type: 'MountSink', values } } })
       const document = loadDocument(JSON.parse(JSON.stringify(stored))).document!
-      const result = compile({ ...compileInput(document), resolve, graphFeatures: ['regions', 'typedLiteral'] })
+      const result = dynCompile(document)
       expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
       if (!result.ok) continue
-      expect(result.artifact.prompt.save?.inputs.mount).toEqual({ $typed: { type: 'MOUNT', value: values.mount ?? null } })
+      expect(result.artifact.prompt.save?.inputs.mount).toEqual(values.mount ?? null)
       expect(result.artifact.snapshot).toEqual(document)
     }
-    const named = dynDoc({ nodes: { save: { type: 'MountSink', values: { mount: 'archive' } } } })
-    const legacy = dynCompile(named)
-    expect(legacy.ok).toBe(true)
-    if (legacy.ok) expect(legacy.artifact.prompt.save?.inputs.mount).toBe('archive')
-    const unsupported = compile({ ...compileInput(named), resolve })
-    expect(unsupported.ok).toBe(false)
-    if (!unsupported.ok) expect(unsupported.diagnostics.map((diagnostic) => diagnostic.code)).toContain('compile.value.mountUnionUnsupported')
-    const wired = compile({
-      ...compileInput(dynDoc({
+    const wired = dynCompile(dynDoc({
         nodes: { source: { type: 'MountSrc' }, save: { type: 'MountSink', values: { mount: 'archive' } } },
         links: [[['source', 'mount'], ['save', 'mount']]],
-      })),
-      resolve,
-      graphFeatures: ['regions', 'typedLiteral'],
-    })
+    }))
     expect(wired.ok, JSON.stringify(!wired.ok && wired.diagnostics)).toBe(true)
     if (wired.ok) expect(wired.artifact.prompt.save?.inputs.mount).toEqual(['source', 0])
   })
 
-  it('compiles a STRING producer into a mount widget as an ordinary link without changing dormant values', () => {
+  it('compiles a MOUNT producer into a mount widget without changing dormant values', () => {
     const result = dynCompile(dynDoc({
       nodes: {
         producer: { type: 'MountSrc' },
@@ -2350,6 +2479,19 @@ describe('dynamic interfaces', () => {
 
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.diagnostics.some((diagnostic) => diagnostic.code === 'compile.port.unknownOutput')).toBe(true)
+  })
+
+  it('keeps declared UI-only state out of the run without warning about it', () => {
+    const schema = dynSchemaOf('UIState', [
+      { kind: 'state', id: 'follow_run', type: { kind: 'concrete', name: 'STRING' }, default: '', partOfRun: false },
+      { kind: 'state', id: 'boxes', type: { kind: 'concrete', name: 'STRING' }, default: '', partOfRun: true },
+    ])
+    const doc = dynDoc({ nodes: { editor: { type: 'UIState', values: { follow_run: 'run-7', boxes: 'drawn', removed: 3 } } } })
+    const result = compile({ ...compileInput(doc), resolve: () => schema })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.artifact.prompt['editor']?.inputs).toEqual({ boxes: 'drawn' })
+    expect(result.artifact.diagnostics.filter((item) => item.code === 'compile.value.unknownInput').map((item) => item.data?.['input'])).toEqual(['removed'])
   })
 
   it('scopes staged value diagnostics to the partial closure', () => {
@@ -3258,6 +3400,48 @@ describe('Primitive and Switch as ordinary nodes', () => {
   })
 })
 
+describe('media file row delivery', () => {
+  it('reads content for image and mask consumers but preserves the file between file rows', () => {
+    const reader = parseDinksterSchema('ReadImage', {
+      schemaVersion: 2, nodeType: 'ReadImage', body: [
+        { kind: 'input', id: 'file', type: { kind: 'union', types: ['ASSET', 'IMAGE'] }, required: true,
+          widget: { type: 'ASSET', kind: 'media/image', accept: ['image/png'], allowUpload: true },
+          sourceFilename: { kind: 'media/image', category: 'input' },
+          fileReader: { nodeType: 'ReadImage', input: 'file', output: 'rgb' } },
+        { kind: 'output', id: 'rgb', type: { kind: 'concrete', types: ['IMAGE'] } },
+        { kind: 'output', id: 'alpha', type: { kind: 'concrete', types: ['MASK'] } },
+      ],
+    } as DinksterWireSchema).schema!
+    const sink = dynSchemaOf('Sink', [dynInput('image', { type: { kind: 'concrete', name: 'IMAGE' } }),
+      dynInput('mask', { type: { kind: 'concrete', name: 'MASK' } })])
+    const resolve = (type: string) => type === 'ReadImage' ? reader : type === 'Sink' ? sink : dynResolve(type)
+    const file = { digest: 'a'.repeat(64), name: 'paint.png', size: 71, mediaType: 'image/png' }
+    for (const made of [false, true]) {
+      const doc = dynDoc({ nodes: {
+        chosen: { type: 'ReadImage', values: { file } },
+        copy: { type: 'ReadImage' }, sink: { type: 'Sink' },
+        ...(made ? { made: { type: 'ImageSrc' } } : {}),
+      }, links: [
+        [{ node: 'chosen', tap: 'file' }, ['copy', 'file']],
+        [{ node: 'copy', tap: 'file' }, ['sink', 'image']],
+        [{ node: 'copy', tap: 'file' }, ['sink', 'mask']],
+        ...(made ? [[['made', 'out'], ['chosen', 'file']] as [DynEnd, DynEnd]] : []),
+      ] })
+      const result = compile({ ...compileInput(doc, { kind: 'partial', targets: ['sink', 'copy'].map((node) => ({ instancePath: [], node: asNodeId(node) })) }, resolve), graphFeatures: ['typedLiteral', 'regions'] })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) continue
+      const nodes = result.artifact.dinksterGraph!.nodes
+      expect(nodes['sink']).toMatchObject({ inputs: {
+        image: { $link: { node: 'copy.$fileReader:file', output: 'rgb' } },
+        mask: { $link: { node: 'copy.$fileReader:file', output: 'alpha' } },
+      } })
+      const delivered = made ? { $link: { node: 'made', output: 'out' } } : { $typed: { type: 'ASSET', value: file } }
+      expect(nodes['copy']).toMatchObject({ inputs: { file: delivered } })
+      expect(nodes['copy.$fileReader:file']).toMatchObject({ inputs: { file: delivered } })
+    }
+  })
+})
+
 describe('a type variable fed two different types', () => {
   const T = { kind: 'variable', templateId: 'T' } as const
   const LATENT = { kind: 'concrete', name: 'LATENT' } as const
@@ -3289,7 +3473,7 @@ describe('a type variable fed two different types', () => {
       nodes: { img: { type: 'ImageSrc' }, lat: { type: 'LatentSrc' }, pair: { type: 'Pair' } },
       links: [[['img', 'out'], ['pair', 'first']], [['lat', 'out'], ['pair', 'second']]],
     }), 'pair')
-    expect(refusals(result)).toEqual([['Pair: The inputs must be the same type, but the input first is an image and the input second is latent data.', 'pair']])
+    expect(refusals(result)).toEqual([['Pair: The inputs must be the same type, but first is an image and second is latent data.', 'pair']])
     if (!result.ok) expect(result.diagnostics.find((diagnostic) => diagnostic.code === 'compile.typeVariableConflict')?.accessibleDescription).toBe('IMAGE, LATENT')
   })
 
@@ -3311,6 +3495,6 @@ describe('a type variable fed two different types', () => {
       ],
     }), 'sw')
     expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(ok)
-    if (!ok) expect(refusals(result)).toEqual([['AnySwitch: The inputs must be the same type, but the input a is an image and the input b is latent data.', 'sw']])
+    if (!ok) expect(refusals(result)).toEqual([['AnySwitch: The inputs must be the same type, but a is an image and b is latent data.', 'sw']])
   })
 })

@@ -23,7 +23,7 @@ test('schema adjacency keeps separate prefix and mount controls through selectio
       body: [
         { kind: 'row', rows: [
           { kind: 'input', id: 'prefix', type: { kind: 'concrete', types: ['STRING'] }, default: 'frames/session' },
-          { kind: 'input', id: 'destination', label: 'Mount', type: { kind: 'concrete', types: ['STRING'] }, required: false, default: null, widget: { type: 'MOUNT' } },
+          { kind: 'input', id: 'destination', label: 'Mount', type: { kind: 'concrete', types: ['MOUNT'] }, required: false, default: null, widget: { type: 'MOUNT' } },
         ] },
         { kind: 'input', id: 'quality', type: { kind: 'concrete', types: ['INT'] }, default: 73 },
       ],
@@ -64,14 +64,15 @@ test('schema adjacency keeps separate prefix and mount controls through selectio
   await page.screenshot({ path: testInfo.outputPath('mount-default.png') })
   await page.getByRole('option', { name: 'archive', exact: true }).click()
   const values = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.save!.values)
-  expect(await values()).toEqual({ prefix: 'frames/session', quality: 73, destination: 'archive' })
+  await expect.poll(values).toEqual({ prefix: 'frames/session', quality: 73, destination: 'archive' })
   await page.screenshot({ path: testInfo.outputPath('mount-row-explicit.png') })
   await page.mouse.click(point.x, point.y)
-  await expect(page.getByRole('option', { name: 'archive saved', exact: true })).toHaveAttribute('data-saved', 'true')
+  await expect(page.getByRole('option', { name: 'archive Saved', exact: true })).toHaveAttribute('data-saved', 'true')
   await page.screenshot({ path: testInfo.outputPath('mount-explicit.png') })
   await page.keyboard.press('Escape')
   await page.setViewportSize({ width: 600, height: 700 })
   await page.getByRole('button', { name: /^Toggle right rail/ }).click()
+  await page.getByTestId('graph-canvas').click({ trial: true })
   const narrowPoint = await mountPoint(page)
   expect(narrowPoint.y).toBe((await mountPoint(page, 'prefix')).y)
   await page.mouse.click(narrowPoint.x, narrowPoint.y)
@@ -82,10 +83,10 @@ test('schema adjacency keeps separate prefix and mount controls through selectio
   }).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('mount-narrow.png') })
   await page.getByRole('option', { name: 'Default output folder', exact: true }).click()
-  expect(await values()).toEqual({ prefix: 'frames/session', quality: 73, destination: null })
+  await expect.poll(values).toEqual({ prefix: 'frames/session', quality: 73, destination: null })
   await page.screenshot({ path: testInfo.outputPath('mount-row-narrow-default.png') })
   await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
-  expect(await values()).toEqual({ prefix: 'frames/session', quality: 73, destination: 'archive' })
+  await expect.poll(values).toEqual({ prefix: 'frames/session', quality: 73, destination: 'archive' })
   await page.screenshot({ path: testInfo.outputPath('mount-row-narrow-explicit.png') })
   expect(await page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes))).toEqual(['save'])
   await expect(page.getByTestId('save-target-editor')).toHaveCount(0)
@@ -100,7 +101,7 @@ test('schema adjacency keeps separate prefix and mount controls through selectio
       graphs: { g0: { ...graph,
         nextOrdinal: 2,
         nodes: { ...graph.nodes, source: { ...graph.nodes.save!, id: 'source' } },
-        links: { l1: { id: 'l1', from: { node: 'source', tap: 'prefix' }, to: { node: 'save', port: 'destination' } } },
+        links: { l1: { id: 'l1', from: { node: 'source', tap: 'destination' }, to: { node: 'save', port: 'destination' } } },
       } },
       view: { graphs: { g0: { nodes: {
         save: { position: { x: 60, y: 60 } }, source: { position: { x: 540, y: 260 } },
@@ -112,7 +113,7 @@ test('schema adjacency keeps separate prefix and mount controls through selectio
     const scene = window.__dinksterTest!.renderer!.getScene()
     const source = scene.nodes.find((node) => node.id === 'source')
     const sink = scene.nodes.find((node) => node.id === 'save')
-    const from = source?.layout.pins.find((pin) => pin.widgetTap && pin.portId === 'prefix')
+    const from = source?.layout.pins.find((pin) => pin.widgetTap && pin.portId === 'destination')
     const to = sink?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'destination')
     const link = scene.links[0]
     return !!source && !!sink && !!from && !!to && !!link &&

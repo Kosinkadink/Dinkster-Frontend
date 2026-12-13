@@ -20,6 +20,7 @@ export type Argument = string | { readonly formula: string }
 
 export type Step =
   | { readonly step: 'set'; readonly field: string; readonly value: StepValue }
+  | { readonly step: 'keep'; readonly fields: readonly string[]; readonly when: StepValue; readonly reason: string }
   | { readonly step: 'toggle'; readonly field: string }
   | { readonly step: 'reset'; readonly field: string }
   | { readonly step: 'swap'; readonly a: string; readonly b: string }
@@ -106,6 +107,12 @@ export function decodeStep(spec: StepSpec): Step {
   switch (spec.step) {
     case 'set':
       return { step: 'set', field: text(spec['field'], `${where}.field`), value: value(spec['value'], `${where}.value`) }
+    case 'keep': {
+      const fields = spec['fields']
+      if (!Array.isArray(fields) || fields.length === 0) throw new Error(`${where}.fields needs at least one field`)
+      return { step: 'keep', fields: fields.map((field) => text(field, `${where}.fields`)),
+        when: value(spec['when'], `${where}.when`), reason: text(spec['reason'], `${where}.reason`) }
+    }
     case 'toggle':
     case 'reset':
       return { step: spec.step, field: text(spec['field'], `${where}.field`) }

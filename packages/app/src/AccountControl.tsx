@@ -1,8 +1,9 @@
 import { Show, createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
 import type { AccountStatus, DinksterConnection } from '@dinkster/client'
-import { CircleAlert } from 'lucide-solid'
-import { ProductAccountMenu, ProductButton, ProductDialog, ProductIcon, ProductPanel, ProductSignInControl, ProductTextButton } from '@dinkster/ui'
+import { CircleAlert, ExternalLink, LogIn, X } from 'lucide-solid'
+import { copyText, ProductAccountMenu, ProductButton, ProductCopyButton, ProductDialog, ProductIcon, ProductPanel, ProductSignInControl } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
+import KeyRound from 'lucide-solid/icons/key-round'
 
 type AccountConnection = Pick<DinksterConnection, 'accountStatus' | 'startAccountSignIn' | 'cancelAccountSignIn' | 'signOutAccount' | 'accountSignInCode'>
 
@@ -180,7 +181,7 @@ export function MachineSignInDialog(props: { readonly session: AccountSession })
           <ProductPanel fill="quiet">
             <Show when={props.session.signInCode()?.code} fallback={<>
               <p class="machine-sign-in-text">{message('shell.account.finishInBrowser')}</p>
-              <span><ProductTextButton label={message('shell.account.pageAsksForCode')} onClick={() => props.session.requestSignInCode()} /></span>
+              <span><ProductButton density="panel" icon={KeyRound} onClick={() => props.session.requestSignInCode()}>{message('shell.account.pageAsksForCode')}</ProductButton></span>
               <Show when={props.session.signInCode()?.failed}>
                 <p class="dinkster-field-error" role="alert"><ProductIcon icon={CircleAlert} />{message('shell.account.codeFailed')}</p>
               </Show>
@@ -188,7 +189,7 @@ export function MachineSignInDialog(props: { readonly session: AccountSession })
               <p class="machine-sign-in-text">{message('shell.account.typeCode')}</p>
               <span class="machine-sign-in-code">
                 <output class="dinkster-mono">{groupedCode(code())}</output>
-                <ProductTextButton label={message('shell.account.copyCode')} onClick={() => { void navigator.clipboard.writeText(code()) }} />
+                <ProductCopyButton fill="outline" data-density="panel" label={message('shell.account.copyCode')} copy={() => copyText(code())} />
               </span>
             </>}</Show>
           </ProductPanel>
@@ -197,13 +198,13 @@ export function MachineSignInDialog(props: { readonly session: AccountSession })
         <footer class="dinkster-dialog-actions">
           <Show when={state() === 'waiting' && props.session.authorizationUrl() !== undefined}>
             <div class="dinkster-dialog-secondary-action">
-              <ProductTextButton label={message('shell.account.openPageAgain')} onClick={() => props.session.openSignInPage()} />
+              <ProductButton density="panel" icon={ExternalLink} onClick={() => props.session.openSignInPage()}>{message('shell.account.openPageAgain')}</ProductButton>
             </div>
           </Show>
           <div class="dinkster-dialog-primary-actions">
-            <ProductButton onClick={() => props.session.cancelSignIn()}>{message('common.cancel')}</ProductButton>
+            <ProductButton icon={X} onClick={() => props.session.cancelSignIn()}>{message('common.cancel')}</ProductButton>
             <Show when={state() !== 'waiting'}>
-              <ProductButton fill="solid" onClick={() => props.session.signIn()}>{message('shell.account.signInAgain')}</ProductButton>
+              <ProductButton icon={LogIn} fill="solid" onClick={() => props.session.signIn()}>{message('shell.account.signInAgain')}</ProductButton>
             </Show>
           </div>
         </footer>

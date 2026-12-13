@@ -84,7 +84,7 @@ describe('workflow document runtime validation', () => {
       expect(isValid(fixture)).toBe(false)
     }
     boundary.body = [{ kind: 'output', ...item }]
-    expect(isValid(fixture)).toBe(false)
+    expect(isValid(fixture)).toBe(true)
   })
 
   it('validates occurrence topology endpoint, route, suppression, and cursor shapes', () => {

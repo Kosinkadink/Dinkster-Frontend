@@ -84,6 +84,11 @@ test.beforeEach(async ({ page, seedWorkflows }, testInfo) => {
   await expect(page.getByTestId('queue-button')).toBeEnabled({ timeout: 15_000 })
   await waitForWorkspaceReady(page)
   if (!seedWorkflows) return
+  await page.waitForFunction(() => {
+    const test = window.__dinksterTest! as any
+    const node = test.renderer!.getScene().nodes.find((item: any) => item.id === 'n0')
+    return node !== undefined && test.app.registry.get()?.resolve(node.node.type) !== undefined
+  })
   await page.evaluate(() => {
     const test = window.__dinksterTest! as any
     const node = test.renderer!.getScene().nodes.find((item: any) => item.id === 'n0')!
@@ -110,7 +115,7 @@ test('an open field\'s side part selects a persistent after-run mode, and undo r
   await expect(modes.getByRole('button', { name: 'fixed' })).toHaveAttribute('aria-pressed', 'true')
   const randomize = modes.getByRole('button', { name: 'randomize' })
   await randomize.hover()
-  await expect(page.locator('.dinkster-canvas-side-mode-meaning')).toHaveText('randomize: a new seed after each run')
+  await expect(page.locator('.dinkster-canvas-side-mode-meaning').filter({ visible: true })).toHaveText('randomize: a new seed after each run')
   await randomize.click()
   await expect.poll(() => state(page)).toMatchObject({ controller: 'randomize', displayed: 'randomize' })
   await expect(randomize).toHaveAttribute('aria-pressed', 'true')
@@ -389,10 +394,11 @@ documentTest(`remote COMBO keeps choice stepping labels for ${trigger}`, async (
   await expect(page.getByTestId('seed-controller-menu')).not.toBeVisible()
   const row = await widgetPoint(page, 'choice')
   await page.mouse.click(row.x, row.y)
-  await expect(page.getByTestId('combo-dropdown')).toHaveAttribute('data-remote', 'ready')
+  const choices = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(choices).toHaveAttribute('data-lookup', 'ready')
   await expect(page.getByTestId('widget-editor-controller')).toHaveCount(0)
   expect(remoteRequests).toBe(1)
-  await page.getByTestId('remote-refresh').click()
+  await choices.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect.poll(() => remoteRequests).toBe(2)
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n0!.values.choice)).toBe(trigger === 'after_refresh' ? 'beta' : 'alpha')
@@ -405,6 +411,12 @@ documentTest(`remote COMBO keeps choice stepping labels for ${trigger}`, async (
 }
 
 test('a completed backend run increments by step and leaves a fixed widget alone', async ({ page }) => {
+  await expect.poll(() => page.evaluate(() => {
+    const row = window.__dinksterTest!.renderer!.getScene().nodes
+      .find((node) => node.id === 'n0')?.layout.rows
+      .find((row) => row.kind === 'widget' && row.inputId === 'width')
+    return row && 'controllerMode' in row ? row.controllerMode : undefined
+  })).toBe('fixed')
   const point = await widgetPoint(page, 'width')
   await page.mouse.click(point.x, point.y)
   await page.getByRole('group', { name: 'After each run' }).getByRole('button', { name: 'increment' }).click()

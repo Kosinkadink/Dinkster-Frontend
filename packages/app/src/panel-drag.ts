@@ -101,7 +101,6 @@ export interface PanelDragTabFit {
   readonly zone: DockZoneId
   readonly section: number
   readonly slots: readonly PanelDragTabSlot[]
-  readonly acceptsSlot: boolean
 }
 
 export interface PanelDragModel {
@@ -291,10 +290,6 @@ export function resolvePanelDragTarget(
     for (const section of zone.sections) {
       if (contains(section.tabStrip.rect, point)) {
         const tabFit = fit?.zone === zoneId && fit.section === section.section ? fit : undefined
-        if (tabFit?.acceptsSlot === false) {
-          return { kind: 'zone', zone: zoneId, section: section.section,
-            index: remainingOrder(sectionOrder(zone, section.section), panelId).length }
-        }
         return {
           kind: 'tab',
           zone: zoneId,

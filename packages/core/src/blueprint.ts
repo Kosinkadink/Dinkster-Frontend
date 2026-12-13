@@ -75,10 +75,18 @@ export function blueprintFromSubgraph(
   }
   const innerNodes = { ...rootDef.nodes }
   for (const item of boundaryItems(rootDef.boundary, 'inputs')) {
-    if (item.binds.kind !== 'port' || item.promoted !== true || !Object.hasOwn(node.values, item.id)) continue
+    if (item.binds.kind !== 'port') continue
     const inner = innerNodes[item.binds.node]
     if (inner === undefined) continue
-    innerNodes[item.binds.node] = { ...inner, values: { ...inner.values, [item.binds.port]: node.values[item.id] as Json } }
+    const selected = !item.alsoBinds?.length ? node.dynamic?.[item.id]?.selected : undefined
+    innerNodes[item.binds.node] = {
+      ...inner,
+      ...(item.promoted === true && Object.hasOwn(node.values, item.id)
+        ? { values: { ...inner.values, [item.binds.port]: node.values[item.id] as Json } } : {}),
+      ...(selected !== undefined ? { dynamic: { ...inner.dynamic,
+        [item.binds.port]: { ...inner.dynamic?.[item.binds.port], selected },
+      } } : {}),
+    }
   }
   graphs[rootId] = { ...rootDef, nodes: innerNodes }
   return {

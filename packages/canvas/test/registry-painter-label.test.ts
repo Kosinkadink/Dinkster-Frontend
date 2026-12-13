@@ -1,14 +1,8 @@
-/**
- * Deficit-proportional label/value split in the registry painter
- * (text-fit.ts): when both natural widths fit, the label takes exactly what
- * it needs and the value gets the rest - no truncation. When they do not,
- * each side gives up space in proportion to its natural width (label biased
- * to give up more), clamped to readability floors so neither zone vanishes.
- */
+/** Name/value fitting in the registry painter. */
 import { registerCatalog, setLocale, type WidgetKind, type WidgetRegistry, type WidgetView } from '@dinkster/core'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createRegistryPainter, subgraphMarkRect } from '../src/registry-painter.js'
-import { fitItems, fitSummary } from '../src/renderer.js'
+import { defaultWidgetPainter, fitItems, fitSummary } from '../src/renderer.js'
 import type { WidgetPaintArgs } from '../src/renderer.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import { widgetChromeRect, type LayoutRow } from '../src/layout.js'
@@ -98,7 +92,7 @@ const stubView: WidgetView = {
   kind: 'INT',
   isCompatible: () => true,
   measure: () => ({ rows: 1 }),
-  drawCompact: (scene, value) => { scene.text(0, 0, String(value), { align: 'right' }) },
+  drawCompact: (scene, value) => { scene.text(1, 0, String(value), { align: 'right' }) },
 }
 const registry: WidgetRegistry = {
   registerKind: () => () => {},
@@ -225,6 +219,7 @@ const paintMultilineDetails = (
   width: number,
   value = 'one\ntwo\nthree\nfour\nfive',
   hovered = false,
+  companion?: WidgetPaintArgs['companion'],
 ) => {
   const stringKind: WidgetKind = {
     ...stubKind,
@@ -272,8 +267,9 @@ const paintMultilineDetails = (
     y: 0,
     width,
     rowHeight: 24,
-    connected: false,
+    connected: companion !== undefined,
     hovered,
+    ...(companion === undefined ? {} : { companion }),
     tokens: defaultTokens,
   })
   return painted
@@ -361,20 +357,22 @@ describe('registry painter label/value split', () => {
     expect(painted.fills.some((candidate) => candidate.fillStyle === defaultTokens.colors.widgetRangeFill)).toBe(false)
   })
 
-  it('reserves a permanent multiline scrollbar gutter and paints a slim thumb only for overflow', () => {
+  it('reserves a permanent multiline scrollbar gutter and paints the shared trackless thumb only for overflow', () => {
     const fits = paintMultilineDetails(74, 160, 'one\ntwo')
     const idle = paintMultilineDetails(74, 160)
-    const scrollbar = idle.roundedFills.find((fill) =>
-      fill.fillStyle === defaultTokens.colors.widgetAffordance && fill.width === defaultTokens.multilineText.scrollbarWidth,
-    )
+    const thumbs = idle.roundedFills.filter((fill) => fill.fillStyle === defaultTokens.colors.scrollbarThumb)
+    const scrollbar = thumbs[0]
 
     // The text starts at the x of the label over it.
     const label = idle.textCalls.find((call) => call.text === 'text' && call.y < 24)!
     expect(label.x).toBe(6)
     expect(idle.textCalls.find((call) => call.text === 'one')).toMatchObject({ x: label.x })
     expect(idle.clips.filter((clip) => clip.x === 0).map((clip) => clip.width)).toContain(152)
-    expect(fits.roundedFills.some((fill) => fill.fillStyle === defaultTokens.colors.widgetAffordance)).toBe(false)
-    expect(scrollbar).toMatchObject({ x: 152, y: 19, width: 6, radius: 3 })
+    expect(fits.roundedFills.some((fill) => fill.fillStyle === defaultTokens.colors.scrollbarThumb)).toBe(false)
+    // One thumb and no track: 6 px wide, 1 px inside each side of the 8 px gutter.
+    expect(thumbs).toHaveLength(1)
+    expect(idle.roundedFills.some((fill) => fill.fillStyle === defaultTokens.colors.widgetAffordance)).toBe(false)
+    expect(scrollbar).toMatchObject({ x: 153, y: 20, width: 6, radius: 3 })
     expect(scrollbar!.y + scrollbar!.height).toBeLessThanOrEqual(72)
   })
 
@@ -392,18 +390,22 @@ describe('registry painter label/value split', () => {
     expect(painted.transforms[at + 1]).toEqual({ method: 'scale', x: 14 / 24, y: 14 / 24 })
   })
 
-  it('keeps the lock and promoted mark separate before a read-only field name', () => {
-    const painted = fakeCtx()
-    const row = { ...rowWith(5), label: 'Radius', readOnly: true as const, subgraphMark: { item: 'radius', label: 'Radius' } }
-    createRegistryPainter(registry)({
-      ctx: painted.ctx, row, value: 5, x: 10, y: 20, width: 200, rowHeight: 24, connected: false, tokens: defaultTokens,
-    })
-    const icons = painted.transforms.filter((call) => call.method === 'translate')
-    const name = painted.textCalls.find((call) => call.text === 'Radius')!
-    expect(icons).toHaveLength(2)
-    expect(icons[1]!.x - icons[0]!.x).toBe(18)
-    expect(name.x - icons[1]!.x).toBe(18)
-    expect(painted.texts).toContain('5')
+  it('aligns read-only number locks at the left edge before the promoted mark and name', () => {
+    for (const painter of [createRegistryPainter(registry), defaultWidgetPainter]) for (const wired of [false, true]) {
+      const painted = fakeCtx()
+      const row = { ...rowWith(5), label: 'Radius', readOnly: true as const, subgraphMark: { item: 'radius', label: 'Radius' } }
+      painter({
+        ctx: painted.ctx, row, value: 5, x: 10, y: 20, width: 200, rowHeight: 24, connected: false, tokens: defaultTokens,
+        ...(wired ? { companion: { state: 'expected' as const, value: 5 } } : {}),
+      })
+      const icons = painted.transforms.filter((call) => call.method === 'translate')
+      const name = painted.textCalls.find((call) => call.text === 'Radius')!
+      expect(icons).toHaveLength(2)
+      expect(icons[0]!.x).toBe(16)
+      expect(icons[1]!.x - icons[0]!.x).toBe(18)
+      expect(name.x - icons[1]!.x).toBe(18)
+      expect(painted.texts).toContain('5')
+    }
   })
 
   it('keeps a wired file icon, lock and promoted mark separate before its name', () => {
@@ -632,10 +634,11 @@ describe('registry painter label/value split', () => {
       row: { ...rowWith(null), label: 'reference image', viewId: 'core.asset', spec: { widgetType: 'ASSET', options: {}, default: null } },
       value: { name }, x: 0, y: 0, width, rowHeight: 24, connected: false, tokens: defaultTokens,
     })
-    const drawn = painted.texts.at(-1)!
+    const call = painted.textCalls.find((call) => call.align === 'right')!
+    const drawn = call.text
     if (name === 'cat.png') {
       expect(drawn).toBe(name)
-      expect(painted.texts[0]).toMatch(/^ref.*\.\.\.$/)
+      expect(painted.textCalls.find((call) => call.align === 'left')!.text).toMatch(/^ref.*\.\.\.$/)
     } else {
       expect(drawn).not.toBe(name)
       expect(drawn).toContain('...')
@@ -646,10 +649,40 @@ describe('registry painter label/value split', () => {
       expect(name.endsWith(ending!)).toBe(true)
       expect(Math.abs(beginning!.length - (ending!.length - 4))).toBeLessThanOrEqual(1)
       expect(drawn).not.toMatch(/[\uD800-\uDFFF]/u)
-      const call = painted.textCalls.at(-1)!
       const clip = painted.clips.at(-1)!
       expect(call.x - drawn.length * 7).toBeGreaterThanOrEqual(clip.x)
     }
+  })
+
+  it('shows one chosen file\'s picture in place of its type icon, and its name while any of it fits', () => {
+    const name = 'ComfyUI_00042_.png'
+    const assetKind: WidgetKind = { ...stubKind, type: 'ASSET', defaultValue: () => null, defaultView: () => 'core.asset' }
+    const assetView: WidgetView = {
+      ...stubView, id: 'core.asset', kind: 'ASSET',
+      drawCompact: (scene) => scene.text(1, 0, name, { role: 'widgetValue', align: 'right', width: 1 }),
+    }
+    const paintWith = (picture: CanvasImageSource | null, width: number) => {
+      const painted = fakeCtx(7)
+      createRegistryPainter({
+        ...registry,
+        kind: (type) => type === 'ASSET' ? assetKind : undefined,
+        viewsFor: (type) => type === 'ASSET' ? [assetView] : [],
+      })({
+        ctx: painted.ctx,
+        row: { ...rowWith(null), label: 'image', viewId: 'core.asset', spec: { widgetType: 'ASSET', options: { accept: ['image/*'] }, default: null } },
+        value: { name }, x: 0, y: 0, width, rowHeight: 24, connected: false, tokens: defaultTokens,
+        editorSummary: { thumbnails: [picture] },
+      })
+      return { images: painted.images, value: painted.textCalls.find((call) => call.align === 'right')?.text ?? '' }
+    }
+    const picture = { naturalWidth: 320, naturalHeight: 80, width: 32, height: 32 } as HTMLImageElement
+    const { iconInset, iconSize } = canvasPaintTokens.widget.opener
+    expect(paintWith(picture, 400)).toEqual({ images: [{ image: picture, x: iconInset, y: (24 - iconSize) / 2 + iconSize * 3 / 8, width: iconSize, height: iconSize / 4 }], value: name })
+    // A picture still loading keeps the type icon and reserves nothing beside the name.
+    expect(paintWith(null, 400)).toEqual({ images: [], value: name })
+    // Too narrow for both ends of the name, its beginning stays.
+    const narrow = paintWith(picture, 130).value
+    expect(narrow).toMatch(/^C.*\.\.\.$/)
   })
 
   it('paints the host summary of a folded editor row in place of the view text, an empty one whole', () => {
@@ -692,13 +725,45 @@ describe('registry painter label/value split', () => {
     expect(named.fill).toBe(defaultTokens.colors.value)
     expect(named.font).not.toContain('italic')
     expect(paintSummary(undefined).texts.some((text) => text.startsWith('3D'))).toBe(true)
-    // A thumbnail is drawn just before the text, at its token size.
-    const thumbnail = {} as CanvasImageSource
+    // A tall thumbnail keeps its aspect ratio inside the square beside the text.
+    const thumbnail = { width: 80, height: 320 } as ImageBitmap
     const withPicture = paintSummary({ text: 'No model', thumbnail })
     const call = withPicture.textCalls.find((text) => text.text.startsWith('No'))!
     const { size, gap } = canvasPaintTokens.widget.valueThumbnail
-    expect(withPicture.images).toEqual([{ image: thumbnail, x: Math.round(call.x - call.text.length * 6 - gap - size), y: (24 - size) / 2, width: size, height: size }])
+    expect(withPicture.images).toEqual([{ image: thumbnail, x: Math.round(call.x - call.text.length * 6 - gap - size) + size * 3 / 8, y: (24 - size) / 2, width: size / 4, height: size }])
     expect(paintSummary({ text: 'No model', placeholder: true }).images).toEqual([])
+  })
+
+  it('drops a save row\'s name before cutting its place, and cuts the place only when it alone does not fit', () => {
+    const saveKind: WidgetKind = { ...stubKind, type: 'SAVE_TARGET', defaultValue: () => null, defaultView: () => 'core.saveTarget' }
+    const saveView = (valueFirst: boolean): WidgetView => ({
+      ...stubView, id: 'core.saveTarget', kind: 'SAVE_TARGET',
+      drawCompact: (scene) => scene.text(1, 0, 'Outputs/ComfyUI', {
+        role: 'widgetValue', align: 'right', width: 1, ...(valueFirst ? { valueFirst: true } : {}),
+        parts: [{ text: 'Outputs', look: 'resolved' }, { text: '/ComfyUI' }],
+      }),
+    })
+    const paintAt = (width: number, valueFirst = true) => {
+      const painted = fakeCtx()
+      createRegistryPainter({
+        ...registry,
+        kind: (type) => type === 'SAVE_TARGET' ? saveKind : undefined,
+        viewsFor: (type) => type === 'SAVE_TARGET' ? [saveView(valueFirst)] : [],
+      })({
+        ctx: painted.ctx,
+        row: { ...rowWith(null), label: 'save to', viewId: 'core.saveTarget', spec: { widgetType: 'SAVE_TARGET', options: {}, default: null } },
+        value: { prefix: 'ComfyUI' }, x: 0, y: 0, width, rowHeight: 24, connected: false,
+        tokens: { ...defaultTokens, widgetRowLook: 'raised-editors' },
+      })
+      return [...painted.texts].reverse().join('|')
+    }
+    expect(paintAt(300)).toBe('save to|Outputs|/ComfyUI')
+    // Too narrow for both: the name goes and the place reads in full.
+    expect(paintAt(170)).toBe('Outputs|/ComfyUI')
+    // A row whose name matters keeps it and cuts both, as before.
+    expect(paintAt(170, false)).toMatch(/^sa.*\.\.\.\|/)
+    // Too narrow for the place alone: its end is cut.
+    expect(paintAt(135)).toMatch(/^Outputs\|\/\w+\.\.\.$/)
   })
 
   it.each([200, 360])('keeps a Curve header fixed when folded and puts its picture before the count at width %s', (width) => {
@@ -715,13 +780,13 @@ describe('registry painter label/value split', () => {
       kind: (type) => type === 'CURVE' ? curveKind : undefined,
       viewsFor: (type) => type === 'CURVE' ? [curveView] : [],
     })
-    const draw = (unfolded: boolean) => {
+    const draw = (unfolded: boolean, labelHidden = false) => {
       const painted = fakeCtx()
       painter({ ctx: painted.ctx, row: { ...rowWith(null), label: 'Curve', viewId: 'core.curve',
         height: unfolded ? 24 : 48, rows: unfolded ? 1 : 2, ...(unfolded ? { unfolded: true as const } : {}),
         spec: { widgetType: 'CURVE', options: {} } },
       value: { points: [] }, x: 37, y: 61, width, rowHeight: 24, connected: false,
-      tokens: { ...defaultTokens, widgetRowLook: 'raised-editors' } })
+      tokens: { ...defaultTokens, widgetRowLook: 'raised-editors' }, labelHidden })
       return painted
     }
     const folded = draw(false)
@@ -738,6 +803,14 @@ describe('registry painter label/value split', () => {
     expect(interpolation.x).toBe(name.x)
     expect(interpolation.y).toBeGreaterThan(name.y)
     expect(interpolation.x + interpolation.text.length * 6).toBeLessThan(picture.x)
+    const headed = draw(false, true)
+    expect(headed.texts).not.toContain('Curve')
+    const join = headed.textCalls.find((call) => call.align === 'left' && call.fill === defaultTokens.colors.valueMark)!
+    expect(join.text).not.toBe('')
+    expect('Monotone cubic'.startsWith(join.text.replace(/\.\.\.$/, ''))).toBe(true)
+    expect([join.x, join.y]).toEqual([name.x, name.y])
+    expect(headed.textCalls.find((call) => call.text === '3 points')!.x).toBe(count.x)
+    expect(headed.fills.find((fill) => fill.width === fill.height && fill.width > 16)).toEqual(picture)
   })
 
   it('measures a custom BOOLEAN label from the text the view paints', () => {
@@ -770,12 +843,10 @@ describe('registry painter label/value split', () => {
     expect(painted.texts).toContain('On')
   })
 
-  it('a value too long to fit beside the label floor falls back to proportional sharing', () => {
+  it('keeps three name letters before giving the remaining room to a long value', () => {
     const texts = paint(1.2345678901234568e+23, 220)
     const label = texts.find((t) => t.startsWith(LABEL.slice(0, 3)))
-    expect(label).toBeDefined()
-    expect(label!.replace(/\.\.\.$/, '').length).toBeGreaterThan(6)
-    // ... and the value zone keeps enough room to show real digits too.
+    expect(label).toBe('con...')
     const value = texts.find((t) => t.startsWith('1.23'))
     expect(value).toBeDefined()
     expect(value!.endsWith('...')).toBe(true)
@@ -842,6 +913,21 @@ describe('registry painter label/value split', () => {
     const valueClip = painted.clips.find((clip) => clip.y === 25 && clip.x === 0)!
     expect(valueClip).toMatchObject({ x: 0, width: 152 })
     expect(valueClip.x).toBeLessThan(label.x)
+  })
+
+  it('draws a wired value inside the box where typed text sits, in the wired-value style', () => {
+    const arriving = 'hello there\nsecond line'
+    const typed = paintMultilineDetails(100, 160, arriving)
+    const wired = paintMultilineDetails(100, 160, 'stored words', false, { value: arriving, state: 'expected' })
+    const lines = (painted: ReturnType<typeof paintMultilineDetails>) =>
+      painted.textCalls.filter((call) => call.text !== 'text').map(({ text, x, y }) => ({ text, x, y }))
+    expect(lines(wired)).toEqual(lines(typed))
+    expect(wired.textCalls.find((call) => call.text === 'text')).toMatchObject(typed.textCalls.find((call) => call.text === 'text')!)
+    const value = wired.textCalls.find((call) => call.text === 'hello there')!
+    expect(value.font).toContain('italic')
+    expect(value.fill).toBe(defaultTokens.colors.companionValue)
+    // An arriving value is what the box holds, so it is not struck through.
+    expect(wired.strokes).toEqual([])
   })
 
   it('keeps the following canonical line at row one after consuming trailing wrap whitespace', () => {
@@ -920,6 +1006,20 @@ describe('an automatic value', () => {
     expect(value.text).toBe('25')
     expect(value.fill).toBe(defaultTokens.colors.value)
     expect(arcs).toEqual([])
+  })
+
+  it('keeps the name and auto marking while showing the number whole or not at all', () => {
+    for (const state of ['default', 'worked-out'] as const) {
+      for (const width of [140, 280]) {
+        const { ctx, texts, arcs } = fakeCtx()
+        createRegistryPainter(registry)({
+          ctx, row: { ...rowWith(24), label: 'fps', automatic: { value: 1234567890123, state } },
+          value: undefined, x: 0, y: 0, width, rowHeight: 24, connected: false, tokens: defaultTokens,
+        })
+        expect(new Set(texts.filter(Boolean))).toEqual(new Set(width === 140 ? ['auto', 'fps'] : ['1234567890123', 'auto', 'fps']))
+        expect(arcs).toHaveLength(state === 'default' ? 1 : 0)
+      }
+    }
   })
 })
 

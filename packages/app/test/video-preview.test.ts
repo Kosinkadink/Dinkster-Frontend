@@ -73,4 +73,30 @@ describe('video inspection contract', () => {
       url.searchParams.get('rendition') !== 'original' && !url.searchParams.has('rendererVersion') && !url.searchParams.has('batch'))).toBe(true)
   })
 
+  it('steps and shows posters for every video of a list of lists, outer items first', async () => {
+    const lengths: Record<string, number> = { '': 2, '0': 2, '1': 1 }
+    const frames: string[] = []
+    const values = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (input) => {
+      const url = new URL(String(input))
+      const at = url.searchParams.getAll('element').join(',')
+      if (url.searchParams.get('rendition') === 'frame') frames.push(at)
+      if (url.searchParams.get('rendition') !== null) return new Response(new TextEncoder().encode('0000ftyp'), {
+        headers: { 'Content-Type': url.searchParams.get('rendition') === 'frame' ? 'image/png' : 'video/mp4', 'X-Dinkster-Rendition': url.searchParams.get('rendition')!, 'X-Dinkster-Fingerprint': at },
+      })
+      const length = lengths[at]
+      return new Response(JSON.stringify({ available: true,
+        descriptor: length !== undefined ? { typeId: 'list<list<VIDEO>>', fingerprint: at, length }
+          : { typeId: 'VIDEO', fingerprint: at, meta: { effective: { fps: [24, 1], frame_count: 24 } } },
+        renditions: length !== undefined ? [] : [{ kind: 'preview', mime: 'video/mp4' }, { kind: 'frame', mime: 'image/png', parameters: ['frame'] }],
+      }), { headers: { 'Content-Type': 'application/json' } })
+    } })
+    const candidates = [{ node: 'n', output: 'clips', mediaKind: 'video' }] as const
+    const inspection = (await videoInspectionFor(await fetchPeekRendition(values, 'job', candidates), values, candidates))!
+    expect(inspection.count).toBe(3)
+    expect((await inspection.select(2)).video?.query.element).toEqual([1, 0])
+    await inspection.poster!(0)
+    await inspection.poster!(1)
+    expect(frames.slice(-2)).toEqual(['0,0', '0,1'])
+  })
+
 })

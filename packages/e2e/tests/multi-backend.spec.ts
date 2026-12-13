@@ -8,7 +8,7 @@
  * than one exists, and outputs always route through the execution's OWN
  * backend - including after that backend is removed.
  */
-import { expect, inspectRun, selectProductOption, test, type Page } from './fixtures.js'
+import { expect, executionDetails, selectProductOption, test, type Page } from './fixtures.js'
 
 
 const secondBackend = process.env['DINKSTER_E2E_NATIVE_FRONTEND']
@@ -112,7 +112,7 @@ test('frozen views route outputs through the run backend, surviving removal', as
   expect(run.connection).toBe(secondBackend)
 
   // Open the frozen view of the second-origin run.
-  await inspectRun(page.getByTestId('execution-row').first())
+  await executionDetails(page.getByTestId('execution-row').first())
   await page.getByTestId('execution-row').first().locator('.execution-open').click()
   await expect(page.getByTestId('status-connection').locator('.status-connection-name')).toHaveText(secondBackendLabel)
   await page.getByRole('tab', { name: 'Runs', exact: true }).click()
@@ -126,7 +126,7 @@ test('frozen views route outputs through the run backend, surviving removal', as
 
   // Removing the second origin keeps the history row and frozen image route.
   if (!await page.getByTestId('backends-panel').isVisible()) await page.getByTestId('status-connection').click()
-  await page.getByTestId('backend-row').filter({ hasText: secondBackend! }).getByRole('button', { name: `Actions for ${secondBackendLabel}` }).click()
+  await page.getByTestId('backend-row').filter({ hasText: secondBackendLabel }).getByRole('button', { name: `Actions for ${secondBackendLabel}` }).click()
   await page.getByRole('menuitem', { name: 'Remove backend', exact: true }).click()
   await page.getByRole('button', { name: 'Remove backend', exact: true }).click()
   await expect(page.getByTestId('backend-row')).toHaveCount(1)

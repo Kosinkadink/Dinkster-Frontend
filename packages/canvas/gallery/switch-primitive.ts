@@ -517,7 +517,7 @@ export function switchPrimitiveGallery(
     }
     cards.push({
       caption:
-        'Two subgraph nodes of Soften keep their own pick and value: A is Quick at 0.25 and B is Detailed at 0.75. Entered through B, the Inputs panel is "Inputs of Soften B" and edits only B. Inside, the Switch and the Primitive show what B sends, dimmed with the cyan subgraph icon, and the Quick path, which B does not pick, is dimmed.',
+        'Two subgraph nodes of Soften keep their own pick and value: A is Quick at 0.25 and B is Detailed at 0.75. Entered through B, the Inputs panel is "Inputs of Soften B". Its fields and the inner Switch and Primitive fields edit only B, with the cyan subgraph icon marking the inner fields. The Quick path, which B does not pick, is dimmed.',
       scene: joined(
         scene(graphs),
         scene(graphs, { graph: 'soften', through: 'b' }),

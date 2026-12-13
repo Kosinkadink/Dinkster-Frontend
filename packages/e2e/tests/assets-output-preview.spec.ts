@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect } from '../visual.js'
-import { inspectRun, nativeTest as test, mockProjectPacks, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { executionDetails, nativeTest as test, mockProjectPacks, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const proofDir = resolve(import.meta.dirname, '../../../.amp/in/artifacts/native-output-preview')
 const longIdentityName = `middle-${'complete-identity-'.repeat(6)}.png`
@@ -75,7 +75,6 @@ test.beforeEach(async ({ page }) => {
   mkdirSync(proofDir, { recursive: true })
   await mockBackend(page)
   await mockProjectPacks(page)
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app !== undefined)).toBe(true)
@@ -88,6 +87,52 @@ test.beforeEach(async ({ page }) => {
   await page.locator('.dock-zone').getByRole('tab', { name: 'Runs', exact: true }).click()
   await expect(page.locator('.output-thumbnail')).toHaveCount(3)
   await expect(page.getByTestId('node-output-pager')).toHaveCount(1)
+})
+
+test('preview captions follow their node while dragging and stay behind overlapping nodes', async ({ page }) => {
+  const pager = page.getByTestId('node-output-pager')
+  const detail = pager.locator('.node-output-heading-detail')
+  await expect(detail).toHaveText('960 x 640')
+  const before = (await detail.boundingBox())!
+  const start = await page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'save')!
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: canvas.left + node.x + 180, y: canvas.top + node.y + node.layout.headerHeight / 2 }
+  })
+  await page.screenshot({ path: `${proofDir}/caption-before.png` })
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move(start.x + 130, start.y + 75, { steps: 10 })
+  await page.screenshot({ path: `${proofDir}/caption-during.png` })
+  const during = (await detail.boundingBox())!
+  expect(during.x - before.x).toBeCloseTo(130)
+  expect(during.y - before.y).toBeCloseTo(75)
+  await page.mouse.up()
+  await page.screenshot({ path: `${proofDir}/caption-after.png` })
+  await expect.poll(() => detail.boundingBox()).toEqual(during)
+  // Browser hit testing honors clipping, including text that normally ignores pointers.
+  await detail.evaluate((element) => { (element as HTMLElement).style.pointerEvents = 'auto' })
+  const captionIsExposed = () => detail.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    return document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2).includes(element)
+  })
+  await expect.poll(captionIsExposed).toBe(true)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    for (const position of [{ x: 650, y: 230 }, { x: 670, y: 240 }]) {
+      const result = await app.dispatchTo(app.activeTab()!, { command: 'node.add', params: {
+        graphId: 'g0', type: 'OutputPreviewProof', position, values: {},
+      } })
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+    }
+  })
+  await page.mouse.move(0, 0)
+  for (const scale of [1, 0.6, 1.4]) {
+    await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: -150, y: 0, scale }), scale)
+    await expect.poll(captionIsExposed).toBe(false)
+    await page.screenshot({ path: `${proofDir}/caption-overlap-${scale}.png` })
+  }
+  await detail.evaluate((element) => { (element as HTMLElement).style.removeProperty('pointer-events') })
 })
 
 test('saved output captions name files and reveal full paths without repeating the folder', async ({ page }) => {
@@ -120,7 +165,7 @@ test('saved output captions name files and reveal full paths without repeating t
       const visibleName = name.locator('[aria-hidden="true"]').last()
       await expect(visibleName).not.toContainText('mounts/')
       if (paths[0] === short) await expect(visibleName).toHaveText('pass-through_00001_.png')
-      else await expect(visibleName).toHaveText(/^important-start-.*\.\.\..*-important-finish\.png$/)
+      else await expect(visibleName).toHaveText(/^\.\.\..*-important-finish\.png$/)
       await name.focus()
       await page.keyboard.press('Shift+Tab')
       await page.keyboard.press('Tab')
@@ -186,27 +231,15 @@ test('a chosen finished run shows four thumbnails in one row and pages the remai
   await expect(all).toHaveText('+5')
   await page.getByTestId('runs-panel').screenshot({ path: `${proofDir}/native-batch-four-thumbnails.png` })
   await all.click()
-  const grid = page.getByTestId('output-viewer-grid')
-  const pages = page.getByRole('toolbar', { name: 'Image viewer controls' })
-  await expect(grid.getByRole('button')).toHaveCount(4)
-  await expect(pages).toContainText('1-4 of 9')
-  await expect.poll(() => [...new Set(requested)].sort()).toEqual([0, 1, 2, 3])
-  const departing = await grid.locator('img').nth(3).getAttribute('src')
-  await page.getByTestId('output-viewer').screenshot({ path: `${proofDir}/native-batch-page-1.png` })
-  await pages.getByRole('button', { name: 'Next grid page' }).click()
-  await expect(pages).toContainText('5-8 of 9')
-  await expect(grid.getByRole('button').first()).toHaveAttribute('aria-label', /Image 5 of 9/)
-  await expect.poll(() => page.evaluate((url) =>
-    (window as unknown as { revokedOutputUrls: string[] }).revokedOutputUrls.includes(url!), departing)).toBe(true)
-  await expect.poll(() => [...new Set(requested)].sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
-  await page.getByTestId('output-viewer').screenshot({ path: `${proofDir}/native-batch-page-2.png` })
-  await pages.getByRole('button', { name: 'Next grid page' }).click()
-  await expect(grid.getByRole('button')).toHaveCount(1)
-  await expect(pages).toContainText('9-9 of 9')
-  await expect(pages.getByRole('button', { name: 'Next grid page' })).toBeDisabled()
-  await grid.getByRole('button').click()
-  await expect(page.getByTestId('output-viewer-position')).toHaveText('9 / 9')
-  await page.getByTestId('output-viewer').screenshot({ path: `${proofDir}/native-batch-page-3.png` })
+  const strip = page.getByTestId('output-viewer').getByRole('list', { name: 'Results' })
+  await expect(page.getByTestId('output-viewer-position')).toContainText('5 of 9')
+  await expect(strip.getByRole('button')).toHaveCount(9)
+  await expect.poll(() => [...new Set(requested)].sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
+  await page.getByTestId('output-viewer').screenshot({ path: `${proofDir}/native-batch-strip.png` })
+  await strip.getByRole('button').last().click()
+  await expect(page.getByTestId('output-viewer-position')).toContainText('9 of 9')
+  await expect(page.getByTestId('output-viewer').getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
+  await page.getByTestId('output-viewer').screenshot({ path: `${proofDir}/native-batch-last.png` })
   await page.keyboard.press('Escape')
   await expect(all).toBeFocused()
 })
@@ -217,8 +250,7 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await expect(thumbnails.nth(0)).toHaveAttribute('aria-label', /Image 1 of 3, node save, output images, descriptor 1, first.png/)
   await expect(thumbnails.nth(1)).toHaveAttribute('aria-label', /Image 2 of 3, node save, output images, descriptor 2, middle-/)
   await expect(thumbnails.nth(1)).toHaveAccessibleName(new RegExp(longIdentityName))
-  await inspectRun(page.getByTestId('execution-row'))
-  await expect(page.getByTestId('runs-panel').getByLabel('Execution provenance')).toContainText('output-preview-run-1')
+  await executionDetails(page.getByTestId('execution-row'))
   await page.screenshot({ path: `${proofDir}/01-rail-grid-1920.png`, animations: 'disabled' })
   await page.getByTestId('runs-panel').screenshot({ path: `${proofDir}/01a-output-panel-complete.png`, animations: 'disabled' })
   await thumbnails.nth(2).scrollIntoViewIfNeeded()
@@ -227,22 +259,22 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await thumbnails.nth(1).scrollIntoViewIfNeeded()
 
   await thumbnails.nth(1).click()
-  await expect(page.getByTestId('output-viewer-position')).toHaveText('2 / 3')
+  await expect(page.getByTestId('output-viewer-position')).toContainText('2 of 3')
   await page.screenshot({ path: `${proofDir}/02-viewer-single-middle-1920.png`, animations: 'disabled' })
-  await page.getByRole('button', { name: 'Show all images' }).click()
-  await expect(page.getByTestId('output-viewer-grid').getByRole('button')).toHaveCount(3)
-  await expect(page.getByTestId('output-viewer-grid')).toContainText('Unavailable')
-  await page.screenshot({ path: `${proofDir}/03-viewer-grid-1920.png`, animations: 'disabled' })
-  await page.getByTestId('output-viewer-grid').getByRole('button', { name: /Image 1 of 3, node save, output images, descriptor 1, first.png/ }).click()
-  await page.getByTestId('output-viewer').getByRole('button', { name: '100%' }).click()
-  await page.getByTestId('output-viewer').getByRole('button', { name: 'Zoom in' }).click()
-  await expect(page.getByTestId('output-viewer-image')).toHaveAttribute('data-scale', '125')
+  const strip = page.getByTestId('output-viewer').getByRole('list', { name: 'Results' })
+  await expect(strip.getByRole('button')).toHaveCount(3)
+  await expect(strip.getByRole('img', { name: 'Image unavailable' })).toBeVisible()
+  await strip.getByRole('button', { name: /first.png, 1 of 3/ }).click()
+  await page.getByTestId('output-viewer').getByRole('button', { name: 'Zoom' }).click()
+  await page.getByRole('menuitemcheckbox', { name: '200%' }).click()
+  await expect(page.getByTestId('output-viewer-image')).toHaveAttribute('data-scale', '200')
   await page.screenshot({ path: `${proofDir}/04-viewer-zoom-1920.png`, animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.getByTestId('output-viewer')).toBeVisible()
   expect(await page.getByTestId('output-viewer').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await page.getByTestId('output-viewer').getByRole('button', { name: 'Details' }).click()
   await page.screenshot({ path: `${proofDir}/04a-viewer-narrow-390x844.png`, animations: 'disabled' })
-  await page.locator('.output-viewer-details').evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await page.locator('.viewer-details').evaluate((element) => { element.scrollTop = element.scrollHeight })
   await page.screenshot({ path: `${proofDir}/04b-viewer-narrow-scroll-tail.png`, animations: 'disabled' })
   await page.keyboard.press('Escape')
   await expect(thumbnails.nth(1)).toBeFocused()
@@ -254,8 +286,9 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
     return bounds.left >= 0 && bounds.top >= 0 && bounds.right <= window.innerWidth && bounds.bottom <= window.innerHeight
   })).toBe(true)
   await page.screenshot({ path: `${proofDir}/04c-viewer-css-zoom-200.png`, animations: 'disabled' })
-  await page.locator('.output-viewer-details').evaluate((element) => { element.scrollTop = element.scrollHeight })
-  await expect(page.locator('.output-viewer-details').getByText('Available', { exact: true })).toBeInViewport()
+  await page.getByTestId('output-viewer').getByRole('button', { name: 'Details' }).click()
+  await page.locator('.viewer-details').evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await expect(page.locator('.viewer-details').getByText('PNG image', { exact: true })).toBeInViewport()
   await page.screenshot({ path: `${proofDir}/04c2-viewer-css-zoom-200-tail.png`, animations: 'disabled' })
   await page.keyboard.press('Escape')
   await page.evaluate(() => { document.documentElement.style.zoom = '' })
@@ -264,7 +297,7 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await thumbnails.nth(0).click()
   await page.screenshot({ path: `${proofDir}/04d-viewer-reduced-motion.png`, animations: 'disabled' })
   await page.keyboard.press('ArrowRight')
-  await expect(page.getByTestId('output-viewer-position')).toHaveText('2 / 3')
+  await expect(page.getByTestId('output-viewer-position')).toContainText('2 of 3')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('output-viewer')).toHaveCount(0)
   await expect(thumbnails.nth(0)).toBeFocused()
@@ -289,11 +322,17 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['save']?.status)).toBe('unavailable')
   await page.screenshot({ path: `${proofDir}/07-canvas-last-unavailable-1920.png`, animations: 'disabled' })
   await pager.getByRole('button', { name: /Open image 3 of 3/ }).click()
-  await expect(page.getByTestId('output-viewer-position')).toHaveText('3 / 3')
+  await expect(page.getByTestId('output-viewer-position')).toContainText('3 of 3')
   await expect(page.getByTestId('output-viewer').getByRole('alert')).toContainText('Image unavailable')
   await page.screenshot({ path: `${proofDir}/08-viewer-unavailable-1920.png`, animations: 'disabled' })
   await page.getByTestId('output-viewer').getByRole('button', { name: /Close/ }).click()
 
+  // Open image is drawn while the pointer is over the preview.
+  const pointAtPreview = async () => {
+    const box = (await page.getByTestId('node-output-pager').boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  }
+  await pointAtPreview()
   await pager.getByRole('button', { name: /Open image 3 of 3/ }).click()
   await page.evaluate((output) => {
     const app = window.__dinksterTest!.app
@@ -306,7 +345,12 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await page.keyboard.press('Escape')
   await expect(pager.getByRole('button', { name: /Open image 3 of 3/ })).toBeFocused()
 
-  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.5 }))
+  await page.evaluate(() => {
+    const { app, renderer } = window.__dinksterTest!
+    app.settings.set('canvas.detailMode', 'fixed')
+    app.settings.set('canvas.detailMinPercent', 30)
+    renderer!.setViewport({ x: 0, y: 0, scale: 0.2 })
+  })
   await expect(page.getByTestId('node-output-pager')).toHaveCount(0)
   await page.screenshot({ path: `${proofDir}/09-low-zoom-simplification-1920.png`, animations: 'disabled' })
   await page.setViewportSize({ width: 1366, height: 768 })
@@ -314,8 +358,9 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await expect(page.getByTestId('node-output-pager')).toHaveCount(1)
   await page.screenshot({ path: `${proofDir}/10-rail-canvas-1366.png`, animations: 'disabled' })
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
+  await pointAtPreview()
   await page.getByTestId('node-output-pager').getByRole('button', { name: /Open image 3 of 3/ }).click()
-  await expect(page.getByTestId('output-viewer-position')).toHaveText('3 / 3')
+  await expect(page.getByTestId('output-viewer-position')).toContainText('3 of 3')
 
   await page.evaluate((output) => {
     const app = window.__dinksterTest!.app
@@ -344,10 +389,10 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
     })
   }, imageOutput(['first.png']))
   await expect(page.getByTestId('output-viewer')).toHaveCount(1)
-  await expect(page.getByTestId('output-viewer-position')).toHaveText('1 / 1')
+  await expect(page.getByTestId('output-viewer-position')).not.toContainText(' of ')
   await expect(pager.getByRole('button', { name: /Previous image/ })).toHaveCount(0)
   await expect(pager.getByRole('button', { name: /Next image/ })).toHaveCount(0)
-  await expect(pager.getByRole('button', { name: 'Open image 1 of 1 for Save Image', exact: true })).toBeVisible()
+  await expect(pager.getByRole('button', { name: 'Open image for Save Image', exact: true })).toBeVisible()
   await expect(pager.getByRole('link', { name: 'Download', exact: true })).toHaveAttribute('download', 'first.png')
   await expect.poll(() => page.evaluate(() => {
     const preview = window.__dinksterTest!.renderer!.getNodePreviews()['save'] as { index?: number; count?: number } | undefined
@@ -366,7 +411,7 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await page.screenshot({ path: `${proofDir}/13-no-execution-1366.png`, animations: 'disabled' })
 })
 
-test('output inspection distinguishes lifecycle, asset identity, errors, and unavailable owners', async ({ page }) => {
+test('run outputs distinguish lifecycle, errors, and unavailable owners', async ({ page }) => {
   // Rows sit under Running, Queued and Finished, newest first in each.
   const section = { queued: 'runs-queued', running: 'runs-running' } as const
   let row = page.getByTestId('execution-row').first()
@@ -458,18 +503,14 @@ test('output inspection distinguishes lifecycle, asset identity, errors, and una
   await installState('error')
   await expect(row.locator('.run-chosen-reason')).toContainText('Exact output proof failure.')
   await expect(state).toHaveCount(0)
-  await inspectRun(row)
+  await executionDetails(row)
   await expect(row).toContainText('Exact output proof failure')
   await page.screenshot({ path: `${proofDir}/24-state-error.png`, animations: 'disabled' })
 
   await installState('asset')
-  await inspectRun(row)
+  await executionDetails(row)
   await expect(row.locator('.output-thumbnail')).toHaveCount(1)
-  const facts = row.locator('.output-facts')
-  await expect(facts.getByText(`asset-${'complete-identity-'.repeat(6)}.png`, { exact: true })).toBeVisible()
-  await expect(facts.getByText('Image', { exact: true })).toBeVisible()
-  await expect(facts).toContainText('image/png')
-  await expect(facts.getByText('Available', { exact: true })).toBeVisible()
+  await expect(row.locator('.output-thumbnail')).toHaveAccessibleName(/asset-complete-identity-/)
   await expect.poll(() => row.locator('.output-thumbnail img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(960)
   await page.screenshot({ path: `${proofDir}/25-state-asset-long-identity.png`, animations: 'disabled' })
 
@@ -478,17 +519,15 @@ test('output inspection distinguishes lifecycle, asset identity, errors, and una
   const disconnectedState = disconnected.locator('.runs-output-thumbnails > [data-state]')
   await expect(disconnectedState).toHaveText('Could not load outputs: the backend is not connected')
   await expect(disconnectedState).not.toHaveAttribute('data-tooltip-label')
-  await inspectRun(disconnected)
+  await executionDetails(disconnected)
   await expect(disconnected).toContainText('Configured disconnected owner')
   await disconnected.scrollIntoViewIfNeeded()
   await page.screenshot({ path: `${proofDir}/26-state-disconnected-owner.png`, animations: 'disabled' })
 
   await installState('removed-owner')
   const removed = page.getByRole('list', { name: /removed backend executions/ }).getByTestId('execution-row')
-  await inspectRun(removed)
-  await expect(removed).toContainText('http://127.0.0.1:5382/removed-output-owner')
-  await expect(removed).toContainText('removed or disconnected')
-  await expect(removed.locator('.output-facts')).toContainText('retained/owner/path')
+  await executionDetails(removed)
+  await expect(removed.locator('.output-thumbnail')).toHaveAccessibleName(/first.png/)
   await removed.scrollIntoViewIfNeeded()
   await page.screenshot({ path: `${proofDir}/27-state-removed-owner.png`, animations: 'disabled' })
 })

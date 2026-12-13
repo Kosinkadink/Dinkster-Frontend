@@ -8,25 +8,28 @@ import {
   createSignal,
   createUniqueId,
   onCleanup,
+  onMount,
   untrack,
   type JSX,
 } from 'solid-js'
-import {
-  Check,
-  ChevronDown,
-  ExternalLink,
-  FolderOpen,
-  LayoutGrid,
-  LogOut,
-  Plus,
-  User,
-  type LucideIcon,
-} from 'lucide-solid'
-import { Dynamic } from 'solid-js/web'
-import { ProductIcon, ProductTextButton, ProductTextInput, type ProductRole } from './controls.js'
-import { useProductStrings } from './strings.js'
+import type { LucideIcon } from 'lucide-solid'
+import { render } from 'solid-js/web'
+import Check from 'lucide-solid/icons/check'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import LayoutGrid from 'lucide-solid/icons/layout-grid'
+import LogOut from 'lucide-solid/icons/log-out'
+import Plus from 'lucide-solid/icons/plus'
+import User from 'lucide-solid/icons/user'
+import { ProductIcon, ProductTextInput, type ProductRole } from './controls.js'
+import { ProductStringsProvider, useProductStrings } from './strings.js'
+import { ProductTooltip } from './tooltip.js'
+import { ProductToast } from './messages.js'
+import { visibleAnchor } from './anchor-visibility.js'
 import { ProductShortcut } from './shortcut.js'
 import { createProductMenuPresence } from './motion.js'
+import { ProductScrollbar } from './scroll.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import tokens from '@dinkster/branding/components' with { type: 'json' }
 
@@ -48,13 +51,19 @@ export interface ProductMenuItem {
   icon?: LucideIcon
   intent?: ProductRole
   disabled?: boolean
+  /** Keep a disabled action in a stable menu without adding explanatory text. */
+  showWhenDisabled?: boolean
+  /** Keep an unavailable action visible and explain what prevents it. */
+  disabledReason?: string
   checked?: boolean
   attention?: ProductAttention | undefined
   /** Shortcut keys rendered with the shared key chips at the row's end. */
   keys?: readonly string[] | undefined
   /** A second action at the row's end, shown on hover and keyboard focus. */
   rowAction?: { label: string; icon: LucideIcon; onSelect: () => void }
-  onSelect: () => void
+  /** Clipboard actions close immediately and report refusal at the surviving trigger. */
+  copy?: boolean
+  onSelect: () => unknown
 }
 
 /** A separator, or one muted line such as a list that could not be read. */
@@ -94,9 +103,10 @@ function Menu(props: {
   project?: boolean
   iconOnly?: boolean | undefined
   windowAction?: boolean | undefined
-  textAction?: boolean | undefined
+  density?: 'panel' | undefined
   disabled?: boolean | undefined
   fill?: 'quiet' | undefined
+  intent?: ProductRole | undefined
   align?: 'start' | 'end' | undefined
   /** Match this container's width without extending below it. */
   fitTo?: (() => HTMLElement | undefined) | undefined
@@ -115,15 +125,30 @@ function Menu(props: {
   const presence = createProductMenuPresence(() => open() ? true : undefined)
   const [query, setQuery] = createSignal('')
   const [activeItem, setActiveItem] = createSignal<HTMLButtonElement>()
+  const availableEntries = createMemo(() => {
+    const entries: MenuEntry[] = []
+    let separator = false
+    for (const entry of props.items) {
+      if (entry === 'separator') {
+        separator = entries.length > 0
+        continue
+      }
+      if (menuItem(entry)?.disabled === true && !menuItem(entry)?.disabledReason && !menuItem(entry)?.showWhenDisabled) continue
+      if (separator) entries.push('separator')
+      entries.push(entry)
+      separator = false
+    }
+    return entries
+  })
   const entries = createMemo(() => {
     const search = props.filter ? query().trim().toLocaleLowerCase() : ''
     return search
-      ? props.items.filter((entry) => {
+      ? availableEntries().filter((entry) => {
         const item = menuItem(entry)
         return item !== undefined && [item.label, item.accessibleDescription ?? '']
           .some((text) => text.toLocaleLowerCase().includes(search))
       })
-      : props.items
+      : availableEntries()
   })
   const id = createUniqueId()
   let root!: HTMLDivElement
@@ -133,6 +158,31 @@ function Menu(props: {
   let contextHost: Element | undefined
   let returnFocus: HTMLElement | undefined
   let filterInput: HTMLInputElement | undefined
+  let dismissCopyFailure: (() => void) | undefined
+  const select = (item: ProductMenuItem) => {
+    close(true)
+    if (!item.copy) { item.onSelect(); return }
+    const anchor = props.contextMenu ? undefined : trigger
+    const failed = () => {
+      dismissCopyFailure?.()
+      // The menu owner may have unmounted while the clipboard was pending.
+      const host = document.createElement('div')
+      host.className = 'dinkster-root'
+      document.body.append(host)
+      let dispose!: () => void
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const dismiss = () => { clearTimeout(timer); dispose(); host.remove() }
+      dismissCopyFailure = dismiss
+      const atTrigger = anchor !== undefined && visibleAnchor(anchor) !== undefined
+      dispose = render(() => <ProductStringsProvider strings={strings}>
+        {atTrigger
+          ? <ProductTooltip label={strings.copyFailed} tip={{ element: anchor, x: 0, y: 0, detailed: false, lines: [strings.copyFailed] }} />
+          : <ProductToast notification={{ message: strings.copyFailed, tone: 'error' }} onDismiss={dismiss} />}
+      </ProductStringsProvider>, host)
+      if (atTrigger) timer = setTimeout(dismiss, 2000)
+    }
+    try { Promise.resolve(item.onSelect()).catch(failed) } catch { failed() }
+  }
   const close = (restoreFocus = false) => {
     if (!open()) return
     setOpen(false)
@@ -148,11 +198,17 @@ function Menu(props: {
       '[role^="menuitem"]:not(:disabled)',
     ),
   ]
+  let previousQuery: string | undefined
   createEffect(() => {
     entries()
-    if (open() && props.filter) queueMicrotask(() => {
+    const activeQuery = open() && props.filter ? query() : undefined
+    const preserve = activeQuery !== undefined && activeQuery === previousQuery
+    previousQuery = activeQuery
+    if (activeQuery !== undefined) queueMicrotask(() => {
       if (!open()) return
-      const item = enabledItems()[0]
+      const items = enabledItems()
+      const active = preserve ? untrack(activeItem) : undefined
+      const item = active !== undefined && items.includes(active) ? active : items[0]
       setActiveItem(item)
       if (item) revealItem(item)
     })
@@ -177,6 +233,7 @@ function Menu(props: {
     ;(item ?? menu).focus({ preventScroll: true })
   }
   const show = (last = false) => {
+    if (!availableEntries().some((entry) => menuItem(entry)) && !props.identity && !props.heading) return
     setQuery('')
     setOpen(true)
     props.onOpen?.()
@@ -315,13 +372,13 @@ function Menu(props: {
       }}
     >
       <Show when={!props.contextMenu} fallback={props.children}>
-      <Dynamic
-        component={props.textAction ? ProductTextButton : 'button'}
-        label={props.textAction ? props.triggerName : undefined}
+      <button
         ref={trigger}
         class="dinkster-button dinkster-menu-trigger"
+        data-density={props.density}
         disabled={props.disabled}
         data-fill={props.fill}
+        data-role={props.intent}
         data-account={props.account ? '' : undefined}
         data-rail={props.rail ? '' : undefined}
         data-project={props.project ? '' : undefined}
@@ -355,7 +412,7 @@ function Menu(props: {
         <Show when={props.attention}>
           {(attention) => <Attention attention={attention()} />}
         </Show>
-      </Dynamic>
+      </button>
       </Show>
       <Show when={presence.value()}>
         <div
@@ -473,6 +530,7 @@ function Menu(props: {
                 <Match when={menuItem(entry())}>
                   {(item) => {
                     const descriptionId = createUniqueId()
+                    const description = () => item().disabledReason ?? item().description
                     // A function, so the row and the plain item each get their own element.
                     const button = () => (
                       <button
@@ -484,26 +542,23 @@ function Menu(props: {
                             : 'menuitemcheckbox'
                         }
                         aria-checked={item().checked}
-                        aria-describedby={item().description ? descriptionId : undefined}
+                        aria-describedby={description() ? descriptionId : undefined}
                         aria-description={item().accessibleDescription}
                         tabindex="-1"
                         aria-label={(() => {
                           const attention = item().attention
                           return attention
                             ? `${item().label}${strings.statusSeparator}${attention.label}`
-                            : item().description || item().labelContent !== undefined ? item().label : undefined
+                            : description() || item().labelContent !== undefined ? item().label : undefined
                         })()}
                         class="dinkster-menu-item"
-                        data-tooltip-label={props.project ? item().label : undefined}
+                        data-tooltip-label={props.project && !description() ? item().label : undefined}
                         data-active={props.filter && activeItem()?.id === `${descriptionId}-item` ? '' : undefined}
-                        data-description={item().description ? '' : undefined}
+                        data-description={description() ? '' : undefined}
                         data-description-mono={item().descriptionMono ? '' : undefined}
                         data-role={item().intent ?? 'neutral'}
-                        disabled={item().disabled}
-                        onClick={() => {
-                          close(true)
-                          item().onSelect()
-                        }}
+                        disabled={item().disabled || !!item().disabledReason}
+                        onClick={() => select(item())}
                       >
                         <Show
                           when={item().checked !== undefined}
@@ -515,7 +570,7 @@ function Menu(props: {
                         >
                           <ProductIcon icon={Check} />
                         </Show>
-                        <Show when={item().description} fallback={<span class="dinkster-menu-item-label" data-tooltip-visible-label data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>}>
+                        <Show when={description()} fallback={<span class="dinkster-menu-item-label" data-tooltip-visible-label data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>}>
                           {(description) => (
                             <span class="dinkster-menu-item-copy" data-custom-label={item().labelContent !== undefined ? '' : undefined}>
                               <span class="dinkster-menu-item-label" data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>
@@ -565,6 +620,7 @@ function Menu(props: {
           <Show when={props.filter && !entries().some((entry) => menuItem(entry))}>
             <div class="dinkster-menu-note" role="status">{strings.noMenuMatches}</div>
           </Show>
+          <ProductScrollbar target={() => menu} />
         </div>
       </Show>
     </div>
@@ -595,11 +651,13 @@ export function ProductMenu(props: {
   iconOnly?: boolean
   /** Uses the same chrome wrapper as ProductWindowAction. */
   windowAction?: boolean
-  /** Use the shared text action as the trigger, with label-only content. */
-  textAction?: boolean
+  /** panel: the small trigger, as tall as a list row, as on ProductButton. */
+  density?: 'panel'
   disabled?: boolean
   /** A borderless text trigger; absent keeps the outlined trigger. */
   fill?: 'quiet'
+  /** The trigger's button role, as on ProductButton; absent is neutral. */
+  intent?: ProductRole
   /** The preferred trigger edge, before viewport clamping. */
   align?: 'start' | 'end'
   /** Match this container's width without extending below it. */
@@ -617,9 +675,10 @@ export function ProductMenu(props: {
       identity={props.identity}
       iconOnly={props.iconOnly}
       windowAction={props.windowAction}
-      textAction={props.textAction}
+      density={props.density}
       disabled={props.disabled}
       fill={props.fill}
+      intent={props.intent}
       align={props.align}
       fitTo={props.fitTo}
       attention={props.attention}
@@ -786,6 +845,25 @@ export function ProductProjectMenu(props: {
   onNewProject: () => void
 }) {
   const strings = useProductStrings()
+  let nameElement!: HTMLSpanElement
+  const [readableName, setReadableName] = createSignal(true)
+  const measureName = () => {
+    const name = props.name
+    const width = nameElement.clientWidth
+    const context = document.createElement('canvas').getContext('2d')
+    if (!context) return
+    context.font = getComputedStyle(nameElement).font
+    setReadableName(context.measureText(name).width <= width ||
+      context.measureText(Array.from(name).slice(0, 3).join('') + '...').width <= width)
+  }
+  createEffect(() => { props.name; queueMicrotask(measureName) })
+  onMount(() => {
+    let live = true
+    const observer = new ResizeObserver(measureName)
+    observer.observe(nameElement)
+    void document.fonts?.ready.then(() => { if (live) measureName() })
+    onCleanup(() => { live = false; observer.disconnect() })
+  })
   const others = (): MenuEntry[] =>
     props.failed
       ? [{ note: strings.projectsUnavailable }, 'separator']
@@ -831,7 +909,7 @@ export function ProductProjectMenu(props: {
       ]}
     >
       <ProductIcon icon={FolderOpen} />
-      <span class="dinkster-menu-label dinkster-project-name" data-tooltip-visible-label>
+      <span ref={nameElement} class="dinkster-menu-label dinkster-project-name" data-readable={readableName()} data-tooltip-visible-label>
         {props.name}
       </span>
     </Menu>

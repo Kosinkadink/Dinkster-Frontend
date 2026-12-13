@@ -16,7 +16,7 @@
 import { SYNTHETIC_IMAGE_NODES } from '../extensions/synthetic-nodes.js'
 
 export interface SyntheticWorkflowOptions {
-  /** Number of independent EmptyImage -> scale... -> PreviewImage chains. */
+  /** Number of independent EmptyImage -> scale... -> Preview chains. */
   readonly chains: number
   /** Nodes per chain, minimum 2 (source + preview). */
   readonly chainLength: number
@@ -26,7 +26,7 @@ export interface SyntheticWorkflowOptions {
    */
   readonly reroutes?: boolean
   /**
-   * Replace each chain's final link (into PreviewImage) with a named net
+   * Replace each chain's final link (into Preview) with a named net
    * (exercises net tracing + fan-out noodle rendering). Wins over `reroutes`
    * for that segment.
    */
@@ -37,7 +37,7 @@ export interface SyntheticWorkflowOptions {
    * Replace the inline chains with subgraph instances: ONE shared definition
    * holds the chain body (EmptyImage -> scales, with a promoted `color`
    * input and an `image` output), and the root graph holds `chains`
-   * instances each feeding its own PreviewImage. Root-visible nodes drop to
+   * instances each feeding its own Preview. Root-visible nodes drop to
    * 2 * chains while expanded execution occurrences stay chains *
    * chainLength. Replaces the base topology, so it cannot be combined with
    * the other feature flags.
@@ -50,6 +50,11 @@ export interface SyntheticWorkflowOptions {
    * directly. Adds no executable nodes; exercises nested flattening.
    */
   readonly subgraphDepth?: number
+  /**
+   * Chain body node. `blur` is a type the engine serves with replacement
+   * rules, so size checks see the work those rules add. Default `scale`.
+   */
+  readonly body?: 'scale' | 'blur'
 }
 
 const GRID = { x0: 80, y0: 80, colX: 320, rowY: 260 }
@@ -85,15 +90,13 @@ export function syntheticWorkflow(options: SyntheticWorkflowOptions): unknown {
       } else if (i === chainLength - 1) {
         nodes[id] = { id, type: SYNTHETIC_IMAGE_NODES.preview, values: {} }
       } else {
-        nodes[id] = {
-          id,
-          type: SYNTHETIC_IMAGE_NODES.scale,
-          values: { upscale_method: 'nearest-exact', scale_by: 1.0 },
-        }
+        nodes[id] = options.body === 'blur'
+          ? { id, type: SYNTHETIC_IMAGE_NODES.blur, values: { blur_radius: 1, sigma: 1.0 } }
+          : { id, type: SYNTHETIC_IMAGE_NODES.scale, values: { upscale_method: 'nearest-exact', scale_by: 1.0 } }
       }
       if (prev !== undefined) {
         const last = i === chainLength - 1
-        const toPort = last ? 'images' : 'image'
+        const toPort = last ? 'input' : 'image'
         if (options.nets && last) {
           // The final segment rides a named net instead of a link.
           const netId = `net${ordinal++}`
@@ -176,7 +179,7 @@ export function syntheticWorkflow(options: SyntheticWorkflowOptions): unknown {
  * Subgraph variant of the synthetic workload. One shared chain-body
  * definition (chainLength - 1 nodes: EmptyImage -> scales) with a promoted
  * `color` input and an `image` output; `chains` instances in the root, each
- * feeding a PreviewImage. Optional pass-through wrapper definitions nest the
+ * feeding a Preview. Optional pass-through wrapper definitions nest the
  * body `subgraphDepth` levels deep without adding executable nodes - each
  * wrapper's boundary binds straight onto its inner instance's boundary
  * ports, which is exactly the "anything that works on a node works on a
@@ -266,7 +269,7 @@ function syntheticSubgraphWorkflow(options: SyntheticWorkflowOptions): unknown {
     rootNodes[preview] = { id: preview, type: SYNTHETIC_IMAGE_NODES.preview, values: {} }
     rootView[preview] = { position: { x: GRID.x0 + GRID.colX, y: GRID.y0 + c * GRID.rowY } }
     const linkId = `l${rootOrd++}`
-    rootLinks[linkId] = { id: linkId, from: { node: inst, port: 'image' }, to: { node: preview, port: 'images' } }
+    rootLinks[linkId] = { id: linkId, from: { node: inst, port: 'image' }, to: { node: preview, port: 'input' } }
   }
   graphs['g0'] = {
     id: 'g0',

@@ -242,7 +242,6 @@ const fieldSettings = (invalid = false) => (
     </Setting>
     <Setting label="Show">
       <ProductSelect
-        class="boundary-show-select"
         ariaLabel="Show"
         selectedId="condition"
         options={[
@@ -257,7 +256,7 @@ const fieldSettings = (invalid = false) => (
   </>
 )
 
-const outputSettings = (forced: boolean) => (
+const outputSettings = () => (
   <>
     <div class="boundary-tree-settings-head">
       <span class="boundary-tree-panel-title">preview</span>
@@ -269,7 +268,6 @@ const outputSettings = (forced: boolean) => (
     <Setting label="From">
       <ProductLink href="#canvas">preview on Blend</ProductLink>
     </Setting>
-    <ProductCheckbox label="Force its own row on the node" checked={forced} />
   </>
 )
 
@@ -369,15 +367,15 @@ export function BoundaryTreeGallery() {
         <Panel title="Detail pass" uses="used in 2 places" entries={detailPass()} selected="strength" settings={fieldSettings(true)} />
       </Example>
       <Example
-        caption="An output with Force its own row"
-        note="Force its own row on the node keeps preview off the line of the pin above it."
+        caption="An output selected"
+        note="From names the inner pin as the node draws it, and the node it is on."
       >
         <Panel
           title="Detail pass"
           uses="used in 2 places"
           entries={detailPass({ lookOpen: false })}
           selected="preview"
-          settings={outputSettings(true)}
+          settings={outputSettings()}
         />
       </Example>
       <Example
@@ -527,7 +525,7 @@ export function BoundaryTreeGallery() {
             output('preview', 'preview', 'IMAGE', 'Blend'),
           ]}
           selected="preview"
-          settings={outputSettings(false)}
+          settings={outputSettings()}
         />
       </Example>
       <Example

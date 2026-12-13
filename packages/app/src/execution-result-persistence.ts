@@ -36,6 +36,7 @@ export interface PersistedCompileProof {
   readonly partialTargets?: readonly string[]
   readonly provenance: WorkspaceProvenance
   readonly choices?: readonly SelectorChoice[]
+  readonly listCountChoices?: CompileArtifact['listCountChoices']
 }
 
 export interface PersistedExecutionResult {
@@ -66,10 +67,15 @@ const scalar = (value: unknown): value is string | number | boolean =>
   typeof value === 'string' || typeof value === 'boolean' || finite(value)
 const bytesOf = (value: string): number => new TextEncoder().encode(value).byteLength
 
+export const validListCountChoices = (value: unknown): boolean => value === undefined || record(value) &&
+  Object.values(value).every(counts => record(counts) && Object.values(counts).every(count =>
+    typeof count === 'number' && Number.isSafeInteger(count) && count >= 0))
+
 const outputSummary = (value: NodeOutputSummary): NodeOutputSummary => ({
   typeId: value.typeId,
   ...(value.length === undefined ? {} : { length: value.length }),
   ...(value.value === undefined ? {} : { value: value.value }),
+  ...(value.meta === undefined ? {} : { meta: value.meta }),
 })
 
 const persistedNodes = (nodes: ExecutionState['nodes']): Record<string, NodeProgress> =>
@@ -88,6 +94,7 @@ const persistedNodes = (nodes: ExecutionState['nodes']): Record<string, NodeProg
       ...(progress.pack === undefined ? {} : { pack: progress.pack }),
       ...(progress.worker === undefined ? {} : { worker: progress.worker }),
       ...(outputs === undefined ? {} : { outputs }),
+      ...(progress.unmadeOutputs === undefined ? {} : { unmadeOutputs: [...progress.unmadeOutputs] }),
     } satisfies NodeProgress]]
   }))
 
@@ -138,6 +145,7 @@ export function persistedCompileProof(artifact: CompileArtifact): PersistedCompi
     ...(projected.partialTargets === undefined ? {} : { partialTargets: projected.partialTargets }),
     provenance: projected.provenance,
     ...(projected.choices === undefined ? {} : { choices: projected.choices }),
+    ...(projected.listCountChoices === undefined ? {} : { listCountChoices: projected.listCountChoices }),
   }
 }
 
@@ -156,7 +164,7 @@ function decodeResult(value: unknown): PersistedExecutionResult | undefined {
     !string(ref['connection']) || !string(ref['prompt']) ||
     !Number.isSafeInteger(proof['revision']) || !string(proof['semanticHash']) ||
     !string(proof['connection']) || !string(proof['schemaHash']) ||
-    !record(proof['prompt']) || !record(proof['provenance']) || !record(proof['scope']) ||
+    !record(proof['prompt']) || !record(proof['provenance']) || !record(proof['scope']) || !validListCountChoices(proof['listCountChoices']) ||
     !record(submittedBy) || !string(submittedBy['principalId']) ||
     (submittedBy['kind'] !== 'human' && submittedBy['kind'] !== 'agent')) return undefined
   return value as unknown as PersistedExecutionResult

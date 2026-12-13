@@ -1,9 +1,11 @@
 import { For, createSignal, onMount, type JSX } from 'solid-js'
 import { asConnectionId, asLineageId, asPromptId, registerCatalog, type CompileArtifact } from '@dinkster/core'
 import english from '../../app/src/locales/en.json'
+import AudioLines from 'lucide-solid/icons/audio-lines'
 import { RunActivityControl, RunRow, RunSection } from '../../app/src/RunControls.js'
+import { RunSquare } from '../../app/src/RunThumbnail.js'
 import { WorkflowQueueControl } from '../../app/src/WorkflowQueueControl.js'
-import { ProductSegmented } from '../src/index.js'
+import { ProductSegmented, ProductScrollbar } from '../src/index.js'
 
 type ExecutionState = Parameters<typeof RunRow>[0]['entry']
 
@@ -50,18 +52,21 @@ const titles: Readonly<Record<string, string>> = { long: 'Long run', mixed: 'Mix
 const workflowOf = (entry: ExecutionState): string => titles[entry.artifact?.snapshot.lineage ?? ''] ?? 'Workflow'
 const nodeTitle = (): string => 'KSampler'
 
-/** Stands in for the image a finished run made. */
+/** A finished run's square: a stand-in for its first picture with a count of three more outputs, or the icon of a run that made only audio. */
 const thumbnail = (entry: ExecutionState): JSX.Element => {
   const index = finished.indexOf(entry)
-  return index < 0 ? undefined : <span class="dinkster-run-controls-picture" data-tone={index} />
+  if (index < 0) return undefined
+  return index === 0
+    ? <><span class="dinkster-run-controls-picture" /><span class="run-row-thumbnail-count">+3</span></>
+    : <RunSquare icon={AudioLines} status={entry.status} />
 }
 
 function Example(props: { readonly id: string; readonly caption: string; readonly shape?: string | undefined; readonly children: JSX.Element }) {
   return (
-    <figure class="dinkster-canvas-example" data-testid={`run-controls-${props.id}`}>
+    <><figure class="dinkster-canvas-example" data-testid={`run-controls-${props.id}`}>
       <div class="dinkster-canvas-example-stage dinkster-run-controls-stage" data-shape={props.shape ?? 'bar'}>{props.children}</div>
       <figcaption class="dinkster-metadata">{props.caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
@@ -116,7 +121,7 @@ export function RunControlsGallery() {
       )}</For>
       <Example id="list" shape="list" caption="The list beside Run, for this workflow: rows named by their state.">
         <div class="workflow-queue-popover dinkster-run-controls-list">
-          <header><span class="workflow-queue-heading-name">Long run</span><span>1 running, 2 queued</span></header>
+          <header><span class="workflow-queue-heading-name">Runs</span><span>1 running, 2 queued</span></header>
           <div class="workflow-queue-list">
             <div class="run-rows dinkster-list-rows" role="list" aria-label="Workflow jobs">
               {row(running, 'Running', false, 'run-controls-list-row')}
@@ -138,6 +143,7 @@ export function RunControlsGallery() {
             <For each={finished}>{(entry, index) => row(entry, workflowOf(entry), true, 'run-controls-panel-row', index() === 0)}</For>
           </RunSection>
         </div>
+        <ProductScrollbar />
       </Example>
     </div>
   )

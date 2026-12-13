@@ -139,6 +139,7 @@ test('touch reaches the in-row field and its after-run modes on a narrow viewpor
   await page.setViewportSize({ width: 390, height: 640 })
   await installProofSurfaces(page)
   await setShellRegion(page, 'right', false)
+  await expect(page.locator('.body > .rail')).toHaveCount(0)
 
   const widget = await widgetPoint(page)
   await page.touchscreen.tap(widget.x, widget.y)

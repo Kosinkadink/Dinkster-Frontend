@@ -7,19 +7,28 @@
  * reports show on their row.
  */
 
-import { createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, Show, type JSX } from 'solid-js'
-import { Plus, Trash2, TriangleAlert } from 'lucide-solid'
-import { defaultTokens, typeColor } from '@dinkster/canvas'
+import { createEffect, createMemo, createSignal as createSolidSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
+import Plus from 'lucide-solid/icons/plus'
+import { Crosshair, Eraser, Group } from 'lucide-solid'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import Undo2 from 'lucide-solid/icons/undo-2'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import {
+  asNodeId,
   boundaryConditionScope,
+  boundaryConditionWords,
+  buildGraphConnectivity,
   boundaryInnerInput,
   boundaryButtons,
   boundaryItems,
-  canonicalTypeIdOf,
   defaultBoundaryLabels,
   deriveBoundarySchema,
   documentResolver,
+  elabInputsOf,
+  elabOutputsOf,
+  elaborateInterface,
   inputsOf,
+  isDisconnectedBoundaryItem,
   isComboWidgetInput,
   memberRowsOf,
   normalizedComboOptions,
@@ -49,18 +58,20 @@ import {
 } from '@dinkster/core'
 import {
   BoundaryTree,
+  createMessageLayout,
   ProductButton as UiButton,
   ProductCheckbox as UiCheckbox,
-  ProductField,
-  ProductConfirmation,
   ProductIcon,
   ProductLink,
+  ProductField,
+  ProductTextArea as UiTextArea,
   ProductTextInput as UiTextInput,
   type BoundaryTreeDrag,
   type BoundaryTreeDrop,
   type BoundaryTreeEntry,
   type BoundaryTreeRow,
   type BoundaryTreeTemplateRow,
+  ProductScrollbar,
 } from '@dinkster/ui'
 import { ProductButton, ProductCheckbox } from './ProductControls.js'
 import {
@@ -74,7 +85,6 @@ import {
   moveEntry,
   placeOf,
   sectionKey,
-  setOwnRow,
 } from './boundary-body.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -92,6 +102,7 @@ import {
 } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
+import { showUnusedPinNotices } from './unused-pin-notices.js'
 
 type Side = 'inputs' | 'outputs'
 
@@ -107,20 +118,11 @@ interface Row {
   readonly item: BoundaryItem
 }
 
+/** The Show choice that opens the Formula box. Never a formula: one cannot start with a space. */
+const OWN_RULE = ' own'
+
 const formulaLiteral = (value: string | number | boolean): string =>
   typeof value === 'boolean' ? (value ? 'True' : 'False') : typeof value === 'number' ? String(value) : JSON.stringify(value)
-
-/** The unbind parameters of one binding, or undefined when no unbind can remove it. */
-const unbindParams = (binding: BoundaryBinding): JsonObject | undefined => {
-  if (binding.kind === 'widgetTap') return { node: binding.node, tap: binding.tap }
-  if (binding.kind !== 'port' && binding.kind !== 'construct') return undefined
-  return {
-    node: binding.node,
-    port: binding.port,
-    ...(binding.kind === 'construct' ? { kind: 'construct' } : {}),
-    ...(binding.viaReroute !== undefined ? { viaReroute: binding.viaReroute } : {}),
-  }
-}
 
 export function BoundaryPanel(props: { app: AppState }) {
   const message = useAppMessage()
@@ -130,6 +132,7 @@ export function BoundaryPanel(props: { app: AppState }) {
   const tabTargets = useSignal(props.app.tabTargets)
   const canvasSelection = useSignal(props.app.canvasSelection)
   const focus = useSignal(props.app.boundaryFocus)
+  const removal = useSignal(props.app.boundaryRemoval)
 
   const activeTab = (): Tab | undefined => tabs().find((t) => t.id === activeTabId())
 
@@ -171,6 +174,9 @@ export function BoundaryPanel(props: { app: AppState }) {
     docTick()
     const tab = activeTab()
     if (!tab) return undefined
+    const request = removal()
+    const requestedDef = request?.tabId === tab.id ? tab.store.doc.graphs[request.graphId] : undefined
+    if (requestedDef?.boundary) return { tab, def: requestedDef }
     const def = editedSubgraphDefinition(tab)
     return def ? { tab, def } : selectedOccurrence(tab)
   }
@@ -250,11 +256,14 @@ export function BoundaryPanel(props: { app: AppState }) {
     return row.side === 'inputs' && spec?.kind === 'input' && spec.widget !== undefined && row.item.promoted === true
   }
 
-  const typeIdOf = (row: Row): string => {
+  const pinOf = (row: Row): NonNullable<BoundaryTreeRow['pin']> => {
     const spec = specOf(row)
-    if (spec !== undefined) return canonicalTypeIdOf(spec.type) ?? (spec.kind === 'input' ? spec.widget?.widgetType : undefined) ?? '*'
+    if (spec !== undefined) return {
+      type: spec.type,
+      ...(spec.kind === 'input' ? { optional: spec.optional, acceptsList: Boolean(spec.acceptsList) } : {}),
+    }
     const binds = row.item.binds
-    return (binds.kind === 'unbound' ? canonicalTypeIdOf(binds.type) : undefined) ?? '*'
+    return { type: binds.kind === 'unbound' ? binds.type : { kind: 'wildcard' } }
   }
 
   const innerNodeName = (nodeId: string): string => {
@@ -264,14 +273,17 @@ export function BoundaryPanel(props: { app: AppState }) {
     return node.title ?? resolver()?.(node.type)?.displayName ?? node.type
   }
 
-  /** The inner field or pin's label: its schema name, else its id. */
+  /** The inner field or pin's label as the canvas draws it, never its stored id. */
   const innerPortName = (side: Side, binding: BoundaryBinding): string => {
     if (binding.kind === 'unbound') return ''
-    const node = context()?.def.nodes[binding.node]
+    const def = context()?.def
+    const node = def?.nodes[binding.node]
     const schema = node === undefined ? undefined : resolver()?.(node.type)
     const port = binding.kind === 'widgetTap' ? binding.tap : binding.port
-    const specs = schema === undefined ? [] : side === 'inputs' || binding.kind === 'widgetTap' ? inputsOf(schema) : outputsOf(schema)
-    return specs.find((spec) => spec.id === port)?.displayName ?? port
+    if (def === undefined || node === undefined || schema === undefined) return port
+    const elaborated = elaborateInterface(schema, node, buildGraphConnectivity(def)(asNodeId(binding.node)))
+    const items = side === 'inputs' || binding.kind === 'widgetTap' ? elabInputsOf(elaborated) : elabOutputsOf(elaborated)
+    return items.find((item) => item.address.port === port)?.spec.displayName ?? port
   }
 
   /** Where a row goes, in words: "strength on Blend", never an id. */
@@ -318,7 +330,7 @@ export function BoundaryPanel(props: { app: AppState }) {
   /** The key of the tree entry selected in this definition: an item id, or `section:<id>`. */
   const selectedKey = (): string | undefined => {
     const ctx = context()
-    const current = focus()
+    const current = removal() ?? focus()
     return ctx && current && current.tabId === ctx.tab.id && current.graphId === ctx.def.id ? current.item : undefined
   }
   const selected = (): Row | undefined => {
@@ -340,6 +352,7 @@ export function BoundaryPanel(props: { app: AppState }) {
   const selectKey = (key: string): void => {
     const ctx = context()
     if (!ctx || key.startsWith('line:')) return
+    props.app.boundaryRemoval.set(undefined)
     props.app.boundaryFocus.set({ tabId: ctx.tab.id, graphId: ctx.def.id, item: key })
   }
 
@@ -383,8 +396,6 @@ export function BoundaryPanel(props: { app: AppState }) {
             : message('boundaryPanel.kind.construct')
   }
 
-  const colorOf = (type: TypeExpr | undefined): string => typeColor(defaultTokens, (type === undefined ? undefined : canonicalTypeIdOf(type)) ?? '*')
-
   /** What each member or option of a construct holds, listed under its name. */
   const constructTemplate = (row: Row): BoundaryTreeTemplateRow[] => {
     const construct = constructOf(row)
@@ -393,7 +404,7 @@ export function BoundaryPanel(props: { app: AppState }) {
     const line = (entry: InputSpec | OutputSpec): BoundaryTreeTemplateRow => ({
       label: textOf(entry.displayName, entry.id),
       side: entry.kind,
-      color: colorOf(entry.type),
+      pin: { type: entry.type, ...(entry.kind === 'input' ? { optional: entry.optional, acceptsList: Boolean(entry.acceptsList) } : {}) },
     })
     if (construct === undefined) return []
     if (construct.kind === 'group') return plain(memberRowsOf(construct)).map(line)
@@ -404,7 +415,7 @@ export function BoundaryPanel(props: { app: AppState }) {
     return options.map((option) => ({
       label: option.rows.length === 0 ? option.key : `${option.key}: ${option.rows.map((entry) => textOf(entry.displayName, entry.id)).join(', ')}`,
       side: 'input',
-      color: colorOf(option.type ?? option.rows[0]?.type),
+      pin: { type: option.type ?? option.rows[0]?.type ?? { kind: 'wildcard' } },
     }))
   }
 
@@ -418,7 +429,7 @@ export function BoundaryPanel(props: { app: AppState }) {
     id: row.item.id,
     side: row.side === 'inputs' ? 'input' : 'output',
     label: itemName(row),
-    color: typeColor(defaultTokens, typeIdOf(row)),
+    pin: pinOf(row),
     target: quietNodeName(row),
     ...(row.item.visible !== undefined ? { condition: true } : {}),
     ...(problemOf(row) !== undefined ? { problem: problemOf(row)! } : {}),
@@ -467,7 +478,7 @@ export function BoundaryPanel(props: { app: AppState }) {
         return [keep({ kind: 'line', id: lineKey(entry), rows: fields })]
       }
       if (entry.kind === 'button') return [keep({ kind: 'row', id: entry.id, side: 'button',
-        label: buttonName(entry.id), color: typeColor(defaultTokens, '*'), target: innerNodeName(entry.node),
+        label: buttonName(entry.id), target: innerNodeName(entry.node),
         ...(boundaryDiags().some((diagnostic) => diagnostic.refs?.some((ref) => ref.portId === entry.id))
           ? { problem: message('boundaryPanel.button.unavailable') } : {}),
       })]
@@ -674,9 +685,10 @@ export function BoundaryPanel(props: { app: AppState }) {
 
   // Formula errors stay with their draft while other settings are edited.
   const [notice, setNotice] = createSolidSignal<{ key: string; text: string } | undefined>(undefined)
+  /** The selected row's Show was set to "Its own rule"; cleared when another entry is selected. */
+  const [ownRuleOpen, setOwnRuleOpen] = createSolidSignal(false)
   const [drafts, setDrafts] = createSolidSignal<Record<string, string>>({})
   const [pending, setPending] = createSolidSignal<object | undefined>(undefined)
-  const [confirmingRemove, setConfirmingRemove] = createSolidSignal<string | undefined>(undefined)
   let lifetime = {}
   const editingTab = createMemo(activeTab, undefined, {
     equals: (before, after) => before?.id === after?.id && before?.store === after?.store &&
@@ -689,15 +701,18 @@ export function BoundaryPanel(props: { app: AppState }) {
       setPending(undefined)
       setNotice(undefined)
       setDrafts({})
-      setConfirmingRemove(undefined)
     }
     reset()
-    const unsubStack = tab?.graphStack.subscribe(reset)
-    const unsubPath = tab?.instancePath.subscribe(reset)
+    const cancel = () => {
+      reset()
+      if (props.app.boundaryRemoval.get()?.tabId === tab?.id) props.app.boundaryRemoval.set(undefined)
+    }
+    const unsubStack = tab?.graphStack.subscribe(cancel)
+    const unsubPath = tab?.instancePath.subscribe(cancel)
     onCleanup(() => {
       unsubStack?.()
       unsubPath?.()
-      reset()
+      cancel()
     })
   })
   const editingDisabled = () => frozen() || pending() !== undefined
@@ -715,12 +730,13 @@ export function BoundaryPanel(props: { app: AppState }) {
   })
   createEffect(() => {
     formulaSelection()
+    setOwnRuleOpen(false)
     setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith('show:'))))
     setNotice((current) => current?.key.startsWith('show:') ? undefined : current)
   })
 
   /** Dispatches one invocation against the shown tab; a refusal becomes the notice under `key`. */
-  const run = async (invocation: { command: string; params: JsonObject }, key: string): Promise<boolean> => {
+  const run = async (invocation: { command: string; params: JsonObject }, key: string, removed?: string): Promise<boolean> => {
     const ctx = context()
     if (!ctx || editingDisabled()) return false
     const owner = lifetime
@@ -728,10 +744,27 @@ export function BoundaryPanel(props: { app: AppState }) {
     const request = {}
     setPending(request)
     try {
+      const before = store.doc
+      const path = [...ctx.tab.instancePath.get(), ...ctx.outsideNode ? [ctx.outsideNode] : []]
       const outcome = await props.app.dispatchTo(ctx.tab, invocation)
       if (lifetime !== owner || activeTab() !== ctx.tab || ctx.tab.store !== store) return false
+      if (outcome.ok && invocation.command === 'boundary.setKeepUnusedPins')
+        showUnusedPinNotices(props.app, ctx.tab, before, outcome.doc, path)
       if (outcome.ok) setNotice((current) => current?.key.startsWith('show:') && current.key !== key ? current : undefined)
       else if (outcome.diagnostics[0]) setNotice({ key, text: outcome.diagnostics[0].message })
+      if (outcome.ok && removed !== undefined && store.doc === outcome.doc) {
+        const tab = ctx.tab
+        const revision = store.revision
+        finishRemove()
+        const id = props.app.showTransientStatus(removed, {
+          tone: 'info',
+          action: { label: message('command.edit.undo'), icon: Undo2, onSelect: () => {
+            if (activeTab() === tab && tab.execution === undefined && tab.store === store && store.revision === revision)
+              store.undo()
+            props.app.toastNotifications.update((items) => items.filter((notice) => notice.id !== id))
+          } },
+        })
+      }
       return outcome.ok
     } finally {
       if (pending() === request) setPending(undefined)
@@ -801,21 +834,58 @@ export function BoundaryPanel(props: { app: AppState }) {
     })
   }
 
-  const removable = (row: Row): boolean =>
-    unbindParams(row.item.binds) !== undefined && (row.item.alsoBinds ?? []).every((binding) => unbindParams(binding) !== undefined)
+  const finishRemove = (): void => {
+    props.app.boundaryRemoval.set(undefined)
+  }
 
-  /** One batch of unbinds removes the row: fan-out bindings first, the primary last. */
   const remove = async (row: Row): Promise<void> => {
     const ctx = context()
-    if (!ctx || !removable(row)) return
-    const bindings = row.side === 'inputs' ? [...(row.item.alsoBinds ?? []), row.item.binds] : [row.item.binds]
-    const invocations = bindings.map((binding) => ({
+    if (!ctx) return
+    await run({
       command: 'boundary.unbind',
-      params: { graphId: ctx.def.id, side: row.side, itemId: row.item.id, ...unbindParams(binding)! },
-    }))
-    const accepted = await run(invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }, rowKey(row))
-    if (accepted) setConfirmingRemove(undefined)
+      params: { graphId: ctx.def.id, side: row.side, itemId: row.item.id, removeItem: true },
+    }, rowKey(row), message('boundaryPanel.removed', { count: usedIn() }))
   }
+
+  const hideButton = async (id: string): Promise<void> => {
+    const ctx = context()
+    if (!ctx) return
+    await run({ command: 'boundary.hideButton', params: { graphId: ctx.def.id, itemId: id } },
+      `button:${id}`, message('boundaryPanel.button.hidden', { name: buttonName(id) }))
+  }
+
+  const bulkRemoval = (): boolean => {
+    const request = removal()
+    const ctx = context()
+    return ctx?.def.keepUnusedPins === true && request !== undefined && request.item === undefined && request.tabId === ctx.tab.id && request.graphId === ctx.def.id
+  }
+  const disconnectedCount = (): number => {
+    const def = context()?.def
+    return def?.keepUnusedPins ? rows().filter((row) => isDisconnectedBoundaryItem(def, row.item)).length : 0
+  }
+  const removeDisconnected = async (): Promise<void> => {
+    const ctx = context()
+    if (!ctx || !bulkRemoval()) return
+    const count = usedIn()
+    const pins = disconnectedCount()
+    if (pins === 0) return
+    await run({ command: 'batch', params: { invocations: [
+      ...props.app.boundaryFrameCommands(ctx.tab, ctx.def.id),
+      { command: 'boundary.removeDisconnected', params: { graphId: ctx.def.id } },
+    ] as unknown as Json[] } }, 'removeDisconnected', message(count > 1 ? 'boundaryPanel.disconnectedRemovedIn' : 'boundaryPanel.disconnectedRemoved', { pins, count }))
+  }
+
+  createEffect(on(removal, (request) => {
+    if (!request || request.tabId !== activeTab()?.id || editingDisabled()) return
+    if (request.item === undefined) {
+      if (disconnectedCount() === 0) finishRemove()
+      else void removeDisconnected()
+      return
+    }
+    const row = rowById(request.item)
+    if (!row) return
+    void remove(row)
+  }))
 
   // -- Region roles (unchanged controls, shown for the selected row) -------
 
@@ -879,13 +949,22 @@ export function BoundaryPanel(props: { app: AppState }) {
     }, rowKey(row))
   }
 
-  /** "Show" choices: always, each nameable input plugged in, and each dropdown input's options. */
+  /**
+   * "Show" choices: always, each nameable input plugged in, each dropdown
+   * input's options, and last "Its own rule", which opens the Formula box.
+   * A stored condition none of the others states is the row's own rule.
+   */
   const showChoices = (row: Row) => {
     const schema = derivation()?.schema
     const choices: { id: string; label: string; value: string | null }[] = [
       { id: 'always', label: message('boundaryPanel.show.always'), value: null },
     ]
-    if (schema === undefined) return { choices, unnamed: false }
+    const stored = row.item.visible?.formula
+    // A stored rule of its own is the choice's id, so Show selects it by the
+    // stored formula, as it selects every other choice.
+    const ownChoice = (own: string | undefined) =>
+      ({ id: ownRuleOpen() ? OWN_RULE : own ?? OWN_RULE, label: message('boundaryPanel.show.own'), value: OWN_RULE })
+    if (schema === undefined) return { choices: [...choices, ownChoice(stored)], unnamed: false, own: undefined }
     const scope = boundaryConditionScope(schema)
     const inputs = inputsOf(schema).filter((spec) => spec.id !== row.item.id)
     const nameable = inputs.filter((spec) => scope.inputs?.has(spec.id) === true)
@@ -901,11 +980,13 @@ export function BoundaryPanel(props: { app: AppState }) {
         choices.push({ id: formula, label: message('boundaryPanel.show.equals', { name: nameOf(spec), value: option.label }), value: formula })
       }
     }
-    const stored = row.item.visible?.formula
-    if (stored !== undefined && !choices.some((choice) => choice.value === stored)) {
-      choices.push({ id: stored, label: message('boundaryPanel.show.formula', { formula: stored }), value: stored })
+    const own = stored !== undefined && !choices.some((choice) => choice.value === stored) ? stored : undefined
+    choices.push(ownChoice(own))
+    return {
+      choices,
+      unnamed: nameable.length < inputs.length,
+      own: own !== undefined || ownRuleOpen() ? { words: own === undefined ? undefined : boundaryConditionWords(schema, own) } : undefined,
     }
-    return { choices, unnamed: nameable.length < inputs.length }
   }
 
   /** A row's problem in the panel's words; other derivation messages lose their graph-id prefix. */
@@ -940,7 +1021,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             <Show when={kind() === 'BOOLEAN'} fallback={
               <>
                 <span class="boundary-default-text">{value() === undefined ? '' : typeof value() === 'string' ? value() as string : JSON.stringify(value())}</span>
-                <ProductButton type="button" variant="ghost" size="compact" data-testid="boundary-default-show" onClick={() => showOnCanvas(row())}>
+                <ProductButton icon={Crosshair} type="button" variant="ghost" size="compact" data-testid="boundary-default-show" onClick={() => showOnCanvas(row())}>
                   {message('boundaryPanel.default.showOnCanvas')}
                 </ProductButton>
               </>
@@ -1010,7 +1091,7 @@ export function BoundaryPanel(props: { app: AppState }) {
           <div role="group" class="region-role-controls" data-tooltip-session="region-output-role" aria-label={`Output ${itemName(row())} role`}>
             <For each={['gather', 'compact', 'flatten'] as const}>
               {(role) => (
-                <button
+                <ProductButton size="compact"
                   type="button"
                   class="boundary-button"
                   data-region-output={item().id}
@@ -1026,12 +1107,12 @@ export function BoundaryPanel(props: { app: AppState }) {
                   onClick={() => regionDispatch('region.setOutputRole', { outputId: item().id, role })}
                 >
                   {role}
-                </button>
+                </ProductButton>
               )}
             </For>
             <For each={region().statePorts ?? []}>
               {(statePort) => (
-                <button
+                <ProductButton size="compact"
                   type="button"
                   class="boundary-button"
                   data-region-output={item().id}
@@ -1044,25 +1125,27 @@ export function BoundaryPanel(props: { app: AppState }) {
                   onClick={() => regionDispatch('region.setOutputRole', { outputId: item().id, role: 'state', statePort })}
                 >
                   state: {statePort}
-                </button>
+                </ProductButton>
               )}
             </For>
-            <button
-              type="button"
-              class="boundary-button"
-              data-region-output={item().id}
-              data-role-choice="continue"
-              data-tooltip-label={message('boundary.region.output.continuation')}
-              data-tooltip-detail={message('boundary.region.output.occurrenceOnly')}
-              aria-label={`Use output ${item().displayName ?? item().id} as continuation`}
-              aria-pressed={region().continueOutput === item().id}
-              disabled={editingDisabled()}
-              onClick={() => regionDispatch('region.setContinueOutput', {
-                ...(region().continueOutput === item().id ? {} : { outputId: item().id }),
-              })}
-            >
-              continuation
-            </button>
+            <Show when={region().kind !== 'repeat'}>
+              <ProductButton size="compact"
+                type="button"
+                class="boundary-button"
+                data-region-output={item().id}
+                data-role-choice="continue"
+                data-tooltip-label={message('boundary.region.output.continuation')}
+                data-tooltip-detail={message('boundary.region.output.occurrenceOnly')}
+                aria-label={`Use output ${item().displayName ?? item().id} as continuation`}
+                aria-pressed={region().continueOutput === item().id}
+                disabled={editingDisabled()}
+                onClick={() => regionDispatch('region.setContinueOutput', {
+                  ...(region().continueOutput === item().id ? {} : { outputId: item().id }),
+                })}
+              >
+                continuation
+              </ProductButton>
+            </Show>
           </div>
         }
       >
@@ -1073,7 +1156,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             ['broadcast', 'Capture'],
           ] as const}>
             {([role, label]) => (
-              <button
+              <ProductButton size="compact"
                 type="button"
                 class="boundary-button"
                 data-region-input={item().id}
@@ -1084,7 +1167,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                 onClick={() => regionDispatch('region.setPortRole', { side: 'input', portId: item().id, role })}
               >
                 {label}
-              </button>
+              </ProductButton>
             )}
           </For>
         </div>
@@ -1136,10 +1219,6 @@ export function BoundaryPanel(props: { app: AppState }) {
     const range = () => innerRange(row())
     const formatBound = (value: number | undefined, fallback: string): string => value === undefined ? fallback : String(value)
     const show = () => showChoices(row())
-    const ownRow = () => {
-      const found = locate(body(), id())
-      return found?.entry.kind === 'output' && found.entry.ownRow === true
-    }
     return (
       <div class="boundary-tree-settings" data-testid="boundary-settings" data-boundary-id={id()} role="group" aria-label={message('boundaryPanel.aria.settings', { name: itemName(row()) })}>
         <div class="boundary-tree-settings-head">
@@ -1147,25 +1226,30 @@ export function BoundaryPanel(props: { app: AppState }) {
           <span class="boundary-tree-quiet">{kindLabel()}</span>
         </div>
         <For each={diagsFor(row().item)}>
-          {(d) => (
-            <div class="boundary-tree-problem" data-testid="boundary-diag" data-code={d.code} role="alert">
+          {(d) => {
+            let element!: HTMLDivElement
+            createMessageLayout(() => element)
+            return <div ref={element} class="boundary-tree-problem" data-testid="boundary-diag" data-code={d.code} role="alert">
               <ProductIcon icon={TriangleAlert} />
-              <span>{problemText(d)}</span>
+              <span data-message-copy>{problemText(d)}</span>
               <Show when={d.code === 'boundary.limitsNotNumber'}>
-                <UiButton
-                  type="button"
-                  density="panel"
-                  data-testid="boundary-clear-limits"
-                  disabled={editingDisabled()}
-                  onClick={() => void dispatch('boundary.setLimits', { itemId: id(), min: null, max: null }, rowKey(row()))}
-                >
-                  {message('boundaryPanel.problem.clearLimits')}
-                </UiButton>
+                <span class="dinkster-message-actions" data-message-actions>
+                  <UiButton
+                    type="button"
+                    density="panel"
+                    data-testid="boundary-clear-limits"
+                    disabled={editingDisabled()}
+                    onClick={() => void dispatch('boundary.setLimits', { itemId: id(), min: null, max: null }, rowKey(row()))}
+                  >
+                    <ProductIcon icon={Eraser} />
+                    {message('boundaryPanel.problem.clearLimits')}
+                  </UiButton>
+                </span>
               </Show>
             </div>
-          )}
+          }}
         </For>
-        <Show when={confirmingRemove() !== id() && notice()?.key === rowKey(row())}>
+        <Show when={notice()?.key === rowKey(row())}>
           <p class="boundary-message" data-tone="notice" data-testid="boundary-notice" role="status">{notice()!.text}</p>
         </Show>
         <Setting label={message('boundaryPanel.label')} for={`boundary-label-${id()}`}>
@@ -1253,53 +1337,66 @@ export function BoundaryPanel(props: { app: AppState }) {
         <Show when={row().side === 'inputs'}>
           <Setting label={message('boundaryPanel.show')}>
             <ProductSelect
-              class="boundary-show-select"
               testId="boundary-show-select"
               ariaLabel={message('boundaryPanel.show')}
               options={show().choices}
-              selectedId={row().item.visible?.formula ?? 'always'}
+              selectedId={ownRuleOpen() ? OWN_RULE : row().item.visible?.formula ?? 'always'}
               disabled={editingDisabled()}
-              onSelect={(option) => void commitVisible(row(), option.value ?? '')}
+              onSelect={(option) => {
+                if (option.value === OWN_RULE) {
+                  setOwnRuleOpen(true)
+                  return
+                }
+                setOwnRuleOpen(false)
+                void commitVisible(row(), option.value ?? '')
+              }}
             />
             <Show when={show().unnamed}>
               <span class="boundary-tree-quiet" data-testid="boundary-show-unnamed">{message('boundaryPanel.show.unnamed')}</span>
             </Show>
           </Setting>
-          <ProductField
-            label={message('boundaryPanel.show.editor')}
-            error={notice()?.key === `show:${id()}` ? notice()!.text : ''}
-          >
-            {(attributes) => (
-              <UiTextInput
-                {...attributes}
-                density="panel"
-                data-language="formula"
-                data-testid="boundary-show-formula"
-                placeholder={message('boundaryPanel.show.always')}
-                value={drafts()[`show:${id()}`] ?? row().item.visible?.formula ?? ''}
-                disabled={editingDisabled()}
-                onInput={(event) => {
-                  setDrafts((current) => ({ ...current, [`show:${id()}`]: event.currentTarget.value }))
-                  setNotice((current) => current?.key === `show:${id()}` ? undefined : current)
-                }}
-                onChange={(event) => void commitVisible(row(), event.currentTarget.value)}
-                onBlur={(event) => void commitVisible(row(), event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    event.currentTarget.blur()
-                  } else if (event.key === 'Escape') {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    clearDraft(`show:${id()}`)
-                    setNotice((current) => current?.key === `show:${id()}` ? undefined : current)
-                    event.currentTarget.value = row().item.visible?.formula ?? ''
-                    event.currentTarget.blur()
-                  }
-                }}
-              />
-            )}
-          </ProductField>
+          {show().own !== undefined && (
+            <>
+              <ProductField
+                label={message('boundaryPanel.show.editor')}
+                error={notice()?.key === `show:${id()}` ? notice()!.text : ''}
+              >
+                {(attributes) => (
+                  <UiTextArea
+                    {...attributes}
+                    rows={1}
+                    spellcheck={false}
+                    data-language="formula"
+                    data-testid="boundary-show-formula"
+                    value={drafts()[`show:${id()}`] ?? row().item.visible?.formula ?? ''}
+                    disabled={editingDisabled()}
+                    onInput={(event) => {
+                      setDrafts((current) => ({ ...current, [`show:${id()}`]: event.currentTarget.value }))
+                      setNotice((current) => current?.key === `show:${id()}` ? undefined : current)
+                    }}
+                    onChange={(event) => void commitVisible(row(), event.currentTarget.value)}
+                    onBlur={(event) => void commitVisible(row(), event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault()
+                        event.currentTarget.blur()
+                      } else if (event.key === 'Escape') {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        clearDraft(`show:${id()}`)
+                        setNotice((current) => current?.key === `show:${id()}` ? undefined : current)
+                        event.currentTarget.value = row().item.visible?.formula ?? ''
+                        event.currentTarget.blur()
+                      }
+                    }}
+                  />
+                )}
+              </ProductField>
+              {show().own?.words !== undefined && (
+                <p class="boundary-tree-quiet" data-testid="boundary-show-rule">{message('boundaryPanel.show.formula', { formula: show().own?.words ?? '' })}</p>
+              )}
+            </>
+          )}
         </Show>
         <Show when={row().side === 'inputs' && !isField(row()) && specOf(row())?.kind === 'input'}>
           <Setting label={message('boundaryPanel.empty')}>
@@ -1308,47 +1405,27 @@ export function BoundaryPanel(props: { app: AppState }) {
               : message('boundaryPanel.empty.required')}</span>
           </Setting>
         </Show>
-        <Show when={regionCtx()}>
+        <Show when={regionCtx()?.region.kind !== 'repeat' ? regionCtx() : undefined}>
           {(ctx) => (
             <Setting label={message('boundaryPanel.role')}>
               <RegionRoles row={row()} region={ctx().region} />
             </Setting>
           )}
         </Show>
-        <Show when={row().side === 'outputs' && !construct()}>
-          <UiCheckbox
-            label={message('boundaryPanel.ownRow')}
-            data-testid="boundary-own-row"
-            checked={ownRow()}
-            disabled={editingDisabled()}
-            onChange={(event) => void arrange(setOwnRow(body(), id(), event.currentTarget.checked))}
-          />
-        </Show>
-        <Show when={removable(row())}>
-          <Show when={confirmingRemove() === id()} fallback={
             <div class="dinkster-actions boundary-tree-actions">
               <UiButton
                 type="button"
                 density="panel"
                 intent="remove"
+               
                 data-testid="boundary-remove"
                 disabled={editingDisabled()}
-                onClick={() => { if (usedIn() > 1) setConfirmingRemove(id()); else void remove(row()) }}
+                onClick={() => void remove(row())}
               >
                 <ProductIcon icon={Trash2} />
                 {message('boundaryPanel.remove')}
               </UiButton>
             </div>
-          }>
-            <div role="group" data-testid="boundary-remove-confirm">
-              <ProductConfirmation title={message('boundaryPanel.remove.question', { name: itemName(row()), subgraph: context()!.def.name })}
-                consequence={message('boundaryPanel.remove.consequence', { count: usedIn() })}
-                actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
-                error={notice()?.key === rowKey(row()) ? message('boundaryPanel.remove.failed', { name: itemName(row()), reason: notice()!.text }) : undefined}
-                onCancel={() => { setNotice(undefined); setConfirmingRemove(undefined) }} onConfirm={() => void remove(row())} />
-            </div>
-          </Show>
-        </Show>
       </div>
     )
   }
@@ -1417,6 +1494,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             type="button"
             density="panel"
             intent="remove"
+           
             data-testid="boundary-section-remove"
             disabled={editingDisabled()}
             onClick={() => void editSection(section().id, () => undefined)}
@@ -1453,9 +1531,9 @@ export function BoundaryPanel(props: { app: AppState }) {
           title={message('boundaryPanel.empty.title')}
           hint={message('boundaryPanel.empty.hint')}
           action={availableDefinitions().length > 0 ? <For each={availableDefinitions()}>
-            {(entry) => <ProductButton type="button" onClick={() => pushGraph(entry.tab, entry.def.id, entry.nodeId)}>
+            {(entry) => <UiButton icon={Group} type="button" onClick={() => pushGraph(entry.tab, entry.def.id, entry.nodeId)}>
               {message('boundaryPanel.empty.open', { name: entry.def.name })}
-            </ProductButton>}
+            </UiButton>}
           </For> : undefined}
         />
       </section>
@@ -1486,10 +1564,14 @@ export function BoundaryPanel(props: { app: AppState }) {
               <span class="boundary-state-badge" data-tone="frozen">{message('boundaryPanel.readOnly')}</span>
             </Show>
           </header>
+          <UiCheckbox label={message('boundaryPanel.keepUnusedPins')}
+            checked={ctx().def.keepUnusedPins === true} disabled={editingDisabled()}
+            onChange={(event) => void dispatch('boundary.setKeepUnusedPins', { keep: event.currentTarget.checked }, 'keepUnusedPins')}
+          />
           <Show when={frozen()}>
             <p class="boundary-frozen" data-testid="boundary-frozen" role="status">{message('boundaryPanel.frozen')}</p>
           </Show>
-          <Show when={regionCtx()}>
+          <Show when={regionCtx()?.region.kind !== 'repeat' ? regionCtx() : undefined}>
             {(region) => (
               <div
                 class="region-panel"
@@ -1508,7 +1590,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                   <span class="region-control-label">Binding</span>
                   <For each={['zip', 'cross', 'broadcast'] as const}>
                     {(binding) => (
-                      <button
+                      <ProductButton size="compact"
                         type="button"
                         class="boundary-button"
                         data-region-binding={binding}
@@ -1518,29 +1600,31 @@ export function BoundaryPanel(props: { app: AppState }) {
                         onClick={() => regionDispatch('region.setBinding', { binding })}
                       >
                         {binding}
-                      </button>
+                      </ProductButton>
                     )}
                   </For>
                 </div>
-                <div class="region-control" role="group" aria-label="Maximum iterations">
-                  <label class="region-control-label" for="region-max-iterations">Maximum iterations</label>
-                  <ProductNumberInput
-                    id="region-max-iterations"
-                    testId="region-max-iterations"
-                    inputMode="numeric"
-                    min={1}
-                    step={1}
-                    ariaLabel="Maximum iterations"
-                    disabled={editingDisabled()}
-                    value={region().region.maxIterations ?? ''}
-                    onCommit={(raw) => {
-                      const value = raw.trim()
-                      regionDispatch('region.setMaxIterations', {
-                        maxIterations: value === '' ? null : Number(value),
-                      })
-                    }}
-                  />
-                </div>
+                <Show when={region().region.kind !== 'repeat'}>
+                  <div class="region-control" role="group" aria-label="Maximum iterations">
+                    <label class="region-control-label" for="region-max-iterations">Maximum iterations</label>
+                    <ProductNumberInput
+                      id="region-max-iterations"
+                      testId="region-max-iterations"
+                      inputMode="numeric"
+                      min={1}
+                      step={1}
+                      ariaLabel="Maximum iterations"
+                      disabled={editingDisabled()}
+                      value={region().region.maxIterations ?? ''}
+                      onCommit={(raw) => {
+                        const value = raw.trim()
+                        regionDispatch('region.setMaxIterations', {
+                          maxIterations: value === '' ? null : Number(value),
+                        })
+                      }}
+                    />
+                  </div>
+                </Show>
                 <Show when={notice()?.key === 'region'}>
                   <p class="boundary-message" data-tone="notice" data-testid="region-notice" role="status">{notice()!.text}</p>
                 </Show>
@@ -1576,7 +1660,8 @@ export function BoundaryPanel(props: { app: AppState }) {
                 }}
               />
             </div>
-            <Show when={notice()?.key === 'layout'}>
+            <ProductScrollbar />
+            <Show when={notice()?.key === 'layout' || notice()?.key === 'removeDisconnected'}>
               <p class="boundary-message" data-tone="notice" data-testid="boundary-notice" role="status">{notice()!.text}</p>
             </Show>
             <AddSection />
@@ -1593,23 +1678,15 @@ export function BoundaryPanel(props: { app: AppState }) {
                 {(button) => <div class="boundary-tree-settings">
                   <strong>{buttonName(button().id)}</strong>
                   <p class="boundary-tree-quiet">{message('boundaryPanel.button.description')}</p>
-                  <Show when={confirmingRemove() === button().id} fallback={
+                  <Show when={notice()?.key === `button:${button().id}`}>
+                    <p class="boundary-message" data-tone="notice" data-testid="boundary-notice" role="status">{notice()!.text}</p>
+                  </Show>
                     <div class="dinkster-actions boundary-tree-actions">
                       <UiButton type="button" density="panel" intent="remove" disabled={editingDisabled()}
-                        onClick={() => { if (usedIn() > 1) setConfirmingRemove(button().id); else void dispatch('boundary.hideButton', { itemId: button().id }, `button:${button().id}`) }}>
+                        onClick={() => void hideButton(button().id)}>
                         <ProductIcon icon={Trash2} />{message('boundaryPanel.remove')}
                       </UiButton>
                     </div>
-                  }>
-                    <div role="group" data-testid="boundary-remove-confirm">
-                      <ProductConfirmation title={message('boundaryPanel.remove.question', { name: buttonName(button().id), subgraph: context()!.def.name })}
-                        consequence={message('boundaryPanel.remove.consequence', { count: usedIn() })}
-                        actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
-                        error={notice()?.key === `button:${button().id}` ? message('boundaryPanel.remove.failed', { name: buttonName(button().id), reason: notice()!.text }) : undefined}
-                        onCancel={() => { setNotice(undefined); setConfirmingRemove(undefined) }}
-                        onConfirm={() => void dispatch('boundary.hideButton', { itemId: button().id }, `button:${button().id}`)} />
-                    </div>
-                  </Show>
                 </div>}
               </Show>
             }>

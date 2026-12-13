@@ -55,8 +55,9 @@ Widget and preview code receives only its scoped client capability through
 `WidgetEnv`; raw theme or token objects are not part of the extension contract.
 Pack-defined schema widget descriptors retain their declared type and JSON
 parameters for `widgetKind` lookup. An active matching kind supplies its normal
-compact view and editor. Without one, the node remains usable through the raw
-value editor and Problems names the unavailable kind.
+compact view and editor. Without one, the node leaves the field out (an input
+keeps its pin), keeps its stored value, and its problem line and Problems name
+the field as not available in this version of Dinkster.
 
 Frontend API 1.1 adds three manifest-first doors that still render only this
 declarative host UI. `editor(id, kind)` registers a titled center-region

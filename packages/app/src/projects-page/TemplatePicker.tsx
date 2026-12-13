@@ -1,9 +1,11 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import type { CollectionEntry, SchemaResolver, WorkflowDocument } from '@dinkster/core'
 import { ProductButton, ProductErrorBanner, ProductTemplateDetail, ProductTemplatesPage, type ProductTemplateEntry } from '@dinkster/ui'
-import { normalizeTemplateSearch, type TemplateCollectionRef } from '../collections.js'
+import { normalizeTemplateSearch, sortTemplateFamilies, templateFamily, type TemplateCollectionRef } from '../collections.js'
 import { useAppMessage } from '../locale.js'
 import { WorkflowPicture } from './workflow-picture.js'
+import X from 'lucide-solid/icons/x'
+import LayoutTemplate from 'lucide-solid/icons/layout-template'
 
 export interface ProjectTemplateCatalog {
   readonly entries: readonly CollectionEntry[]
@@ -40,7 +42,7 @@ export function TemplatePicker(props: {
   let live = true
   onCleanup(() => { live = false })
   const ref = (entry: CollectionEntry) => entry.ref as TemplateCollectionRef
-  const family = (entry: CollectionEntry) => ref(entry).template.family ?? message('templateGallery.family.other')
+  const family = (entry: CollectionEntry) => templateFamily(ref(entry), message)
   const inGroup = (entry: CollectionEntry, id: string) => id === 'all' || id === `family:${family(entry)}`
     || (id.startsWith('makes:') && ref(entry).template.tags?.includes(id.slice(6)) === true)
   const groups = createMemo(() => {
@@ -52,7 +54,7 @@ export function TemplatePicker(props: {
         ...['image', 'video', 'audio', '3d', 'tool'].map((make) => ({ id: `makes:${make}`, label: message(`templatesPage.makes.${make}`), count: count(`makes:${make}`) }))
           .filter((row) => row.count > 0),
       ] },
-      ...(entries.length === 0 ? [] : [{ label: message('templatesPage.modelFamily'), rows: [...new Set(entries.map(family))].sort().map((label) => ({ id: `family:${label}`, label, count: count(`family:${label}`) })) }]),
+      ...(entries.length === 0 ? [] : [{ label: message('templatesPage.modelFamily'), rows: sortTemplateFamilies(entries.map(family), message).map((label) => ({ id: `family:${label}`, label, count: count(`family:${label}`) })) }]),
     ]
   })
   const shown = createMemo(() => props.catalog.entries.filter((entry) => inGroup(entry, group()) &&
@@ -112,8 +114,9 @@ export function TemplatePicker(props: {
     <Show when={error()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
     <ProductTemplatesPage title={message('projects.new.chooseTemplate')} groups={groups()} group={group()} onGroup={setGroup}
       onCancel={props.onCancel} pending={pending()}
+      clearSearchLabel={message('common.clearSearch')}
       searchLabel={message('templatesPage.search')} search={search()} onSearch={(value) => { if (search().trim() === '' && value.trim() !== '') setGroup('all'); setSearch(value) }}
-      leave={<ProductButton disabled={pending()} onClick={props.onCancel}>{message('projects.action.cancel')}</ProductButton>}
+      leave={<ProductButton icon={X} disabled={pending()} onClick={props.onCancel}>{message('projects.action.cancel')}</ProductButton>}
       templates={shown().map(tile)} selected={current()?.id} onSelect={(id) => { setSelected(id); setView('result') }}
       onOpen={(id) => { const entry = shown().find((entry) => entry.id === id); if (entry) void choose(entry) }} drawing={drawing}
       loadingLabel={message('templateGallery.loading')} empty={message(props.catalog.entries.length === 0 ? 'templatesPage.empty' : 'templatesPage.noMatches')}>
@@ -121,7 +124,7 @@ export function TemplatePicker(props: {
         viewLabels={{ result: message('templatesPage.result'), workflow: message('templatesPage.workflow') }}
         summary={family(entry())} description={entry().description}
         facts={[{ label: message('templatesPage.pack'), value: ref(entry()).template.pack }]}
-        actions={<ProductButton fill="solid" pending={pending()} onClick={() => { void choose(entry()) }}>{message('templatesPage.use')}</ProductButton>} />}</Show>
+        actions={<ProductButton icon={LayoutTemplate} fill="solid" pending={pending()} onClick={() => { void choose(entry()) }}>{message('templatesPage.use')}</ProductButton>} />}</Show>
     </ProductTemplatesPage>
   </section>
 }

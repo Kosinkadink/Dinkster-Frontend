@@ -1,5 +1,7 @@
 import { For, Show, createEffect, createSignal } from 'solid-js'
 import {
+  ArrowLeft,
+  ArrowRight,
   BookOpen,
   Blocks,
   Images,
@@ -22,6 +24,11 @@ import {
   ProductIconButton,
   ProductLink,
   ProductMenu,
+  ProductNoDocument,
+  ProductButton,
+  ProductList,
+  ProductListRow,
+  ProductIcon,
   ProductPage,
   ProductProjectMenu,
   ProductRunActivity,
@@ -178,6 +185,20 @@ export function EditorBarGallery() {
                 onOpenWindow={(id) => setActivity(`Opened ${id} in a window`)}
                 onAllProjects={() => setActivity('All projects opened')}
                 onNewProject={() => setActivity('New project opened')}
+              />
+            </>
+          }
+          navigation={
+            <>
+              <ProductIconButton
+                label="Back to Backends"
+                icon={ArrowLeft}
+                onClick={() => setActivity('Went back to Backends')}
+              />
+              <ProductIconButton
+                label="Nothing to go forward to"
+                icon={ArrowRight}
+                disabled
               />
             </>
           }
@@ -383,6 +404,16 @@ export function EditorBarGallery() {
           frozen run, marked by its snowflake.
         </p>
         <WorkflowTabsGallery />
+        <ProductNoDocument title="No workflow open" hint="or drop a workflow file here" recentTitle="Recent"
+          actions={<>
+            <ProductButton icon={Square} onClick={() => setActivity('New workflow')}>New workflow</ProductButton>
+            <ProductButton icon={Blocks} onClick={() => setActivity('Start from a template')}>Start from a template</ProductButton>
+            <ProductButton icon={Library} onClick={() => setActivity('Open from library')}>Open from library</ProductButton>
+          </>}
+          recent={<ProductList label="Recent"><ProductListRow title="Film grain tests" leading={<ProductIcon icon={Square} />}
+            trailing="2 minutes ago" onActivate={() => setActivity('Opened Film grain tests')} />
+            <ProductListRow title="Reference pictures" leading={<ProductIcon icon={Images} />}
+              trailing="1 hour ago" onActivate={() => setActivity('Opened Reference pictures')} /></ProductList>} />
       </ProductPage>
     </main>
   )

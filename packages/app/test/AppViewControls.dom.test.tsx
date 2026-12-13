@@ -60,7 +60,6 @@ it('shows each product value once and keeps canvas-only values out of read-only 
     boolean: { widgetType: 'BOOLEAN', options: {}, default: true },
     color: { widgetType: 'COLOR', options: {}, default: '#32e6c5' },
     combo: { widgetType: 'COMBO', options: { options: ['wide', 'square'] }, default: 'wide' },
-    video: { widgetType: 'VIDEO_EDIT', options: {}, default: {} },
   }
   const schema: NodeSchema = {
     type: 'Controls', displayName: 'Controls', category: 'test', source: 'v3', isOutputNode: false,
@@ -94,19 +93,13 @@ it('shows each product value once and keeps canvas-only values out of read-only 
   const dispose = render(() => <AppView app={app} />, root)
   try {
     const rows = [...root.querySelectorAll('[data-testid="app-view-row"]')]
-    expect(rows).toHaveLength(18)
+    expect(rows).toHaveLength(16)
     for (const [index, id] of Object.keys(specs).entries()) {
       const editable = rows[index]!
-      const connected = rows[index + 9]!
+      const connected = rows[index + 8]!
       const readonly = connected.querySelector('[data-testid="app-view-readonly"]')!
       expect(readonly.textContent).toContain('Set by a wire')
-      if (id === 'video') {
-        expect(editable.querySelector('canvas')).not.toBeNull()
-        expect(editable.querySelector('button')?.getAttribute('aria-label')).toContain('Edit')
-        expect(connected.querySelector('canvas')).not.toBeNull()
-        expect(readonly.textContent).not.toContain('{}')
-        expect(readonly.getAttribute('aria-label')).toContain('connected video')
-      } else {
+      {
         expect(editable.querySelector('canvas')).toBeNull()
         expect(connected.querySelector('canvas')).toBeNull()
         expect(editable.querySelector('input, textarea, button')).not.toBeNull()

@@ -7,6 +7,7 @@ import {
   asGraphDefId,
   asLineageId,
   asLinkId,
+  asNetId,
   asNodeId,
   asPortId,
 } from '../src/ids.js'
@@ -14,7 +15,7 @@ import type { ReplacementRule } from '../src/replace/model.js'
 import { planReplacement } from '../src/replace/plan.js'
 import { parseDinksterNodes, type DinksterWireSchema, type InputSpec, type NodeSchema, boundaryOf } from '../src/index.js'
 import { compile, documentResolver } from '../src/compile/compile.js'
-import { elaborateInterface, elabInputsOf } from '../src/schema/elaborate.js'
+import { elaborateInterface, elabInputsOf, elabOutputsOf } from '../src/schema/elaborate.js'
 import { loadDocument } from '../src/format/migrate.js'
 
 const concrete = (name: string) => ({ kind: 'concrete', types: [name] })
@@ -185,6 +186,203 @@ function withChoices(slotVariants: Readonly<Record<string, string>>): Replacemen
 }
 
 describe('wire-28 dynamic replacement targets', () => {
+
+  it('migrates a new choice while retaining a declared historical selector', () => {
+    const type = 'fixture.edit'
+    const migration: ReplacementRule = { from: type, migration: { historicalInputs: ['operation', 'oldSize'] }, cases: [{
+      to: type, slotVariants: { operation: 'replace', size: 'last' },
+    }] }
+    const schema = parseDinksterNodes({ schemaVersion: 2, nodes: { [type]: {
+      schemaVersion: 2, nodeType: type, displayName: 'Edit', category: 'fixture',
+      body: [
+        { kind: 'choice', id: 'operation', default: 'insert', options: [{ key: 'insert', rows: [] }, { key: 'replace', rows: [] }] },
+        { kind: 'choice', id: 'size', default: 'first', options: [{ key: 'first', rows: [] }, { key: 'last', rows: [] }] },
+      ], replacements: [migration],
+    } } }).schemas.get(type)!
+    const before: WorkflowDocument = { ...sourceDocument(), graphs: { g0: graph({ id: 'g0', nodes: {
+      old: { id: asNodeId('old'), type, values: {}, dynamic: { operation: { selected: 'replace' }, oldSize: { selected: 'last' } } },
+    } }) } }
+    const resolve = () => schema
+    const planned = planReplacement(before, 'g0', 'old', migration, resolve)
+    expect(planned.plan, JSON.stringify(planned.diagnostics)).toBeDefined()
+    const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.old!.dynamic).toMatchObject({ operation: { selected: 'replace' }, size: { selected: 'last' } })
+    expect(planReplacement(store.doc, 'g0', 'old', migration, resolve).plan).toBeUndefined()
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+  })
+
+  it('preserves mapped conditional output links, nets and boundaries through migration and undo', () => {
+    const type = 'fixture.conditional-output'
+    const migration: ReplacementRule = { from: type, migration: { historicalInputs: ['oldOperation'] }, cases: [{
+      to: type, slotVariants: { operation: 'drop' },
+      outputs: { 'operation.dropped': 'operation.dropped', 'operation.indexes': 'old.indexes' },
+    }] }
+    const schema = parseDinksterNodes({ schemaVersion: 2, nodes: { [type]: {
+      schemaVersion: 2, nodeType: type, displayName: 'Conditional output', category: 'fixture',
+      body: [{ kind: 'choice', id: 'operation', default: 'drop', options: [{ key: 'drop', rows: [
+        { ...result, id: 'dropped' }, { ...result, id: 'indexes' },
+      ] }] }], replacements: [migration],
+    } } }).schemas.get(type)!
+    const before: WorkflowDocument = { ...sourceDocument(), graphs: { g0: graph({ id: 'g0', nodes: {
+      old: { id: asNodeId('old'), type, values: {}, dynamic: { oldOperation: { selected: 'drop' } } },
+      sink: sourceDocument().graphs.g0!.nodes.sink!,
+    }, links: {
+      dropped: { id: asLinkId('dropped'), from: port('old', 'operation.dropped'), to: port('sink', 'source') },
+      indexes: { id: asLinkId('indexes'), from: port('old', 'old.indexes'), to: port('sink', 'indexes') },
+    }, nets: {
+      indexesNet: { id: asNetId('indexesNet'), name: 'indexes', source: port('old', 'old.indexes'), sinks: [port('sink', 'mask')] },
+    }, boundary: boundaryOf([], [{ id: 'indexes', binds: { kind: 'port', ...port('old', 'old.indexes') } }]) }) } }
+    const resolve = (id: string) => id === type ? schema : undefined
+    const planned = planReplacement(before, 'g0', 'old', migration, resolve)
+    expect(planned.plan, JSON.stringify(planned.diagnostics)).toBeDefined()
+    const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const applied = store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json })
+    expect(applied.ok, JSON.stringify(applied)).toBe(true)
+    expect(store.doc.graphs.g0!.links.dropped).toEqual(before.graphs.g0!.links.dropped)
+    expect(store.doc.graphs.g0!.links.indexes!.from).toEqual(port('old', 'operation.indexes'))
+    expect(store.doc.graphs.g0!.nets.indexesNet!.source).toEqual(port('old', 'operation.indexes'))
+    expect(store.doc.graphs.g0!.boundary).toEqual(boundaryOf([], [{
+      id: 'indexes', binds: { kind: 'port', ...port('old', 'operation.indexes') },
+    }]))
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+    expect(store.redo()).toBe(true)
+    expect(store.doc.graphs.g0!.links.indexes!.from).toEqual(port('old', 'operation.indexes'))
+  })
+
+  it('retains a selected type input and its settings without inventing a wire', () => {
+    const original = sourceDocument()
+    const before = {
+      ...original,
+      graphs: { ...original.graphs, g0: {
+        ...original.graphs.g0!,
+        links: { result: original.graphs.g0!.links.result! },
+      } },
+    }
+    const planned = planReplacement(before, 'g0', 'old', rule, resolve)
+    const store = replacementStore(before)
+    expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.old!.values['policy.color_source.color_value']).toBe(123)
+    expect(store.doc.graphs.g0!.nodes.old!.dynamic?.['policy.color_source']?.selected).toBe('integer')
+    expect(Object.values(store.doc.graphs.g0!.links).some((link) =>
+      'node' in link.to && link.to.node === 'old' && 'port' in link.to && link.to.port === 'policy.color_source')).toBe(false)
+  })
+
+  it('rechecks target and helper schemas on each application', () => {
+    for (const type of ['fixture.dynamic-modern', 'fixture.dynamic-helper']) {
+      const before = sourceDocument()
+      const schema = structuredClone(resolve(type)!)
+      const localResolve = (id: string) => id === type ? schema : resolve(id)
+      const planned = planReplacement(before, 'g0', 'old', rule, localResolve)
+      expect(planned.diagnostics).toEqual([])
+      expect(planned.plan).toBeDefined()
+      const makeStore = () => new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => localResolve }))
+      const invocation = { command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }
+      expect(makeStore().dispatch(invocation).ok).toBe(true)
+      Object.assign(schema, { body: [] })
+      const stale = makeStore()
+      const result = stale.dispatch(invocation)
+      expect(result.ok).toBe(false)
+      expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: 'replace.stale' }))
+      expect(stale.doc).toEqual(before)
+    }
+  })
+
+  it('keeps formula-led replacement outputs automatic after saving and changing their inputs', () => {
+    const wire = fixture.schemas.find((schema) => schema.nodeType === 'fixture.dynamic-modern')!
+    const outputChoice = {
+      kind: 'choice', id: 'result_kind', leader: '"list" if shape == "many" else "batch"',
+      options: [
+        { key: 'batch', rows: [result] },
+        { key: 'list', rows: [{ ...result, type: { kind: 'list', element: concrete('comfy.IMAGE') } }] },
+      ],
+    }
+    const catalog = parseDinksterNodes({ schemaVersion: 2, nodes: {
+      [wire.nodeType]: { ...wire, body: [
+        { kind: 'choice', id: 'shape', required: true, options: [
+          { key: 'one', rows: [] },
+          { key: 'many', rows: [{ ...outputChoice, id: 'nested' }] },
+        ] },
+        outputChoice,
+      ] },
+    } })
+    expect(catalog.diagnostics).toEqual([])
+    const schema = catalog.schemas.get(wire.nodeType)!
+    const localResolve = (type: string) => type === wire.nodeType ? schema : resolve(type)
+    for (const [shape, selected, nextShape, nextSelected] of [
+      ['one', 'batch', 'many', 'list'], ['many', 'list', 'one', 'batch'],
+    ] as const) {
+      const replacement: ReplacementRule = { from: rule.from, cases: [{
+        to: wire.nodeType, slotVariants: { shape, result_kind: selected },
+        outputs: { 'result_kind.result': 'result' },
+      }] }
+      const before = sourceDocument()
+      const planned = planReplacement(before, 'g0', 'old', replacement, localResolve)
+      expect(planned.plan, JSON.stringify(planned.diagnostics)).toBeDefined()
+      const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => localResolve }))
+      expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
+      const saved = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+      expect(saved.graphs.g0!.links.result!.from).toEqual(port('old', 'result_kind.result'))
+      const node = saved.graphs.g0!.nodes.old!
+      expect(node.dynamic?.result_kind).toBeUndefined()
+      for (const [key, expected] of [[shape, selected], [nextShape, nextSelected]]) {
+        const elaborated = elaborateInterface(schema, { ...node, dynamic: { ...node.dynamic, shape: { selected: key! } } })
+        expect(elaborated.diagnostics).toEqual([])
+        const output = elabOutputsOf(elaborated).find((output) => output.address.port === 'result_kind.result')!
+        expect(output.spec.type).toEqual(expected === 'list'
+          ? { kind: 'list', element: { kind: 'concrete', name: 'comfy.IMAGE' } }
+          : { kind: 'concrete', name: 'comfy.IMAGE' })
+      }
+      const mismatch: ReplacementRule = { ...replacement, cases: [{ ...replacement.cases[0]!,
+        slotVariants: { shape, result_kind: nextSelected },
+      }] }
+      expect(planReplacement(before, 'g0', 'old', mismatch, localResolve).plan).toBeUndefined()
+      if (shape === 'one') {
+        const inactive: ReplacementRule = { ...replacement, cases: [{ ...replacement.cases[0]!,
+          slotVariants: { shape, result_kind: selected, 'shape.nested': 'batch' },
+        }] }
+        const refused = planReplacement(before, 'g0', 'old', inactive, localResolve)
+        expect(refused.plan).toBeUndefined()
+        expect(refused.diagnostics).toContainEqual(expect.objectContaining({ code: 'replace.target.dynamicInactive' }))
+      }
+    }
+  })
+
+  it('preserves downstream wires when an output moves under a selected choice', () => {
+    const wire = fixture.schemas.find((schema) => schema.nodeType === 'fixture.dynamic-modern')!
+    const choiceCatalog = parseDinksterNodes({ schemaVersion: 2, nodes: {
+      [wire.nodeType]: { ...wire, body: [
+        { kind: 'choice', id: 'load_as', required: true, default: 'list', options: [
+          { key: 'list', rows: [result] },
+          { key: 'batch', rows: [{ ...result, id: 'batch' }] },
+        ] },
+      ] },
+    } })
+    expect(choiceCatalog.diagnostics).toEqual([])
+    const decodedChoice = choiceCatalog.schemas.get(wire.nodeType)!
+    const choiceResolve = (type: string) => type === wire.nodeType ? decodedChoice : resolve(type)
+    const choiceRule: ReplacementRule = {
+      from: rule.from,
+      cases: [{ to: wire.nodeType, slotVariants: { load_as: 'list' }, outputs: { 'load_as.result': 'result' } }],
+    }
+    const before = sourceDocument()
+    const planned = planReplacement(before, 'g0', 'old', choiceRule, choiceResolve)
+    expect(planned.plan, JSON.stringify(planned.diagnostics)).toBeDefined()
+    const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => choiceResolve }))
+    expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
+    expect(store.doc.graphs.g0!.links.result!.from).toEqual(port('old', 'load_as.result'))
+    const inactive: ReplacementRule = { ...choiceRule,
+      cases: [{ to: wire.nodeType, slotVariants: { load_as: 'batch' }, outputs: { 'load_as.result': 'result' } }],
+    }
+    expect(planReplacement(before, 'g0', 'old', inactive, choiceResolve).plan).toBeUndefined()
+  })
 
   it('applies and restores dynamic state atomically through undo and redo', () => {
     const before = sourceDocument()

@@ -200,6 +200,7 @@ test('a cross-group tab opens a stable full-width slot and commits that position
   const first = groupById(page, 'group-1')
   const second = groupById(page, 'group-2')
   await second.getByTestId('new-tab').click()
+  await page.getByRole('menuitem', { name: 'Blank workflow', exact: true }).click()
   const source = tabIn(second, 'Untitled')
   const sourceBox = (await source.boundingBox())!
   const destination = (await tabIn(first, 'Basic').boundingBox())!

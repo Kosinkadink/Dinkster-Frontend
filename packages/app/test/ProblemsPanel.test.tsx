@@ -20,7 +20,14 @@ const diagnosticFocus = createSignal<DiagnosticFocusRequest | undefined>(undefin
 const app = {
   tabs: createSignal<readonly Tab[]>([tab]), activeTabId: createSignal(tab.id), diagnosticFocus,
   problemReveal: createSignal(undefined),
-  activeTab: () => tab, registryForTab: () => ({ resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
+  runProblems: createSignal(undefined),
+  solveDiagnosticsLoading: createSignal(false),
+  workflowDependenciesChanged: createSignal(0),
+  comparisonCompilesChanged: createSignal(0),
+  modelDownloadTasks: createSignal(new Map()),
+  projectNeedsReview: createSignal(undefined),
+  activeTab: () => tab, registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
+  missingWorkflowModels: () => undefined,
 } as unknown as AppState
 
 describe('ProblemsPanel', () => {
@@ -36,17 +43,45 @@ describe('ProblemsPanel', () => {
     expect(diagnosticFocus.get()).toBeUndefined()
   })
 
-  it('keeps advisory reasons visible but reserves provider data and diagnostic codes for copying', () => {
+  it('keeps advisory reasons visible without showing provider data or diagnostic codes', () => {
     const reason = 'No live native sampling worker is registered.'
     const html = renderToString(() => <ProblemsPanel app={app} diagnostics={() => []}
       compatSkips={() => [{ packId: 'comfy', nodeId: 'CreateList', reason: 'Unsupported dynamic input' }]}
       packInferenceUnavailable={() => [{ pack: 'pack.degraded', reason, providers: [{ registry: 'sampler', id: 'euler' }] }]} />)
     const text = html.replace(/<[^>]*>/g, '')
-    expect(text).toContain('comfy: CreateList - Unsupported dynamic input')
+    expect(text).toContain('comfy: Unsupported dynamic input')
+    expect(text).not.toContain('CreateList')
     expect(text).toContain(reason)
     expect(text).not.toContain('pack.inferenceUnavailable')
     expect(text).not.toContain('pack.compatSkipped')
     expect(text).not.toContain('euler')
     expect(text).not.toContain('No problems in this workflow')
+  })
+
+  it('uses drawn subgraph names in headings and paths while keeping ordinary node titles', () => {
+    const nested: WorkflowDocument = { ...document, graphs: {
+      g0: { ...document.graphs.g0!,
+        nodes: { outer: { id: asNodeId('outer'), type: '#outer', title: 'Stale outer', values: {} } } },
+      outer: { ...document.graphs.g0!, id: asGraphDefId('outer'), name: 'Outer tools',
+        nodes: { inner: { id: asNodeId('inner'), type: '#inner', title: 'Stale inner', values: {} } } },
+      inner: { ...document.graphs.g0!, id: asGraphDefId('inner'), name: 'Detail tools' },
+    } }
+    const nestedTab = { ...tab, store: { doc: nested } } as Tab
+    const nestedApp = { ...app, tabs: createSignal<readonly Tab[]>([nestedTab]), activeTab: () => nestedTab } as AppState
+    const diagnostics = [
+      diag('error', 'schema', 'test.subgraph', 'This subgraph needs attention.', {
+        anchor: { occurrence: { instancePath: [asNodeId('outer')], node: asNodeId('inner') } },
+      }),
+      diag('error', 'schema', 'test.node', 'This node needs attention.', {
+        anchor: { occurrence: { instancePath: [asNodeId('outer'), asNodeId('inner')], node: asNodeId('n1') } },
+      }),
+    ]
+    const html = renderToString(() => <ProblemsPanel app={nestedApp} diagnostics={() => diagnostics} compatSkips={() => []} />)
+    const text = html.replace(/<[^>]*>/g, '')
+    expect(text).toContain('Outer tools')
+    expect(text).toContain('Detail tools')
+    expect(text).toContain('My sampler')
+    expect(text).not.toContain('Stale outer')
+    expect(text).not.toContain('Stale inner')
   })
 })

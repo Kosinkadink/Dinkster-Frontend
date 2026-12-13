@@ -1,8 +1,11 @@
 import { createEffect, createSignal, onCleanup, Show, untrack, type Signal } from 'solid-js'
-import { ProductButton, ProductErrorBanner, ProductPanelMessage, ProductProgress, ProductTextButton, ProductToast } from '@dinkster/ui'
+import X from 'lucide-solid/icons/x'
+import { ProductButton, ProductErrorBanner, ProductPanelMessage, ProductProgress, ProductToast } from '@dinkster/ui'
 import { formatByteSize } from '@dinkster/core'
 import type { DinksterDesktopBridge, WslJob } from './desktop-bridge.js'
 import { useAppMessage } from './locale.js'
+import Copy from 'lucide-solid/icons/copy'
+import { ProductRetryButton } from '@dinkster/ui'
 
 export const wslJobActive = (job: WslJob | undefined) => job?.state === 'running' || job?.state === 'cancelling'
 
@@ -74,7 +77,18 @@ export function createWslJob(bridge: Pick<DinksterDesktopBridge, 'prepareWsl' | 
     }, 750)
     onCleanup(() => { stale = true; clearTimeout(timer) })
   })
-  return { job, busy, changing, failedRead, unresolvedStart, start, cancel, retry: () => setFailedRead(false) }
+  const retry = async () => {
+    const current = job()
+    if (!current || changing()) return
+    setChanging(true)
+    try {
+      const result = await bridge!.wslJob!(current.id)
+      setJob(result)
+      setFailedRead(false)
+    } catch { setFailedRead(true) }
+    finally { setChanging(false) }
+  }
+  return { job, busy, changing, failedRead, unresolvedStart, start, cancel, retry }
 }
 
 export function WslJobProgress(props: { readonly control: ReturnType<typeof createWslJob> }) {
@@ -103,6 +117,7 @@ export function WslJobProgress(props: { readonly control: ReturnType<typeof crea
         ? Math.min(1, Math.max(0, job()!.progress.completed / job()!.progress.total!)) : undefined} />
       <Show when={bytes()}>{(value) => <span class="dinkster-description">{value()}</span>}</Show>
       <Show when={!props.control.changing() && job()?.state !== 'cancelling'}><div class="dinkster-actions"><ProductButton
+        icon={X}
         onClick={() => { void props.control.cancel() }}>{message('setup.cancel')}</ProductButton></div></Show>
     </Show>
   </div></Show>
@@ -114,11 +129,11 @@ export function WslModelCopy(props: { readonly bridge: Pick<DinksterDesktopBridg
   const control = createWslJob(props.bridge, 'copy-models', () => setNotification({ message: message('wsl.copyCompleted') }))
   return <div class="dinkster-stack">
     <Show when={control.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
-    <Show when={!props.disabled && !control.busy()}><ProductTextButton label={message('wsl.copyModels')}
-      onClick={() => { void control.start() }} /></Show>
+    <Show when={!props.disabled && !control.busy()}><ProductButton density="panel" icon={Copy}
+      onClick={() => { void control.start() }}>{message('wsl.copyModels')}</ProductButton></Show>
     <WslJobProgress control={control} />
     <Show when={control.failedRead() && control.job()}><ProductPanelMessage tone="error" message={message('wsl.copyProgressReadFailed')}
-      action={<ProductTextButton label={message('common.tryAgain')} onClick={control.retry} />} /></Show>
+      action={<ProductRetryButton pending={control.changing()} onClick={control.retry} />} /></Show>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </div>
 }

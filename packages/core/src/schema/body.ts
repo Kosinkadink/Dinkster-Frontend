@@ -146,13 +146,18 @@ export function defaultValuesOf(schema: NodeSchema): Record<string, unknown> {
   return values
 }
 
+/** Subgraph uses inherit live defaults; pack nodes store their initial defaults. */
+export function initialValuesOf(schema: NodeSchema): Record<string, unknown> {
+  return schema.source === 'subgraph' ? {} : defaultValuesOf(schema)
+}
+
 /**
  * The dynamic state a new node starts with: each group that grows by hand
  * stores its first `minMembers` keys, so the members it always shows take
  * part in the run, and each choice stores the option it starts on. It
  * follows the start option and the stored members down the tree.
  */
-export function initialDynamicStateOf(schema: NodeSchema): Record<string, { readonly selected?: string; readonly members?: readonly string[]; readonly seq?: number }> {
+export function initialDynamicStateOf(schema: NodeSchema, values: Readonly<Record<string, unknown>> = {}): Record<string, { readonly selected?: string; readonly members?: readonly string[]; readonly seq?: number }> {
   const state: Record<string, { selected?: string; members?: readonly string[]; seq?: number }> = {}
   const visit = (rows: readonly OptionRow[], prefix: string, shared?: ReadonlyMap<string, BodyRow>): void => {
     for (const raw of scopeRowsOf(rows)) {
@@ -166,7 +171,7 @@ export function initialDynamicStateOf(schema: NodeSchema): Record<string, { read
         state[path] = { members, ...(row.keys.kind === 'numbered' ? { seq: count } : {}) }
         if (row.member !== undefined) for (const key of members) visit(row.member, `${path}.${key}.`)
       } else if (row.kind === 'choice' && row.leader === undefined) {
-        const key = row.required ? row.default ?? row.options[0]?.key : undefined
+        const key = values[path] ?? (row.required ? row.default ?? row.options[0]?.key : undefined)
         const option = row.options.find((candidate) => candidate.key === key)
         if (option === undefined) continue
         state[path] = { selected: option.key }
@@ -222,6 +227,7 @@ export function applyUse(row: BodyRow, use: UseSpec): BodyRow {
     let placed: InputSpec = { ...row }
     if (use.displayName !== undefined) placed = { ...placed, displayName: use.displayName }
     if (use.tooltip !== undefined) placed = { ...placed, tooltip: use.tooltip }
+    if (use.onEdit !== undefined) placed = { ...placed, onEdit: use.onEdit }
     if (use.widget !== undefined) {
       const { widget: _widget, ...rest } = placed
       placed = use.widget === null ? rest : { ...rest, widget: use.widget }
@@ -280,6 +286,7 @@ function mergeUse(place: UseSpec, override: UseSpec): UseSpec {
     ...pick('widget'),
     ...pick('default'),
     ...pick('required'),
+    ...pick('onEdit'),
     ...pick('only'),
     ...(place.inside !== undefined || override.inside !== undefined
       ? { inside: [...(place.inside ?? []), ...(override.inside ?? [])] }
@@ -318,13 +325,15 @@ export function rowKind(row: InputSpec | StateSpec): FormulaNameKind {
 }
 
 const isAssetType = (type: TypeExpr): boolean =>
-  type.kind === 'asset' || (type.kind === 'concrete' && type.name === 'ASSET')
+  type.kind === 'asset' || (type.kind === 'concrete' && ['ASSET', 'VIDEO'].includes(type.name)) ||
+  (type.kind === 'union' && type.names.some((name) => ['ASSET', 'VIDEO'].includes(name)))
 
 /** The names one scope's own rows give a formula, and which of them are inputs or assets. */
 export interface ScopeNames {
   readonly names: Map<string, FormulaNameKind>
   readonly inputs: Set<string>
   readonly assets: Set<string>
+  readonly typeChoices: Set<string>
   /** A group whose count is a formula, and its rows across members. */
   readonly counted: Set<string>
 }
@@ -332,7 +341,7 @@ export interface ScopeNames {
 export function scopeNamesOf(rows: readonly OptionRow[], cache?: WeakMap<readonly OptionRow[], ScopeNames>): ScopeNames {
   const cached = cache?.get(rows)
   if (cached !== undefined) return cached
-  const found: ScopeNames = { names: new Map(), inputs: new Set(), assets: new Set(), counted: new Set() }
+  const found: ScopeNames = { names: new Map(), inputs: new Set(), assets: new Set(), typeChoices: new Set(), counted: new Set() }
   const add = (name: string, kind: FormulaNameKind, input: boolean, asset = false): void => {
     if (!found.names.has(name)) found.names.set(name, kind)
     if (input) found.inputs.add(name)
@@ -346,6 +355,7 @@ export function scopeNamesOf(rows: readonly OptionRow[], cache?: WeakMap<readonl
         continue
       }
       add(`${prefix}.${name}`, kind, inner.inputs.has(name), inner.assets.has(name))
+      if (inner.typeChoices.has(name)) found.typeChoices.add(`${prefix}.${name}`)
     }
   }
   for (const row of scopeRowsOf(rows)) {
@@ -368,6 +378,7 @@ export function scopeNamesOf(rows: readonly OptionRow[], cache?: WeakMap<readonl
         break
       case 'typeChoice':
         add(row.id, 'opaque', true)
+        if (row.variants !== undefined) found.typeChoices.add(row.id)
         nested(row.id, scopeNamesOf(row.rows, cache), false)
         break
       case 'described':
@@ -384,7 +395,7 @@ export function scopeNamesOf(rows: readonly OptionRow[], cache?: WeakMap<readonl
  * rows, the innermost winning when two scopes use one name.
  */
 export function framesNamesOf(frames: readonly (readonly OptionRow[])[], cache?: WeakMap<readonly OptionRow[], ScopeNames>): ScopeNames {
-  const merged: ScopeNames = { names: new Map(), inputs: new Set(), assets: new Set(), counted: new Set() }
+  const merged: ScopeNames = { names: new Map(), inputs: new Set(), assets: new Set(), typeChoices: new Set(), counted: new Set() }
   for (const rows of frames) {
     const inner = scopeNamesOf(rows, cache)
     for (const [name, kind] of inner.names) {
@@ -395,6 +406,8 @@ export function framesNamesOf(frames: readonly (readonly OptionRow[])[], cache?:
       else merged.inputs.delete(name)
       if (inner.assets.has(name)) merged.assets.add(name)
       else merged.assets.delete(name)
+      if (inner.typeChoices.has(name)) merged.typeChoices.add(name)
+      else merged.typeChoices.delete(name)
     }
   }
   return merged
@@ -450,6 +463,7 @@ const OPTIONAL_CHOICE_DEFAULT =
   'A choice that should start on an option and still offer none is a required choice with an option of its own for none'
 
 function checkUse(use: UseSpec, row: BodyRow, where: string): void {
+  if (use.onEdit !== undefined && row.kind !== 'input') throw new Error(`Use ${where}: onEdit applies to a shared input`)
   if (row.kind !== 'choice') {
     if (use.only !== undefined) throw new Error(`Use ${where}: only applies to a shared choice`)
     if (use.inside !== undefined && use.inside.length > 0) throw new Error(`Use ${where}: inside applies to a shared choice`)
@@ -515,6 +529,7 @@ export function checkBody(
     if (binding.members && groups !== 1) throw new Error(`mirror alias '${alias}' must collect exactly one group`)
   }
   let boxes = 0
+  let preview = false
   const box = (depth: number, what: string): void => {
     boxes += 1
     if (boxes > MAX_BODY_BOXES) throw new Error(`a body holds at most ${MAX_BODY_BOXES} boxes`)
@@ -553,6 +568,10 @@ export function checkBody(
       }
     }
     for (const row of rows) {
+      if (row.kind === 'preview') {
+        if (depth !== 0 || preview) throw new Error('a body may place one Preview, at the top level')
+        preview = true
+      }
       if (row.kind === 'use') {
         const target = shared.get(row.id)
         if (target === undefined) throw new Error(`Use ${where}${row.id}: names no shared row of its choice`)
@@ -569,16 +588,22 @@ export function checkBody(
       }
       if (row.kind === 'output' && row.mirror !== undefined) {
         Formula.parse(row.mirror.formula, {
-          ...formulas, names: names.names, inputs: names.inputs, assets: names.assets,
+          ...formulas, names: names.names, inputs: names.inputs, assets: names.assets, typeChoices: names.typeChoices,
           inMember: memberFrames.has(frames), mirrorNames,
         })
       }
-      if (row.kind === 'described' && row.kinds.some((kind) => kind.kind === 'output' && kind.mirror !== undefined)) {
+      if (row.kind === 'described' && row.kinds.some((kind) => kind.kind === 'output' && (kind.mirror !== undefined || kind.mediaFacts !== undefined))) {
         throw new Error(`described ${row.id}: output kinds cannot carry estimates`)
       }
       switch (row.kind) {
         case 'output':
           claim(ids.output, row.id, where, 'output')
+          if (isFormulaSpec(row.listCount)) {
+            Formula.parse(row.listCount.formula, {
+              ...formulas, names: names.names, inputs: names.inputs, assets: names.assets, typeChoices: names.typeChoices,
+              inMember: memberFrames.has(frames),
+            })
+          }
           break
         case 'input':
         case 'state':
@@ -638,10 +663,10 @@ export function checkBody(
           for (const option of row.options) {
             const used = option.rows.filter((item) => item.kind === 'use').map((item) => item.id)
             if (new Set(used).size !== used.length) throw new Error(`choice ${row.id}: option ${option.key} uses a row twice`)
-            // Different options may each hold a layout row with one id: only one
-            // option is shown, and a section's saved open state is shared.
+            // Mutually exclusive outputs keep their pin id when their type changes.
+            // Shared outputs still cannot be redeclared inside an option.
             const layout = { section: new Set<string>(), button: new Set<string>(), note: new Set<string>(), editor: new Set<string>() }
-            visit(option.rows, depth + 1, inner, { ...choiceIds, ...layout }, sharedRows, choiceFrames)
+            visit(option.rows, depth + 1, inner, { ...choiceIds, ...layout, output: new Set(choiceIds.output) }, sharedRows, choiceFrames)
           }
           break
         }
@@ -686,8 +711,9 @@ function checkFormulaProperties(
   checkOrdinaryScope = false,
 ): void {
   const formula = (text: string, locals: ReadonlyMap<string, FormulaNameKind>): void => {
-    if (names.counted.size === 0 && !checkOrdinaryScope) return
-    const scope: FormulaScope = { ...formulas, names: new Map([...names.names, ...locals]), inputs: names.inputs, assets: names.assets }
+    if (names.counted.size === 0 && !checkOrdinaryScope && !text.includes('selected_variant') &&
+        ![...(formulas.derived?.values() ?? [])].some((formula) => formula.includes('selected_variant'))) return
+    const scope: FormulaScope = { ...formulas, names: new Map([...names.names, ...locals]), inputs: names.inputs, assets: names.assets, typeChoices: names.typeChoices }
     for (const name of Formula.parse(text, scope).uses().names) {
       if (!names.counted.has(name)) continue
       const group = [...names.counted].sort((a, b) => a.length - b.length).find((item) => `${name}.`.startsWith(`${item}.`))
@@ -747,8 +773,8 @@ function checkFormulaProperties(
           else if (key === 'values') child = 'values'
           else if (['value', 'low', 'high', 'options', 'url'].includes(key)) child = 'value'
         } else if (context === 'values') child = 'value'
-        walk(entry, false, locals, child, context === 'declaration' &&
-          ['displayName', 'labelFormula', 'label', 'tooltip', 'text', 'placeholder', 'memberLabel', 'disabledReason', 'titleSuffix'].includes(key))
+        walk(entry, false, locals, child, (context === 'rule' && key === 'message') || (context === 'declaration' &&
+          ['displayName', 'labelFormula', 'label', 'tooltip', 'text', 'placeholder', 'memberLabel', 'disabledReason', 'titleSuffix'].includes(key)))
       }
     }
   }
@@ -764,7 +790,7 @@ function checkMemberLabel(
   const label = group.memberLabel
   if (group.keys.kind !== 'numbered' || label === undefined || typeof label === 'string') return
   const names = framesNamesOf(frames)
-  const formulaScope: FormulaScope = { ...formulas, names: names.names, inputs: names.inputs, assets: names.assets, inMember: true }
+  const formulaScope: FormulaScope = { ...formulas, names: names.names, inputs: names.inputs, assets: names.assets, typeChoices: names.typeChoices, inMember: true }
   let calls: ReadonlySet<string>
   try {
     calls = Formula.parse(label.formula, formulaScope).uses().calls

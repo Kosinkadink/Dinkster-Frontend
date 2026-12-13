@@ -29,7 +29,7 @@ import type { Json, JsonObject, WorkflowDocument } from '../format/document.js'
 import { ownJson } from '../format/json.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import type { NumericCorrection } from './collab-protocol.js'
-import { applyOwnedOps, invertOps, type PatchOp } from './patch.js'
+import { invertOps, patchRun, type PatchOp } from './patch.js'
 
 // ---------------------------------------------------------------------------
 // Invocations and outcomes
@@ -39,6 +39,8 @@ import { applyOwnedOps, invertOps, type PatchOp } from './patch.js'
 export interface CommandInvocation {
   readonly command: string
   readonly params: Json
+  /** Session-local history ownership for an edit completed asynchronously. */
+  readonly historyGroup?: { readonly id: string; readonly continuation?: true }
   /**
    * Allocation scope for shared sessions (must satisfy isValidActorId).
    * Absent = solo/local allocation from nextOrdinal, byte-for-byte the
@@ -79,6 +81,8 @@ export type SharedReplayPreparation =
  */
 export interface CommandDefinition {
   readonly id: string
+  /** Persist navigation presentation without consuming or clearing edit history. */
+  readonly history?: 'omit'
   /** Recorded history patches already contain their complete view changes. */
   readonly replaysHistory?: true
   /**
@@ -141,6 +145,7 @@ export interface TransactionRecord {
   readonly forward: readonly PatchOp[]
   readonly inverse: readonly PatchOp[]
   readonly timestamp: number
+  readonly historyGroup?: string
 }
 
 /**
@@ -172,13 +177,13 @@ export function createTransactionBuilder(
 ): TransactionBuilder & {
   result(): { doc: WorkflowDocument; forward: readonly PatchOp[]; inverse: readonly PatchOp[] }
 } {
-  let working: Json = doc as unknown as JsonObject
+  const working = patchRun(doc as unknown as JsonObject)
   const ops: PatchOp[] = []
 
   const record = (op: PatchOp): void => {
     // Trusted fast path: own()/ownPath() below already detached+froze
     // everything this builder records.
-    working = applyOwnedOps(working, [op])
+    working.apply(op)
     ops.push(Object.freeze(op))
   }
 
@@ -209,33 +214,12 @@ export function createTransactionBuilder(
     return Object.freeze([...path])
   }
 
-  const readAt = (path: readonly (string | number)[]): Json | undefined => {
-    let cur: Json | undefined = working
-    for (const seg of path) {
-      if (typeof seg === 'number') {
-        // Own elements + safe indices only, mirroring getAtPath: a hole or
-        // exotic index must never read Array.prototype.
-        cur =
-          Array.isArray(cur) && Number.isSafeInteger(seg) && seg >= 0 && Object.hasOwn(cur, seg)
-            ? cur[seg]
-            : undefined
-      } else {
-        // Own properties only: a '__proto__'/'constructor' segment must never
-        // read the prototype chain (it would record Object.prototype as an
-        // oldValue and poison the inverse patch).
-        cur =
-          typeof cur === 'object' && cur !== null && !Array.isArray(cur) && Object.hasOwn(cur, seg)
-            ? (cur as JsonObject)[seg]
-            : undefined
-      }
-      if (cur === undefined) return undefined
-    }
-    return cur
-  }
+  // Own properties and elements only, so an oldValue never comes from a prototype.
+  const readAt = (path: readonly (string | number)[]): Json | undefined => working.read(path)
 
   return {
     get current() {
-      return working as unknown as WorkflowDocument
+      return working.document() as unknown as WorkflowDocument
     },
     actor,
     get forward() {
@@ -262,7 +246,7 @@ export function createTransactionBuilder(
     },
     result() {
       return {
-        doc: working as unknown as WorkflowDocument,
+        doc: working.document() as unknown as WorkflowDocument,
         forward: Object.freeze([...ops]),
         inverse: Object.freeze(invertOps(ops).map((op) => Object.freeze(op))),
       }

@@ -1,4 +1,4 @@
-import type { CommandInvocation, Json, MaterializeFrame } from '@dinkster/core'
+import { switchChoiceKey, type CommandInvocation, type Json, type MaterializeFrame } from '@dinkster/core'
 import type { EditorTarget } from './WidgetEditorController.js'
 
 /** Materialization and its triggering write must remain one undoable command. */
@@ -34,6 +34,18 @@ export function widgetInputValueCommand(
   value: Json,
 ): CommandInvocation {
   const owner = target.familyOwner
+  if (target.repeatBinding === true) return {
+    command: 'region.setBinding', params: { graphId: owner?.graphId ?? graphId,
+      nodeId: owner?.nodeId ?? target.nodeId, binding: String(value) },
+  }
+  if (target.repeatPin !== undefined) {
+    const { side, port } = target.repeatPin
+    return {
+      command: side === 'in' ? 'region.setPortRole' : 'region.setOutputRole',
+      params: { graphId: owner?.graphId ?? graphId, nodeId: owner?.nodeId ?? target.nodeId,
+        ...(side === 'in' ? { side: 'input', portId: port } : { outputId: port }), role: String(value) },
+    }
+  }
   if (target.selector === undefined) {
     return withMaterializeFrames(owner?.graphId ?? graphId, owner?.nodeId ?? target.nodeId, target.materialize, {
       command: 'node.setValue',
@@ -45,11 +57,13 @@ export function widgetInputValueCommand(
       },
     })
   }
+  // An off/on choice drawn as the switch writes true or false for its key.
+  const option = typeof value === 'boolean' ? switchChoiceKey(value) : String(value)
   // A choice shown whole on a subgraph node is picked on that node.
   if (owner?.valueKey !== undefined) {
     return withMaterializeFrames(owner.graphId, owner.nodeId, target.materialize, {
       command: 'dynamic.selectOption',
-      params: { graphId: owner.graphId, nodeId: owner.nodeId, construct: owner.valueKey, option: String(value) },
+      params: { graphId: owner.graphId, nodeId: owner.nodeId, construct: owner.valueKey, option },
     })
   }
   return withMaterializeFrames(graphId, target.nodeId, target.materialize, {
@@ -58,7 +72,7 @@ export function widgetInputValueCommand(
       graphId,
       nodeId: target.nodeId,
       construct: target.selector.construct,
-      option: String(value),
+      option,
     },
   })
 }

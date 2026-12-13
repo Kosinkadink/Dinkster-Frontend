@@ -30,7 +30,18 @@ const NATIVE = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:3639'
 // Preserve the browser origin for the engine's same-origin account controls.
 const nativeHttp = { target: NATIVE, changeOrigin: false }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  define: { __DINKSTER_COMPARE_INTERFACES__: process.env['DINKSTER_COMPARE_INTERFACES'] === '1' },
+  // Tests do not edit linked core source. Bundle its module graph once instead
+  // of fetching every module again for each startup worker.
+  optimizeDeps: { include: mode === 'test' ? ['@dinkster/core', 'lucide-solid'] : [] },
+  resolve: {
+    // The Solid source entry fans out to every icon. Tests can use the same
+    // library's published, precompiled ESM entry without transforming JSX.
+    alias: mode === 'test' ? [
+      { find: /^lucide-solid$/, replacement: fileURLToPath(import.meta.resolve('lucide-solid')) },
+    ] : [],
+  },
   plugins: [
     {
       name: 'dinkster-brand-assets',
@@ -112,4 +123,4 @@ export default defineConfig({
       '/supervisor': nativeHttp,
     },
   },
-})
+}))

@@ -10,6 +10,7 @@
  */
 
 import { createMemo, createSignal, onCleanup, Show, type Component, type JSX } from 'solid-js'
+import type { LocalEditRequest } from './button-presses.js'
 import {
   asNodeId,
   asPortId,
@@ -19,6 +20,8 @@ import {
   semanticDesignTokens,
   type AutomaticState,
   type CommandInvocation,
+  type CommandOutcome,
+  type Diagnostic,
   type EditorSizing,
   type HostUiProviderV1,
   type Json,
@@ -31,6 +34,7 @@ import {
   type WidgetSpec,
 } from '@dinkster/core'
 import { defaultTokens, typeColor, type DynamicEditOwner } from '@dinkster/canvas'
+import { ProductResizeHandle, ProductScrollbar } from '@dinkster/ui'
 import type { AppState, Tab } from './app-state.js'
 import { isReadOnlyTab } from './editors.js'
 import { RequestFailure } from '@dinkster/client'
@@ -57,6 +61,9 @@ export type EditorTarget =
       readonly nodeId: string
       /** node.values key (layout row's valueKey), NOT the elab view key. */
       readonly valueKey: string
+      /** A Repeat frame pin's choice; `type` is one round's value type. */
+      readonly repeatPin?: { readonly side: 'in' | 'out'; readonly port: string; readonly type?: TypeExpr }
+      readonly repeatBinding?: true
       /** Ghost/min-fill widget: batch dynamic.materialize with the write. */
       readonly materialize?: readonly MaterializeFrame[]
       /** Derived occurrence values persist on this owner. */
@@ -88,7 +95,7 @@ export type EditorTarget =
       readonly commit: (value: Json) => void
       readonly cancel: () => void
       /** A Pick's lookup list that is not ready; Try again asks the lookup again. */
-      readonly list?: { readonly state: 'stale' | 'failed' | 'paused'; readonly retry?: () => void }
+      readonly list?: LocalEditRequest['list']
     }
 
 /**
@@ -112,7 +119,7 @@ export interface RowLookups {
     readonly looked: Readonly<Partial<Record<LookedWidgetField, LookedState>>>
   } | undefined
   /** Refresh or Try again for one field: asks its call again. Nothing is stored. */
-  readonly refresh: (field: LookedWidgetField) => void
+  readonly refresh: (field: LookedWidgetField) => void | Promise<void>
 }
 
 export interface WidgetEditorState {
@@ -134,6 +141,8 @@ export interface WidgetEditorState {
   readonly viewId?: string
   /** Row contract for raw fallback, or the anticipated contract of an options edit. */
   anchorSpec?: WidgetSpec
+  /** A source-backed draft checks its own inputs rather than unrelated document revisions. */
+  contentCurrent?: () => boolean
   /**
    * The input's declared schema TypeExpr (widget rows carry it; value
    * sources declare none). ASSET editors gate multi-select on it per the
@@ -165,6 +174,8 @@ export interface WidgetEditorState {
     readonly help?: string
     /** Deeper record choices edit the root selection and have no default of their own. */
     readonly recordSelectionDepth?: number
+    /** The mark shown before a promoted field's name on its node row. */
+    readonly subgraphMark?: boolean
     /** The raw stored value when the field opened (null when none was stored). */
     readonly storedAtOpen: Json
     readonly optional?: true
@@ -179,6 +190,8 @@ export interface WidgetEditorState {
      * automatic.
      */
     readonly automatic?: () => AutomaticState
+    /** Ask the current automatic lookup again without storing a value. */
+    readonly retryAutomatic?: () => void | Promise<void>
     /** Where a click opened a text row, in client coordinates. */
     readonly caret?: { readonly x: number; readonly y: number }
     /** Draw the row while its editor shows a popover; false restores the in-row editor. */
@@ -208,6 +221,8 @@ export interface WidgetEditorState {
 
 export interface WidgetEditorProps {
   app: AppState
+  /** An exposed host may store an editor's writes as private card overrides. */
+  dispatchEdit?: (invocation: CommandInvocation, reportFailure?: (diagnostics: readonly Diagnostic[]) => void) => CommandOutcome | Promise<CommandOutcome>
   /** Visible host region that floating child surfaces must not leave. */
   boundary?: HTMLElement
   /** Plain value: the host's keyed Show remounts this component per open. */
@@ -235,7 +250,7 @@ export interface WidgetEditorProps {
 export interface WidgetEditorImplementationProps {
   bindPopover: (el: HTMLDivElement) => void
   close: () => void
-  commitValue: (value: Json) => Promise<boolean>
+  commitValue: (value: Json, closeOnAccept?: boolean) => Promise<boolean>
   commitCommand: (invocation: CommandInvocation, closeOnAccept?: boolean) => Promise<boolean>
   commitPending: () => boolean
   commitError: () => string | undefined
@@ -302,8 +317,8 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       gap: 0,
     })
     el.style.position = useViewport ? 'fixed' : ''
-    el.style.maxWidth = `${placement.maxWidth}px`
-    el.style.maxHeight = `${placement.maxHeight}px`
+    el.style.maxWidth = `${Math.min(placement.maxWidth, ed.hostUi?.sizing?.max?.width ?? Infinity)}px`
+    el.style.maxHeight = `${Math.min(placement.maxHeight, ed.hostUi?.sizing?.max?.height ?? Infinity)}px`
     el.style.left = `${placement.left}px`
     el.style.top = `${placement.top}px`
   }
@@ -343,44 +358,62 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
   const commitCommand = async (invocation: CommandInvocation, closeOnAccept = true): Promise<boolean> => {
     if (!live || commitPending() || isReadOnlyTab(ed.tab)) return false
     const store = ed.tab.store
+    const params = invocation.params
+    const value = params !== null && typeof params === 'object' && !Array.isArray(params)
+      ? invocation.command === 'dynamic.selectOption' && 'option' in params ? params.option
+        : invocation.command === 'node.setValue' && 'value' in params ? params.value : undefined
+      : undefined
+    const refused = () => ['string', 'number', 'boolean'].includes(typeof value)
+      ? message('widgetEditor.changeRefused', { field: ed.label, value: String(value) }) : message('workflow.editRefused')
+    const focused = document.activeElement instanceof HTMLElement && document.activeElement.closest('.widget-commit-content')
+      ? document.activeElement : undefined
     setCommitPending(true)
     setCommitError(undefined)
     try {
-      const outcome = await props.app.dispatchEditTo(ed.tab, invocation)
-      if (!live || ed.tab.store !== store) return false
+      const outcome = await (props.dispatchEdit?.(invocation, () => undefined) ?? props.app.dispatchEditTo(ed.tab, invocation))
+      if (props.dispatchEdit === undefined && (!live || ed.tab.store !== store)) return false
       if (!outcome.ok) {
-        setCommitError(outcome.diagnostics[0]?.message ?? message('widgetEditor.commitRefused'))
+        if (outcome.diagnostics.length === 0) return false
+        const failure = outcome.diagnostics[0]!
+        const refusal = failure.code === 'command.edit.refused' ? refused() : failure.message
+        if (live && ed.tab.store === store) setCommitError(refusal)
+        else props.app.editFailure.set({ tabId: ed.tab.id, message: refusal })
         return false
       }
+      if (!live || ed.tab.store !== store) return false
       if (closeOnAccept) close()
       return true
     } catch (reason) {
-      if (live && ed.tab.store === store) setCommitError(reason instanceof RequestFailure ? failureMessage(reason) : reason instanceof Error ? reason.message : String(reason))
+      const refusal = reason instanceof RequestFailure ? failureMessage(reason) : refused()
+      if (live && ed.tab.store === store) setCommitError(refusal)
+      else if (props.dispatchEdit !== undefined) props.app.editFailure.set({ tabId: ed.tab.id, message: refusal })
       return false
     } finally {
       if (live) {
         setCommitPending(false)
+        // Inert clears focus while saving; restore it only if no other control took it.
+        if (focused?.isConnected && document.activeElement === document.body) focused.focus()
         if (commitError() && popoverEl) popoverEl.scrollTop = 0
       }
     }
   }
 
   /** All expanded editors converge on the same undoable document command. */
-  const commitEditorValue = (value: Json): Promise<boolean> => {
+  const commitEditorValue = (value: Json, closeOnAccept = true): Promise<boolean> => {
     // Chrome fires blur when a focused field is detached, so an Escape-close
     // (or any unmount) would otherwise re-enter here and commit the discarded
     // text. Closed editors never commit.
     if (!live) return Promise.resolve(false)
     if (ed.target.kind === 'local') {
       ed.target.commit(value)
-      close()
+      if (closeOnAccept) close()
       return Promise.resolve(true)
     }
     if (wiredWrite !== undefined) {
       setCommitError(message('widgetEditor.writeWired', { row: wiredWrite }))
       return Promise.resolve(false)
     }
-    return commitCommand(widgetInputValueCommand(ed.graphId, ed.target, value))
+    return commitCommand(widgetInputValueCommand(ed.graphId, ed.target, value), closeOnAccept)
   }
 
   const clickAway = (): void => {
@@ -434,7 +467,8 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       ...popoverStyle,
       width: `${width}px`,
       height: `${height}px`,
-      ...(sizing.resizable === true ? { resize: 'both' as const } : {}),
+      'min-width': `${sizing.min?.width ?? 0}px`,
+      'min-height': `${sizing.min?.height ?? 0}px`,
     }
   }
   const bindHostUiPopover = (el: HTMLDivElement): void => {
@@ -469,6 +503,11 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
           errorText="Unable to render extension widget editor."
         />
       </div>
+      <ProductScrollbar />
+      <Show when={ed.hostUi?.sizing?.resizable === true}>
+        <ProductResizeHandle target={() => popoverEl!} label={message('common.resize', { label: ed.label })} />
+      </Show>
+      <ProductScrollbar inside />
     </div>
   )
   const EditorContent = () => props.implementation !== undefined ? (

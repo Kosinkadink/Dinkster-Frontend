@@ -1,9 +1,167 @@
 import { readFileSync } from 'node:fs'
-import { expect, nativeTest as base, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as base, mockProjectPacks, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { waitForProductFonts } from '../visual.js'
 
 const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, { option: true }] })
 
 const catalogTest = test.extend({ widgetDocument: false })
+
+catalogTest('a value preview follows every drag and resize frame, including release', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await mockProjectPacks(page)
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'preview-attachment', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'preview', displayName: 'Preview', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'input', id: 'input', type: { kind: 'variable', templateId: 'shown' } },
+        { kind: 'output', id: 'output', type: { kind: 'variable', templateId: 'shown' }, preview: true },
+      ],
+    }])
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'preview-attachment', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Root', nodes: { preview: { id: 'preview', type: 'preview', values: { input: 'A preview value\nwith another line' } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { g0: { nodes: { preview: { position: { x: 120, y: 100 } } } } } },
+    }, 'Preview attachment')
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error(`compile failed: ${JSON.stringify(compiled?.diagnostics)}`)
+    const execution = { connection: compiled.artifact.connection, prompt: 'preview-attachment' }
+    app.store.register(execution, compiled.artifact, Date.now())
+    app.store.apply({ kind: 'started', execution, timestamp: Date.now() })
+    app.store.apply({ kind: 'nodeStates', execution, timestamp: Date.now(),
+      nodes: { preview: { state: 'done', outputs: { output: { typeId: 'STRING', value: 'A preview value\nwith another line' } } } },
+    })
+    app.store.apply({ kind: 'completed', execution, timestamp: Date.now() })
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  const preview = page.locator('.node-value-overlay[data-node-id="preview"]')
+  await expect(preview).toBeVisible()
+  await waitForProductFonts(page)
+  for (const resize of [false, true]) {
+    const point = await page.evaluate((resize) => {
+      const r = window.__dinksterTest!.renderer!, n = r.getScene().nodes[0]!, vp = r.getViewport()
+      const c = document.querySelector('canvas.graph-canvas')!.getBoundingClientRect()
+      return { x: c.left + vp.x + (n.x + (resize ? n.layout.width : n.layout.width / 2)) * vp.scale,
+        y: c.top + vp.y + (n.y + (resize ? n.layout.height : 12)) * vp.scale,
+        initial: resize ? n.layout.width : n.x }
+    }, resize)
+    await page.evaluate(({ point, resize }) => {
+      const target = document.querySelector('.node-value-overlay[data-node-id="preview"]')!
+      const initial = target.getBoundingClientRect()
+      const probe = document.createElement('div')
+      probe.setAttribute('data-testid', 'attachment-probe')
+      probe.style.cssText = 'position:fixed;width:1px;height:1px;pointer-events:none;opacity:0'
+      probe.dataset.frames = '0'; probe.dataset.error = '0'
+      document.body.append(probe)
+      let dx = 0, dy = 0, moving = false, flip = false
+      const down = () => { moving = true }
+      const up = () => { moving = false }
+      const move = (event: PointerEvent) => {
+        if (moving) { dx = event.clientX - point.x; dy = event.clientY - point.y }
+      }
+      window.addEventListener('pointerdown', down)
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', up)
+      const observer = new ResizeObserver(() => {
+        if (probe.dataset.stop === 'true') return
+        const actual = target.getBoundingClientRect()
+        const expected = resize
+          ? [initial.x, initial.y, initial.width + dx, initial.height + dy]
+          : [initial.x + dx, initial.y + dy, initial.width, initial.height]
+        const error = Math.max(...[actual.x, actual.y, actual.width, actual.height].map((value, i) => Math.abs(value - expected[i]!)))
+        probe.dataset.error = String(Math.max(Number(probe.dataset.error), Math.round(error)))
+        probe.dataset.frames = String(Number(probe.dataset.frames) + 1)
+      })
+      observer.observe(probe)
+      const tick = () => {
+        if (probe.dataset.stop === 'true') {
+          observer.disconnect()
+          window.removeEventListener('pointerdown', down)
+          window.removeEventListener('pointermove', move)
+          window.removeEventListener('pointerup', up)
+          probe.remove()
+          return
+        }
+        flip = !flip; probe.style.width = flip ? '2px' : '1px'
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    }, { point, resize })
+    await page.mouse.move(point.x, point.y)
+    await page.mouse.down()
+    for (let step = 1; step <= 8; step++) {
+      await page.mouse.move(point.x + step * 9, point.y + step * 6)
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    }
+    await page.mouse.up()
+    await expect.poll(() => page.evaluate((resize) => {
+      const node = window.__dinksterTest!.renderer!.getScene().nodes[0]!
+      return resize ? node.layout.width : node.x
+    }, resize)).toBe(resize ? Math.round(point.initial + 72) : point.initial + 72)
+    const probe = page.getByTestId('attachment-probe')
+    expect(Number(await probe.getAttribute('data-frames'))).toBeGreaterThan(8)
+    await expect(probe).toHaveAttribute('data-error', '0')
+    await probe.evaluate((element) => { (element as HTMLElement).dataset.stop = 'true' })
+    await expect(probe).toHaveCount(0)
+  }
+})
+
+catalogTest('empty Crop and Trim picture spaces keep their height across populated documents', async ({ page }) => {
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await mockProjectPacks(page)
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'editor-measurements', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(() => {
+    window.__dinksterTest!.app.registerSchemas(['CROP', 'TRIM'].map((widgetType) => ({
+      type: widgetType, displayName: widgetType, category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'input', type: { kind: 'concrete', name: 'IMAGE' }, optional: true },
+        { kind: 'editor', id: 'picture', widget: { widgetType, options: { unfolded: true }, reads: { input: 'input' } } },
+      ],
+    })))
+  })
+  const heights = () => page.locator('.dinkster-canvas-editor').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height))
+  let first: number[] = []
+  const tabs: string[] = []
+  for (let index = 0; index < 3; index += 1) {
+    tabs.push(await page.evaluate(async (index) => {
+      const app = window.__dinksterTest!.app
+      await app.openDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: `editor-measurements-${index}`, root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'Picture spaces', nextOrdinal: 2, links: {}, nets: {}, reroutes: {},
+          nodes: { crop: { id: 'crop', type: 'CROP', values: {} }, trim: { id: 'trim', type: 'TRIM', values: {} } } } },
+        view: { graphs: { g0: { nodes: { crop: { position: { x: 50, y: 50 } }, trim: { position: { x: 450, y: 50 } } } } } },
+      }, `Picture spaces ${index}`)
+      window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+      return app.activeTab()!.id
+    }, index))
+    await expect(page.locator('.dinkster-canvas-editor')).toHaveCount(2)
+    await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['Not known before a run', ''])
+    if (index === 0) {
+      await expect.poll(() => page.locator('.dinkster-canvas-editor').evaluateAll((elements) => elements.map((element) => {
+        const controls = element.querySelector('.dinkster-canvas-editor-controls')!
+        return controls.getBoundingClientRect().bottom + parseFloat(getComputedStyle(element).paddingBottom)
+          === element.getBoundingClientRect().bottom
+      }))).toEqual([true, true])
+      first = await heights()
+    } else await expect.poll(heights).toEqual(first)
+  }
+  for (const id of tabs) {
+    await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), id)
+    await expect.poll(heights).toEqual(first)
+  }
+})
 
 catalogTest('secret rows save and remove through the selected connection without changing the workflow', async ({ page }, testInfo) => {
   let source: 'account' | 'deployment' | null = null
@@ -223,8 +381,17 @@ catalogTest('secret rows save and remove through the selected connection without
   const unnamedMissing = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'No secret is chosen.' })
   await expect(unnamedMissing).toContainText('No secret is chosen.')
   await unnamedMissing.locator('.problem-box-text').click()
-  await expect(box).toContainText('Caption service: No secret is chosen.')
+  await expect(box.locator('.problem-box-row')).toHaveText('Caption service')
+  await expect(box.locator('.problem-box-message')).toHaveText('No secret is chosen.')
   await page.screenshot({ path: testInfo.outputPath('unnamed-secret-required.png') })
+  await expect.poll(() => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'caption')!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector<HTMLElement>('[data-testid=graph-canvas]')!
+    return viewport.x === canvas.clientWidth / 2 - (node.x + node.layout.width / 2) * viewport.scale &&
+      viewport.y === canvas.clientHeight / 2 - (node.y + node.layout.height / 2) * viewport.scale
+  })).toBe(true)
   const unnamedPoint = await nodeRowPoint(page, 'caption', 'credential')
   await page.mouse.click(unnamedPoint.x, unnamedPoint.y)
   dialog = page.getByRole('dialog', { name: 'Set secret', exact: true })
@@ -312,7 +479,6 @@ async function openUntrustedSecretRun(page: Page, offersTrust: boolean) {
     available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: true,
     profile: null, signIn: { state: 'idle' }, principalRevision: 'account-a',
   } }))
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.route('/api/secrets', (route) => route.fulfill({ json: { names: ['image-host'], canManageDeployment: false } }))
   await page.route('/api/secrets/image-host', (route) => route.fulfill({ json: {
     name: 'image-host', set: true, source: 'account', fallback: false, canManageDeployment: false,
@@ -364,7 +530,8 @@ async function openUntrustedSecretRun(page: Page, offersTrust: boolean) {
   await expect(refusal).toContainText('Image host')
   await refusal.locator('.problem-box-text').click()
   const box = page.getByTestId('problem-box')
-  await expect(box).toContainText('Image host: RipperPC is not trusted to use the secret "image-host".')
+  await expect(box.locator('.problem-box-row')).toHaveText('Image host')
+  await expect(box.locator('.problem-box-message')).toHaveText('RipperPC is not trusted to use the secret "image-host".')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['upload'] ?? {})).toEqual({ credential: 'error' })
   return { panel, box, refusal, trustWrites, jobs }
 }
@@ -464,7 +631,12 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
     profile: null, signIn: { state: 'idle' },
     machinesUrl: 'https://account.example.test/account/security#signed-in-computers',
   } }))
-  await page.route('/api/machines', (route) => route.fulfill({ json: { machines } }))
+  let answerMachines!: (fail: boolean) => void
+  let machineReads = 0
+  await page.route('/api/machines', async (route) => {
+    const fail = ++machineReads <= 2 && await new Promise<boolean>((resolve) => { answerMachines = resolve })
+    await route.fulfill(fail ? { status: 500, json: { error: 'unavailable' } } : { json: { machines } })
+  })
   await page.route('/api/machines/*/trust', (route) => {
     expect(route.request().method()).toBe('PUT')
     expect(new URL(route.request().url()).pathname).toBe('/api/machines/OfficePC/trust')
@@ -494,6 +666,34 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   const rowStop = laptop.locator('.dinkster-setting-row').getByRole('button', { name: 'Stop trusting', exact: true })
   const confirmation = laptop.locator('.dinkster-confirmation')
   const accountLink = settings.getByRole('link', { name: 'Computers signed in to your account', exact: true })
+  const heading = settings.getByRole('heading', { name: 'Trusted to use your secrets', exact: true })
+  const description = settings.getByText('A node that uses a secret runs only on a trusted machine.', { exact: true })
+  const known = async () => {
+    const positions = []
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1000 })
+      await expect(heading).toBeVisible()
+      await expect(description).toBeVisible()
+      await expect(accountLink).toBeVisible()
+      await waitForProductFonts(page)
+      positions.push(await Promise.all([heading.boundingBox(), description.boundingBox(), accountLink.boundingBox()]))
+    }
+    return positions
+  }
+  await expect(settings.getByRole('status')).toHaveText('Loading machines...')
+  const pendingPositions = await known()
+  await expect(settings.getByRole('switch')).toHaveCount(0)
+  answerMachines(true)
+  await expect(settings).toContainText('Could not load machines')
+  const retryBox = await settings.getByRole('button', { name: 'Try again', exact: true }).boundingBox()
+  expect(retryBox!.width).toBe(retryBox!.height)
+  expect(await known()).toEqual(pendingPositions)
+  await settings.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(settings.getByRole('status')).toHaveText('Loading machines...')
+  expect(await known()).toEqual(pendingPositions)
+  answerMachines(false)
+  await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
+  expect(await known()).toEqual(pendingPositions)
   await expect(accountLink).toHaveAttribute('href', 'https://account.example.test/account/security#signed-in-computers')
   await expect(accountLink).toHaveAttribute('target', '_blank')
   await expect(accountLink).toHaveAttribute('rel', 'noopener noreferrer')
@@ -618,7 +818,7 @@ catalogTest('optional numeric bounds preserve zero, clear independently and show
   const field = page.locator('.widget-in-row-field input')
   await expect(field).toHaveValue('')
   const side = page.locator('.dinkster-canvas-field-side')
-  await expect.soft(side).not.toContainText('default')
+  await expect.soft(side).not.toContainText('Default')
   await page.screenshot({ path: testInfo.outputPath('bound-without-default.png') })
   await field.fill('0')
   await field.press('Enter')
@@ -641,7 +841,7 @@ catalogTest('optional numeric bounds preserve zero, clear independently and show
     await expect(field).toHaveCount(1)
   }
   await open('maximum')
-  await expect.soft(side).not.toContainText('default')
+  await expect.soft(side).not.toContainText('Default')
   await field.fill('10')
   await field.press('Enter')
   await expect(field).toHaveCount(0)
@@ -664,7 +864,7 @@ catalogTest('optional numeric bounds preserve zero, clear independently and show
   for (const [key, value] of [['step', '1'], ['default', '0']] as const) {
     await open(key)
     await expect(field).toHaveValue(value)
-    await expect(side).toContainText('default')
+    await expect(side).toContainText('Default')
     await field.press('Escape')
   }
 })
@@ -728,14 +928,16 @@ catalogTest('mixed scalar COMBO keeps typed native choices through list picks', 
   await expect(listOptions(page)).toHaveText(['auto', '8', '10'])
   await page.screenshot({ path: testInfo.outputPath('mixed-scalar-depth.png') })
   await listOptions(page).nth(1).click()
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values.bit_depth)).toBe(8)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values.bit_depth)).toBe(8)
+  await expect(listOptions(page)).toHaveCount(0)
   for (const [index, value] of [8, '8', true, 1].entries()) {
     const identity = await nodeRowPoint(page, 'n1', 'identity')
     await page.mouse.click(identity.x, identity.y)
     await expect(listOptions(page)).toHaveCount(4)
     if (index === 0) await page.screenshot({ path: testInfo.outputPath('mixed-scalar-identity.png') })
     await listOptions(page).nth(index).click()
-    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values.identity)).toBe(value)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values.identity)).toBe(value)
+    await expect(listOptions(page)).toHaveCount(0)
   }
 })
 
@@ -762,11 +964,19 @@ catalogTest('native integer RGB color edits retain numeric values without catalo
   const chooseDisplay = async (current: string, next: string): Promise<void> => {
     await page.getByRole('button', { name: `Display ${current}`, exact: true }).press('Enter')
     await page.getByRole('option', { name: next, exact: true }).click()
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n1!.views?.color)).toBe(next.toLowerCase())
+    await expect(field).toHaveCount(0)
+    await page.waitForFunction((next) => {
+      const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n1')
+      return node?.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'color' && row.viewId === (next === 'Number' ? 'core.number' : 'core.integerColor'))
+    }, next)
   }
   await expect(page.getByRole('button', { name: 'Display Color', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Display Color', exact: true }).click()
   await page.screenshot({ path: testInfo.outputPath('integer-color-display-list.png') })
   await page.getByRole('option', { name: 'Number', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n1!.views?.color)).toBe('number')
+  await expect(field).toHaveCount(0)
   await page.mouse.click(point.x, point.y)
   await expect(field).toHaveValue('66051')
   await page.screenshot({ path: testInfo.outputPath('integer-color-number.png') })
@@ -822,7 +1032,7 @@ catalogTest('socketless native color keeps its editor and neighboring input sock
   await expect(field).toHaveValue('#abcdef')
   await field.fill('#123456')
   await field.press('Enter')
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values['padding.color'])).toBe('#123456')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values['padding.color'])).toBe('#123456')
   await page.setViewportSize({ width: 600, height: 700 })
   await page.getByRole('button', { name: /^Toggle right rail/ }).click()
   const narrow = await nodeRowPoint(page, 'n1', 'padding.color')
@@ -834,41 +1044,36 @@ catalogTest('socketless native color keeps its editor and neighboring input sock
 const activeDoc = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
 
 async function rowPoint(page: Page, inputId: string): Promise<{ x: number; y: number }> {
-  return page.evaluate((inputId) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
-    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    const viewport = window.__dinksterTest!.renderer!.getViewport()
-    return {
-      x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
-      y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
-    }
-  }, inputId)
+  return nodeRowPoint(page, 'widgets', inputId)
 }
 
 async function nodeRowPoint(page: Page, nodeId: string, inputId: string): Promise<{ x: number; y: number }> {
-  return page.evaluate(({ nodeId, inputId }) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
+  const point = await page.waitForFunction(({ nodeId, inputId }) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)
+    const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)
+    if (node === undefined || row === undefined) return undefined
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const viewport = window.__dinksterTest!.renderer!.getViewport()
     return {
       x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
       y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
     }
-  }, { nodeId, inputId })
+  }, { nodeId, inputId }, { timeout: 5000 })
+  return (await point.jsonValue())!
 }
 
 async function nodeHeaderPoint(page: Page, nodeId: string): Promise<{ x: number; y: number }> {
-  return page.evaluate((nodeId) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
+  const point = await page.waitForFunction((nodeId) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)
+    if (node === undefined) return undefined
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const viewport = window.__dinksterTest!.renderer!.getViewport()
     return {
       x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
       y: rect.top + (node.y + 12) * viewport.scale + viewport.y,
     }
-  }, nodeId)
+  }, nodeId, { timeout: 5000 })
+  return (await point.jsonValue())!
 }
 
 async function toolboxButtonPoint(page: Page, buttonId: string): Promise<{ x: number; y: number }> {
@@ -898,9 +1103,10 @@ async function openEditor(page: Page, inputId: string) {
 }
 
 async function stepperPoint(page: Page, inputId: string, side: 'left' | 'right') {
-  return page.evaluate(({ inputId, side }) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
+  const point = await page.waitForFunction(({ inputId, side }) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')
+    const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)
+    if (node === undefined || row === undefined) return undefined
     const inset = row.inset!
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     return {
@@ -908,7 +1114,8 @@ async function stepperPoint(page: Page, inputId: string, side: 'left' | 'right')
       x: rect.left + node.x + (side === 'left' ? inset + 6 : node.layout.width - inset - 6),
       y: rect.top + node.y + row.y + row.height / 2,
     }
-  }, { inputId, side })
+  }, { inputId, side }, { timeout: 5000 })
+  return (await point.jsonValue())!
 }
 
 test.beforeEach(async ({ page, widgetDocument }) => {
@@ -946,7 +1153,6 @@ test.beforeEach(async ({ page, widgetDocument }) => {
         ] }),
         widget('empty', 'COMBO', '', { options: [] }),
         widget('asset', 'ASSET', null, { accept: ['image/png'] }),
-        widget('video_edit', 'VIDEO_EDIT', {}, { features: ['trim', 'crop'] }),
         { ...widget('strict_duration', 'BOOLEAN', false), type: { kind: 'concrete', name: 'BOOLEAN' } },
       ],
     }])
@@ -954,11 +1160,6 @@ test.beforeEach(async ({ page, widgetDocument }) => {
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'widget-editors', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'root', nodes: {
         widgets: { id: 'widgets', type: 'WidgetEditorsTest', values: {
-          video_edit: {
-            imported: { future: ['keep', 7] },
-            trim: { start_time: 1.25, duration: 3.5, future_trim: true },
-            crop: { x: 100, y: 40, width: 1280, height: 720, future_crop: 'keep' },
-          },
           strict_duration: false,
         } },
         other: { id: 'other', type: 'WidgetEditorsTest', values: {} },
@@ -974,6 +1175,84 @@ test.beforeEach(async ({ page, widgetDocument }) => {
   await page.evaluate(async () => {
     await (window.__dinksterTest!.app.activeTab()!.store as unknown as { settle(): Promise<void> }).settle()
   })
+})
+
+test('Repeat choices keep their cyan frame while keyboard navigation identifies the active option', async ({ page }, testInfo) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'FocusValues', displayName: 'Values', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'values', type: { kind: 'list', element: { kind: 'concrete', name: 'INT' } } }],
+    }, {
+      type: 'FocusText', displayName: 'Text list', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'texts', optional: false,
+        type: { kind: 'list', element: { kind: 'concrete', name: 'STRING' } },
+        widget: { widgetType: 'LIST', options: {}, element: { widgetType: 'STRING', options: {} }, default: ['red', 'blue'] } }],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-focus', root: 'g0',
+      graphs: {
+        g0: { id: 'g0', name: 'Repeat choices', nextOrdinal: 3, nets: {}, reroutes: {},
+          nodes: {
+            values: { id: 'values', type: 'FocusValues', values: {} },
+            texts: { id: 'texts', type: 'FocusText', values: {} },
+            loop: { id: 'loop', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+          },
+          links: { input: { id: 'input', from: { node: 'values', port: 'values' }, to: { node: 'loop', port: 'value' } } },
+        },
+        body: { id: 'body', name: 'Repeat values', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
+          nodes: { widgets: { id: 'widgets', type: 'WidgetEditorsTest', values: {} } },
+          boundary: { body: [{ kind: 'input', id: 'value', binds: { kind: 'port', node: 'widgets', port: 'count' } }] },
+        },
+      },
+      view: { graphs: {
+        g0: { nodes: { values: { position: { x: 40, y: 80 } }, texts: { position: { x: 40, y: 300 } }, loop: { position: { x: 320, y: 80 }, frame: { open: true } } } },
+        body: { nodes: { widgets: { position: { x: 60, y: 80 } } } },
+      } },
+    }, 'Repeat choices')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) =>
+    node.id === 'loop' && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === '$repeat:in:value')))
+  const picker = page.getByRole('combobox', { name: 'in', exact: true })
+  const repeatRowPoint = () => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'loop')!
+    const row = node.layout.rows.find((item) => item.inputId === '$repeat:in:value')!
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const viewport = renderer.getViewport()
+    return {
+      x: rect.left + (node.x + (row.inset ?? 0) + (row.width ?? node.layout.width) / 2) * viewport.scale + viewport.x,
+      y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
+    }
+  })
+  const open = async () => {
+    const point = await repeatRowPoint()
+    await page.mouse.click(point.x, point.y)
+    await expect(picker).toBeFocused()
+  }
+  await open()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+z')
+  await open()
+  await expect(picker).toHaveCSS('outline-style', 'none')
+  await page.screenshot({ path: testInfo.outputPath('repeat-mouse-opened.png'), animations: 'disabled' })
+  await page.keyboard.press('Home')
+  await expect(picker).toHaveAttribute('aria-activedescendant', await page.getByRole('option', { name: 'each item', exact: true }).getAttribute('id') as string)
+  await page.keyboard.press('ArrowDown')
+  await expect(picker).toHaveAttribute('aria-activedescendant', await page.getByRole('option', { name: 'same every time Saved', exact: true }).getAttribute('id') as string)
+  await expect(picker).toHaveCSS('outline-style', 'none')
+  await page.screenshot({ path: testInfo.outputPath('repeat-keyboard-focus.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  const textPoint = await nodeRowPoint(page, 'texts', 'texts')
+  await page.mouse.click(textPoint.x, textPoint.y)
+  const text = page.getByTestId('widget-editor').locator('textarea')
+  await text.click()
+  await expect(text).toBeFocused()
+  await expect(text).toHaveCSS('outline-style', 'solid')
+  await expect(text).toHaveCSS('outline-color', 'rgb(164, 181, 183)')
+  await expect(text).toHaveValue('["red","blue"]')
+  await page.screenshot({ path: testInfo.outputPath('mouse-clicked-typing-field.png'), animations: 'disabled' })
 })
 
 test('MARKDOWN previews safely and edits one undoable source string', async ({ page }, testInfo) => {
@@ -1024,12 +1303,12 @@ test('MARKDOWN previews safely and edits one undoable source string', async ({ p
   await input.fill('## Saved\n\n**exact source**')
   await page.screenshot({ path: testInfo.outputPath('markdown-source-compact.png'), animations: 'disabled' })
   await input.press('Control+Enter')
-  expect(await value()).toBe('## Saved\n\n**exact source**')
+  await expect.poll(value).toBe('## Saved\n\n**exact source**')
   await page.getByTestId('graph-canvas').focus()
   await page.keyboard.press('Control+z')
-  expect(await value()).toBe(source)
+  await expect.poll(value).toBe(source)
   await page.keyboard.press('Control+Shift+z')
-  expect(await value()).toBe('## Saved\n\n**exact source**')
+  await expect.poll(value).toBe('## Saved\n\n**exact source**')
   await openEditor(page, 'notes')
   await editor.getByRole('button', { name: 'Edit source' }).click()
   await input.fill('discard on Escape')
@@ -1119,7 +1398,7 @@ test('FLOAT slider drafts support pointer, keyboard, Cancel and one undoable Com
     app.registerSchemas([{
       type: 'WidgetEditorsTest', displayName: 'Float sliders', category: 'test', source: 'v3', isOutputNode: false,
       body: [
-        { kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'FLOAT' }, optional: false, widget: { widgetType: 'FLOAT', options: { display: 'slider', min: -0.5, max: 2.5, step: 0.25, round: 0.01, precision: 2 }, default: 0.5 } },
+        { kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'FLOAT' }, optional: false, widget: { widgetType: 'FLOAT', options: { display: 'slider', min: -0.5, max: 2.5, step: 0.25, precision: 2 }, default: 0.5 } },
         { kind: 'input', id: 'ordinary', type: { kind: 'concrete', name: 'FLOAT' }, optional: false, widget: { widgetType: 'FLOAT', options: { min: -0.5, max: 2.5 }, default: 0.5 } },
       ],
     }])
@@ -1155,7 +1434,7 @@ test('FLOAT slider drafts support pointer, keyboard, Cancel and one undoable Com
   await openEditor(page, 'amount')
   await page.getByTestId('widget-editor').locator('input').fill('1.2346')
   await page.getByTestId('widget-editor').locator('input').press('Enter')
-  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount).toBe(1.23)
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount).toBe(1.23)
   await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount).toBeUndefined()
   await openEditor(page, 'ordinary')
@@ -1260,8 +1539,9 @@ test('primitive list edits preserve arrays in canvas and exposed AppView control
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   const exposed = page.getByTestId('app-view-text')
-  await expect(exposed).toHaveValue('["blue,green","line\\nnext",""]')
-  await exposed.fill('["violet","amber"]')
+  await expect(exposed).toHaveValue('blue,green\nline\nnext\n')
+  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.texts).toEqual(['blue,green', 'line\nnext', ''])
+  await exposed.fill('violet\namber')
   await exposed.blur()
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.texts).toEqual(['violet', 'amber'])
   const appPath = testInfo.outputPath('primitive-list-app-view.png')
@@ -1275,7 +1555,8 @@ test('INT corrects typed whole numbers to their limit and step and keeps the sto
   await openEditor(page, 'count')
   let input = page.getByTestId('widget-editor').locator('input')
   await input.fill('42')
-  await expect(problem).toHaveText('Not a multiple of 5. Enter uses 40.')
+  await expect(problem).toHaveText('Not a multiple of 5.')
+  await expect(page.locator('.dinkster-canvas-side-reading')).toHaveText('= 40')
   await input.press('Enter')
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect(await value()).toBe(40)
@@ -1283,7 +1564,8 @@ test('INT corrects typed whole numbers to their limit and step and keeps the sto
   // Fractional text is not rounded silently: the side part says what Enter stores.
   await openEditor(page, 'count'); input = page.getByTestId('widget-editor').locator('input')
   await input.fill('2.7')
-  await expect(problem).toHaveText('Not a multiple of 5. Enter uses 5.')
+  await expect(problem).toHaveText('Not a multiple of 5.')
+  await expect(page.locator('.dinkster-canvas-side-reading')).toHaveText('= 5')
   await input.press('Enter')
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect(await value()).toBe(5)
@@ -1292,7 +1574,8 @@ test('INT corrects typed whole numbers to their limit and step and keeps the sto
   // and Enter closes the field without a write.
   await openEditor(page, 'count'); input = page.getByTestId('widget-editor').locator('input')
   await input.fill('not a number')
-  await expect(problem).toHaveText('Not a number. Enter keeps 5.')
+  await expect(problem).toHaveText('Not a number.')
+  await expect(page.locator('.dinkster-canvas-side-reading')).toHaveText('Enter keeps 5.')
   await expect(input).toHaveAttribute('aria-invalid', 'true')
   await input.press('Enter')
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
@@ -1307,7 +1590,8 @@ test('INT corrects typed whole numbers to their limit and step and keeps the sto
   // A typed whole number past a limit is corrected to that limit.
   await openEditor(page, 'count'); input = page.getByTestId('widget-editor').locator('input')
   await input.fill('999')
-  await expect(problem).toHaveText('Above 100. Enter uses 100.')
+  await expect(problem).toHaveText('Above 100.')
+  await expect(page.locator('.dinkster-canvas-side-reading')).toHaveText('= 100')
   await input.press('Enter')
   await expect.poll(value).toBe(100)
 })
@@ -1350,7 +1634,7 @@ test('uint64 INT values edit, step, reload, and compile without precision loss',
   const editor = page.getByTestId('widget-editor')
   await expect(editor.locator('input')).toHaveValue('18446744073709551615')
   // The type's own maximum counts as no limit, so the range has one side.
-  await expect(editor.locator('.dinkster-canvas-side-facts')).toContainText('range0 or more')
+  await expect(editor.locator('.dinkster-canvas-side-facts')).toContainText('Range0 or more')
   const screenshotPath = testInfo.outputPath('uint64-exact-integer-editor.png')
   await page.screenshot({ path: screenshotPath, animations: 'disabled' })
   await testInfo.attach('uint64-exact-integer-editor', { path: screenshotPath, contentType: 'image/png' })
@@ -1417,7 +1701,8 @@ test('FR15 an empty numeric commit never writes zero', async ({ page }) => {
   for (const raw of ['', '   ']) {
     await openEditor(page, 'count'); input = page.getByTestId('widget-editor').locator('input')
     await input.fill(raw)
-    await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-problem')).toHaveText('Not a number. Enter keeps 40.')
+    await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-problem')).toHaveText('Not a number.')
+    await expect(page.locator('.dinkster-canvas-side-reading')).toHaveText('Enter keeps 40.')
     await input.press('Enter')
     await expect(page.getByTestId('widget-editor')).toHaveCount(0)
     expect(await value()).toBe(40)
@@ -1499,9 +1784,9 @@ test('numeric compact stepping stays primary while the in-row field supports exa
   await expect(editor.getByRole('button', { name: 'Decrease' })).toBeVisible()
   await expect(editor.getByRole('button', { name: 'Increase' })).toBeVisible()
   const facts = editor.locator('.dinkster-canvas-side-facts')
-  await expect(facts).toContainText('range0 to 100')
-  await expect(facts).toContainText('step5')
-  await expect(facts).toContainText('default5')
+  await expect(facts).toContainText('Range0 to 100')
+  await expect(facts).toContainText('Step5')
+  await expect(facts).toContainText('Default5')
 
   await editor.locator('input').fill('44')
   await editor.locator('input').press('Escape')
@@ -1574,6 +1859,7 @@ test('numeric editors select all while native arrows collapse the selection', as
   await committed.pressSequentially('77')
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
   await committed.press('Enter')
+  await expect(committed).toHaveCount(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision + 1)
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.count).toBe(75)
 })
@@ -1790,11 +2076,11 @@ test('INT and single-line STRING popover blur does not commit while in-node mult
   await openEditor(page, 'notes')
   const textarea = page.getByTestId('widget-editor').locator('textarea')
   await textarea.fill('multi\nblur'); await textarea.blur()
-  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.notes).toBe('multi\nblur')
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
+  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.notes).toBe('multi\nblur')
 })
 
-test('FLOAT rejects non-finite input and preserves precision including scientific notation', async ({ page }) => {
+test('FLOAT rejects non-finite input and applies commit precision including scientific notation', async ({ page }) => {
   const value = async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount
   // Non-finite parses (Number('Infinity') is Infinity) but never commits:
   // JSON has no representation for it and the stored value must survive.
@@ -1806,16 +2092,15 @@ test('FLOAT rejects non-finite input and preserves precision including scientifi
     await expect(page.getByTestId('widget-editor')).toHaveCount(0)
     expect(await value(), bad).toBeUndefined()
   }
-  // Full double precision survives the text round trip; no rounding to a
-  // display precision happens at commit.
   await openEditor(page, 'amount')
   let input = page.getByTestId('widget-editor').locator('input')
   await input.fill('0.1234567890123456'); await input.press('Enter')
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
-  expect(await value()).toBe(0.1234567890123456)
+  expect(await value()).toBe(0.123457)
   // Scientific notation is ordinary Number syntax.
   await openEditor(page, 'amount'); input = page.getByTestId('widget-editor').locator('input')
   await input.fill('1e-3'); await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect(await value()).toBe(0.001)
 })
 
@@ -1824,6 +2109,7 @@ test('a very long STRING commits intact and its compact row truncates rather tha
   await openEditor(page, 'title')
   const input = page.getByTestId('widget-editor').locator('input')
   await input.fill(long); await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.title).toBe(long)
   // The node body must not balloon: the widget row keeps its one-row height.
   const row = await page.evaluate(() => {
@@ -1848,6 +2134,7 @@ test('FLOAT commits fractions, Enter commits, Escape cancels, and typed commits 
   await openEditor(page, 'amount'); input = page.getByTestId('widget-editor').locator('input')
   // Typed commits clamp to schema bounds without applying step quantization.
   await input.fill('12.5'); await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount).toBe(10)
 })
 
@@ -1856,16 +2143,16 @@ test('numeric row edge steppers use schema defaults and bounds; each click is on
   const amount = async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount
 
   await page.mouse.click(...Object.values(await stepperPoint(page, 'count', 'right')) as [number, number])
-  expect(await count()).toBe(10)
+  await expect.poll(count).toBe(10)
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
   await page.keyboard.press('Control+z')
-  expect(await count()).toBeUndefined()
+  await expect.poll(count).toBeUndefined()
 
   await page.mouse.click(...Object.values(await stepperPoint(page, 'amount', 'right')) as [number, number])
-  expect(await amount()).toBeCloseTo(1.6)
+  await expect.poll(amount).toBeCloseTo(1.6)
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
   await page.mouse.click(...Object.values(await stepperPoint(page, 'amount', 'left')) as [number, number])
-  expect(await amount()).toBeCloseTo(1.5)
+  await expect.poll(amount).toBeCloseTo(1.5)
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
 
   // A center click retains the text editor behavior.
@@ -1895,15 +2182,15 @@ test('numeric edge controls step an intrinsic default while body activation rema
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
   await page.mouse.click(...Object.values(await stepperPoint(page, 'value', 'right')) as [number, number])
-  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.value).toBe(2.5)
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.value).toBe(2.5)
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
   await page.mouse.click(...Object.values(await stepperPoint(page, 'value', 'left')) as [number, number])
-  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.value).toBe(2)
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.value).toBe(2)
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
   await openEditor(page, 'value')
   await expect(page.getByTestId('widget-editor').locator('input')).toBeVisible()
-  await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-facts')).toContainText('range2 to 4')
-  await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-facts')).toContainText('step0.5')
+  await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-facts')).toContainText('Range2.0 to 4.0')
+  await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-facts')).toContainText('Step0.5')
 })
 
 test('tap companions keep INT and STRING defaults, edits, and dormant sink values in the same neutral presentation', async ({ page }) => {
@@ -1954,15 +2241,15 @@ test('tap companions keep INT and STRING defaults, edits, and dormant sink value
   } })
   await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
   const proxy = page.getByTestId('canvas-widget-a11y')
-    .filter({ has: page.getByText('Pass Through, configuration_strength_after_generation', { exact: true }) })
+    .filter({ has: page.getByText('Pass Through, configuration strength after generation', { exact: true }) })
     .last()
   await proxy.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Arriving: 1.30')
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 1.30')
+  await expect(page.getByTestId('app-tooltip').getByText('Arriving: 1.3', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 1.3. Used again when the wire is removed.')
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.mirrorPreviews', false))
   await expect(proxy).toBeFocused()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Arriving: 1.30')
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 1.30')
+  await expect(page.getByTestId('app-tooltip').getByText('Arriving: 1.3', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 1.3. Used again when the wire is removed.')
   await page.screenshot({ path: test.info().outputPath('focused-after-overlay-refresh.png') })
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.mirrorPreviews', true))
   await expect(proxy).toBeFocused()
@@ -2006,8 +2293,8 @@ test('tap companions keep INT and STRING defaults, edits, and dormant sink value
     number: { value: 7 }, text: { value: 'changed' }, configuration_strength_after_generation: { value: 1.3 },
   } })
   await proxy.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Arriving: 1.30')
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8.00')
+  await expect(page.getByTestId('app-tooltip').getByText('Arriving: 1.3', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8. Used again when the wire is removed.')
   const clip = await page.evaluate(() => {
     const nodes = window.__dinksterTest!.renderer!.getScene().nodes.filter((node) => node.id === 'source' || node.id === 'sink')
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
@@ -2031,7 +2318,7 @@ test('tap companions keep INT and STRING defaults, edits, and dormant sink value
   await expect(proxy).not.toBeFocused()
   await expect(page.getByTestId('app-tooltip')).toHaveCount(0)
   await proxy.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8.00')
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8. Used again when the wire is removed.')
   expect(pageErrors).toEqual([])
 })
 
@@ -2121,7 +2408,7 @@ test('a changed producer exposes stale/unproven companion wording while styling 
   const proxy = page.getByTestId('canvas-widget-a11y')
     .filter({ has: page.getByText('Unproven Sink, width', { exact: true }) })
   await proxy.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stale/unproven value: 512')
+  await expect(page.getByTestId('app-tooltip')).toContainText('From an earlier run, may have changed: 512')
   await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 640')
   expect(await proxy.evaluate((element) => getComputedStyle(element.parentElement!).pointerEvents)).toBe('none')
 
@@ -2139,7 +2426,7 @@ test('a changed producer exposes stale/unproven companion wording while styling 
   await page.mouse.move(1, 1)
   await expect(page.getByTestId('app-tooltip')).toBeHidden()
   await page.mouse.move(point.x, point.y)
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stale/unproven value: 512')
+  await expect(page.getByTestId('app-tooltip')).toContainText('From an earlier run, may have changed: 512')
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revisionAfterEdit)
   expect(revisionAfterEdit).toBe(revisionBefore + 1)
 
@@ -2152,7 +2439,7 @@ test('a changed producer exposes stale/unproven companion wording while styling 
   })
   await page.mouse.move(1, 1)
   await proxy.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stale/unproven value: 512')
+  await expect(page.getByTestId('app-tooltip')).toContainText('From an earlier run, may have changed: 512')
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const compiled = app.compileTab(app.activeTab()!)
@@ -2173,7 +2460,7 @@ test('a changed producer exposes stale/unproven companion wording while styling 
   await page.screenshot({ path: testInfo.outputPath('updated-companion-tooltip.png') })
   await expect(proxy).toBeFocused()
   await expect(page.getByTestId('app-tooltip')).toContainText('Arriving: 1024')
-  await expect(page.getByTestId('app-tooltip')).not.toContainText('Stale/unproven value: 512')
+  await expect(page.getByTestId('app-tooltip')).not.toContainText('From an earlier run, may have changed: 512')
   await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 640')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('app-tooltip')).toHaveCount(0)
@@ -2192,6 +2479,7 @@ test('single-line STRING commits, cancels, and accepts empty string', async ({ p
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.title).toBe('new title')
   await openEditor(page, 'title'); input = page.getByTestId('widget-editor').locator('input')
   await input.fill(''); await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.title).toBe('')
 })
 
@@ -2262,7 +2550,7 @@ test('static COMBO list in the row filters, navigates folders, cancels, and hand
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.choice).toBe('dinkster.beta')
   await page.keyboard.press('Control+y')
   await page.mouse.click(point.x, point.y, { button: 'right' })
-  await expect(page.locator('[data-item-id="core.widget.reset"]')).toHaveClass(/disabled/)
+  await expect(page.locator('[data-item-id="core.widget.reset"]')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('context-menu')).not.toBeVisible()
 
@@ -2323,7 +2611,7 @@ test('huge COMBO lists render a capped window with paging rows and still commit 
   const pages = page.locator('[data-editor-surface="in-row-list"] .dinkster-canvas-list-page')
   await expect(listOptions(page)).toHaveCount(300)
   await expect(active).toHaveText('option-600')
-  await expect(pages).toHaveText(['450 earlier options', '450 more options'])
+  await expect(pages).toHaveText(['450 earlier options', '450 more options - type to narrow'])
   const screenshotPath = testInfo.outputPath('huge-combo-window.png')
   await page.screenshot({ path: screenshotPath, animations: 'disabled' })
   await testInfo.attach('huge-combo-window', { path: screenshotPath, contentType: 'image/png' })
@@ -2378,7 +2666,7 @@ test('a click on a wired row whose value is known only after a run explains it, 
   const note = page.getByTestId('row-focus')
   const radius = await nodeRowPoint(page, 'soften', 'radius')
   await page.mouse.click(radius.x, radius.y)
-  await expect(note).toContainText('The wire has no known value yet; this does not mean nothing.')
+  await expect(note).toContainText("The wire's value is not known yet.")
   await expect(note).toContainText('Stored 12, used again when the wire is removed.')
   await expect(page.locator('.widget-in-row-field')).toHaveCount(0)
   await page.keyboard.press('Escape')

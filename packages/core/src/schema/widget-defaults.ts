@@ -38,7 +38,7 @@ const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFi
 
 /** The same primitive editor for declared and document-resolved input types. */
 export function primitiveWidgetFor(type: TypeExpr, dflt?: unknown): WidgetSpec | undefined {
-  if (type.kind !== 'concrete' || !['INT', 'FLOAT', 'STRING', 'BOOLEAN'].includes(type.name)) return undefined
+  if (type.kind !== 'concrete' || !['INT', 'FLOAT', 'STRING', 'BOOLEAN', 'COLOR'].includes(type.name)) return undefined
   return { widgetType: type.name, options: {}, ...(dflt !== undefined ? { default: dflt } : {}) }
 }
 
@@ -119,6 +119,7 @@ function validDefault(widget: WidgetSpec): boolean {
     case 'WEBCAM':
       return isAssetRefValue(d) && String((d as Record<string, unknown>)['mediaType']).startsWith('image/')
     case 'ASSET':
+      if (widget.place === true) return typeof d === 'string' && /^mounts\/[a-z0-9][a-z0-9-]*(?:\/[^\\]+)?$/.test(d)
       if (widget.selection === true) return typeof d === 'string' || (widget.kind === 'model/vae' && isAssetRefValue(d))
       // Multi-select (list-declared) asset inputs store ARRAYS of refs;
       // a non-empty all-ref array is as submittable as a single ref.

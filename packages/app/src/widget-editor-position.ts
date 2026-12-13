@@ -198,12 +198,30 @@ export function overlayClipStyle(rect: EditorWorldRect, canvasEl: HTMLCanvasElem
   // What is drawn in front of the overlay on the canvas, given in screen
   // pixels, is cut out of it, so the canvas shows through those holes.
   const square = (x0: number, y0: number, x1: number, y1: number): string => `M ${x0} ${y0} H ${x1} V ${y1} H ${x0} Z`
-  const holes = covers.flatMap((cover) => {
+  const holes: EditorWorldRect[] = []
+  for (const cover of covers) {
     const x0 = Math.max(left, cover.x - rect.x)
     const y0 = Math.max(top, cover.y - rect.y)
     const x1 = Math.min(rect.width - right, cover.x + cover.width - rect.x)
     const y1 = Math.min(rect.height - bottom, cover.y + cover.height - rect.y)
-    return x1 <= x0 || y1 <= y0 ? [] : [square(x0, y0, x1, y1)]
-  })
-  return { ...box, 'clip-path': `path(evenodd, "${[square(left, top, rect.width - right, rect.height - bottom), ...holes].join(' ')}")` }
+    let parts = x1 <= x0 || y1 <= y0 ? [] : [{ x: x0, y: y0, width: x1 - x0, height: y1 - y0 }]
+    // Even-odd holes must be disjoint or their intersections become visible.
+    for (const hole of holes) {
+      parts = parts.flatMap((part) => {
+        const x = Math.max(part.x, hole.x)
+        const y = Math.max(part.y, hole.y)
+        const right = Math.min(part.x + part.width, hole.x + hole.width)
+        const bottom = Math.min(part.y + part.height, hole.y + hole.height)
+        if (x >= right || y >= bottom) return [part]
+        return [
+          { x: part.x, y: part.y, width: part.width, height: y - part.y },
+          { x: part.x, y: bottom, width: part.width, height: part.y + part.height - bottom },
+          { x: part.x, y, width: x - part.x, height: bottom - y },
+          { x: right, y, width: part.x + part.width - right, height: bottom - y },
+        ].filter((piece) => piece.width > 0 && piece.height > 0)
+      })
+    }
+    holes.push(...parts)
+  }
+  return { ...box, 'clip-path': `path(evenodd, "${[square(left, top, rect.width - right, rect.height - bottom), ...holes.map((hole) => square(hole.x, hole.y, hole.x + hole.width, hole.y + hole.height))].join(' ')}")` }
 }

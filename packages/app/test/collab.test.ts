@@ -45,7 +45,7 @@ import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
 import seedSubgraph from '../../core/fixtures/workflows/seed-subgraph.json'
 import { AppState, type Tab } from '../src/app-state.js'
 import { bindBrowserActor, COLLAB_ACTOR_ID_KEY, COLLAB_SCOPE, stableActorId, type CollabTransport } from '../src/collab.js'
-import { APP_EDITOR_KIND } from '../src/editors.js'
+import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from '../src/editors.js'
 import { flattenInvocation } from '../src/subgraph-lifecycle.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { BoardWorkspace } from '../src/board-workspace.js'
@@ -253,6 +253,156 @@ class FakeCollabServer {
 describe('Board workspace collaboration', () => {
   beforeEach(() => { vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { href: 'http://collab/' } })) })
 
+  it.each([GRAPH_EDITOR_KIND, APP_EDITOR_KIND].flatMap((editorKind) =>
+    [false, true].map((crossBackend) => ({ editorKind, crossBackend }))))(
+    'follows once while preserving an open $editorKind document, crossBackend=$crossBackend', async ({ editorKind, crossBackend }) => {
+    const server = new FakeCollabServer()
+    const a = makeApp(server)
+    const b = makeApp(server)
+    for (const app of [a, b]) {
+      const backend = app.backends.get().find((candidate) => candidate.baseUrl === 'http://collab')!
+      vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({
+        id: 'saved', scope: 'local', name: 'Inside', digest: `blake3:${'a'.repeat(64)}`,
+        mediaType: 'application/x-dinkster-workflow+json', labels: ['workflow'],
+        created: 1, modified: 2, revision: 1,
+      })
+      vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(seedSubgraph))
+      expect(await app.openFromLibrary('saved', backend.id)).toBe(true)
+    }
+    expect(await a.shareActiveTab()).toBeUndefined()
+    const local = a.boards.open(emptyBoard(), 'References', 'http://collab')
+    expect(local.session.dispatch({ command: 'board.item.add', params: { items: [{
+      id: 'card', kind: 'workflow', name: 'Inside', source: { kind: 'library', recordId: 'saved' },
+      values: {}, rect: { x: 17, y: 29, width: 340, height: 188 },
+    }] } }).ok).toBe(true)
+    const shared = await a.boards.share(local.id)
+    const joined = await b.boards.join(shared.shared!.descriptor.sessionId)
+    if (crossBackend) {
+      const backend = b.addBackend('http://other-workflow', 'Other workflow', false, 'dinkster', false)!
+      b.setTabTarget(activeTab(b).id, backend.id)
+    }
+    const alice = activeTab(a)
+    b.setTabEditorKind(activeTab(b).id, editorKind)
+    let bob = activeTab(b)
+    b.renameTab(bob.id, 'Unsaved original title')
+    bob = activeTab(b)
+    const originalBackend = b.backendForTab(bob)
+    alice.graphStack.set(['g0', 'g1'])
+    alice.instancePath.set(['n0'])
+    const before = joined.session.doc
+    const revision = joined.session.revision
+    a.publishBoardWorkflowPresence(alice, { x: -173, y: 91, w: 820, h: 410 })
+    await until(() => joined.shared!.presence.remotes.get().get(a.collabActorId)?.workflow !== undefined, 'workflow presence')
+    const peer = joined.shared!.presence.remotes.get().get(a.collabActorId)!
+    expect(peer.workflow).toMatchObject({ source: { kind: 'library', recordId: 'saved' },
+      documentId: 'lineage-seed-subgraph', graphStack: ['g0', 'g1'], instancePath: ['n0'] })
+    b.activeTabId.set(`page:board:${joined.id}`)
+    const tabs = b.tabs.get()
+    const document = bob.store.doc
+    const store = bob.store
+    expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(true)
+    expect(b.activeTab()?.id).toBe(bob.id)
+    expect(b.activeTab()?.editorKind).toBe(GRAPH_EDITOR_KIND)
+    expect(b.activeTab()?.store).toBe(store)
+    expect(b.activeTab()?.title).toBe('Unsaved original title')
+    expect(b.backendForTab(activeTab(b))).toBe(originalBackend)
+    expect(b.collabFor(activeTab(b).id)).toBeUndefined()
+    expect(b.tabs.get().map((tab) => tab.id)).toEqual(tabs.map((tab) => tab.id))
+    bob = activeTab(b)
+    const graphTabs = b.tabs.get()
+    expect(bob.store.doc).toBe(document)
+    expect(b.boardWorkflowJump.get()).toEqual({ tab: bob, view: {
+      graphStack: ['g0', 'g1'], instancePath: ['n0'], view: { x: -173, y: 91, width: 820, height: 410 },
+    } })
+    const jump = b.boardWorkflowJump.get()
+    a.publishBoardWorkflowPresence(alice, { x: 200, y: 300, w: 100, h: 50 })
+    await until(() => joined.shared!.presence.remotes.get().get(a.collabActorId)?.view?.x === 200, 'changed peer view')
+    expect(b.boardWorkflowJump.get()).toBe(jump)
+    a.boards.leave(shared.id)
+    expect(joined.shared!.presence.remotes.get().has(a.collabActorId)).toBe(false)
+    b.activeTabId.set(`page:board:${joined.id}`)
+    expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(true)
+    expect(b.activeTab()).toBe(bob)
+    expect(bob.store).toBe(store)
+    expect(bob.title).toBe('Unsaved original title')
+    expect(b.backendForTab(bob)).toBe(originalBackend)
+    expect(b.boardWorkflowJump.get()).toBeUndefined()
+    expect(joined.session.doc).toBe(before)
+    expect(joined.session.revision).toBe(revision)
+    expect(joined.session.canUndo).toBe(false)
+    b.activeTabId.set(`page:board:${joined.id}`)
+    const connection = b.backends.get().find((candidate) => candidate.baseUrl === 'http://collab')!.connection
+    vi.mocked(connection.getLibraryRecord).mockResolvedValueOnce(undefined)
+    expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(false)
+    expect(b.activeTabId.get()).toBe(`page:board:${joined.id}`)
+    expect(b.boardWorkflowJump.get()).toBeUndefined()
+    vi.mocked(connection.fetchAssetText).mockImplementationOnce(async () => {
+      b.activeTabId.set(bob.id)
+      return JSON.stringify(seedSubgraph)
+    })
+    expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(false)
+    expect(b.boardWorkflowJump.get()).toBeUndefined()
+    expect(b.tabs.get()).toBe(graphTabs)
+    expect(bob.store.doc).toBe(document)
+  })
+
+  it.each([false, true])('opens an authorized source without trusting a mismatched shared-session hint=%s', async (mismatched) => {
+    const server = new FakeCollabServer()
+    const a = makeApp(server)
+    const b = makeApp(server)
+    const aBackend = a.backends.get().find((candidate) => candidate.baseUrl === 'http://collab')!
+    const bBackend = b.backends.get().find((candidate) => candidate.baseUrl === 'http://collab')!
+    for (const backend of [aBackend, bBackend]) {
+      vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({
+        id: 'saved', scope: 'local', name: 'Inside', digest: `blake3:${'a'.repeat(64)}`,
+        mediaType: 'application/x-dinkster-workflow+json', labels: ['workflow'],
+        created: 1, modified: 2, revision: 1,
+      })
+      vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(seedSubgraph))
+    }
+    expect(await a.openFromLibrary('saved', aBackend.id)).toBe(true)
+    expect(await a.shareActiveTab()).toBeUndefined()
+    const alice = activeTab(a)
+    const local = a.boards.open(emptyBoard(), 'References', 'http://collab')
+    local.session.dispatch({ command: 'board.item.add', params: { items: [{
+      id: 'card', kind: 'workflow', name: 'Inside', source: { kind: 'library', recordId: 'saved' },
+      values: {}, rect: { x: 17, y: 29, width: 340, height: 188 },
+    }] } })
+    const shared = await a.boards.share(local.id)
+    const joined = await b.boards.join(shared.shared!.descriptor.sessionId)
+    a.publishBoardWorkflowPresence(alice, { x: 31, y: -47, w: 700, h: 350 })
+    await until(() => joined.shared!.presence.remotes.get().get(a.collabActorId)?.workflow !== undefined)
+    if (mismatched) {
+      const get = server.transport.get
+      server.transport.get = async (baseUrl, id) => {
+        const descriptor = await get(baseUrl, id)
+        return descriptor ? { ...descriptor, documentId: 'unrelated-workflow' } : undefined
+      }
+    }
+    const prior = activeTab(b)
+    const doc = prior.store.doc
+    expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(true)
+    expect(b.activeTab()?.store.doc.lineage).toBe('lineage-seed-subgraph')
+    expect(b.tabs.get()).toHaveLength(2)
+    expect(b.tabs.get()).toContain(prior)
+    expect(prior.store.doc).toBe(doc)
+    expect(b.collabFor(activeTab(b).id) !== undefined).toBe(!mismatched)
+    expect(b.boardWorkflowJump.get()?.view.view).toEqual({ x: 31, y: -47, width: 700, height: 350 })
+    if (mismatched) {
+      b.closeTab(activeTab(b).id)
+      const tabs = b.tabs.get()
+      let reads = 0
+      vi.mocked(bBackend.connection.fetchAssetText).mockImplementation(async () => {
+        if (++reads === 2) b.boards.close(joined.id)
+        return JSON.stringify(seedSubgraph)
+      })
+      expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(false)
+      expect(reads).toBe(2)
+      expect(b.tabs.get()).toBe(tabs)
+      expect(b.boardWorkflowJump.get()).toBeUndefined()
+    }
+  })
+
   it('imports every media kind as one shared undoable edit without removing a foreign note', async () => {
     const server = new FakeCollabServer()
     const a = makeApp(server)
@@ -273,8 +423,16 @@ describe('Board workspace collaboration', () => {
     await shared.shared!.session.settle()
     await until(() => joined.session.doc.order.length === 3)
     expect(ids.map((id) => shared.session.doc.items[id]!.kind)).toEqual(['picture', 'video', 'sound'])
-    expect(ids.map((id) => shared.session.doc.items[id]!.rect.x)).toEqual([37, 61, 85])
-    expect(ids.map((id) => shared.session.doc.items[id]!.rect.y)).toEqual([91, 115, 139])
+    const boxes = ids.map((id) => shared.session.doc.items[id]!.rect)
+    expect(boxes.map((rect) => rect.x)).toEqual([37, 341, 645])
+    expect(boxes.map((rect) => rect.y)).toEqual([91, 91, 91])
+    for (let index = 0; index < boxes.length; index += 1) {
+      const box = boxes[index]!
+      for (const other of boxes.slice(index + 1)) {
+        expect(box.x + box.width <= other.x || other.x + other.width <= box.x ||
+          box.y + box.height <= other.y || other.y + other.height <= box.y).toBe(true)
+      }
+    }
     expect(shared.session.doc.items[ids[0]!]!.rect).toMatchObject({ width: 280, height: 560 })
     expect(shared.session.doc.items[ids[1]!]!.rect).toMatchObject({ width: 280, height: 157.5 })
     expect(ids.map((id) => shared.session.doc.items[id])).toMatchObject(files.map((file, index) => ({
@@ -504,6 +662,11 @@ describe('Board workspace collaboration', () => {
     }] } }).ok).toBe(true)
     const shared = await a.boards.share(document.lineage)
     const sessionId = shared.shared!.descriptor.sessionId
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(false)
+    expect(a.boards.recovery().find((entry) => entry.document.lineage === document.lineage)?.document)
+      .toEqual(shared.session.doc)
     expect(b.settings.get('features.board.enabled')).toBe(true)
     b.settings.set('features.board.enabled', false)
     expect(await b.listCollabSessions()).toEqual([])
@@ -784,6 +947,135 @@ describe('stableActorId', () => {
   })
 })
 
+describe('background edit authority', () => {
+  it.each([false, true])('settles an accepted batch that removes a node without reporting failure, shared=%s', async (shared) => {
+    const app = makeApp(new FakeCollabServer())
+    expect((await addNode(app, activeTab(app), 'PreviewImage')).ok).toBe(true)
+    if (shared) expect(await app.shareActiveTab()).toBeUndefined()
+    const tab = activeTab(app)
+    const before = structuredClone(tab.store.doc)
+    const graphId = before.root
+    const nodeId = Object.keys(before.graphs[graphId]!.nodes)[0]!
+    expect((await app.dispatchEditInBackground(tab, { command: 'batch', params: { invocations: [
+      { command: 'node.setTitle', params: { graphId, nodeId, title: 'Moved' } },
+      { command: 'graph.deleteItems', params: { graphId, nodeIds: [nodeId], rerouteIds: [] } },
+    ] } })).ok).toBe(true)
+    await app.settleWorkflow(tab)
+    expect(tab.store.doc.graphs[graphId]!.nodes[nodeId]).toBeUndefined()
+    expect(app.editFailure.get()).toBeUndefined()
+    const after = structuredClone(tab.store.doc)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
+    expect(tab.store.redo()).toBe(true)
+    expect(tab.store.doc).toEqual(after)
+  })
+
+  it('publishes a checked edit once and refuses candidates after schemas or navigation change', async () => {
+    const app = makeApp(new FakeCollabServer())
+    const tab = activeTab(app)
+    expect((await addNode(app, tab, 'PreviewImage')).ok).toBe(true)
+    const graphId = tab.store.doc.root
+    const nodeId = Object.keys(tab.store.doc.graphs[graphId]!.nodes)[0]!
+    const invocation = { command: 'node.move', params: { graphId, positions: { [nodeId]: { x: 43, y: -27 } } } }
+    const before = tab.store.doc
+    const candidate = await app.prepareEditInBackground(tab, invocation)
+    expect(candidate.ok).toBe(true)
+    if (!candidate.ok) return
+    expect(tab.store.doc).toBe(before)
+    expect(candidate.commit().ok).toBe(true)
+    expect(tab.store.doc.view.graphs[graphId]!.nodes[nodeId]!.position).toEqual({ x: 43, y: -27 })
+    expect(candidate.commit().ok).toBe(false)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
+
+    const oldSchema = await app.prepareEditInBackground(tab, invocation)
+    expect(oldSchema.ok).toBe(true)
+    const backend = app.backendForTab(tab)
+    backend.registry.set({ ...backend.registry.get()! })
+    if (oldSchema.ok) expect(oldSchema.commit().ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+
+    const pending = app.prepareEditInBackground(tab, invocation)
+    tab.instancePath.set([...tab.instancePath.get()])
+    expect((await pending).ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+
+    const queued = [app.dispatchEditInBackground(tab, invocation), app.dispatchEditInBackground(tab, invocation)]
+    tab.instancePath.set([...tab.instancePath.get()])
+    expect((await Promise.all(queued)).map((outcome) => outcome.ok)).toEqual([true, true])
+    expect(tab.store.doc.view.graphs[graphId]!.nodes[nodeId]!.position).toEqual({ x: 43, y: -27 })
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
+
+    const refused = await app.dispatchEditInBackground(tab, { command: 'unknown', params: {} })
+    expect(refused.ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+    expect(app.editFailure.get()).toEqual({ tabId: tab.id,
+      message: 'Could not apply that change. Nothing changed. Try again.' })
+    expect(app.problems.get().filter((problem) => problem.code.startsWith('command.'))).toEqual([])
+    app.reportProblems(tab.id, [{ severity: 'error', origin: 'command', code: 'command.candidate.stale', message: 'Prepared command is stale or already consumed' }])
+    expect((await app.dispatchEditInBackground(tab, invocation)).ok).toBe(true)
+    expect(app.editFailure.get()).toBeUndefined()
+    expect(app.problems.get().filter((problem) => problem.code.startsWith('command.'))).toEqual([])
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
+
+    const oldCompanion = await app.prepareEditInBackground(tab, invocation)
+    expect(oldCompanion.ok).toBe(true)
+    const companion = () => undefined
+    app.editCompanions.add(companion)
+    if (oldCompanion.ok) expect(oldCompanion.commit().ok).toBe(false)
+    app.editCompanions.delete(companion)
+    expect(tab.store.doc).toEqual(before)
+
+    const oldPolicy = await app.prepareEditInBackground(tab, invocation)
+    expect(oldPolicy.ok).toBe(true)
+    app.settings.set('automaticFixes.numberOutsideLimits', 'ask')
+    if (oldPolicy.ok) expect(oldPolicy.commit().ok).toBe(false)
+    const oldFacts = await app.prepareEditInBackground(tab, invocation)
+    expect(oldFacts.ok).toBe(true)
+    backend.fileFacts.reset()
+    if (oldFacts.ok) expect(oldFacts.commit().ok).toBe(false)
+    const changingFacts = app.prepareEditInBackground(tab, invocation)
+    backend.fileFacts.reset()
+    expect((await changingFacts).ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+
+    const prepare = app.prepareEditInBackground.bind(app)
+    let resets = 0
+    const spy = vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (owner, command, origin, view) => {
+      const pending = prepare(owner, command, origin, view)
+      if (resets === 0) {
+        resets += 1
+        backend.fileFacts.reset()
+      } else if (resets === 1) {
+        resets += 1
+        expect((await app.dispatchTo(owner, { command: 'node.setTitle', params: { graphId, nodeId, title: 'Concurrent' } })).ok).toBe(true)
+      }
+      return pending
+    })
+    const failures = vi.fn()
+    expect((await app.dispatchEditInBackground(tab, invocation, failures)).ok).toBe(true)
+    expect(resets).toBe(2)
+    expect(spy).toHaveBeenCalledTimes(3)
+    expect(failures).not.toHaveBeenCalled()
+    expect(tab.store.doc.view.graphs[graphId]!.nodes[nodeId]!.position).toEqual({ x: 43, y: -27 })
+    expect(tab.store.doc.graphs[graphId]!.nodes[nodeId]!.title).toBe('Concurrent')
+    spy.mockRestore()
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
+
+    backend.keptRegistry.set(backend.registry.get())
+    backend.registry.set(undefined)
+    const controller = { command: 'node.setController', params: { graphId, nodeId, inputId: 'missing', mode: 'increment' } }
+    expect(tab.store.prepareDispatch!(controller).ok).toBe(false)
+    expect((await app.prepareEditInBackground(tab, controller)).ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+  })
+})
+
 describe('the notice of the editor\'s own fixes in a shared workflow', () => {
   it('reports a confirmed automatic numeric correction before peer limits arrive and keeps peer Undo', async () => {
     const server = new FakeCollabServer()
@@ -831,7 +1123,7 @@ describe('the notice of the editor\'s own fixes in a shared workflow', () => {
     expect(appB.adjustmentNotices.get().has(tabB.id)).toBe(false)
   })
 
-  it('refuses numeric notice Undo after a peer changes a correction joined to a personal edit', async () => {
+  it.each([false, true])('refuses numeric notice Undo after a peer changes a correction joined to a personal edit (background %s)', async (background) => {
     const server = new FakeCollabServer()
     const appA = makeApp(server)
     const appB = makeApp(server)
@@ -851,9 +1143,48 @@ describe('the notice of the editor\'s own fixes in a shared workflow', () => {
     const tabA = activeTab(appA)
     const edit = (inputId: string, value: number) => ({ command: 'node.setValue',
       params: { graphId: 'g0', nodeId: 'n1', inputId, value } })
-    expect((await appA.dispatchEditTo(tabA, edit('cap', 13))).ok).toBe(true)
+    if (background) {
+      expect(await appA.shareActiveTab()).toBeUndefined()
+      await sharedSession(appA, tabA.id).settle()
+      const sharedTab = activeTab(appA)
+      const connection = [...server.sessions.get(appA.collabFor(tabA.id)!.descriptor.sessionId)!.connections][0]!
+      const post = connection.postOp.bind(connection)
+      let release!: () => void
+      let began!: () => void
+      const blocked = new Promise<void>((resolve) => { release = resolve })
+      const started = new Promise<void>((resolve) => { began = resolve })
+      const hold = vi.spyOn(connection, 'postOp').mockImplementationOnce(async (op) => {
+        began()
+        await blocked
+        return post(op)
+      })
+      const first = appA.dispatchEditInBackground(sharedTab, edit('cap', 24))
+      const second = appA.dispatchEditInBackground(sharedTab, edit('cap', 20))
+      let secondAccepted = false
+      void second.then(() => { secondAccepted = true })
+      await started
+      expect((await first).ok).toBe(true)
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 24 })
+      expect(secondAccepted).toBe(false)
+      release()
+      expect((await second).ok).toBe(true)
+      await sharedSession(appA, tabA.id).settle()
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 20 })
+      expect(sharedTab.store.undo()).toBe(true)
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 24 })
+      expect(sharedTab.store.undo()).toBe(true)
+      await sharedSession(appA, tabA.id).settle()
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 20 })
+      hold.mockRestore()
+      const outcome = await appA.dispatchEditInBackground(sharedTab, edit('cap', 13))
+      expect(outcome.ok, outcome.ok ? undefined : JSON.stringify(outcome.diagnostics)).toBe(true)
+      await appA.settleWorkflow(sharedTab)
+      await sharedSession(appA, tabA.id).settle()
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 12, cap: 13 })
+    } else expect((await appA.dispatchEditTo(tabA, edit('cap', 13))).ok).toBe(true)
     expect(appA.undoAdjustments(tabA.id)).toBe(true)
-    expect(await appA.shareActiveTab()).toBeUndefined()
+    if (background) await sharedSession(appA, tabA.id).settle()
+    else expect(await appA.shareActiveTab()).toBeUndefined()
     expect(appA.scanTabNumberFixes(activeTab(appA)).map((fix) => fix.valueKey)).toEqual([])
     expect(appA.redoAdjustments(tabA.id)).toBe(true)
     expect(await appB.joinCollabSession(appA.collabFor(tabA.id)!.descriptor.sessionId)).toBeUndefined()
@@ -1090,10 +1421,8 @@ describe('share', () => {
     expect(published.graphs).toEqual(snapshot.graphs)
     expect(published.graphs[before.root]!.nodes.n0!.values).toEqual(incoming.graphs[before.root]!.nodes.n0!.values)
     if (part === 'slot') {
-      const compiled = app.compileTab(activeTab(app))
-      expect(compiled?.ok).toBe(false)
-      if (compiled === undefined || compiled.ok) throw new Error('required slot compiled without a variant')
-      expect(compiled.diagnostics.some((entry) => entry.code === 'prompt.missing_dynamic_choice')).toBe(true)
+      expect(published.graphs[before.root]!.nodes.n0!.dynamic?.mode?.selected).toBe('current')
+      expect(app.compileTab(activeTab(app))?.ok).toBe(true)
     }
   })
 
@@ -1243,7 +1572,7 @@ describe('join and convergence', () => {
     expect(await app.shareActiveTab()).toBeUndefined()
     const shared = activeTab(app)
     const sessionId = app.collabFor(shared.id)!.descriptor.sessionId
-    app.createWorkflow() // focus elsewhere
+    await app.createWorkflow() // focus elsewhere
     expect(app.activeTab()!.id).not.toBe(shared.id)
     expect(await app.joinCollabSession(sessionId)).toBeUndefined()
     expect(app.activeTab()!.id).toBe(shared.id)
@@ -1512,15 +1841,21 @@ describe('lifecycle races', () => {
         ...graph, nodes: { ...graph.nodes, n0: { ...graph.nodes.n0!, title: 'Established in another window' } },
       } } }
       const peer = change === 'authority-different'
-        ? await connectSharedWorkerSession(original.id, different, coreCommandRegistry(), { actorId: 'other' }, documents)
+        ? await connectSharedWorkerSession(original.id, snapshot, coreCommandRegistry(), { actorId: 'other' }, documents)
         : undefined
+      if (peer) {
+        expect(peer.dispatch({ command: 'node.setTitle', params: {
+          graphId: 'g0', nodeId: 'n0', title: 'Established in another window',
+        } }).ok).toBe(true)
+        await peer.settle()
+      }
       await app.enableWorkspaceAuthority(documents, factory(new SharedWorkerTabAuthority()))
-      const promoted = activeTab(app)
+      const promoted = app.tabs.get().find((tab) => tab.id === original.id)!
       expect(promoted.store).not.toBe(original.store)
       expect((promoted.store as SharedDocumentSession).status.get()).toBe('live')
       if (change === 'authority-different') {
         expect(promoted.store.doc).toEqual(different)
-        expect(promoted.store.revision).toBe(original.store.revision)
+        expect(promoted.store.revision).toBe(1)
       } else if (change !== 'before-promotion') {
         expect(promoted.store.doc).toEqual(snapshot)
         expect(promoted.store.revision).toBe(original.store.revision)
@@ -2016,13 +2351,6 @@ describe('lifecycle races', () => {
     expect(tabB.store.doc.graphs[root]!.nodes[winnerNodeId]?.type).toBe(`#${fixedGraphId}`)
     expect(tabB.store.doc.graphs[root]!.nodes[loserNodeId]).toBeUndefined()
     expect(tabB.store.doc.graphs[fixedGraphId]).toEqual(tabA.store.doc.graphs[fixedGraphId])
-    expect(tabB.store.doc.view.graphs[fixedGraphId]).toEqual({
-      nodes: {},
-      boundary: {
-        inputs: { position: { x: -260, y: 0 } },
-        outputs: { position: { x: 440, y: 0 } },
-      },
-    })
     expect(tabB.graphStack.get()).toEqual([root])
     expect(tabB.instancePath.get()).toEqual([])
     expect(appB.problems.get()).toContainEqual(expect.objectContaining({

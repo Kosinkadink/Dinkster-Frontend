@@ -16,18 +16,21 @@ function importName(name: string): string {
 }
 
 /** Resolve mounted files first; missing native support or an explicit refusal permits byte upload. */
-export async function importAssetFile(file: File, options: {
-  readonly baseUrl: string
-  readonly connection: Pick<DinksterConnection, 'fetchMountSettings' | 'uploadMediaAsset' | 'uploadLatentAsset' | 'uploadNamedAsset'>
-  readonly accept: readonly string[]
-  readonly kind: string | undefined
-  readonly policy: ReturnType<typeof assetUploadPolicy>
-  readonly destination: AssetUploadDestination
-  readonly current: () => boolean
-  readonly signal: AbortSignal
-  readonly onDestination?: (mount: string) => void
-  readonly onProgress?: (progress: AssetFileImportProgress) => void
-}): Promise<{ readonly asset: MediaAssetRef; readonly existing: boolean } | undefined> {
+export async function importAssetFile(
+  file: File,
+  options: {
+    readonly baseUrl: string
+    readonly connection: Pick<DinksterConnection, 'uploadMediaAsset' | 'uploadLatentAsset' | 'uploadNamedAsset'>
+    readonly accept: readonly string[]
+    readonly kind: string | undefined
+    readonly policy: ReturnType<typeof assetUploadPolicy>
+    readonly destination: AssetUploadDestination
+    readonly current: () => boolean
+    readonly signal: AbortSignal
+    readonly onDestination?: (mount: string) => void
+    readonly onProgress?: (progress: AssetFileImportProgress) => void
+  },
+): Promise<{ readonly asset: MediaAssetRef; readonly existing: boolean } | undefined> {
   const { accept, kind, policy, current, signal, connection } = options
   signal.throwIfAborted()
   const effectiveType = model3dMimeFor(file.name, file.type) ?? file.type
@@ -43,7 +46,8 @@ export async function importAssetFile(file: File, options: {
     throw new FileImportError(`Unsupported file type: ${effectiveType || 'unknown'}`)
   }
   const choice = options.destination
-  const mount = latent || existing ? undefined : choice.mount || (await connection.fetchMountSettings()).importMount
+  // The upload endpoint resolves the project's default without a folder-list read.
+  const mount = latent || existing ? undefined : choice.mount
   signal.throwIfAborted()
   if (!current()) return undefined
   if (mount) options.onDestination?.(mount)
@@ -52,14 +56,29 @@ export async function importAssetFile(file: File, options: {
     ...(choice.folder ? { folder: choice.folder } : {}),
   }
   const name = importName(file.name)
-  const imported = existing ? undefined : await importNativeAsset(options.baseUrl, file, {
-    name,
-    mediaType: latent ? 'application/x-comfy-latent' : effectiveType || 'application/octet-stream',
-    ...(media !== undefined ? { kind: media } : {}),
-    ...(latent ? { kind: 'data/latent' } : destination),
-  }, current, { signal, ...(options.onProgress ? { onProgress: (progress: DesktopFileImportProgress) => {
-    options.onProgress?.({ ...progress, transport: 'native', ...(mount ? { mount } : {}) })
-  } } : {}) })
+  const imported = existing
+    ? undefined
+    : await importNativeAsset(
+        options.baseUrl,
+        file,
+        {
+          name,
+          mediaType: latent ? 'application/x-comfy-latent' : effectiveType || 'application/octet-stream',
+          ...(media !== undefined ? { kind: media } : {}),
+          ...(latent ? { kind: 'data/latent' } : destination),
+        },
+        current,
+        {
+          signal,
+          ...(options.onProgress
+            ? {
+                onProgress: (progress: DesktopFileImportProgress) => {
+                  options.onProgress?.({ ...progress, transport: 'native', ...(mount ? { mount } : {}) })
+                },
+              }
+            : {}),
+        },
+      )
   signal.throwIfAborted()
   if (!current()) return undefined
   if (!existing && !imported) {
@@ -68,15 +87,23 @@ export async function importAssetFile(file: File, options: {
   }
   const transfer = {
     signal,
-    ...(options.onProgress ? { onProgress: ({ sent, total }: AssetUploadProgress) => {
-      if (!signal.aborted && current()) options.onProgress?.({ transport: 'browser', phase: 'copying', received: sent, total, ...(mount ? { mount } : {}) })
-    } } : {}),
+    ...(options.onProgress
+      ? {
+          onProgress: ({ sent, total }: AssetUploadProgress) => {
+            if (!signal.aborted && current())
+              options.onProgress?.({ transport: 'browser', phase: 'copying', received: sent, total, ...(mount ? { mount } : {}) })
+          },
+        }
+      : {}),
   }
-  const asset = existing ?? imported ?? (media !== undefined
-    ? await connection.uploadMediaAsset(file, { scope: 'local', kind: media, mediaType: effectiveType, name, ...destination, ...transfer })
-    : latent
-      ? await connection.uploadLatentAsset(file, { scope: 'local', name, ...transfer })
-      : await connection.uploadNamedAsset(file, { scope: 'local', name, ...destination, ...transfer }))
+  const asset =
+    existing ??
+    imported ??
+    (media !== undefined
+      ? await connection.uploadMediaAsset(file, { scope: 'local', kind: media, mediaType: effectiveType, name, ...destination, ...transfer })
+      : latent
+        ? await connection.uploadLatentAsset(file, { scope: 'local', name, ...transfer })
+        : await connection.uploadNamedAsset(file, { scope: 'local', name, ...destination, ...transfer }))
   signal.throwIfAborted()
   return current() ? { asset, existing: existing !== undefined } : undefined
 }

@@ -12,7 +12,7 @@ import { createPageTabHost, isPageTab, type PageTab } from './page-tabs.js'
 
 export type AppTab = Tab | PageTab
 
-/** Session-only shell tabs; document persistence and execution retain real workflows. */
+/** Shell tabs besides workflows; workflow persistence and execution keep only real workflows. */
 export function createAppPageTabs(state: {
   readonly tabs: Signal<readonly Tab[]>
   readonly activeTabId: Signal<string>

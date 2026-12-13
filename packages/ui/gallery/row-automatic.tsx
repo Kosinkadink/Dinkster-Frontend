@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '../src/scroll.js'
 import {
   For,
   Show,
@@ -9,6 +10,7 @@ import {
 import {
   defaultValuesOf,
   loadDocument,
+  t,
   type Json,
   type NodeSchema,
   type WidgetRegistry,
@@ -106,8 +108,9 @@ const retimeSchema: NodeSchema = {
 interface AutomaticState {
   readonly state: "worked-out" | "default" | "loading" | "not-known";
   readonly value: number;
-  /** One plain line in the side part: why the value shown is not fresh. */
+  /** Why the value shown is not fresh. */
   readonly note?: string;
+  readonly kept?: "stale";
 }
 
 interface AutomaticExample {
@@ -130,6 +133,7 @@ const STALE: AutomaticState = {
   state: "worked-out",
   value: 25,
   note: "Could not refresh",
+  kept: "stale",
 };
 const PAUSED: AutomaticState = { state: "worked-out", value: 25, note: "Paused" };
 const OFFLINE: AutomaticState = {
@@ -203,7 +207,7 @@ const groups: readonly {
       {
         id: "open-not-known",
         caption:
-          "Opened a row whose value cannot be worked out. The field is empty with the default, 24, as its hint. The first line of the side part is the warning; the default line reads automatic (not known).",
+          "Opened a row whose value cannot be worked out. The field is empty with the default, 24, as its hint. The reading stays first and the warning follows the controls; the default line reads automatic (not known).",
         automatic: NOT_KNOWN,
         open: { text: "" },
       },
@@ -217,7 +221,7 @@ const groups: readonly {
       {
         id: "open-stale",
         caption:
-          "Opened while the kept answer could not be refreshed: its 25 is the hint, one plain grey line says Could not refresh, and the default line reads automatic (25). No warning.",
+          "Opened while the kept answer could not be refreshed: its 25 is the hint, an amber mark precedes ordinary Could not refresh text and Try again, and the default line reads automatic (25).",
         automatic: STALE,
         open: { text: "" },
       },
@@ -481,9 +485,10 @@ function AutomaticExampleView(props: {
         : "automatic (not known)";
     return (
       <CanvasSidePart
+        result={props.example.open?.text ? `= ${props.example.open.text}` : "Enter keeps it automatic."}
         {...(automatic.state === "default" ? { problem: WARNING } : {})}
-        facts={numberFieldFacts(target.row.spec).map((fact) => ({
-          key: fact.key,
+        facts={[...numberFieldFacts(target.row.spec).map((fact) => ({
+          key: t(fact.key === "default" ? "fieldSide.fieldDefault" : `fieldSide.${fact.key}`),
           value:
             fact.key === "default" ? (
               <span class="dinkster-canvas-side-loading">
@@ -497,13 +502,21 @@ function AutomaticExampleView(props: {
             ) : (
               fact.text
             ),
-        }))}
+        })), {
+          key: "",
+          hidden: automatic.kept !== "stale",
+          value: <CanvasSideLink onClick={() => undefined}>Try again</CanvasSideLink>,
+        }]}
         help={RATE_HELP}
-      >
-        <Show when={automatic.note}>
-          <p class="dinkster-canvas-side-note">{automatic.note}</p>
-        </Show>
-      </CanvasSidePart>
+        messages={<>
+          <Show when={automatic.kept === "stale"}>
+            <CanvasSidePart problem={automatic.note} />
+          </Show>
+          <Show when={automatic.kept !== "stale" && automatic.note}>
+            <p class="dinkster-canvas-side-note">{automatic.note}</p>
+          </Show>
+        </>}
+      />
     );
   });
   createEffect(() => {
@@ -513,12 +526,12 @@ function AutomaticExampleView(props: {
     field.style.top = `${current.screen.y}px`;
     const sideBottom = Math.max(
       current.screen.height,
-      current.sideTop + (current.sideMaxHeight ?? sideSize().height),
+      current.sideTop + Math.min(current.sideMaxHeight ?? Infinity, sideSize().height),
     );
     stage.style.height = `${Math.max(canvas.clientHeight, current.screen.y + sideBottom + MARGIN)}px`;
   });
   return (
-    <figure class="dinkster-canvas-example">
+    <><figure class="dinkster-canvas-example">
       <div ref={stage} class="dinkster-canvas-example-stage">
         <canvas
           ref={canvas}
@@ -558,7 +571,7 @@ function AutomaticExampleView(props: {
         </Show>
       </div>
       <figcaption class="dinkster-metadata">{props.example.caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   );
 }
 

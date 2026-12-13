@@ -50,6 +50,7 @@
     "high": "0 12px 32px rgba(0, 0, 0, 0.42)"
   },
   "modalBackdrop": "color-mix(in srgb, var(--dinkster-surface-canvas) 72%, transparent)",
+  "mediaBackdrop": "color-mix(in srgb, var(--dinkster-surface-canvas) 82%, transparent)",
   "layout": {
     "borderWidth": 1,
     "fieldValuePaddingStart": 12,

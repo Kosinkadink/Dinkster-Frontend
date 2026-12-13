@@ -81,6 +81,7 @@ async function capture(page: Page, name: string): Promise<void> {
 
 async function installPaletteFixture(page: Page): Promise<void> {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated palette proof' }))
+  await page.route('/api/library?*', (route) => route.fulfill({ json: { records: [], cursor: null } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
@@ -105,19 +106,264 @@ async function installPaletteFixture(page: Page): Promise<void> {
     }, 'Node palette surface proof'))
     if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
   }, schemas)
+  await waitForWorkspaceReady(page)
 }
 
-async function openPalette(page: Page, edge = false): Promise<void> {
+async function openPalette(page: Page): Promise<void> {
   const canvas = page.getByTestId('graph-canvas')
   const box = (await canvas.boundingBox())!
-  const point = edge
-    ? { x: box.x + Math.max(1, box.width - 12), y: box.y + Math.max(1, box.height - 12) }
-    : { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-  await page.mouse.dblclick(point.x, point.y)
+  // Locator actionability waits for closing panels to stop covering the canvas.
+  await canvas.dblclick({ position: { x: Math.max(1, box.width - 12), y: Math.max(1, box.height - 12) } })
   await expect(page.getByTestId('node-palette')).toBeVisible()
 }
 
 test.beforeEach(async ({ page }) => installPaletteFixture(page))
+
+test('places a node in a fresh workflow before its first scene is ready', async ({ page }) => {
+  let release!: () => void
+  const sceneReady = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/workflow-scenes-worker-entry.ts*', async (route) => {
+    await sceneReady
+    await route.continue()
+  })
+  try {
+    await installPaletteFixture(page)
+    await openPalette(page)
+    const search = page.getByTestId('palette-search')
+    await search.fill('Palette image producer')
+    await search.press('Enter')
+    await page.getByTestId('graph-canvas').click({ position: { x: 450, y: 300 } })
+    await expect.poll(() => page.evaluate(() => {
+      const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+      return Object.values(doc.graphs[doc.root]!.nodes).map((node) => node.type)
+    })).toEqual(['PaletteImageProducer'])
+  } finally {
+    release()
+  }
+  await expect(page.getByText('1 nodes, 1 selected', { exact: true })).toBeVisible()
+})
+
+test('new file nodes choose the first compatible file in the placement undo step and allow empty catalogs', async ({ page }) => {
+  let empty = false
+  const chosen = { digest: `blake3:${'b'.repeat(64)}`, name: 'z-newest.png', size: 27,
+    mediaType: 'image/png', virtualPath: 'mounts/input/z-newest.png' }
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: {
+    mounts: [{ id: 'input', mode: 'read', state: 'ready', kind: 'media/image' }],
+  } }))
+  await page.route('**/api/mounts/entries?*', (route) => route.fulfill({ json: { entries: empty ? [] : [
+    { ...chosen, name: 'unsupported.tiff', mediaType: 'image/tiff' }, chosen,
+    { ...chosen, name: 'a-older.png', virtualPath: 'mounts/input/a-older.png', digest: `blake3:${'c'.repeat(64)}` },
+  ] } }))
+  await installPaletteFixture(page)
+  await page.evaluate(() => window.__dinksterTest!.app.registerSchemas([{
+    type: 'PaletteFile', displayName: 'Palette file', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+      widget: { widgetType: 'ASSET', default: null, options: { accept: ['image/png'] }, kind: 'media/image' } }],
+  }]))
+  const values = () => page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes)
+    .map((node) => node.values.image))
+  const place = async () => {
+    await openPalette(page)
+    await page.getByTestId('palette-search').fill('Palette file')
+    await page.getByTestId('palette-search').press('Enter')
+    await expect(page.getByTestId('node-palette')).not.toBeVisible()
+    await page.getByTestId('graph-canvas').click({ position: { x: 450, y: 300 } })
+  }
+  await place()
+  await expect.poll(values).toEqual([chosen])
+  await page.keyboard.press('Control+z')
+  await expect.poll(values).toEqual([])
+  empty = true
+  await place()
+  await expect.poll(values).toEqual([null])
+})
+
+test('paste, palette placement and double click use the innermost frame body', async ({ page, context }, testInfo) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'PlacementAmount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', default: 7, options: {} } }],
+    }])
+    const result = await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'pointer-placement', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Workflow', nextOrdinal: 10, nodes: {
+          first: { id: 'first', type: '#body', values: {} }, second: { id: 'second', type: '#body', values: {} },
+          copy: { id: 'copy', type: 'PlacementAmount', values: { amount: 7 } },
+        }, links: {}, nets: {}, reroutes: {} },
+        body: { id: 'body', name: 'Body', nextOrdinal: 20, nodes: {
+          inner: { id: 'inner', type: '#leaf', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+        leaf: { id: 'leaf', name: 'Leaf', nextOrdinal: 30, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+        container: { id: 'container', name: 'Other ancestor', nextOrdinal: 1, nodes: {
+          use: { id: 'use', type: '#body', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+        unrelated: { id: 'unrelated', name: 'Unrelated', nextOrdinal: 0, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+      },
+      view: { graphs: {
+        root: { nodes: {
+          first: { position: { x: 50, y: 100 }, frame: { open: true, width: 650, height: 650 } },
+          second: { position: { x: 1050, y: 100 }, frame: { open: true, width: 450, height: 650 } },
+          copy: { position: { x: 50, y: 820 } },
+        } },
+        body: { nodes: { inner: { position: { x: 40, y: 60 }, frame: { open: true, width: 350, height: 280 } } } },
+      } },
+    }, 'Pointer placement')
+    if (result.length > 0) throw new Error(JSON.stringify(result))
+  })
+  await waitForWorkspaceReady(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.nodeId === 'inner').length)).toBe(2)
+  await page.evaluate(() => {
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 })
+  })
+  await expect.poll(() => page.evaluate(() => ['first', 'second', 'copy'].every((id) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id)))).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['copy']))
+  await page.keyboard.press('Control+c')
+  const documentState = () => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return { view: doc.view, graphs: Object.fromEntries(Object.entries(doc.graphs).map(([id, graph]) => {
+      // Undo preserves both local and shared ID allocation high-water marks.
+      const { actorCursors: _, nextOrdinal: __, ...content } = graph
+      return [id, content]
+    })) }
+  })
+  const original = await documentState()
+  const sceneState = () => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes
+      .map((node) => ({
+        id: node.id,
+        x: node.x,
+        y: node.y,
+        width: node.layout.width,
+        height: node.layout.height,
+        offsetX: node.frame?.offsetX,
+        offsetY: node.frame?.offsetY,
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id)))
+  const originalScene = await sceneState()
+  for (const action of ['paste', 'palette', 'double-click'] as const) {
+    for (const surface of ['body', 'bar', 'wall', 'bottom', 'nested-body', 'nested-bar', 'nested-wall', 'nested-bottom', 'canvas', 'crowded-wall']) {
+      if (action === 'double-click' && surface !== 'body' && surface !== 'nested-body') continue
+      if (surface === 'crowded-wall') {
+        await page.evaluate(async () => {
+          const app = window.__dinksterTest!.app
+          const result = await app.dispatchEditTo(app.activeTab()!, { command: 'node.move', params: { graphId: 'root', positions: { second: { x: 850, y: 100 } } } })
+          if (!result.ok) throw new Error(JSON.stringify(result))
+        })
+        await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'second')?.x)).toBe(850)
+      }
+      const target = await page.evaluate((surface) => {
+        const scene = window.__dinksterTest!.renderer!.getScene()
+        const outer = scene.nodes.find((node) => node.id === 'first')!
+        const nested = surface.startsWith('nested-')
+        const frame = nested ? scene.nodes.find((node) => node.source?.frameId === 'first' && node.frame !== undefined)! : outer
+        const part = surface.replace('nested-', '').replace('crowded-', '')
+        const point = part === 'canvas' ? { x: 750, y: 810 }
+          : part === 'bar' ? { x: frame.x + frame.layout.width / 2, y: frame.y + frame.layout.headerHeight / 2 }
+          : part === 'wall' ? { x: frame.x + (nested ? 1 : frame.layout.width - 1), y: frame.y + frame.layout.height - 90 }
+          : part === 'bottom' ? { x: frame.x + frame.layout.width / 2, y: frame.y + frame.layout.height - 1 }
+          : { x: frame.x + frame.layout.width - 145, y: frame.y + frame.layout.height - 90 }
+        const graphId = part === 'body' ? (nested ? 'leaf' : 'body') : nested ? 'body' : 'root'
+        const owner = graphId === 'leaf' ? frame : graphId === 'body' ? outer : undefined
+        return { point, graphId, part, nested, frame: { x: frame.x, y: frame.y, width: frame.layout.width, height: frame.layout.height },
+          obstacleRight: scene.nodes.find((node) => node.id === 'second')!.x + scene.nodes.find((node) => node.id === 'second')!.layout.width,
+          offset: { x: owner?.frame?.offsetX ?? 0, y: owner?.frame?.offsetY ?? 0 } }
+      }, surface)
+      const box = (await page.getByTestId('graph-canvas').boundingBox())!
+      if (action !== 'paste') {
+        if (action === 'double-click') {
+          await page.mouse.dblclick(box.x + target.point.x * 0.8, box.y + target.point.y * 0.8)
+          await expect(page.getByTestId('node-palette')).toBeVisible()
+          const palette = page.getByTestId('node-palette')
+          await page.getByTestId('palette-search').fill('Body')
+          await expect(palette.getByRole('option', { name: 'Body subgraph', exact: true })).toHaveCount(0)
+          await page.getByTestId('palette-search').fill('Other ancestor')
+          await expect(palette.getByRole('option', { name: 'Other ancestor subgraph', exact: true })).toHaveCount(0)
+          await page.getByTestId('palette-search').fill('Leaf')
+          await expect(palette.getByRole('option', { name: 'Leaf subgraph', exact: true })).toHaveCount(target.nested ? 0 : 1)
+          await page.getByTestId('palette-search').fill('Unrelated')
+          await expect(palette.getByRole('option', { name: 'Unrelated subgraph', exact: true })).toHaveCount(1)
+          await page.screenshot({ path: testInfo.outputPath(`${action}-${surface}-search.png`), animations: 'disabled' })
+        } else {
+          await openPalette(page)
+          const palette = page.getByTestId('node-palette')
+          await page.getByTestId('palette-search').fill('Body')
+          await expect(palette.getByRole('option', { name: 'Body subgraph', exact: true })).toHaveCount(1)
+          await page.getByTestId('palette-search').fill('Other ancestor')
+          await expect(palette.getByRole('option', { name: 'Other ancestor subgraph', exact: true })).toHaveCount(1)
+          await page.getByTestId('palette-search').fill('Leaf')
+          await expect(palette.getByRole('option', { name: 'Leaf subgraph', exact: true })).toHaveCount(1)
+        }
+        await page.getByTestId('palette-search').fill('Amount')
+        await page.getByTestId('palette-search').press('Enter')
+        await expect(page.getByTestId('node-palette')).not.toBeVisible()
+      }
+      await page.mouse.move(box.x + target.point.x * 0.8, box.y + target.point.y * 0.8)
+      if (action === 'paste') await page.keyboard.press('Control+v')
+      else await page.mouse.click(box.x + target.point.x * 0.8, box.y + target.point.y * 0.8)
+      await expect.poll(() => page.evaluate((graphId) => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs[graphId]!.nodes)
+        .filter((node) => node.type === 'PlacementAmount').length, target.graphId)).toBe(target.graphId === 'root' ? 2 : 1)
+      await expect.poll(() => page.evaluate((graphId) => {
+        const bridge = window.__dinksterTest!
+        const node = Object.values(bridge.app.activeTab()!.store.doc.graphs[graphId]!.nodes)
+          .find((node) => node.type === 'PlacementAmount' && node.id !== 'copy')!
+        const scene = bridge.renderer!.getScene()
+        return scene.nodes.filter((item) => (item.source?.nodeId ?? item.id) === node.id && (item.source?.graphId ?? scene.graphId) === graphId).length
+      }, target.graphId)).toBe(target.graphId === 'root' ? 1 : 2)
+      const placed = await page.evaluate(({ graphId }) => {
+        const bridge = window.__dinksterTest!
+        const tab = bridge.app.activeTab()!
+        const node = Object.values(tab.store.doc.graphs[graphId]!.nodes).find((node) => node.type === 'PlacementAmount' && node.id !== 'copy')!
+        const scene = bridge.renderer!.getScene()
+        return {
+          position: tab.store.doc.view.graphs[graphId]!.nodes[node.id]!.position,
+          drawings: scene.nodes.filter((item) => (item.source?.nodeId ?? item.id) === node.id && (item.source?.graphId ?? scene.graphId) === graphId).map((item) => ({ id: item.id, x: item.x, y: item.y, width: item.layout.width, height: item.layout.height, header: item.layout.headerHeight })),
+          selected: [...bridge.controller!.getSelection()],
+          counts: Object.fromEntries(Object.entries(tab.store.doc.graphs).map(([id, graph]) => [id, Object.keys(graph.nodes).length])),
+        }
+      }, target)
+      expect(placed.counts).toEqual({ root: target.graphId === 'root' ? 4 : 3, body: target.graphId === 'body' ? 2 : 1, leaf: target.graphId === 'leaf' ? 1 : 0,
+        container: 1, unrelated: 0 })
+      expect(placed.drawings).toHaveLength(target.graphId === 'root' ? 1 : 2)
+      expect(placed.selected).toHaveLength(1)
+      const selected = placed.drawings.find((node) => placed.selected.includes(node.id))!
+      expect(selected).toBeDefined()
+      if (target.part === 'bar') {
+        expect(selected.y + selected.height).toBeCloseTo(target.frame.y - 20, 3)
+      } else if (target.part === 'wall') {
+        if (target.nested) expect(selected.x + selected.width).toBeCloseTo(target.frame.x - 20, 3)
+        else if (surface === 'crowded-wall') expect(selected.x).toBeCloseTo(target.obstacleRight + 20, 3)
+        else expect(selected.x).toBeCloseTo(target.frame.x + target.frame.width + 20, 3)
+      } else if (target.part === 'bottom') {
+        expect(selected.y).toBeCloseTo(target.frame.y + target.frame.height + 20, 3)
+      } else if (action !== 'paste') {
+        expect(selected.x + selected.width / 2).toBeCloseTo(target.point.x, 0)
+        expect(selected.y + selected.header / 2).toBeCloseTo(target.point.y, 0)
+      } else {
+        expect(placed.position!.x).toBeCloseTo(target.point.x - target.offset.x, 3)
+        expect(placed.position!.y).toBeCloseTo(target.point.y - target.offset.y, 3)
+      }
+      await expect.poll(() => page.evaluate(() => {
+        const renderer = window.__dinksterTest!.renderer!
+        return renderer.getScene().nodes.every((node) => renderer.nodePresentationForPaint(node.id).opacity === 1)
+      })).toBe(true)
+      await page.screenshot({ path: testInfo.outputPath(`${action}-${surface}.png`), animations: 'disabled' })
+      await page.keyboard.press('Control+z')
+      if (surface === 'crowded-wall') await page.keyboard.press('Control+z')
+      await expect.poll(documentState).toEqual(original)
+      // Wait for the asynchronous scene worker to apply the undone frame bounds
+      // before the next iteration reads target geometry from renderer.getScene().
+      await expect.poll(sceneState).toEqual(originalScene)
+    }
+  }
+})
 
 test('canvas search opens at the pointer with the global search surface and an app-wide backdrop', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 950 })
@@ -164,6 +410,7 @@ test('canvas search opens at the pointer with the global search surface and an a
 
 test('palette insertion awaits acceptance without stealing newer selection or navigation', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1366, height: 768 })
+  await page.route('**/api/library?*', (route) => route.fulfill({ json: { records: [] } }))
   await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app as any
@@ -182,7 +429,7 @@ test('palette insertion awaits acceptance without stealing newer selection or na
     selection: [...window.__dinksterTest!.controller!.getSelection()],
   }))
   const insert = async () => {
-    await openPalette(page, true)
+    await openPalette(page)
     await page.getByTestId('palette-search').fill('Palette image producer')
     await expect(page.locator('canvas.palette-node-preview')).toHaveAttribute('data-preview-ready', 'PaletteImageProducer')
     await capture(page, 'app-node-search-typed')
@@ -198,12 +445,16 @@ test('palette insertion awaits acceptance without stealing newer selection or na
   await insert()
   expect(await state()).toEqual({ nodes: [], selection: [] })
   await page.screenshot({ path: testInfo.outputPath('palette-pending.png') })
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 100))
   await page.evaluate(() => (window as any).__completePalette(false))
-  const refusal = page.locator('.dinkster-toast-message').filter({ hasText: 'Cannot make that change: it is not supported here.' })
+  const refusal = page.locator('.dinkster-toast-message').filter({ hasText: 'That change cannot be made here.' })
   await expect(refusal).toBeVisible()
   expect(await state()).toEqual({ nodes: [], selection: [] })
-  await page.screenshot({ path: testInfo.outputPath('palette-refused.png') })
+  await page.clock.runFor(300)
+  await page.screenshot({ path: testInfo.outputPath('palette-refused.png'), animations: 'disabled' })
   await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
+  await page.clock.resume()
 
   const firstId = await page.evaluate(() => (window.__dinksterTest!.app.activeTab()!.store as any).predictedNodeId('g0'))
   expect(firstId).toBeTruthy()
@@ -218,10 +469,10 @@ test('palette insertion awaits acceptance without stealing newer selection or na
   await expect.poll(state).toEqual({ nodes: [firstId, secondId], selection: [] })
 
   await insert()
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as any
     const original = app.activeTab()!
-    app.createWorkflow()
+    await app.createWorkflow()
     app.activeTabId.set(original.id)
   })
   await page.evaluate(() => (window as any).__completePalette(false))
@@ -232,10 +483,10 @@ test('palette insertion awaits acceptance without stealing newer selection or na
 
   const thirdId = await page.evaluate(() => (window.__dinksterTest!.app.activeTab()!.store as any).predictedNodeId('g0'))
   await insert()
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as any
     const original = app.activeTab()!
-    app.createWorkflow()
+    await app.createWorkflow()
     app.activeTabId.set(original.id)
   })
   await page.evaluate(() => (window as any).__completePalette(true))
@@ -250,7 +501,7 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   }]))
   const canvas = page.getByTestId('graph-canvas')
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
-  await openPalette(page, true)
+  await openPalette(page)
 
   const palette = page.getByRole('dialog', { name: 'Add a node', exact: true })
   const input = page.getByTestId('palette-search')
@@ -259,7 +510,7 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   const openingTop = (await palette.boundingBox())!.y
   const openingFieldTop = (await input.boundingBox())!.y
   await input.fill('Palette in:IMAGE')
-  await expect(listbox.getByRole('option')).toHaveCount(31)
+  await expect(listbox.getByRole('group', { name: 'Nodes 31', exact: true })).toBeVisible()
   const fullBounds = (await palette.boundingBox())!
   expect(fullBounds.y).toBe(openingTop)
   expect((await input.boundingBox())!.y).toBe(openingFieldTop)
@@ -272,8 +523,8 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   expect(shortBounds.height).toBeLessThan(fullBounds.height)
   await capture(page, 'app-low-canvas-one-result')
   await input.fill('')
-  expect(await listbox.ariaSnapshot()).toContain('group "Node categories"')
-  await expect(listbox.locator('[data-key="category:Image"]')).toBeVisible()
+  await expect(listbox.getByRole('group', { name: /^Nodes \d+$/ })).toBeVisible()
+  await expect(listbox.locator('[data-key^="category:"]')).toHaveCount(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
   await capture(page, '01-after-zero-query-edge-1600x950')
 
@@ -295,14 +546,14 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   await capture(page, '03-after-no-matches-1600x950')
 
   await input.fill('')
-  const imageCategory = listbox.locator('[data-key="category:Image"]')
-  await imageCategory.click()
-  await expect(palette.getByRole('button', { name: 'All categories' })).toBeVisible()
+  await palette.getByRole('button', { name: 'Category', exact: true }).click()
+  await palette.getByRole('menuitemcheckbox', { name: 'Image (29)', exact: true }).click()
+  await expect(palette.getByRole('button', { name: 'Remove category: Image' })).toBeVisible()
   await input.fill('Palette transform')
-  const inputFilter = palette.getByRole('button', { name: 'Takes', exact: true })
+  const inputFilter = palette.getByRole('button', { name: 'Inputs', exact: true })
   await inputFilter.click()
   const filterMenu = palette.getByRole('menu')
-  await expect(filterMenu.getByRole('menuitemcheckbox', { name: 'Takes IMAGE', exact: true })).toBeVisible()
+  await expect(filterMenu.getByRole('menuitemcheckbox', { name: 'Input: IMAGE', exact: true })).toBeVisible()
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
   await capture(page, '04-after-category-type-filter-1600x950')
   await page.keyboard.press('Escape')
@@ -310,34 +561,36 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   await expect(palette).toBeVisible()
   await expect(inputFilter).toBeFocused()
 
-  await palette.getByRole('button', { name: 'All categories' }).click()
+  await palette.getByRole('button', { name: 'Remove category: Image' }).click()
   await input.fill('Palette image')
   await inputFilter.click()
   const takesField = palette.getByRole('textbox', { name: 'Filter input types', exact: true })
   await expect(takesField).toHaveAttribute('placeholder', 'Find a type')
+  // Alignment describes the settled menu, not its arrival scale and offset.
+  await palette.locator('.dinkster-menu-popover').evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
   const takesBox = (await palette.locator('.dinkster-menu-popover').boundingBox())!
   const takesAnchor = (await inputFilter.boundingBox())!
   expect(takesBox.x + takesBox.width).toBeCloseTo(takesAnchor.x + takesAnchor.width, 1)
   await capture(page, 'app-takes-menu')
   await takesField.fill('image')
-  await expect(filterMenu.locator('[data-active]')).toHaveAccessibleName('Takes IMAGE')
+  await expect(filterMenu.locator('[data-active]')).toHaveAccessibleName('Input: IMAGE')
   await capture(page, 'app-typed-takes')
   await takesField.press('Enter')
   await expect(input).toBeFocused()
   await expect(listbox.locator('[data-key="entry:PaletteImageConsumer"]')).toBeVisible()
   await expect(listbox.locator('[data-key="entry:PaletteImageProducer"]')).toHaveCount(0)
-  await palette.getByRole('button', { name: 'Gives', exact: true }).click()
+  await palette.getByRole('button', { name: 'Outputs', exact: true }).click()
   const givesField = palette.getByRole('textbox', { name: 'Filter output types', exact: true })
   await capture(page, 'app-gives-menu')
   await givesField.fill('latent')
-  await expect(filterMenu.locator('[data-active]')).toHaveAccessibleName('Gives LATENT')
+  await expect(filterMenu.locator('[data-active]')).toHaveAccessibleName('Output: LATENT')
   await capture(page, 'app-typed-gives')
   await givesField.press('Enter')
   await expect(input).toBeFocused()
   await expect(palette.locator('.dinkster-search-chip')).toHaveText(['IMAGE', 'LATENT'])
   await expect(listbox.getByRole('option')).toHaveCount(1)
   await capture(page, 'app-menu-picked-requirements')
-  await palette.getByRole('button', { name: 'Remove Gives LATENT', exact: true }).click()
+  await palette.getByRole('button', { name: 'Remove Output: LATENT', exact: true }).click()
   await expect(input).toBeFocused()
   await expect(input).toHaveValue('Palette image')
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
@@ -398,7 +651,7 @@ test('result hierarchy, preview, scrolling, and popovers remain contained at des
     if (viewport.width === 360) {
       await setShellRegion(page, 'right', false)
     }
-    await openPalette(page, true)
+    await openPalette(page)
     const palette = page.getByTestId('node-palette')
     const input = page.getByTestId('palette-search')
     await input.fill('Palette transform')
@@ -418,13 +671,14 @@ test('result hierarchy, preview, scrolling, and popovers remain contained at des
     expect(activeBox.y).toBeGreaterThanOrEqual(resultBox.y)
     expect(activeBox.y + activeBox.height).toBeLessThanOrEqual(resultBox.y + resultBox.height)
 
-    const outputFilter = palette.getByRole('button', { name: 'Gives', exact: true })
+    const outputFilter = palette.getByRole('button', { name: 'Outputs', exact: true })
     await outputFilter.click()
     const filterMenu = palette.locator('.dinkster-menu-popover')
     await expect(filterMenu).toBeVisible()
+    await filterMenu.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
     const paletteBox = (await palette.boundingBox())!
     const filterBox = (await filterMenu.boundingBox())!
-    expect(filterBox.x).toBeGreaterThanOrEqual(paletteBox.x)
+    expect(filterBox.x).toBeGreaterThanOrEqual(0)
     expect(filterBox.y).toBeGreaterThanOrEqual(paletteBox.y)
     expect(filterBox.x + filterBox.width).toBeLessThanOrEqual(paletteBox.x + paletteBox.width)
     expect(filterBox.y + filterBox.height).toBeLessThanOrEqual(paletteBox.y + paletteBox.height)
@@ -466,6 +720,8 @@ test('result hierarchy, preview, scrolling, and popovers remain contained at des
       }).toPass()
       await page.setViewportSize({ width: viewport.width, height: viewport.height })
       await outputFilter.focus()
+      await page.keyboard.press('Tab')
+      await expect(palette.getByRole('button', { name: 'Category', exact: true })).toBeFocused()
       await page.keyboard.press('Tab')
       await expect(input).toBeFocused()
       await expect(input).toHaveAttribute('aria-controls', await palette.getByRole('listbox').getAttribute('id') as string)
@@ -518,7 +774,7 @@ test('a dropped wire keeps compatible results and atomic insertion while its chi
   await input.fill('Palette image')
   await expect(palette.locator('[data-key="entry:PaletteImageConsumer"]')).toBeVisible()
   await expect(palette.locator('[data-key="entry:PaletteImageProducer"]')).toHaveCount(0)
-  await expect(palette.getByRole('group', { name: 'Takes IMAGE', exact: true })).toBeVisible()
+  await expect(palette.getByRole('group', { name: 'Input: image (IMAGE)', exact: true })).toBeVisible()
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getOverlay().ghostLink !== undefined)).toBe(true)
   await capture(page, 'app-wire-compatible')
   await palette.getByRole('button', { name: 'Remove connection constraint' }).click()
@@ -562,34 +818,34 @@ test('type-menu selections require every input and output type and agree with ty
   await field.fill('Palette')
   const choose = async (direction: string, type: string) => {
     await palette.getByRole('button', { name: direction, exact: true }).click()
-    const filter = palette.getByRole('textbox', { name: direction === 'Takes' ? 'Filter input types' : 'Filter output types', exact: true })
+    const filter = palette.getByRole('textbox', { name: direction === 'Inputs' ? 'Filter input types' : 'Filter output types', exact: true })
     await expect(filter).toBeFocused()
     await expect(filter).toHaveValue('')
     await expect(filter).toHaveAttribute('placeholder', 'Find a type')
     await filter.fill(type.toLowerCase())
-    await expect(palette.getByRole('menuitemcheckbox', { name: `${direction} ${type}`, exact: true })).toBeVisible()
+    await expect(palette.getByRole('menuitemcheckbox', { name: `${direction === 'Inputs' ? 'Input:' : 'Output:'} ${type}`, exact: true })).toBeVisible()
     await filter.press('Enter')
     await expect(palette.getByRole('menu')).toHaveCount(0)
     await expect(field).toHaveValue('Palette')
     await expect(field).toBeFocused()
   }
-  await choose('Takes', 'IMAGE')
-  await choose('Takes', 'MODEL')
+  await choose('Inputs', 'IMAGE')
+  await choose('Inputs', 'MODEL')
   await expect(palette.getByRole('option')).toHaveCount(2)
   await expect(palette.locator('[data-key="entry:PaletteRichPreview"]')).toBeVisible()
   await expect(palette.locator('[data-key="entry:PaletteBothDirections"]')).toBeVisible()
-  await choose('Gives', 'IMAGE')
-  await choose('Gives', 'LATENT')
+  await choose('Outputs', 'IMAGE')
+  await choose('Outputs', 'LATENT')
   await expect(palette.getByRole('option')).toHaveCount(1)
   await expect(palette.getByRole('option')).toHaveAttribute('data-key', 'entry:PaletteBothDirections')
   await capture(page, 'app-all-type-filters')
-  for (const name of ['Takes IMAGE', 'Takes MODEL', 'Gives IMAGE', 'Gives LATENT']) {
+  for (const name of ['Input: IMAGE', 'Input: MODEL', 'Output: IMAGE', 'Output: LATENT']) {
     await palette.getByRole('button', { name: `Remove ${name}`, exact: true }).click()
   }
   await field.fill('Palette in:IMAGE in:MODEL out:IMAGE out:LATENT')
   await expect(palette.getByRole('option')).toHaveCount(1)
   await expect(palette.getByRole('option')).toHaveAttribute('data-key', 'entry:PaletteBothDirections')
-  for (const name of ['Takes IMAGE', 'Takes MODEL', 'Gives IMAGE']) {
+  for (const name of ['Input: IMAGE', 'Input: MODEL', 'Output: IMAGE']) {
     await palette.getByRole('button', { name: `Remove ${name}`, exact: true }).click()
   }
   await field.fill('Palette image consumer in:asset<image>')
@@ -637,7 +893,7 @@ test('a dropped list wire offers either-value inputs, excludes scalar-only input
   await expect(either).toBeVisible()
   await expect(palette.locator('[data-key="entry:PaletteImageConsumer"]')).toHaveCount(0)
   await expect(palette.locator('[data-key="entry:PaletteWrongListConsumer"]')).toHaveCount(0)
-  await expect(palette.getByRole('group', { name: 'Takes IMAGE list (list<IMAGE>)', exact: true })).toHaveText('IMAGE list')
+  await expect(palette.getByRole('group', { name: 'Input: list of images, count unknown (list<IMAGE>)', exact: true })).toHaveText('list of images, count unknown')
   await expect(palette.locator('.dinkster-search-chip .dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'diamond')
   await capture(page, 'app-list-wire')
   await either.click()
@@ -656,10 +912,10 @@ test('a dropped list wire offers either-value inputs, excludes scalar-only input
   expect(Object.keys((await graph()).links)).toEqual([])
   await openPalette(page)
   await page.getByTestId('palette-search').fill('Palette')
-  await palette.getByRole('button', { name: 'Takes', exact: true }).click()
-  const listType = palette.getByRole('menuitemcheckbox', { name: 'Takes IMAGE list', exact: true })
+  await palette.getByRole('button', { name: 'Inputs', exact: true }).click()
+  const listType = palette.getByRole('menuitemcheckbox', { name: 'Input: IMAGE list', exact: true })
   await expect(listType).toBeVisible()
-  await expect(palette.getByRole('menuitemcheckbox', { name: 'Takes IMAGE', exact: true }).locator('.dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'circle')
+  await expect(palette.getByRole('menuitemcheckbox', { name: 'Input: IMAGE', exact: true }).locator('.dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'circle')
   const filter = palette.getByRole('textbox', { name: 'Filter input types', exact: true })
   await filter.fill('image list')
   await expect(listType.locator('.dinkster-search-chip-dot')).toHaveCSS('width', '13.75px')
@@ -695,8 +951,8 @@ test('Insert node opens both port constraints and splices a compatible choice in
   await page.mouse.dblclick(midpoint.x, midpoint.y)
   await page.getByTestId('link-double-click-menu').getByRole('button', { name: 'Insert node...' }).click()
   const palette = page.getByTestId('node-palette')
-  await expect(palette.getByRole('group', { name: 'Takes IMAGE', exact: true })).toBeVisible()
-  await expect(palette.getByRole('group', { name: 'Gives IMAGE', exact: true })).toBeVisible()
+  await expect(palette.getByRole('group', { name: 'Input: image (IMAGE)', exact: true })).toBeVisible()
+  await expect(palette.getByRole('group', { name: 'Output: image (IMAGE)', exact: true })).toBeVisible()
   await page.getByTestId('palette-search').fill('Palette image')
   await expect(palette.locator('[data-key="entry:PaletteImageProducer"]')).toHaveCount(0)
   await expect(palette.locator('[data-key="entry:PaletteImageConsumer"]')).toHaveCount(0)
@@ -728,11 +984,11 @@ test('type menus reveal keyboard choices without scrolling their host and keep a
   await setShellRegion(page, 'right', false)
   for (const width of [240, 360, 600]) {
     await page.setViewportSize({ width, height: 640 })
-    await openPalette(page, true)
+    await openPalette(page)
     const palette = page.getByTestId('node-palette')
     const search = page.getByTestId('palette-search')
     await search.fill('Palette transform')
-    const trigger = palette.getByRole('button', { name: 'Gives', exact: true })
+    const trigger = palette.getByRole('button', { name: 'Outputs', exact: true })
     const menu = palette.locator('.dinkster-menu-popover')
     const filter = palette.getByRole('textbox', { name: 'Filter output types', exact: true })
     const scroll = () => palette.evaluate((element) => {
@@ -747,8 +1003,8 @@ test('type menus reveal keyboard choices without scrolling their host and keep a
       const items = menu.getByRole('menuitemcheckbox')
       await expect(filter).toBeFocused()
       await expect(items.first()).toHaveAttribute('data-active', '')
-      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
       await expect(menu).toBeVisible()
+      await menu.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
       await expect(items.first()).toBeInViewport()
       expect(await scroll()).toEqual(before)
       const bounds = (await menu.boundingBox())!

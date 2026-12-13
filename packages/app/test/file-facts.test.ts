@@ -20,10 +20,14 @@ it('shares held decoded answers, remains unknown while loading and discards reti
   const second = provider.ensure(digest)
   await admitted
   expect(provider.read(digest)).toBeUndefined()
+  expect(provider.isReading(digest)).toBe(true)
+  expect(provider.retryUnknown()).toBe(false)
   provider.reset()
   complete({ digest, metadata: { facts: { width: 99 } } })
   await Promise.all([first, second])
   expect(provider.read(digest)).toBeUndefined()
+  expect(provider.displayRead(digest)).toBeUndefined()
+  expect(provider.isReading(digest)).toBe(false)
   admitted = new Promise<void>((resolve) => { started = resolve })
   const current = provider.ensure(digest)
   await admitted
@@ -31,15 +35,33 @@ it('shares held decoded answers, remains unknown while loading and discards reti
     factsError: 'This video is stored turned 45 degrees; its width and height are unknown.' } })
   await current
   expect(provider.read(digest)).toEqual({ frames: 7, fps: 25, duration: 0.28 })
+  expect(provider.isReading(digest)).toBe(false)
   expect(provider.read(digest)?.width).toBeUndefined()
   expect(provider.reason(digest)).toContain('45 degrees')
+  expect(provider.retryUnknown()).toBe(false)
   await provider.ensure(digest)
   expect(reads).toBe(2)
+  provider.reset(false, true)
+  expect(provider.read(digest)).toBeUndefined()
+  expect(provider.snapshot()(digest)).toBeUndefined()
+  expect(provider.displayRead(digest)).toEqual({ frames: 7, fps: 25, duration: 0.28 })
+  expect(provider.displayRead(`blake3:${'b'.repeat(64)}`)).toBeUndefined()
+  provider.reset(true, true)
+  admitted = new Promise<void>((resolve) => { started = resolve })
+  const refreshed = provider.ensure(digest)
+  await admitted
+  expect(provider.read(digest)).toBeUndefined()
+  expect(provider.displayRead(digest)?.frames).toBe(7)
+  complete({ digest, metadata: { facts: { frames: 0 } } })
+  await refreshed
+  expect(provider.read(digest)).toEqual({ frames: 0 })
+  expect(provider.displayRead(digest)).toEqual({ frames: 0 })
   provider.reset(false)
   expect(provider.read(digest)).toBeUndefined()
+  expect(provider.displayRead(digest)).toBeUndefined()
   expect(provider.reason(digest)).toBeUndefined()
   await provider.ensure(digest)
-  expect(reads).toBe(2)
+  expect(reads).toBe(3)
 })
 
 it('keeps unsupported facts unknown and records refusal or mismatched metadata without publishing numbers', async () => {
@@ -59,4 +81,50 @@ it('keeps unsupported facts unknown and records refusal or mismatched metadata w
   await provider.ensure(digest)
   expect(provider.read(digest)).toBeUndefined()
   expect(provider.reason(digest)).toContain('could not read this file')
+  expect(provider.retryUnknown()).toBe(true)
+  answer = { digest, metadata: { facts: { width: 127 } } }
+  await provider.ensure(digest)
+  expect(provider.read(digest)).toEqual({ width: 127 })
+  expect(provider.reason(digest)).toBeUndefined()
+})
+
+it('retries one failed file without losing other facts or duplicating an in-flight read', async () => {
+  const other = `blake3:${'b'.repeat(64)}`
+  let complete!: (answer: unknown) => void
+  let started!: () => void
+  const admitted = new Promise<void>((resolve) => { started = resolve })
+  let failed = false
+  const provider = new FileFacts(async (key) => {
+    if (key === other) return { digest: other, metadata: { facts: { frames: 19 } } }
+    if (!failed) { failed = true; throw new Error('File could not be read.') }
+    started()
+    return new Promise((resolve) => { complete = resolve })
+  })
+  provider.reset(true)
+  await Promise.all([provider.ensure(digest), provider.ensure(other)])
+  expect(provider.read(digest)).toBeUndefined()
+  expect(provider.reason(digest)).toContain('could not be read')
+  expect(provider.isReading(digest)).toBe(false)
+  const observed: boolean[] = []
+  const unsubscribe = provider.generation.subscribe(() => observed.push(provider.isReading(digest)))
+  const retry = provider.retry(digest)
+  const concurrent = provider.retry(digest)
+  expect(concurrent).toBe(retry)
+  await admitted
+  expect(provider.isReading(digest)).toBe(true)
+  expect(provider.read(digest)).toBeUndefined()
+  expect(provider.reason(digest)).toBeUndefined()
+  expect(provider.read(other)).toEqual({ frames: 19 })
+  expect(provider.retryUnknown()).toBe(false)
+  complete({ digest, metadata: { facts: { frames: 0 } } })
+  await retry
+  expect(provider.isReading(digest)).toBe(false)
+  expect(provider.read(digest)).toEqual({ frames: 0 })
+  expect(provider.reason(digest)).toBeUndefined()
+  expect(observed).toEqual([true, false])
+  unsubscribe()
+  provider.reset(false)
+  await provider.retry(digest)
+  expect(provider.isReading(digest)).toBe(false)
+  expect(provider.read(digest)).toBeUndefined()
 })

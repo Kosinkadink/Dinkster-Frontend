@@ -20,8 +20,10 @@ import {
   type GraphDef,
   type NodeSchema,
   type NodeProgress,
+  type WorkflowDocument,
 } from '@dinkster/core'
 import { deriveCompanions, liveExactnessFor } from '../src/companion-display.js'
+import { displayCompanionSources } from '../src/display-companion-sources.js'
 
 const port = (node: string, portId: string) => ({ node: asNodeId(node), port: asPortId(portId) })
 const tap = (node: string, inputId: string) => ({ node: asNodeId(node), tap: asPortId(inputId) })
@@ -55,6 +57,113 @@ const done = (outputs?: NodeProgress['outputs']): NodeProgress => ({
 })
 
 describe('deriveCompanions: literals', () => {
+
+  it('shows a chosen video frame count downstream before a run and follows the frame choice', () => {
+    const schema: NodeSchema = {
+      type: 'VideoCount', displayName: 'Video count', category: '', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+          widget: { widgetType: 'ASSET', options: {} } },
+        { kind: 'choice', id: 'pick', required: true, default: 'all', shared: [],
+          options: [{ key: 'all', rows: [] }, { key: 'third', rows: [] }] },
+        { kind: 'output', id: 'count', type: { kind: 'concrete', name: 'INT' },
+          mirror: { formula: "ceil(frames(file) / 3) if pick == 'third' else frames(file)" } },
+      ],
+    }
+    const digest = `blake3:${'a'.repeat(64)}`
+    let def = graph({ id: 'root', nodes: {
+      source: { ...node('source'), type: schema.type, values: {
+        file: { digest, name: 'clip.mp4', size: 13504, mediaType: 'video/mp4', virtualPath: 'clip.mp4' },
+      }, dynamic: { pick: { selected: 'third' } } },
+      consumer: node('consumer'),
+    }, links: { count: link('count', port('source', 'count'), port('consumer', 'steps')) } })
+    const display = (frames: number | undefined) => {
+      const result = displayCompanionSources({ document: undefined, def, instancePath: undefined,
+        schemas: new Map([[schema.type, schema]]), automaticValues: undefined, mirrorPreviews: true },
+      (query) => query.method === 'file' && query.args[0] === digest && frames !== undefined ? { frames } : undefined)
+      return deriveCompanions({ def, frozen: false, sourceSnapshot: { ...result, pending: false },
+        estimates: result.estimates }).companions.consumer?.steps
+    }
+    expect(display(undefined)).toBeUndefined()
+    expect(display(217)).toEqual({ value: 73, state: 'estimate' })
+    def = { ...def, nodes: { ...def.nodes, source: { ...def.nodes.source!, dynamic: { pick: { selected: 'all' } } } } }
+    expect(display(217)).toEqual({ value: 217, state: 'estimate' })
+    expect(display(undefined)).toBeUndefined()
+  })
+
+  it('shows known inputs and field outputs through nested walls without mixing linked uses', () => {
+    const schema: NodeSchema = {
+      type: 'Int', displayName: 'Int', category: '', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: true,
+          widget: { widgetType: 'INT', options: {}, default: 0 } },
+        { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' }, knownValue: { input: 'value' } },
+      ],
+    }
+    const int = (id: string, value: number) => ({ ...node(id), type: 'Int', values: { value } })
+    const use = (id: string, type: string, value: number) => ({ ...node(id), type, values: { value } })
+    const doc = {
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'wall-values', root: 'root', view: { graphs: {} },
+      graphs: {
+        root: graph({ id: 'root', nodes: {
+          source: int('source', 113), other: int('other', 201), first: use('first', '#outer', 41), second: use('second', '#outer', 53),
+          sink: int('sink', 83), peer: int('peer', 9),
+          repeat: { ...use('repeat', '#leaf', 67), region: { kind: 'repeat', countPort: 'times' }, values: { times: 3 } },
+        }, links: {
+          incoming: link('incoming', port('source', 'out'), port('first', 'value')),
+          otherWire: link('otherWire', port('other', 'out'), port('second', 'value')),
+          outgoing: link('outgoing', port('first', 'result'), port('sink', 'value')),
+          peerWire: link('peerWire', port('second', 'result'), port('peer', 'value')),
+          times: link('times', port('source', 'out'), port('repeat', 'times')),
+        } }),
+        outer: { ...graph({ id: 'outer', nodes: { inner: use('inner', '#leaf', 29) } }), boundary: { body: [
+          { kind: 'input', id: 'value', binds: { kind: 'port', node: 'inner', port: 'value' }, promoted: true },
+          { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'result' } },
+        ] } },
+        leaf: { ...graph({ id: 'leaf', nodes: { value: int('value', 67) } }), boundary: { body: [
+          { kind: 'input', id: 'value', binds: { kind: 'port', node: 'value', port: 'value' }, promoted: true },
+          { kind: 'output', id: 'result', binds: { kind: 'widgetTap', node: 'value', tap: 'value' } },
+        ] } },
+      },
+    } as unknown as WorkflowDocument
+    const schemas = new Map([['Int', schema]])
+    const display = (id: string, instancePath: readonly string[]) => {
+      const def = doc.graphs[id]!
+      const result = displayCompanionSources({ document: doc, def, instancePath, schemas, automaticValues: new Map() })
+      return deriveCompanions({ def, frozen: false, sourceSnapshot: { ...result, pending: false } }).companions
+    }
+    expect(display('root', [])).toMatchObject({
+      first: { value: { value: 113 } }, sink: { value: { value: 113 } },
+      peer: { value: { value: 201 } }, repeat: { times: { value: 113 } },
+    })
+    expect(display('outer', ['first']).inner?.value).toEqual({ value: 113 })
+    expect(display('leaf', ['first', 'inner']).value?.value).toEqual({ value: 113 })
+    expect(display('leaf', ['second', 'inner']).value?.value).toEqual({ value: 201 })
+    const root = doc.graphs['root']!
+    ;(root.nodes['source']!.values as Record<string, number>)['value'] = 127
+    expect(display('root', []).sink?.value).toEqual({ value: 127 })
+    expect(display('root', []).peer?.value).toEqual({ value: 201 })
+    Object.assign(root, { links: Object.fromEntries(Object.entries(root.links).filter(([id]) => id !== 'incoming')) })
+    expect(display('root', []).sink?.value).toEqual({ value: 41 })
+    expect(root.nodes['sink']!.values).toEqual({ value: 83 })
+  })
+
+  it('keeps prior companion values stale until the current source evaluation arrives', () => {
+    const def = graph({
+      id: 'root',
+      nodes: { source: { ...node('source'), values: { value: 7 } }, consumer: node('consumer') },
+      links: { l1: link('l1', tap('source', 'value'), port('consumer', 'steps')) },
+    })
+    const previous = deriveCompanions({ def, frozen: false })
+    const edited = { ...def, nodes: { ...def.nodes, source: { ...def.nodes.source!, values: { value: 13 } } } }
+    expect(deriveCompanions({ def: edited, frozen: false,
+      sourceSnapshot: { sources: previous.sources, pending: true },
+    }).companions.consumer?.steps).toEqual({ value: 7, stale: true })
+    const current = deriveCompanions({ def: edited, frozen: false })
+    expect(deriveCompanions({ def: edited, frozen: false,
+      sourceSnapshot: { sources: current.sources, pending: false },
+    }).companions.consumer?.steps).toEqual({ value: 13 })
+  })
 
   it.each([[0, 7], ['', 'changed']] as const)('keeps an unstored tap default %j and a later stored value in companion presentation', (fallback, stored) => {
     const def = graph({
@@ -139,29 +248,48 @@ describe('deriveCompanions: producers', () => {
   })
 
   it('several agreeing occurrences display the shared value', () => {
-    const { companions } = deriveCompanions({
-      def: producerGraph,
-      frozen: true,
-      execNodes: {
-        producer: done({ out: { typeId: 'INT', value: 42 } }),
-        'producer[1]': done({ out: { typeId: 'INT', value: 42 } }),
-      },
-      runtimeIdsOf: (id) => (id === 'producer' ? ['producer', 'producer[1]'] : [id]),
-    })
-    expect(companions['consumer']?.['steps']).toEqual({ value: 42 })
+    for (const value of [
+      42,
+      [4, 19, 8],
+      [
+        [4, 19, 8],
+        [8, 4],
+      ],
+      [],
+    ]) {
+      const { companions } = deriveCompanions({
+        def: producerGraph,
+        frozen: true,
+        execNodes: {
+          producer: done({ out: { typeId: 'INT', value } }),
+          'producer[1]': done({ out: { typeId: 'INT', value: structuredClone(value) } }),
+        },
+        runtimeIdsOf: (id) => (id === 'producer' ? ['producer', 'producer[1]'] : [id]),
+      })
+      expect(companions['consumer']?.['steps']).toEqual({ value })
+    }
   })
 
   it('disagreeing occurrences abstain (ambiguous value never presented as exact)', () => {
-    const { companions } = deriveCompanions({
-      def: producerGraph,
-      frozen: true,
-      execNodes: {
-        producer: done({ out: { typeId: 'INT', value: 42 } }),
-        'producer[1]': done({ out: { typeId: 'INT', value: 43 } }),
-      },
-      runtimeIdsOf: (id) => (id === 'producer' ? ['producer', 'producer[1]'] : [id]),
-    })
-    expect(companions['consumer']).toBeUndefined()
+    for (const [first, second] of [
+      [42, 43],
+      [
+        [4, 19, 8],
+        [4, 8, 19],
+      ],
+      [[], [4]],
+    ]) {
+      const { companions } = deriveCompanions({
+        def: producerGraph,
+        frozen: true,
+        execNodes: {
+          producer: done({ out: { typeId: 'INT', value: first! } }),
+          'producer[1]': done({ out: { typeId: 'INT', value: second! } }),
+        },
+        runtimeIdsOf: (id) => (id === 'producer' ? ['producer', 'producer[1]'] : [id]),
+      })
+      expect(companions['consumer']).toBeUndefined()
+    }
   })
 })
 

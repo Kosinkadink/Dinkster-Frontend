@@ -7,9 +7,10 @@
  * Elaboration never sees solved types - nothing here constructs any.
  */
 import { describe, expect, it } from 'vitest'
-import type { GraphDef } from '../src/format/document.js'
-import { asNodeId } from '../src/ids.js'
-import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY, inGoneMember, lookupSitesOf, type Connectivity, type LookupAnswerState } from '../src/schema/elaborate.js'
+import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
+import { asGraphDefId, asLineageId, asNodeId } from '../src/ids.js'
+import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, ElaborationMemory, EMPTY_CONNECTIVITY, inGoneMember, lookupAnswerFits, lookupSitesOf, type Connectivity, type FormulaContext, type LookupAnswerState } from '../src/schema/elaborate.js'
+import { UNKNOWN } from '../src/mirror/formula.js'
 import { checkBody, initialDynamicStateOf } from '../src/schema/body.js'
 import { resolveWidgetRepresentation } from '../src/schema/model.js'
 import type { BodyRow, ChoiceSpec, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeChoiceSpec } from '../src/schema/model.js'
@@ -192,6 +193,21 @@ describe('static schemas', () => {
     expect(strength.origin).toEqual({ kind: 'static' })
     expect(strength.apiName).toBe('strength')
     expect(strength.spec.section).toBe('adv')
+  })
+
+  it('keeps a choice output address when its selected type changes', () => {
+    const image = output('images')
+    const list = output('images', 'IMAGE', { type: { kind: 'list', element: image.type } })
+    const schema = schemaOf([choiceOf('as', [
+      { key: 'list', rows: [list] },
+      { key: 'batch', rows: [image] },
+    ])])
+    checkBody(schema.body)
+    for (const [selected, type] of [['list', list.type], ['batch', image.type]] as const) {
+      const active = elaborateInterface(schema, { values: {}, dynamic: { as: { selected } } })
+      expect(elabOutputsOf(active).map((row) => [row.address.port, row.spec.type])).toEqual([['as.images', type]])
+    }
+    expect(() => checkBody([choiceOf('as', [{ key: 'batch', rows: [image, image] }])])).toThrow('declared twice')
   })
 
   it('censuses every option of a choice, including a shared row two options use, without changing the active interface', () => {
@@ -543,6 +559,29 @@ describe('groups of records', () => {
 // ---------------------------------------------------------------------------
 
 describe('choices', () => {
+  it('keeps one output address while a choice switches between list and batch', () => {
+    const batch = output('result')
+    const list = output('result', 'IMAGE', { type: { kind: 'list', element: batch.type } })
+    const schema = schemaOf([choiceOf('mode', [
+      { key: 'list', rows: [list] },
+      { key: 'batch', rows: [batch] },
+    ])])
+    checkBody(schema.body)
+    for (const [selected, expected] of [['list', list.type], ['batch', batch.type]] as const) {
+      const effective = elaborateInterface(schema, { values: {}, dynamic: { mode: { selected } } })
+      expect(effective.diagnostics).toEqual([])
+      expect(elabOutputsOf(effective).map((item) => [item.address.port, item.spec.type])).toEqual([
+        ['mode.result', expected],
+      ])
+    }
+    expect(() => checkBody([choiceOf('mode', [
+      { key: 'list', rows: [list, batch] },
+    ])])).toThrow('declared twice')
+    expect(() => checkBody([choiceOf('mode', [
+      { key: 'list', rows: [list] },
+    ], { shared: [batch] })])).toThrow('declared twice')
+  })
+
   const modes = choiceOf('mode', [
     { key: 'simple', rows: [{ kind: 'use', id: 'strength' }] },
     { key: 'advanced', rows: [{ kind: 'use', id: 'strength' }, socketInput('mask', 'MASK')] },
@@ -581,6 +620,15 @@ describe('choices', () => {
     }
   })
 
+  it('a save target the node did not name reads as save to, and a named one keeps its name', () => {
+    const e = elaborateInterface(schemaOf([
+      socketInput('target', 'SAVE_TARGET'),
+      socketInput('backup', 'SAVE_TARGET', { displayName: 'Backup' }),
+      socketInput('target_name', 'STRING'),
+    ]), { values: {}, dynamic: {} })
+    expect(elabInputsOf(e).map((i) => i.spec.displayName)).toEqual(['save to', 'Backup', 'target name'])
+  })
+
   it('a stored option the pack no longer has is no pick: a required choice shows its start option', () => {
     const e = elaborateInterface(schemaOf([modes]), { values: { 'mode.mask': 4 }, dynamic: { mode: { selected: 'gone' } } })
     expect(e.diagnostics.map((d) => [d.code, d.severity, d.data])).toEqual([
@@ -593,6 +641,22 @@ describe('choices', () => {
     expect(none.diagnostics.map((d) => [d.code, d.data])).toEqual([['elab.combo.removedOption', { construct: 'mode', selected: null, removed: 'gone', row: 'mode' }]])
     expect(none.diagnostics[0]!.message).toContain("option 'gone' of 'mode' is no longer in the pack. It is now none.")
     expect(elabInputsOf(none).map((input) => input.address.port)).toEqual(['mode'])
+  })
+
+  it('draws a required choice of exactly off and on as the on/off switch, true for on', () => {
+    const frames = choiceOf('frames', [{ key: 'on', rows: [intInput('count')] }, { key: 'off', rows: [] }], { default: 'off' })
+    const on = elaborateInterface(schemaOf([frames]), { values: {}, dynamic: { frames: { selected: 'on' } } })
+    expect(elabInputsOf(on).map((input) => input.address.port)).toEqual(['frames', 'frames.count'])
+    expect(elabInputsOf(on)[0]).toMatchObject({
+      origin: { kind: 'selector', construct: 'frames', selected: 'on' },
+      derivedValue: true,
+      spec: { type: { kind: 'concrete', name: 'BOOLEAN' }, widget: { widgetType: 'BOOLEAN', options: { labelOn: 'on', labelOff: 'off' }, default: false } },
+    })
+    const off = elaborateInterface(schemaOf([frames]), { values: {}, dynamic: { frames: { selected: 'off' } } })
+    expect(elabInputsOf(off).map((input) => [input.address.port, input.derivedValue])).toEqual([['frames', false]])
+    // An optional off/on choice may be none, which a switch cannot show.
+    const optional = elaborateInterface(schemaOf([choiceOf('frames', frames.options, { required: false })]), { values: {}, dynamic: {} })
+    expect(elabInputsOf(optional)[0]!.spec.widget?.widgetType).toBe('COMBO')
   })
 
   it('shows the declared start option for a required choice with nothing stored; a run refuses it', () => {
@@ -680,13 +744,13 @@ describe('type choices', () => {
     expect(cleared.diagnostics).toEqual([])
     expect(elabInputsOf(cleared)).toHaveLength(1)
     expect(elabInputsOf(cleared)[0]).toMatchObject({
-      address: { port: 'source' }, spec: { optional: false, type: { kind: 'union', names: ['STRING', 'INT'] } },
+      address: { port: 'source' }, spec: { optional: false, type: { kind: 'concrete', name: 'STRING' } },
       origin: { kind: 'slot', construct: 'source', variants: [
         { key: 'text', type: { kind: 'concrete', name: 'STRING' } },
         { key: 'integer', type: { kind: 'concrete', name: 'INT' } },
       ] },
     })
-    expect(elabInputsOf(cleared)[0]!.apiName).toBeUndefined()
+    expect(elabInputsOf(cleared)[0]!.apiName).toBe('source')
     const run = elaborateInterface(schemaOf([required]), { values: { source: 7 }, dynamic: { source: {} } }, EMPTY_CONNECTIVITY, { promoteGhosts: false })
     expect(run.diagnostics).toContainEqual(expect.objectContaining({ severity: 'error', code: 'prompt.missing_dynamic_choice' }))
 
@@ -755,7 +819,7 @@ describe('type choices', () => {
     expect(elabInputsOf(hidden)).toHaveLength(1)
   })
 
-  it('the chosen variant adds its rows at <slot>.<row> only while connected or valued', () => {
+  it('the chosen variant keeps its rows visible on disconnect but omits unwired optional inputs from a run', () => {
     const e = elaborateInterface(schemaOf([specialized()]), { values: {}, dynamic: { model: { selected: 'lora' } } }, connectedInputs('model'))
     expect(elabInputsOf(e).map((i) => [i.address.port, i.apiName])).toEqual([
       ['model', 'model'], ['model.shared', 'model.shared'], ['model.weight', 'model.weight'],
@@ -765,7 +829,7 @@ describe('type choices', () => {
     const schema = schemaOf([specialized()])
     const node = { values: { 'model.shared': 3, 'model.weight': 7 }, dynamic: { model: { selected: 'lora' } } }
     const disconnected = elaborateInterface(schema, node)
-    expect(elabInputsOf(disconnected).map((input) => [input.address.port, input.spec.optional])).toEqual([['model', true]])
+    expect(elabInputsOf(disconnected).map((input) => input.address.port)).toEqual(['model', 'model.shared', 'model.weight'])
     expect(disconnected.choices).toBeUndefined()
     const run = elaborateInterface(schema, node, EMPTY_CONNECTIVITY, { promoteGhosts: false })
     expect(elabInputsOf(run)).toEqual([])
@@ -805,7 +869,7 @@ describe('type choices', () => {
     }
     const state = { values: {}, dynamic: { items: { members: ['item0'] }, 'items.item0.model': { selected: 'lora' } } }
     const e = elaborateInterface(schemaOf([family]), state, connectedInputs('items.item0.model'))
-    expect(elabInputsOf(e).map((i) => i.address.port)).toEqual(['items.item0.model', 'items.item0.model.shared', 'items.item0.model.weight', 'items.item1.model'])
+    expect(elabInputsOf(e).map((i) => i.address.port)).toEqual(['items.item0.model', 'items.item0.model.shared', 'items.item0.model.weight', 'items.item1.model', 'items.item1.model.shared', 'items.item1.model.weight'])
     expect(e.choices).toEqual({ 'items.item0.model': 'lora' })
   })
 })
@@ -1012,6 +1076,24 @@ describe('groups of outputs', () => {
 // ---------------------------------------------------------------------------
 
 describe('formulas', () => {
+  it('works out number presentation from another field without changing stored numbers', () => {
+    const decoded = parseDinksterSchema('Precision', { body: [
+      { kind: 'input', id: 'unit', type: { kind: 'concrete', types: ['STRING'] }, default: 'pixels' },
+      { kind: 'input', id: 'size', type: { kind: 'concrete', types: ['FLOAT'] }, widget: {
+        type: 'NUMBER', precision: { formula: "0 if unit == 'pixels' else 1" },
+        step: { formula: "1 if unit == 'pixels' else 0.1" },
+        unit: { formula: "'%' if unit == 'percent' else ''" },
+      } },
+    ] } as never)
+    expect(decoded.diagnostics).toEqual([])
+    for (const [unit, precision, step] of [['pixels', 0, 1], ['percent', 1, 0.1]] as const) {
+      const values = { unit, size: 640 }
+      const row = elabInputsOf(elaborateInterface(decoded.schema!, { values })).find((input) => input.spec.id === 'size')!
+      expect(row.spec.widget!.options).toEqual({ precision, step, unit: unit === 'percent' ? '%' : '' })
+      expect(values.size).toBe(640)
+    }
+  })
+
   const int = { kind: 'concrete', types: ['INT'] }
   const outputsUnder = (body: unknown[], values: Record<string, unknown> = {}, dynamic: Record<string, unknown> = {}) => {
     const { schema, diagnostics } = parseDinksterSchema('Formulas', { body } as never)
@@ -1151,7 +1233,7 @@ describe('automatic values', () => {
     // The node on screen asks for the call; an answer of any kind arrives,
     // so one that is not a value of the field warns as the run does.
     expect(sites.map((site) => site.call)).toEqual([{ lookup: 'video.rate_of', args: [50] }])
-    expect(sites[0]!.accepts('not a rate')).toBe(true)
+    expect(lookupAnswerFits(sites[0]!, 'not a rate')).toBe(true)
     // A typed value asks, for what emptying the field would give, only while its field is open.
     const typed = automaticOf(() => undefined, { rate: 50, fps: 30 })
     expect(typed.sites).toEqual([])
@@ -1289,6 +1371,40 @@ describe('automatic values', () => {
     })
   })
 
+  it('resolves a declared shape pair and its zero readout from the existing input facts', () => {
+    const schema = schemaOf([
+      socketInput('picture', 'IMAGE'),
+      { kind: 'choice', id: 'size', required: true, shared: [], options: [{ key: 'pixels', rows: [
+        intInput('wide', { widget: { widgetType: 'INT', default: 512, options: { special: [{ value: 0, label: 'auto' }] }, chain: { members: ['wide', 'tall'], behavior: 'follow_picture' },
+          autoValue: { formula: 'round(width(picture) * tall / height(picture))' } } }),
+        intInput('tall', { widget: { widgetType: 'INT', default: 0, options: { special: [{ value: 0, label: 'auto' }] }, chain: { members: ['wide', 'tall'], behavior: 'follow_picture' },
+          autoValue: { formula: 'round(height(picture) * wide / width(picture))' } } }),
+      ] }] },
+    ])
+    const node = { values: {} }
+    const rows = (facts?: { width: number; height: number }) => elabInputsOf(elaborateInterface(schema, node, connectedInputs('picture'), {
+      inputFacts: (path) => path === 'picture' ? facts : undefined,
+    })).filter((row) => row.spec.widget?.chain !== undefined)
+    expect(rows({ width: 1920, height: 1080 }).map((row) => [row.spec.widget!.chain!.members, row.spec.widget!.options['autoValue']]))
+      .toEqual([[['size.wide', 'size.tall'], undefined], [['size.wide', 'size.tall'], 288]])
+    expect(rows({ width: 800, height: 1200 })[1]!.spec.widget!.options['autoValue']).toBe(768)
+    expect(rows()[1]!.spec.widget!.options['autoValue']).toBeUndefined()
+    expect(node.values).toEqual({})
+    const grouped = schemaOf([{ kind: 'group', id: 'copies', member: schema.body,
+      keys: { kind: 'numbered', prefix: '', start: 1, pad: 0 }, grows: 'button', minMembers: 2 }])
+    const members = elabInputsOf(elaborateInterface(grouped, node, EMPTY_CONNECTIVITY, {
+      inputFacts: path => path === 'copies.1.picture' ? { width: 1920, height: 1080 }
+        : path === 'copies.2.picture' ? { width: 800, height: 1200 } : undefined,
+    })).filter(row => row.spec.widget?.chain !== undefined)
+    expect(members.map(row => [row.spec.widget!.chain!.members, row.spec.widget!.options['autoValue']]))
+      .toEqual([
+        [['copies.1.size.wide', 'copies.1.size.tall'], undefined],
+        [['copies.1.size.wide', 'copies.1.size.tall'], 288],
+        [['copies.2.size.wide', 'copies.2.size.tall'], undefined],
+        [['copies.2.size.wide', 'copies.2.size.tall'], 768],
+      ])
+  })
+
   it('shares held file facts across formulas and lookup arguments without reading a wired or unchosen file', () => {
     const video = { digest: `blake3:${'a'.repeat(64)}`, name: 'clip.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
     const image = { ...video, digest: `blake3:${'b'.repeat(64)}`, name: 'image.png', mediaType: 'image/png' }
@@ -1326,7 +1442,29 @@ describe('automatic values', () => {
     expect(answers({ ...video, digest: `blake3:${'d'.repeat(64)}` })).toEqual([0, 0, 0, -1])
     expect(answers(null)).toEqual([0, 0, 0, -1])
     expect(answers(video, connectedInputs('file'))).toEqual([0, 0, 0, -1])
-    for (const picked of [null, { ...video, digest: `blake3:${'d'.repeat(64)}` }, { ...video, digest: `blake3:${'e'.repeat(64)}`, mediaType: 'text/plain' }]) {
+    for (const type of [{ kind: 'concrete' as const, name: 'VIDEO' }, { kind: 'union' as const, names: ['ASSET', 'VIDEO'] }]) {
+      const edited = elaborateInterface(schemaOf([{ ...file, type }, ...rows.slice(1)]), { values: {} }, connectedInputs('file'), {
+        ...options, inputFacts: (path) => path === 'file' ? { width: 9, frames: 3, fps: 12, duration: 0.25 } : undefined,
+      })
+      expect(elabInputsOf(edited).filter((input) => input.automatic !== undefined).map((input) => input.automatic!.value))
+        .toEqual([9, 3, 12, 0.25])
+      const formulas = schemaOf([
+        { ...file, type },
+        intInput('width', { automatic: { formula: 'width(file)' } }),
+        intInput('twice', { automatic: { formula: 'width * 2' } }),
+      ])
+      for (const values of [{}, { file: null }]) {
+        const empty = elaborateInterface(formulas, { values }, EMPTY_CONNECTIVITY, options)
+        expect(empty.diagnostics).toEqual([])
+        expect(elabInputsOf(empty).filter((input) => input.automatic !== undefined).map((input) => input.automatic))
+          .toEqual([
+            { value: 0, state: 'not-known', reason: 'argument-empty', waitingFor: 'file' },
+            { value: 0, state: 'not-known', reason: 'argument-empty', waitingFor: 'file' },
+          ])
+      }
+    }
+    expect(automatic(null)[0]).toEqual({ value: 0, state: 'not-known', reason: 'argument-empty', waitingFor: 'file' })
+    for (const picked of [{ ...video, digest: `blake3:${'d'.repeat(64)}` }, { ...video, digest: `blake3:${'e'.repeat(64)}`, mediaType: 'text/plain' }]) {
       expect(automatic(picked)[0]).toEqual({ value: 0, state: 'default', reason: 'unknown' })
     }
     expect(automatic(video, connectedInputs('file'))[0]).toEqual({ value: 0, state: 'default', reason: 'unknown' })
@@ -1652,11 +1790,17 @@ describe('formula properties', () => {
     expect(hiddenWith(choice, { w: 3 }, { mode: { selected: 'fit' } })).toEqual(['mode', 'mode.m'])
     expect(hiddenWith(choice, { w: 3 }, { mode: { selected: 'gone' } })).not.toContain('mode')
     // A failed rule that reads one hidden field is that field's problem.
-    const ruled = (w: number) => {
-      const { schema } = parseDinksterSchema('Formulas', { body: row, validate: [{ check: { formula: 'extra < 5' }, message: 'Too big', fix: [] }] } as never)
+    const ruled = (w: number, severity?: 'warning' | 'error', fix: unknown[] = []) => {
+      const { schema } = parseDinksterSchema('Formulas', { body: row, validate: [{ check: { formula: 'extra < 5' }, message: 'Too big', fix,
+        ...(fix.length > 0 ? { fixLabel: 'Use 4' } : {}), ...(severity === undefined ? {} : { severity }) }] } as never)
       return hiddenInputs(elaborateInterface(schema!, { values: { w, extra: 9 } } as never, EMPTY_CONNECTIVITY, { promoteGhosts: false }))
     }
     expect(ruled(3)).toEqual([])
+    expect(ruled(3, 'warning')).toEqual(['extra'])
+    const fix = [{ step: 'set', field: 'extra', value: { value: 4 } }]
+    expect(ruled(3, undefined, fix)).toEqual([])
+    expect(ruled(3, 'error', fix)).toEqual([])
+    expect(ruled(3, 'warning', fix)).toEqual(['extra'])
   })
 
   it('labels a row by its formula, and by its id while the formula is unknown or fails', () => {
@@ -1701,6 +1845,60 @@ describe('formula properties', () => {
       .toEqual([['error', 'node.rule.failed', 'Too big', { rule: 0, hasFix: false, fields: ['g.item0.s', 'g.item1.s'] }, undefined]])
     expect(rules('pick.under > 5')({}, { pick: { selected: 'b' } })).toEqual([])
     expect(rules('1 // 0 > 5')({ w: 3 })).toEqual([])
+  })
+
+  it('names differing group sizes in stored order only when every active member is known', () => {
+    const { schema, diagnostics } = parseDinksterSchema('Batch', {
+      body: [{ kind: 'choice', id: 'media', required: true, default: 'pictures', options: [
+        { key: 'pictures', rows: [{ kind: 'group', id: 'items',
+          value: { kind: 'input', id: 'item', required: true, type: { kind: 'concrete', types: ['IMAGE'] } },
+          keys: { numbered: { prefix: 'item', start: 0 } }, grows: 'link', minMembers: 1, optionalAfterMinimum: true }] },
+        { key: 'none', rows: [] },
+      ] }],
+      validate: [{ check: { formula: 'all([s == sizes(media.items)[0] for s in sizes(media.items)])' },
+        message: { formula: 'kind(media.items) + ": " + sizes(media.items)[0] + " and " + [s for s in sizes(media.items) if s != sizes(media.items)[0]][0]' } }],
+    } as never)
+    expect(diagnostics).toEqual([])
+    const messages = (facts: Record<string, { kind: 'image' | 'mask'; sizes: string[] }>, selected = 'pictures', lastLinked = true) =>
+      elaborateInterface(schema!, { values: {}, dynamic: { media: { selected },
+        'media.items': { members: ['item4', 'item1', 'item2'] } } } as never,
+      connectedInputs('media.items.item4', 'media.items.item1', ...(lastLinked ? ['media.items.item2'] : [])), {
+        inputFacts: (path) => facts[path],
+      }).diagnostics.filter((item) => item.code === 'node.rule.failed').map((item) => item.message)
+    const facts = {
+      'media.items.item4': { kind: 'image' as const, sizes: ['312 x 404'] },
+      'media.items.item1': { kind: 'image' as const, sizes: ['312 x 404', '512 x 512'] },
+      'media.items.item2': { kind: 'image' as const, sizes: ['768 x 512'] },
+    }
+    expect(messages(facts)).toEqual(['image: 312 x 404 and 512 x 512'])
+    expect(messages({ ...facts, 'media.items.item1': { kind: 'image', sizes: ['312 x 404'] },
+      'media.items.item2': { kind: 'image', sizes: ['312 x 404'] } })).toEqual([])
+    expect(messages({ 'media.items.item4': facts['media.items.item4'] })).toEqual([])
+    expect(messages({ ...facts, 'media.items.item2': { kind: 'mask', sizes: ['768 x 512'] } })).toEqual([])
+    expect(messages({ 'media.items.item4': facts['media.items.item4'], 'media.items.item1': facts['media.items.item1'] },
+      'pictures', false)).toEqual(['image: 312 x 404 and 512 x 512'])
+    expect(messages(facts, 'none')).toEqual([])
+  })
+
+  it('names the actual failed values in rule messages, falling back without hiding the problem', () => {
+    const messages = (width: number, height: number, linked = false) => {
+      const { schema, diagnostics } = parseDinksterSchema('Sizes', {
+        body: [field('w'), field('h')],
+        validate: [
+          { check: { formula: 'w == h' }, message: { formula: 'str(w) + " x " + str(h)' } },
+          { check: { formula: 'w > 0' }, message: 'Width must be positive.' },
+          { check: { formula: 'h > 0' }, message: { formula: 'str(1 // 0)', fallback: 'Height is invalid.' } },
+        ],
+      } as never)
+      expect(diagnostics).toEqual([])
+      return elaborateInterface(schema!, { values: { w: width, h: height } } as never,
+        linked ? wired(['w', 'h']) : EMPTY_CONNECTIVITY)
+        .diagnostics.filter((item) => item.code === 'node.rule.failed').map((item) => item.message)
+    }
+    expect(messages(512, 312)).toEqual(['512 x 312'])
+    expect(messages(312, 312)).toEqual([])
+    expect(messages(-2, -3)).toEqual(['-2 x -3', 'Width must be positive.', 'Height is invalid.'])
+    expect(messages(512, 312, true)).toEqual([])
   })
 
   it('works out the title suffix: at most 64 characters, a line break read as a space, and none while unknown, failed or empty', () => {
@@ -1832,7 +2030,7 @@ describe('boxes around rows', () => {
   })
 })
 
-describe('rows kept for a wire on their output', () => {
+describe('rows retained by wires', () => {
   const taps = (...ports: string[]): Connectivity => ({
     isInputConnected: () => false,
     isOutputConnected: (port) => ports.includes(port),
@@ -1842,11 +2040,30 @@ describe('rows kept for a wire on their output', () => {
     elabInputsOf(elaborateInterface(schema, node as never, connectivity))
       .map((input) => [input.spec.id, input.kept, input.apiName !== undefined] as const)
 
-  it('keeps a wired row of an option not chosen after the chosen rows, and only that row', () => {
+  it('names the known or estimated count in node warnings without changing retained-row hover text', () => {
+    const counted = (id: string, count: string): GroupSpec => ({
+      kind: 'group', id, value: output('item'),
+      keys: { kind: 'numbered', prefix: '', start: 0, pad: 0 },
+      grows: { count }, minMembers: 0, maxMembers: 8,
+    })
+    const schema = schemaOf([intInput('count'), intInput('other'), counted('items', 'count'), counted('others', 'other')])
+    const result = elaborateInterface(schema, { values: { count: 3, other: 1 } }, taps('items.2', 'others.2'), {
+      listCountValues: { count: 1 },
+    })
+    expect(result.diagnostics.filter(diagnostic => diagnostic.code === 'elab.group.retainedOutputs')
+      .map(diagnostic => diagnostic.data?.['nodeMessage'])).toEqual([
+      'Some outputs are outside the estimated list count. Their wires give nothing.',
+      'Some outputs are outside the list count. Their wires give nothing.',
+    ])
+    expect(elabOutputsOf(result).filter(item => item.kept !== undefined).map(item => item.kept))
+      .toEqual(['Outside the current count. Its wire gives nothing.', 'Outside the current count. Its wire gives nothing.'])
+  })
+
+  it('retains inactive ports only for wires in their own direction', () => {
     const schema = schemaOf([{
       kind: 'choice', id: 'mode', displayName: 'Mode', required: true, shared: [],
       options: [
-        { key: 'fast', label: 'Fast', rows: [intInput('steps')] },
+        { key: 'fast', label: 'Fast', rows: [intInput('steps'), output('passes', 'INT')] },
         { key: 'fine', label: 'Fine', rows: [intInput('detail'), intInput('passes')] },
       ],
     }])
@@ -1854,14 +2071,41 @@ describe('rows kept for a wire on their output', () => {
     expect(shown(schema, node, taps('mode.passes'))).toEqual([
       ['mode', undefined, false],
       ['mode.steps', undefined, true],
+    ])
+    expect(shown(schema, node, connectedInputs('mode.passes'))).toEqual([
+      ['mode', undefined, false],
+      ['mode.steps', undefined, true],
       ['mode.passes', 'Not used while Mode is Fast. Its wire gives nothing.', false],
     ])
+    const graph = {
+      id: 'root', nodes: { source: { id: 'source', type: schema.type, ...node } },
+      links: { wire: { id: 'wire', from: { node: 'source', tap: 'mode.passes' }, to: { reroute: 'end' } } },
+      nets: {}, reroutes: { end: { id: 'end' } }, nextOrdinal: 1,
+    } as unknown as GraphDef
+    expect(shown(schema, node, buildGraphConnectivity(graph)(asNodeId('source')))).toEqual([
+      ['mode', undefined, false],
+      ['mode.steps', undefined, true],
+      ['mode.passes', 'Not used while Mode is Fast. Its wire gives nothing.', false],
+    ])
+    const outputGraph = { ...graph, links: {
+      wire: { id: 'wire', from: { node: 'source', port: 'mode.passes' }, to: { reroute: 'end' } },
+    } } as unknown as GraphDef
+    expect(shown(schema, node, buildGraphConnectivity(outputGraph)(asNodeId('source')))).toEqual([
+      ['mode', undefined, false],
+      ['mode.steps', undefined, true],
+    ])
+    const fine = { ...node, dynamic: { mode: { selected: 'fine' } } }
+    expect(elabOutputsOf(elaborateInterface(schema, fine, taps('mode.passes')))
+      .map(item => [item.spec.id, item.kept])).toEqual([
+      ['mode.passes', 'Not used while Mode is Fine. Its wire gives nothing.'],
+    ])
+    expect(elabOutputsOf(elaborateInterface(schema, fine, connectedInputs('mode.passes')))).toEqual([])
     // Chosen again, it is an ordinary row; with no wire, it is not drawn.
     expect(shown(schema, { ...node, dynamic: { mode: { selected: 'fine' } } }, taps('mode.passes')).map(([id, kept]) => [id, kept]))
       .toEqual([['mode', undefined], ['mode.detail', undefined], ['mode.passes', undefined]])
     expect(shown(schema, node, taps()).map(([id]) => id)).toEqual(['mode', 'mode.steps'])
     // The run's view has no kept rows.
-    expect(elabInputsOf(elaborateInterface(schema, node as never, taps('mode.passes'), { promoteGhosts: false }))
+    expect(elabInputsOf(elaborateInterface(schema, node as never, connectedInputs('mode.passes'), { promoteGhosts: false }))
       .some((input) => input.kept !== undefined)).toBe(false)
   })
 
@@ -1877,12 +2121,15 @@ describe('rows kept for a wire on their output', () => {
     expect(shown(schema, node, { ...taps('model.scale'), isInputConnected: (port) => port === 'model' })).toEqual([
       ['model', undefined, true],
       ['model.width', undefined, true],
+    ])
+    expect(shown(schema, node, { ...taps(), isInputConnected: (port) => port === 'model' || port === 'model.scale' })).toEqual([
+      ['model', undefined, true],
+      ['model.width', undefined, true],
       ['model.scale', 'Not used while Model is image. Its wire gives nothing.', false],
     ])
     expect(shown(schema, node, taps('model.width', 'model.scale'))).toEqual([
-      ['model', undefined, false],
-      ['model.width', 'Not used while Model has no wire. Its wire gives nothing.', false],
-      ['model.scale', 'Not used while Model has no wire. Its wire gives nothing.', false],
+      ['model', undefined, true],
+      ['model.width', undefined, true],
     ])
   })
 
@@ -1910,4 +2157,104 @@ describe('rows kept for a wire on their output', () => {
     expect(inGoneMember(spare, 'weights.weight1')).toBe(true)
     expect(inGoneMember(spare, 'weights.weight0')).toBe(false)
   })
+})
+
+describe('a conditional output estimate', () => {
+  it('keeps what the output represents only while its condition is known true', () => {
+    const boxes = schemaOf([
+      socketInput('incoming', 'REGION', { optional: true }),
+      { kind: 'input', id: 'keep', type: { kind: 'concrete', name: 'BOOLEAN' }, optional: false,
+        widget: { widgetType: 'BOOLEAN', options: {}, default: false } },
+      output('regions', 'REGION', { represents: { input: 'drawn', rendition: 'regions',
+        when: { formula: 'not linked(incoming) or keep' } } }),
+    ])
+    const held = (values: Record<string, boolean>, ...wired: string[]) =>
+      elabOutputsOf(elaborateInterface(boxes, { values }, connectedInputs(...wired)))[0]!.spec.represents
+    expect(held({})).toEqual({ input: 'drawn', rendition: 'regions' })
+    expect(held({ keep: false }, 'incoming')).toBeUndefined()
+    expect(held({ keep: true }, 'incoming')).toEqual({ input: 'drawn', rendition: 'regions' })
+  })
+})
+
+it('reuses unchanged interfaces without retaining stale file facts or uncloneable lazy values', () => {
+  const schema = schemaOf([
+    socketInput('file', 'ASSET'),
+    intInput('width', { automatic: { formula: 'width(file)' } }),
+    socketInput('unfilled', 'INT'),
+    socketInput('other', 'ASSET'),
+    output('image', 'IMAGE', { mirror: { formula: 'width' } }),
+  ])
+  const file = { digest: `blake3:${'a'.repeat(64)}`, name: 'image.png', size: 12, mediaType: 'image/png', virtualPath: '' }
+  const other = { ...file, digest: `blake3:${'b'.repeat(64)}` }
+  const node = { id: asNodeId('node'), type: schema.type, values: { file, other } }
+  const graph: GraphDef = { id: asGraphDefId('graph'), name: 'Graph', nodes: { node }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 }
+  const document: WorkflowDocument = { format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('memory'),
+    root: graph.id, graphs: { graph }, view: { graphs: {} } }
+  const memory = new ElaborationMemory()
+  const read = (width = 31, otherWidth = 77) => {
+    const formulaContexts = new Map<string, FormulaContext>()
+    const result = elaborateInterface(schema, node, connectedInputs('unfilled'), {
+      fileFacts: (digest) => ({ width: digest === other.digest ? otherWidth : width }), formulaContexts,
+    })
+    return { result, context: formulaContexts.get('')! }
+  }
+  try {
+    memory.activate(document)
+    const before = read()
+    expect(elabInputsOf(before.result)[1]!.automatic?.value).toBe(31)
+    expect(elabInputsOf(read().result)[1]!.automatic?.value).toBe(31)
+    expect(elabInputsOf(structuredClone(before.result))[1]!.automatic?.value).toBe(31)
+    expect(before.context.values.values?.get('unfilled')).toBe(UNKNOWN)
+    const changedLateFact = read(31, 91)
+    expect(changedLateFact.context.values.facts?.get('width(other)')).toBe(91n)
+    expect(before.context.values.facts?.get('width(other)')).toBe(77n)
+    expect(read(31, 91).context.values.facts?.get('width(other)')).toBe(91n)
+    const after = read(47)
+    expect(elabInputsOf(after.result)[1]!.automatic?.value).toBe(47)
+    expect(after.context.values.facts?.get('width(file)')).toBe(47n)
+    expect(before.context.values.facts?.get('width(file)')).toBe(31n)
+    expect(elabInputsOf(read(47).result)[1]!.automatic?.value).toBe(47)
+    const projected = elaborateInterface(schema, { ...node, values: { ...node.values, file: other } }, connectedInputs('unfilled'), {
+      fileFacts: (digest) => ({ width: digest === other.digest ? 91 : 47 }), formulaContexts: new Map(),
+    })
+    expect(elabInputsOf(projected)[1]!.automatic?.value).toBe(91)
+    memory.activate(document)
+    expect(elabInputsOf(read(47).result)[1]!.automatic?.value).toBe(47)
+    expect(elabInputsOf(projected)[1]!.automatic?.value).toBe(91)
+    memory.release(document.lineage)
+    memory.activate(document)
+    expect(elabInputsOf(read().result)[1]!.automatic?.value).toBe(31)
+    const declared = schemaOf([intInput('value')])
+    const resolved = schemaOf([intInput('value', { widget: { widgetType: 'INT', options: { min: 2 }, default: 2 } })])
+    memory.activate(document, new Map([[declared.type, declared]]))
+    const widget = (definition: NodeSchema) => elabInputsOf(elaborateInterface(definition, node, EMPTY_CONNECTIVITY))[0]!.spec.widget
+    expect(widget(declared)?.default).toBe(0)
+    expect(widget(resolved)?.default).toBe(2)
+    const hits = memory.counts.hits
+    for (let edit = 0; edit < 25; edit++) {
+      memory.activate(document, new Map([[declared.type, declared]]))
+      expect(widget(declared)?.default).toBe(0)
+      expect(widget(structuredClone(resolved))?.default).toBe(2)
+    }
+    expect(memory.counts.hits - hits).toBe(50)
+    const replacement = schemaOf([intInput('value', { widget: { widgetType: 'INT', options: {}, default: 7 } })])
+    memory.activate(document, new Map([[replacement.type, replacement]]))
+    expect(widget(replacement)?.default).toBe(7)
+    expect(widget(resolved)?.default).toBe(2)
+  } finally {
+    memory.dispose()
+  }
+  const compared = new ElaborationMemory(true)
+  try {
+    compared.activate(document)
+    const lookupSchema = schemaOf([
+      intInput('looked', { automatic: { lookup: 'size', args: [] } }),
+      intInput('dependent', { automatic: { formula: 'looked + 1' } }),
+    ])
+    const lookup = () => elaborateInterface(lookupSchema, node, EMPTY_CONNECTIVITY, { lookupAnswers: () => ({ state: 'ready', answer: 5 }) })
+    lookup()
+    expect(elabInputsOf(lookup())[1]!.automatic?.value).toBe(6)
+  } finally {
+    compared.dispose()
+  }
 })

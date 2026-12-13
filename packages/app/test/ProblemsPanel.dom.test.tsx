@@ -18,7 +18,9 @@ import {
 } from '@dinkster/core'
 import { AppState, type DiagnosticFocusRequest, type Tab } from '../src/app-state.js'
 import { ProblemsPanel } from '../src/ProblemsPanel.js'
-import { AssetConsentDialog } from '../src/AssetConsentDialog.js'
+import { NodeProblemBox } from '../src/NodeProblemBox.js'
+import { problemBoxLines } from '../src/problem-box.js'
+import { ModelReviewDialogs } from '../src/ModelReviewDialogs.js'
 import { shortcutSuppressed } from '../src/settings.js'
 import { useSignal } from '../src/solid-adapter.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
@@ -39,6 +41,7 @@ const workflow: WorkflowDocument = {
       nodes: {
         n1: { id: asNodeId('n1'), type: 'Sampler', title: 'Error sampler', values: {} },
         n2: { id: asNodeId('n2'), type: 'Sampler', title: 'Warning sampler', values: {} },
+        n3: { id: asNodeId('n3'), type: 'dev.missing.node', values: {} },
       },
     },
   },
@@ -67,7 +70,6 @@ const diagnostics: readonly Diagnostic[] = [
 ]
 
 function mountPanel(
-  selection?: import('../src/ProblemsPanel.js').ProblemsPanelProps['selection'],
   panelDiagnostics: () => readonly Diagnostic[] = () => diagnostics,
   compatSkips: () => readonly { readonly packId: string; readonly nodeId: string; readonly reason: string }[] = () => [],
   fixes?: import('../src/ProblemsPanel.js').ProblemFixActions,
@@ -82,16 +84,21 @@ function mountPanel(
     activeTabId: createSignal(tab.id),
     diagnosticFocus,
     problemReveal: createSignal<Diagnostic | undefined>(undefined),
+    runProblems: createSignal(undefined),
+    solveDiagnosticsLoading: createSignal(false),
+    workflowDependenciesChanged: createSignal(0),
+    comparisonCompilesChanged: createSignal(0),
+    modelDownloadTasks: createSignal(new Map()),
+    projectNeedsReview: createSignal(undefined),
     activeTab: () => tab,
     missingWorkflowModels: () => undefined,
-    registryForTab: () => ({ resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
+    registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
   } as unknown as AppState
   const root = document.createElement('div')
   document.body.append(root)
   const unmount = render(() => (
     <ProblemsPanel app={app} diagnostics={panelDiagnostics} compatSkips={compatSkips}
-      {...(fixes === undefined ? {} : { fixes })}
-      {...(selection === undefined ? {} : { selection })} />
+      {...(fixes === undefined ? {} : { fixes })} />
   ), root)
   return { app, diagnosticFocus, root, unmount }
 }
@@ -105,13 +112,104 @@ afterEach(() => {
 })
 
 describe('ProblemsPanel browser interactions', () => {
+  it('groups engine and shared-session notices above missing files and keeps the failed check action', () => {
+    const panel = mountPanel(() => [
+      diag('error', 'compile', 'compile.schema.unknown', 'Missing node'),
+      diag('error', 'validation', 'asset.availability.missing', 'Missing image'),
+      diag('warning', 'schema', 'pack.inferenceUnavailable', 'Pack could not start'),
+      diag('error', 'collab', 'collab.session', 'Changes are not reaching others'),
+      diag('warning', 'schema', 'project.needsCheck', 'Check failed', { data: { backendId: 'local' } }),
+    ])
+    const headings = [...panel.root.querySelectorAll('summary')].map((entry) => entry.textContent)
+    expect(headings).toEqual(['Stops Run1', 'Problems with Dinkster3', 'Files not found1'])
+    const notices = panel.root.querySelector('[data-group="dinkster"]')!
+    expect(notices.textContent).toContain('Pack could not start')
+    expect(notices.textContent).toContain('Changes are not reaching others')
+    expect(notices.querySelector('button')?.textContent).toBe('Check again')
+    panel.unmount()
+  })
+
+  it('names a node that is not installed without its stored id or type id', () => {
+    const panel = mountPanel(() => [diag('error', 'compile', 'compile.schema.unknown', "unknown node type 'dev.missing.node'", {
+      refs: [{ graphId: 'g0', nodeId: 'n3' }], anchor: { occurrence: { instancePath: [], node: asNodeId('n3') } },
+    }), diag('warning', 'schema', 'schema.unresolvedType', 'dev.missing.node is not installed on Local', {
+      data: { nodeType: 'dev.missing.node' },
+    })])
+    expect(panel.root.textContent).toContain('This node is not installed.')
+    expect(panel.root.textContent).not.toMatch(/dev\.missing\.node|\bn3\b/u)
+    panel.unmount()
+  })
+
+  it('translates list refusals in Problems and the node box without reading engine prose', () => {
+    const problems = ['validation.list-into-scalar', 'validation.scalar-into-list',
+      'solve.listIntoScalar', 'solve.scalarIntoList'].map((code) => diag(
+      'error', 'validation', code, 'Engine log details, not editor wording.', {
+        anchor: { occurrence: { instancePath: [], node: asNodeId('n1') },
+          port: { node: asNodeId('n1'), port: 'model' as never } },
+        data: { inputName: 'Model input', senderName: 'Chosen sender' },
+      },
+    ))
+    const panel = mountPanel(() => problems)
+    const box = document.createElement('div')
+    document.body.append(box)
+    const unmountBox = render(() => <NodeProblemBox nodeId="n1" nodeTitle="Error sampler"
+      x={0} y={0} maxWidth={400} minWidth={200}
+      lines={problemBoxLines(problems.map((diagnostic) => ({ kind: 'error', row: 'model', diagnostic })),
+        [{ key: 'model', name: 'Model input', field: false }], (row) => row)}
+      onPointLine={() => {}} onAction={() => {}} />, box)
+    for (const [locale, sentences] of [
+      ['en', ['Model input needs one value, but Chosen sender sends a list.', 'Model input needs a list, but Chosen sender sends one value.']],
+      ['zh', ['Model input \u9700\u8981\u4e00\u4e2a\u503c\uff0c\u4f46 Chosen sender \u53d1\u9001\u7684\u662f\u4e00\u4e2a\u5217\u8868\u3002',
+        'Model input \u9700\u8981\u4e00\u4e2a\u5217\u8868\uff0c\u4f46 Chosen sender \u53d1\u9001\u7684\u662f\u4e00\u4e2a\u503c\u3002']],
+    ] as const) {
+      setLocale(locale)
+      // Problems lists the engine's repeat of a list refusal the editor already shows once.
+      for (const [root, count] of [[panel.root, 1], [box, 2]] as const) {
+        for (const sentence of sentences) expect(root.textContent?.split(sentence)).toHaveLength(count + 1)
+        expect(root.textContent).not.toContain('Engine log details')
+      }
+    }
+    unmountBox()
+    panel.unmount()
+  })
+
+  it('shortens an index warning only where the box and Problems name its field', () => {
+    for (const [locale, full, short] of [
+      ['en', 'The index is outside the list.', 'Outside the list.'],
+      ['zh', '\u7d22\u5f15\u8d85\u51fa\u5217\u8868\u8303\u56f4\u3002', '\u8d85\u51fa\u5217\u8868\u8303\u56f4\u3002'],
+    ] as const) {
+      setLocale(locale)
+      const problems = [true, false].map((named) => diag('warning', 'schema', 'node.rule.failed', full, {
+        anchor: { occurrence: { instancePath: [], node: asNodeId('n1') },
+          ...(named ? { port: { node: asNodeId('n1'), port: 'model' as never } } : {}) },
+        data: { rule: named ? 0 : 1, nodeMessage: full },
+      }))
+      const panel = mountPanel(() => problems)
+      const box = document.createElement('div')
+      document.body.append(box)
+      const unmountBox = render(() => <NodeProblemBox nodeId="n1" nodeTitle="Error sampler"
+        x={0} y={0} maxWidth={400} minWidth={200}
+        lines={problemBoxLines(problems.map((diagnostic, index) => ({ kind: 'warning', diagnostic,
+          ...(index === 0 ? { row: 'model' } : {}) })),
+          [{ key: 'model', name: 'Model input', field: false }], (row) => row)}
+        onPointLine={() => {}} onAction={() => {}} />, box)
+      for (const root of [panel.root, box]) {
+        expect(root.querySelector('[data-row="model"] .problem-box-message')?.textContent).toBe(short)
+        expect(root.querySelector('.problem-box-line:not([data-row]) .problem-box-message')?.textContent).toBe(full)
+      }
+      expect(problems.map((problem) => problem.message)).toEqual([full, full])
+      unmountBox()
+      panel.unmount()
+    }
+  })
+
   it('keeps a repair focused through stale messages and returns focus to the panel when it disappears', async () => {
     const offered = diag('warning', 'environment', 'automatic.numberOutsideLimits', 'Stored value 14 is outside the allowed values.', {
       refs: [{ graphId: 'g0', nodeId: 'n1' }], data: { problemFixKey: 'number-fix' },
     })
     const [list, setList] = createSolidSignal<readonly Diagnostic[]>([offered])
     let remove = false
-    const { root, unmount } = mountPanel(undefined, list, () => [], {
+    const { root, unmount } = mountPanel(list, () => [], {
       all: () => ({ label: 'Fix all', run: () => { setList([]) } }),
       forProblem: () => ({ label: 'Use 12', run: () => {
         setList(remove ? [] : [{ ...offered, message: 'Could not apply this fix. The workflow changed.' }])
@@ -142,7 +240,7 @@ describe('ProblemsPanel browser interactions', () => {
     unmount()
   })
 
-  it('folds repeated and exact missing models into one workflow download action without folding media', async () => {
+  it('keeps missing models separate from media and opens the exact model from its problem line', async () => {
     const app = prepareWorkflowApp(new AppState())
     const backend = app.addBackend('http://model-problems:8000', 'Models', false, 'dinkster')!
     if (backend.protocol !== 'dinkster') throw new Error('native backend required')
@@ -164,7 +262,10 @@ describe('ProblemsPanel browser interactions', () => {
     ])
     vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
     vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ status: 'destination-required' })
-    vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({ locations: [] } as never)
+    vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({
+      settings: { version: 1, locations: [], downloadLocation: null }, locations: [],
+      revision: 'current', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+    })
     await app.openDocument({ ...workflow, lineage: 'grouped-models', graphs: { g0: { ...workflow.graphs.g0!, nodes: {
       n1: { id: asNodeId('n1'), type: 'Loader', values: { first: 'same.safetensors', repeated: 'same.safetensors', exact: asset, vae: 'same.safetensors', image: media } },
     } } } }, 'Image starter')
@@ -175,59 +276,66 @@ describe('ProblemsPanel browser interactions', () => {
     document.body.append(root)
     const unmount = render(() => {
       const entries = useSignal(app.problems)
-      return <><ProblemsPanel app={app} diagnostics={entries} compatSkips={() => []} /><AssetConsentDialog app={app} /></>
+      return <><ProblemsPanel app={app} diagnostics={entries} compatSkips={() => []} /><ModelReviewDialogs app={app} /></>
     }, root)
     try {
-      const grouped = root.querySelector('[data-testid="workflow-model-problems"]')!
-      const toggle = grouped.querySelector<HTMLButtonElement>('[aria-expanded]')!
-      expect(toggle.textContent).toContain('3 models are not on this computer')
-      expect(toggle.getAttribute('aria-expanded')).toBe('false')
-      expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.hidden).toBe(true)
-      const actions = [...root.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === 'Download models')
-      expect(actions).toHaveLength(1)
+      const grouped = root.querySelector<HTMLDetailsElement>('[data-group="models"] details')!
+      expect(grouped.open).toBe(true)
+      expect(grouped.querySelector('summary')?.textContent).toContain('Models not found')
+      expect(grouped.textContent).toContain('same.safetensors')
+      expect(grouped.textContent).not.toContain('portrait.png')
+      expect(root.querySelector('[data-group="files"]')?.textContent).toContain('portrait.png')
       const mediaLine = [...root.querySelectorAll('[data-testid="problem-box-line"]')].find((row) => row.textContent?.includes('portrait.png'))!
       expect(mediaLine.querySelector('.problem-box-message')?.textContent).toBe('portrait.png is missing on Models.')
-      expect(mediaLine.textContent).toContain('image:')
+      expect(mediaLine.querySelector('[data-testid="name-chip"]')?.textContent).toBe('image')
       const mediaProblem = app.problems.get().find((entry) => entry.code === 'asset.availability.missing' && entry.data?.['input'] === 'image')!
       expect(mediaProblem.data).toMatchObject({ graph: 'g0', node: 'n1', input: 'image', index: 0 })
       expect(app.logs.get().some((entry) => entry.message === 'portrait.png is missing on Models: g0/n1/image [1]. (asset.availability.missing)')).toBe(true)
-      toggle.click()
-      expect(toggle.getAttribute('aria-expanded')).toBe('true')
-      const list = document.getElementById(toggle.getAttribute('aria-controls')!)!
-      expect(list.hidden).toBe(false)
-      expect(list.textContent).toContain('same.safetensors')
-      expect(list.textContent).toContain('Checkpoints')
-      expect(list.textContent).toContain('VAEs')
-      expect(list.textContent).not.toContain('is not in a model folder')
-      list.querySelector<HTMLButtonElement>('button')!.click()
+      grouped.querySelector<HTMLElement>('.dinkster-problem-block')!.click()
       expect(app.diagnosticFocus.get()?.anchor?.occurrence?.node).toBe('n1')
-      actions[0]!.click()
+      const exactLine = grouped.querySelector('[data-row="exact"]')!
+      exactLine.querySelector<HTMLButtonElement>('[data-testid="problem-box-locate-asset"]')!.click()
+      expect(app.diagnosticFocus.get()?.openAssetInput).toBe('exact')
+      const requirement = { name: asset.name, kind: 'model/checkpoint', asset }
+      const downloads = app.modelDownloadsFor(backend)
+      downloads.ensure([requirement])
+      downloads.setSource(requirement, 'https://huggingface.co/example/model/resolve/main/same.safetensors')
+      expect(exactLine.querySelector('button')?.textContent).toBe('Download')
+      exactLine.querySelector<HTMLButtonElement>('[data-testid="problem-box-review-model"]')!.click()
       await vi.waitFor(() => expect(root.querySelector('dialog')?.textContent).toContain('Image starter needs 3 models'))
       expect(app.assetConsent.get()?.models?.map((row) => [row.requirement.kind, row.requirement.asset?.digest])).toEqual([
         ['model/checkpoint', undefined], ['model/vae', undefined], ['model/checkpoint', asset.digest],
       ])
       expect(app.assetConsent.get()?.retry).toBeUndefined()
       expect(app.store.executions.get().size).toBe(0)
-      app.assetConsent.set(undefined)
-      const exact = app.problems.get().find((entry) => entry.code === 'asset.availability.missing' && entry.data?.['input'] === 'exact')!
-      expect(exact.data?.['kind']).toBe('model/checkpoint')
-      app.reviewModelDownload(tab, exact)
       expect(app.assetConsent.get()?.focusedModel).toEqual({ name: asset.name, kind: 'model/checkpoint', asset })
     } finally { unmount(); app.dispose() }
   })
 
-  it('updates scope and empty wording when the locale changes', () => {
+  it('shows loading for the first answer but retains existing rows during a refresh', () => {
     registerCatalog('de-DE', {
       'shell.panel.problems.title': '[Probleme]',
-      'problems.scope.workflow': '[Workflow]',
       'problems.emptyWorkflow': '[Keine Probleme.]',
     })
-    const { root, unmount } = mountPanel(undefined, () => [])
+    const [current, setCurrent] = createSolidSignal<readonly Diagnostic[]>([])
+    const { app, root, unmount } = mountPanel(current)
+    app.solveDiagnosticsLoading.set(true)
+    expect(root.textContent).toContain('Loading problems...')
+    expect(root.textContent).not.toContain('No problems in this workflow')
+    app.solveDiagnosticsLoading.set(false)
     expect(root.textContent).toContain('No problems in this workflow')
     setLocale('de-DE')
     expect(root.querySelector('[data-testid="problems-panel"]')!.getAttribute('aria-label')).toBe('[Probleme]')
-    expect(root.textContent).toContain('[Workflow]')
     expect(root.textContent).toContain('[Keine Probleme.]')
+    setCurrent(diagnostics)
+    const row = root.querySelector('.dinkster-problem-block')
+    expect(row?.textContent).toContain('a very long runtime message that remains selectable')
+    app.solveDiagnosticsLoading.set(true)
+    expect(root.querySelector('.dinkster-problem-block')).toBe(row)
+    expect(row?.textContent).toContain('a very long runtime message that remains selectable')
+    expect(root.textContent).not.toContain('Loading problems...')
+    app.solveDiagnosticsLoading.set(false)
+    expect(root.querySelector('.dinkster-problem-block')).toBe(row)
     unmount()
   })
 
@@ -260,49 +368,16 @@ describe('ProblemsPanel browser interactions', () => {
       runtime: { exceptionType: 'execution', exceptionMessage: 'The service refused this secret.', traceback: [],
         hints: [{ code: 'secret-rejected', message: 'The service refused this secret.', inputId: 'credential' }] },
     })
-    const { root, diagnosticFocus, unmount } = mountPanel(undefined, () => [missing, refused])
+    const { root, diagnosticFocus, unmount } = mountPanel(() => [missing, refused])
     const replacement = [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Replace secret')!
     expect(replacement).toBeDefined()
     replacement.click()
     expect(diagnosticFocus.get()).toMatchObject({ anchor: refused.anchor, openField: 'credential' })
-    const button = [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Locate or replace')!
+    const button = [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Choose')!
     expect(button).toBeDefined()
     button.click()
     expect(diagnosticFocus.get()).toMatchObject({ anchor: missing.anchor, openAssetInput: 'image' })
     expect(workflow.graphs['g0']!.nodes['n2']!.values).toEqual({})
-    unmount()
-  })
-
-  it('filters the selected occurrence and shows no document-wide fallback with an empty selection', () => {
-    const [nodeIds, setNodeIds] = createSolidSignal<readonly string[]>(['n2'])
-    const selection = () => ({
-      tab: { id: 'tab-dom' } as Tab,
-      doc: workflow,
-      graphId: 'g0',
-      instancePath: [],
-      context: nodeIds().length > 0
-        ? { kind: 'node' as const, nodeIds: nodeIds() }
-        : { kind: 'document' as const },
-    })
-    let fixed: readonly Diagnostic[] = []
-    const { root, unmount } = mountPanel(selection, () => diagnostics, () => [], {
-      forProblem: () => ({ label: 'Repair', run: () => {} }),
-      all: (listed) => listed.length ? { label: 'Fix all', run: () => { fixed = listed } } : undefined,
-    })
-    const scope = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === label)!
-    expect(root.querySelectorAll('.dinkster-problem-block')).toHaveLength(2)
-    root.querySelector<HTMLInputElement>('input[value="selection"]')!.click()
-    expect([...root.querySelectorAll('.problem-box-message')].map((row) => row.textContent)).toEqual(['warning detail'])
-    scope('Fix all').click()
-    expect(fixed).toEqual([diagnostics[1]])
-    setNodeIds([])
-    expect(root.querySelectorAll('.dinkster-problem-block')).toHaveLength(0)
-    expect(root.textContent).toContain('No problems in the selection')
-    expect([...root.querySelectorAll('button')].some((button) => button.textContent === 'Fix all')).toBe(false)
-    setNodeIds(['a-node-without-problems'])
-    expect(root.textContent).toContain('No problems in the selection')
-    root.querySelector<HTMLInputElement>('input[value="workflow"]')!.click()
-    expect(root.querySelectorAll('.dinkster-problem-block')).toHaveLength(2)
     unmount()
   })
 

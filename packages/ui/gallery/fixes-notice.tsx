@@ -32,6 +32,7 @@ import {
   type FixesNoticeChange,
   type FixesNoticeState,
   type FixesNoticeStrings,
+  ProductScrollbar,
 } from '../src/index.js'
 import { MARGIN, NODE_WIDTH } from './row-editing.js'
 
@@ -586,7 +587,7 @@ function NoticeExample(props: {
               </div>
             )}
           </Show>
-        </figure>
+        </figure><ProductScrollbar />
       </div>
     </ProductSection>
   )

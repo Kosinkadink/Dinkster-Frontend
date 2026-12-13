@@ -1,0 +1,239 @@
+/**
+ * Generation settings found in the workflow behind a node (Save Image's
+ * settings text): the engine and a node's execute() cannot see other nodes,
+ * so the editor finds each value and sends it as a stored value when a run is
+ * queued.
+ *
+ * From the node's input the walk follows wires backwards, breadth first,
+ * through IMAGE and LATENT inputs to the nearest sampler: a node with steps,
+ * cfg, sampler_name and scheduler inputs, an INT input marked as a seed,
+ * positive and negative CONDITIONING inputs and a model MODEL input. A node
+ * with a MODEL input and a LATENT output that is not a sampler ends its
+ * branch with nothing, so an earlier pass is never reported. Two different
+ * samplers equally near find nothing.
+ *
+ * The walk stays inside one graph definition: a muted or bypassed node, a
+ * subgraph node or a subgraph boundary on the way finds nothing, and inside a
+ * repeating region the seed is not found. Only document-static values count:
+ * a stored value, or the stored value a wire carries from another field.
+ */
+
+import { boundaryItems, type GraphDef, type Json, type NodeData, type WorkflowDocument } from './format/document.js'
+import { asNodeId, asPortId } from './ids.js'
+import { subgraphDefIdOf } from './invariants.js'
+import { buildRerouteIndex, traceEndpoint } from './reroute.js'
+import { companionSourceOf } from './companion.js'
+import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, type ElaboratedInput } from './schema/elaborate.js'
+import { isAssetWidgetInput, type NodeSchema, type TypeExpr, type UpstreamSetting } from './schema/model.js'
+import { isCanonicalUnsafeInteger } from './schema/numeric-step.js'
+import { isAssetRefValue } from './schema/widget-defaults.js'
+
+/** Something on the way the walk cannot see through: nothing is found. */
+const BLOCKED = Symbol('blocked')
+
+interface NodeView {
+  readonly node: NodeData
+  readonly inputs: readonly ElaboratedInput[]
+  readonly outputTypes: readonly TypeExpr[]
+}
+
+interface Producer {
+  readonly node: string
+  readonly port: string
+}
+
+const isType = (type: TypeExpr, name: string): boolean => type.kind === 'concrete' && type.name === name
+
+/**
+ * The value of `setting` found in the workflow feeding `input` of node
+ * `nodeId` in graph definition `graphId`, or undefined when it is not found.
+ */
+export function findUpstreamSetting(
+  document: WorkflowDocument,
+  resolve: (nodeType: string) => NodeSchema | undefined,
+  graphId: string,
+  nodeId: string,
+  input: string,
+  setting: UpstreamSetting,
+): Json | undefined {
+  const def = document.graphs[graphId]
+  const start = def?.nodes[nodeId]
+  if (def === undefined || start === undefined || blocks(start)) return undefined
+  if (setting === 'seed' && repeats(document, graphId, new Set())) return undefined
+  const index = buildRerouteIndex(def)
+  const connectivity = buildGraphConnectivity(def)
+  const views = new Map<string, NodeView | typeof BLOCKED>()
+  const viewOf = (id: string): NodeView | typeof BLOCKED => {
+    let view = views.get(id)
+    if (view !== undefined) return view
+    const node = def.nodes[id]
+    const schema = node === undefined || blocks(node) ? undefined : resolve(node.type)
+    if (node === undefined || schema === undefined) view = BLOCKED
+    else {
+      const elaborated = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false })
+      view = { node, inputs: elabInputsOf(elaborated), outputTypes: elabOutputsOf(elaborated).map((output) => output.spec.type) }
+    }
+    views.set(id, view)
+    return view
+  }
+  const producerOf = (node: string, port: string): Producer | undefined | typeof BLOCKED => {
+    if (boundaryFed(def, node, port)) return BLOCKED
+    const trace = traceEndpoint(def, { node: asNodeId(node), tap: asPortId(port) }, index)
+    if (trace.kind !== 'output') return undefined
+    return def.nodes[trace.ref.node] === undefined ? BLOCKED : { node: trace.ref.node, port: trace.ref.port }
+  }
+  /** What a field holds before any run: stored, or carried from a stored field by its wire. */
+  const staticValue = (node: string, port: string): Json | undefined => {
+    if (boundaryFed(def, node, port)) return undefined
+    const source = companionSourceOf(def, { node: asNodeId(node), tap: asPortId(port) }, index, undefined, resolve)
+    return source?.kind === 'literal' ? source.value : undefined
+  }
+
+  const sampler = nearestSampler(viewOf, producerOf, nodeId, input)
+  if (sampler === undefined) return undefined
+  const inputOf = (id: string) => sampler.inputs.find((item) => item.address.port === id)
+  const id = sampler.node.id
+  switch (setting) {
+    case 'seed': {
+      const value = staticValue(id, sampler.inputs.find((item) => item.spec.seed === true)!.address.port)
+      return (typeof value === 'number' && Number.isSafeInteger(value)) || isCanonicalUnsafeInteger(value) ? value : undefined
+    }
+    case 'steps': {
+      const value = staticValue(id, 'steps')
+      return typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined
+    }
+    case 'cfg': {
+      const value = staticValue(id, 'cfg')
+      return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+    }
+    case 'sampler':
+    case 'scheduler': {
+      const value = staticValue(id, setting === 'sampler' ? 'sampler_name' : 'scheduler')
+      return typeof value === 'string' ? value : undefined
+    }
+    case 'prompt':
+    case 'negative_prompt': {
+      const source = onlySource(viewOf, producerOf, id, inputOf(setting === 'prompt' ? 'positive' : 'negative')!.address.port, 'CONDITIONING', true)
+      if (source === undefined) return undefined
+      const texts = source.inputs.filter((item) => isType(item.spec.type, 'STRING') && item.spec.widget?.options['multiline'] === true)
+      if (texts.length !== 1) return undefined
+      const value = staticValue(source.node.id, texts[0]!.address.port)
+      return typeof value === 'string' ? value : undefined
+    }
+    case 'model': {
+      const source = onlySource(viewOf, producerOf, id, inputOf('model')!.address.port, 'MODEL', false)
+      if (source === undefined) return undefined
+      const assets = source.inputs.filter((item) => isAssetWidgetInput(item.spec) && item.spec.widget?.kind?.startsWith('model/') === true)
+      if (assets.length !== 1) return undefined
+      const value = staticValue(source.node.id, assets[0]!.address.port)
+      return isAssetRefValue(value) ? value as unknown as Json : undefined
+    }
+  }
+}
+
+/** A node the walk cannot look into: not running as itself, or a subgraph. */
+const blocks = (node: NodeData): boolean =>
+  (node.mode ?? 'active') !== 'active' || subgraphDefIdOf(node.type) !== undefined
+
+/** Whether a boundary input of the definition drives this inner input. */
+function boundaryFed(def: GraphDef, node: string, port: string): boolean {
+  return boundaryItems(def.boundary, 'inputs').some((item) => [item.binds, ...(item.alsoBinds ?? [])].some((binds) =>
+    binds.node === node && binds.port !== undefined && (binds.port === port || port.startsWith(`${binds.port}.`))))
+}
+
+/** Whether the definition runs once per round of a region, directly or nested in one. */
+function repeats(document: WorkflowDocument, graphId: string, seen: Set<string>): boolean {
+  if (seen.has(graphId)) return false
+  seen.add(graphId)
+  for (const graph of Object.values(document.graphs)) {
+    for (const node of Object.values(graph.nodes)) {
+      if (subgraphDefIdOf(node.type) !== graphId) continue
+      if (node.region !== undefined || repeats(document, graph.id, seen)) return true
+    }
+  }
+  return false
+}
+
+function isSampler(view: NodeView): boolean {
+  const has = (id: string, type?: string) =>
+    view.inputs.some((item) => item.address.port === id && (type === undefined || isType(item.spec.type, type)))
+  return has('steps') && has('cfg') && has('sampler_name') && has('scheduler')
+    && view.inputs.some((item) => item.spec.seed === true && isType(item.spec.type, 'INT'))
+    && has('positive', 'CONDITIONING') && has('negative', 'CONDITIONING') && has('model', 'MODEL')
+}
+
+type ViewOf = (id: string) => NodeView | typeof BLOCKED
+type ProducerOf = (node: string, port: string) => Producer | undefined | typeof BLOCKED
+
+/** The one sampler nearest the input through IMAGE and LATENT inputs, or undefined. */
+function nearestSampler(viewOf: ViewOf, producerOf: ProducerOf, nodeId: string, input: string): NodeView | undefined {
+  const first = producerOf(nodeId, input)
+  if (first === BLOCKED) return undefined
+  const seen = new Set<string>([nodeId])
+  let level = first === undefined ? [] : [first.node]
+  while (level.length > 0) {
+    const samplers = new Set<NodeView>()
+    const next: string[] = []
+    for (const id of level) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      const view = viewOf(id)
+      if (view === BLOCKED) return undefined
+      if (isSampler(view)) {
+        samplers.add(view)
+        continue
+      }
+      // Another pass over the latent: what came before it is not this image's setting.
+      if (view.inputs.some((item) => isType(item.spec.type, 'MODEL')) && view.outputTypes.some((type) => isType(type, 'LATENT'))) continue
+      for (const item of view.inputs) {
+        if (!isType(item.spec.type, 'IMAGE') && !isType(item.spec.type, 'LATENT')) continue
+        const producer = producerOf(id, item.address.port)
+        if (producer === BLOCKED) return undefined
+        if (producer !== undefined) next.push(producer.node)
+      }
+    }
+    if (samplers.size > 0) return samplers.size === 1 ? [...samplers][0] : undefined
+    level = next
+  }
+  return undefined
+}
+
+/**
+ * The one node with no `type` input reached backwards from the input through
+ * `type` inputs, or undefined. With `sameName`, a node is followed only through
+ * the input named like the output the walk came through, such as a ControlNet's
+ * positive; a node without one changes what it passes on, such as Conditioning
+ * Zero Out, so nothing is found.
+ */
+function onlySource(viewOf: ViewOf, producerOf: ProducerOf, nodeId: string, input: string, type: string, sameName: boolean): NodeView | undefined {
+  const sources = new Set<NodeView>()
+  const seen = new Set<string>()
+  const queue: Producer[] = []
+  const follow = (node: string, port: string): boolean => {
+    const producer = producerOf(node, port)
+    if (producer === BLOCKED) return false
+    if (producer !== undefined) queue.push(producer)
+    return true
+  }
+  if (!follow(nodeId, input)) return undefined
+  while (queue.length > 0) {
+    const { node, port } = queue.shift()!
+    const key = JSON.stringify([node, port])
+    if (seen.has(key)) continue
+    seen.add(key)
+    const view = viewOf(node)
+    if (view === BLOCKED) return undefined
+    const typed = view.inputs.filter((item) => isType(item.spec.type, type))
+    if (typed.length === 0) {
+      sources.add(view)
+      continue
+    }
+    if (!sameName) {
+      for (const item of typed) if (!follow(node, item.address.port)) return undefined
+      continue
+    }
+    const same = typed.find((item) => item.address.port === port)
+    if (same === undefined || !follow(node, same.address.port)) return undefined
+  }
+  return sources.size === 1 ? [...sources][0] : undefined
+}

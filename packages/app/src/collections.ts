@@ -24,11 +24,24 @@ import { BLUEPRINT_LABEL, LIBRARY_SCOPE, WORKFLOW_LABEL, type AppState, type Bac
 import { activeProjectId } from './projects.js'
 import { RemoteTemplateCatalog, type RemoteTemplateDescriptor } from './template-catalog.js'
 import type { BoardEntry } from './board-workspace.js'
+import { packDisplayName } from './pack-display.js'
 
 const COLLECTION_DATE_OPTIONS: Intl.DateTimeFormatOptions = {
   year: 'numeric',
   month: 'numeric',
   day: 'numeric',
+}
+
+function backendCollectionSource(source: CollectionSource, backend: () => Pick<Backend, 'connection'> | undefined,
+  scope: () => unknown = activeProjectId): CollectionSource {
+  return {
+    ...source,
+    readIdentity: () => {
+      const connection = backend()?.connection
+      return { owner: connection ?? source, key: JSON.stringify([connection?.principalGeneration.get(), scope()]) }
+    },
+    get readRevision() { return backend()?.connection.principalGeneration },
+  }
 }
 
 export const formatCollectionDate = (value: number): string => formatDate(value, {
@@ -133,13 +146,17 @@ export { formatByteSize } from '@dinkster/core'
  * ETag-cached icon endpoint (descriptor presence is the only fetch signal).
  */
 export function packsSource(app: AppState): CollectionSource {
-  return localCollectionSource({
+  const backend = () => {
+    const tab = app.tabs.get().find((t) => t.id === app.activeTabId.get())
+    return tab ? app.backendForTab(tab) : app.backends.get()[0]
+  }
+  return backendCollectionSource(localCollectionSource({
     id: 'packs',
     label: 'Packs',
+    fieldsOf: (entry) => [{ text: entry.title, weight: 3 }, { text: entry.id, weight: 1 }],
     corpus: (): CollectionEntry[] => {
-      const tab = app.tabs.get().find((t) => t.id === app.activeTabId.get())
-      const backend = tab ? app.backendForTab(tab) : app.backends.get()[0]
-      const reg = backend?.registry.get()
+      const current = backend()
+      const reg = current?.registry.get()
       if (!reg?.packs) return []
       const nodeCounts = new Map<string, number>()
       for (const s of reg.schemas.values()) {
@@ -153,12 +170,12 @@ export function packsSource(app: AppState): CollectionSource {
         const assetCount = info.assets?.length ?? 0
         entries.push({
           id: packId,
-          title: info.displayName,
-          diagnostics: JSON.stringify({ ...info, packId, backend: backend?.label }, null, 2),
-          ...(info.icon !== undefined && backend !== undefined
+          title: packDisplayName(packId, info.displayName),
+          diagnostics: JSON.stringify({ ...info, packId, backend: current?.label }, null, 2),
+          ...(info.icon !== undefined && current !== undefined
             ? { thumbRender: async (signal?: AbortSignal) => {
                 if (signal === undefined) throw new Error('Pack preview request unavailable')
-                const blob = await backend.connection.fetchPackIcon(packId, signal)
+                const blob = await current.connection.fetchPackIcon(packId, signal)
                 signal.throwIfAborted()
                 const url = URL.createObjectURL(blob)
                 signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true })
@@ -179,7 +196,7 @@ export function packsSource(app: AppState): CollectionSource {
       }
       return entries.sort((a, b) => a.title.localeCompare(b.title))
     },
-  })
+  }), backend)
 }
 
 /** Resolve template pack-local asset ids for display, preserving dangling ids defensively. */
@@ -198,6 +215,16 @@ export type TemplateCollectionRef = (
   | { readonly kind: 'remote'; readonly template: RemoteTemplateDescriptor }
 ) & {
   readonly models: readonly { readonly name: string; readonly here: boolean; readonly size?: number }[]
+}
+
+/** A template's model family group: its declared family, else "No models" or "Other" by whether it needs models. */
+export const templateFamily = (ref: TemplateCollectionRef, message: (key: string) => string): string =>
+  ref.template.family ?? message(ref.models.length === 0 ? 'templatesPage.noModels' : 'templateGallery.family.other')
+
+/** Family groups in display order: alphabetical, with "No models" last. */
+export const sortTemplateFamilies = (families: Iterable<string>, message: (key: string) => string): string[] => {
+  const none = message('templatesPage.noModels')
+  return [...new Set(families)].sort((a, b) => a === none ? 1 : b === none ? -1 : a.localeCompare(b))
 }
 
 export type TemplateCollectionBackend = Pick<Extract<Backend, { protocol: 'dinkster' }>, 'id' | 'label' | 'connection'> & {
@@ -234,7 +261,7 @@ export function templatesSource(app: AppState, resolveBackend = () => app.librar
 
 /** The same collection can be read from Projects without constructing an editor. */
 export function templateCollectionSource(resolveBackend: () => TemplateCollectionBackend | undefined, registryUrl: () => string): CollectionSource {
-  return {
+  return backendCollectionSource({
     id: 'templates',
     label: 'Templates',
     filters: [{
@@ -319,7 +346,7 @@ export function templateCollectionSource(resolveBackend: () => TemplateCollectio
         }),
       }
     },
-  }
+  }, resolveBackend, () => [activeProjectId(), registryUrl()])
 }
 
 /** Text-first display of one saved-workflow record. */
@@ -350,7 +377,7 @@ export function workflowsSource(app: AppState,
   backendForPage = () => app.libraryBackend(),
   project?: string,
 ): CollectionSource {
-  return {
+  return backendCollectionSource({
     id: 'workflows',
     label: 'Workflows',
     page: async (req) => {
@@ -372,7 +399,7 @@ export function workflowsSource(app: AppState,
         ...(nextCursor !== undefined ? { cursor: nextCursor } : {}),
       }
     },
-  }
+  }, backendForPage, () => project ?? activeProjectId())
 }
 
 const savedBlueprintEntry = (record: LibraryRecord, backend: Backend): CollectionEntry => ({
@@ -400,13 +427,13 @@ const blueprintEntry = (r: LibraryRecord, backend: Backend): CollectionEntry => 
   id: r.id,
   owner: backend.id,
   title: r.name,
-  subtitle: `Saved ${formatCollectionDate(r.modified * 1000)}`,
-  actions: [{ id: 'rename', label: 'Rename' }, { id: 'remove', label: 'Remove' }],
+  subtitle: `Modified ${formatCollectionRowDate(r.modified * 1000)}`,
+  actions: [{ id: 'rename', label: 'Rename', icon: 'pencil' }, { id: 'remove', label: 'Remove', icon: 'trash-2' }],
 })
 
 /** The open project's saved blueprints, newest first, paged by the engine like Workflows. */
 export function blueprintsSource(app: AppState): CollectionSource {
-  return {
+  return backendCollectionSource({
     id: 'blueprints',
     label: 'Blueprints',
     page: async (req) => {
@@ -428,19 +455,28 @@ export function blueprintsSource(app: AppState): CollectionSource {
         ...(nextCursor !== undefined ? { cursor: nextCursor } : {}),
       }
     },
-  }
+  }, () => app.libraryBackend())
 }
 
 /** Saved project and enabled-pack blueprints share one ungrouped picker. */
 export function boardBlueprintsSource(backendForPage: () => Backend | undefined, project: string): CollectionSource {
-  return {
+  return backendCollectionSource({
     id: 'board-blueprints', label: 'Blueprints',
+    loadingLabel: t('collection.state.loadingSavedBlueprints'),
     page: async (req) => {
       const backend = backendForPage()
       if (!backend) return { items: [], total: 0 }
       const cursor = decodeOwnedCursor(backend.id, req.cursor)
-      const items: CollectionEntry[] = []
+      const items: CollectionEntry[] = [...packBlueprintEntries(backend)]
       const errors: string[] = []
+      const readPage = () => localCollectionSource({ id: 'board-blueprints', label: 'Blueprints', corpus: () => items, preserveOrder: true })
+        .page({ ...req, ...(cursor === undefined ? {} : { cursor }) })
+      const publish = async () => {
+        const page = await readPage()
+        req.signal?.throwIfAborted()
+        req.onPage?.({ items: page.items, owner: backend.id })
+      }
+      await publish()
       try {
         let next: string | undefined
         do {
@@ -448,20 +484,21 @@ export function boardBlueprintsSource(backendForPage: () => Backend | undefined,
           const page = await backend.connection.listLibrary({ scope: LIBRARY_SCOPE, project,
             label: 'blueprint', limit: 200, ...(next === undefined ? {} : { cursor: next }) })
           items.push(...page.records.map((record) => savedBlueprintEntry(record, backend)))
+          await publish()
           next = page.cursor
         } while (next !== undefined)
       } catch (reason) { errors.push(reason instanceof Error ? reason.message : String(reason)) }
       const registry = backend.registry.get()
       if (!registry) errors.push('Blueprint packs are unavailable')
-      items.push(...packBlueprintEntries(backend))
       req.signal?.throwIfAborted()
-      const page = await localCollectionSource({ id: 'board-blueprints', label: 'Blueprints', corpus: () => items })
-        .page({ ...req, ...(cursor === undefined ? {} : { cursor }) })
+      const page = await readPage()
       const next = encodeOwnedCursor(backend.id, page.cursor)
-      return { ...page, owner: backend.id, ...(next === undefined ? {} : { cursor: next }),
+      const { total, ...result } = page
+      return { ...result, owner: backend.id, ...(next === undefined ? {} : { cursor: next }),
+        ...(errors.length === 0 && total !== undefined ? { total } : {}),
         ...(errors.length === 0 ? {} : { error: errors.join('; ') }) }
     },
-  }
+  }, backendForPage, () => project)
 }
 
 /** Resolve the complete project corpus before filtering or paging either shared chooser. */
@@ -540,7 +577,7 @@ export async function boardContinuationSources(app: AppState, board: BoardEntry,
 }
 
 export function boardsSource(app: AppState): CollectionSource {
-  return {
+  return backendCollectionSource({
     id: 'boards',
     label: 'Boards',
     page: async (req) => {
@@ -573,7 +610,7 @@ export function boardsSource(app: AppState): CollectionSource {
         ...(nextCursor !== undefined ? { cursor: nextCursor } : {}),
       }
     },
-  }
+  }, () => app.libraryBackend())
 }
 
 const timeText = (epoch: number): string => formatCollectionDate(epoch * 1000)
@@ -707,7 +744,7 @@ export const runsFilterOf = (
  * unreachable: selecting an entry would open a tab and close the panel.
  */
 export function runsSource(app: AppState): CollectionSource {
-  return {
+  return backendCollectionSource({
     id: 'runs',
     label: 'Runs',
     page: async (req) => {
@@ -734,7 +771,7 @@ export function runsSource(app: AppState): CollectionSource {
         ...(nextCursor !== undefined ? { cursor: nextCursor } : {}),
       }
     },
-  }
+  }, () => app.libraryBackend())
 }
 
 /**

@@ -201,13 +201,13 @@ describe('app page tabs', () => {
     }
   })
 
-  it('clears a receiving section when a dragged Board item is removed by another edit', () => {
+  it('clears a receiving section when a dragged Board item is removed by another edit', async () => {
     const app = createWorkflowApp()
     const root = document.createElement('div')
     document.body.append(root)
     let dispose = () => {}
     try {
-      app.commands.get('board.new')!.run()
+      await app.commands.get('board.new')!.run()
       const entry = app.boards.entries.get()[0]!
       entry.session.dispatch({ command: 'board.item.add', params: { items: [
         { id: 'section', kind: 'section', name: 'References', rect: { x: 0, y: 0, width: 600, height: 400 } },
@@ -273,7 +273,7 @@ describe('app page tabs', () => {
       app.settings.set('features.board.enabled', true)
       dispose = render(() => <App app={app} />, root)
       setPanelOpen(app.panels, app.dock, 'library', 'left', true)
-      root.querySelector<HTMLButtonElement>('[data-source="boards"]')!.click()
+      root.querySelector<HTMLInputElement>('[data-testid="library-source-tabs"] input[value="boards"]')!.click()
       await vi.waitFor(() => expect(root.querySelector('[data-entry="a"]')).not.toBeNull())
       root.querySelector<HTMLElement>('[data-entry="a"]')!.click()
       await started
@@ -322,9 +322,9 @@ describe('app page tabs', () => {
       app.settings.set('features.board.enabled', false)
       dispose = render(() => <App app={app} />, root)
       setPanelOpen(app.panels, app.dock, 'library', 'left', true)
-      expect(root.querySelector('[data-source="boards"]')).toBeNull()
+      expect(root.querySelector('[data-testid="library-source-tabs"] input[value="boards"]')).toBeNull()
       app.settings.set('features.board.enabled', true)
-      root.querySelector<HTMLButtonElement>('[data-source="boards"]')!.click()
+      root.querySelector<HTMLInputElement>('[data-testid="library-source-tabs"] input[value="boards"]')!.click()
       await vi.waitFor(() => expect(root.querySelector('[data-entry="reference-board"]'), root.textContent ?? '').not.toBeNull())
       root.querySelector<HTMLElement>('[data-entry="reference-board"]')!.click()
       await vi.waitFor(() => expect(app.pages.activeId()).toBe(`page:board:${board.lineage}`))
@@ -337,7 +337,7 @@ describe('app page tabs', () => {
       app.pages.close(`page:board:${board.lineage}`)
       expect(app.boards.entries.get()).toEqual([])
       setPanelOpen(app.panels, app.dock, 'library', 'left', true)
-      root.querySelector<HTMLButtonElement>('[data-source="boards"]')!.click()
+      root.querySelector<HTMLInputElement>('[data-testid="library-source-tabs"] input[value="boards"]')!.click()
       await vi.waitFor(() => expect(root.querySelector('[data-entry="reference-board"]')).not.toBeNull())
       root.querySelector<HTMLElement>('[data-entry="reference-board"]')!.click()
       await vi.waitFor(() => expect(app.pages.activeId()).toBe(`page:board:${board.lineage}`))
@@ -366,7 +366,7 @@ describe('app page tabs', () => {
     vi.spyOn(app.connection, 'patchLibraryRecord').mockRejectedValue(new Error('Board write refused'))
     try {
       app.settings.set('features.board.enabled', true)
-      app.commands.get('board.new')!.run()
+      await app.commands.get('board.new')!.run()
       const entry = app.boards.entries.get()[0]!
       entry.session.dispatch({ command: 'board.item.add', params: { items: [
         { id: 'note', kind: 'note', text: 'Saved Board text', rect: { x: 20, y: 30, width: 180, height: 80 } },
@@ -406,7 +406,7 @@ describe('app page tabs', () => {
       expect(uploaded).toBe(bytes)
       app.pages.close('page:readonly')
       app.pages.open(`board:${entry.id}`)
-      root.querySelector<HTMLButtonElement>('[aria-label="Close Board"]')!.click()
+      root.querySelector<HTMLButtonElement>('[aria-label="Close Untitled board"]')!.click()
       expect(root.querySelector('[data-testid="close-tab-dialog"]')).toBeNull()
       expect(app.boards.entries.get()).toEqual([])
     } finally {
@@ -467,7 +467,7 @@ describe('app page tabs', () => {
       const id = entry.session.doc.order.find((id) => id !== 'picture')!
       const card = entry.session.doc.items[id]!
       expect(card).toMatchObject({ kind: 'workflow', values: { [exposedKey(input('b'))]: asset },
-        continuedFrom: { itemId: 'picture', inputKey: exposedKey(input('b')) }, rect: { x: 344, y: 80 } })
+        continuedFrom: [{ itemId: 'picture', inputKey: exposedKey(input('b')) }], rect: { x: 344, y: 80 } })
       expect(root.querySelector(`[data-board-item="${id}"]`)?.getAttribute('data-selected')).toBe('true')
       expect(submit).not.toHaveBeenCalled()
       expect(entry.session.undo()).toBe(true)
@@ -487,7 +487,7 @@ describe('app page tabs', () => {
       expect(root.querySelector('[data-testid="board-card-picker"]')).toBeNull()
       expect(entry.session.doc.items[entry.session.doc.order[1]!]).toMatchObject({
         kind: 'workflow', values: { [exposedKey(input('b'))]: asset },
-        continuedFrom: { itemId: 'picture', inputKey: exposedKey(input('b')) },
+        continuedFrom: [{ itemId: 'picture', inputKey: exposedKey(input('b')) }],
       })
       expect(submit).not.toHaveBeenCalled()
       expect(entry.session.undo()).toBe(true)
@@ -571,15 +571,19 @@ describe('app page tabs', () => {
       const select = (id: string) => root.querySelector(`[data-board-item="${id}"]`)!
         .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
       select('original-result')
-      await vi.waitFor(() => expect([...root.querySelectorAll('button')].find((button) => button.textContent === 'Open workflow')).toBeDefined())
-      const open = [...root.querySelectorAll('button')].find((button) => button.textContent === 'Open workflow')!
+      await vi.waitFor(() => expect(root.querySelector('[aria-label="Result actions"]')).not.toBeNull())
+      root.querySelector<HTMLButtonElement>('[aria-label="Result actions"]')!.click()
+      const open = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+        .find((item) => item.textContent?.trim() === 'Open workflow')!
+      expect(open).toBeDefined()
       open.click()
       await vi.waitFor(() => expect(app.activeTab()?.execution).toEqual(original))
       expect(app.activeTab()?.store.doc).toEqual(snapshot)
       expect(app.activeTab()?.store.doc.graphs.g0!.nodes.n0!.values).toEqual({ a: 3, b: 4 })
       select('unavailable-result')
       await Promise.resolve()
-      expect([...root.querySelectorAll('button')].some((button) => button.textContent === 'Open workflow')).toBe(false)
+      root.querySelector<HTMLButtonElement>('[aria-label="Result actions"]')!.click()
+      expect([...document.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent?.trim() === 'Open workflow')).toBe(false)
       expect(JSON.parse(bytes).graphs.g0.nodes.n0.values).toEqual({ a: 39, b: 47 })
     } finally { dispose(); app.dispose(); root.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals() }
   })
@@ -785,7 +789,7 @@ describe('app page tabs', () => {
     }
   })
 
-  it('requires file confirmation, cancels late uploads without edits, and imports a confirmed batch with undo', async () => {
+  it('imports dropped files immediately with pending placement and one undoable edit', async () => {
     const app = createWorkflowApp()
     const root = document.createElement('div')
     document.body.append(root)
@@ -794,6 +798,7 @@ describe('app page tabs', () => {
     vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) { this.removeAttribute('open') })
     vi.spyOn(boardMedia, 'inspectBoardMedia').mockImplementation(async (file) => ({ file, width: 300, height: 600 }))
     vi.spyOn(app.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
+    vi.spyOn(app.connection, 'fetchMountLocations').mockResolvedValue({ mounts: [], activeMounts: [] })
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
     let uploadSignal: AbortSignal | undefined
@@ -804,33 +809,25 @@ describe('app page tabs', () => {
     })
     try {
       app.settings.set('features.board.enabled', true)
-      app.commands.get('board.new')!.run()
+      await app.commands.get('board.new')!.run()
       const entry = app.boards.entries.get()[0]!
       const tab = app.pages.tabs().find((tab) => tab.id === `page:board:${entry.id}`) as PageTab
       dispose = render(() => <PageTabPanel host={app.pages} tab={tab} />, root)
-      const input = root.querySelector<HTMLInputElement>('[data-testid="board-media-files"]')!
-      const choose = () => {
-        Object.defineProperty(input, 'files', { configurable: true, value: [new File(['image'], 'Portrait.png', { type: 'image/png' })] })
-        input.dispatchEvent(new Event('change', { bubbles: true }))
+      const surface = root.querySelector('.dinkster-board')!
+      const drop = () => {
+        const event = new Event('drop', { bubbles: true, cancelable: true })
+        Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: [new File(['image'], 'Portrait.png', { type: 'image/png' })] } })
+        Object.defineProperties(event, { clientX: { value: 70 }, clientY: { value: 90 } })
+        surface.dispatchEvent(event)
       }
-      const cancel = () => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="board-import-dialog"] button')]
-        .find((button) => button.textContent === 'Cancel')!.click()
-      choose()
-      expect(root.querySelector('[data-testid="board-import-dialog"]')?.textContent).toContain('Portrait.png')
-      expect(upload).not.toHaveBeenCalled()
-      cancel()
-      expect(entry.session.doc.order).toEqual([])
-      choose()
-      root.querySelector<HTMLButtonElement>('[data-testid="board-import-confirm"]')!.click()
+      drop()
       await vi.waitFor(() => expect(uploadSignal).toBeDefined())
-      cancel()
-      expect(uploadSignal!.aborted).toBe(true)
-      release()
-      await vi.waitFor(() => expect(root.querySelector('[data-testid="board-import-dialog"]')).toBeNull())
+      expect(root.querySelector('[data-testid="board-import-dialog"]')).toBeNull()
+      expect(root.querySelector('[data-board-pending]')?.textContent).toContain('Portrait.png')
       expect(entry.session.doc.order).toEqual([])
-      choose()
-      root.querySelector<HTMLButtonElement>('[data-testid="board-import-confirm"]')!.click()
+      release()
       await vi.waitFor(() => expect(entry.session.doc.order).toHaveLength(1))
+      expect(root.querySelector('[data-board-pending]')).toBeNull()
       expect(entry.session.doc.items[entry.session.doc.order[0]!]!).toMatchObject({
         kind: 'picture', asset: { name: 'Portrait.png', width: 300, height: 600 }, rect: { width: 280, height: 560 },
       })
@@ -855,14 +852,16 @@ describe('app page tabs', () => {
       digests.map((digest) => ({ digest, status: 'available' as const })))
     try {
       app.settings.set('features.board.enabled', true)
-      app.commands.get('board.new')!.run()
+      await app.commands.get('board.new')!.run()
       const entry = app.boards.entries.get()[0]!
       const tab = app.pages.tabs().find((tab) => tab.id === `page:board:${entry.id}`) as PageTab
       dispose = render(() => <PageTabPanel host={app.pages} tab={tab} />, root)
       const surface = root.querySelector('.dinkster-board')!
       const drop = (value: unknown) => {
         const event = new Event('drop', { bubbles: true, cancelable: true })
-        Object.defineProperty(event, 'dataTransfer', { value: { files: [], getData: (type: string) => type === ASSET_DRAG_TYPE ? JSON.stringify(value) : '' } })
+        Object.defineProperty(event, 'dataTransfer', { value: { types: [ASSET_DRAG_TYPE, 'Files'],
+          files: [new File(['thumbnail'], 'browser-thumbnail.webp', { type: 'image/webp' })],
+          getData: (type: string) => type === ASSET_DRAG_TYPE ? JSON.stringify(value) : '' } })
         Object.defineProperties(event, { clientX: { value: 70 }, clientY: { value: 90 } })
         surface.dispatchEvent(event)
       }
@@ -895,7 +894,7 @@ describe('app page tabs', () => {
     }
   })
 
-  it('opens distinct session-backed Boards only when enabled and releases closed documents without changing workflows', () => {
+  it('opens distinct session-backed Boards only when enabled and releases closed documents without changing workflows', async () => {
     const app = createWorkflowApp()
     const workflows = app.tabs.get()
     try {
@@ -905,13 +904,13 @@ describe('app page tabs', () => {
       expect(app.commands.get('board.new')).toBeUndefined()
       app.settings.set('features.board.enabled', true)
       const create = app.commands.get('board.new')!
-      create.run()
+      await create.run()
       const first = app.boards.entries.get()[0]!
       const firstPage = app.pages.activeId()
       first.session.dispatch({ command: 'board.item.add', params: {
         items: [{ kind: 'note', text: 'Keep this Board separate', rect: { x: 12, y: 34, width: 180, height: 80 } }],
       } })
-      create.run()
+      await create.run()
       const second = app.boards.entries.get()[1]!
       expect(second.id).not.toBe(first.id)
       expect(second.session.doc.order).toEqual([])
@@ -989,7 +988,7 @@ describe('app page tabs', () => {
     }
   })
 
-  it('replaces a page in its split group with an already published workflow and preserves its session', () => {
+  it('replaces a page in its split group with an already published workflow and preserves its session', async () => {
     const app = createWorkflowApp()
     const unregister = app.pages.register({
       id: 'templates',
@@ -999,7 +998,7 @@ describe('app page tabs', () => {
     })
     try {
       const first = app.tabs.get()[0]!
-      const workflow = app.createWorkflow()
+      const workflow = await app.createWorkflow()
       const page = app.pages.open('templates')!
       const before = splitGroup(
         singleGroupLayout(app.pages.tabs().map((tab) => tab.id)),

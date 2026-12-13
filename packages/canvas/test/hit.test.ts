@@ -411,6 +411,16 @@ describe('hitTestLink', () => {
     expect(hitTestLink(netScene, mx, my + LINK_HIT_RADIUS + 4)?.id).toBeUndefined()
   })
 
+  it('hits the name backing beside a steep named wire, except when hidden or below label detail', () => {
+    const named = { ...link, id: 'net100:0', netId: 'net100', netName: 'latents',
+      netNameSize: { width: 60, height: 12 }, x1: 100, y1: 100, x2: 160, y2: 500 }
+    const namedScene = { ...scene, nodes: [], boundaryNodes: [], reroutes: [], links: [named] }
+    expect(hitTest(namedScene, 161, 300)).toMatchObject({ kind: 'link', link: { id: named.id }, midpoint: false })
+    expect(hitTestLink(namedScene, 165, 300)).toBeUndefined()
+    expect(hitTestLink(namedScene, 161, 300, false)).toBeUndefined()
+    expect(hitTestLink({ ...namedScene, links: [{ ...named, hidden: true }] }, 161, 300)).toBeUndefined()
+  })
+
   it('nodes win over links in hitTest', () => {
     // A link endpoint sits on a node edge; the body/pin under it must win.
     const toEnd = link.to

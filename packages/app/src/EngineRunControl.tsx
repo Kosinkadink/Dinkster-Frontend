@@ -1,13 +1,19 @@
 import { Match, Show, Switch, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, type JSX } from 'solid-js'
 import { fetchSupervisorEngineLog, type SupervisorStatus } from '@dinkster/client'
-import { ProductButton, ProductCodeBlock, ProductDialog, ProductIcon, ProductLoading, ProductSpinner, ProductTextButton } from '@dinkster/ui'
+import { ProductButton, ProductCodeBlock, ProductDialog, ProductIcon, ProductLoading, ProductSpinner, ProductScrollbar } from '@dinkster/ui'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Power from 'lucide-solid/icons/power'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Server from 'lucide-solid/icons/server'
 import { useAppMessage } from './locale.js'
+import { SandboxRemediation, sandboxRemediationCommands } from './SandboxRemediation.js'
+import ScrollText from 'lucide-solid/icons/scroll-text'
+import type { HomeRecovery } from './home-recovery.js'
 
 export function EngineRunControl(props: {
   readonly status: SupervisorStatus
+  readonly recovery?: ReturnType<HomeRecovery['state']> | undefined
+  readonly catalogPending?: boolean
   readonly baseUrl: string
   readonly onRestart: () => Promise<void>
   readonly onOpenInstallation?: (() => void) | undefined
@@ -71,6 +77,13 @@ export function EngineRunControl(props: {
       : undefined
   }
 
+  const startingLabel = (): string => {
+    if (props.status.libraryPause === 'moving') return message('shell.library.movingShort')
+    if (props.status.libraryPause === 'updating' || props.status.detail === 'Updating library...') return message('shell.library.updatingShort')
+    if (props.recovery === 'restarting') return message('shell.engine.restartingControl')
+    return message('shell.engine.startingControl')
+  }
+
   return (
     <div ref={root} class="engine-run-control" data-testid="engine-run-control" data-state={props.status.state}
       onKeyDown={(event) => {
@@ -81,16 +94,21 @@ export function EngineRunControl(props: {
       }}
     >
       <Switch fallback={props.children}>
-        <Match when={props.status.state === 'starting'}>
+        <Match when={props.recovery === 'failed'}>
+          <span class="engine-run-starting" role="status">{message('shell.engine.notRespondingControl')}</span>
+        </Match>
+        <Match when={props.status.state === 'starting' || props.status.libraryPause === 'moving' ||
+          props.recovery === 'restarting' || props.recovery === 'reconnecting' ||
+          props.status.state === 'ready' && (props.catalogPending || props.status.progress !== undefined)}>
           <span class="engine-run-starting" role="status" aria-live="polite">
-            <ProductSpinner label={message('shell.engine.startingControl')} />
-            <span>{message('shell.engine.startingControl')}</span>
+            <ProductSpinner label={startingLabel()} />
+            <span>{startingLabel()}</span>
             <Show when={percent() !== undefined}><span class="engine-run-percent">{percent()}%</span></Show>
           </span>
         </Match>
         <Match when={props.status.state === 'stopped'}>
-          <ProductButton data-testid="engine-start" pending={restarting()} onClick={() => void restart()}>
-            <ProductIcon icon={Power} />{message('shell.engine.start')}
+          <ProductButton intent="add" icon={Power} data-testid="engine-start" pending={restarting()} onClick={() => void restart()}>
+            {message('shell.engine.start')}
           </ProductButton>
         </Match>
         <Match when={props.status.state === 'failed'}>
@@ -99,8 +117,8 @@ export function EngineRunControl(props: {
             onClick={() => setReasonOpen((open) => !open)}>
             <ProductIcon icon={CircleAlert} />{message('shell.engine.failed')}
           </ProductButton>
-          <ProductButton data-testid="engine-restart" pending={restarting()} onClick={() => void restart()}>
-            <ProductIcon icon={RotateCw} />{message('shell.engine.restartShort')}
+          <ProductButton icon={RotateCw} data-testid="engine-restart" pending={restarting()} onClick={() => void restart()}>
+            {message('shell.engine.restartShort')}
           </ProductButton>
         </Match>
       </Switch>
@@ -109,19 +127,22 @@ export function EngineRunControl(props: {
           <Show when={props.status.reason?.code === 'sandbox-unavailable'} fallback={
             <strong>{(props.status.detail || message('shell.engine.notAnswering')).replace(/^./u, (letter) => letter.toLocaleUpperCase())}</strong>
           }>
-            <strong>{sandboxDetail()
+            <strong>{sandboxRemediationCommands(sandboxDetail() ?? '').length
+              ? message(sandboxDetail()!.startsWith('AppArmor restricts') ? 'installations.sandbox.cause.apparmor' : 'installations.sandbox.cause.namespaces')
+              : sandboxDetail()
               ? message('shell.engine.sandboxReason', { detail: sandboxDetail()! })
               : message('shell.engine.sandboxUnavailable')}</strong>
+            <Show when={sandboxRemediationCommands(sandboxDetail() ?? '').length}><div class="dinkster-stack"><SandboxRemediation detail={sandboxDetail()!} /></div></Show>
             <p class="dinkster-description">{message('shell.engine.sandboxFix')}</p>
           </Show>
           <div class="engine-run-reason-actions">
             <Show when={props.status.reason?.code === 'sandbox-unavailable' && props.onOpenInstallation}>
-              {(open) => <ProductButton onClick={() => { closeReason(); open()() }}>{message('shell.engine.openInstallation')}</ProductButton>}
+              {(open) => <ProductButton icon={Server} onClick={() => { closeReason(); open()() }}>{message('shell.engine.openInstallation')}</ProductButton>}
             </Show>
-            <ProductButton pending={restarting()} onClick={() => void restart()}>
-              <ProductIcon icon={RotateCw} />{message('shell.engine.restart')}
+            <ProductButton icon={RotateCw} pending={restarting()} onClick={() => void restart()}>
+              {message('shell.engine.restart')}
             </ProductButton>
-            <ProductTextButton label={message('shell.engine.showLog')} onClick={() => void showLog()} />
+            <ProductButton density="panel" icon={ScrollText} onClick={() => void showLog()}>{message('shell.engine.showLog')}</ProductButton>
           </div>
         </section>
       </Show>
@@ -177,6 +198,7 @@ export function EngineLogDialog(props: { readonly baseUrl: string; readonly onDi
                       >
                         <ProductCodeBlock value={tail.text || message('shell.engine.emptyLog')} />
                       </div>
+                      <ProductScrollbar />
                     </Show>
                   </>
                 )

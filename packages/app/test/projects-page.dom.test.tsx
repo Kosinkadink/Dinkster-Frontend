@@ -3,10 +3,12 @@
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { asConnectionId, loadDocument, setLocale, type CollectionEntry, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, createSignal as createCoreSignal, loadDocument, setLocale, type CollectionEntry, type WorkflowDocument } from '@dinkster/core'
 import { DinksterConnection, RequestFailure, subscribeRequestFailures, type LibraryProject, type ProjectCreation } from '@dinkster/client'
 import '../src/locale.js'
 import { InstallationsView } from '../src/projects-page/InstallationsPage.js'
+import { InstallationSandbox } from '../src/projects-page/InstallationSandbox.js'
+import { readImportProjects } from '../src/ProjectImportDialog.js'
 import {
   processSource,
   ProjectsPage,
@@ -48,6 +50,7 @@ afterEach(() => {
   localStorage.clear()
   setLocale('en')
   vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -111,10 +114,11 @@ function source(projects: readonly LibraryProject[]): ProjectsSource {
   const bindings = new Map<string, string>()
   return {
     listProjects: async () => projects,
+    unsavedWorkflows: async () => new Map(),
     registerProject: async (id, name) => project(id, name, new Date(NOW).toISOString()),
     renameProject: async (entry, name) => ({ ...entry, name, revision: entry.revision + 1 }),
-    deleteProject: async (entry) => ({ ...entry, deleted: true, revision: entry.revision + 1, modified: new Date(NOW).toISOString() }),
-    restoreProject: async (entry) => ({ ...entry, deleted: false, revision: entry.revision + 1 }),
+    projectRemoval: async (project) => ({ project, workflows: 0, boards: 0, history: 0, runs: 0, sessions: 0, folders: [], folderRevision: 1, projectFoldersRevision: 1 }),
+    deleteProject: async () => ({ deleted: true }),
     projectInstallation: async (id) => bindings.get(id) ?? stable.root,
     selectInstallation: async (entry, root) => {
       bindings.set(entry.id, root)
@@ -130,6 +134,7 @@ function source(projects: readonly LibraryProject[]): ProjectsSource {
             observations: [],
           }]
         : [],
+    outputAvailability: async (digests) => digests.map((digest) => ({ digest, status: 'available' })),
     usage: async () => undefined,
     installations: async () => ({ all: [stable, nightly], open: stable, openFolder: true, projectsFolder: '/configured/projects' }),
     openFolder: async () => {},
@@ -144,8 +149,10 @@ function shell(opening?: ReturnType<ProjectsPageShell['opening']>) {
     view: () => ({ kind: 'projects', newProject: false }) as const,
     opening: current,
     selectedProjectId: () => opening?.projectId,
+    editorProjectName: () => undefined,
     openProject: vi.fn(),
     showProjects: vi.fn(),
+    returnToEditor: vi.fn(),
     cancelOpening: vi.fn(),
   } satisfies ProjectsPageShell
 }
@@ -159,6 +166,28 @@ const projects = [
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const rows = () => [...document.querySelectorAll('[data-project-selection]')].map((row) => row.textContent)
 const loading = (label: string) => [...document.querySelectorAll('[role="status"]')].find((node) => node.textContent === label)
+
+it('shows known projects before installation and unsaved-workflow reads finish', async () => {
+  let finishInstallations!: (value: Awaited<ReturnType<ProjectsSource['installations']>>) => void
+  let finishUnsaved!: (value: ReadonlyMap<string, number>) => void
+  const data = source(projects)
+  data.installations = () => new Promise((resolve) => { finishInstallations = resolve })
+  data.unsavedWorkflows = () => new Promise((resolve) => { finishUnsaved = resolve })
+  const dispose = render(() => <ProjectsView source={data} shell={shell()} />, document.body)
+  try {
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    expect(rows().join(' ')).toContain('Valley matte paintings')
+    expect(rows().join(' ')).toContain('Reading unsaved workflows')
+    const row = [...document.querySelectorAll('[data-project-selection]')].find((node) => node.textContent?.includes('Valley matte paintings'))!
+    finishInstallations({ all: [stable], open: stable, engine: 'ready' })
+    await settle()
+    expect(rows()).toHaveLength(3)
+    expect(rows().join(' ')).toContain('Reading unsaved workflows')
+    finishUnsaved(new Map([['p-valley', 2]]))
+    await vi.waitFor(() => expect(rows().join(' ')).toContain('2 unsaved workflows'))
+    expect(row.isConnected).toBe(true)
+  } finally { dispose() }
+})
 
 it('shows recorded history newest first and keeps current generations, imports and failures distinct across roots', async () => {
   let finishStable: (response: Response) => void = () => {}
@@ -225,12 +254,17 @@ it('shows recorded history newest first and keeps current generations, imports a
   expect(document.body.textContent).not.toContain('No recorded installation history')
   unavailable = false
   empty = false
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  const unchangedHistory = items().find((row) => row.textContent?.includes('Restored to 0.3.0'))
+  expect(unchangedHistory).toBeDefined()
   nightlyHistory.history[1]!.reason = 'rollback'
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   expect(history().textContent).toContain('Restored to 0.3.0')
   expect(history().textContent).toContain('Restored previous version 0.2.0')
   expect(history().textContent).not.toContain('Rolled back')
+  expect(items().find((row) => row.textContent?.includes('Restored to 0.3.0'))).toBe(unchangedHistory)
   dispose()
 })
 
@@ -311,19 +345,21 @@ it('keeps recorded facts with their selected installation through late replies, 
   let sizeUnavailable = false
   let nightlyUnavailable = false
   let noBuild = false
+  let heldReads: Promise<void> | undefined
   vi.stubGlobal('fetch', vi.fn(async (input) => {
     const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/usage') || url.pathname.endsWith('/space')) await heldReads
     if (url.pathname === '/supervisor/installations/usage') {
       expect([...url.searchParams.keys()]).toEqual(['root'])
-      if (url.searchParams.get('root') === stable.root) return stableUsage
+      if (url.searchParams.get('root') === stable.root) return stableUsage.then((response) => response.clone())
       return usageUnavailable
         ? Response.json({ error: 'usage-unavailable', message: 'Project library cannot be read' }, { status: usageDenied ? 403 : 503 })
         : Response.json({ root: nightly.root, projects: count })
     }
     if (url.pathname.endsWith('/space')) {
-      if (url.searchParams.get('root') === stable.root) return stableSpace
+      if (url.searchParams.get('root') === stable.root) return stableSpace.then((response) => response.clone())
       return sizeUnavailable
-        ? Response.json({ error: 'space-unavailable', message: 'Allocation cannot be measured' }, { status: 503 })
+        ? Response.json({ error: 'space-unavailable', message: 'Allocation cannot be measured' }, { status: usageDenied ? 403 : 503 })
         : Response.json({ root: nightly.root, space: { allocatedBytes: size, observedAllocatedBytes: 17, complete: size !== null, store: '/shared/software' } })
     }
     if (url.pathname.endsWith('/facts')) {
@@ -340,13 +376,18 @@ it('keeps recorded facts with their selected installation through late replies, 
   }) }} />, document.body)
   await settle()
   const summary = () => document.querySelector('.dinkster-project-header')!
-  expect(summary().textContent).toContain('Reading project usage')
+  expect(summary().textContent).toContain('Loading')
+  expect(summary().textContent).not.toContain('Reading project usage')
+  expect(summary().textContent).not.toContain('used by')
+  expect(document.querySelector('[aria-label="About this installation"]')?.textContent).toContain(stable.root)
+  expect(document.querySelector('[aria-label="About this installation"]')?.textContent).not.toContain('No selected build')
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
-  expect(summary().textContent).toContain('Stopped - Used by 23 projects')
+  expect(summary().textContent).toContain('Stoppedused by 23 projects')
   const facts = () => document.querySelector('[aria-label="About this installation"]')!
   expect(facts().textContent).toContain(nightly.root)
   expect(facts().textContent).toContain('NVIDIA graphics')
+  expect(facts().querySelector('.dinkster-project-fact-info')?.getAttribute('data-tooltip-label')).toBe('Installed software, including any shared software store. Models, outputs and workflows are not counted.')
   expect(facts().textContent).toContain('WSL2')
   expect(facts().textContent).toContain('WSL2 - private Linux disk')
   const copyButton = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Copy Windows model folder')!
@@ -355,13 +396,23 @@ it('keeps recorded facts with their selected installation through late replies, 
   await settle()
   expect(facts().textContent).toContain('Copying models')
   expect(facts().textContent).toContain('3 GB')
-  expect(facts().textContent).toContain('Includes the shared software store')
   expect(facts().textContent).toContain('0.3.7')
+  const retainedFacts = facts()
+  let release!: () => void
+  heldReads = new Promise<void>((resolve) => { release = resolve })
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(summary().textContent).toContain('used by 23 projects')
+  expect(facts().textContent).toContain('3 GB')
+  expect(facts()).toBe(retainedFacts)
+  release()
+  heldReads = undefined
+  await settle()
   finishStable(Response.json({ root: stable.root, host: { kind: 'local' }, current: 2, build: { version: '0.1.2', variant: 'linux-cpu', label: 'CPU only' }, engines: [] }))
   finishStableSpace(Response.json({ root: stable.root, space: { allocatedBytes: 9 * 1024 ** 3, store: null } }))
   finishStableUsage(Response.json({ root: stable.root, projects: 97 }))
   await settle()
-  expect(summary().textContent).toContain('Used by 23 projects')
+  expect(summary().textContent).toContain('used by 23 projects')
   expect(summary().textContent).not.toContain('97 projects')
   expect(facts().textContent).not.toContain('0.1.2')
   expect(facts().textContent).not.toContain('9 GB')
@@ -376,18 +427,26 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).not.toContain('Copy Windows model folder')
   expect(facts().textContent).toContain('CPU only')
   expect(facts().textContent).toContain('0 B')
-  expect(facts().textContent).toContain('Installed software only')
-  expect(facts().textContent).not.toContain('Includes the shared software store')
-  expect(summary().textContent).toContain('Running - Used by 0 projects')
+  expect(summary().textContent).toContain('Runningused by 0 projects')
+  heldReads = new Promise<void>((resolve) => { release = resolve })
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(summary().textContent).toContain('used by 0 projects')
+  expect(facts().textContent).toContain('0 B')
+  release()
+  heldReads = undefined
+  await settle()
   nightlyUnavailable = true
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation facts')
+  expect(facts().querySelectorAll('[role="alert"]')).toHaveLength(1)
   expect(document.body.textContent).not.toContain('Selected snapshot cannot be read')
-  expect(document.querySelector('[aria-label="About this installation"]')).toBeNull()
+  expect(facts().textContent).toContain('0.3.7')
+  expect(facts().textContent).not.toContain('0.1.2')
   nightlyUnavailable = false
   noBuild = true
-  ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+  facts().querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
   await settle()
   expect(facts().textContent).toContain('No selected build')
   expect(facts().textContent).not.toContain('0.3.7')
@@ -401,11 +460,11 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('Not known')
   expect(facts().textContent).not.toContain('17 B')
   expect(facts().textContent).not.toContain('0 B')
-  expect(facts().textContent).not.toContain('Includes the shared software store')
   sizeUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not measure installation size')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not measure')
+  expect(facts().querySelector('[role="alert"]')?.textContent).toContain('Could not measure')
   expect(document.body.textContent).not.toContain('Allocation cannot be measured')
   const sizeFailures: RequestFailure[] = []
   subscribeRequestFailures((failure) => sizeFailures.push(failure), true)()
@@ -423,17 +482,17 @@ it('keeps recorded facts with their selected installation through late replies, 
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   expect(summary().querySelector('p')?.textContent).toBe('Stopped')
-  expect(summary().textContent).not.toContain('Used by 0 projects')
+  expect(summary().textContent).not.toContain('used by 0 projects')
   usageUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read project usage')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read usage')
   expect(document.querySelector('[role="alert"]')?.textContent).not.toContain('Project library cannot be read')
   const replayed: RequestFailure[] = []
   subscribeRequestFailures((failure) => replayed.push(failure), true)()
   expect(replayed.some((failure) => failure.path === '/supervisor/installations/usage'
     && failure.serverMessage === 'Project library cannot be read')).toBe(true)
-  expect(summary().querySelector('p')?.textContent).toBe('Stopped')
+  expect(summary().querySelector('p')?.textContent).toBe('StoppedCould not read usageTry again')
   expect(facts().textContent).toContain('0.3.7')
   expect(facts().textContent).toContain('2 GB')
   usageUnavailable = false
@@ -441,16 +500,24 @@ it('keeps recorded facts with their selected installation through late replies, 
   document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
   await settle()
   expect(document.querySelector('[role="alert"]')).toBeNull()
-  expect(summary().textContent).toContain('Used by 1 project')
+  expect(summary().textContent).toContain('used by 1 project')
   expect(summary().textContent).not.toContain('1 projects')
-  expect([...summary().querySelectorAll('button')].find((button) => button.textContent === 'Try again')).toBeUndefined()
+  expect(summary().querySelector('[aria-label="Try again"]')).toBeNull()
   usageUnavailable = true
   usageDenied = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('You do not have access')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('No access to usage')
+  expect(summary().querySelector('[role="alert"]')?.textContent).toContain('No access to usage')
   expect(document.querySelector('[role="alert"] button')).toBeNull()
+  expect(summary().textContent).toContain('used by 1 project')
   expect(facts().textContent).toContain('2 GB')
+  sizeUnavailable = true
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(facts().textContent).toContain('2 GB')
+  expect(facts().querySelector('[role="alert"]')?.textContent).toBe('No access')
+  expect(facts().querySelector('[role="alert"] button')).toBeNull()
   dispose()
 })
 
@@ -514,6 +581,77 @@ it('offers setup only after a failed installations read recovers to a known empt
   dispose()
 })
 
+it('shows saved sandbox authority independently of pack metadata and restart facts', async () => {
+  let finishPacks!: (response: Response) => void
+  let finishFacts!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async (input) => {
+    if (String(input).includes('/readiness')) return Response.json({ sandboxPacks: true, available: true, detail: '' })
+    if (String(input).includes('/facts')) return new Promise<Response>((resolve) => { finishFacts = resolve })
+    return new Promise<Response>((resolve) => { finishPacks = resolve })
+  }))
+  const dispose = render(() => <InstallationSandbox root="/installation" engine="main" onRestart={async () => {}} />, document.body)
+  try {
+    await settle()
+    expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(document.body.textContent).not.toContain('No packs installed')
+    expect(document.body.textContent).not.toContain('Changes apply when the engine restarts.')
+    finishFacts(Response.json({}, { status: 503 }))
+    await settle()
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation facts')
+    expect(document.querySelector<HTMLButtonElement>('[role="switch"]')?.disabled).toBe(false)
+    finishPacks(Response.json({ available: true, packs: [
+      { pack: 'image-tools', graphicsCard: { requested: true, granted: true }, internetAddresses: [] },
+    ] }))
+    await settle()
+    expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(document.body.textContent).toContain('image-tools')
+    expect(document.querySelector('table')?.textContent).toContain('Uses it')
+    document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+    finishFacts(Response.json({ engines: [{ name: 'main', state: 'ready', sandboxPacks: false }] }))
+    await settle()
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    expect(document.body.textContent).toContain('Changes apply when the engine restarts.')
+    expect(document.body.textContent).toContain('image-tools')
+  } finally { dispose() }
+})
+
+it('shows sandbox repair commands separately and copies only the chosen command', async () => {
+  const commands = [
+    'sudo apt install apparmor-profiles',
+    'sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap',
+    'sudo apparmor_parser -r /etc/apparmor.d/bwrap',
+  ]
+  let available = false
+  vi.stubGlobal('fetch', vi.fn(async (input) => Response.json(String(input).includes('/readiness')
+    ? { available, sandboxPacks: false, detail: `AppArmor restricts unprivileged user namespaces (Ubuntu 24.04+ default); fix: ${commands.join(' && ')}` }
+    : { available: true, packs: [] })))
+  const copy = vi.fn().mockRejectedValueOnce(new Error('Clipboard denied')).mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } })
+  const dispose = render(() => <InstallationSandbox root="/installation" engine="main" />, document.body)
+  await settle()
+  document.querySelector('summary')!.click()
+  expect([...document.querySelectorAll('pre code')].map((code) => code.textContent)).toEqual(commands)
+  expect(document.querySelector('details [role="status"]')?.textContent).toBe('Ubuntu blocks what the sandbox needs. Run these in a terminal, then press Check again. Check again')
+  expect(document.body.textContent).not.toContain('AppArmor restricts')
+  const secondCopy = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy"]')[1]!
+  secondCopy.click()
+  await settle()
+  expect(secondCopy.getAttribute('aria-label')).toBe('Copy failed')
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(document.querySelector('button[aria-label="Copied"]')).toBeNull()
+  secondCopy.click()
+  await settle()
+  expect(copy).toHaveBeenLastCalledWith(commands[1])
+  expect(secondCopy.getAttribute('aria-label')).toBe('Copied')
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(document.body.textContent).toContain('Not available on this computer')
+  available = true
+  ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
+  await settle()
+  expect(document.querySelector('details')).toBeNull()
+  dispose()
+})
+
 it('reads saved sandbox authority per installation and keeps unavailable prerequisites distinct from off', async () => {
   let available = false
   let detail = 'AppArmor restricts unprivileged user namespaces (Ubuntu 24.04+ default); Repair the sandbox tools, then check again.'
@@ -557,7 +695,8 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   enable.click()
   enable.click()
   expect(writes).toBe(1)
-  expect(toggle()).toBeNull()
+  expect(toggle()).toBe(enable)
+  expect(toggle().disabled).toBe(true)
   expect([...document.querySelectorAll('button')].some((button) => button.textContent === 'Check again')).toBe(false)
   finishWrite()
   await settle()
@@ -571,13 +710,13 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   expect(toggle().disabled).toBe(false)
   expect(document.body.textContent).toContain('This installation does not start until this is fixed or the sandbox is turned off.')
-  expect(document.querySelector('[role="note"]')?.textContent).toBe('Ubuntu blocks what the sandbox needs.')
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Ubuntu blocks what the sandbox needs.This installation does not start until this is fixed or the sandbox is turned off. Check again')
   expect(document.querySelector('details')?.open).toBe(false)
   expect(document.querySelector('summary')?.textContent).toBe('Details')
   expect(document.querySelector('details p')?.textContent).toBe(detail)
   expect(document.body.textContent?.split(detail)).toHaveLength(2)
   toggle().click()
-  expect(toggle()).toBeNull()
+  expect(toggle().disabled).toBe(true)
   finishWrite()
   await settle()
   expect(toggle()).toBeNull()
@@ -722,20 +861,23 @@ it('shows pack requests and edits all internet addresses with provenance and fie
   form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   expect(posts).toBe(2)
-  expect([...dialog().querySelectorAll('button')].some((button) => button.textContent === 'Allow' || button.textContent === 'Remove')).toBe(false)
-  expect(dialog().textContent).toContain('https://extra.example')
-  expect(dialog().querySelector('input')).toBeNull()
+  expect([...dialog().querySelectorAll('button')].filter((button) => button.textContent === 'Allow' || button.textContent === 'Remove').map((button) => button.disabled)).toEqual([true, true, true])
+  expect(input().value).toBe('https://extra.example')
+  expect(input().disabled).toBe(true)
   dialog().dispatchEvent(new Event('cancel', { cancelable: true }))
   expect(document.querySelector('dialog')).not.toBeNull()
   finishWrite()
   await settle()
   expect(input().value).toBe('')
   expect(dialog().textContent).toContain('https://extra.exampleAdded by you')
+  const keptAddress = [...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://mirror.example'))
+  expect(keptAddress).toBeDefined()
   ;[...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://models.example'))!.querySelector('button')!.click()
   await settle()
   expect(dialog().textContent).not.toContain('https://models.example')
   expect(dialog().textContent).toContain('https://mirror.exampleAdded by you')
   expect(dialog().textContent).toContain('https://extra.exampleAdded by you')
+  expect([...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://mirror.example'))).toBe(keptAddress)
   dialog().dispatchEvent(new Event('close'))
   await settle()
   const addressButton = [...document.querySelectorAll<HTMLButtonElement>('table button')]
@@ -757,14 +899,14 @@ it('shows pack requests and edits all internet addresses with provenance and fie
   ;[...document.querySelectorAll<HTMLButtonElement>('table button')].find((button) => button.textContent === '2 addresses')!.click()
   await settle()
   enter('https://unread.example')
-  expect([...dialog().querySelectorAll('button')].some((button) => button.textContent === 'Allow')).toBe(false)
+  expect([...dialog().querySelectorAll('button')].find((button) => button.textContent === 'Allow')?.disabled).toBe(true)
   dialog().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   expect(posts).toBe(2)
   expect(input().value).toBe('https://unread.example')
   addressUnavailable = false
-  ;[...dialog().querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+  dialog().querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
   await settle()
-  expect([...dialog().querySelectorAll('button')].some((button) => button.textContent === 'Allow')).toBe(true)
+  expect([...dialog().querySelectorAll('button')].find((button) => button.textContent === 'Allow')?.disabled).toBe(false)
   expect(input().value).toBe('https://unread.example')
   dispose()
 })
@@ -782,7 +924,7 @@ it('does not turn unavailable pack metadata into an empty installed pack list', 
   }))
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read installed pack requests')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read pack requests')
   expect(document.body.textContent).not.toContain('Snapshot cannot report pack requests')
   expect(document.body.textContent).not.toContain('No packs installed')
   unavailable = false
@@ -823,31 +965,6 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-it.each(['projects', 'installations'] as const)('waits for both deciding reads when %s answers first, without a fast loading flash', async (first) => {
-  const projectsRead = deferred<readonly LibraryProject[]>()
-  const installationsRead = deferred<Awaited<ReturnType<ProjectsSource['installations']>>>()
-  const counted = vi.fn()
-  render(() => <ProjectsView shell={shell()} onCount={counted} source={{
-    ...source([]), listProjects: () => projectsRead.promise, installations: () => installationsRead.promise,
-  }} />, document.body)
-  expect(document.querySelector('h1')?.textContent).toBe('Projects')
-  expect(document.querySelector('button')?.textContent).toContain('New')
-  if (first === 'projects') projectsRead.resolve([])
-  else installationsRead.resolve({ all: [] })
-  await settle()
-  expect(document.querySelector('h1')?.textContent).toBe('Projects')
-  expect(document.querySelector('[role="option"]')).toBeNull()
-  expect(counted).not.toHaveBeenCalled()
-  projectsRead.resolve([])
-  installationsRead.resolve({ all: [] })
-  await settle()
-  expect(document.querySelector('[data-testid="projects-first-run"]')).not.toBeNull()
-  expect(loading('Loading projects')).toBeUndefined()
-  const firstPaint = document.body.textContent
-  await settle()
-  expect(document.body.textContent).toBe(firstPaint)
-})
-
 it('shows slow loading at 200 ms and retains it for at least 300 ms', async () => {
   vi.useFakeTimers({ now: NOW })
   const read = deferred<readonly LibraryProject[]>()
@@ -866,7 +983,7 @@ it('shows slow loading at 200 ms and retains it for at least 300 ms', async () =
   expect(loading('Loading projects')).toBeUndefined()
 })
 
-it('shows only the known project name before slow project facts arrive', async () => {
+it('shows independent project facts before workflows arrive', async () => {
   vi.useFakeTimers({ now: NOW })
   const workflows = deferred<readonly never[]>()
   render(() => <ProjectsView shell={shell()} source={{
@@ -875,12 +992,13 @@ it('shows only the known project name before slow project facts arrive', async (
   await vi.advanceTimersByTimeAsync(199)
   expect(loading('Loading project...')).toBeUndefined()
   await vi.advanceTimersByTimeAsync(1)
-  expect(loading('Loading project...')).toBeDefined()
+  expect(loading('Loading project...')).toBeUndefined()
   expect(loading('Loading projects')).toBeUndefined()
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
-  expect(document.querySelector('h3')).toBeNull()
+  expect(document.querySelector('h3')?.textContent).toBe('Workflows')
   expect(document.body.textContent).not.toContain('Latest outputs')
-  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
+  expect(document.querySelector('[data-testid="projects-open"]')).not.toBeNull()
+  expect(document.body.textContent).toContain('Reading workflows')
   expect(document.body.textContent).not.toContain('No workflows yet')
   workflows.resolve([])
   await vi.advanceTimersByTimeAsync(300)
@@ -890,7 +1008,7 @@ it('shows only the known project name before slow project facts arrive', async (
   expect(document.body.textContent).toContain('Latest outputs')
 })
 
-it('retains inert project detail until slow loading, retries failures, and replaces fast answers together', async () => {
+it('isolates project details immediately, restores known answers, and retries failed deciding reads', async () => {
   vi.useFakeTimers({ now: NOW })
   let finish!: (value: Awaited<ReturnType<ProjectsSource['needs']>>) => void
   let reject!: (error: Error) => void
@@ -912,36 +1030,34 @@ it('retains inert project detail until slow loading, retries failures, and repla
     const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Valley'))!
     row.click()
     await vi.advanceTimersByTimeAsync(100)
-    expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
-    expect(detail().textContent).toContain('0 B')
-    expect(oldOpen.isConnected).toBe(true)
-    expect(oldOpen.disabled).toBe(false)
-    oldOpen.click()
-    button('Show in folder')!.click()
-    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
+    expect(detail().textContent).not.toContain('0 B')
+    expect(oldOpen.isConnected).toBe(false)
+    expect(document.querySelector('[data-testid="projects-open"]')).not.toBeNull()
     expect(navigation.openProject).not.toHaveBeenCalled()
     expect(openFolder).not.toHaveBeenCalled()
     expect(document.querySelector('[role="menu"]')).toBeNull()
     expect(loading('Loading project...')).toBeUndefined()
     await vi.advanceTimersByTimeAsync(100)
-    expect(loading('Loading project...')).toBeDefined()
+    expect(loading('Loading project...')).toBeUndefined()
     expect(detail().textContent).not.toContain('Film grain tests')
     expect(detail().textContent).not.toContain('/projects/p-film')
     expect(detail().textContent).not.toContain('0 B')
     expect(detail().querySelector('form')).toBeNull()
-    expect(detail().textContent).not.toContain('Workflows')
-    expect(detail().textContent).not.toContain('Latest outputs')
+    expect(detail().textContent).toContain('Workflows')
+    expect(detail().textContent).toContain('Latest outputs')
+    expect(detail().textContent).toContain('1.5 KB')
     await vi.advanceTimersByTimeAsync(300)
     reject(new Error('Private needs failure'))
     await vi.advanceTimersByTimeAsync(0)
     expect(loading('Loading project...')).toBeUndefined()
     expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
-    expect(detail().querySelector('[role="alert"]')?.textContent).toContain('Could not load project')
+    expect(detail().querySelector('[role="alert"]')?.textContent).toContain('Could not read packs')
     expect(detail().textContent).not.toContain('Private needs failure')
     answer = pending()
-    button('Try again')!.click()
+    detail().querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
     await vi.advanceTimersByTimeAsync(500)
-    expect(loading('Loading project...')).toBeDefined()
+    expect(loading('Loading project...')).toBeUndefined()
     finish({ packs: [{ pack: 'valley-tools', version: null }], extra: [], unknown: [] })
     await vi.advanceTimersByTimeAsync(0)
     expect(loading('Loading project...')).toBeUndefined()
@@ -957,8 +1073,8 @@ it('retains inert project detail until slow loading, retries failures, and repla
     expect(detail().textContent).toBe(painted)
     const film = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Film'))!
     film.click()
-    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
-    expect(detail().textContent).toContain('1.5 KB')
+    expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
+    expect(detail().textContent).toContain('0 B')
     await vi.advanceTimersByTimeAsync(0)
     expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
     expect(detail().textContent).toContain('0 B')
@@ -970,7 +1086,7 @@ it('retains inert project detail until slow loading, retries failures, and repla
     reject(new Error('Fast failure'))
     await vi.advanceTimersByTimeAsync(0)
     expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
-    expect(detail().querySelector('[role="alert"]')?.textContent).toContain('Could not load project')
+    expect(detail().querySelector('[role="alert"]')?.textContent).toContain('Could not read packs')
     expect(detail().textContent).not.toContain('0 B')
   } finally { dispose() }
 })
@@ -1012,22 +1128,30 @@ it('shows the opening line on the opening row and cancels through the shell', as
   expect(navigation.cancelOpening).toHaveBeenCalledOnce()
 })
 
-it('loads Default details without retry when the initial account status arrives during the detail read', async () => {
+it('loads Default details and distinguishes missing output bytes from installation and preview failures', async () => {
   let finishAccount!: (response: Response) => void
   let finishNeeds!: (response: Response) => void
+  let finishAvailability!: (response: Response) => void
   const account = new Promise<Response>((resolve) => { finishAccount = resolve })
   const needs = new Promise<Response>((resolve) => { finishNeeds = resolve })
+  const availability = new Promise<Response>((resolve) => { finishAvailability = resolve })
+  let availabilityRead = () => availability
   let needsReads = 0
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const path = new URL(url, 'http://localhost').pathname
     if (path === '/api/account') return account
     if (path === '/api/projects/default/needs') { needsReads++; return needs }
+    if (path === '/api/assets/availability') return availabilityRead()
     return Response.json(path === '/supervisor/status' ? { state: 'stopped' }
       : path === '/supervisor/installations' ? { installations: [{ root: stable.root }] }
       : path === '/supervisor/setup/active' ? { activeJob: null }
       : path === '/api/projects' ? { items: [project('default', 'Default', hoursAgo(1))], cursor: null }
       : path === '/api/library' ? { records: [] }
-      : path === '/api/projects/default/outputs' ? { assets: [], cursor: null }
+      : path === '/api/projects/default/outputs' ? { assets: [
+        { asset: { digest: `blake3:${'a'.repeat(64)}`, name: 'gone.png', size: 3, mediaType: 'image/png', virtualPath: 'gone.png' }, aliases: [], observations: [] },
+        { asset: { digest: `blake3:${'b'.repeat(64)}`, name: 'gone.wav', size: 4, mediaType: 'audio/wav', virtualPath: 'gone.wav' }, aliases: [], observations: [] },
+        { asset: { digest: `blake3:${'c'.repeat(64)}`, name: 'here.png', size: 5, mediaType: 'image/png', virtualPath: 'here.png' }, aliases: [], observations: [] },
+      ], cursor: null }
       : path === '/api/projects/default/usage' ? { outputs: 0, bytes: 0 }
       : path === '/supervisor/projects/default/installation' ? { root: stable.root }
       : {}, { status: path === '/api/nodes/provisional' ? 404 : 200 })
@@ -1045,6 +1169,41 @@ it('loads Default details without retry when the initial account status arrives 
     expect(document.body.textContent).not.toContain('Could not load project')
     expect(button('Try again')).toBeUndefined()
     expect(needsReads).toBe(1)
+    await vi.waitFor(() => expect(document.querySelector('button[aria-label="gone.png"]')).not.toBeNull())
+    const knownOutput = document.querySelector<HTMLButtonElement>('button[aria-label="gone.png"]')!
+    expect(knownOutput.disabled).toBe(true)
+    expect(knownOutput.textContent).toContain('Reading...')
+    expect(knownOutput.textContent).not.toContain('File missing')
+    expect(knownOutput.querySelector('img')).toBeNull()
+    finishAvailability(Response.json({ detail: 'File check unavailable' }, { status: 503 }))
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Could not check output files'))
+    expect(knownOutput.textContent).toContain('gone.png')
+    expect(knownOutput.textContent).not.toContain('Reading...')
+    expect(knownOutput.textContent).not.toContain('File missing')
+    availabilityRead = async () => Response.json({ assets: [
+      { digest: `blake3:${'a'.repeat(64)}`, status: 'missing' },
+      { digest: `blake3:${'b'.repeat(64)}`, status: 'missing' },
+      { digest: `blake3:${'c'.repeat(64)}`, status: 'available' },
+    ] })
+    document.querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
+    await vi.waitFor(() => expect(knownOutput.textContent).toContain('File missing'))
+    expect(knownOutput.isConnected).toBe(true)
+    for (const name of ['gone.png', 'gone.wav']) {
+      const tile = document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
+      expect(tile.disabled).toBe(true)
+      expect(tile.textContent).toContain('File missing')
+      expect(tile.dataset.tooltipLabel).toBe('File missing')
+      expect(tile.querySelector('img')).toBeNull()
+      tile.click()
+    }
+    expect(navigation.openProject).not.toHaveBeenCalled()
+    const present = document.querySelector<HTMLButtonElement>('button[aria-label="here.png"]')!
+    present.querySelector('img')!.dispatchEvent(new Event('error'))
+    expect(present.disabled).toBe(false)
+    expect(present.textContent).not.toContain('File missing')
+    present.click()
+    expect(navigation.openProject).toHaveBeenCalledWith('default', stable, 'Default')
+    navigation.openProject.mockClear()
     button('Open')!.click()
     expect(navigation.openProject).toHaveBeenCalledWith('default', stable, 'Default')
   } finally { dispose() }
@@ -1118,12 +1277,12 @@ it('keeps outputs hidden for one project only, across page loads', async () => {
   expect(document.querySelector('[aria-label="valley.png"]')?.textContent).toContain('valley.png')
   button('Hide')!.click()
   expect(document.querySelector('[aria-label="valley.png"]')).toBeNull()
-  expect(document.body.textContent).toContain('Hidden on this page')
+  expect(button('Show')).not.toBeUndefined()
   first()
   document.body.replaceChildren()
   render(() => <ProjectsView shell={shell({ projectId: 'p-valley', line: 'Opening' })} source={source(projects)} />, document.body)
   await settle()
-  expect(document.body.textContent).toContain('Hidden on this page')
+  expect(button('Show')).not.toBeUndefined()
   expect(localStorage.getItem('dinkster.p.p-film.projectsPage.outputsHidden')).toBeNull()
 })
 
@@ -1259,8 +1418,8 @@ it('keeps the chosen installation, starting contents and one project identity ac
   await settle()
   expect(stored.size).toBe(1)
   expect(creations).toEqual([
-    { filesFolder: '/custom/My film files', startWith: { kind: 'project', project: 'p-film' } },
-    { filesFolder: '/custom/My film files', startWith: { kind: 'project', project: 'p-film' } },
+    { filesFolder: '/custom/My film files', defaultFilesFolder: false, startWith: { kind: 'project', project: 'p-film' } },
+    { filesFolder: '/custom/My film files', defaultFilesFolder: false, startWith: { kind: 'project', project: 'p-film' } },
   ])
   expect([...stored.values()][0]?.name).toBe('My revised film')
   expect(rows().filter((row) => row?.startsWith('My revised film'))).toHaveLength(1)
@@ -1303,7 +1462,7 @@ it('refuses an invalid workflow file and preserves a valid file as the starting 
   expect(button('Create')!.disabled).toBe(false)
   button('Create')!.click()
   await settle()
-  expect(created).toEqual({ filesFolder: '/configured/projects/workflow-project', startWith: { kind: 'workflow', name: 'Scene', content } })
+  expect(created).toEqual({ filesFolder: '/configured/projects/workflow-project', defaultFilesFolder: true, startWith: { kind: 'workflow', name: 'Scene', content } })
 })
 
 it('renames an installation everywhere and keeps empty or refused saves in the shared dialog', async () => {
@@ -1372,6 +1531,71 @@ it('renames an installation everywhere and keeps empty or refused saves in the s
   expect(document.querySelector('.dinkster-project-facts')?.textContent).not.toContain('Feature branch')
 })
 
+it('shares project discovery across page readers and returns every engine page', async () => {
+  const connection = new DinksterConnection({ id: asConnectionId('shared-projects'), baseUrl: '', clientId: 'shared-projects' })
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  const list = vi.spyOn(connection, 'listProjects').mockImplementation(async (cursor) => {
+    await pending
+    return cursor === undefined
+      ? { items: [projects[0]!], cursor: 'next' }
+      : { items: [projects[1]!], cursor: null }
+  })
+  const first = processSource(connection).listProjects()
+  const second = processSource(connection).listProjects()
+  release()
+  expect((await first).map(({ id }) => id)).toEqual(['p-bookshop', 'p-film'])
+  expect(await second).toEqual(await first)
+  expect(list).toHaveBeenCalledTimes(2)
+})
+
+it('offers the selected project window and account actions and omits unavailable entries', async () => {
+  const selected = { ...projects[1]!, uid: '7b42c8d9-2f8b-4ce9-9d87-82fc78a31457' }
+  const data = source([selected, ...projects.filter((entry) => entry.id !== selected.id)])
+  const getProject = vi.fn(async (id: string) => ({ ...selected, id }))
+  const connection = {
+    principalGeneration: createCoreSignal(0), getProject,
+    accountStatus: async () => ({ available: true, signedIn: false, canStartSignIn: true, signInUnavailableReason: null, profile: null, signIn: 'idle' as const }),
+    accountProjects: async () => ({ issuer: 'https://identity.test', projects: [] }),
+    setProjectAccountLink: vi.fn(),
+  }
+  const [available, setAvailable] = createSignal(true)
+  const openWindow = vi.fn()
+  const dispose = render(() => <ProjectsView shell={{ ...shell(), selectedProjectId: () => selected.id }} source={data}
+    accountConnection={available() ? connection : undefined} onOpenWindow={available() ? openWindow : undefined} />, document.body)
+  try {
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((entry) => entry.textContent)).toEqual([
+      'Open in new window', 'Rename', 'Account link', 'Delete',
+    ])
+    menuItem('Open in new window')!.click()
+    expect(openWindow).toHaveBeenCalledWith(selected.id)
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    menuItem('Account link')!.click()
+    await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Project: Film grain tests'))
+    expect(getProject).toHaveBeenCalledWith(selected.id, expect.any(AbortSignal))
+    setAvailable(false)
+    await settle()
+    expect(document.querySelector('dialog')).toBeNull()
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect(menuItem('Open in new window')).toBeUndefined()
+    expect(menuItem('Account link')).toBeUndefined()
+    expect(menuItem('Rename')).toBeDefined()
+    expect(menuItem('Delete')).toBeDefined()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    setAvailable(true)
+    const other = [...document.querySelectorAll<HTMLElement>('[data-project-selection]')].find((entry) => entry.textContent?.includes('Valley matte paintings'))!
+    other.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect(menuItem('Open in new window')).toBeDefined()
+    expect(menuItem('Account link')).toBeUndefined()
+    menuItem('Open in new window')!.click()
+    expect(openWindow).toHaveBeenLastCalledWith('p-valley')
+  } finally { dispose() }
+})
+
 it('renames the selected project at the revision it read', async () => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
   const data = source(projects)
@@ -1407,7 +1631,7 @@ it('renames the selected project at the revision it read', async () => {
 
 it('keeps the Delete consequence and selected project after a refused deletion', async () => {
   const data = source(projects)
-  data.deleteProject = async () => { throw new RequestFailure('DELETE', '/api/projects/test', 409, 'Project changed. Try again.') }
+  data.deleteProject = async () => { throw new RequestFailure('DELETE', '/api/projects/private-id', 500, 'DELETE /api/projects/private-id: HTTP 500') }
   render(() => <ProjectsView shell={shell()} source={data} />, document.body)
   await settle()
   document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
@@ -1418,7 +1642,8 @@ it('keeps the Delete consequence and selected project after a refused deletion',
   button('Delete project')!.click()
   await settle()
   expect(document.querySelector('dialog .dinkster-description')?.textContent).toBe(consequence)
-  expect(document.querySelector('dialog')?.textContent).toContain('Project changed. Try again.')
+  expect(document.querySelector('dialog')?.textContent).toContain('This project could not be deleted. Try again.')
+  expect(document.querySelector('dialog')?.textContent).not.toContain('/api/projects/private-id')
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
   button('Cancel')!.click()
   await settle()
@@ -1426,50 +1651,64 @@ it('keeps the Delete consequence and selected project after a refused deletion',
   expect(rows()).toHaveLength(3)
 })
 
-it('moves a deleted project under Deleted projects, selects the next one, and restores it selected', async () => {
+it('removes a project permanently, selects the next one and offers no Restore', async () => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
   const old = { ...project('p-old', 'Old storyboard', hoursAgo(24 * 40)), deleted: true, revision: 3, modified: new Date(NOW - 60_000).toISOString() }
   const data = source([...projects, old])
-  const restored = vi.spyOn(data, 'restoreProject')
-  render(() => <ProjectsView shell={shell()} source={data} />, document.body)
+  data.unsavedWorkflows = async () => new Map([['p-valley', 1]])
+  const installations = data.installations
+  data.installations = async () => ({ ...await installations(), engine: 'ready' })
+  const [boards, setBoards] = createSignal(1)
+  render(() => <ProjectsView shell={{ ...shell(), unsavedBoards: (id) => id === 'p-valley' ? boards() : 0 }} source={data} />, document.body)
   await settle()
-  const deletedRows = () => [...document.querySelectorAll('[data-testid="deleted-projects"] li')].map((row) => row.textContent)
-  expect(rows()).toEqual(['Film grain testsOpened 2 hours ago', 'Valley matte paintingsOpened yesterday', 'Bookshop dioramaNever opened'])
-  expect(document.querySelector('summary')?.textContent).toBe('Deleted projects (1)')
-  expect(deletedRows()).toEqual(['Old storyboardDeleted 1 minute agoRestore'])
+  expect(rows()).toEqual(['Film grain testsOpened 2 hours ago', 'Valley matte paintingsOpened yesterday - 1 unsaved workflow', 'Bookshop dioramaNever opened'])
+  expect(document.querySelector('[data-testid="deleted-projects"]')).toBeNull()
 
   document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
   expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(['Rename', 'Delete'])
   menuItem('Delete')!.click()
   await settle()
-  expect(document.querySelector('dialog')?.textContent).toContain('It moves to Deleted projects at the bottom of this list')
+  expect(document.querySelector('dialog')?.textContent).toContain('It is removed for good.')
   button('Delete project')!.click()
   await settle()
   expect(rows().map((row) => row?.split(/Opened|Never opened/)[0])).toEqual(['Valley matte paintings', 'Bookshop diorama'])
   expect(document.querySelector('h2')?.textContent).toBe('Valley matte paintings')
-  expect(deletedRows()).toEqual(['Film grain testsDeleted just nowRestore', 'Old storyboardDeleted 1 minute agoRestore'])
-
-  ;[...document.querySelectorAll<HTMLButtonElement>('[data-testid="deleted-projects"] button')][1]!.click()
-  await settle()
-  expect(restored).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-old', revision: 3 }))
-  expect(rows().map((row) => row?.split(/Opened|Never opened/)[0])).toContain('Old storyboard')
-  expect(document.querySelector('h2')?.textContent).toBe('Old storyboard')
-  expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('Old storyboard')
-  expect(deletedRows()).toEqual(['Film grain testsDeleted just nowRestore'])
-})
-
-it('keeps both projects when two restores complete together', async () => {
-  const deleted = [
-    { ...project('p-old-a', 'Old storyboard', hoursAgo(48)), deleted: true },
-    { ...project('p-old-b', 'Old lighting', hoursAgo(24)), deleted: true },
-  ]
-  render(() => <ProjectsView shell={shell()} source={source([...projects, ...deleted])} />, document.body)
-  await settle()
-  document.querySelector('summary')!.click()
-  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-testid="deleted-projects"] button')) button.click()
-  await settle()
-  expect(rows().filter((row) => row?.startsWith('Old')).length).toBe(2)
   expect(document.querySelector('[data-testid="deleted-projects"]')).toBeNull()
+  expect(button('Restore')).toBeUndefined()
+  expect(document.body.textContent).toContain('Deleted "Film grain tests".')
+
+  data.projectRemoval = async (project) => ({ project, workflows: 12, boards: 2, history: 340, runs: 2, sessions: 1,
+    folderRevision: 3, projectFoldersRevision: 8, folders: [
+      { id: 'input', path: '/valley/input', name: 'Valley input', createdByProject: 'owner', writable: true, available: true, usedBy: [], files: 14, bytes: 96, canDelete: true },
+      { id: 'shared', path: '/shared', name: 'Shared results', createdByProject: 'owner', writable: true, available: true,
+        usedBy: [{ id: 'p-bookshop', name: 'Bookshop diorama' }], files: 20, bytes: 100, canDelete: false },
+    ] })
+  data.deleteProject = async () => ({ deleted: true, folders: [{ id: 'input', path: '/valley/input', removed: false, remainingFiles: 3 }] })
+  const openDelete = async () => {
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    menuItem('Delete')!.click()
+    await settle()
+  }
+  await openDelete()
+  expect(document.querySelector('dialog')?.textContent).toContain('2 runs and 1 board session are in progress. They are stopped.')
+  expect(document.querySelector('dialog')?.textContent).toContain('Boards2')
+  expect(document.querySelector('dialog')?.textContent).toContain('1 workflow and 1 board have unsaved changes. They are discarded.')
+  setBoards(0)
+  expect(document.querySelector('dialog')?.textContent).toContain('1 workflow has unsaved changes. They are discarded.')
+  const toggle = () => document.querySelector<HTMLButtonElement>('dialog [role="switch"]')!
+  expect(toggle().getAttribute('aria-checked')).toBe('false')
+  toggle().click()
+  expect(document.querySelector('dialog')?.textContent).toContain('Its folder "Valley input" and its 14 files')
+  expect(document.querySelector('dialog')?.textContent).toContain('"Shared results" is also used by "Bookshop diorama". It is kept.')
+  button('Cancel')!.click()
+  await settle()
+  await openDelete()
+  expect(toggle().getAttribute('aria-checked')).toBe('false')
+  toggle().click()
+  button('Delete project and files')!.click()
+  await settle()
+  expect(rows()).toEqual(['Bookshop dioramaNever opened'])
+  expect(document.body.textContent).toContain('Deleted "Valley matte paintings". 3 files could not be removed.')
 })
 
 it('offers no Delete for the default project', async () => {
@@ -1488,8 +1727,11 @@ it('does not open a project when the process cannot say which installation it ru
   render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
   expect(document.querySelector('[data-testid="projects-first-run"]')).toBeNull()
-  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
+  const open = document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!
+  expect(open.disabled).toBe(true)
+  expect(open.getAttribute('aria-hidden')).toBe('true')
   expect(document.body.textContent).not.toContain('No installation')
+  expect(document.body.textContent).toContain('Could not read installations')
   expect(navigation.openProject).not.toHaveBeenCalled()
 })
 
@@ -1507,7 +1749,14 @@ it('offers setup for each selected project and offers Open only after setup comp
     row.click()
     await settle()
     expect(document.querySelector('h2')?.textContent).toBe(row.textContent?.split(/Opened|Never opened/)[0])
-    expect(document.querySelector('[data-testid="setup-form"]')?.textContent).toContain('Set up Dinkster')
+    expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
+    button('Set up Dinkster')!.click()
+    await settle()
+    expect(document.querySelector('dialog h2')?.textContent).toBe('Set up Dinkster')
+    expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
+    document.querySelector<HTMLButtonElement>('dialog button[aria-label="Close"]')!.click()
+    await settle()
+    expect(document.querySelector('dialog')).toBeNull()
     expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
     expect(document.querySelector('[aria-label="Project actions"]')).not.toBeNull()
   }
@@ -1515,7 +1764,7 @@ it('offers setup for each selected project and offers Open only after setup comp
   settingUp = true
   window.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
+  expect(button('Set up Dinkster')).not.toBeUndefined()
   expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
   settingUp = false
   window.dispatchEvent(new Event('focus'))
@@ -1562,6 +1811,50 @@ it('does not suggest opening a project to create workflows without an installati
   expect(document.body.textContent).not.toContain('Open the project to make one.')
 })
 
+it('shares paged project discovery without a dismissed importer cancelling another reader', async () => {
+  let release!: () => void
+  let held = new Promise<void>((resolve) => { release = resolve })
+  const requested: (string | null)[] = []
+  let current = project('current', 'Current', hoursAgo(1))
+  const older = project('older', 'Older', hoursAgo(4), hoursAgo(3))
+  const recent = project('recent', 'Recent', hoursAgo(5), hoursAgo(2))
+  const deleted = { ...project('deleted', 'Deleted', hoursAgo(6)), deleted: true }
+  const connection = new DinksterConnection({
+    id: asConnectionId('project-discovery'), baseUrl: 'http://test', clientId: 'project-discovery',
+    fetchFn: async (url, init) => {
+      if (init?.method === 'PATCH') {
+        current = { ...current, name: 'Renamed', revision: current.revision + 1 }
+        return Response.json({ project: current })
+      }
+      const cursor = new URL(url).searchParams.get('cursor')
+      const items = cursor === null ? [current, older] : [recent, deleted]
+      requested.push(cursor)
+      await held
+      init?.signal?.throwIfAborted()
+      return Response.json({ items, cursor: cursor === null ? 'next' : null })
+    },
+  })
+  const controller = new AbortController()
+  const dismissed = readImportProjects(connection, current.id, controller.signal)().catch((error: Error) => error)
+  const all = processSource(connection).listProjects()
+  const importing = readImportProjects(connection, current.id)()
+  controller.abort()
+  release()
+  expect(await dismissed).toMatchObject({ name: 'AbortError' })
+  expect((await all).map(({ id }) => id)).toEqual(['current', 'older', 'recent', 'deleted'])
+  expect((await importing).map(({ id }) => id)).toEqual(['recent', 'older'])
+  expect(requested).toEqual([null, 'next'])
+  await processSource(connection).listProjects()
+  expect(requested).toEqual([null, 'next', null, 'next'])
+  held = new Promise<void>((resolve) => { release = resolve })
+  const beforeRename = processSource(connection).listProjects()
+  await processSource(connection).renameProject(current, 'Renamed')
+  const afterRename = processSource(connection).listProjects()
+  release()
+  expect((await beforeRename)[0]?.name).toBe('Current')
+  expect((await afterRename)[0]?.name).toBe('Renamed')
+})
+
 it('shows unlabeled workflows across library pages without including tagged non-workflows', async () => {
   const records = [
     { id: 'w1', name: 'Imported scene', mediaType: 'application/x-dinkster-workflow+json', labels: [] },
@@ -1587,31 +1880,44 @@ it('shows unlabeled workflows across library pages without including tagged non-
   expect([...document.querySelectorAll('.dinkster-tile-name')].map((name) => name.textContent)).toEqual(['Imported scene', 'Copied scene'])
 })
 
-it('keeps projects readable and restorable without an installation, but cannot open an editor from a workflow tile', async () => {
+it('keeps projects readable without an installation, but cannot open an editor from a workflow tile', async () => {
   const navigation = shell()
   const deleted = { ...project('p-old', 'Old storyboard', hoursAgo(48)), deleted: true }
+  let finishInstallations!: (value: { all: readonly PageInstallation[] }) => void
+  let failBinding!: (error: Error) => void
   const data = {
     ...source([...projects, deleted]),
-    installations: async () => ({ all: [] }),
+    installations: () => new Promise<{ all: readonly PageInstallation[] }>((resolve) => { finishInstallations = resolve }),
+    projectInstallation: () => new Promise<string | null>((_resolve, reject) => { failBinding = reject }),
     listWorkflows: async () => [{ id: 'w1', scope: 'local', name: 'Kitchen still life', digest: 'blake3:1',
       mediaType: 'application/x-dinkster-workflow+json', labels: ['workflow'], created: 1, modified: 1, revision: 1 }],
   }
   render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
+  const runsOn = () => [...document.querySelectorAll('.dinkster-project-fact')].find((fact) => fact.querySelector('dt')?.textContent === 'Runs on')!
+  expect(runsOn().textContent).toContain('Reading...')
+  expect(runsOn().textContent).not.toContain('No installation')
+  finishInstallations({ all: [] })
+  await settle()
+  expect(runsOn().textContent).toContain('No installation')
+  expect(runsOn().textContent).not.toContain('Reading...')
   expect(document.querySelector('[data-testid="projects-first-run"]')).toBeNull()
   expect(rows()).toHaveLength(3)
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
-  expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
+  expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
+  expect(runsOn().textContent).toContain('Set up Dinkster')
   expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
   const tile = document.querySelector<HTMLButtonElement>('.dinkster-tile')!
   expect(tile.disabled).toBe(true)
   expect(tile.getAttribute('data-tooltip-label')).toBe('No installation yet')
   tile.click()
   expect(navigation.openProject).not.toHaveBeenCalled()
-  button('Restore')!.click()
+  expect(button('Restore')).toBeUndefined()
+  failBinding(new Error('Binding unavailable'))
   await settle()
-  expect(document.querySelector('h2')?.textContent).toBe('Old storyboard')
-  expect(rows()).toHaveLength(4)
+  expect(runsOn().textContent).toContain('No installation')
+  expect(runsOn().querySelector('[role="alert"]')).toBeNull()
+  expect(tile.getAttribute('data-tooltip-label')).toBe('No installation yet')
 })
 
 it('keeps failed, empty and deleted-only project lists distinct without a detail message', async () => {
@@ -1637,8 +1943,8 @@ it('keeps failed, empty and deleted-only project lists distinct without a detail
   records = [{ ...projects[0]!, deleted: true }]
   window.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.body.textContent).toContain('Deleted projects (1)')
-  expect(document.body.textContent).not.toContain('No projects yet')
+  expect(document.body.textContent).not.toContain('Deleted projects')
+  expect(document.body.textContent).toContain('No projects yet')
   expect(document.querySelector('.dinkster-projects-detail')?.textContent?.trim()).toBe('')
 })
 
@@ -1659,7 +1965,7 @@ it('keeps selection working when the process cannot list workflows or outputs', 
   render(() => <ProjectsView shell={shell()} source={data} />, document.body)
   await settle()
   expect(document.body.textContent).toContain('Could not load workflows')
-  expect(document.body.textContent).toContain('Could not load outputs')
+  expect(document.body.textContent).not.toContain('Latest outputs')
   expect(document.body.textContent).not.toContain('No workflows yet')
   expect(document.body.textContent).not.toContain('No outputs yet')
   ;[...document.querySelectorAll('[role="option"]')].find((row) => row.textContent?.startsWith('Bookshop'))!
@@ -1668,9 +1974,19 @@ it('keeps selection working when the process cannot list workflows or outputs', 
   expect(document.querySelector('h2')?.textContent).toBe('Bookshop diorama')
   expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('Bookshop diorama')
   unavailable = false
-  button('Try again')!.click()
+  for (const retry of document.querySelectorAll<HTMLButtonElement>('[aria-label="Try again"]')) retry.click()
+  await settle()
+  expect(document.body.textContent).toContain('Could not load outputs')
+  for (const retry of document.querySelectorAll<HTMLButtonElement>('[aria-label="Try again"]')) retry.click()
   await settle()
   expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(document.body.textContent).toContain('No workflows yet')
+  expect(document.body.textContent).toContain('No outputs yet')
+  unavailable = true
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.body.textContent).toContain('Could not load workflows')
+  expect(document.body.textContent).toContain('Could not load outputs')
   expect(document.body.textContent).toContain('No workflows yet')
   expect(document.body.textContent).toContain('No outputs yet')
 })
@@ -1686,7 +2002,12 @@ it('shows the Files parent with an output fallback and offers local folder revea
   await settle()
   expect(facts()).toContain('Files' + parent)
   expect(facts()).not.toContain(folder)
-  button('Show in folder')!.click()
+  const reveal = button('Show in folder')!
+  vi.spyOn(reveal, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
+  vi.spyOn(reveal, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
+  reveal.click()
   await settle()
   expect(opened).toHaveBeenCalledWith('p-film')
   expect(document.body.textContent).toContain('The folder could not be opened on this computer.')
@@ -1719,10 +2040,15 @@ it('draws a workflow tile from its saved document, and keeps the icon for one it
   const saved = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'l', root: 'g0',
     graphs: { g0: { id: 'g0', name: 'root', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 0 } },
     view: { graphs: { g0: { nodes: {} } } } } as unknown as import('@dinkster/core').WorkflowDocument
+  let failed = false
+  const originalFetch = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).includes('/api/assets/')
+    ? failed ? new Response('Unavailable', { status: 503 }) : Response.json(saved)
+    : originalFetch(input, init)))
   const data = {
     ...source(projects),
     listWorkflows: async () => [record('Readable', 'blake3:read'), record('Unreadable', 'blake3:gone')],
-    workflowDocument: async (digest: string) => (digest === 'blake3:read' ? saved : undefined),
+    workflowDocument: async (digest: string) => (digest === 'blake3:read' ? processSource().workflowDocument(digest) : undefined),
   }
   render(() => <ProjectsView shell={shell()} source={data} />, document.body)
   await settle()
@@ -1731,6 +2057,17 @@ it('draws a workflow tile from its saved document, and keeps the icon for one it
   expect(tile('Readable').querySelector('.dinkster-tile-picture canvas')).not.toBeNull()
   expect(tile('Unreadable').querySelector('canvas')).toBeNull()
   expect(tile('Unreadable').querySelector('.dinkster-tile-empty svg')).not.toBeNull()
+  failed = true
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(tile('Readable').querySelector('canvas')).not.toBeNull()
+  const section = tile('Readable').closest('.dinkster-project-section')!
+  expect(section.querySelector('[role="alert"]')?.textContent).toContain('Could not load workflows')
+  failed = false
+  section.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+  await settle()
+  expect(tile('Readable').querySelector('canvas')).not.toBeNull()
+  expect(section.querySelector('[role="alert"]')).toBeNull()
 })
 
 it('keeps the project name and exact template choice through picker cancellation, then creates from that document', async () => {
@@ -1750,13 +2087,18 @@ it('keeps the project name and exact template choice through picker cancellation
   name.dispatchEvent(new Event('input', { bubbles: true }))
   document.querySelector<HTMLInputElement>('input[type="radio"][value="template"]')!.click()
   expect(document.body.textContent).toContain('No template selected')
-  expect(button('Create')!.disabled).toBe(true)
+  expect(button('Create')!.disabled).toBe(false)
+  button('Create')!.click()
+  await settle()
+  expect(document.querySelector('[data-testid="new-project-template-missing"]')?.textContent).toBe('Choose a template first.')
+  expect(created).toBeUndefined()
   button('Choose')!.click()
   await settle()
   const tile = (title: string) => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((row) => row.textContent?.includes(title))!
   tile('lines starter').click()
   button('Use template')!.click()
   await settle()
+  expect(document.querySelector('[data-testid="new-project-template-missing"]')).toBeNull()
   expect(document.querySelector<HTMLInputElement>('#new-project-name')!.value).toBe('My template project')
   expect(document.querySelector('[role="group"][aria-label="Template"]')?.textContent).toContain('lines starter')
   expect(created).toBeUndefined()
@@ -1866,7 +2208,7 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
     engineAction.click()
     expect(posts).toBe(1)
     expect(button('Stop')).toBeUndefined()
-    expect(button('Restart engine')).toBeUndefined()
+    expect(button('Restart engine')?.disabled).toBe(true)
     expect(document.querySelector('button[aria-label="Installation actions"]')).toBeNull()
     expect(button('Restore')).toBeUndefined()
     engine = 'ready'
@@ -1907,7 +2249,9 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
   } finally { dispose() }
 })
 
-it.each(['completed', 'failed'] as const)('requires reviewed Restore consent and reconciles a delayed lost-reply job through %s', async (terminal) => {
+const dialogButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((b) => b.textContent === label)
+
+it.each(['found', 'unconfirmed'] as const)('restores only the shown replacement and follows a lost-reply job the page %s', async (discovery) => {
   vi.useFakeTimers()
   let job: Record<string, unknown> | null = null
   let discoverable = false
@@ -1925,6 +2269,7 @@ it.each(['completed', 'failed'] as const)('requires reviewed Restore consent and
       if (init?.method === 'DELETE') job = { ...job, state: 'cancelling' }
       return Response.json(job)
     }
+    if (url.pathname.endsWith('/usage')) return Response.json({ root, projects: 23 })
     if (url.pathname.endsWith('/restore')) {
       if (init?.method === 'POST') {
         posts++; approved.push(JSON.parse(String(init.body)))
@@ -1935,7 +2280,7 @@ it.each(['completed', 'failed'] as const)('requires reviewed Restore consent and
       expect(root).toBe(stable.root)
       expect(url.searchParams.get('entry')).toBe('17')
       return Response.json({ plan: { root, entry: 17, exact: false, missing: ['old wheel'], alternatives: [
-        { planId: 'approved-stable-17', snapshot: { engine: { version: '1.7' } }, substitutions: [{ field: 'engine', before: '1.7', after: '1.8' }] },
+        { planId: 'approved-stable-17', approval: 'a-1.8', snapshot: { engine: { version: '1.8' } }, substitutions: [{ field: 'engine', before: '1.7', after: '1.8' }] },
       ] }, activeJob: job })
     }
     if (url.pathname.endsWith('/history')) return Response.json({ current: restored ? 3 : 2, history: [
@@ -1951,26 +2296,36 @@ it.each(['completed', 'failed'] as const)('requires reviewed Restore consent and
     button('Restore')!.click()
     await vi.advanceTimersByTimeAsync(0)
     expect(posts).toBe(0)
-    expect(button('Apply restore')!.disabled).toBe(true)
-    expect(document.querySelector('dialog')!.textContent).toContain(stable.root)
-    document.querySelector<HTMLElement>('dialog [role="combobox"]')!.click()
-    ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'Alternative 1: version 1.7')!.click()
-    expect(button('Apply restore')!.disabled).toBe(false)
-    expect(document.querySelector('dialog')!.textContent).toContain('engine')
-    button('Apply restore')!.click()
+    const dialog = () => document.querySelector('dialog')
+    expect(dialog()!.querySelector('h2')!.textContent).toMatch(/^Restore to .*2026/)
+    expect(dialog()!.textContent).toContain('Changes the software in Stable, used by 23 projects.')
+    expect(dialog()!.textContent).not.toContain(stable.root)
+    // The recorded 1.7 is gone; the only replacement is shown as plain text and is what Restore approves.
+    const cells = [...dialog()!.querySelectorAll('tbody td')].map((cell) => cell.textContent)
+    expect(cells).toEqual(['Dinkster1.7 is no longer available', '2.0', '1.8'])
+    expect(dialog()!.querySelector('[role="combobox"]')).toBeNull()
+    dialogButton('Restore')!.click()
     await vi.advanceTimersByTimeAsync(0)
     expect(approved).toEqual([{ planId: 'approved-stable-17' }])
-    expect(button('Apply restore')!.disabled).toBe(true)
-    button('Apply restore')!.click()
+    expect(dialogButton('Restore')!.disabled).toBe(true)
+    dialogButton('Restore')!.click()
     expect(posts).toBe(1)
-    await vi.advanceTimersByTimeAsync(terminal === 'failed' ? 6000 : 1500)
-    expect(button('Apply restore')!.disabled).toBe(true)
-    if (terminal === 'failed') expect(document.querySelector('dialog')!.textContent).toContain('The installation job start is still unconfirmed.')
-    discoverable = true
-    if (terminal === 'failed') [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((entry) => entry.textContent === 'Try again')!.click()
-    await vi.advanceTimersByTimeAsync(750)
-    document.querySelector<HTMLDialogElement>('dialog')!.close()
-    await vi.advanceTimersByTimeAsync(0)
+    if (discovery === 'found') {
+      discoverable = true
+      await vi.advanceTimersByTimeAsync(750)
+      expect(dialog()).toBeNull()
+    } else {
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(dialog()!.textContent).toContain('Could not confirm that the restore started. This is the installation as it is now.')
+      expect(dialog()!.textContent).not.toContain('did not start')
+      expect(dialog()!.querySelectorAll('[role="alert"]')).toHaveLength(1)
+      expect(dialogButton('Restore')!.disabled).toBe(true)
+      dialog()!.close()
+      await vi.advanceTimersByTimeAsync(0)
+      discoverable = true
+      button('Try again')!.click()
+      await vi.advanceTimersByTimeAsync(750)
+    }
     const selections = () => [...document.querySelectorAll<HTMLElement>('[data-project-selection]')]
     expect(selections()[0]!.textContent).toContain('Restoring - 42%')
     selections()[1]!.click()
@@ -1983,12 +2338,9 @@ it.each(['completed', 'failed'] as const)('requires reviewed Restore consent and
     expect(selections()[0]!.textContent).toContain('Cancelling restore')
     expect(button('Cancel')).toBeUndefined()
     expect(selections()[1]!.closest('[role="row"]')!.getAttribute('aria-selected')).toBe('true')
-    // Activation can commit before either cancellation or a later cleanup failure.
-    job = Object.assign({}, job, { state: terminal, error: terminal === 'failed' ? { code: 'cleanup-failed', message: 'Cleanup failed after activation.' } : null }); restored = true
+    job = Object.assign({}, job, { state: 'completed', error: null }); restored = true
     await vi.advanceTimersByTimeAsync(750)
-    expect(selections()[0]!.textContent).toContain(terminal === 'completed' ? 'Restore completed' : 'Restore failed')
-    expect([...document.querySelectorAll('.dinkster-toast')].map((toast) => toast.textContent).filter(Boolean)).toEqual(terminal === 'completed' ? [`${stable.root}: Restore completed`] : [])
-    expect(selections()[1]!.closest('[role="row"]')!.getAttribute('aria-selected')).toBe('true')
+    expect(selections()[0]!.textContent).toContain('Restore completed')
     selections()[0]!.click()
     await vi.advanceTimersByTimeAsync(0)
     expect(document.body.textContent).toContain('1.7-restored')
@@ -1996,49 +2348,128 @@ it.each(['completed', 'failed'] as const)('requires reviewed Restore consent and
   } finally { dispose() }
 })
 
-it('keeps Restore unavailable on failed or empty reviews and requires a new choice after a stale approval', async () => {
-  let mode: 'error' | 'empty' | 'available' = 'error'
-  let revision = 0
-  let posts = 0
+it('names each changed piece and restores the replacement chosen where the replacements differ', async () => {
+  const snapshot = (dinkster: string, wheels: readonly string[], packs: Record<string, string>, python = '3.12.4') => ({
+    engine: { version: dinkster },
+    metadata: {
+      'installed-wheels.json': JSON.stringify({ wheels: wheels.map((filename) => ({ filename })) }),
+      'base-manifest.json': JSON.stringify({ python }),
+      'dinkster.lock': JSON.stringify({ packs: Object.entries(packs).map(([pack, version]) => ({ pack, version })) }),
+    },
+  })
+  const now = snapshot('2.0', ['dinkster_frontend-0.9.0-py3-none-any.whl', 'torch-2.8.0-cp312-linux.whl', 'numpy-2.1.0-cp312.whl', 'pillow-11.0.0-cp312.whl', 'dinkster_flux-0.5.0-py3-none-any.whl'], { 'dinkster-flux': '0.5.0', 'dinkster-audio-models': '0.2.0' })
+  const recorded = snapshot('1.8', [], { 'dinkster-flux': '0.3.0' })
+  const replacement = (dinkster: string, flux: string) => snapshot(dinkster, ['dinkster_frontend-0.9.0-py3-none-any.whl', 'torch-2.8.0-cp312-linux.whl', 'numpy-2.0.0-cp312.whl', 'pillow-10.0.0-cp312.whl', `dinkster_flux-${flux}-py3-none-any.whl`], { 'dinkster-flux': flux, 'dinkster-audio-models': '0.2.0' })
+  const approved: unknown[] = []
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost')
     if (url.pathname.endsWith('/restore')) {
-      if (init?.method === 'POST') { posts++; return Response.json({ error: 'plan-changed', message: 'Review a new plan.' }, { status: 409 }) }
-      if (mode === 'error') return Response.json({ error: 'restore-unavailable', message: 'History cannot be read.' }, { status: 503 })
-      revision++
-      return Response.json({ plan: { root: stable.root, entry: 19, exact: true, missing: [], alternatives: mode === 'empty' ? [] : [
-        { planId: `review-${revision}`, snapshot: { engine: { version: '1.9' } }, substitutions: [] },
+      if (init?.method === 'POST') { approved.push(JSON.parse(String(init.body))); return Response.json({ error: 'setup-active', message: 'Busy.' }, { status: 409 }) }
+      return Response.json({ plan: { root: stable.root, entry: 19, exact: false, missing: [], alternatives: [
+        { planId: 'with-1.10', approval: 'b', snapshot: replacement('1.10', '0.4.0') },
+        { planId: 'with-1.9', approval: 'a', snapshot: replacement('1.9', '0.3.5') },
       ] }, activeJob: null })
     }
     if (url.pathname.endsWith('/history')) return Response.json({ current: 5, history: [
-      { id: 19, generation: 2, reason: 'setup', timestamp: '2026-11-01T00:00:00Z', snapshot: { engine: { version: '1.9' } } },
+      { id: 19, generation: 2, reason: 'setup', timestamp: '2026-11-01T00:00:00Z', snapshot: recorded },
+      { id: 20, generation: 5, reason: 'update', timestamp: '2026-11-03T00:00:00Z', snapshot: now },
     ] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  const rows = () => [...document.querySelectorAll('dialog tbody tr')].map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent))
   try {
     await settle(); button('Restore')!.click(); await settle()
-    expect(document.querySelector('dialog [role="alert"]')?.textContent).toContain('Could not load restore alternatives')
-    expect(document.querySelector('dialog')!.textContent).not.toContain('History cannot be read.')
-    expect(button('Apply restore')).toBeUndefined()
-    expect(button('Cancel')).toBeDefined()
-    mode = 'empty'; button('Try again')!.click(); await settle()
-    expect(document.querySelector('dialog')!.textContent).toContain('Nothing can be applied.')
-    expect(button('Apply restore')).toBeUndefined()
-    expect(button('Cancel')).toBeDefined()
-    document.querySelector<HTMLDialogElement>('dialog')!.close(); await settle()
-    mode = 'available'; button('Restore')!.click(); await settle()
-    document.querySelector<HTMLElement>('dialog [role="combobox"]')!.click()
-    ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'Alternative 1: version 1.9')!.click()
-    button('Apply restore')!.click(); await settle()
-    expect(posts).toBe(1)
-    expect(document.querySelector('dialog')!.textContent).toContain('Review a new plan.')
-    expect(button('Apply restore')!.disabled).toBe(true)
-    button('Review again')!.click(); await settle()
-    expect(button('Apply restore')!.disabled).toBe(true)
-    expect(document.querySelector('dialog [role="combobox"]')!.textContent).toContain('Choose an alternative')
-    expect(posts).toBe(1)
+    // Unchanged pieces are left out; options follow version order, not the plan's, and the first is chosen.
+    expect(rows()).toEqual([
+      ['Dinkster1.8 is no longer available', '2.0', '1.9'],
+      ['Flux pack0.3.0 is no longer available', '0.5.0', '0.3.5'],
+      ['Other Python packages', '', '2 packages change'],
+    ])
+    const choice = document.querySelector<HTMLElement>('dialog [role="combobox"]')!
+    expect(choice.getAttribute('aria-label')).toBe('Dinkster after restore')
+    choice.click(); await settle()
+    expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['1.9', '1.10'])
+    ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === '1.10')!.click(); await settle()
+    expect(rows()[1]).toEqual(['Flux pack0.3.0 is no longer available', '0.5.0', '0.4.0'])
+    dialogButton('Restore')!.click(); await settle(); await settle()
+    expect(approved).toEqual([{ planId: 'with-1.10' }])
+    expect(document.querySelector('dialog')!.textContent).toContain('The restore did not start.')
   } finally { dispose() }
+})
+
+it('shows one message at a time: a failed or empty check, then what a restore does after a refused start', async () => {
+  let mode: 'error' | 'empty' | 'available' = 'error'
+  let approval = 'first'
+  let posts = 0
+  let checkRead: Promise<void> | undefined
+  let finishCheck = () => {}
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/restore')) {
+      if (init?.method === 'POST') { posts++; return Response.json({ error: 'plan-changed', message: 'Review a new plan.' }, { status: 409 }) }
+      if (checkRead) await checkRead
+      if (mode === 'error') return Response.json({ error: 'restore-unavailable', message: 'History cannot be read.' }, { status: 503 })
+      return Response.json({ plan: { root: stable.root, entry: 19, exact: mode === 'available', missing: [], alternatives: mode === 'empty' ? [] : [
+        { planId: `plan-${posts}`, approval, snapshot: { engine: { version: '1.9' } }, substitutions: [] },
+      ] }, activeJob: null })
+    }
+    if (url.pathname.endsWith('/history')) return Response.json({ current: 5, history: [
+      { id: 19, generation: 2, reason: 'setup', timestamp: '2026-11-01T00:00:00Z', snapshot: { engine: { version: '1.9' } } },
+      { id: 20, generation: 5, reason: 'update', timestamp: '2026-11-03T00:00:00Z', snapshot: { engine: { version: '2.0' } } },
+    ] })
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  })
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  const dialog = () => document.querySelector('dialog')!
+  const messages = () => [...dialog().querySelectorAll('[role="alert"], [role="status"]')].map((element) => element.textContent)
+  const table = () => [...dialog().querySelectorAll('tbody td')].map((cell) => cell.textContent)
+  try {
+    await settle(); button('Restore')!.click(); await settle()
+    expect(messages()).toEqual(['Could not check what can be restored Try again'])
+    expect(dialog().textContent).not.toContain('History cannot be read.')
+    expect(dialogButton('Restore')!.disabled).toBe(true)
+    mode = 'empty'; dialogButton('Try again')!.click(); await settle()
+    expect(dialog().textContent).toContain('Nothing can be restored.')
+    expect(dialogButton('Restore')).toBeUndefined()
+    expect(dialogButton('Cancel')).toBeDefined()
+    dialog().close(); await settle()
+    mode = 'available'; button('Restore')!.click(); await settle()
+    expect(table()).toEqual(['Dinkster', '2.0', '1.9'])
+    expect(dialogButton('Restore')!.disabled).toBe(false)
+    // A refused start with an unchanged check: the restore did not start.
+    dialogButton('Restore')!.click(); await settle(); await settle()
+    expect(posts).toBe(1)
+    expect(messages()).toEqual(['The restore did not start. This is the installation as it is now.'])
+    expect(dialog().textContent).not.toContain('Review a new plan.')
+    expect(dialogButton('Restore')!.disabled).toBe(false)
+    // A refused start whose check now differs; the table stays until the new check arrives.
+    approval = 'second'; checkRead = new Promise<void>((resolve) => { finishCheck = resolve })
+    dialogButton('Restore')!.click(); await settle(); await settle()
+    expect(posts).toBe(2)
+    expect(table()).toEqual(['Dinkster', '2.0', '1.9'])
+    expect(messages()).toEqual([])
+    expect(dialogButton('Restore')!.disabled).toBe(true)
+    finishCheck(); await settle(); await settle()
+    expect(messages()).toEqual(['The installation changed. This is what a restore does now.'])
+    expect(dialogButton('Restore')!.disabled).toBe(false)
+    // A failed check keeps the last table and shows only its failure.
+    checkRead = undefined; mode = 'error'
+    dialogButton('Restore')!.click(); await settle(); await settle()
+    expect(posts).toBe(3)
+    expect(messages()).toEqual(['Could not check what can be restored Try again'])
+    expect(table()).toEqual(['Dinkster', '2.0', '1.9'])
+    expect(dialogButton('Restore')!.disabled).toBe(true)
+    mode = 'available'; dialogButton('Try again')!.click(); await settle()
+    expect(messages()).toEqual([])
+    expect(dialogButton('Restore')!.disabled).toBe(false)
+    // A refused start whose new check offers nothing shows only that nothing can be restored.
+    approval = 'third'; mode = 'empty'
+    dialogButton('Restore')!.click(); await settle(); await settle()
+    expect(posts).toBe(4)
+    expect(messages()).toEqual(['Nothing can be restored. Some recorded software is no longer available and nothing can replace it.'])
+    expect(dialogButton('Restore')).toBeUndefined()
+  } finally { finishCheck(); dispose() }
 })
 
 it.each([
@@ -2147,6 +2578,7 @@ it('checks Move destinations before starting and follows the original row throug
       return Response.json(job)
     }
     if (url.searchParams.has('destination')) return Response.json({ destination: url.searchParams.get('destination'), freeBytes: null })
+    if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({
@@ -2156,6 +2588,7 @@ it('checks Move destinations before starting and follows the original row throug
     await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Move to another folder')!.click()
+    await vi.advanceTimersByTimeAsync(0)
     const input = document.querySelector<HTMLInputElement>('dialog input')!
     const submit = () => document.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     expect(input.value).toBe('')
@@ -2315,6 +2748,7 @@ it('builds development sources from structured inputs and keeps plan and start r
       return pendingStart
     }
     if (url.pathname.endsWith('/jobs/dev-build')) return Response.json(job)
+    if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
@@ -2322,6 +2756,7 @@ it('builds development sources from structured inputs and keeps plan and start r
     await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Use development sources')!.click()
+    await vi.advanceTimersByTimeAsync(0)
     const form = () => document.querySelector<HTMLFormElement>('form')!
     const submit = () => form().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     const inputs = () => [...form().querySelectorAll<HTMLInputElement>('input:not([type="hidden"])')]
@@ -2393,6 +2828,7 @@ it('ignores stale Git refs without losing typed commits or changing the released
       plan = JSON.parse(String(init?.body))
       return Response.json({ plan: { id: 'refused', refusals: { 'editor.version': { code: 'other' } } }, activeJob: null })
     }
+    if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
@@ -2400,6 +2836,7 @@ it('ignores stale Git refs without losing typed commits or changing the released
     await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Use development sources')!.click()
+    await vi.advanceTimersByTimeAsync(0)
     const form = document.querySelector<HTMLFormElement>('form')!
     const source = form.querySelector<HTMLInputElement>('input')!
     const edit = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })) }

@@ -68,25 +68,8 @@ export function groupMembershipAfter(
   invocation: CommandInvocation,
   geometryFor: GroupGeometryResolver,
 ): GroupMembership {
-  const oldGeometry = geometryFor(before, graphId)
-  const geometry = geometryFor(after, graphId)
-  const authored = after.view.graphs[graphId]?.groupMembership !== undefined &&
-    after.view.graphs[graphId]?.groupMembership !== before.view.graphs[graphId]?.groupMembership
-  const baseline = before.view.graphs[graphId]?.groupMembership ?? initialGroupMembership(oldGeometry)
-  const supplied = after.view.graphs[graphId]?.groupMembership
-  const previous = supplied === undefined ? baseline : before.view.graphs[graphId]?.groupMembership !== undefined ? supplied : {
-    nodes: { ...baseline.nodes, ...supplied.nodes },
-    reroutes: { ...baseline.reroutes, ...supplied.reroutes },
-    groups: { ...baseline.groups, ...supplied.groups },
-    boundary: { ...baseline.boundary, ...supplied.boundary },
-  }
-  const membership = empty()
-  const live = Object.fromEntries(kinds.map((kind) => [kind, new Set(geometry.filter((item) => item.kind === kind).map((item) => item.id))])) as Record<keyof GroupMembership, Set<string>>
-  for (const kind of kinds) {
-    for (const [id, parent] of Object.entries(previous[kind])) {
-      if (live[kind].has(id) && live.groups.has(parent)) membership[kind][id] = parent
-    }
-  }
+  // No surviving container can own an item, regardless of its measured bounds.
+  if (Object.keys(after.view.graphs[graphId]?.groups ?? {}).length === 0) return empty()
   const moved = Object.fromEntries(kinds.map((kind) => [kind, new Set<string>()])) as Record<keyof GroupMembership, Set<string>>
   let drawsGroup = false
   const collect = (command: CommandInvocation): void => {
@@ -108,7 +91,95 @@ export function groupMembershipAfter(
     if (command.command === 'selection.move') for (const kind of kinds) add(kind, p[kind])
   }
   collect(invocation)
-  const oldIds = new Set(oldGeometry.map((item) => `${item.kind}:${item.id}`))
+
+  const authored = after.view.graphs[graphId]?.groupMembership !== undefined &&
+    after.view.graphs[graphId]?.groupMembership !== before.view.graphs[graphId]?.groupMembership
+  const beforeDef = before.graphs[graphId]
+  const afterDef = after.graphs[graphId]
+  const beforeView = before.view.graphs[graphId]
+  const afterView = after.view.graphs[graphId]
+  // Open frames project other definitions into this picture. Their members
+  // remain owned by those definitions, not by the graph displaying the frame.
+  const geometryInGraph = (document: WorkflowDocument): readonly GroupItemGeometry[] => {
+    const def = document.graphs[graphId]
+    const view = document.view.graphs[graphId]
+    return geometryFor(document, graphId).filter((item) => {
+      if (item.kind === 'nodes') return Object.hasOwn(def?.nodes ?? {}, item.id)
+      if (item.kind === 'reroutes') return Object.hasOwn(def?.reroutes ?? {}, item.id)
+      if (item.kind === 'groups') return Object.hasOwn(view?.groups ?? {}, item.id)
+      return def?.boundary !== undefined && (item.id === 'inputs' || item.id === 'outputs')
+    })
+  }
+  const canInspectGraphDirectly = (beforeView?.groupMembership !== undefined || !authored) &&
+    beforeDef !== undefined && afterDef !== undefined
+
+  let oldIds: Set<string>
+  let geometry: readonly GroupItemGeometry[]
+  let previous: GroupMembership
+
+  if (canInspectGraphDirectly) {
+    const directIds = (
+      def: NonNullable<typeof beforeDef>,
+      view: WorkflowDocument['view']['graphs'][string] | undefined,
+    ): Record<keyof GroupMembership, Set<string>> => ({
+      nodes: new Set(Object.keys(def.nodes)),
+      reroutes: new Set(Object.keys(def.reroutes)),
+      groups: new Set(Object.keys(view?.groups ?? {})),
+      boundary: new Set(def.boundary ? ['inputs', 'outputs'] : []),
+    })
+    const oldLive = directIds(beforeDef, beforeView)
+    const live = directIds(afterDef, afterView)
+    previous = afterView?.groupMembership ?? beforeView?.groupMembership ?? initialGroupMembership(geometryInGraph(before))
+    const anyCreated = !authored && kinds.some((kind) => [...live[kind]].some((id) => !oldLive[kind].has(id)))
+    const anyMoved = kinds.some((kind) => moved[kind].size > 0)
+    if (!anyCreated && !drawsGroup && !anyMoved) {
+      const membership = empty()
+      for (const kind of kinds) {
+        for (const [id, parent] of Object.entries(previous[kind])) {
+          if (live[kind].has(id) && live.groups.has(parent)) membership[kind][id] = parent
+        }
+      }
+      return membership
+    }
+    oldIds = new Set(kinds.flatMap((kind) => [...oldLive[kind]].map((id) => `${kind}:${id}`)))
+    const reroutesPositioned = [...moved.reroutes].every((id) => afterView?.reroutes?.[id]?.position !== undefined)
+    if (!anyCreated && !drawsGroup && moved.nodes.size === 0 && moved.boundary.size === 0 && reroutesPositioned) {
+      geometry = [
+        ...[...live.nodes].map((id) => ({ kind: 'nodes' as const, id, x: 0, y: 0, width: 0, height: 0 })),
+        ...[...live.reroutes].map((id) => {
+          const pos = afterView?.reroutes?.[id]?.position ?? { x: 0, y: 0 }
+          return { kind: 'reroutes' as const, id, x: pos.x, y: pos.y, width: 0, height: 0 }
+        }),
+        ...[...live.boundary].map((id) => ({ kind: 'boundary' as const, id, x: 0, y: 0, width: 0, height: 0 })),
+        ...Object.entries(afterView?.groups ?? {}).map(([id, group]) => ({
+          kind: 'groups' as const, id,
+          x: group.bounds.x, y: group.bounds.y, width: group.bounds.width, height: group.bounds.height,
+        })),
+      ]
+    } else {
+      geometry = geometryInGraph(after)
+    }
+  } else {
+    const oldGeometry = geometryInGraph(before)
+    geometry = geometryInGraph(after)
+    const baseline = before.view.graphs[graphId]?.groupMembership ?? initialGroupMembership(oldGeometry)
+    const supplied = after.view.graphs[graphId]?.groupMembership
+    previous = supplied === undefined ? baseline : before.view.graphs[graphId]?.groupMembership !== undefined ? supplied : {
+      nodes: { ...baseline.nodes, ...supplied.nodes },
+      reroutes: { ...baseline.reroutes, ...supplied.reroutes },
+      groups: { ...baseline.groups, ...supplied.groups },
+      boundary: { ...baseline.boundary, ...supplied.boundary },
+    }
+    oldIds = new Set(oldGeometry.map((item) => `${item.kind}:${item.id}`))
+  }
+
+  const membership = empty()
+  const live = Object.fromEntries(kinds.map((kind) => [kind, new Set(geometry.filter((item) => item.kind === kind).map((item) => item.id))])) as Record<keyof GroupMembership, Set<string>>
+  for (const kind of kinds) {
+    for (const [id, parent] of Object.entries(previous[kind])) {
+      if (live[kind].has(id) && live.groups.has(parent)) membership[kind][id] = parent
+    }
+  }
   const createdGroups = geometry.filter((item) => item.kind === 'groups' && !oldIds.has(`groups:${item.id}`))
   for (const item of [...geometry].sort((a, b) => Number(b.kind === 'groups') - Number(a.kind === 'groups'))) {
     const created = !authored && !oldIds.has(`${item.kind}:${item.id}`)

@@ -82,6 +82,20 @@ export async function selectProductOption(page: Page, control: Locator, optionId
   await expect(control).toHaveAttribute('data-selected-id', selectedId)
 }
 
+/** Chooses a Library tab, through its dropdown when the tabs do not fit the panel. */
+export async function chooseLibrarySource(page: Page, id: string): Promise<void> {
+  const tabs = page.getByTestId('library-overlay').getByTestId('library-source-tabs')
+  const tab = tabs.locator(`label:has(input[value="${id}"])`)
+  // The tabs measure their width after they mount, then show as tabs or as a dropdown.
+  await expect.poll(async () => await tab.isVisible() || await tabs.getByRole('combobox').isVisible()).toBe(true)
+  if (await tab.isVisible()) await tab.click()
+  else {
+    await tabs.getByRole('combobox').click()
+    await page.getByRole('option', { name: (await tab.textContent())!, exact: true }).click()
+  }
+  await expect(page.getByTestId('library-overlay')).toHaveAttribute('data-source', id)
+}
+
 /** Page point at the middle of a subgraph node's title-bar mark; a double-click there enters the subgraph. */
 export async function subgraphMarkPoint(page: Page, nodeId: string): Promise<{ x: number; y: number }> {
   const point = await page.waitForFunction((nodeId) => {
@@ -124,33 +138,22 @@ export async function unfoldNodeEditor(page: Page, nodeId: string, inputId: stri
   return editor
 }
 
-/**
- * Opens a run's inspection and returns it: a finished chosen run's "Inspect
- * run" from its menu, or a running or queued run's Details fold.
- */
-export async function inspectRun(row: Locator): Promise<Locator> {
+/** Opens a finished run's Details menu action or a pending run's Details fold. */
+export async function executionDetails(row: Locator): Promise<Locator> {
   const chosen = row.getByTestId('chosen-run')
   const fold = row.locator('details[data-surface="runs"]')
-  // A running or queued row shows its outputs once its name is pressed.
   if (await chosen.count() === 0 && await fold.count() === 0) await row.locator('.run-row-name').click()
-  // A chosen run whose menu sits on its title line can have no box of its own, so presence is the check.
   await expect(chosen.or(fold).first()).toBeAttached()
   if (await chosen.count() > 0) {
-    const inspection = row.getByTestId('run-inspection')
-    if (await inspection.count() === 0) {
+    const details = row.getByTestId('run-details')
+    if (await details.count() === 0) {
       await row.getByRole('button', { name: /^More for / }).click()
-      await row.page().getByRole('menuitem', { name: 'Inspect run', exact: true }).click()
+      await row.page().getByRole('menuitem', { name: 'Details', exact: true }).click()
     }
-    await expect(inspection).toBeVisible()
-    return inspection
+    await expect(details).toBeVisible()
+    return details
   }
   if (!await fold.evaluate((element) => (element as HTMLDetailsElement).open)) await fold.locator('summary').click()
-  return fold
-}
-
-/** A run's activity card, inside its inspection; it stays found when the run finishes. */
-export async function executionDetails(row: Locator): Promise<Locator> {
-  await inspectRun(row)
   return row.getByTestId('run-details')
 }
 

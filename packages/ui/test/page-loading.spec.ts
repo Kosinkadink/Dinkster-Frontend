@@ -6,6 +6,34 @@ test.beforeEach(async ({ page }) => {
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
 })
 
+test('retry retains its message and position, blocks a second press and clears only on success', async ({ page }) => {
+  const region = page.getByRole('region', { name: 'Retry a failed read', exact: true })
+  await region.getByRole('button', { name: 'Fail read', exact: true }).click()
+  await page.clock.runFor(1100)
+  const alert = region.getByRole('alert')
+  const retry = alert.getByRole('button', { name: 'Try again', exact: true })
+  const bounds = await retry.boundingBox()
+  await retry.click()
+  await retry.dispatchEvent('click')
+  await page.clock.runFor(300)
+  await expect(alert).toContainText('The account could not be read.')
+  await expect(retry).toHaveAttribute('aria-busy', 'true')
+  await expect(retry).toHaveAttribute('aria-disabled', 'true')
+  await expect(retry.locator('.dinkster-spinner')).toBeVisible()
+  expect(await retry.boundingBox()).toEqual(bounds)
+  await expect(region.getByText('Attempts: 2', { exact: true })).toBeVisible()
+  await page.clock.runFor(700)
+  await expect(retry).not.toHaveAttribute('aria-busy', 'true')
+  await expect(retry).toHaveText('Try again')
+  expect(await retry.boundingBox()).toEqual(bounds)
+  await region.getByRole('button', { name: 'Next attempt succeeds', exact: true }).click()
+  await retry.click()
+  await page.clock.runFor(1000)
+  await expect(alert).toHaveCount(0)
+  await expect(region.getByText('Account ready', { exact: true })).toBeVisible()
+  await expect(region.getByText('Attempts: 3', { exact: true })).toBeVisible()
+})
+
 test('a quick page waits for both reads without a loading sign and retains its answer during refresh', async ({
   page,
 }) => {
@@ -159,7 +187,7 @@ test('replacing a pending read keeps an already visible loading sign until its m
   ).toBeVisible()
 })
 
-test('the content frame stays fixed, centres loading, and retains the last answer below a failed refresh and retry', async ({
+test('the content frame stays fixed, centres loading, and retains the last answer above a failed refresh and retry', async ({
   page,
 }) => {
   const section = page.getByRole('region', { name: 'Page loading' })
@@ -204,8 +232,10 @@ test('the content frame stays fixed, centres loading, and retains the last answe
   const retryBounds = await retry.boundingBox()
   const answerBounds = await answer.boundingBox()
   expect(retryBounds!.y).toBeGreaterThanOrEqual(alertBounds!.y)
-  expect(retryBounds!.y + retryBounds!.height).toBeLessThanOrEqual(alertBounds!.y + alertBounds!.height)
-  expect(alertBounds!.y + alertBounds!.height).toBeLessThan(answerBounds!.y)
+  expect(retryBounds!.y + retryBounds!.height).toBeLessThanOrEqual(
+    alertBounds!.y + alertBounds!.height,
+  )
+  expect(answerBounds!.y + answerBounds!.height).toBeLessThan(alertBounds!.y)
   expect(await frame.boundingBox()).toEqual(bounds)
   await retry.click()
   await page.clock.runFor(200)
@@ -279,7 +309,12 @@ test('project headings and actions stay mounted while rows and facts arrive and 
   await expect(list).toHaveCount(0)
   await read.click()
   await page.clock.runFor(200)
-  await expect(section.getByRole('status')).toHaveText('Loading projects')
+  await expect(
+    section.getByRole('status').filter({ hasText: 'Loading projects' }),
+  ).toBeVisible()
+  await expect(
+    section.getByRole('status').filter({ hasText: 'Reading' }),
+  ).toHaveCount(2)
   await create.click()
   await expect(
     section.getByText('New project opened', { exact: true }),
@@ -411,7 +446,9 @@ test('known project detail stays fixed while loading is centered without coverin
     await answer.evaluate((element) => {
       for (const animation of element.getAnimations()) animation.finish()
     })
-    await panel.screenshot({ path: testInfo.outputPath(`${width}-answer.png`) })
+    await panel.screenshot({
+      path: testInfo.outputPath(`${width}-answer.png`),
+    })
     const answerBox = (await answer.boundingBox())!
     expect.soft(answerBox.y - knownBottom).toBe(12)
     await section.getByRole('button', { name: 'Read project detail' }).click()

@@ -1,6 +1,7 @@
 import { scopedSharedName } from './projects.js'
 import type { WorkerPortLike } from './shared-worker-authority.js'
 import type {
+  WorkspaceBoardNames,
   WorkspaceTabMutation,
   WorkspaceTabRecord,
   WorkspaceTabSnapshot,
@@ -73,6 +74,10 @@ export class SharedWorkerTabConnection {
 
   mutate(mutation: WorkspaceTabMutation): Promise<WorkspaceTabSnapshot> {
     return this.request({ kind: 'mutate', mutation }) as Promise<WorkspaceTabSnapshot>
+  }
+
+  boardNames(names: WorkspaceBoardNames): Promise<string | undefined> {
+    return this.request({ kind: 'board-names', names }) as Promise<string | undefined>
   }
 
   onSnapshot(listener: (snapshot: WorkspaceTabSnapshot) => void): () => void {

@@ -9,7 +9,6 @@ export const builtinEditorBindings: readonly EditorBinding[] = [
   { id: 'builtin.editor-role.graph', editor: GRAPH_EDITOR_KIND, match: { editorRole: 'graph' }, priority: 100 },
   { id: 'builtin.editor-role.app', editor: APP_EDITOR_KIND, match: { editorRole: 'app' }, priority: 100 },
   { id: 'builtin.editor-role.latent-source', editor: GRAPH_EDITOR_KIND, match: { editorRole: 'latent-source' }, priority: 100 },
-  { id: 'builtin.editor-role.named-route-switch', editor: GRAPH_EDITOR_KIND, match: { editorRole: 'named-route-switch' }, priority: 100 },
   { id: 'builtin.editor-role.video-trim', editor: GRAPH_EDITOR_KIND, match: { editorRole: 'video-trim' }, priority: 100 },
   { id: 'builtin.editor-role.video-crop', editor: GRAPH_EDITOR_KIND, match: { editorRole: 'video-crop' }, priority: 100 },
   { id: 'builtin.editor-role.glsl', editor: GLSL_EDITOR_KIND, match: { editorRole: 'glsl' }, priority: 100 },

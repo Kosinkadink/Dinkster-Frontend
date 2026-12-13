@@ -11,6 +11,7 @@
 import { canonicalJson } from './compile/hash.js'
 import { diag, type Diagnostic } from './diagnostics.js'
 import { normalizeComboOption } from './schema/combo-options.js'
+import { primitiveWidgetFor } from './schema/widget-defaults.js'
 import type { Json } from './format/document.js'
 import {
   inputsOf,
@@ -266,8 +267,8 @@ export function effectivePrimitiveSpec(
 ): EffectivePrimitiveSpec {
   const diagnostics: Diagnostic[] = []
   const data = { node: nodeId }
-  const declared = shape.value.widget
   const fedWidgets = fed.flatMap((field) => field.input.widget === undefined ? [] : [{ ...field, widget: field.input.widget, type: field.input.type }])
+  const declared = shape.value.widget ?? (fedWidgets.length === 0 ? primitiveWidgetFor(shape.value.type) : undefined)
   const labels = new Set(fed.map(({ input }) => input.displayName ?? input.id))
   const label = labels.size === 1 ? [...labels][0] : undefined
 

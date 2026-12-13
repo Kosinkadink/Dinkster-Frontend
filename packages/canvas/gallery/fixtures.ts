@@ -26,7 +26,7 @@ import {
   memberDropAt,
   dropTargetKey,
   pinPosition,
-  executionBlockedBadge,
+  EXECUTION_BLOCKED_BADGE,
   executionErrorBadge,
   executionExpandedBadge,
   executionNodePresentation,
@@ -111,6 +111,7 @@ export const canvasGalleryPages = [
   ['boundary-names', 'Subgraph names'],
   ['boundary-tree', 'Subgraph boundary tree'],
   ['subgraph-icon', 'Subgraph icon'],
+  ['subgraph-frames', 'Open subgraphs in place'],
   ['badges', 'Badges and toolbar'],
   ['previews', 'Previews'],
   ['zoom', 'Controls zoom'],
@@ -235,8 +236,6 @@ export const galleryWidgetInputs: readonly InputSpec[] = [
     width: 512,
     height: 384,
   }),
-  widget('video_edit', 'VIDEO_EDIT', {}),
-  widget('uninstalled', 'pack.unknownKind', 'Stored value'),
 ]
 
 /** Placement and stored state for one gallery node beyond its values. */
@@ -795,7 +794,6 @@ export function createCanvasGalleryFixture(
         'bounding_box',
         'compare',
         'save_target',
-        'video_edit',
         'list',
         'curve',
         'camera_angle',
@@ -838,7 +836,6 @@ export function createCanvasGalleryFixture(
         virtualPath: 'input/webcam-frame.png',
       },
       save_target: { mount: 'output', prefix: 'portraits/take' },
-      video_edit: { trim: { start_time: 2, duration: 5 } },
     })
     const empty = {
       checkpoint: null,
@@ -846,7 +843,6 @@ export function createCanvasGalleryFixture(
       recording: null,
       webcam: null,
       save_target: null,
-      video_edit: {},
       list: [],
       curve: {
         points: [
@@ -1415,7 +1411,7 @@ export function createCanvasGalleryFixture(
     const badges: NodeBadge[] = [
       ERROR_BADGE,
       executionErrorBadge(2),
-      executionBlockedBadge('Missing image'),
+      EXECUTION_BLOCKED_BADGE,
       executionExpandedBadge(3),
       logWarningBadge(2),
       LOG_INFO_BADGE,
@@ -1937,8 +1933,7 @@ export function createCanvasGalleryFixture(
       caption: 'Room under the last thing in a box',
       nodes: examples.slice(-4).flatMap((example) => example.nodes ?? []),
     })
-    // A group's add row and a button the node declares stand raised, in
-    // each state. An add row is never disabled: it goes at the group's most.
+    // An add row is never disabled: it disappears at the group's limit.
     nextRow()
     const raised = (enabled?: false) => schema('LoRA stack', [
       loras('loras', 'LoRAs'),

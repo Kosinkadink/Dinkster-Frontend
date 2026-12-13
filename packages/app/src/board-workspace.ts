@@ -1,17 +1,23 @@
 import {
-  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, defaultValuesOf, documentResolver, elabInputsOf, elaborateInterface, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
-  type AssetRef, type BoardAsset, type BoardCardItem, type BoardCardSource, type BoardDocument, type BoardItemInput, type BoardRect, type BoardSession, type CollabSessionDescriptor, type ControllerMode, type Json, type NodeSchema, type SharedBoardSession, type WorkflowDocument,
+  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, initialValuesOf, documentResolver, effectiveWidgetDefault, elabInputsOf, elaborateInterface, emptyBoard, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
+  type AssetRef, type BoardAsset, type BoardCardItem, type BoardCardSource, type BoardDocument, type BoardItemInput, type BoardRect, type BoardSession, type BoardTake, type CollabSessionDescriptor, type ControllerMode, type Json, type NodeSchema, type SharedBoardSession, type WorkflowDocument,
 } from '@dinkster/core'
 import type { AssetUploadDestination, DinksterConnection, LibraryRecord } from '@dinkster/client'
+import { invalidatePageReads } from '@dinkster/ui'
 import type { CollabTransport } from './collab.js'
+import { PresenceChannel } from './collab-presence.js'
 import { assetUploadPolicy, isCompatible } from './asset-browser/helpers.js'
-import { importAssetFile } from './asset-browser/import-file.js'
-import { buildParamRows, parameterValueCommand, parameterValueEditable } from './app-view-rows.js'
+import { importAssetFile, type AssetFileImportProgress } from './asset-browser/import-file.js'
+import { buildParamRows, parameterValueCommand, parameterValueEditable, type ParamRow } from './app-view-rows.js'
 import { assetGuessCandidateToRef } from './dialog-requests.js'
+import { widgetInputValueCommand } from './widget-editor-command.js'
+import { DUPLICATE_BOARD_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
+import type { SharedWorkerTabConnection } from './workspace-worker-connection.js'
+import { MAX_SCALE, MIN_SCALE, type Viewport } from '@dinkster/canvas'
 
 type BoardConnection = Pick<DinksterConnection, 'uploadMediaAsset' | 'checkAssetAvailability' |
   'uploadAsset' | 'createLibraryRecord' | 'patchLibraryRecord' | 'getLibraryRecord' | 'fetchAssetText' |
-  'listLocalAssets' | 'guessAssets' | 'fetchMountSettings' | 'uploadNamedAsset' | 'uploadLatentAsset'> &
+  'listLibrary' | 'listLocalAssets' | 'guessAssets' | 'fetchMountSettings' | 'uploadNamedAsset' | 'uploadLatentAsset'> &
   Partial<Pick<DinksterConnection, 'fetchBlueprintBody'>>
 
 export interface BoardMediaFile {
@@ -19,6 +25,27 @@ export interface BoardMediaFile {
   readonly width?: number
   readonly height?: number
   readonly duration?: number
+}
+
+export function boardMediaRects(assets: readonly Pick<BoardAsset, 'mediaType' | 'width' | 'height'>[], point: { readonly x: number; readonly y: number }): readonly BoardRect[] {
+  let x = point.x
+  let y = point.y
+  let rowHeight = 0
+  return assets.map((asset, index) => {
+    const ratio = asset.width && asset.height ? asset.width / asset.height : 280 / 175
+    const sound = boardMediaKindOf(asset.mediaType) === 'sound'
+    const height = sound ? 80 : Math.max(16, 280 / ratio)
+    const width = sound ? 320 : height * ratio
+    if (index > 0 && index % 4 === 0) {
+      x = point.x
+      y += rowHeight + 24
+      rowHeight = 0
+    }
+    const rect = { x, y, width, height }
+    x += width + 24
+    rowHeight = Math.max(rowHeight, height)
+    return rect
+  })
 }
 
 export interface BoardEntry {
@@ -30,19 +57,31 @@ export interface BoardEntry {
   readonly shared?: {
     readonly descriptor: CollabSessionDescriptor
     readonly session: SharedBoardSession
+    readonly presence: PresenceChannel
   }
 }
 
+export interface BoardRecovery {
+  readonly title: string
+  readonly baseUrl: string
+  readonly document: BoardDocument
+  readonly viewport?: Viewport
+  readonly interruptedImports?: readonly string[]
+  readonly saved?: { readonly record: LibraryRecord; readonly snapshot: BoardDocument }
+}
+
 /** Compatibility follows the exposed face, not node names or hidden inputs. */
+export function cardInputAcceptsMedia(row: ParamRow, asset: BoardAsset): boolean {
+  if (row.kind !== 'live' || !parameterValueEditable(row) || row.derived || row.spec === undefined || !isAssetWidgetInput(row.item.spec) || row.spec.selection === true || row.spec.place === true) return false
+  const accept = row.spec.options['accept']
+  return isCompatible({ ...asset, id: asset.digest, source: { id: 'board', label: 'Board' } },
+    Array.isArray(accept) ? accept.filter((value): value is string => typeof value === 'string') : [], row.spec.kind)
+}
+
 function cardMediaInput(document: WorkflowDocument, asset: BoardAsset,
   resolve: (type: string) => NodeSchema | undefined,
 ) {
-  return buildParamRows(document, documentResolver(document, resolve)).find((row) => {
-    if (row.kind !== 'live' || row.linked || row.derived || row.spec === undefined || !isAssetWidgetInput(row.item.spec) || row.spec.selection === true) return false
-    const accept = row.spec.options['accept']
-    return isCompatible({ ...asset, id: asset.digest, source: { id: 'board', label: 'Board' } },
-      Array.isArray(accept) ? accept.filter((value): value is string => typeof value === 'string') : [], row.spec.kind)
-  })
+  return buildParamRows(document, documentResolver(document, resolve)).find((row) => cardInputAcceptsMedia(row, asset))
 }
 
 function cardFace(document: WorkflowDocument, kind: BoardCardItem['kind'], name: string,
@@ -53,7 +92,7 @@ function cardFace(document: WorkflowDocument, kind: BoardCardItem['kind'], name:
   while (document.graphs[root]) root += '-copy'
   const schema = documentResolver(document, resolve)(`#${document.root}`)
   if (!schema) throw new Error('Blueprint inputs are unavailable')
-  const values = defaultValuesOf(schema) as Record<string, Json>
+  const values = initialValuesOf(schema) as Record<string, Json>
   const wrapped = loadDocument({
     ...document, root,
     graphs: { ...document.graphs, [root]: {
@@ -69,6 +108,57 @@ function cardFace(document: WorkflowDocument, kind: BoardCardItem['kind'], name:
   return wrapped.document
 }
 
+/** Only the exposed editor's declared, writable node inputs belong to its card. */
+export function cardEditorWrites(row: Extract<ParamRow, { kind: 'live' }>, document: WorkflowDocument,
+  resolve: (type: string) => NodeSchema | undefined,
+) {
+  const writes = new Map<string, typeof row.entry>()
+  if (!parameterValueEditable(row) || row.derived) return writes
+  if (!row.editor) writes.set(row.valueKey, row.entry)
+  const graph = document.graphs[row.entry.graphId]!
+  const connectivity = buildGraphConnectivity(graph)(row.node.id)
+  const schema = documentResolver(document, resolve)(row.node.type)
+  if (!schema) return writes
+  const inputs = elabInputsOf(elaborateInterface(schema, row.node, connectivity))
+  for (const valueKey of Object.values(row.item.parts?.writes ?? {})) {
+    const input = inputs.find((candidate) => valueKeyOf(candidate) === valueKey)
+    if (!input || input.derivedValue !== undefined || input.readOnly || input.disabled || input.inert ||
+      input.kept !== undefined || connectivity.isInputConnected(input.address.port as string)) continue
+    if (!writes.has(valueKey)) writes.set(valueKey, { ...row.entry, inputId: input.spec.id })
+  }
+  return writes
+}
+
+/** Capture the same resolved face the card displays, including editor companion inputs. */
+export function boardTakeValues(document: WorkflowDocument, resolve: (type: string) => NodeSchema | undefined) {
+  const values: Record<string, Json> = {}
+  const names: Record<string, string> = {}
+  for (const row of buildParamRows(document, documentResolver(document, resolve))) {
+    if (row.kind !== 'live') continue
+    if (!row.editor && row.value !== undefined) {
+      const key = exposedKey(row.entry)
+      values[key] = row.value
+      names[key] = row.label
+    }
+    const writes = cardEditorWrites(row, document, resolve)
+    if (!writes.size) continue
+    const schema = documentResolver(document, resolve)(row.node.type)
+    const graph = document.graphs[row.entry.graphId]!
+    const inputs = schema ? elabInputsOf(elaborateInterface(schema, row.node, buildGraphConnectivity(graph)(row.node.id))) : []
+    for (const [valueKey, entry] of writes) {
+      const input = inputs.find((input) => valueKeyOf(input) === valueKey)
+      const stored = row.node.values[valueKey]
+      const value = stored !== undefined ? stored : input?.automatic?.value ??
+        (input?.spec.widget ? effectiveWidgetDefault(input.spec.widget) : undefined)
+      if (value === undefined) continue
+      const key = exposedKey(entry)
+      values[key] = value
+      names[key] ??= entry.inputId === row.entry.inputId ? row.label : entry.inputId
+    }
+  }
+  return { values, names }
+}
+
 /** Apply exposed overrides and private advancing controls without changing source bytes. */
 export function applyCardInputs(document: WorkflowDocument, values: Readonly<Record<string, Json>>,
   resolve: (type: string) => NodeSchema | undefined,
@@ -77,13 +167,31 @@ export function applyCardInputs(document: WorkflowDocument, values: Readonly<Rec
   const store = new DocumentStore(document, coreCommandRegistry([], documentResolver(document, resolve)))
   const pending = new Set(Object.keys(values))
   while (pending.size > 0) {
-    const rows = buildParamRows(store.doc, documentResolver(store.doc, resolve))
-      .filter((candidate) => pending.has(exposedKey(candidate.entry)))
+    const allRows = buildParamRows(store.doc, documentResolver(store.doc, resolve))
+    const rows = allRows.filter((candidate) => pending.has(exposedKey(candidate.entry)))
     // Choose the branch before applying values belonging to that branch.
     const selectors = rows.filter((candidate) => candidate.kind === 'live' && candidate.item.origin.kind === 'selector')
       .sort((a, b) => a.entry.inputId.length - b.entry.inputId.length)
     const row = selectors[0] ?? rows[0]
     if (!row) {
+      const companion = allRows.filter((candidate): candidate is Extract<ParamRow, { kind: 'live' }> => candidate.kind === 'live')
+        .flatMap((candidate) => [...cardEditorWrites(candidate, store.doc, resolve).values()])
+        .find((input) => pending.has(exposedKey(input)))
+      if (companion) {
+        const key = exposedKey(companion)
+        pending.delete(key)
+        const graph = store.doc.graphs[companion.graphId]!
+        const node = graph.nodes[companion.nodeId]!
+        const schema = documentResolver(store.doc, resolve)(node.type)!
+        const input = elabInputsOf(elaborateInterface(schema, node, buildGraphConnectivity(graph)(node.id)))
+          .find((candidate) => candidate.spec.id === companion.inputId)!
+        const result = store.dispatch(widgetInputValueCommand(companion.graphId, {
+          kind: 'input', nodeId: companion.nodeId, valueKey: valueKeyOf(input),
+          ...(input.materialize === undefined ? {} : { materialize: input.materialize }),
+        }, values[key]!))
+        if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
+        continue
+      }
       const controller = cardControllerInputs(store.doc, resolve)
         .find((input) => !input.fixed && (pending.has(input.key) || pending.has(exposedKey(input))))
       if (!controller) break
@@ -144,10 +252,14 @@ export class BoardWorkspace {
   private readonly adopting = new Map<() => void, string>()
   private readonly cancellations = new Map<string, number>()
   private readonly importing = new Map<AbortController, string>()
+  private readonly importNames = new Map<AbortController, readonly string[]>()
   private readonly saved = new Map<string, { connection: BoardConnection; record: LibraryRecord; snapshot: BoardDocument }>()
   private readonly saving = new Map<BoardEntry, Promise<void>>()
   private readonly opening = new Map<string, object>()
   private readonly titles = new Map<string, string>()
+  private readonly viewports = new Map<string, Viewport>()
+  private nameAuthority: SharedWorkerTabConnection | undefined
+  private registeredNames = new Map<string, string>()
   private epoch = 0
   private disposed = false
 
@@ -177,19 +289,91 @@ export class BoardWorkspace {
             this.entries.update((entries) => [...entries])
           }
           stops.push(session.title.subscribe(update), session.canEdit.subscribe(update))
+          const presence = entry.shared.presence
+          stops.push(() => presence.dispose(), session.status.subscribe((status) => {
+            if (status === 'closed' || status === 'error') presence.dispose()
+            const connection = this.options.mediaConnection(entry.baseUrl)
+            if (status === 'closed' && connection) invalidatePageReads(connection)
+          }))
         }
         subscriptions.set(entry, () => { for (const stop of stops) stop() })
       }
       this.changed.update((value) => value + 1)
+      void this.syncNames().catch((error: unknown) => {
+        this.options.onConflict(entries[0]?.id ?? '', error instanceof Error ? error.message : String(error))
+      })
     })
+  }
+
+  async connectNameAuthority(connection: SharedWorkerTabConnection | undefined): Promise<void> {
+    this.nameAuthority = connection
+    this.registeredNames.clear()
+    await this.syncNames()
+  }
+
+  private syncNames(): Promise<string | undefined> {
+    const current = new Map(this.entries.get().map((entry) => [entry.id, entry.title]))
+    const entries = [...current].filter(([id, title]) => this.registeredNames.get(id) !== title)
+      .map(([id, title]) => ({ id, title }))
+    const removals = [...this.registeredNames.keys()].filter((id) => !current.has(id))
+    this.registeredNames = current
+    return this.nameAuthority?.boardNames({ entries, removals }) ?? Promise.resolve(undefined)
   }
 
   isDirty(id: string): boolean {
     const entry = this.entries.get().find((candidate) => candidate.id === id)
     const saved = this.saved.get(id)
-    return entry !== undefined && (saved === undefined || saved.connection !== this.options.mediaConnection(entry.baseUrl) ||
+    if (!entry) return false
+    if (!saved) return Object.keys(entry.session.doc.items).length > 0
+    return saved.connection !== this.options.mediaConnection(entry.baseUrl) ||
       saved.record.name !== entry.title ||
-      !jsonSameValue(entry.session.doc as unknown as Json, saved.snapshot as unknown as Json))
+      !jsonSameValue(entry.session.doc as unknown as Json, saved.snapshot as unknown as Json)
+  }
+
+  viewport(id: string): Viewport | undefined {
+    return this.viewports.get(id)
+  }
+
+  setViewport(id: string, viewport: Viewport): void {
+    if (!this.entries.get().some((entry) => entry.id === id)) return
+    this.viewports.set(id, viewport)
+    this.changed.update((value) => value + 1)
+  }
+
+  recovery(): readonly BoardRecovery[] {
+    return this.entries.get().map((entry) => {
+      const saved = this.saved.get(entry.id)
+      const viewport = this.viewports.get(entry.id)
+      const interruptedImports = [...this.importing].flatMap(([controller, id]) =>
+        id === entry.id ? this.importNames.get(controller) ?? [] : [])
+      return { title: entry.title, baseUrl: entry.baseUrl, document: entry.session.doc,
+        ...(viewport === undefined ? {} : { viewport }),
+        ...(interruptedImports.length === 0 ? {} : { interruptedImports }),
+        ...(saved === undefined ? {} : { saved: { record: saved.record, snapshot: saved.snapshot } }) }
+    })
+  }
+
+  restoreRecovery(value: unknown): BoardEntry | undefined {
+    if (value === null || typeof value !== 'object') return undefined
+    const recovery = value as Partial<BoardRecovery>
+    if (typeof recovery.title !== 'string' || typeof recovery.baseUrl !== 'string') return undefined
+    const document = loadBoard(recovery.document).document
+    if (!document) return undefined
+    const entry = this.open(document, recovery.title, recovery.baseUrl)
+    const viewport = recovery.viewport
+    if (viewport && Number.isFinite(viewport.x) && Number.isFinite(viewport.y) &&
+      Number.isFinite(viewport.scale) && viewport.scale >= MIN_SCALE && viewport.scale <= MAX_SCALE)
+      this.setViewport(entry.id, { x: viewport.x, y: viewport.y, scale: viewport.scale })
+    const record = recovery.saved?.record
+    const snapshot = loadBoard(recovery.saved?.snapshot).document
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    if (connection && snapshot?.lineage === entry.id && record && typeof record.id === 'string' &&
+      typeof record.name === 'string' && typeof record.digest === 'string' && record.scope === 'local' &&
+      record.mediaType === BOARD_MEDIA_TYPE && Number.isSafeInteger(record.revision) && record.revision >= 0) {
+      this.saved.set(entry.id, { connection, record, snapshot })
+      this.changed.update((value) => value + 1)
+    }
+    return entry
   }
 
   /** Serialize saves for the exact open entry, never a same-identity replacement. */
@@ -209,6 +393,7 @@ export class BoardWorkspace {
     const snapshot = entry.session.doc
     const title = entry.title
     const link = this.saved.get(entry.id)
+    if (link?.record.name !== title) await this.assertNameAvailable(entry, title)
     const digest = await connection.uploadAsset(JSON.stringify(snapshot))
     if (!current()) throw new Error('Board changed while saving')
     let record: LibraryRecord
@@ -261,6 +446,46 @@ export class BoardWorkspace {
     } finally { if (this.opening.get(key) === token) this.opening.delete(key) }
   }
 
+  async create(baseUrl: string): Promise<BoardEntry> {
+    const connection = this.options.mediaConnection(baseUrl)
+    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    const records = await savedDocumentNames(connection, BOARD_MEDIA_TYPE)
+    if (this.options.mediaConnection(baseUrl) !== connection) throw new Error('Board backend changed')
+    const document = emptyBoard()
+    const unavailable = [...records.map((record) => record.name), ...this.entries.get().map((entry) => entry.title)]
+    const authority = this.nameAuthority
+    const title = authority ? await authority.boardNames({ entries: [], removals: [],
+      claim: { id: document.lineage, title: 'Untitled board', allocate: true, unavailable } })
+      : lowestFreeName('Untitled board', unavailable)
+    try {
+      if (this.options.mediaConnection(baseUrl) !== connection || this.nameAuthority !== authority) throw new Error('Board backend changed')
+      return this.open(document, title, baseUrl)
+    } catch (error) {
+      await authority?.boardNames({ entries: [], removals: [document.lineage] })
+      throw error
+    }
+  }
+
+  private async assertNameAvailable(entry: BoardEntry, title: string): Promise<void> {
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    const records = await savedDocumentNames(connection, BOARD_MEDIA_TYPE)
+    const link = this.saved.get(entry.id)
+    if (records.some((record) => record.name === title &&
+      !(link?.connection === connection && link.record.id === record.id)) ||
+      this.entries.get().some((other) => other !== entry && other.title === title))
+      throw new Error(DUPLICATE_BOARD_NAME)
+    if (!this.entries.get().includes(entry)) throw new Error('Board changed while checking its name')
+    const authority = this.nameAuthority
+    await authority?.boardNames({ entries: [], removals: [],
+      claim: { id: entry.id, title, unavailable: records.filter((record) =>
+        !(link?.connection === connection && link.record.id === record.id)).map((record) => record.name) } })
+    if (!this.entries.get().includes(entry)) {
+      await authority?.boardNames({ entries: [], removals: [entry.id] })
+      throw new Error('Board changed while checking its name')
+    }
+  }
+
   open(document: BoardDocument, title: string | undefined, baseUrl: string): BoardEntry {
     if (this.disposed) throw new Error('Board workspace is closed')
     const existing = this.entries.get().find((entry) => entry.id === document.lineage)
@@ -291,11 +516,22 @@ export class BoardWorkspace {
     const entry = this.mediaEntry(id)
     if (!this.canRename(id)) throw new Error('This Board cannot be renamed')
     if (!isValidCollabTitle(title)) throw new Error('Board names must be non-blank and at most 200 characters')
-    if (entry.shared) {
-      await this.options.transport.rename!(entry.baseUrl, entry.shared.descriptor.sessionId, title)
-    } else {
-      this.titles.set(JSON.stringify([entry.baseUrl, id]), title)
-      this.entries.update((entries) => [...entries])
+    if (title === entry.title) return
+    try {
+      await this.assertNameAvailable(entry, title)
+      if (!this.entries.get().includes(entry)) throw new Error('Board changed while renaming')
+      if (this.entries.get().some((other) => other !== entry && other.title === title))
+        throw new Error(DUPLICATE_BOARD_NAME)
+      if (entry.shared) {
+        await this.options.transport.rename!(entry.baseUrl, entry.shared.descriptor.sessionId, title)
+      } else {
+        this.titles.set(JSON.stringify([entry.baseUrl, id]), title)
+        this.entries.update((entries) => [...entries])
+      }
+    } catch (error) {
+      const current = this.entries.get().find((candidate) => candidate.id === id)
+      await this.nameAuthority?.boardNames({ entries: current ? [{ id, title: current.title }] : [], removals: current ? [] : [id] })
+      throw error
     }
   }
 
@@ -391,7 +627,7 @@ export class BoardWorkspace {
         throw new Error('The selected result file is unavailable')
       const inputKey = exposedKey(input.entry)
       values = { [inputKey]: assetMultiSelect(input.item.spec.type) ? [asset] : asset }
-      continuedFrom = { itemId: origin.id, inputKey }
+      continuedFrom = [{ itemId: origin.id, inputKey }]
       x = origin.rect.x + origin.rect.width + 24
       y = origin.rect.y
       for (;;) {
@@ -414,6 +650,32 @@ export class BoardWorkspace {
     }] } })
     if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
     return result.created[0]!
+  }
+
+  async wireResult(id: string, itemId: string, cardId: string, inputKey: string,
+    resolve: (type: string) => NodeSchema | undefined,
+    stillWanted: () => boolean = () => true,
+  ): Promise<void> {
+    const entry = this.mediaEntry(id)
+    const origin = entry.session.doc.items[itemId]
+    const card = entry.session.doc.items[cardId]
+    if (!origin || !('asset' in origin) || !card || (card.kind !== 'workflow' && card.kind !== 'blueprint'))
+      throw new Error('The result or card is no longer on this Board')
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    const current = () => !this.disposed && stillWanted() && this.entries.get().includes(entry) &&
+      entry.session.doc.items[itemId] === origin && entry.session.doc.items[cardId] === card &&
+      this.options.mediaConnection(entry.baseUrl) === connection
+    const asset = await this.resolveMediaAsset(id, itemId, current)
+    if (!asset || !current()) return
+    const document = await this.loadCard(id, cardId, resolve, current)
+    if (!current()) return
+    const row = buildParamRows(document, documentResolver(document, resolve)).find((row) => exposedKey(row.entry) === inputKey)
+    if (!row || row.kind !== 'live' || !cardInputAcceptsMedia(row, asset))
+      throw new Error('This field cannot take the selected result')
+    const result = entry.session.dispatch({ command: 'board.card.input', params: {
+      id: cardId, input: row.entry, value: assetMultiSelect(row.item.spec.type) ? [asset] : asset, resultItemId: itemId,
+    } })
+    if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
   }
 
   /** A private compile/control snapshot; neither source bytes nor editing tabs are changed. */
@@ -512,7 +774,7 @@ export class BoardWorkspace {
     readonly project: string
     readonly baseUrl: string
     readonly assets: readonly BoardAsset[]
-    readonly run?: { readonly job: string; readonly card: string; readonly places?: readonly BoardRect[] }
+    readonly run?: Omit<BoardTake, 'items'> & { readonly job: string; readonly places?: readonly BoardRect[] }
   }, point: { readonly x: number; readonly y: number }): Promise<readonly string[]> {
     const entry = this.mediaEntry(id)
     if (source.project !== this.options.project || source.baseUrl !== entry.baseUrl)
@@ -620,6 +882,7 @@ export class BoardWorkspace {
   /** Upload the whole batch before placing it as one undoable Board edit. */
   async importMedia(id: string, files: readonly BoardMediaFile[], point: { readonly x: number; readonly y: number },
     destination: AssetUploadDestination = {}, signal?: AbortSignal,
+    onProgress?: (index: number, progress: AssetFileImportProgress) => void,
   ): Promise<readonly string[]> {
     signal?.throwIfAborted()
     const entry = this.mediaEntry(id)
@@ -639,15 +902,18 @@ export class BoardWorkspace {
     const abort = new AbortController()
     const currentSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal
     this.importing.set(abort, id)
+    this.importNames.set(abort, batch.map(({ file }) => file.name))
+    this.changed.update((value) => value + 1)
     const assets: BoardAsset[] = []
     try {
-      for (const { file, kind, metadata } of batch) {
+      for (const [index, { file, kind, metadata }] of batch.entries()) {
         this.assertMediaCurrent(entry, currentSignal, connection)
         const mediaKind = kind === 'picture' ? 'media/image' : kind === 'video' ? 'media/video' : 'media/audio'
         const result = await importAssetFile(file, {
           baseUrl: entry.baseUrl, connection, destination: target, signal: currentSignal,
           kind: mediaKind, accept: [kind === 'picture' ? 'image/*' : kind === 'video' ? 'video/*' : 'audio/*'],
           policy: assetUploadPolicy(mediaKind, this.options.uploadLimits(entry.baseUrl)),
+          ...(onProgress === undefined ? {} : { onProgress: (progress: AssetFileImportProgress) => onProgress(index, progress) }),
           current: () => !currentSignal.aborted && !this.disposed && this.entries.get().includes(entry) &&
             this.options.mediaConnection(entry.baseUrl) === connection,
         })
@@ -658,7 +924,11 @@ export class BoardWorkspace {
         assets.push({ ...metadata, digest: asset.digest, mediaType: asset.mediaType, name: asset.name.slice(0, BOARD_MAX_NAME) })
       }
       return this.commitMedia(entry, this.mediaItems(entry, assets, location))
-    } finally { this.importing.delete(abort) }
+    } finally {
+      this.importing.delete(abort)
+      this.importNames.delete(abort)
+      this.changed.update((value) => value + 1)
+    }
   }
 
   private mediaEntry(id: string): BoardEntry {
@@ -679,23 +949,21 @@ export class BoardWorkspace {
   }
 
   private mediaItems(entry: BoardEntry, assets: readonly BoardAsset[], point: { readonly x: number; readonly y: number }): readonly BoardItemInput[] {
+    const rects = boardMediaRects(assets, point)
     const items = assets.map((asset, index): BoardItemInput => {
       const kind = boardMediaKindOf(asset.mediaType)
       if (!kind) throw new Error(`Unsupported Board media: ${asset.name}`)
-      const ratio = asset.width && asset.height ? asset.width / asset.height : 280 / 175
-      const height = kind === 'sound' ? 80 : Math.max(16, 280 / ratio)
-      const width = kind === 'sound' ? 320 : height * ratio
-      return { kind, asset, rect: { x: point.x + index * 24, y: point.y + index * 24, width, height } }
+      return { kind, asset, rect: rects[index]! }
     })
     const plan = planBoardCommand(entry.session.doc, { command: 'board.item.add', params: { items } })
     if (!plan.ok) throw new Error(plan.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
     return items
   }
 
-  private commitMedia(entry: BoardEntry, items: readonly BoardItemInput[], run?: { readonly job: string; readonly card: string }): readonly string[] {
+  private commitMedia(entry: BoardEntry, items: readonly BoardItemInput[], run?: Omit<BoardTake, 'items'> & { readonly job: string }): readonly string[] {
     const result = entry.session.dispatch(run === undefined
       ? { command: 'board.item.add', params: { items } }
-      : { command: 'board.run.add', params: { job: run.job, card: run.card, items } })
+      : { command: 'board.run.add', params: { ...run, items } })
     if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
     return result.created
   }
@@ -707,6 +975,10 @@ export class BoardWorkspace {
       .filter((descriptor) => descriptor.scope === this.scope && descriptor.documentKind === 'board')
   }
 
+  savedRecordId(id: string): string | undefined {
+    return this.saved.get(id)?.record.id
+  }
+
   async share(id: string): Promise<BoardEntry> {
     if (this.disposed) throw new Error('Board workspace is closed')
     const entry = this.entries.get().find((entry) => entry.id === id)
@@ -714,6 +986,8 @@ export class BoardWorkspace {
     if (entry.shared) return entry
     if (this.pending.has(id)) throw new Error('Board publication is already in progress')
     this.pending.add(id)
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    if (connection) invalidatePageReads(connection)
     const revision = entry.session.revision
     const snapshot = entry.session.doc
     const name = entry.name
@@ -727,9 +1001,10 @@ export class BoardWorkspace {
           this.entries.get().includes(entry) && entry.session.revision === revision && entry.session.doc === snapshot && entry.name === name)
       } catch (error) {
         void this.options.transport.end(entry.baseUrl, descriptor.sessionId).catch(() => undefined)
+          .finally(() => { if (connection) invalidatePageReads(connection) })
         throw error
       }
-    } finally { this.pending.delete(id) }
+    } finally { if (connection) invalidatePageReads(connection); this.pending.delete(id) }
   }
 
   async join(sessionId: string, stillWanted: () => boolean = () => true): Promise<BoardEntry> {
@@ -783,8 +1058,9 @@ export class BoardWorkspace {
       if (session.title.get() !== undefined) this.titles.set(key, session.title.get()!)
       const titles = this.titles
       const sharedSession = session
+      const presence = new PresenceChannel(session, actorId)
       const entry: BoardEntry = {
-        id: descriptor.documentId, baseUrl, session, shared: { descriptor, session },
+        id: descriptor.documentId, baseUrl, session, shared: { descriptor, session, presence },
         get name() { return sharedSession.title.get() ?? titles.get(key) },
         get title() { return this.name ?? t('board.title') },
       }
@@ -810,6 +1086,7 @@ export class BoardWorkspace {
       get title() { return this.name ?? t('board.title') },
     }
     this.cancelImports(id)
+    entry.shared.presence.dispose()
     entry.shared.session.close()
     this.entries.update((entries) => entries.map((candidate) => candidate === entry ? local : candidate))
   }
@@ -817,7 +1094,10 @@ export class BoardWorkspace {
   async end(id: string): Promise<void> {
     const entry = this.entries.get().find((entry) => entry.id === id)
     if (!entry?.shared) throw new Error('This Board is not shared')
-    await this.options.transport.end(entry.baseUrl, entry.shared.descriptor.sessionId)
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    if (connection) invalidatePageReads(connection)
+    try { await this.options.transport.end(entry.baseUrl, entry.shared.descriptor.sessionId) }
+    finally { if (connection) invalidatePageReads(connection) }
     if (this.entries.get().includes(entry)) this.leave(id)
   }
 
@@ -826,8 +1106,10 @@ export class BoardWorkspace {
     for (const [cancel, owner] of this.adopting) if (owner === id) cancel()
     this.cancelImports(id)
     const entry = this.entries.get().find((entry) => entry.id === id)
+    entry?.shared?.presence.dispose()
     entry?.shared?.session.close()
     this.saved.delete(id)
+    this.viewports.delete(id)
     this.entries.update((entries) => entries.filter((entry) => entry.id !== id))
   }
 
@@ -836,9 +1118,13 @@ export class BoardWorkspace {
     this.opening.clear()
     this.saved.clear()
     this.titles.clear()
+    this.viewports.clear()
     for (const abort of this.importing.keys()) abort.abort()
     for (const cancel of this.adopting.keys()) cancel()
-    for (const entry of this.entries.get()) entry.shared?.session.close()
+    for (const entry of this.entries.get()) {
+      entry.shared?.presence.dispose()
+      entry.shared?.session.close()
+    }
     this.entries.set([])
   }
 }

@@ -8,7 +8,6 @@ import {
   ProductIcon,
   ProductPage,
   ProductSelect,
-  ProductTextButton,
   ProductTemplateDetail,
   ProductTemplateDownload,
   ProductTemplateTiles,
@@ -18,6 +17,8 @@ import {
   type ProductTemplateGroup,
 } from '../src/index.js'
 import { WorkflowPicture } from './projects.js'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import Square from 'lucide-solid/icons/square'
 
 type Makes = 'image' | 'video' | 'audio' | 'tool'
 
@@ -360,6 +361,7 @@ export function TemplatesGallery(props: {
           group={group()}
           onGroup={setGroup}
           searchLabel="Search templates"
+          clearSearchLabel="Clear template search"
           search={search()}
           onSearch={(value) => {
             // A search looks through every template; a group chosen afterwards narrows it.
@@ -426,8 +428,9 @@ export function TemplatesGallery(props: {
                             label={`Downloading ${left().length} ${left().length === 1 ? 'model' : 'models'}, ${Math.round(progress() * 100)}%`}
                             progress={progress()}
                             stop={
-                              <ProductTextButton
-                                label="Stop"
+                              <ProductButton
+                                density="panel"
+                                icon={Square}
                                 onClick={() => {
                                   const next = new Map(downloads())
                                   next.set(template().id, null)
@@ -436,7 +439,9 @@ export function TemplatesGallery(props: {
                                     `Stopped the download for ${template().name}`,
                                   )
                                 }}
-                              />
+                              >
+                                Stop
+                              </ProductButton>
                             }
                           />
                         )}
@@ -444,10 +449,13 @@ export function TemplatesGallery(props: {
                       <Show when={!props.onChoose && state() === 'no-folders' && left().length > 0}>
                         <span class="dinkster-template-folder">
                           <span class="dinkster-description">No model folder yet</span>
-                          <ProductTextButton
-                            label="Open Storage"
+                          <ProductButton
+                            density="panel"
+                            icon={FolderOpen}
                             onClick={() => setActivity('Storage opened')}
-                          />
+                          >
+                            Open Storage
+                          </ProductButton>
                         </span>
                       </Show>
                       <Show when={!props.onChoose && state() !== 'no-folders' && template().missing}>

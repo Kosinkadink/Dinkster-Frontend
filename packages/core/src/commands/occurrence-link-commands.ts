@@ -3,7 +3,7 @@ import { documentNodeResolver } from '../compile/compile.js'
 import { canonicalJson } from '../compile/hash.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { suppressedDeliveryKey, type DynamicPortState, type Json, type JsonObject, type OccurrenceLinkData, type OccurrenceLinkEndpoint, type OccurrenceTopology, type SuppressedDelivery, type WorkflowDocument } from '../format/document.js'
-import { actorCursorOf, asLinkId, formatAllocatedId, guardOrdinal, isPortEndpoint, occurrenceKey, sameEndpoint, type OccurrenceRef } from '../ids.js'
+import { actorCursorOf, asLinkId, asRerouteId, formatAllocatedId, guardOrdinal, isPortEndpoint, isRerouteRef, occurrenceKey, sameEndpoint, type OccurrenceRef } from '../ids.js'
 import { lifecycleCanonicalHash } from '../lifecycle/planner.js'
 import { isComboValue } from '../schema/combo-options.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
@@ -125,7 +125,7 @@ export interface PlannedOccurrenceLinkInvocation {
   readonly planDigest: string
 }
 
-type OccurrenceCommand = 'occurrence.link.connect' | 'occurrence.link.disconnect' | 'occurrence.link.rewire' | 'occurrence.link.rewireSource'
+type OccurrenceCommand = 'occurrence.link.connect' | 'occurrence.link.disconnect' | 'occurrence.link.restore' | 'occurrence.link.rewire' | 'occurrence.link.rewireSource'
 
 export interface OccurrenceLinkIntent {
   readonly command: OccurrenceCommand
@@ -150,6 +150,9 @@ const identityKey = (identity: EffectiveLinkIdentity): string => canonicalJson(i
 const isRegionIndexSource = (endpoint: OccurrenceLinkEndpoint): boolean =>
   endpoint.kind === 'body' && isPortEndpoint(endpoint.endpoint) &&
   endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index'
+const isRegionUntilTarget = (endpoint: OccurrenceLinkEndpoint): boolean =>
+  endpoint.kind === 'body' && isPortEndpoint(endpoint.endpoint) &&
+  endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'until'
 const identityOwnedBy = (identity: EffectiveLinkIdentity, owner: OccurrenceRef): boolean =>
   identity.kind !== 'occurrence' || occurrenceKey(identity.owner) === occurrenceKey(owner)
 
@@ -333,8 +336,22 @@ function buildPlan(
 ): OccurrenceLinkPlan | undefined {
   const staged = materializedDocument(doc, resolver, intent)
   if (!staged) return undefined
-  const effective = effectiveOccurrenceTopology(staged.document, resolver, intent.owner)
-  if (effective.bodyGraph.id !== intent.bodyGraph || effective.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return undefined
+  let projectedDocument = staged.document
+  if (intent.command === 'occurrence.link.restore') {
+    const identity = intent.link
+    if (identity?.kind !== 'parentLeg') return undefined
+    const topology = topologyFor(projectedDocument, intent.owner)
+    const wanted = suppressedDeliveryKey({ kind: 'projectedLeg', delivery: identity.delivery, route: identity.route })
+    if (!topology?.suppressedDeliveries?.some((entry) => suppressedDeliveryKey(entry) === wanted)) return undefined
+    const { suppressedDeliveries, ...rest } = topology
+    const kept = suppressedDeliveries.filter((entry) => suppressedDeliveryKey(entry) !== wanted)
+    projectedDocument = { ...projectedDocument, occurrenceTopologies: { ...projectedDocument.occurrenceTopologies,
+      [occurrenceKey(intent.owner)]: { ...rest, ...(kept.length > 0 ? { suppressedDeliveries: kept } : {}) },
+    } }
+  }
+  const effective = effectiveOccurrenceTopology(projectedDocument, resolver, intent.owner)
+  const disconnect = intent.command === 'occurrence.link.disconnect'
+  if (effective.bodyGraph.id !== intent.bodyGraph || (!disconnect && effective.diagnostics.some((diagnostic) => diagnostic.severity === 'error'))) return undefined
   const allLinks = [...effective.links, ...effective.projectedParentLinks]
   const byIdentity = new Map(allLinks.map((link) => [identityKey(link.identity), link]))
   const requestedFrom = intent.from && resolvePlannedEndpoint(staged.document, resolver, intent.owner, intent.from, 'from')
@@ -357,21 +374,23 @@ function buildPlan(
       displacedDriver: displaced?.identity ?? { kind: 'none' },
     })
   } else {
-    const identities = intent.command === 'occurrence.link.rewireSource' ? intent.links : intent.link === undefined ? undefined : [intent.link]
+    const identities = intent.command === 'occurrence.link.rewireSource' || disconnect && intent.links !== undefined
+      ? intent.links : intent.link === undefined ? undefined : [intent.link]
     if (!identities || identities.length === 0) return undefined
     for (const identity of identities) {
       if (!identityOwnedBy(identity, intent.owner)) return undefined
       const current = byIdentity.get(identityKey(identity))
       if (!current) return undefined
       if (identity.kind === 'parent' || identity.kind === 'parentNetSink') return undefined
-      if (identity.kind === 'parentLeg' && intent.command !== 'occurrence.link.disconnect') return undefined
+      if (identity.kind === 'parentLeg' && intent.command !== 'occurrence.link.disconnect' && intent.command !== 'occurrence.link.restore') return undefined
       if ((identity.kind === 'definition' || identity.kind === 'definitionNetSink') &&
           ((intent.command === 'occurrence.link.rewire' && intent.to?.kind === 'body') ||
            (intent.command === 'occurrence.link.rewireSource' && intent.from?.kind === 'body'))) return undefined
       const from = intent.command === 'occurrence.link.rewireSource' ? requestedFrom : planEndpoint(current.from)
       const to = intent.command === 'occurrence.link.rewire' ? requestedTo : planEndpoint(current.to)
       if (!from || !to) return undefined
-      const displacedDriver = intent.command === 'occurrence.link.disconnect'
+      if (intent.command === 'occurrence.link.restore' && driverOf(allLinks, to, identity) !== undefined) return undefined
+      const displacedDriver = intent.command === 'occurrence.link.disconnect' || intent.command === 'occurrence.link.restore'
         ? { kind: 'none' as const }
         : driverOf(allLinks, to, identity)?.identity ?? { kind: 'none' as const }
       if (displacedDriver.kind !== 'none' && !identityOwnedBy(displacedDriver, intent.owner)) return undefined
@@ -385,6 +404,7 @@ function buildPlan(
   }
   const consultedDefinitionIds = new Set<string>([effective.bodyGraph.id])
   for (const delivery of deliveries) {
+    if (isRegionUntilTarget(delivery.to.authored) && delivery.from.authored.kind !== 'body') return undefined
     for (const endpoint of [delivery.from.authored, delivery.to.authored]) {
       if (endpoint.kind === 'boundary') for (const leg of endpoint.route) consultedDefinitionIds.add(leg.graph)
     }
@@ -400,7 +420,11 @@ function buildPlan(
   const mutationFailure = executeMutation(intent.command, intent, plan, prospective)
   if (mutationFailure.length > 0) return undefined
   const checked = effectiveOccurrenceTopology(prospective.current, resolver, intent.owner)
-  return checked.diagnostics.some((diagnostic) => diagnostic.severity === 'error') ? undefined : plan
+  // Disconnect can repair missing endpoints without requiring unrelated broken wires to be repaired first.
+  const existingErrors = new Set(disconnect ? effective.diagnostics.filter((diagnostic) => diagnostic.severity === 'error').map(canonicalJson) : [])
+  return checked.diagnostics.some((diagnostic) => diagnostic.severity === 'error' &&
+    !(disconnect && (diagnostic.code === 'occurrence.topology.endpointMissing' || diagnostic.code === 'occurrence.topology.endpointDirection')) &&
+    !existingErrors.has(canonicalJson(diagnostic))) ? undefined : plan
 }
 
 /** Build the immutable snapshot-backed invocation consumed by all execution contexts. */
@@ -461,7 +485,8 @@ function validateTrustedPlan(command: OccurrenceCommand, doc: WorkflowDocument, 
   const plan = params.plan as unknown as OccurrenceLinkPlan
   const commandKeys: Record<OccurrenceCommand, readonly string[]> = {
     'occurrence.link.connect': ['owner', 'bodyGraph', 'from', 'to'],
-    'occurrence.link.disconnect': ['owner', 'bodyGraph', 'link'],
+    'occurrence.link.disconnect': ['owner', 'bodyGraph', params.links === undefined ? 'link' : 'links'],
+    'occurrence.link.restore': ['owner', 'bodyGraph', 'link'],
     'occurrence.link.rewire': ['owner', 'bodyGraph', 'link', 'to'],
     'occurrence.link.rewireSource': ['owner', 'bodyGraph', 'links', 'from'],
   }
@@ -593,11 +618,11 @@ function removeIdentity(tx: TransactionBuilder, owner: OccurrenceRef, bodyGraph:
   return suppressIdentity(tx, owner, bodyGraph, identity)
 }
 
-function allocateLocalLink(tx: TransactionBuilder, owner: OccurrenceRef, bodyGraph: string): string {
+function allocateLocalId(tx: TransactionBuilder, owner: OccurrenceRef, bodyGraph: string, prefix: 'l' | 'or' = 'l'): string {
   const topology = ensureTopology(tx, owner, bodyGraph)
   const actor = tx.actor
   const ordinal = actor === undefined ? topology.nextOrdinal : actorCursorOf(topology.actorCursors, actor)
-  const id = formatAllocatedId('l', guardOrdinal(ordinal), actor)
+  const id = formatAllocatedId(prefix, guardOrdinal(ordinal), actor)
   if (actor === undefined) tx.set([...topologyPath(owner), 'nextOrdinal'], ordinal + 1)
   else if (topology.actorCursors === undefined) tx.set([...topologyPath(owner), 'actorCursors'], { [actor]: ordinal + 1 })
   else tx.set([...topologyPath(owner), 'actorCursors', actor], ordinal + 1)
@@ -605,7 +630,7 @@ function allocateLocalLink(tx: TransactionBuilder, owner: OccurrenceRef, bodyGra
 }
 
 function addLocalLink(tx: TransactionBuilder, owner: OccurrenceRef, bodyGraph: string, from: OccurrenceLinkEndpoint, to: OccurrenceLinkEndpoint): void {
-  const id = allocateLocalLink(tx, owner, bodyGraph)
+  const id = allocateLocalId(tx, owner, bodyGraph)
   const link: OccurrenceLinkData = { id: asLinkId(id), from, to }
   tx.set([...topologyPath(owner), 'links', id], link as unknown as Json)
 }
@@ -633,9 +658,18 @@ function executeMutation(
     )
   }
   if (command === 'occurrence.link.disconnect') {
+    for (const identity of (raw.links as readonly EffectiveLinkIdentity[] | undefined) ?? [raw.link as EffectiveLinkIdentity]) {
+      const failure = removeIdentity(tx, owner, bodyGraph, identity)
+      if (failure) return [failure]
+    }
+    return []
+  }
+  if (command === 'occurrence.link.restore') {
     const identity = raw.link as EffectiveLinkIdentity
-    const failure = removeIdentity(tx, owner, bodyGraph, identity)
-    return failure ? [failure] : []
+    if (identity.kind !== 'parentLeg' || !removeSuppression(tx, owner, {
+      kind: 'projectedLeg', delivery: identity.delivery, route: identity.route,
+    })) return [err('occurrence.link.stalePlan', 'The disconnected boundary wire is no longer available.')]
+    return []
   }
   const from = raw.from as OccurrenceLinkEndpoint | undefined
   const to = raw.to as OccurrenceLinkEndpoint | undefined
@@ -647,7 +681,10 @@ function executeMutation(
       if (failure) return [failure]
     }
     if (unsuppressExactBodyDelivery(tx, owner, bodyGraph, from, to)) return []
-    if (from.kind === 'body' && to.kind === 'body' && !isRegionIndexSource(from))
+    const localJunction = (endpoint: OccurrenceLinkEndpoint) => endpoint.kind === 'body' && isRerouteRef(endpoint.endpoint) &&
+      topologyFor(tx.current, owner)?.reroutes?.[endpoint.endpoint.reroute] !== undefined
+    if (from.kind === 'body' && to.kind === 'body' && !isRegionIndexSource(from) && !isRegionUntilTarget(to) &&
+        !localJunction(from) && !localJunction(to))
       return [err('occurrence.link.sharedDefinition', `${command}: definition-only connections use link.connect`)]
     addLocalLink(tx, owner, bodyGraph, from, to)
     return []
@@ -707,8 +744,89 @@ function commandOf(command: OccurrenceCommand): CommandDefinition {
 }
 
 export const OCCURRENCE_LINK_COMMANDS: readonly CommandDefinition[] = [
+  {
+    id: 'occurrence.reroute.insert',
+    run(doc, params, tx) {
+      if (!isObj(params) || typeof params.linkId !== 'string' || !isObj(params.position) ||
+          !Number.isFinite(params.position.x) || !Number.isFinite(params.position.y))
+        return [err('params.invalid', 'occurrence.reroute.insert: identify a local wire and position')]
+      const owner = ownerFromJson(params.owner)
+      const topology = owner === undefined ? undefined : topologyFor(doc, owner)
+      const link = topology?.links[params.linkId]
+      if (owner === undefined || topology === undefined || link === undefined)
+        return [err('link.missing', 'occurrence.reroute.insert: local wire is missing')]
+      const definition = doc.graphs[topology.bodyGraph]!
+      let id: string
+      do { id = allocateLocalId(tx, owner, topology.bodyGraph, 'or') }
+      while (definition.nodes[id] !== undefined || definition.reroutes[id] !== undefined || topology.reroutes?.[id] !== undefined)
+      const path = topologyPath(owner)
+      if (topology.reroutes === undefined) tx.set([...path, 'reroutes'], {})
+      tx.set([...path, 'reroutes', id], { id })
+      tx.set([...path, 'links', link.id, 'from'], { kind: 'body', endpoint: { reroute: id } })
+      addLocalLink(tx, owner, topology.bodyGraph, link.from, { kind: 'body', endpoint: { reroute: asRerouteId(id) } })
+      if (doc.view.occurrenceReroutes === undefined) tx.set(['view', 'occurrenceReroutes'], {})
+      const key = occurrenceKey(owner)
+      if (doc.view.occurrenceReroutes?.[key] === undefined) tx.set(['view', 'occurrenceReroutes', key], {})
+      tx.set(['view', 'occurrenceReroutes', key, id], { position: params.position })
+      return []
+    },
+  },
+  {
+    id: 'occurrence.reroute.move',
+    run(doc, params, tx) {
+      if (!isObj(params) || !isObj(params.positions)) return [err('params.invalid', 'occurrence.reroute.move: positions are required')]
+      const owner = ownerFromJson(params.owner)
+      const topology = owner === undefined ? undefined : topologyFor(doc, owner)
+      if (owner === undefined || topology === undefined) return [err('reroute.missing', 'occurrence.reroute.move: owner is missing')]
+      const key = occurrenceKey(owner)
+      if (doc.view.occurrenceReroutes === undefined) tx.set(['view', 'occurrenceReroutes'], {})
+      if (doc.view.occurrenceReroutes?.[key] === undefined) tx.set(['view', 'occurrenceReroutes', key], {})
+      for (const [id, position] of Object.entries(params.positions)) {
+        if (topology.reroutes?.[id] === undefined || !isObj(position) || !Number.isFinite(position.x) || !Number.isFinite(position.y))
+          return [err('params.invalid', 'occurrence.reroute.move: identify an existing junction and finite position')]
+        tx.set(['view', 'occurrenceReroutes', key, id], { ...doc.view.occurrenceReroutes?.[key]?.[id], position } as unknown as Json)
+      }
+      return []
+    },
+  },
+  {
+    id: 'occurrence.reroute.remove',
+    run(doc, params, tx) {
+      if (!isObj(params) || !Array.isArray(params.rerouteIds) || !params.rerouteIds.every(nonEmptyString))
+        return [err('params.invalid', 'occurrence.reroute.remove: junction ids are required')]
+      const owner = ownerFromJson(params.owner)
+      const topology = owner === undefined ? undefined : topologyFor(doc, owner)
+      if (owner === undefined || topology === undefined || params.rerouteIds.some((id) => topology.reroutes?.[id] === undefined))
+        return [err('reroute.missing', 'occurrence.reroute.remove: junction is missing')]
+      const removed = new Set(params.rerouteIds)
+      const inRemoved = (end: OccurrenceLinkEndpoint) => end.kind === 'body' && isRerouteRef(end.endpoint) && removed.has(end.endpoint.reroute)
+      const links = Object.values(topology.links)
+      for (const link of links) {
+        if (inRemoved(link.to)) tx.remove([...topologyPath(owner), 'links', link.id])
+        else if (inRemoved(link.from)) {
+          let source: OccurrenceLinkEndpoint | undefined = link.from
+          const seen = new Set<string>()
+          while (source?.kind === 'body' && isRerouteRef(source.endpoint) && removed.has(source.endpoint.reroute)) {
+            const id: string = source.endpoint.reroute
+            if (seen.has(id)) { source = undefined; break }
+            seen.add(id)
+            source = links.find((candidate) => candidate.to.kind === 'body' && isRerouteRef(candidate.to.endpoint) && candidate.to.endpoint.reroute === id)?.from
+          }
+          if (source === undefined || params.reconnect === false) tx.remove([...topologyPath(owner), 'links', link.id])
+          else tx.set([...topologyPath(owner), 'links', link.id, 'from'], source as unknown as Json)
+        }
+      }
+      for (const id of removed) {
+        tx.remove([...topologyPath(owner), 'reroutes', id])
+        if (doc.view.occurrenceReroutes?.[occurrenceKey(owner)]?.[id] !== undefined)
+          tx.remove(['view', 'occurrenceReroutes', occurrenceKey(owner), id])
+      }
+      return []
+    },
+  },
   commandOf('occurrence.link.connect'),
   commandOf('occurrence.link.disconnect'),
+  commandOf('occurrence.link.restore'),
   commandOf('occurrence.link.rewire'),
   commandOf('occurrence.link.rewireSource'),
 ]

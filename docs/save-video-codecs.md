@@ -14,8 +14,4 @@ replacement metadata does not authorize a graph edit.
 Save nodes with separate filename prefix and MOUNT inputs use independent
 controls. Mount selection does not rewrite the prefix or insert a helper node.
 See [workflow translation](comfyui-workflow-translation.md) for positional widget
-decoding and [video editing](video-edit-widget.md) for VIDEO_EDIT authoring.
-
-The route-mocked `packages/e2e/tests/video-edit.spec.ts` tests retain ordinary
-video editing and historical graph-preservation coverage. They are not evidence
-of native SaveVideo registration, encoder availability or runtime parity.
+decoding.

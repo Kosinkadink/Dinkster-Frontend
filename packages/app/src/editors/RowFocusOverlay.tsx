@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, type JSX } from 'solid-js'
-import { CanvasRowFocus, CanvasSidePart } from '@dinkster/ui'
+import { CanvasRowFocus, CanvasSidePart, canvasListLayout } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas, type RowBox } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
 
@@ -21,6 +21,7 @@ interface RowFocusDetails extends RowBox {
   readonly tabId: string
   readonly graphId: string
   readonly nodeId: string
+  readonly readout?: { readonly label: string; readonly value: string; readonly choice?: boolean }
   /** Navigation marks the row without showing its default or help. */
   readonly markOnly?: boolean
   /** The declared default, as the row shows it. */
@@ -29,6 +30,8 @@ interface RowFocusDetails extends RowBox {
   readonly help?: string
   readonly representation?: RowRepresentation
   readonly arriving?: JSX.Element
+  readonly sideFullWidth?: boolean
+  readonly unboundedValue?: boolean
   readonly cancellation?: string
   readonly tooltipOnly?: boolean
   /**
@@ -47,8 +50,8 @@ export type RowFocusState = RowFocusDetails & (
 /**
  * Draws the open field's outline around the row the keyboard is on, with a
  * side part holding the row's default and help text unless navigation asks
- * for the mark alone. The canvas still draws the row; Buttons get a semantic
- * focus target for their keyboard actions.
+ * for the mark alone. Choice rows get a readable readout below normal zoom;
+ * other rows keep their canvas painting. Buttons get a semantic focus target.
  */
 export function RowFocusOverlay(props: {
   focus: RowFocusState
@@ -57,24 +60,25 @@ export function RowFocusOverlay(props: {
   /** Switch the row's look; called only with a choice other than the current one. */
   onRepresentation: (id: string) => void
   onClose: (restoreFocus: boolean) => void
+  onOpen: () => void
   onKeyDown: (event: KeyboardEvent) => void
 }) {
   const message = useAppMessage()
   const [sideSize, setSideSize] = createSignal({ width: 0, height: 0 })
   const bounds = visibleCanvas(props.boundary)
-  const placement = createMemo(() => rowPlacement(
-    props.focus,
-    props.viewport(),
-    bounds(),
-    sideSize(),
-  ))
+  const enlarged = () => props.viewport().scale < 1 && props.focus.readout !== undefined && props.focus.note === undefined && !props.focus.tooltipOnly
+  const placement = createMemo(() => {
+    const row = rowPlacement(props.focus, props.viewport(), bounds(), sideSize(), !enlarged())
+    if (enlarged() && props.focus.readout?.choice)
+      return { ...row, ...canvasListLayout(row.screen, bounds(), 0, sideSize(), row.scale, row.sideEdges) }
+    return { ...row, sideMaxWidth: row.sideMaxWidth ?? bounds().width / Math.max(1, row.scale) }
+  })
   // A scene refresh updates inspection in place, without remounting its open list.
   const side = (
     <CanvasSidePart
-      {...(props.focus.cancellation === undefined ? {} : { result: props.focus.cancellation })}
       facts={props.focus.note !== undefined || props.focus.arriving !== undefined ? [] : [
-        ...(props.focus.keptValue === undefined ? [] : [{ key: message('choiceList.saved'), value: props.focus.keptValue }]),
-        ...(props.focus.defaultText === undefined ? [] : [{ key: 'default', value: props.focus.defaultText }]),
+        ...(props.focus.keptValue === undefined ? [] : [{ key: message('fieldSide.fieldSaved'), value: props.focus.keptValue, unbounded: props.focus.unboundedValue === true }]),
+        ...(props.focus.defaultText === undefined ? [] : [{ key: message('fieldSide.fieldDefault'), value: props.focus.defaultText, unbounded: props.focus.unboundedValue === true }]),
       ]}
       {...(props.focus.keptValue === undefined ? {} : { problem: message('choiceList.kept') })}
       {...(props.focus.note !== undefined || props.focus.help === undefined ? {} : { help: props.focus.help })}
@@ -84,7 +88,11 @@ export function RowFocusOverlay(props: {
         ...(props.focus.representation.note === undefined ? {} : { note: props.focus.representation.note }),
         onChoose: (id: string) => { if (id !== props.focus.representation?.selected) props.onRepresentation(id) },
       } })}
-    >{props.focus.note ?? props.focus.arriving}</CanvasSidePart>
+      messages={<>
+        {props.focus.cancellation === undefined ? null : <p class="dinkster-canvas-side-note">{props.focus.cancellation}</p>}
+        {props.focus.note ?? props.focus.arriving}
+      </>}
+    />
   )
   let layer!: HTMLDivElement
   let frame!: HTMLDivElement
@@ -113,12 +121,16 @@ export function RowFocusOverlay(props: {
       <div ref={frame} class="widget-row-focus">
         <CanvasRowFocus
           rowWidth={placement().rowWidth}
-          {...(props.focus.tooltipOnly ? { rowHeight: placement().screen.height / Math.max(1, placement().scale) } : {})}
+          rowHeight={placement().screen.height}
+          readout={enlarged() ? { ...props.focus.readout!, onOpen: props.onOpen } : undefined}
           look={props.focus.look}
           neutral={props.focus.note !== undefined}
           zoomed={placement().scale > 1}
           place={placement().place}
           sideTop={placement().sideTop}
+          {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
+          sideMaxWidth={placement().sideMaxWidth}
+          {...(props.focus.sideFullWidth === undefined ? {} : { sideFullWidth: props.focus.sideFullWidth })}
           {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
           onSideSize={setSideSize}
           {...(props.focus.markOnly || props.focus.tooltipOnly || props.focus.defaultText === undefined && props.focus.keptValue === undefined && props.focus.help === undefined && props.focus.representation === undefined && props.focus.note === undefined && props.focus.arriving === undefined && props.focus.cancellation === undefined ? {} : { side })}

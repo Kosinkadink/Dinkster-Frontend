@@ -1,4 +1,5 @@
-import { createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createRoot, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createPageLoad, retainedPageRead, type PageReadKey } from '@dinkster/ui'
 import { elabInputsOf, elaborateInterface, isMathExpressionGrammar } from '@dinkster/core'
 import type {
   TextCompletion,
@@ -26,6 +27,7 @@ interface CompletionContext {
   readonly text: string
   readonly caret: number
   readonly isCurrent?: () => boolean
+  readonly failure?: string
 }
 
 type ReadyInventory = Extract<TextCompletionInventorySettledState, { readonly status: 'ready' }>
@@ -47,17 +49,33 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
   const ed = host.ed
   const text = ed.spec?.widgetType === stringKind.type
   const [session, setSession] = createSignal<CompletionSession>({ status: 'idle' })
-  const entries = createMemo(() => session().status === 'ready' ? (session() as Extract<CompletionSession, { status: 'ready' }>).entries : [])
-  const open = () => session().status !== 'idle'
-  const surfaceState = createMemo<SuggestionSurfaceState<CompletionEntry>>(() => {
+  const [backendTick, setBackendTick] = createSignal(host.app.backendsTick.get())
+  const unsubscribe = host.app.backendsTick.subscribe(setBackendTick)
+  onCleanup(unsubscribe)
+  const currentSession = (): CompletionSession => {
+    backendTick()
     const state = session()
+    return state.status !== 'idle' && state.isCurrent?.() === false ? { status: 'idle' } : state
+  }
+  const entries = createMemo<readonly CompletionEntry[]>((previous = []) => {
+    const state = currentSession()
+    const kept = new Map(previous.map((entry) => [entry.id, entry]))
+    return state.status === 'ready' ? state.entries.map((entry) => {
+      const before = kept.get(entry.id)
+      return before && before.provider === entry.provider && JSON.stringify(before.completion) === JSON.stringify(entry.completion) ? before : entry
+    }) : []
+  })
+  const open = () => currentSession().status !== 'idle'
+  const surfaceState = createMemo<SuggestionSurfaceState<CompletionEntry>>(() => {
+    const state = currentSession()
     if (state.status === 'loading') return { status: 'loading' }
-    if (state.status === 'ready') return { status: 'ready', items: state.entries }
+    if (state.status === 'ready') return { status: 'ready', items: entries() }
     if (state.status === 'error') return { status: 'error', message: state.message }
     return { status: 'empty' }
   })
   const interaction = createSuggestionInteraction<CompletionEntry>()
   let controller: AbortController | undefined
+  let disposeRead: (() => void) | undefined
   let serial = 0
   let completionAnchor: TextControl | undefined
   let placeAt: (() => HTMLElement | null) | undefined
@@ -85,18 +103,20 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
   }
   const closeCompletions = (): void => {
     serial += 1; controller?.abort(); controller = undefined
+    disposeRead?.(); disposeRead = undefined
     setSession({ status: 'idle' }); interaction.reset()
   }
   onMount(() => { if (text && typeof ed.initial === 'string') host.previewValue?.(ed.initial) })
   onCleanup(() => { closeCompletions(); host.previewValue?.(undefined) })
 
-  const openSession = (handle: TextCompletionInventoryRequestHandle, request: CompletionContext & { textarea: TextControl; providerByCompletion?: ReadonlyMap<TextCompletion, TextWidgetEditorExtension> }): void => {
+  const openSession = (handle: TextCompletionInventoryRequestHandle, request: CompletionContext & { textarea: TextControl; providerByCompletion?: ReadonlyMap<TextCompletion, TextWidgetEditorExtension>; cache?: PageReadKey }): void => {
     const requestSerial = ++serial
     const context = { text: request.text, caret: request.caret, ...(request.isCurrent === undefined ? {} : { isCurrent: request.isCurrent }) }
-    setSession({ ...handle.loading, ...context }); interaction.reset()
-    void handle.settled.then((settled) => {
+    disposeRead?.()
+    interaction.reset()
+    const publish = (settled: TextCompletionInventorySettledState | undefined, failure?: string): void => {
       if (!isLive() || requestSerial !== serial) return
-      if (request.textarea.value !== request.text || (request.textarea.selectionStart ?? request.textarea.value.length) !== request.caret || settled === undefined) {
+      if (request.textarea.value !== request.text || (request.textarea.selectionStart ?? request.textarea.value.length) !== request.caret || request.isCurrent?.() === false || settled === undefined) {
         setSession({ status: 'idle' }); return
       }
       if (settled.status === 'ready') {
@@ -106,9 +126,38 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
             const provider = request.providerByCompletion?.get(completion)
             return { id: provider === undefined ? `inventory:${completion.id}` : `${provider.id}:${completion.id}`, label: completion.label, ...(completion.detail === undefined ? {} : { detail: completion.detail }), completion, ...(provider === undefined ? {} : { provider }) }
           })
-        setSession(found.length === 0 ? { status: 'idle' } : { status: 'ready', scopeId: settled.scopeId, query: settled.query, ...context, entries: found })
+        setSession(found.length === 0 ? { status: 'idle' } : { status: 'ready', scopeId: settled.scopeId, query: settled.query, ...context, entries: found, ...(failure ? { failure } : {}) })
       } else setSession({ ...settled, ...context })
-      interaction.reset()
+    }
+    const cache = request.cache
+    if (!cache) {
+      setSession({ ...handle.loading, ...context })
+      void handle.settled.then(publish)
+      return
+    }
+    createRoot((dispose) => {
+      disposeRead = dispose
+      const load = createPageLoad<TextCompletionInventorySettledState>()
+      const read = async (): Promise<TextCompletionInventorySettledState> => {
+        const settled = await handle.settled
+        if (settled === undefined || request.isCurrent?.() === false) throw new DOMException('Suggestion request retired', 'AbortError')
+        if (settled.status === 'error') throw new Error('Suggestions could not be loaded.')
+        return settled
+      }
+      void load.load(retainedPageRead(cache.owner, cache.key, read))
+      createEffect(() => {
+        if (!isLive() || requestSerial !== serial) return
+        if (request.textarea.value !== request.text || (request.textarea.selectionStart ?? request.textarea.value.length) !== request.caret || request.isCurrent?.() === false) {
+          setSession({ status: 'idle' }); return
+        }
+        const settled = load.value()
+        if (settled === undefined) {
+          setSession(load.error() ? { ...handle.loading, ...context, status: 'error', message: 'Suggestions could not be loaded.' }
+            : load.loading() ? { ...handle.loading, ...context } : { status: 'idle' })
+          return
+        }
+        publish(settled, load.error() ? 'Suggestions could not be loaded.' : undefined)
+      })
     })
   }
 
@@ -120,7 +169,9 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
     const caret = textarea.selectionStart ?? text.length
     const inventory = host.app.liveEmbeddingAndLoraInventory.load({ text, caret, signal: controller.signal })
     if (inventory !== undefined) {
-      openSession(inventory, { textarea, text, caret, isCurrent: () => host.app.liveEmbeddingAndLoraInventory.isScopeCurrent(inventory.loading.scopeId) })
+      openSession(inventory, { textarea, text, caret,
+        cache: { owner: host.app, key: JSON.stringify(['text-inventory', inventory.loading.scopeId, text, caret]) },
+        isCurrent: () => host.app.liveEmbeddingAndLoraInventory.isScopeCurrent(inventory.loading.scopeId) })
       return
     }
     const providers = host.app.textEditorExtensionRegistry.providersFor(context)
@@ -145,7 +196,7 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
   }
 
   const accept = (textarea: TextControl, entry: CompletionEntry): void => {
-    const state = session()
+    const state = currentSession()
     const context = completionContext()
     if (state.status !== 'ready' || textarea.value !== state.text || (textarea.selectionStart ?? textarea.value.length) !== state.caret || state.isCurrent?.() === false ||
       (entry.provider !== undefined && (context === undefined || !host.app.textEditorExtensionRegistry.providersFor(context).includes(entry.provider)))) { closeCompletions(); return }
@@ -164,7 +215,11 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
       requestCompletions(event.currentTarget, typeof event.data === 'string' ? event.data : event.currentTarget.value.at((event.currentTarget.selectionStart ?? 0) - 1) ?? '')
     },
   }
-  const Suggestions = () => <Show when={open() && completionAnchor !== undefined}><SuggestionSurface ariaLabel="Text suggestions" anchor={placeAt?.() ?? completionAnchor!} {...(host.boundary === undefined ? {} : { boundary: host.boundary })} state={surfaceState()} interaction={interaction} onAccept={(entry) => accept(completionAnchor!, entry)} /></Show>
+  const alert = () => {
+    const state = currentSession()
+    return state.status !== 'idle' && state.failure ? { id: `${interaction.statusId}-error`, message: state.failure } : undefined
+  }
+  const Suggestions = () => <Show when={open() && completionAnchor !== undefined}><SuggestionSurface ariaLabel="Text suggestions" anchor={placeAt?.() ?? completionAnchor!} {...(host.boundary === undefined ? {} : { boundary: host.boundary })} alert={alert()} state={surfaceState()} interaction={interaction} onAccept={(entry) => accept(completionAnchor!, entry)} /></Show>
   const completionKeyDown = (event: KeyboardEvent & { currentTarget: TextControl }): boolean => interaction.onKeyDown(event, entries(), event.currentTarget, (entry) => accept(event.currentTarget, entry), closeCompletions)
   return {
     open,

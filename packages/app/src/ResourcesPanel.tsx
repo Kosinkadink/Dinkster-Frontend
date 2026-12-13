@@ -1,16 +1,18 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
-import { ChevronRight } from 'lucide-solid'
-import { RuntimeSettingsError } from '@dinkster/client'
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import MemoryStick from 'lucide-solid/icons/memory-stick'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import { ProductRetryButton } from '@dinkster/ui'
 import type { DinksterConnection, MemoryGovernorDevice, MemoryStatus, RuntimeSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { ProductButton, ProductByteSizeInput, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductIcon, ProductPanelMessage, ProductResourceUsage, ProductTextButton, type ProductResourceSample, type ProductResourceSegment } from '@dinkster/ui'
-import { MemoryStatusController } from './memory-status.js'
+import { createActionFailure, createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPageRefreshProblem, ProductPanelMessage, ProductReservedControl, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment, ProductScrollbar } from '@dinkster/ui'
+import { observeMemoryStatus } from './memory-status.js'
 import { graphicsCardName } from './graphics-card-name.js'
-import { ProductSlider } from './ProductSlider.js'
 import { useSignal } from './solid-adapter.js'
-import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
+import { engineRead } from './engine-reads.js'
+import { ResourceLimits } from './ResourceLimits.js'
 import { useAppMessage } from './locale.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, pageLoadFailure } from './request-failure.js'
 
 interface ResourceBackend {
   readonly id: string
@@ -21,31 +23,74 @@ interface ResourceBackend {
 const cardUsed = (device: MemoryGovernorDevice): number | undefined => device.measured === null ? undefined : Math.max(0, device.measured.totalBytes - (device.measured.driverFreeBytes ?? device.measured.freeBytes))
 
 export function ResourcesPanel(props: { readonly backends: readonly ResourceBackend[]; readonly activeBackendId: string; readonly focusBackend?: { readonly id: string } | undefined }) {
-  return <div class="dinkster-resources" data-testid="resources-panel">
-    <For each={props.backends}>{(backend) => <BackendResources backend={backend} multiple={props.backends.length > 1} initiallyOpen={backend.id === props.activeBackendId} focusBackend={props.focusBackend} />}</For>
-  </div>
+  return <><div class="dinkster-resources" data-testid="resources-panel">
+    <For each={props.backends}>{(backend) => {
+      const principal = useSignal(backend.connection.principalGeneration)
+      const owner = createMemo(() => ({ backend, principal: principal() }))
+      return <Show when={owner()} keyed>{(current) => <BackendResources backend={current.backend} multiple={props.backends.length > 1} initiallyOpen={backend.id === props.activeBackendId} focusBackend={props.focusBackend} />}</Show>
+    }}</For>
+  </div><ProductScrollbar /></>
 }
 
 function BackendResources(props: { readonly backend: ResourceBackend; readonly multiple: boolean; readonly initiallyOpen: boolean; readonly focusBackend: { readonly id: string } | undefined }) {
   const message = useAppMessage()
   const connection = () => props.backend.connection
   const connectionState = useSignal(connection().status)
+  const principalGeneration = useSignal(connection().principalGeneration)
   const [open, setOpen] = createSignal(props.initiallyOpen)
+  const [detailsOpen, setDetailsOpen] = createSignal(false)
+  const [limitsOpen, setLimitsOpen] = createSignal(false)
   const [status, setStatus] = createSignal<MemoryStatus>()
-  const [initialPending, setInitialPending] = createSignal(true)
+  const page = createPageLoad<true>()
+  const detailPage = createPageLoad<true>()
+  const settingsPage = createPageLoad<RuntimeSettings>()
   const [details, setDetails] = createSignal<MemoryStatus['consumerDetails']>()
   const [settings, setSettings] = createSignal<RuntimeSettings>()
   const [error, setError] = createSignal('')
-  const [budgetError, setBudgetError] = createSignal<{ device: string; text: string }>()
-  const [telemetryError, setTelemetryError] = createSignal('')
-  const [budgetDraft, setBudgetDraft] = createSignal<Readonly<Record<string, number>>>({})
-  const [headroomDraft, setHeadroomDraft] = createSignal<number>()
+  const unloadFailure = createActionFailure()
   const [pending, setPending] = createSignal(false)
   const [clock, setClock] = createSignal(Date.now())
   const [receivedAt, setReceivedAt] = createSignal(0)
   const [history, setHistory] = createSignal<Readonly<Record<string, readonly ProductResourceSample[]>>>({})
-  let controller: MemoryStatusController | undefined
+  let controller: ReturnType<typeof observeMemoryStatus> | undefined
+  let finishStatus: (cause?: unknown) => void = () => {}
+  let finishDetails: (cause?: unknown) => void = () => {}
+  const read = (refresh = true) => {
+    const result = new Promise<true>((resolve, reject) => {
+      finishStatus = (cause) => {
+        if (cause !== undefined) reject(pageLoadFailure(cause, message('request.resourcesLoadFailed')))
+        else if (status() !== undefined) resolve(true)
+      }
+      if (!refresh) finishStatus()
+    })
+    if (refresh) controller?.refresh()
+    return result
+  }
+  const readDetails = () => {
+    const result = new Promise<true>((resolve, reject) => {
+      finishDetails = (cause) => {
+        if (cause !== undefined) reject(pageLoadFailure(cause, message('resources.modelDetailsLoadFailed')))
+        else resolve(true)
+      }
+    })
+    controller?.refreshDetails()
+    return result
+  }
+  const runtime = engineRead(connection(), 'fetchRuntimeSettings')
+  const readSettings = retainedPageRead(connection(), runtime.retained.key, async () => {
+    try { return await runtime() }
+    catch (cause) { throw pageLoadFailure(cause, message('request.settingsLoadFailed')) }
+  })
+  createEffect(() => {
+    const next = settingsPage.value()
+    if (next) setSettings(next)
+  })
+  if (open()) {
+    void page.load(() => read(false))
+    void detailPage.load(readDetails)
+  }
   const stale = () => connectionState() !== 'connected' || clock() - receivedAt() > 6000
+  const showReadings = () => open() && (connectionState() === 'connected' || page.value() !== undefined)
   const cards = () => Object.keys(status()?.memoryGovernor ?? {}).filter((device) => (device.startsWith('vram:') || device.startsWith('cuda:')) && status()!.memoryGovernor![device]!.measured !== null)
   const usedOfTotal = (used: number, total: number) => {
     const pair = formatByteProgress(used, total)
@@ -56,13 +101,18 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     if (rows.length === 0) return undefined
     return usedOfTotal(rows.reduce((sum, row) => sum + cardUsed(row)!, 0), rows.reduce((sum, row) => sum + row.measured!.totalBytes, 0))
   }
-  const accept = (next: MemoryStatus, isDetails: boolean): void => {
-    if (isDetails) { setDetails(next.consumerDetails); return }
+  const accept = (next: MemoryStatus, isDetails: boolean, receivedAt = Date.now()): void => {
+    if (isDetails) {
+      setDetails(next.consumerDetails)
+      finishDetails()
+      if (detailPage.error()) void detailPage.load(() => Promise.resolve(true))
+      if (status() !== undefined) return
+    }
     setStatus(next)
-    setInitialPending(false)
-    setReceivedAt(Date.now())
+    finishStatus()
+    if (page.error()) void page.load(() => Promise.resolve(true))
+    setReceivedAt(receivedAt)
     setClock(Date.now())
-    setTelemetryError('')
     if (connectionState() !== 'connected') return
     setHistory((previous) => Object.fromEntries(Object.entries(next.memoryGovernor ?? {}).flatMap(([device, row]) => {
       const used = cardUsed(row)
@@ -71,69 +121,57 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
       if (Date.now() - (samples.at(-1)?.timestamp ?? 0) >= 1000) samples.push({ timestamp: Date.now(), used })
       return [[device, samples.slice(-120)]]
     })))
-    if (open()) controller?.refreshDetails()
+    if (!isDetails && open()) controller?.refreshDetails()
   }
   onMount(() => {
-    controller = new MemoryStatusController(connection(), accept, (cause) => { setInitialPending(false); setTelemetryError(failureMessage(cause, message('request.resourcesLoadFailed'))) })
+    controller = observeMemoryStatus(connection(), accept, (cause, isDetails) => {
+      if (isDetails) {
+        finishDetails(cause)
+        if (!detailPage.pending()) void detailPage.load(() => Promise.reject(pageLoadFailure(cause, message('resources.modelDetailsLoadFailed'))))
+      } else {
+        finishStatus(cause)
+        if (!page.pending()) void page.load(() => Promise.reject(pageLoadFailure(cause, message('request.resourcesLoadFailed'))))
+      }
+    })
+    if (open()) void detailPage.load(readDetails)
     controller.setExpanded('resources', open())
-    void connection().fetchRuntimeSettings().then(setSettings, () => {})
+    void settingsPage.load(readSettings)
     const timer = setInterval(() => setClock(Date.now()), 1000)
     onCleanup(() => { controller?.dispose(); clearInterval(timer) })
   })
   createEffect(() => {
     if (props.focusBackend?.id !== props.backend.id) return
-    setOpen(true)
-    controller?.setExpanded('resources', true)
+    untrack(() => {
+      setOpen(true)
+      if (!page.value() && !page.pending()) void page.load(read)
+      if (!detailPage.value() && !detailPage.pending()) void detailPage.load(readDetails)
+      controller?.setExpanded('resources', true)
+    })
   })
   const toggle = () => {
     const next = !open()
     setOpen(next)
+    if (next && !page.value() && !page.pending()) void page.load(read)
+    if (next && !detailPage.value() && !detailPage.pending()) void detailPage.load(readDetails)
     controller?.setExpanded('resources', next)
   }
-  const act = async (run: () => Promise<unknown>, budgetDevice?: string): Promise<void> => {
+  const act = async (run: () => Promise<unknown>, anchor?: HTMLButtonElement): Promise<void> => {
     if (pending() || stale()) return
     setPending(true)
     setError('')
-    setBudgetError(undefined)
+    unloadFailure.clear()
     try {
       await run()
       accept(await connection().fetchMemoryStatus(), false)
       controller?.refreshDetails()
     } catch (cause) {
-      if (budgetDevice !== undefined) {
-        setBudgetError({ device: budgetDevice, text: cause instanceof RuntimeSettingsError && cause.body?.error === 'invalid-settings' ? message('resources.invalidBudget') : failureMessage(cause, message('request.resourcesSaveFailed')) })
-      } else setError(failureMessage(cause, message('request.resourcesSaveFailed')))
+      const reason = failureMessage(cause, message('request.resourcesSaveFailed'))
+      if (anchor) unloadFailure.show(anchor, reason)
+      else setError(reason)
     }
     finally { setPending(false) }
   }
-  const granted = (category: string) => settings()?.categories.granted.includes(category) === true && settings()?.settings[category]?.writable === true
   const limit = (device: string) => status()?.acceleratorPolicy?.devices[device]?.governorAdmission.effectiveBudgetBytes ?? status()?.memoryGovernor?.[device]?.budgetBytes ?? undefined
-  const budgetValue = (device: string) => budgetDraft()[device] ?? limit(device) ?? status()!.memoryGovernor![device]!.measured!.totalBytes
-  const configuredBudgets = () => (settings()?.settings['memory-budgets']?.value ?? {}) as Record<string, unknown>
-  const otherBudgets = createMemo<string[]>((previous) => [...new Set([...previous, ...Object.keys(configuredBudgets()), ...Object.keys(status()?.memoryGovernor ?? {})])].filter((device) => !cards().includes(device)), [])
-  const budgetName = (device: string) => device === 'ram' ? message('resources.systemMemory') : device === 'disk' ? message('resources.disk') : device
-  const configuredBudgetValue = (device: string) => {
-    const value = configuredBudgets()[device]
-    return typeof value === 'number' || typeof value === 'string' ? value : undefined
-  }
-  const updateOtherBudget = (device: string, budget: number | string | undefined) => {
-    const value = { ...configuredBudgets() }
-    if (budget === undefined) delete value[device]
-    else value[device] = budget
-    void update('memory-budgets', value, device)
-  }
-  const headroom = () => {
-    const configured = settings()?.settings['memory-headroom']?.value
-    return status()?.acceleratorPolicy?.physicalHeadroomBytes ?? (typeof configured === 'number' ? configured : undefined)
-  }
-  const update = async (category: string, value: unknown, budgetDevice?: string): Promise<void> => {
-    await act(async () => {
-      const section = await connection().updateRuntimeSetting(category, value)
-      setSettings((current) => current ? { ...current, settings: { ...current.settings, [category]: section } } : current)
-    }, budgetDevice)
-    if (category === 'memory-budgets') setBudgetDraft({})
-    if (category === 'memory-headroom') setHeadroomDraft(undefined)
-  }
   const models = (device: string) => Object.entries(details() ?? {}).flatMap(([consumer, items]) => items.filter((item) => (item.bytesByResidency[device] ?? 0) > 0).map((item) => ({ key: JSON.stringify([consumer, item.itemId]), consumer, item, bytes: item.bytesByResidency[device]! })))
   const segments = (device: string): readonly ProductResourceSegment[] => {
     const row = status()!.memoryGovernor![device]!
@@ -143,69 +181,99 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     const allocated = row.measured?.torchAllocatedBytes
     const loaded = details() === undefined ? undefined : models(device).reduce((sum, model) => sum + model.bytes, 0)
     const held = reserved === undefined || allocated === undefined ? undefined : reserved - allocated
+    if (!detailPage.value()) return [
+      { label: message('resources.models'), value: undefined, tone: 'models' },
+      ...(held === undefined || held < 0 || held > used ? [] : [{ label: message('resources.heldUnused'), value: held, tone: 'held' as const }]),
+      { label: message('resources.otherMemory'), value: undefined, tone: 'other' },
+    ]
     const known: ProductResourceSegment[] = [
       ...(loaded === undefined ? [] : [{ label: message('resources.models'), value: loaded, tone: 'models' as const }]),
       ...(held === undefined ? [] : [{ label: message('resources.heldUnused'), value: held, tone: 'held' as const }]),
     ]
-    const accounted = known.reduce((sum, part) => sum + part.value, 0)
-    if (known.length === 0 || known.some((part) => part.value < 0) || accounted > used) return [{ label: message('resources.used'), value: used, tone: 'other' }]
+    const accounted = known.reduce((sum, part) => sum + part.value!, 0)
+    if (known.length === 0 || known.some((part) => part.value! < 0) || accounted > used) return [{ label: message('resources.used'), value: used, tone: 'other' }]
     return [...known, { label: message('resources.otherMemory'), value: used - accounted, tone: 'other' }]
   }
   const loadedModels = () => Object.values(details() ?? {}).flat().filter((item) => Object.values(item.bytesByResidency).some((bytes) => bytes > 0))
   const unload = () => Object.keys(status()?.memoryGovernor ?? {}).filter((device) => Object.keys(status()!.memoryGovernor![device]!.consumers).length > 0)
-  return <section class="dinkster-resource-backend" data-backend={props.backend.id}>
-    <div class="dinkster-resource-backend-toggle"><ProductButton disabled={connectionState() !== 'connected'} aria-expanded={connectionState() === 'connected' && open()} onClick={toggle}>
-      <span class="dinkster-resource-backend-name"><Show when={props.multiple}><span class="dinkster-resource-backend-chevron" data-connected={connectionState() === 'connected'}><ProductIcon icon={ChevronRight} /></span></Show><i class="dinkster-resource-state" data-connected={connectionState() === 'connected'} aria-hidden="true" /><strong>{props.backend.label}</strong></span>
-      <span class="dinkster-metadata">{connectionState() === 'connected' ? props.multiple ? aggregate() : message('resources.thisComputer') : message('resources.disconnected')}</span>
-    </ProductButton></div>
-    <Show when={connectionState() !== 'connected'}><ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
-      action={<ProductTextButton label={message('common.tryAgain')} onClick={() => connection().connect()} />} /></Show>
-    <Show when={connectionState() === 'connected' && open()}>
-      <div class="dinkster-stack">
-        <Show when={error()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
-        <Show when={telemetryError()}><ProductPanelMessage tone="error" message={message('request.resourcesLoadFailed')}
-          action={<ProductTextButton label={message('common.tryAgain')} onClick={() => controller?.refresh()} />} /></Show>
-        <Show when={initialPending()}><span class="dinkster-metadata" role="status">{message('resources.loading')}</span></Show>
-        <Show when={status() && stale()}><ProductPanelMessage tone="warning" message={message('resources.stale')} /></Show>
-        <For each={cards()}>{(device, index) => {
-          const row = () => status()!.memoryGovernor![device]!
+  const hasLimits = () => settings() !== undefined && ['memory-budgets', 'memory-headroom', 'aimdo-policy'].some((category) => settings()!.settings[category] !== undefined)
+  const reserveCards = () => props.multiple || hasLimits()
+  const ResourceCards = (cardProps: { readonly sizing?: boolean }) => <div class="dinkster-stack">
+        <For each={cardProps.sizing ? ['sizing'] : cards()}>{(device, index) => {
+          const row = (): MemoryGovernorDevice => cardProps.sizing ? {
+            budgetBytes: null, reservedBytes: 0, consumerFootprintBytes: 0, availableBytes: null, consumers: {},
+            measured: { freeBytes: 1, totalBytes: 1 },
+          } : status()!.memoryGovernor![device]!
           const name = () => graphicsCardName(row().measured?.gpuName ?? device)
           return <section class="dinkster-resource-card" aria-label={name()}>
-            <header class="dinkster-resource-card-heading"><strong>{name()}<Show when={cards().length > 1}><span class="dinkster-metadata"> {message('resources.cardPosition', { number: index() + 1, count: cards().length })}</span></Show></strong><Show when={cardUsed(row()) !== undefined}>{usedOfTotal(cardUsed(row())!, row().measured!.totalBytes)}</Show></header>
-            <Show when={row().measured}>{(measured) => <ProductResourceUsage label={message('resources.cardMemory', { name: name() })} total={measured().totalBytes} segments={segments(device)} samples={history()[device] ?? []} now={clock()} {...(limit(device) === undefined ? {} : { limit: limit(device)! })} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={cards().length > 1} />}</Show>
+            <header class="dinkster-resource-card-heading"><div class="dinkster-read-heading"><strong>{name()}<Show when={cards().length > 1}><span class="dinkster-metadata"> {message('resources.cardPosition', { number: index() + 1, count: cards().length })}</span></Show></strong>
+              <Show when={index() === 0}><ProductPageRefreshProblem page={detailPage} read={readDetails} message={message('request.refreshFailed')} /></Show>
+            </div><Show when={cardUsed(row()) !== undefined}>{usedOfTotal(cardUsed(row())!, row().measured!.totalBytes)}</Show>
+            </header>
+            <Show when={row().measured}>{(measured) => <ProductResourceUsage label={message('resources.cardMemory', { name: name() })} total={measured().totalBytes} used={cardUsed(row())!} unknownLabel={!cardProps.sizing && detailPage.error() ? message('resources.notKnown') : undefined} segments={cardProps.sizing ? [
+              { label: message('resources.models'), value: undefined, tone: 'models' },
+              { label: message('resources.otherMemory'), value: undefined, tone: 'other' },
+            ] : segments(device)} samples={history()[device] ?? []} now={clock()} {...(limit(device) === undefined ? {} : { limit: limit(device)! })} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={!cardProps.sizing && cards().length > 1} />}</Show>
             <dl class="dinkster-resource-live">
               <Show when={row().measured?.gpuUtilizationPercent !== undefined}><div><dt>{message('resources.busyLabel')}</dt><dd>{row().measured!.gpuUtilizationPercent!}%</dd></div></Show>
               <Show when={row().measured?.gpuTemperatureCelsius !== undefined}><div><dt>{message('resources.temperatureLabel')}</dt><dd>{message('resources.temperature', { value: row().measured!.gpuTemperatureCelsius! })}</dd></div></Show>
               <Show when={row().measured?.gpuPowerMilliwatts !== undefined}><div><dt>{message('resources.powerLabel')}</dt><dd>{message('resources.power', { value: (row().measured!.gpuPowerMilliwatts! / 1000).toFixed(0) })}</dd></div></Show>
             </dl>
+            <ProductPageLoad page={detailPage} read={readDetails} reserve="list" reserveKey={{ owner: connection(), key: JSON.stringify(['loaded-models', principalGeneration(), device]) }} presentation="inline" feedback={index() === 0 && detailPage.value() === undefined} arrival="none" loadingLabel={message('resources.modelDetailsLoading')}
+              initialReservation={<div class="dinkster-resource-models"><div class="dinkster-resource-models-heading">{message('resources.loadedOnCard')}</div><For each={Array.from({ length: 5 }, () => ({}))}>{() => <div class="dinkster-resource-model"><span>{message('resources.models')}</span><span>{formatByteSize(0)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><ProductButton density="panel" icon={MemoryStick} disabled>{message('resources.unload')}</ProductButton></span></div>}</For></div>}>
             <Show when={details() !== undefined && models(device).length > 0}>
               <div class="dinkster-resource-models">
               <div class="dinkster-resource-models-heading">{message('resources.loadedOnCard')}</div>
               <For each={models(device).map((model) => model.key)}>{(key) => {
                 const model = () => models(device).find((entry) => entry.key === key)!
-                return <div class="dinkster-resource-model"><span data-tooltip-label={model().item.displayName} data-tooltip-visible-label>{model().item.displayName}</span><span>{formatByteSize(model().bytes)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><Show when={model().item.inUse === true} fallback={<ProductButton intent="remove" fill="quiet" data-resource-release disabled={pending() || stale()} aria-label={message('memory.action.unloadModel', { model: model().item.displayName })} onClick={() => {
+                return <div class="dinkster-resource-model"><span data-tooltip-label={model().item.displayName} data-tooltip-visible-label>{model().item.displayName}</span><span>{formatByteSize(model().bytes)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><Show when={model().item.inUse === true} fallback={<ProductButton density="panel" icon={MemoryStick} disabled={pending() || stale() || detailPage.pending() || !!detailPage.error()} aria-label={message('memory.action.unloadModel', { model: model().item.displayName })} onClick={(event) => {
+                  if (detailPage.pending() || detailPage.error()) return
                   const selected = model()
-                  void act(() => connection().unloadMemory(device, selected.consumer, selected.item.itemId))
+                  void act(() => connection().unloadMemory(device, selected.consumer, selected.item.itemId), event.currentTarget)
                 }}>{message('resources.unload')}</ProductButton>}><span>{message('resources.inUse')}</span></Show></span></div>
               }}</For>
               </div>
             </Show>
+            </ProductPageLoad>
           </section>
         }}</For>
-        <Show when={status() && cards().length === 0}><ProductFacts label={message('resources.work')} items={[{ label: message('resources.running'), value: status()!.queue.running.length }, { label: message('resources.queued'), value: status()!.queue.queued }]} /></Show>
+      </div>
+  return <section class="dinkster-resource-backend" data-backend={props.backend.id}>
+    <div class="dinkster-resource-backend-toggle dinkster-read-heading"><ProductButton disabled={connectionState() !== 'connected'} aria-expanded={showReadings()} onClick={toggle}>
+      <span class="dinkster-resource-backend-name"><Show when={props.multiple}><span class="dinkster-resource-backend-chevron" data-connected={connectionState() === 'connected'}><ProductIcon icon={ChevronRight} /></span></Show><i class="dinkster-resource-state" data-connected={connectionState() === 'connected'} aria-hidden="true" /><strong>{props.backend.label}</strong></span>
+      <span class="dinkster-metadata">{connectionState() !== 'connected' ? message('resources.disconnected') : props.multiple ? aggregate() : null}</span>
+    </ProductButton><ProductPageRefreshProblem page={page} read={read} message={message('request.refreshFailed')} /></div>
+    <Show when={connectionState() !== 'connected' && page.value() === undefined}><ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
+      action={<ProductRetryButton pending={connectionState() === 'connecting'} onClick={() => connection().connect()} />} /></Show>
+    <Show when={showReadings()}>
+      <ProductPageLoad page={page} read={read} reserve={reserveCards() ? 'list' : undefined} reserveKey={{ owner: connection(), key: JSON.stringify(['resource-cards', principalGeneration()]) }} initialReservation={reserveCards() ? <ResourceCards sizing /> : undefined} feedback={page.value() === undefined} presentation="inline" arrival="none" loadingLabel={message('resources.loading')}>
+      <div class="dinkster-stack">
+        <Show when={cards().length > 0}><ResourceCards /></Show>
+        <Show when={status() && cards().length === 0}><div class="dinkster-resource-work"><ProductFacts label={message('resources.work')} items={[{ label: message('resources.running'), value: status()!.queue.running.length }, { label: message('resources.queued'), value: status()!.queue.queued }]} /></div></Show>
+        <Show when={error()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
+        <unloadFailure.Notice />
+        <Show when={status() && stale()}><ProductPanelMessage tone="warning" message={message('resources.stale')} /></Show>
+      </div>
+      </ProductPageLoad>
+      <ProductPageLoad page={detailPage} read={readDetails} reserve="heading" presentation="inline" feedback={page.value() !== undefined && !page.error() && cards().length === 0} loadingLabel={message('resources.modelDetailsLoading')} arrival="none">
         <Show when={details() !== undefined}><div class="dinkster-resource-footer">
           <span class="dinkster-metadata">{loadedModels().every((item) => item.inUse !== undefined) ? message('resources.loadedAndInUse', { loaded: loadedModels().length, inUse: loadedModels().filter((item) => item.inUse === true).length }) : message('resources.loadedCount', { loaded: loadedModels().length })}</span>
-          <Show when={unload().length > 0}><ProductButton intent="remove" fill="quiet" data-resource-release disabled={stale() || pending()} onClick={() => void act(async () => { for (const device of unload()) await connection().unloadMemory(device) })}>{message('resources.unloadUnused')}</ProductButton></Show>
+          <ProductReservedControl visible={unload().length > 0}><ProductButton density="panel" icon={MemoryStick} disabled={stale() || pending() || detailPage.pending() || !!detailPage.error()} onClick={(event) => {
+            if (detailPage.pending() || detailPage.error()) return
+            void act(async () => { for (const device of unload()) await connection().unloadMemory(device) }, event.currentTarget)
+          }}>{message('resources.unloadUnused')}</ProductButton></ProductReservedControl>
         </div></Show>
+      </ProductPageLoad>
         <div class="dinkster-resource-folds">
+        <ProductPageLoad page={page} read={read} reserve={detailsOpen() || cards().length === 0 ? undefined : 'heading'} presentation="inline" feedback={false} loadingLabel={message('resources.loading')} arrival="none">
         <Show when={cards().length > 0}>
-          <ProductDisclosure title={message('resources.details')}>
+          <ProductDisclosure title={message('resources.details')} onToggle={setDetailsOpen}>
             <For each={cards()}>{(device) => {
               const row = () => status()!.memoryGovernor![device]!
               return <div class="dinkster-stack">
                 <Show when={cards().length > 1}><strong>{graphicsCardName(row().measured?.gpuName ?? device)}</strong></Show>
                 <ProductFacts label={message('resources.cardDetails', { device })} items={[
-                  ...(row().peakUsedBytes === undefined || row().peakUsedBytes === null ? [] : [{ label: message('resources.peak'), value: <span class="dinkster-resource-peak"><ProductButton fill="quiet" disabled={stale() || pending()} onClick={() => void act(() => connection().resetMemoryPeak(device))}>{message('resources.reset')}</ProductButton>{formatByteSize(row().peakUsedBytes!)}</span> }]),
+                  ...(row().peakUsedBytes === undefined || row().peakUsedBytes === null ? [] : [{ label: message('resources.peak'), value: <span class="dinkster-resource-peak"><ProductButton icon={RotateCcw} fill="quiet" disabled={stale() || pending()} onClick={() => void act(() => connection().resetMemoryPeak(device))}>{message('resources.reset')}</ProductButton>{formatByteSize(row().peakUsedBytes!)}</span> }]),
                   ...(row().measured === null ? [] : [{ label: message('resources.freeOnCard'), value: formatByteSize(row().measured!.driverFreeBytes ?? row().measured!.freeBytes) }]),
                   ...(row().availableBytes === null ? [] : [{ label: message('resources.freeUnderLimit'), value: formatByteSize(row().availableBytes!) }]),
                   ...(row().measured?.torchReservedBytes === undefined ? [] : [{ label: message('resources.heldByBackend'), value: formatByteSize(row().measured!.torchReservedBytes!) }]),
@@ -222,23 +290,16 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
             <p class="dinkster-metadata">{message('resources.otherMemoryDescription')}</p>
           </ProductDisclosure>
         </Show>
-        <Show when={granted('memory-budgets') || granted('memory-headroom') || granted('aimdo-policy')}>
-          <ProductDisclosure title={message('resources.limits')}>
-            <Show when={granted('aimdo-policy')}><RuntimeSettingsPanel connection={connection()} backendLabel={props.backend.label} categories={['aimdo-policy']} alwaysOpen /></Show>
-            <Show when={granted('memory-budgets')}><For each={cards()}>{(device) => <div class="dinkster-resource-limit-control"><span>{cards().length > 1 ? message('resources.cardLimit', { name: graphicsCardName(status()!.memoryGovernor![device]!.measured?.gpuName ?? device) }) : message('resources.memoryLimit')}</span><ProductSlider ariaLabel={message('resources.cardLimit', { name: device })} min={0} max={status()!.memoryGovernor![device]!.measured!.totalBytes} step={64 * 1024 ** 2} value={budgetValue(device)} disabled={pending() || stale()} onInput={(value) => setBudgetDraft((current) => ({ ...current, [device]: value }))} onCommit={(value) => void update('memory-budgets', { ...settings()!.settings['memory-budgets']!.value as Record<string, unknown>, [device]: value })} /><span>{budgetDraft()[device] === undefined && limit(device) === undefined ? message('resources.automatic') : formatByteSize(budgetValue(device))}</span></div>}</For></Show>
-            <Show when={granted('memory-budgets') && otherBudgets().length > 0}>
-              <div class="dinkster-stack">
-                <strong>{message('resources.otherLimits')}</strong>
-                <For each={otherBudgets()}>{(device) => <ProductField label={budgetName(device)}>{(attributes) =>
-                  <ProductByteSizeInput {...attributes} allowExpressions value={configuredBudgetValue(device)} placeholder={message('resources.automatic')} error={budgetError()?.device === device ? budgetError()?.text : undefined} disabled={pending() || stale()} onCommit={(value) => updateOtherBudget(device, value)} />
-                }</ProductField>}</For>
-              </div>
-            </Show>
-            <Show when={granted('memory-headroom') && headroom() !== undefined}><div class="dinkster-resource-limit-control"><span>{message('resources.keepFree')}</span><ProductSlider ariaLabel={message('resources.keepFree')} min={0} max={Math.max(...cards().map((device) => status()!.memoryGovernor![device]!.measured?.totalBytes ?? 0), headroom()!, 1024 ** 3)} step={64 * 1024 ** 2} value={headroomDraft() ?? headroom()!} disabled={pending() || stale()} onInput={setHeadroomDraft} onCommit={(value) => void update('memory-headroom', value)} /><span>{formatByteSize(headroomDraft() ?? headroom()!)}</span></div></Show>
+        </ProductPageLoad>
+        <ProductPageLoad page={settingsPage} read={readSettings} reserve={limitsOpen() ? undefined : 'heading'} presentation="inline" feedback={page.value() !== undefined} loadingLabel={message('runtimeSettings.engine.loading')} arrival="none">
+        <Show when={hasLimits()}>
+          <ProductDisclosure title={message('resources.limits')} onToggle={setLimitsOpen}>
+            <ResourceLimits connection={connection()} settings={settings()!} devicesPage={page} readDevices={read} stale={stale() || settingsPage.pending() || !!settingsPage.error()} onSaved={(next) => { invalidatePageReads(connection()); setSettings(next) }}
+              devices={cards().map((id, index) => ({ id, label: message('resources.cardNumber', { number: index + 1 }) }))} />
           </ProductDisclosure>
         </Show>
+        </ProductPageLoad>
         </div>
-      </div>
     </Show>
   </section>
 }
