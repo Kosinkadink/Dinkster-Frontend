@@ -438,7 +438,7 @@
 .audio-recorder .dinkster-audio-time { color: var(--dinkster-text-primary); }
 .audio-recorder-note { margin: 0; color: var(--dinkster-text-secondary); }
 
-.asset-chooser > .product-action-footer { flex: none; padding: var(--dinkster-space-12); border-top: 0; }
+.asset-chooser > .product-action-footer { flex: none; padding: var(--dinkster-space-12); }
 .asset-chooser-bring { display: flex; flex-wrap: wrap; gap: var(--dinkster-space-8); }
 .asset-chooser-columns[data-stacked='true'] .asset-chooser-places { flex-direction: row; align-items: center; min-height: calc(26px + var(--dinkster-space-8) * 2); overflow-x: auto; overflow-y: hidden; }
 .asset-chooser-columns[data-stacked='true'] .asset-chooser-places :is(.asset-chooser-nest, .asset-chooser-subfolders, .asset-folders) { display: contents; }
