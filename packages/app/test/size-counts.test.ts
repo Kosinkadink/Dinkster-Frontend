@@ -34,7 +34,7 @@ const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNoth
  * problems every time.
  */
 const OVER_LIMIT: readonly (keyof WorkCounts)[] = []
-const OVER_LIMIT_WITH_SUBGRAPHS: readonly (keyof WorkCounts)[] = ['interfaceRequests', 'typeSolves', 'wiringIndexes']
+const OVER_LIMIT_WITH_SUBGRAPHS: readonly (keyof WorkCounts)[] = ['interfaceRequests', 'wiringIndexes']
 
 function generated(nodes: number): WorkflowDocument {
   return loadDocument(syntheticWorkflow({ chains: nodes / 10, chainLength: 10, body: 'blur' })).document!

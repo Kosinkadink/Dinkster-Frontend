@@ -945,6 +945,9 @@ interface Keeping {
   readonly out: (keep: SceneKeep) => void
 }
 
+/** The answers that reach a node along its wires: from the solve, or from the nodes upstream. */
+const WIRED_READS: ReadonlySet<KeptRead['name']> = new Set(['listCount', 'cardinality', 'type', 'upstream'])
+
 const heldAnswer = (live: SceneLive, nodeId: string, name: KeptRead['name'], args: readonly unknown[]): unknown => {
   switch (name) {
     case 'lookup': return (live.input.lookupAnswers as ((...all: unknown[]) => unknown) | undefined)?.(...args)
@@ -1722,6 +1725,8 @@ function buildSceneWithPrimitives(
             }
     }
     const kept = rewiredAll ? undefined : prior?.nodes.get(node.id)
+    // Nothing a wire brings this node can differ while the solve kept its group of wired nodes.
+    const settled = kept !== undefined && solveKeep?.solvedAgain?.has(node.id) === false
     if (kept !== undefined && kept.node === node && !kept.asked.far && !rewired.has(node.id) &&
         (kept.view === view || sameReferencesExcept((kept.view ?? {}) as Readonly<Record<string, unknown>>, (view ?? {}) as Readonly<Record<string, unknown>>, 'position')) &&
         input.resolve(node.type) === kept.schema && sameMembers(kept.problemPorts, problemPorts.get(node.id)) &&
@@ -1729,11 +1734,11 @@ function buildSceneWithPrimitives(
         sameMembers(kept.connected, connectedByNode.get(node.id)) && sameMembers(kept.wireless, wirelessByNode.get(node.id)) &&
         structuralEqual(kept.countValues, countValues.get(node.id)) &&
         structuralEqual(kept.presentation, [input.editorControls?.[node.id], input.fieldStatus?.[node.id], input.buttonNoticeHeights?.[node.id]]) &&
-        kept.asked.reads.every((read) => structuralEqual(read.answer, heldAnswer(live, node.id, read.name, read.args))) &&
+        kept.asked.reads.every((read) => settled && WIRED_READS.has(read.name) || structuralEqual(read.answer, heldAnswer(live, node.id, read.name, read.args))) &&
         (kept.schema === undefined ? kept.missingTitle === input.missingNodeTitles?.get(node.type)
-          : structuralEqual(kept.scene.layout.pins, kept.rawPins.map(solvedPin(kept.scene.elaborated, undefined)))) &&
-        structuralEqual(kept.scene.previewType, kept.previewOutput === undefined ? undefined
-          : solvedTypes.portTypeOf(asNodeId(node.id), 'output', kept.previewOutput.id) ?? kept.previewOutput.type)) {
+          : settled || structuralEqual(kept.scene.layout.pins, kept.rawPins.map(solvedPin(kept.scene.elaborated, undefined)))) &&
+        (settled || structuralEqual(kept.scene.previewType, kept.previewOutput === undefined ? undefined
+          : solvedTypes.portTypeOf(asNodeId(node.id), 'output', kept.previewOutput.id) ?? kept.previewOutput.type))) {
       for (const diagnostic of kept.diagnostics) noteField(diagnostic)
       if (kept.replaces) replacementTypesByInterface.set(kept.scene.elaborated!, (port, replaceBinding) => replacementInputType(node.id, port, replaceBinding))
       const sceneNode = kept.scene.x === pos.x && kept.scene.y === pos.y ? kept.scene : { ...kept.scene, x: pos.x, y: pos.y }

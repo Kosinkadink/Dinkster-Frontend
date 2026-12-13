@@ -143,6 +143,7 @@ import { findUpstreamSetting } from '../upstream-settings.js'
 import { fileTapOutput } from '../schema/type-relations.js'
 import { activeLocale } from '../i18n/index.js'
 import { noteWork, uncounted } from '../work-counts.js'
+import { documentOfParts, samePart, workflowPartsWith, type WorkflowPart } from './workflow-parts.js'
 
 // ---------------------------------------------------------------------------
 // Schema resolution over a document (backend types + '#<defId>' boundaries)
@@ -197,11 +198,11 @@ declare const __DINKSTER_COMPARE_INTERFACES__: boolean
 const comparingFedFields = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
 
 /**
- * Everything outside `graphs` that the fed-fields query reads: three other
+ * Everything outside its own part that a fed-fields walk reads: three other
  * members of the document, the locale, and what the catalog answered. The
  * answers are held instead of the resolver, which is made anew for each document.
  */
-interface KeptFedFields {
+interface FedFieldsAsked {
   readonly root: WorkflowDocument['root']
   readonly occurrenceTopologies: WorkflowDocument['occurrenceTopologies']
   readonly occurrenceListCounts: WorkflowDocument['occurrenceListCounts']
@@ -210,16 +211,45 @@ interface KeptFedFields {
   readonly forEditorRole: SchemaResolver['forEditorRole']
   readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
   readonly typeAcceptance: unknown
+}
+
+/** The fields the primitives of one part feed, and what the walk that found them read. */
+interface KeptFedPart {
+  readonly part: WorkflowPart
+  readonly asked: FedFieldsAsked
   readonly consumers: readonly FedConsumer[]
 }
 
 /**
- * The fields primitives feed, kept for as long as the graphs are the same
- * object. An edit that changes any node, wire or boundary replaces
- * `graphs`; moving, resizing, folding or colouring a node does not.
+ * The fields primitives feed, kept by part under the part's first node. A
+ * primitive's value reaches only the part it is wired into, so an edit
+ * elsewhere leaves a part's answer standing, and an edit inside one walks
+ * that part alone.
  */
-const fedFieldsByGraphs = new WeakMap<WorkflowDocument['graphs'], KeptFedFields[]>()
+const fedFieldsByFirstNode = new WeakMap<NodeData, KeptFedPart[]>()
 const fedConsumers = new WeakMap<ReturnType<typeof occurrenceTypeSolver>, WeakMap<SchemaResolver, readonly FedConsumer[]>>()
+const primitiveSchemas = new WeakMap<NodeSchema, boolean>()
+const isPrimitiveSchema = (schema: NodeSchema | undefined): boolean => {
+  if (schema === undefined) return false
+  let known = primitiveSchemas.get(schema)
+  if (known === undefined) primitiveSchemas.set(schema, known = primitiveOf(schema) !== undefined)
+  return known
+}
+
+/** The consumers each primitive feeds, in the order found, as text. */
+function fedByPrimitive(consumers: readonly FedConsumer[], primitives: ReadonlySet<string>): Map<string, string[]> {
+  const fed = new Map<string, string[]>()
+  for (const consumer of consumers) {
+    const text = JSON.stringify(consumer)
+    for (const key of new Set(consumer.sources.map((source) => JSON.stringify([source.graph, source.occurrence.node])))) {
+      if (!primitives.has(key)) continue
+      const all = fed.get(key)
+      if (all === undefined) fed.set(key, [text])
+      else all.push(text)
+    }
+  }
+  return fed
+}
 
 export function documentPrimitiveResolver(
   doc: WorkflowDocument,
@@ -227,10 +257,10 @@ export function documentPrimitiveResolver(
   typeSolver = occurrenceTypeSolver(doc, base),
 ): DocumentPrimitiveResolver {
   const resolve = documentResolver(doc, base)
-  // The fields primitives feed are found by walking the whole workflow.
-  const query = (asking: SchemaResolver, solver?: typeof typeSolver): readonly FedConsumer[] => {
+  // The fields primitives feed are found by walking the parts of the workflow that hold a primitive.
+  const query = (within: WorkflowDocument, asking: SchemaResolver, solver?: typeof typeSolver): readonly FedConsumer[] => {
     noteWork('fedFieldWalks')
-    return compileImpl({ query: 'fedFields', document: doc, resolve: asking }, true, solver).consumers
+    return compileImpl({ query: 'fedFields', document: within, resolve: asking }, true, solver).consumers
   }
   const fedFields = (): readonly FedConsumer[] => {
     // A solver given file facts or held counts may answer differently for the same graphs.
@@ -238,20 +268,41 @@ export function documentPrimitiveResolver(
       let known = fedConsumers.get(typeSolver)
       if (known === undefined) fedConsumers.set(typeSolver, known = new WeakMap())
       let found = known.get(base)
-      if (found === undefined) known.set(base, found = query(base, typeSolver))
+      if (found === undefined) known.set(base, found = query(doc, base, typeSolver))
       return found
     }
     const locale = activeLocale.get().tag
-    let kept = fedFieldsByGraphs.get(doc.graphs)
-    if (kept === undefined) fedFieldsByGraphs.set(doc.graphs, kept = [])
-    const entry = kept.find((held) => held.root === doc.root && held.occurrenceTopologies === doc.occurrenceTopologies &&
-      held.occurrenceListCounts === doc.occurrenceListCounts && held.locale === locale &&
-      held.forEditorRole === base.forEditorRole && held.typeDisplayNames === base.typeDisplayNames &&
-      held.typeAcceptance === base.typeAcceptance?.() && [...held.types].every(([type, schema]) => base(type) === schema))
-    if (entry === undefined) {
+    const typeAcceptance = base.typeAcceptance?.()
+    const primitives = new Set<string>()
+    const parts = workflowPartsWith(doc, (def, node) => {
+      if (!isPrimitiveSchema(resolve(node.type))) return false
+      if (comparingFedFields) primitives.add(JSON.stringify([def.id, node.id]))
+      return true
+    })
+    const standing = new Map<FedFieldsAsked, boolean>()
+    const stands = (asked: FedFieldsAsked): boolean => {
+      let known = standing.get(asked)
+      if (known === undefined) {
+        standing.set(asked, known = asked.root === doc.root && asked.occurrenceTopologies === doc.occurrenceTopologies &&
+          asked.occurrenceListCounts === doc.occurrenceListCounts && asked.locale === locale &&
+          asked.forEditorRole === base.forEditorRole && asked.typeDisplayNames === base.typeDisplayNames &&
+          asked.typeAcceptance === typeAcceptance && [...asked.types].every(([type, schema]) => base(type) === schema))
+      }
+      return known
+    }
+    const found: (readonly FedConsumer[] | undefined)[] = parts.map((part) =>
+      fedFieldsByFirstNode.get(part.graphs[0]!.nodes[0]!)?.find((kept) => stands(kept.asked) && samePart(kept.part, part))?.consumers)
+    const changed = parts.filter((_part, index) => found[index] === undefined)
+    let walkedWhole = false
+    if (changed.length > 0) {
+      // Parts that hold every node are the workflow itself.
+      const held = changed.reduce((count, part) => count + part.graphs.reduce((nodes, graph) => nodes + graph.nodes.length, 0), 0)
+      const all = Object.values(doc.graphs).reduce((count, graph) => count + Object.keys(graph.nodes).length, 0)
+      const within = held === all ? doc : documentOfParts(doc, changed)
+      walkedWhole = within === doc
       // The solver asks the catalog for every node's type; the walk may ask for more.
       const types = new Map<string, NodeSchema | undefined>()
-      for (const graph of Object.values(doc.graphs)) {
+      for (const graph of Object.values(within.graphs)) {
         for (const node of Object.values(graph.nodes)) if (subgraphDefIdOf(node.type) === undefined) types.set(node.type, base(node.type))
       }
       const recording: SchemaResolver = Object.assign((type: string) => {
@@ -263,18 +314,35 @@ export function documentPrimitiveResolver(
         ...(base.typeDisplayNames === undefined ? {} : { typeDisplayNames: base.typeDisplayNames }),
         ...(base.typeAcceptance === undefined ? {} : { typeAcceptance: base.typeAcceptance }),
       })
-      // A resolver already made for this document answers for its subgraph types itself; the wrapper must not take that over.
-      if (resolverDocuments.get(base) === doc) resolverDocuments.set(recording, doc)
-      const consumers = query(recording, typeSolver)
-      if (kept.length >= 4) kept.shift()
-      kept.push({ root: doc.root, occurrenceTopologies: doc.occurrenceTopologies, occurrenceListCounts: doc.occurrenceListCounts, locale, types,
-        forEditorRole: base.forEditorRole, typeDisplayNames: base.typeDisplayNames, typeAcceptance: base.typeAcceptance?.(), consumers })
-      return consumers
+      // A resolver already made for this document answers for its subgraph types itself, and a part holds each graph it uses whole.
+      if (resolverDocuments.get(base) === doc) resolverDocuments.set(recording, within)
+      const walked = query(within, recording)
+      const asked: FedFieldsAsked = { root: doc.root, occurrenceTopologies: doc.occurrenceTopologies, occurrenceListCounts: doc.occurrenceListCounts,
+        locale, types, forEditorRole: base.forEditorRole, typeDisplayNames: base.typeDisplayNames, typeAcceptance }
+      // Each consumer belongs to the part its node is in.
+      const partOf = new Map<string, number>()
+      changed.forEach((part, index) => {
+        for (const graph of part.graphs) for (const node of graph.nodes) partOf.set(JSON.stringify([graph.id, node.id]), index)
+      })
+      const split: FedConsumer[][] = changed.map(() => [])
+      for (const consumer of walked) split[partOf.get(JSON.stringify([consumer.terminal.graph, consumer.terminal.occurrence.node]))!]!.push(consumer)
+      changed.forEach((part, index) => {
+        const first = part.graphs[0]!.nodes[0]!
+        fedFieldsByFirstNode.set(first, [...(fedFieldsByFirstNode.get(first) ?? []).slice(-3), { part, asked, consumers: split[index]! }])
+        found[parts.indexOf(part)] = split[index]!
+      })
     }
-    if (comparingFedFields && uncounted(() => JSON.stringify(query(base))) !== JSON.stringify(entry.consumers)) {
-      throw new Error('The kept fields primitives feed differ from a fresh walk: a graph was edited in place, or the walk read something its keep does not name')
+    const consumers = found.flatMap((list) => list!)
+    if (comparingFedFields && !walkedWhole) {
+      const whole = uncounted(() => fedByPrimitive(query(doc, base), primitives))
+      const byPart = fedByPrimitive(consumers, primitives)
+      for (const key of primitives) {
+        if (JSON.stringify(whole.get(key)) !== JSON.stringify(byPart.get(key))) {
+          throw new Error(`The fields primitive ${key} feeds differ between a walk of its part and a walk of the workflow: a graph was edited in place, or something reaches a part without a wire`)
+        }
+      }
     }
-    return entry.consumers
+    return consumers
   }
   let consumers: readonly FedConsumer[] | undefined
   const cache = new Map<string, EffectivePrimitiveSpec | undefined>()
