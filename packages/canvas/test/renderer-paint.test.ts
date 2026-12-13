@@ -3211,6 +3211,25 @@ describe('node chrome paint on the live renderer', () => {
     renderer.dispose()
   })
 
+  it('shows a text result when its pending preview is cleared', () => {
+    const scene = fixtureScene('withMismatch')
+    const node = nodeOf(scene, 'img')
+    const { ctx, calls } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    renderer.setScene({ ...scene, nodes: scene.nodes.map((item) => item.id === node.id
+      ? { ...item, previewCapable: true, textPreview: true } : item) })
+    renderer.setNodePreviews({ [node.id]: { statusMessage: 'nothing yet' } })
+    renderer.setNodeOutputTexts({ [node.id]: { text: 'first line\nsecond line' } })
+    expect(nodeOf(renderer.getScene(), node.id).layout.textOutput).toBeUndefined()
+    renderer.setNodePreviews({})
+    expect(nodeOf(renderer.getScene(), node.id).layout.textOutput).toBeDefined()
+    renderer.renderNow()
+    const labels = calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+    expect(labels).toContain('first line')
+    expect(labels).toContain('second line')
+    renderer.dispose()
+  })
+
   it('paints capped wrapped output text and a token-driven stale mark', () => {
     const scene = fixtureScene('withMismatch')
     const node = nodeOf(scene, 'img')
