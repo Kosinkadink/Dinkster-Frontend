@@ -1304,7 +1304,7 @@ export function createPreviewLoader(deps: {
             throw error
           })
           if (typeof result === 'string') {
-            return { kind: 'video', status: 'unavailable', statusMessage: `Video unavailable: ${result}` }
+            return { kind: 'video', status: 'unavailable', statusMessage: t('videoPreview.cannotPreview') }
           }
           if (result.empty !== undefined) {
             const view = valueViewOf(result.empty, undefined)

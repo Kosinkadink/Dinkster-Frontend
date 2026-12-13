@@ -409,6 +409,7 @@ const nodeQueueSelection: MenuContribution = {
     if (!def) return []
     const nodeIds = targetNodeIds(ctx, ctx.target.nodeId).filter((id) => def.nodes[id])
     if (nodeIds.length === 0) return []
+    if (nodeIds.every((id) => def.nodes[id]!.virtual === true && ctx.resolve?.(def.nodes[id]!.type)?.virtual === true)) return []
     return [
       {
         id: 'core.node.queueSelection',

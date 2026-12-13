@@ -1,0 +1,345 @@
+{
+  "id": "e17cec35-49c2-49db-ab2a-9fd7d53bc516",
+  "revision": 0,
+  "last_node_id": 4,
+  "last_link_id": 3,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "ModelMergeMiniMaxH3",
+      "pos": [
+        450,
+        100
+      ],
+      "size": [
+        303,
+        1518
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model1",
+          "type": "MODEL",
+          "link": 1
+        },
+        {
+          "name": "model2",
+          "type": "MODEL",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            3
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelMergeMiniMaxH3"
+      },
+      "widgets_values": [
+        0.01,
+        0.08,
+        0.15,
+        0.22,
+        0.29,
+        0.36,
+        0.43,
+        0.5,
+        0.57,
+        0.64,
+        0.71,
+        0.78,
+        0.85,
+        0.92,
+        0.99,
+        0.07,
+        0.14,
+        0.21,
+        0.28,
+        0.35,
+        0.42,
+        0.49,
+        0.56,
+        0.63,
+        0.7,
+        0.77,
+        0.84,
+        0.91,
+        0.98,
+        0.06,
+        0.13,
+        0.2,
+        0.27,
+        0.34,
+        0.41,
+        0.48,
+        0.55,
+        0.62,
+        0.69,
+        0.76,
+        0.83,
+        0.9,
+        0.97,
+        0.05,
+        0.12,
+        0.19,
+        0.26,
+        0.33,
+        0.4,
+        0.47,
+        0.54,
+        0.61,
+        0.68,
+        0.75,
+        0.82,
+        0.89,
+        0.96,
+        0.04,
+        0.11,
+        0.18,
+        0.25
+      ],
+      "widgets_values_named": {
+        "video_patch_proj.": 0.01,
+        "audio_patch_proj.": 0.08,
+        "condition_proj.": 0.15,
+        "time_embedder.": 0.22,
+        "token_refiner.blocks.0.": 0.29,
+        "token_refiner.blocks.1.": 0.36,
+        "token_refiner.final_norm.": 0.43,
+        "blocks.0.": 0.5,
+        "blocks.1.": 0.57,
+        "blocks.2.": 0.64,
+        "blocks.3.": 0.71,
+        "blocks.4.": 0.78,
+        "blocks.5.": 0.85,
+        "blocks.6.": 0.92,
+        "blocks.7.": 0.99,
+        "blocks.8.": 0.07,
+        "blocks.9.": 0.14,
+        "blocks.10.": 0.21,
+        "blocks.11.": 0.28,
+        "blocks.12.": 0.35,
+        "blocks.13.": 0.42,
+        "blocks.14.": 0.49,
+        "blocks.15.": 0.56,
+        "blocks.16.": 0.63,
+        "blocks.17.": 0.7,
+        "blocks.18.": 0.77,
+        "blocks.19.": 0.84,
+        "blocks.20.": 0.91,
+        "blocks.21.": 0.98,
+        "blocks.22.": 0.06,
+        "blocks.23.": 0.13,
+        "blocks.24.": 0.2,
+        "blocks.25.": 0.27,
+        "blocks.26.": 0.34,
+        "blocks.27.": 0.41,
+        "blocks.28.": 0.48,
+        "blocks.29.": 0.55,
+        "blocks.30.": 0.62,
+        "blocks.31.": 0.69,
+        "blocks.32.": 0.76,
+        "blocks.33.": 0.83,
+        "blocks.34.": 0.9,
+        "blocks.35.": 0.97,
+        "blocks.36.": 0.05,
+        "blocks.37.": 0.12,
+        "blocks.38.": 0.19,
+        "blocks.39.": 0.26,
+        "blocks.40.": 0.33,
+        "blocks.41.": 0.4,
+        "blocks.42.": 0.47,
+        "blocks.43.": 0.54,
+        "blocks.44.": 0.61,
+        "blocks.45.": 0.68,
+        "blocks.46.": 0.75,
+        "blocks.47.": 0.82,
+        "blocks.48.": 0.89,
+        "blocks.49.": 0.96,
+        "final_layer.norm.": 0.04,
+        "final_layer.adaln_proj.": 0.11,
+        "final_layer.video_out.": 0.18,
+        "final_layer.audio_out.": 0.25
+      }
+    },
+    {
+      "id": 2,
+      "type": "ModelMergeSimple",
+      "pos": [
+        20,
+        100
+      ],
+      "size": [
+        270,
+        78
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model1",
+          "type": "MODEL",
+          "link": null
+        },
+        {
+          "name": "model2",
+          "type": "MODEL",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelMergeSimple"
+      },
+      "widgets_values": [
+        1
+      ],
+      "widgets_values_named": {
+        "ratio": 1
+      }
+    },
+    {
+      "id": 3,
+      "type": "ModelMergeSimple",
+      "pos": [
+        20,
+        270
+      ],
+      "size": [
+        270,
+        78
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model1",
+          "type": "MODEL",
+          "link": null
+        },
+        {
+          "name": "model2",
+          "type": "MODEL",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            2
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelMergeSimple"
+      },
+      "widgets_values": [
+        1
+      ],
+      "widgets_values_named": {
+        "ratio": 1
+      }
+    },
+    {
+      "id": 4,
+      "type": "ModelMergeSimple",
+      "pos": [
+        900,
+        100
+      ],
+      "size": [
+        270,
+        78
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model1",
+          "type": "MODEL",
+          "link": 3
+        },
+        {
+          "name": "model2",
+          "type": "MODEL",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelMergeSimple"
+      },
+      "widgets_values": [
+        1
+      ],
+      "widgets_values_named": {
+        "ratio": 1
+      }
+    }
+  ],
+  "links": [
+    [
+      1,
+      2,
+      0,
+      1,
+      0,
+      "MODEL"
+    ],
+    [
+      2,
+      3,
+      0,
+      1,
+      1,
+      "MODEL"
+    ],
+    [
+      3,
+      1,
+      0,
+      4,
+      0,
+      "MODEL"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.9,
+      "offset": [
+        416,
+        110
+      ]
+    },
+    "frontendVersion": "1.60.3"
+  },
+  "version": 0.4
+}

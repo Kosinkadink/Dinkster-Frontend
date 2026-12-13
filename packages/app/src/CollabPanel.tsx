@@ -12,6 +12,7 @@ import {
   invalidatePageReads,
   PageLoadError,
   ProductInlineProblem,
+  ProductPanelMessage,
   ProductButton as SharedButton,
   ProductConfirmation,
   ProductScrollbar,
@@ -499,17 +500,25 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                         </Show>
                       </header>
 
-                      <Show when={status() === 'closed' || status() === 'error'}>
-                        <ProductListRow
-                          primary={status() === 'closed' ? 'Sharing has ended. Your copy is kept here.' : 'Sharing stopped working. Your copy is kept here.'}
-                          actions={
+                      <Show when={status() === 'closed'}>
+                        <ProductListRow primary="Sharing has ended. Your copy is kept here." actions={
+                          <SharedButton data-testid="collab-leave" pending={isPending('leave')}
+                            onClick={(event) => leave(tabId, entry.descriptor.documentKind === 'board', event.currentTarget)}>
+                            {message('common.close')}
+                          </SharedButton>
+                        } />
+                      </Show>
+                      <Show when={status() === 'error'}>
+                        <ProductPanelMessage
+                          tone="warning"
+                          message="Sharing stopped working. Your copy is kept here."
+                          action={
                             <SharedButton
-                              intent={status() === 'error' ? 'remove' : 'neutral'}
                               data-testid="collab-leave"
                               pending={isPending('leave')}
                               onClick={(event) => leave(tabId, entry.descriptor.documentKind === 'board', event.currentTarget)}
                             >
-                              {status() === 'closed' ? 'Close' : 'Leave'}
+                              {message('sharing.leave')}
                             </SharedButton>
                           }
                         />
@@ -583,7 +592,6 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                       <Show when={status() !== 'closed' && status() !== 'error'}>
                         <div class="collab-current-actions">
                           <SharedButton
-                            intent="remove"
                             data-testid="collab-leave"
                             pending={isPending('leave')}
                             onClick={(event) => leave(tabId, entry.descriptor.documentKind === 'board', event.currentTarget)}
@@ -607,6 +615,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                               aria-label={message('sharing.confirmStop')}
                             >
                               <ProductConfirmation
+                                surface="popup"
                                 consequence="Everyone keeps their own copy."
                                 actionLabel="Stop"
                                 intent="remove"
@@ -625,7 +634,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                       <ProductDisclosure
                         title={
                           <>
-                            {message('sharing.suggestions')} <span class="dinkster-metadata">{proposals().length}</span>
+                            <strong>{message('sharing.suggestions')}</strong> <span class="dinkster-metadata">{proposals().length}</span>
                           </>
                         }
                         open
@@ -709,7 +718,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
           <ProductDisclosure
             title={
               <>
-                {message('sharing.others')} <span class="dinkster-metadata">{sessions().length}</span>
+                <strong>{message('sharing.others')}</strong> <span class="dinkster-metadata">{sessions().length}</span>
                 <span class="collab-discovery-actions">
                   <SharedButton
                     data-testid="collab-refresh"
@@ -767,7 +776,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                             )}
                           </Show>
                           <Show when={source === 'workflow' && sources().every((source) => listStates()[source] === 'ready') && sessions().length === 0}>
-                            <ProductEmptyState testId="collab-empty" title="No shared sessions" hint="Refresh when someone else starts a session." />
+                            <p class="dinkster-description" data-testid="collab-empty">{message('sharing.nobodySharing')}</p>
                           </Show>
                         </div>
                         <Show when={sessions().some((session) => (session.documentKind ?? 'workflow') === source)}>

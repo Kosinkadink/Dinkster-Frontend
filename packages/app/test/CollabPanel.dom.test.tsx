@@ -374,7 +374,7 @@ describe('CollabPanel', () => {
     next.resolve([])
     await vi.advanceTimersByTimeAsync(0)
     expect(loading.root.querySelector('[data-session-id="retired"]')).toBeNull()
-    expect(loading.root.querySelector('[data-testid="collab-empty"]')?.textContent).toContain('No shared sessions')
+    expect(loading.root.querySelector('[data-testid="collab-empty"]')?.textContent).toBe('Nobody else is sharing right now.')
     loading.unmount()
     loading.root.remove()
     vi.useRealTimers()

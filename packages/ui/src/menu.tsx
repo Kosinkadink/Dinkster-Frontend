@@ -31,6 +31,7 @@ import { ProductShortcut } from './shortcut.js'
 import { createProductMenuPresence } from './motion.js'
 import { ProductScrollbar } from './scroll.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
+import { placeButtonDropdown } from './dropdown-placement.js'
 import tokens from '@dinkster/branding/components' with { type: 'json' }
 
 /** A count that asks for attention, such as the problems in a panel. */
@@ -274,7 +275,7 @@ function Menu(props: {
       // align right edges before the shared clamp applies.
       const fitsFromLeft =
         anchor.left + surface.width <= window.innerWidth - margin
-      const placement = placeFloatingSurface({
+      const placement = (contextPoint ? placeFloatingSurface : placeButtonDropdown.bind(null, trigger, menu))({
         surface,
         anchor: {
           left:
