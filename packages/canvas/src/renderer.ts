@@ -5813,8 +5813,9 @@ export class CanvasRenderer {
           const rowAlpha = ctx.globalAlpha
           ctx.fillStyle = t.colors.widgetBackground
           const paint = canvasPaintTokens.widget
+          const connected = this.connectedInputPins.has(`${sceneNode.id}\u0000${row.valueKey}`)
           ctx.fillRect(node.x + t.padX, rowY + t.rowGeometry.fieldInsetY, l.width - t.padX * 2, row.height - t.rowGeometry.fieldInsetY * 2)
-          ctx.globalAlpha = rowAlpha * paint.fallback.opacity
+          ctx.globalAlpha = rowAlpha * (connected ? paint.connectedOpacity : paint.fallback.opacity)
           const usable = Math.max(0, l.width - t.padX * 2 - paint.fallback.textInset * 2)
           const valueWidth = rowValueWidth(ctx, row.label, row.text.split('\n').reduce((longest, line) =>
             measureWidth(ctx, line) > measureWidth(ctx, longest) ? line : longest, ''), usable - paint.labelValueGap)
@@ -5827,8 +5828,12 @@ export class CanvasRenderer {
           ctx.fillStyle = t.colors.value
           ctx.textAlign = 'right'
           for (const [index, line] of lines.entries()) {
-            ctx.fillText(line,
-              node.x + l.width - t.padX - paint.fallback.textInset, rowY + t.rowHeight * (index + 0.5))
+            const right = node.x + l.width - t.padX - paint.fallback.textInset
+            const center = rowY + t.rowHeight * (index + 0.5)
+            ctx.fillText(line, right, center)
+            if (connected) {
+              paintStaleValueStrikethrough(ctx, line, right, center, 'right', t.colors.value)
+            }
           }
           ctx.textAlign = 'left'
           ctx.globalAlpha = rowAlpha
