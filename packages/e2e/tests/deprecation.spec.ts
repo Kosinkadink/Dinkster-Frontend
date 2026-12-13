@@ -349,9 +349,9 @@ test('only opt-in review holds a lossy migration for badge Apply', async ({ page
   await page.screenshot({ path: testInfo.outputPath('migration-review.png') })
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app as any
-    const dispatch = app.dispatchTo.bind(app)
+    const dispatch = app.dispatchEditInBackground.bind(app)
     ;(window as any).__replacementCalls = 0
-    app.dispatchTo = (tab: any, invocation: any) => new Promise((resolve) => {
+    app.dispatchEditInBackground = (tab: any, invocation: any) => new Promise((resolve) => {
       ;(window as any).__replacementCalls++
       ;(window as any).__completeReplacement = (accepted: boolean) => resolve(accepted
         ? dispatch(tab, invocation) : { ok: false, diagnostics: [] })

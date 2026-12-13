@@ -2274,7 +2274,7 @@ export class CanvasRenderer {
   /** Measure body regions before a renderer exists, including in command workers. */
   static sceneWithBodyRegions(scene: Scene, canvas: HTMLCanvasElement | undefined, baseTokens: DesignTokens, previews: PreviewMap = {}, outputTexts: OutputTextMap = {}, previousScene?: Scene): Scene {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
-        !scene.nodes.some((node) => node.previewCapable === true || node.textResultRow === true)) return scene
+        !scene.nodes.some((node) => node.frame !== undefined || node.previewCapable === true || node.textResultRow === true)) return scene
     const previousLayouts = new Map(previousScene?.nodes.map((node) => [node.id, node.layout]))
     const context = canvas?.getContext('2d')
     let nodes = scene.nodes.map((node) => {
