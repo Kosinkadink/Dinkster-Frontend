@@ -47,7 +47,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   // while the field is automatic.
   const base = (): IntegerWidgetValue => (unfixed ? automatic!().value : ed.initial ?? effectiveWidgetDefault(spec)) as IntegerWidgetValue
   const initialText = unfixed || ed.initial === undefined || ed.initial === null ? ''
-    : numeric ? formatWidgetValue(ed.initial, spec, false) : String(ed.initial)
+    : String(ed.initial)
   const [draft, setDraft] = createSignal(initialText)
   // Emptied by the user: a fixed text field that stores '' is not emptied until it is edited.
   const emptied = (): boolean => (automatic !== undefined || optionalNumber) && draft().trim() === '' && (unfixed || draft() !== initialText)
