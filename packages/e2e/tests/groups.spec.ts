@@ -474,10 +474,12 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   }
   await select(['first'])
   await page.keyboard.press('Escape')
-  const outerBefore = await page.evaluate(() => {
+  const originalNested = nodes.find(node => node.nodeId === 'nested' && node.path[0] === 'first')!
+  const outerBefore = { x: originalNested.x, y: originalNested.y }
+  await expect.poll(() => page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find(node => node.source?.nodeId === 'nested' && node.source.instancePath[0] === 'first')!
     return { x: node.x, y: node.y }
-  })
+  })).toEqual(outerBefore)
   await page.screenshot({ path: test.info().outputPath('outer-frame-before-flatten.png'), animations: 'disabled' })
   await select(['first'])
   await page.locator('[data-item-id="core.subgraph.flatten"]').click()
