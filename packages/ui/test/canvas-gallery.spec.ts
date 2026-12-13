@@ -126,11 +126,11 @@ test('warning messages keep their icons beside the first line with and without a
   if (!script) throw new Error('Missing warning fixture script')
   await page.goto('/')
   await page.addScriptTag({ content: script.code })
+  await page.addStyleTag({ content: await readFile(new URL('../app-styles/styles/activity.css', import.meta.url), 'utf8') })
+  await page.addStyleTag({ content: 'main > section { width: 320px; } .problem-box, .button-box { position: static; } .dinkster-toast { position: static; width: 320px; }' })
   await page.evaluate(() => {
     (window as typeof window & { warningFixture: typeof import('./fixtures/warning-alignment.js') }).warningFixture.mount()
   })
-  await page.addStyleTag({ content: await readFile(new URL('../app-styles/styles/activity.css', import.meta.url), 'utf8') })
-  await page.addStyleTag({ content: 'main > section { width: 320px; } .problem-box, .button-box { position: static; } .dinkster-toast { position: static; width: 320px; }' })
   await page.evaluate(() => document.fonts.ready)
   await expect.poll(() => page.locator('main > section [data-message-actions]').evaluateAll((actions) =>
     actions.filter((action) => !action.closest('[data-message-measuring]')).every((action) =>
