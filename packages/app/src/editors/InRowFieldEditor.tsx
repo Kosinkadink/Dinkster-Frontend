@@ -471,6 +471,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         zoomed={placement().rowScale > 1}
         place={placement().place}
         sideTop={placement().sideTop}
+        sideFullWidth={automatic !== undefined && inRow.retryAutomatic !== undefined}
         {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
         {...(placement().sideMaxWidth === undefined ? {} : { sideMaxWidth: placement().sideMaxWidth! })}
         {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
