@@ -433,7 +433,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'up',
         title: 'Bottom edge, list above',
-        caption: 'The canvas ends just under the node, so the list opens upward. The field stays where it is and the side part still touches it.',
+        caption: 'The canvas ends just under the node, so the list opens upward. The field stays where it is and the facts stay outside the node.',
         node: 'preset',
         open: 'preset',
         canvas: { height: 'fit', nodeY: 150 },
@@ -443,7 +443,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'above-name',
         title: 'Long name above the field',
-        caption: 'Above the field, names start under their labels at the full column width. The arriving name grows upward, leaving Default next to the field.',
+        caption: 'The list opens above the field. Facts stay outside the node and slide upward to fit the canvas.',
         node: 'preset',
         open: 'preset',
         scale: 0.7,
@@ -458,7 +458,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'narrow',
         title: 'No side room',
-        caption: 'No room on either side of the node: the side part sits directly above the field and the list hangs below, inside one outline.',
+        caption: 'Neither side has enough room for the facts outside the node. The list hangs below its field.',
         node: 'preset',
         open: 'preset',
         place: 'narrow',
@@ -469,7 +469,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'zoom',
         title: '50 percent canvas zoom',
-        caption: 'The node is small; the filter and the list keep their normal size, with the side part under the list. The canvas does not pan.',
+        caption: 'The node is small; the filter and list keep their normal size. Facts stay outside the node. The canvas does not pan.',
         node: 'preset',
         open: 'preset',
         scale: 0.5,

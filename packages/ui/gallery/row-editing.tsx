@@ -218,7 +218,7 @@ const groups: readonly {
       ),
       zoomedOut(
         'number-zoomed',
-        'At 50 percent the field keeps its normal size and the side part goes under it.',
+        'At 50 percent the field keeps its normal size. The facts stay outside the node.',
         'steps',
       ),
     ],
@@ -238,7 +238,7 @@ const groups: readonly {
       ),
       zoomedOut(
         'text-zoomed',
-        'At 50 percent: the field at normal size, the help under it.',
+        'At 50 percent the field keeps its normal size. The help stays outside the node.',
         'filename_prefix',
       ),
     ],
@@ -283,7 +283,7 @@ const groups: readonly {
       ),
       zoomedOut(
         'seed-zoomed',
-        'At 50 percent: the field at normal size, the side part under it.',
+        'At 50 percent the field keeps its normal size. The facts stay outside the node.',
         'seed',
       ),
     ],
@@ -335,7 +335,7 @@ const groups: readonly {
       {
         ...besideRight(
           'number-bottom-edge',
-          'Clicked denoise with the canvas ending just under the node: the side part slides up until it ends at the bottom edge, still touching the row. The canvas does not move.',
+          'Clicked denoise with the canvas ending just under the node: the facts slide up until they end at the bottom edge, outside the node. The canvas does not move.',
           'denoise',
         ),
         edge: true,
