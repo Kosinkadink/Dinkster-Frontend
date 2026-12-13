@@ -159,7 +159,7 @@ test('administration waits for answers and retains controls while refreshing', a
   await expect(page.getByText('stale@example.test')).toHaveCount(0)
   await expect(page.getByRole('textbox')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('administration-failure.png') })
-  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await page.evaluate(() => {
     const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
     state.reads[4]!.resolve({ default_daily_limit_usd: '3.25', daily_total_limit_usd: '81.50', monthly_total_limit_usd: null })
@@ -180,7 +180,7 @@ test('administration waits for answers and retains controls while refreshing', a
     state.reads[5]!.reject(Object.assign(new Error('Forbidden'), { status: 403 }))
   })
   await expect(page.getByRole('alert')).toHaveText('You do not have access to administration')
-  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0)
   await expect(page.getByText('No changes yet')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('administration-refusal.png') })
 
@@ -279,7 +279,7 @@ test('administration draws search and New invitation before lists answer and kee
   await expect(searchButton).toBeDisabled()
   expect(await searchBox.boundingBox()).toEqual(pendingSearchRect)
 
-  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await page.evaluate(() => {
     const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
     state.reads[1]!.resolve([{
@@ -308,7 +308,7 @@ test('administration draws search and New invitation before lists answer and kee
   await expect(newInvitation).toBeDisabled()
   expect(await newInvitation.boundingBox()).toEqual(pendingInviteRect)
 
-  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await page.evaluate(() => {
     const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
     state.reads[3]!.resolve([{ email: 'guest@example.test', real_partner_access: false }])
@@ -325,7 +325,7 @@ test('account load failures keep the previous answer and only offer usable retri
     await current.view.load(current.model, async () => { throw Object.assign(new Error('Server details'), { status }) })
   }, status)
   await fail()
-  await expect(page.getByRole('alert')).toHaveText('Could not load account Try again')
+  await expect(page.getByRole('alert')).toHaveText('Could not load account Retry')
   await expect(page.getByLabel('Display name')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('account-first-failure.png') })
   await page.evaluate(async () => {
@@ -334,12 +334,12 @@ test('account load failures keep the previous answer and only offer usable retri
   })
   await expect(page.getByLabel('Display name')).toHaveValue('Alice')
   await fail()
-  await expect(page.getByRole('alert')).toHaveText('Could not load account Try again')
+  await expect(page.getByRole('alert')).toHaveText('Could not load account Retry')
   await expect(page.getByLabel('Display name')).toHaveValue('Alice')
   await page.screenshot({ path: testInfo.outputPath('account-refresh-failure.png') })
   await fail(403)
   await expect(page.getByRole('alert')).toHaveText('Could not load account. You do not have access.')
-  await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0)
 })
 
 test('captures reject missing product fonts rather than saving fallback pixels', async ({

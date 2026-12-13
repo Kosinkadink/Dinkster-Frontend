@@ -197,7 +197,7 @@ test('browse projects and separately paged workflows and files without network a
     (window as unknown as { rejectWorkflowPage(): void }).rejectWorkflowPage(),
   )
   await expect(page.getByRole('alert')).toHaveText(
-    'Could not load more workflows Try again',
+    'Could not load more workflows Retry',
   )
   expect(await firstWorkflow.boundingBox()).toEqual(firstWorkflowBounds)
   const workflowListBounds = await page
@@ -218,7 +218,7 @@ test('browse projects and separately paged workflows and files without network a
       window as unknown as { recoverWorkflowPage(): void }
     ).recoverWorkflowPage(),
   )
-  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(
     page.getByRole('list', { name: 'Saved workflows' }),
   ).toContainText('Landscape workflow')
@@ -508,7 +508,7 @@ test('software history keeps snapshot identity, compatibility notices and empty/
       window as unknown as { setHistoryMode(mode: string): void }
     ).setHistoryMode('ready'),
   )
-  await history.getByRole('button', { name: 'Try again', exact: true }).click()
+  await history.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(history.getByRole('listitem')).toHaveCount(2)
   await expect(history.getByRole('alert')).toHaveCount(0)
 })
@@ -950,7 +950,7 @@ test('an unreadable library offers a plain load failure, not an empty library or
   )
   await page.clock.runFor(300)
   await expect(page.getByRole('alert')).toHaveText(
-    'Could not load installations Try again',
+    'Could not load installations Retry',
   )
   await expect(page.getByText(/private installation details/)).toHaveCount(0)
   await expect(
@@ -971,7 +971,7 @@ test('an unreadable library offers a plain load failure, not an empty library or
       window as unknown as { recoverInstallations(): void }
     ).recoverInstallations()
   })
-  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await page.clock.runFor(32)
   await expect(
     page.getByRole('list', { name: 'Local installations' }),
@@ -985,7 +985,7 @@ test('an unreadable library offers a plain load failure, not an empty library or
   expect([...new Set(frames)]).toEqual(['Local studioView projects'])
   await page.getByRole('button', { name: 'View projects', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText(
-    'Could not load projects Try again',
+    'Could not load projects Retry',
   )
   await expect(page.getByText('No projects yet', { exact: true })).toHaveCount(
     0,
@@ -999,7 +999,7 @@ test('an unreadable library offers a plain load failure, not an empty library or
   await page.evaluate(() =>
     (window as unknown as { recoverLibrary(): void }).recoverLibrary(),
   )
-  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(
     page.getByRole('status').filter({ hasText: /^No projects yet$/ }),
   ).toBeVisible()
