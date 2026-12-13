@@ -2366,7 +2366,7 @@ test('tap companions keep INT and STRING defaults, edits, and dormant sink value
   } })
   await proxy.focus()
   await expect(page.getByTestId('app-tooltip').getByText('Arriving: 1.3', { exact: true })).toBeVisible()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8. Used again when the wire is removed.')
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8.0. Used again when the wire is removed.')
   const clip = await page.evaluate(() => {
     const nodes = window.__dinksterTest!.renderer!.getScene().nodes.filter((node) => node.id === 'source' || node.id === 'sink')
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
@@ -2390,7 +2390,7 @@ test('tap companions keep INT and STRING defaults, edits, and dormant sink value
   await expect(proxy).not.toBeFocused()
   await expect(page.getByTestId('app-tooltip')).toHaveCount(0)
   await proxy.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8. Used again when the wire is removed.')
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8.0. Used again when the wire is removed.')
   expect(pageErrors).toEqual([])
 })
 
