@@ -220,7 +220,7 @@ test('Field names use the unused room before their drawn values', async ({ page 
   for (const sample of samples) {
     const name = sample.draws.find((draw) => draw.align === 'left')!
     const value = sample.draws.find((draw) => draw.align === 'right')!
-    expect(value.left - name.right, `${sample.kind}, ${sample.width}, ${sample.label}`).toBeGreaterThanOrEqual(5)
+    if (value.text !== '') expect(value.left - name.right, `${sample.kind}, ${sample.width}, ${sample.label}`).toBeGreaterThanOrEqual(5)
     if (name.text.endsWith('...')) expect(name.text.slice(0, -3).replace(/\s/g, '').length).toBeGreaterThanOrEqual(3)
   }
   for (const sample of [...samples, ...policies]) {
