@@ -111,6 +111,9 @@ test('select, context menu and drag release do not compile availability before t
       setEditorSummaries(summaries: Record<string, Record<string, { text: string; thumbnails: CanvasImageSource[] }>>): void
       setInactiveNodes(nodes: ReadonlySet<string> | undefined): void
       setNodeOutputTexts(texts: Record<string, { text: string }>): void
+      setReducedMotion(reduced: boolean): void
+      onFrame(listener: (frame: { continuing: boolean }) => void): () => void
+      setScene(scene: ReturnType<typeof current.getScene>, animate?: boolean): void
       setOverlay(overlay: { selection: Set<string>; dragOffsets?: Map<string, { dx: number; dy: number }> }): void
     }
     const source = new OffscreenCanvas(19, 13)
