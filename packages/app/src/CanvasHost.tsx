@@ -94,6 +94,7 @@ import { executionAtIterations } from './region-iteration.js'
 import { buttonKey, createButtonPresses, type ButtonBox, type ButtonPlace, type ButtonState } from './button-presses.js'
 import { ButtonAskForm, ButtonBoxView, ButtonLinkConfirm, type ScreenRect } from './ButtonOverlays.js'
 import { canvasMeasures } from './canvas-measures.js'
+import { inspectBoardMediaMetadata } from './board-media.js'
 import { VideoPreview } from './VideoPreview.js'
 import { videoInspectionOf, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
 import { AudioTransport } from './AudioTransport.js'
@@ -11438,8 +11439,23 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             if (typeof media === 'string') return
             const count = media.frames?.length ?? facts.frames
             const duration = count !== undefined && media.fps ? count / media.fps : facts.duration
-            const picture = { owner, src: backend.connection.assetUrl(source.asset.digest), video: source.rendition === 'video', media,
-              ...(source.rendition === 'video' ? { fallbackSrc: `${backend.connection.assetUrl(source.asset.digest)}/video` } : {}),
+            const url = backend.connection.assetUrl(source.asset.digest)
+            const picture: MediaPictureSource & { owner: string } = { owner, src: url, video: source.rendition === 'video', media,
+              ...(source.rendition === 'video' ? { fallbackSrc: `${url}/video`,
+                resolvePlayback: async (signal: AbortSignal) => {
+                  const response = await fetch(`${url}/video?edits=${encodeURIComponent(JSON.stringify(media.videoEdits))}`, { signal })
+                  if (!response.ok) throw new Error(`Incoming video request failed (${response.status})`)
+                  const blob = await response.blob()
+                  signal.throwIfAborted()
+                  if (blob.size > 32 * 1024 * 1024) throw new Error('Incoming video exceeds the playback size limit')
+                  const src = URL.createObjectURL(blob)
+                  signal.addEventListener('abort', () => URL.revokeObjectURL(src), { once: true })
+                  try {
+                    const decoded = await inspectBoardMediaMetadata(src, 'video/mp4', signal)
+                    if (!decoded.width || !decoded.height) throw new Error('Incoming video picture is unavailable')
+                    return { src, sourceBox: { x: 0, y: 0, width: decoded.width, height: decoded.height } }
+                  } catch (error) { URL.revokeObjectURL(src); throw error }
+                } } : {}),
               sourceFps: facts.fps, count, duration }
             if (JSON.stringify(untrack(pictureSource)) !== JSON.stringify(picture)) setPictureSource(picture)
           })
