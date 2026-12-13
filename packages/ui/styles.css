@@ -1570,7 +1570,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-field-side[data-place='below-field'] { top: 100%; left: 0; width: 100%; min-width: 0; max-width: none; border-top: var(--dinkster-border-width) solid var(--dinkster-border-divider); border-radius: 0 0 var(--dinkster-radius-small) var(--dinkster-radius-small); }
 .dinkster-canvas-field-side[data-place='above-field'] { left: 0; width: 100%; min-width: 0; max-width: none; border-bottom: var(--dinkster-border-width) solid var(--dinkster-border-divider); border-radius: var(--dinkster-radius-small) var(--dinkster-radius-small) 0 0; }
 .dinkster-canvas-field-side[data-place='below-node'], .dinkster-canvas-field-side[data-place='above-node'] { left: 0; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-small); }
-.dinkster-canvas-field[data-look][data-detached='true'] .dinkster-canvas-field-side[data-place] { right: auto; border: 0; border-radius: var(--dinkster-radius-small); }
+.dinkster-canvas-field[data-look][data-detached='true'] .dinkster-canvas-field-side[data-place] { right: auto; width: max-content; min-width: calc(var(--dinkster-space-32) * 5); max-width: calc(var(--dinkster-space-32) * 8); border: 0; border-radius: var(--dinkster-radius-small); }
 .dinkster-canvas-field[data-look][data-side][data-detached='true'][data-place] > .dinkster-canvas-field-row { border-radius: var(--dinkster-radius-small); }
 .dinkster-canvas-field-outline { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .dinkster-canvas-field-outline path { fill: none; stroke: var(--dinkster-accent-rest-border); stroke-width: var(--dinkster-indicator-width); }

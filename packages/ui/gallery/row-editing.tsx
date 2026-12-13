@@ -218,7 +218,7 @@ const groups: readonly {
       ),
       zoomedOut(
         'number-zoomed',
-        'At 50 percent the field keeps its normal size. The facts stay outside the node.',
+        'At 50 percent the field and facts keep their normal size. The canvas does not pan.',
         'steps',
       ),
     ],
@@ -238,7 +238,7 @@ const groups: readonly {
       ),
       zoomedOut(
         'text-zoomed',
-        'At 50 percent the field keeps its normal size. The help stays outside the node.',
+        'At 50 percent the field and help keep their normal size. The canvas does not pan.',
         'filename_prefix',
       ),
     ],
@@ -283,7 +283,7 @@ const groups: readonly {
       ),
       zoomedOut(
         'seed-zoomed',
-        'At 50 percent the field keeps its normal size. The facts stay outside the node.',
+        'At 50 percent the field and facts keep their normal size. The canvas does not pan.',
         'seed',
       ),
     ],

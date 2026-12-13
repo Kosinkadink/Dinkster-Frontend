@@ -458,7 +458,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'narrow',
         title: 'No side room',
-        caption: 'Neither side has enough room for the facts outside the node. The list hangs below its field.',
+        caption: 'No room on either side of the node: facts sit above the field, and the list hangs below it.',
         node: 'preset',
         open: 'preset',
         place: 'narrow',
@@ -469,7 +469,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'zoom',
         title: '50 percent canvas zoom',
-        caption: 'The node is small; the filter and list keep their normal size. Facts stay outside the node. The canvas does not pan.',
+        caption: 'The node is small; the filter, list and facts keep their normal size. The canvas does not pan.',
         node: 'preset',
         open: 'preset',
         scale: 0.5,

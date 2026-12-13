@@ -14,8 +14,26 @@ describe('rowPlacement', () => {
       expect(rowPlacement({ ...row, sideEdges: edges }, at(1), canvas(800, 700), { width: 200, height: 120 }))
         .toMatchObject({ place: 'right', sideLeft: 206, sideTop: 0 })
     }
-    expect(rowPlacement(row, at(1), canvas(500, 700), { width: 200, height: 120 }))
+    expect(rowPlacement(row, { x: 200, y: 0, scale: 1 }, canvas(700, 700), { width: 200, height: 120 }))
       .toMatchObject({ place: 'left', sideLeft: -256, sideTop: 0 })
+  })
+
+  it('uses full-sized facts above the field when neither side fits, sliding sideways only as needed', () => {
+    expect(rowPlacement(row, at(1), canvas(500, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'above-field', sideLeft: 0, sideTop: -126 })
+    expect(rowPlacement(row, at(1), canvas(300, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'above-field', sideLeft: -50, sideTop: -126 })
+    expect(rowPlacement(row, { x: 106, y: 0, scale: 1 }, canvas(500, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'left', sideLeft: -256, sideTop: 0 })
+    expect(rowPlacement(row, { x: 105, y: 0, scale: 1 }, canvas(500, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'above-field', sideLeft: 0, sideTop: -126 })
+  })
+
+  it('uses the space below its field when the full facts box does not fit above', () => {
+    expect(rowPlacement(row, { x: 0, y: -274, scale: 1 }, canvas(300, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'above-field', sideLeft: -50, sideTop: -126 })
+    expect(rowPlacement(row, { x: 0, y: -275, scale: 1 }, canvas(300, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'below-field', sideLeft: -50, sideTop: 26 })
   })
 
   it('slides facts up at the bottom without flipping them above the field or moving the viewport', () => {

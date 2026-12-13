@@ -1149,6 +1149,55 @@ test('validation facts stay outside Resize without moving its controls or canvas
   await page.screenshot({ path: testInfo.outputPath('facts-outside-right-edge.png') })
 })
 
+test('facts with no side room stay full-sized above their field, or below at the window top', async ({ page }, testInfo) => {
+  await openResize(page)
+  const point = await rowPoint(page, 'resize', 'to.width')
+  await page.mouse.click(point.x, point.y)
+  await field(page).fill('1024')
+  const side = page.locator('.widget-in-row-field .dinkster-canvas-field-side')
+  await expect(side).toHaveAttribute('data-place', 'right')
+  const fullWidth = (await side.boundingBox())!.width
+  const height = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'resize')!.layout.height)
+  await page.setViewportSize({ width: 430, height: 900 })
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -110, y: 100, scale: 1 }))
+  const geometry = () => page.evaluate(() => {
+    const root = document.querySelector('.widget-in-row-field')!
+    return {
+      field: root.querySelector('.dinkster-canvas-field-row')!.getBoundingClientRect().toJSON(),
+      side: root.querySelector('.dinkster-canvas-field-side')!.getBoundingClientRect().toJSON(),
+      canvas: document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect().toJSON(),
+    }
+  })
+  await expect(side).toHaveAttribute('data-place', 'above-field')
+  await expect.poll(async () => { const box = await geometry(); return box.field.top - box.side.bottom }).toBe(6)
+  await field(page).fill('123456789012345678901234567890')
+  await expect(side.locator('.dinkster-canvas-side-problem')).toContainText('Above 65536.')
+  await expect.poll(async () => { const box = await geometry(); return box.field.top - box.side.bottom }).toBe(6)
+  await page.screenshot({ path: testInfo.outputPath('facts-no-side-room-above-dark.png') })
+  for (const nearTop of [false, true]) {
+    if (nearTop) {
+      await page.evaluate(() => {
+        const renderer = window.__dinksterTest!.renderer!
+        const node = renderer.getScene().nodes.find((node) => node.id === 'resize')!
+        const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'to.width')!
+        renderer.setViewport({ x: -110, y: 4 - node.y - row.y, scale: 1 })
+      })
+      await expect(side).toHaveAttribute('data-place', 'below-field')
+      await expect.poll(async () => { const box = await geometry(); return box.side.top - box.field.bottom }).toBe(6)
+      await page.screenshot({ path: testInfo.outputPath('facts-no-side-room-top-dark.png') })
+    }
+    const box = await geometry()
+    expect(box.side.width).toBe(fullWidth)
+    expect(box.side.left).toBeGreaterThanOrEqual(box.canvas.left)
+    expect(box.side.right).toBeLessThanOrEqual(box.canvas.right)
+    expect(box.side.top).toBeGreaterThanOrEqual(box.canvas.top)
+    expect(box.side.bottom).toBeLessThanOrEqual(box.canvas.bottom)
+    expect(await side.evaluate((element) => element.scrollHeight)).toBe(await side.evaluate((element) => element.clientHeight))
+    expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'resize')!.layout.height)).toBe(height)
+  }
+  await page.keyboard.press('Escape')
+})
+
 test('read-only Resize facts stay outside without moving its controls', async ({ page }, testInfo) => {
   await openResize(page, true)
   const width = await rowPoint(page, 'resize', 'to.width')

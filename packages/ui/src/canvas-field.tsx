@@ -35,11 +35,8 @@ export interface CanvasBox {
 }
 
 /**
- * Where an open row field's side part goes: beside the node on the right, on
- * the left when the right has no room, under the node when neither side has
- * room, and under the field when the canvas is zoomed out so far that the
- * field is drawn larger than its row. Under the node or the field, it goes
- * above instead when there is no room below.
+ * Facts open right of the node, then left, then above their own field.
+ * A field too close to the window's top uses the space below instead.
  */
 export type CanvasSidePlace =
   | 'right'
@@ -69,8 +66,9 @@ export interface CanvasSideSize {
 }
 
 /**
- * Facts sit outside the node, right first, then left when the right has
- * no room. They slide vertically to fit without moving any node or row.
+ * Facts sit outside the node, right first, then left. With neither side
+ * free they sit above their field, or below when the top has no room.
+ * Detached boxes slide sideways to fit without moving any node or row.
  * Boxes and node edges are screen pixels; the returned offsets are local
  * to the field. A caller without a node uses the field's edges.
  */
@@ -85,12 +83,18 @@ export function canvasSideLayout(
   const gap = canvasPaintTokens.node.editorSpace.pad
   const right = Math.max(node.right, row.x + row.width) + gap
   const left = Math.min(node.left, row.x) - gap - side.width * zoom
-  const place = right + side.width * zoom <= bounds.x + bounds.width ? 'right' : 'left'
+  const place = right + side.width * zoom <= bounds.x + bounds.width ? 'right'
+    : left >= bounds.x ? 'left'
+      : row.y - gap - side.height * zoom >= bounds.y ? 'above-field' : 'below-field'
   const height = Math.min(side.height * zoom, bounds.height)
-  const top = Math.max(bounds.y, Math.min(row.y, bounds.y + bounds.height - height))
+  const beside = place === 'right' || place === 'left'
+  const top = beside ? Math.max(bounds.y, Math.min(row.y, bounds.y + bounds.height - height))
+    : place === 'above-field' ? row.y - gap - side.height * zoom : row.y + row.height + gap
+  const x = place === 'right' ? right : place === 'left' ? left
+    : Math.max(bounds.x, Math.min(row.x, bounds.x + bounds.width - side.width * zoom))
   return {
     place,
-    sideLeft: ((place === 'right' ? right : left) - row.x) / zoom,
+    sideLeft: (x - row.x) / zoom,
     sideTop: (top - row.y) / zoom,
     sideMaxHeight: bounds.height / zoom,
   }
@@ -333,11 +337,11 @@ export function CanvasRowFrame(
       ? '' : `min(calc(var(--dinkster-space-32) * 8), ${props.sideMaxWidth}px)`
     side.style.minWidth = props.sideMaxWidth === undefined || !detached
       ? '' : `min(calc(var(--dinkster-space-32) * 5), ${props.sideMaxWidth}px)`
-    side.style.width = props.place === 'above-field' || props.place === 'below-field'
+    side.style.width = props.sideLeft === undefined && (props.place === 'above-field' || props.place === 'below-field')
       ? '' : opening !== undefined ? `${opening.width}px`
         : props.sideFullWidth ? 'calc(var(--dinkster-space-32) * 8)' : ''
     const size = { width: side.offsetWidth, height: side.offsetHeight }
-    const above = props.place === 'above-node' || props.place === 'above-field'
+    const above = props.sideLeft === undefined && (props.place === 'above-node' || props.place === 'above-field')
     const heightAtOpen = opening === undefined ? size.height : Math.min(opening.height, props.sideMaxHeight ?? Infinity)
     const sideTop = (props.sideTop ?? 0) - (above ? size.height - heightAtOpen : 0)
     side.style.top = `${sideTop + columnTop()}px`
