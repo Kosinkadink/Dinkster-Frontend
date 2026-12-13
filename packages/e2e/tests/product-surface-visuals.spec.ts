@@ -1140,6 +1140,10 @@ test('A reopened workflow draws from the kept node definitions until the real on
   await expect(rename).toBeFocused()
   await expect(rename).toHaveValue('Retained draft')
   const localTab = await page.evaluateHandle(() => window.__dinksterTest!.app.activeTab()!)
+  await page.waitForFunction(() => {
+    const host = window as unknown as { releaseRenamePromotion?: () => void }
+    return typeof host.releaseRenamePromotion === 'function'
+  })
   await page.evaluate(() => {
     const host = window as unknown as { releaseRenamePromotion: () => void }
     host.releaseRenamePromotion()
