@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '../../e2e/visual.js'
+import { expect, test, waitForProductFonts, type Locator, type Page } from '../../e2e/visual.js'
 import { chooseOption } from '../../e2e/choices.js'
 import axe from 'axe-core'
 import { build } from 'vite'
@@ -763,7 +763,18 @@ for (const width of [1280, 390]) {
       page.on('pageerror', (error) => errors.push(error.message))
       await page.setViewportSize({ width, height: 900 })
       await page.goto(`/#${section}`)
-      await page.evaluate(() => document.fonts.ready)
+      await waitForProductFonts(page)
+      if (section === 'controls') {
+        for (const label of ['Picture', 'Video']) {
+          const image = page.getByRole('button', { name: label, exact: true }).locator('img')
+          await expect(image).toHaveAttribute('data-ready', 'true')
+          await image.evaluate((element: HTMLImageElement) => element.decode())
+        }
+      }
+      // Font metrics feed the gallery's queued list and scrollbar measurements.
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
       await expect(page.getByRole('main')).toBeVisible()
       if (section === 'confirmations') {
         expect(await page.evaluate(() => window.scrollY)).toBe(0)
