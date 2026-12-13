@@ -1,6 +1,8 @@
 import type { GraphDef, LinkData, NamedNetData, NodeData, RerouteData, WorkflowDocument } from '../format/document.js'
 import { isRerouteRef, type LinkEndpoint } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
+import { graphWiresOf, wireTouchedNodes } from '../schema/solve.js'
+import { wireGroupsOf } from '../wire-groups.js'
 
 /** The nodes and wires of one graph that belong to a part, in the graph's own order. */
 export interface PartGraph {
@@ -142,4 +144,105 @@ export function documentOfParts(document: WorkflowDocument, parts: readonly Work
       nets: byId(mine, (graph) => graph.nets), reroutes: byId(mine, (graph) => graph.reroutes) }
   }
   return { ...document, graphs }
+}
+
+const subgraphNodesOf = new WeakMap<GraphDef['nodes'], readonly (readonly [node: string, child: string])[]>()
+
+/** The nodes of a graph that use another graph, with the graph each uses. */
+function subgraphNodes(def: GraphDef): readonly (readonly [node: string, child: string])[] {
+  let found = subgraphNodesOf.get(def.nodes)
+  if (found === undefined) {
+    const using: (readonly [string, string])[] = []
+    for (const node of Object.values(def.nodes)) {
+      const child = subgraphDefIdOf(node.type)
+      if (child !== undefined) using.push([node.id, child])
+    }
+    subgraphNodesOf.set(def.nodes, found = using)
+  }
+  return found
+}
+
+/** A name for the part each node is in, the same for two nodes exactly when they are in one part. */
+function partNames(graphs: WorkflowDocument['graphs']): (graphId: string, nodeId: string) => string {
+  const used = new Set<string>()
+  for (const def of Object.values(graphs)) for (const [, child] of subgraphNodes(def)) if (graphs[child] !== undefined) used.add(child)
+  // A graph some node uses is one part with every node that uses it; any other node is in its group of wired nodes, or alone.
+  const own = (graphId: string, nodeId: string): string => {
+    if (used.has(graphId)) return `graph ${graphId}`
+    const def = graphs[graphId]
+    const group = def === undefined ? undefined : wireGroupsOf(def).groupOf.get(nodeId)
+    return group === undefined ? `node ${graphId} ${nodeId}` : `group ${graphId} ${group}`
+  }
+  const parent = new Map<string, string>()
+  const find = (name: string): string => {
+    let root = name
+    for (let next = parent.get(root); next !== undefined; next = parent.get(root)) root = next
+    return root
+  }
+  for (const def of Object.values(graphs)) {
+    for (const [node, child] of subgraphNodes(def)) {
+      if (!used.has(child)) continue
+      const a = find(own(def.id, node))
+      const b = find(`graph ${child}`)
+      if (a !== b) parent.set(a, b)
+    }
+  }
+  return (graphId, nodeId) => find(own(graphId, nodeId))
+}
+
+/** The nodes of a workflow that are in a part an edit changed. */
+export interface ChangedParts {
+  readonly has: (graphId: string, nodeId: string) => boolean
+}
+
+const partChanges = new WeakMap<WorkflowDocument['graphs'], WeakMap<WorkflowDocument['graphs'], ChangedParts>>()
+
+/**
+ * Which parts of the workflow differ between two versions of its graphs: a
+ * part holding a node that was added, removed or replaced, an end of a wire
+ * that was, or a node of a graph whose boundary or name changed. A node
+ * outside those parts has the same nodes and wires around it, in every
+ * graph a wire can reach from it, as before.
+ */
+export function changedWorkflowParts(before: WorkflowDocument['graphs'], after: WorkflowDocument['graphs']): ChangedParts {
+  let known = partChanges.get(before)
+  if (known === undefined) partChanges.set(before, known = new WeakMap())
+  let found = known.get(after)
+  if (found !== undefined) return found
+  const nameOf = partNames(after)
+  const changed = new Set<string>()
+  const wholeGraph = (graphId: string): void => {
+    for (const id of Object.keys(after[graphId]?.nodes ?? {})) changed.add(nameOf(graphId, id))
+  }
+  const usesGraph = (type: string | undefined): void => {
+    const child = type === undefined ? undefined : subgraphDefIdOf(type)
+    if (child !== undefined) wholeGraph(child)
+  }
+  for (const def of Object.values(after)) {
+    const was = before[def.id]
+    // A node that uses a graph reads it, whatever of it changed.
+    for (const [node, child] of subgraphNodes(def)) if (before[child] !== after[child]) changed.add(nameOf(def.id, node))
+    if (was === def) continue
+    if (was === undefined || restOf(was).some((value, index) => value !== restOf(def)[index])) {
+      wholeGraph(def.id)
+      continue
+    }
+    const wires = wireTouchedNodes(graphWiresOf(was), def)
+    if (wires.all) {
+      wholeGraph(def.id)
+      continue
+    }
+    for (const id of wires.nodes) if (def.nodes[id] !== undefined) changed.add(nameOf(def.id, id))
+    if (was.nodes === def.nodes) continue
+    for (const node of Object.values(def.nodes)) {
+      const old = was.nodes[node.id]
+      if (old === node) continue
+      changed.add(nameOf(def.id, node.id))
+      usesGraph(node.type)
+      usesGraph(old?.type)
+    }
+    for (const old of Object.values(was.nodes)) if (def.nodes[old.id] === undefined) usesGraph(old.type)
+  }
+  known.set(after, found = { has: (graphId, nodeId) => changed.has(nameOf(graphId, nodeId)) })
+  return found
 }
