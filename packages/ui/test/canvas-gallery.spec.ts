@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { build } from 'vite'
 import solid from 'vite-plugin-solid'
 import { fileURLToPath } from 'node:url'
+import { readFile } from 'node:fs/promises'
 import { chooseOption } from '../../e2e/choices.js'
 import {
   canvasGalleryPages,
@@ -64,6 +65,43 @@ test('canvas list retries stay compact and warnings align with the first text li
     expect(Math.abs(geometry.buttonOffset)).toBeLessThan(1)
     expect(geometry.buttonTop).toBeGreaterThanOrEqual(0)
   }
+})
+
+test('multiline warning messages keep their icons beside the first line', async ({ page }) => {
+  const result = await build({
+    configFile: false, logLevel: 'error', plugins: [solid()],
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/warning-alignment.tsx', import.meta.url)),
+      name: 'warningFixture', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(result) ? result[0] : result
+  if (!output || !('output' in output)) throw new Error('Missing warning fixture bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing warning fixture script')
+  await page.goto('/')
+  await page.addScriptTag({ content: script.code })
+  await page.evaluate(() => {
+    (window as typeof window & { warningFixture: typeof import('./fixtures/warning-alignment.js') }).warningFixture.mount()
+  })
+  await page.addStyleTag({ content: await readFile(new URL('../../app/src/styles/activity.css', import.meta.url), 'utf8') })
+  await page.addStyleTag({ content: 'main > section { width: 320px; } .problem-box, .button-box { position: static; }' })
+  await page.evaluate(() => document.fonts.ready)
+  const offsets = await page.locator('main > section').evaluateAll((sections) => sections.map((section) => {
+    const icon = section.querySelector('svg')!.getBoundingClientRect()
+    const text = section.querySelector('.dinkster-canvas-editor-note-summary, [data-message-copy], .dinkster-message-copy, .dinkster-panel-message-copy, .problem-box-text, .button-box-lines') ?? section.querySelector('svg')!.parentElement!
+    const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) {
+      if (!walker.currentNode.textContent?.trim()) continue
+      const range = document.createRange()
+      range.selectNodeContents(walker.currentNode)
+      const line = range.getClientRects()[0]!
+      return { id: section.id, offset: icon.y + icon.height / 2 - line.y - line.height / 2 }
+    }
+    throw new Error(`No warning text in ${section.id}`)
+  }))
+  expect(offsets).toHaveLength(9)
+  for (const { id, offset } of offsets) expect(Math.abs(offset), id).toBeLessThan(1)
 })
 
 test('video editors draw and seek the browser rendition when the original cannot play', async ({ page }) => {
