@@ -123,7 +123,7 @@ describe('native open-time replacement', () => {
     const review = app.activeTab()!
     const reviewLines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === review.id), review.store.doc)
     expect(reviewLines.map((entry) => messagePlainText(compilerProblemMessage(entry, review.store.doc, backend.registry.get())!)))
-      .toEqual(['Not converted: a conversion is available for review.'])
+      .toEqual(['Not converted: waiting for your review.'])
     expect(review.store.doc.graphs.g0!.nodes.n1!.type).toBe('BatchUncropAdvanced')
     const plans = app.scanTabReplacements(review)
     expect(plans).toHaveLength(1)
@@ -137,7 +137,7 @@ describe('native open-time replacement', () => {
     const ambiguous = app.activeTab()!
     const ambiguousLines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === ambiguous.id), ambiguous.store.doc)
     expect(ambiguousLines.map((entry) => messagePlainText(compilerProblemMessage(entry, ambiguous.store.doc, backend.registry.get())!)))
-      .toEqual(['Not converted: more than one replacement is available.'])
+      .toEqual(['Not converted: more than one conversion fits.'])
     expect(ambiguous.store.doc.graphs.g0!.nodes.n1!.type).toBe('AmbiguousSource')
   })
 
