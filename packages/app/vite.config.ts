@@ -37,11 +37,11 @@ export default defineConfig(({ mode }) => ({
   // changing its source does not change the dependency lockfile.
   optimizeDeps: { include: mode === 'test' ? ['@dinkster/core', 'lucide-solid'] : [], force: mode === 'test' },
   resolve: {
-    // The Solid source entry fans out to every icon. Tests can use the same
-    // library's published, precompiled ESM entry without transforming JSX.
-    alias: mode === 'test' ? [
+    // The Solid source entry fans out to every icon. Use the library's
+    // precompiled ESM entry without transforming every icon's JSX.
+    alias: [
       { find: /^lucide-solid$/, replacement: fileURLToPath(import.meta.resolve('lucide-solid')) },
-    ] : [],
+    ],
   },
   plugins: [
     {
