@@ -211,11 +211,13 @@ test('fresh ResizeImageMaskNode selects, round-trips, and submits effective wire
   await clickRow(page, 'resize_type')
   await page.locator('[data-editor-surface="in-row-list"]').getByRole('option', { name: 'scale by multiplier', exact: true }).click()
   await expect.poll(() => selected(page)).toBe('scale by multiplier')
+  await expect.poll(() => rowIds(page)).toContain('resize_type.multiplier')
   expect(await rowIds(page)).toContain('resize_type.multiplier')
 
   // One undo restores the explicit first option seeded at creation.
   await page.keyboard.press('Control+z')
   expect(await selected(page)).toBe('scale dimensions')
+  await expect.poll(() => rowIds(page)).toContain('resize_type.width')
   expect(await rowIds(page)).toContain('resize_type.width')
 
   // Keyboard selection follows the same command path.
@@ -245,6 +247,8 @@ test('fresh ResizeImageMaskNode selects, round-trips, and submits effective wire
     const tab = window.__dinksterTest!.app.activeTab()
     return tab !== undefined && 'status' in tab.store
   })
+  await expect.poll(() => page.evaluate((id) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id), resizeId)).toBe(true)
   expect(await selected(page)).toBe('scale dimensions')
   expect(await rowIds(page)).toContain('resize_type.width')
 
