@@ -1735,23 +1735,27 @@ function Gallery() {
                   alt="Example QR code linking to dinkster.org, not an enrollment secret"
                 />
               </Section>
-              <Section title="Inactive history" components="ProductDisclosure">
-                <ProductDisclosure title="Revoked tokens (1)">
-                  <ProductList label="Revoked tokens">
-                    <ProductListRow
-                      title="Old publishing token"
-                      description="Revoked today"
-                    />
-                  </ProductList>
-                </ProductDisclosure>
-                <ProductDisclosure title="Expired tokens (1)" open>
-                  <ProductList label="Expired tokens">
-                    <ProductListRow
-                      title="Release token"
-                      description="Expired yesterday"
-                    />
-                  </ProductList>
-                </ProductDisclosure>
+              <Section title="Inactive history" components="ProductPanel, ProductDisclosure, ProductList">
+                <ProductPanel fill="quiet">
+                  <ProductDisclosure title="Revoked tokens (1)">
+                    <ProductList label="Revoked tokens" variant="plain">
+                      <ProductListRow
+                        title="Old publishing token"
+                        description="Revoked today"
+                      />
+                    </ProductList>
+                  </ProductDisclosure>
+                </ProductPanel>
+                <ProductPanel fill="quiet">
+                  <ProductDisclosure title="Expired tokens (1)" open>
+                    <ProductList label="Expired tokens" variant="plain">
+                      <ProductListRow
+                        title="Release token"
+                        description="Expired yesterday"
+                      />
+                    </ProductList>
+                  </ProductDisclosure>
+                </ProductPanel>
               </Section>
               <Section
                 title="Signed-out shell"
