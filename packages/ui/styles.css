@@ -3557,6 +3557,18 @@ button.dinkster-row-main { cursor: pointer; }
   white-space: nowrap;
 }
 
+.suggestion-surface-status[data-state='error'] > [aria-hidden='true'] {
+  display: flex;
+  align-items: start;
+  gap: var(--dinkster-space-4);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.suggestion-surface-status[data-state='error'] .dinkster-icon {
+  color: var(--dinkster-warning-foreground);
+}
+
 .suggestion-surface-announcement {
   position: absolute;
   width: 1px;
