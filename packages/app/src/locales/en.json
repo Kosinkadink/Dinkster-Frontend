@@ -1546,6 +1546,7 @@
   "sharing.suggests": "suggests",
   "sharing.currentValue": "now {value}",
   "sharing.others": "Shared by others",
+  "sharing.nobodySharing": "Nobody else is sharing right now.",
   "collab.end.keepDocument": "Everyone will be disconnected. Their current document stays open locally.",
   "collab.end.title": "End the session for \"{name}\"?",
   "collab.end.consequence": "Everyone is disconnected; their current workflow stays open locally.",

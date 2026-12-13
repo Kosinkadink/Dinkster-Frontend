@@ -1492,7 +1492,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   await capture('loading')
   mode = 'empty'
   release()
-  await expect(page.getByTestId('collab-empty')).toContainText('No shared sessions')
+  await expect(page.getByTestId('collab-empty')).toHaveText('Nobody else is sharing right now.')
   await capture('empty')
   mode = 'error'
   await page.getByTestId('collab-refresh').click()
@@ -1502,7 +1502,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   await capture('error')
   mode = 'empty'
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-empty')).toContainText('No shared sessions')
+  await expect(page.getByTestId('collab-empty')).toHaveText('Nobody else is sharing right now.')
   await expect(page.getByTestId('collab-list-error')).toHaveCount(0)
   mode = 'ready'
   await page.getByTestId('collab-refresh').click()

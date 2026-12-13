@@ -770,6 +770,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-button[data-remove-on-hover]:not(:disabled, [aria-disabled='true']):is(:hover, :focus-visible)::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--dinkster-danger-foreground); opacity: .12; pointer-events: none; }
 .dinkster-confirmation { display: grid; gap: var(--dinkster-space-8); min-width: 0; }
 .dinkster-confirmation[data-surface='filled'] { padding: var(--dinkster-space-12); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); }
+.dinkster-confirmation[data-surface='popup'] { position: relative; padding: var(--dinkster-space-12); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-raised); box-shadow: var(--dinkster-elevation-high); }
+.dinkster-confirmation[data-surface='popup']::before { position: absolute; top: calc(-1 * var(--dinkster-space-4) - var(--dinkster-border-width)); right: var(--dinkster-space-32); width: var(--dinkster-space-8); height: var(--dinkster-space-8); border-top: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-left: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: inherit; rotate: 45deg; content: ''; }
 .dinkster-confirmation-copy { display: contents; }
 .dinkster-confirmation[data-message-row] { display: flex; flex-wrap: wrap; box-sizing: border-box; width: 100%; }
 .dinkster-confirmation[data-message-row] > .dinkster-confirmation-copy { display: grid; gap: var(--dinkster-space-8); overflow-wrap: anywhere; }
