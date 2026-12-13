@@ -206,7 +206,7 @@ describe('core.widget.expose menu contribution', () => {
     const store = makeStore()
     const [before] = resolveItems(store.doc, 'n1', 'seed')
     expect(before).toBeDefined()
-    expect(before!.label).toBe('Expose in app view')
+    expect(before!.label).toBe('Add to app view')
     expect(before!.checked).toBe(false)
     expect(before!.action).toEqual({
       kind: 'command',

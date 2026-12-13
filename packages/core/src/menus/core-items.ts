@@ -946,7 +946,7 @@ const widgetExpose: MenuContribution = {
     return [
       {
         id: 'core.widget.expose.toggle',
-        label: exposed ? 'Remove from app view' : 'Expose in app view',
+        label: exposed ? 'Remove from app view' : 'Add to app view',
         checked: exposed,
         action: {
           kind: 'command',
@@ -1028,7 +1028,7 @@ const nodePreviewExpose: MenuContribution = {
     const exposed = isPreviewExposed(ctx.doc, ctx.graphId, ctx.target.nodeId)
     return [{
       id: 'core.node.preview.expose.toggle',
-      label: exposed ? 'Remove from app view' : 'Promote to app view',
+      label: exposed ? 'Remove from app view' : 'Add to app view',
       checked: exposed,
       action: {
         kind: 'command',
