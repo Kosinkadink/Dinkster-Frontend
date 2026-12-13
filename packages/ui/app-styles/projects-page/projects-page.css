@@ -41,8 +41,7 @@
 .dinkster-project-header + .setup-host { margin-top: calc(-1 * var(--dinkster-space-8)); }
 @container project-detail (max-width: 640px) {
   .setup-facts { grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-12); }
-  .setup-facts .dinkster-field[data-layout='responsive'] { grid-template-rows: auto minmax(var(--dinkster-control-compact-height), auto) minmax(calc(var(--dinkster-control-compact-height) + var(--dinkster-space-4)), auto); }
-  .setup-facts > .dinkster-panel:has(> .setup-facts-rows) { min-height: calc(2 * var(--dinkster-space-16) + 4 * var(--dinkster-type-body-line) + 2 * var(--dinkster-space-12) + 3 * var(--dinkster-space-4) + var(--dinkster-control-compact-height) + var(--dinkster-border-width)); }
+  .setup-facts > .dinkster-panel:has(> .setup-facts-rows) { min-height: calc(2 * var(--dinkster-space-16) + 5 * var(--dinkster-type-body-line) + 2 * var(--dinkster-space-12) + 5 * var(--dinkster-space-4) + var(--dinkster-control-compact-height) + var(--dinkster-border-width)); }
   .setup-facts-rows { grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-4); }
   .setup-facts-rows dt:not(:first-child) { margin-top: var(--dinkster-space-12); }
   .setup-facts-rows dd { grid-template-columns: minmax(0, 1fr) auto; gap: var(--dinkster-space-4) var(--dinkster-space-12); }
