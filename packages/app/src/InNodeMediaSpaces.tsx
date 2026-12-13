@@ -1,5 +1,5 @@
 import type { Json } from '@dinkster/core'
-import { CANVAS_EDITOR_INSET, CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaSummary, CanvasTrimStrip, fitCanvasEditorBox, type CanvasCropBox } from '@dinkster/ui'
+import { CANVAS_EDITOR_INSET, CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaSummary, CanvasTrimStrip, fitCanvasEditorBox, formatMediaClock, type CanvasCropBox } from '@dinkster/ui'
 import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
@@ -59,12 +59,11 @@ function EditorVideoControls(props: { transport: VideoTransport; timingKnown: bo
   const message = useAppMessage()
   const video = props.transport
   const available = () => video.picture() !== undefined && video.error() === undefined && !video.pending()
-  const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
   return <div class="video-preview-controls">
     <Show when={props.scrub}><ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={props.duration}
       step={0.01} value={video.position()} disabled={!available()} onInput={video.seekTime} /></Show>
     <VideoControls playing={video.playing()} disabled={!available()}
-      time={`${clock(video.position())} / ${clock(props.duration)}`}
+      time={`${formatMediaClock(video.position(), props.duration)} / ${formatMediaClock(props.duration, props.duration)}`}
       onPlayPause={() => { if (video.playing()) video.pause(); else void video.play().catch(() => {}) }}
       step={{ ready: available(), timingKnown: props.timingKnown, previousDisabled: !available() || video.atFirst(),
         nextDisabled: !available() || video.atLast(), onStep: (delta) => { video.pause(); video.step(delta) } }}

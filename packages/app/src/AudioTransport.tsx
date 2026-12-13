@@ -5,7 +5,7 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import Repeat from 'lucide-solid/icons/repeat'
-import { ProductAudioWaveform, ProductFieldError, ProductIconButton, ProductPanelMessage } from '@dinkster/ui'
+import { formatMediaClock, ProductAudioWaveform, ProductFieldError, ProductIconButton, ProductPanelMessage } from '@dinkster/ui'
 import { MediaVolume } from './MediaVolume.js'
 import { audioNumber } from './audio-preview.js'
 import { useAppMessage } from './locale.js'
@@ -67,11 +67,7 @@ export function AudioTransport(props: {
   const active = () => props.onActiveChange?.(focused || playing())
   const canSeek = () => !failure() && duration() > 0 && (props.media.audio === undefined || props.media.audio.canScrub === true)
   const seek = (position: number) => { void load(Math.min(position, Math.max(0, duration() - 0.01)), batch(), playing() || resume) }
-  const clock = (seconds: number) => {
-    const whole = Math.max(0, Math.floor(seconds))
-    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
-  }
-  const timeText = createMemo(() => `${clock(time())}${duration() > 0 ? ` / ${clock(duration())}` : ''}`)
+  const timeText = createMemo(() => `${formatMediaClock(time(), duration())}${duration() > 0 ? ` / ${formatMediaClock(duration(), duration())}` : ''}`)
   const [timeFits, setTimeFits] = createSignal(true)
   createEffect(() => {
     timeText()
