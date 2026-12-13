@@ -1057,11 +1057,13 @@ export class CanvasRenderer {
   private previewChecker: CanvasPattern | null | undefined
   private readonly graphTiles = new Map<string, ImageBitmap | null>()
   /**
-   * Tiles whose picture is right except inside `dirty` (graph units). The next
-   * paint of such a tile starts from this picture and paints only that area,
-   * so content elsewhere in the tile is not painted again.
+   * Tiles whose picture is right except inside the `dirty` areas (graph
+   * units). The next paint of such a tile starts from this picture and paints
+   * only those areas, so content elsewhere in the tile is not painted again.
    */
-  private readonly staleGraphTiles = new Map<string, { readonly tile: ImageBitmap; readonly dirty: ReturnType<typeof linkBounds> }>()
+  private readonly staleGraphTiles = new Map<string, { readonly tile: ImageBitmap; readonly dirty: ReturnType<typeof linkBounds>[] }>()
+  /** While a tile is painted in part: the areas being painted, in that tile's pixels. */
+  private partialTilePaint: readonly { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }[] | undefined
   private readonly graphTileBins = new Map<string, { readonly nodes: readonly string[]; readonly links: readonly string[]; readonly hasStaticNodesOrBoundaries: boolean }>()
   private graphTileTransform = ''
   private graphTileSurface: OffscreenCanvas | undefined
@@ -2164,6 +2166,14 @@ export class CanvasRenderer {
     fit: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
   ): void {
     const t = this.tokens
+    if (this.partialTilePaint !== undefined && typeof ctx.getTransform === 'function') {
+      // A picture wholly outside the areas being painted would be clipped away; skip the work.
+      const m = ctx.getTransform()
+      const xs = [fit.x, fit.x + fit.width].flatMap(x => [fit.y, fit.y + fit.height].map(y => m.a * x + m.c * y + m.e))
+      const ys = [fit.x, fit.x + fit.width].flatMap(x => [fit.y, fit.y + fit.height].map(y => m.b * x + m.d * y + m.f))
+      const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys)
+      if (!this.partialTilePaint.some(area => right > area.left && left < area.right && bottom > area.top && top < area.bottom)) return
+    }
     if (this.previewChecker === undefined) {
       const size = canvasPaintTokens.preview.checkerSize
       const half = size / 2
@@ -2793,14 +2803,17 @@ export class CanvasRenderer {
       return !(bounds.maxX < x || bounds.minX > x + width || bounds.maxY < y || bounds.minY > y + height)
     }
     for (const [key, stale] of this.staleGraphTiles) {
-      if (reaches(key)) this.staleGraphTiles.set(key, { tile: stale.tile, dirty: {
-        minX: Math.min(stale.dirty.minX, bounds.minX), minY: Math.min(stale.dirty.minY, bounds.minY),
-        maxX: Math.max(stale.dirty.maxX, bounds.maxX), maxY: Math.max(stale.dirty.maxY, bounds.maxY) } })
+      if (!reaches(key)) continue
+      // Many separate areas are joined into one box: the tile is then mostly changed anyway.
+      if (stale.dirty.length < 16) stale.dirty.push(bounds)
+      else stale.dirty.splice(0, stale.dirty.length, [...stale.dirty, bounds].reduce((all, one) => ({
+        minX: Math.min(all.minX, one.minX), minY: Math.min(all.minY, one.minY),
+        maxX: Math.max(all.maxX, one.maxX), maxY: Math.max(all.maxY, one.maxY) })))
     }
     for (const [key, tile] of this.graphTiles) {
       if (!reaches(key)) continue
       // An empty tile has no picture to start from; it is painted whole.
-      if (tile !== null) this.staleGraphTiles.set(key, { tile, dirty: bounds })
+      if (tile !== null) this.staleGraphTiles.set(key, { tile, dirty: [bounds] })
       this.graphTiles.delete(key)
     }
   }
@@ -3435,24 +3448,26 @@ export class CanvasRenderer {
           const originY = -row * size + bleed
           let painted: TileScene = tileScene
           if (stale !== undefined) {
-            // Whole pixels, one beyond the changed area, so edges inside the area are painted as in a whole tile.
-            const left = Math.max(0, Math.floor(stale.dirty.minX * densityX * scale + originX) - 1)
-            const top = Math.max(0, Math.floor(stale.dirty.minY * densityY * scale + originY) - 1)
-            const right = Math.min(fullTileSize, Math.ceil(stale.dirty.maxX * densityX * scale + originX) + 1)
-            const bottom = Math.min(fullTileSize, Math.ceil(stale.dirty.maxY * densityY * scale + originY) + 1)
+            // Whole pixels, one beyond each changed area, so edges inside an area are painted as in a whole tile.
+            const areas = stale.dirty.map(dirty => ({
+              left: Math.max(0, Math.floor(dirty.minX * densityX * scale + originX) - 1),
+              top: Math.max(0, Math.floor(dirty.minY * densityY * scale + originY) - 1),
+              right: Math.min(fullTileSize, Math.ceil(dirty.maxX * densityX * scale + originX) + 1),
+              bottom: Math.min(fullTileSize, Math.ceil(dirty.maxY * densityY * scale + originY) + 1),
+            })).filter(area => area.right > area.left && area.bottom > area.top)
             target.drawImage(stale.tile, 0, 0)
             stale.tile.close()
             target.beginPath()
-            target.rect(left, top, right - left, bottom - top)
+            for (const area of areas) target.rect(area.left, area.top, area.right - area.left, area.bottom - area.top)
             target.clip()
-            target.clearRect(left, top, right - left, bottom - top)
+            for (const area of areas) target.clearRect(area.left, area.top, area.right - area.left, area.bottom - area.top)
             // Paint may spill past an item's bounds by up to the bleed, as it may past a tile's edge.
-            const area = { minX: (left - bleed - originX) / (densityX * scale), minY: (top - bleed - originY) / (densityY * scale),
-              maxX: (right + bleed - originX) / (densityX * scale), maxY: (bottom + bleed - originY) / (densityY * scale) }
-            const inArea = (bounds: ReturnType<typeof linkBounds>): boolean =>
-              !(bounds.maxX < area.minX || bounds.minX > area.maxX || bounds.maxY < area.minY || bounds.minY > area.maxY)
+            const inArea = (bounds: ReturnType<typeof linkBounds>): boolean => areas.some(area =>
+              !(bounds.maxX * densityX * scale + originX < area.left - bleed || bounds.minX * densityX * scale + originX > area.right + bleed ||
+                bounds.maxY * densityY * scale + originY < area.top - bleed || bounds.minY * densityY * scale + originY > area.bottom + bleed))
             painted = { ...tileScene, nodes: tileScene.nodes.filter(node => inArea(this.staticNodePaintBounds(node))),
               links: tileScene.links.filter(link => inArea(this.staticLinkPaintBounds(link))) }
+            this.partialTilePaint = areas
           }
           target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
           this.drawGraph(target, {
@@ -3461,6 +3476,7 @@ export class CanvasRenderer {
             w: (size + bleed * 2) / (densityX * scale),
             h: (size + bleed * 2) / (densityY * scale),
           }, scale, { ...this.scene, nodes: painted.nodes, links: painted.links }, 'static', staticIds)
+          this.partialTilePaint = undefined
           tile = surface.transferToImageBitmap()
           this.graphTiles.set(key, tile)
         }
