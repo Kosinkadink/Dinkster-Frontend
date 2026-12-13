@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from '../visual.js'
 
 // On a host that always runs a live backend (the preview stack), set
 // DINKSTER_REQUIRE_BACKEND=1 so an unreachable backend FAILS this spec instead

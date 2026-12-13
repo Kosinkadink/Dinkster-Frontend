@@ -25,13 +25,13 @@ export function AssetBrowserNavigation(props: {
   const segments = () => props.folder.split('/').filter(Boolean)
   return <div class="asset-browser-navigation">
     <nav class="asset-path" aria-label={message('collection.folder.ariaLabel')}>
-      <ProductSelect class="asset-source-select" testId="asset-source-select" ariaLabel={message('assets.mounts.label')}
+      <ProductSelect context="asset-source-select" testId="asset-source-select" ariaLabel={message('assets.mounts.label')}
         selectedId={props.selectedId} options={props.sources.map((source) => ({
           id: source.id, label: source.id === 'all-mounts' ? message('assets.mounts.all') : source.label, value: source.id,
         }))}
         onReselect={() => props.navigate('')}
         onSelect={(option) => { props.setRecursive?.(true); props.select(option.value) }} />
-      <div class="asset-path-segments"><For each={segments()}>{(part, index) => <>
+      <div><For each={segments()}>{(part, index) => <>
         <span aria-hidden="true">/</span>
         <Show when={index() < segments().length - 1} fallback={<span aria-current="page">{part}</span>}>
           <ProductButton density="panel" icon={Folder} onClick={() => props.navigate(segments().slice(0, index() + 1).join('/'))}>{part}</ProductButton>

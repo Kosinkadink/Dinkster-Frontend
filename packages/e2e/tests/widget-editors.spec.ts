@@ -966,6 +966,10 @@ catalogTest('native integer RGB color edits retain numeric values without catalo
     await page.getByRole('option', { name: next, exact: true }).click()
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n1!.views?.color)).toBe(next.toLowerCase())
     await expect(field).toHaveCount(0)
+    await page.waitForFunction((next) => {
+      const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n1')
+      return node?.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'color' && row.viewId === (next === 'Number' ? 'core.number' : 'core.integerColor'))
+    }, next)
   }
   await expect(page.getByRole('button', { name: 'Display Color', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Display Color', exact: true }).click()

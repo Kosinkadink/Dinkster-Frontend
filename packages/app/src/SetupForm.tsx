@@ -14,7 +14,6 @@ import { createWslJob, WslJobProgress } from './wsl-job.js'
 import { useAppMessage } from './locale.js'
 import { createSetupController, setupJobActive, type SetupJob, type SetupQuery, type UnusableGraphicsCard } from './setup-job.js'
 import { ProductRetryButton } from '@dinkster/ui'
-import './styles/setup.css'
 
 export type SetupStatus = 'not-set-up' | 'setting-up'
 
@@ -325,7 +324,7 @@ export function SetupForm(props: {
           }>
             {message(repairable() ? plan().variant ? kernelRepair() ? 'setup.graphics.cpuKernelRepair' : 'setup.graphics.cpuRepair' : kernelRepair() ? 'setup.graphics.kernelRepair' : 'setup.graphics.repair' : 'setup.graphics.cpu')}
           </ProductNotice></Show>
-          <Show when={setup.job()}><div class="setup-job" role="status">
+          <Show when={setup.job()}><div role="status" data-testid="setup-job">
             <strong>{jobLine()}</strong>
             <Show when={setupJobActive(setup.job())}><ProductProgress label={progress() ?? jobLine()} value={progressValue()} /></Show>
             <Show when={setupJobActive(setup.job()) && progress()}><p class="dinkster-description">{progress()}</p></Show>
