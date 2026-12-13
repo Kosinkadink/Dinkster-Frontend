@@ -963,7 +963,53 @@ describe('native open-time replacement', () => {
     const outcome = await app.dispatchEditTo(app.activeTab()!, { command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'first', inputId: 'amount', value: 11,
     } })
-    expect(outcome.diagnostics).toEqual([expect.objectContaining({ code: 'onEdit.result', message: expect.stringContaining('missing_name') })])
+    expect(outcome.ok).toBe(true)
+    expect(app.activeTab()!.store.doc.graphs.g0!.nodes.first!.values['amount']).toBe(11)
+    expect(outcome.diagnostics).toEqual([])
+    expect(app.problems.get().filter((problem) => problem.origin === 'command')).toEqual([])
+    expect(app.problemFixes.diagnostics(app.activeTab()!)).toEqual([])
+  })
+
+  it.each([false, true])('shows current crop field problems after refused conversion and clears them on manual correction, background=%s', async (background) => {
+    const number = (id: string, min: number | { formula: string }) => ({
+      kind: 'input', id, type: { kind: 'concrete', types: ['FLOAT'] }, default: 0,
+      widget: { type: 'NUMBER', min },
+    })
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Crop: {
+      displayName: 'Crop image', body: [{ kind: 'choice', id: 'set_by', default: 'mask', options: [
+        { key: 'mask', rows: [] },
+        { key: 'rectangle', rows: [number('x', { formula: '1 - set_by.width' }), number('y', { formula: '1 - set_by.height' }),
+          number('width', 1), number('height', 1)] },
+      ], onEdit: ['x', 'y', 'width', 'height'].map((field) => ({
+        step: 'set', field: `set_by.${field}`, value: { formula: '0' },
+      })) }],
+    } } } as never))
+    const source = document()
+    await app.openDocument({ ...source, view: { graphs: {} }, graphs: { g0: { ...source.graphs.g0, links: {}, nodes: {
+      crop: { id: 'crop', type: 'Crop', values: {}, dynamic: { set_by: { selected: 'mask' } } },
+    } } } } as never, 'Current crop problems')
+    const tab = app.activeTab()!
+    const edit = async (invocation: Parameters<AppState['dispatchEditTo']>[1]) => {
+      const result = await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchEditTo(tab, invocation))
+      expect(result.ok).toBe(true)
+      await app.settleWorkflow(tab)
+    }
+    await edit({ command: 'dynamic.selectOption', params: { graphId: 'g0', nodeId: 'crop', construct: 'set_by', option: 'rectangle' } })
+    expect(tab.store.doc.graphs.g0!.nodes.crop!.dynamic?.set_by?.selected).toBe('rectangle')
+    expect(tab.store.doc.graphs.g0!.nodes.crop!.values).toEqual({})
+    expect(app.problems.get()).toEqual([])
+    expect(app.problemFixes.diagnostics(tab).map((problem) => problem.data?.['nodeMessage'])).toEqual([
+      'x is 0. Use 1 or more.', 'y is 0. Use 1 or more.', 'width is 0. Use 1 or more.', 'height is 0. Use 1 or more.',
+    ])
+    await edit({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'crop', inputId: 'set_by.width', value: 180 } })
+    expect(app.problemFixes.diagnostics(tab).map((problem) => problem.data?.['nodeMessage'])).toEqual([
+      'y is 0. Use 1 or more.', 'height is 0. Use 1 or more.',
+    ])
+    await edit({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'crop', inputId: 'set_by.height', value: 96 } })
+    expect(tab.store.doc.graphs.g0!.nodes.crop!.values).toEqual({ 'set_by.width': 180, 'set_by.height': 96 })
+    expect(app.problems.get()).toEqual([])
+    expect(app.problemFixes.diagnostics(tab)).toEqual([])
   })
 
   it('joins numeric corrections to a personal edit without correcting unrelated existing causes', async () => {

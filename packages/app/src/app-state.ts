@@ -133,6 +133,7 @@ import {
   replacementInvocation,
   scanReplacements,
   stepNumericValue,
+  defaultNumberProblems,
   storedNumberFixes,
   storedSaveTargetFixes,
   type StoredSaveTargetFix,
@@ -6590,6 +6591,12 @@ export class AppState {
     return this.filterKeptNumberFixes(tab, [...fixes.values()], document, options.keptOnly)
   }
 
+  scanTabDefaultNumberProblems(tab: Tab): readonly Diagnostic[] {
+    if (isReadOnlyTab(tab) || this.registryForTab(tab) === undefined) return []
+    return [...this.tabNodePlaces(tab, tab.store.doc)].flatMap((place) =>
+      defaultNumberProblems(tab.store.doc, place, createActionHost(this, undefined, place)))
+  }
+
   private filterKeptNumberFixes(tab: Tab, fixes: readonly StoredProblemFix[], document: WorkflowDocument, keptOnly = false, prune = true): readonly StoredProblemFix[] {
     const kept = this.keptNumberFixes.get(tab.store)
     return fixes.filter((fix) => {
@@ -8541,17 +8548,9 @@ export class AppState {
         if (!outcome.ok) return outcome
         if (numberFixes.length > 0 && outcome.forward.length > 0)
           this.reportNumberAdjustments(tab, numberFixes, outcome, outcome.doc, true)
-        const parts = editAnalysis?.parts ?? []
         const steps = editAnalysis?.edit?.stepsOutcome
         this.reportUnconvertedEdit(tab, steps, tab.graphStack.get() !== stack || tab.instancePath.get() !== path)
-        const message = steps?.kind === 'failed'
-          ? steps.message?.replace(/^Nothing was changed\. /, 'The field changed, but its steps were not applied. ') : steps?.message
-        const diagnostics = message === undefined ? [] : parts.map((part) => diag('warning', 'command', 'onEdit.result', message,
-          { refs: [{ graphId: part.graphId, nodeId: part.nodeId, valueKey: part.field, portId: part.field }] }))
-        this.problems.update((problems) => problems.filter((problem) => problem.owner !== tab.id || problem.code !== 'onEdit.result' ||
-          !parts.some((part) => problem.refs?.some((ref) => ref.graphId === part.graphId && ref.nodeId === part.nodeId && ref.valueKey === part.field))))
-        this.reportProblems(tab.id, diagnostics)
-        return { ...outcome, diagnostics: [...outcome.diagnostics, ...diagnostics] }
+        return outcome
       } })
   }
 
@@ -8642,16 +8641,7 @@ export class AppState {
           result = await this.dispatchCorrectedEditTo(tab, invocation, reportFailure)
         }
         if (result.ok) this.reportUnconvertedEdit(tab, outcome)
-        const message = outcome.kind === 'failed' && result.ok
-          ? outcome.message?.replace(/^Nothing was changed\. /, 'The field changed, but its steps were not applied. ') : outcome.message
-        const diagnostics = outcome.message === undefined ? [] : parts.map((part) => diag(
-          'warning', 'command', 'onEdit.result', message!,
-          { refs: [{ graphId: part.graphId, nodeId: part.nodeId, valueKey: part.field, portId: part.field }] }))
-        this.problems.update((problems) => problems.filter((problem) => problem.owner !== tab.id || problem.code !== 'onEdit.result' ||
-          !parts.some((part) => problem.refs?.some((ref) => ref.graphId === part.graphId && ref.nodeId === part.nodeId && ref.valueKey === part.field))))
-        this.reportProblems(tab.id, diagnostics)
-        if (diagnostics.length > 0) reportFailure(diagnostics)
-        return { ...result, diagnostics: [...result.diagnostics, ...diagnostics] }
+        return result
       })
     }
     return this.dispatchCorrectedEditTo(tab, invocation, reportFailure, prepared)
