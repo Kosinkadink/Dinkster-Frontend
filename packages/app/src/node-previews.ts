@@ -1162,7 +1162,7 @@ export function createPreviewLoader(deps: {
           signal?.throwIfAborted()
           if (!facts?.width || !facts.height) throw new Error('File picture facts unavailable')
           const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
-            ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits)
+            ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits, mediaKind === 'video')
           if (typeof media === 'string') throw new Error(media)
           const renditionUrl = mediaKind === 'video'
             ? `${url}/video?edits=${encodeURIComponent(JSON.stringify(media.videoEdits))}` : url
