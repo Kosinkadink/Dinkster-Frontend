@@ -64,7 +64,7 @@ import {
 import type { ButtonSpec, DescribedSpec, GroupSpec, InputSpec, NodeSchema, OptionRow } from '../schema/model.js'
 import { canonicalTypeIdOf, isUpstreamSpec, typeExprFromTypeId } from '../schema/model.js'
 import { correctNumericValue, integerWidgetValue, isIntegerWidgetValue, numericStepConstraints, stepNumericValue, type IntegerWidgetValue } from '../schema/numeric-step.js'
-import { solveGraphTypes } from '../schema/solve.js'
+import { graphWiresOf, solveGraphTypes, wireTouchedNodes } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
 import { effectiveWidgetDefault, readWhenUnset } from '../schema/widget-defaults.js'
 import { isProjectDefaultTarget, isSaveTarget, type SaveTarget } from '../schema/save-target.js'
@@ -2124,8 +2124,13 @@ export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, i
   for (const graphId of wireGraphs) {
     const previous = before.graphs[graphId], current = after.graphs[graphId]
     if (previous === undefined || current === undefined) continue
+    // Seen directly, a field's driver is found along the wires of this graph alone, so only a node at an end of a
+    // changed wire can have a new one. Seen through a subgraph node, the wires around the graph count too.
+    const seenThrough = graphId !== after.root && (paths.get(graphId) ?? instancePath).length > 0
+    const touched = seenThrough ? undefined : wireTouchedNodes(graphWiresOf(previous), graphWiresOf(current))
     for (const node of Object.values(current.nodes)) {
       if (previous.nodes[node.id] === undefined) continue
+      if (touched !== undefined && !touched.all && !touched.nodes.has(node.id)) continue
       const place = { graphId, nodeId: node.id, ...(graphId === after.root ? {} : { instancePath: paths.get(graphId) ?? instancePath }) }
       const view = viewOf(after, place, host)
       if (view === undefined) continue
