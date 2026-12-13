@@ -7,7 +7,7 @@ import {
   type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type StoredRuleFix, type WorkflowDocument,
 } from '@dinkster/core'
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
-import { scanWorkflowProblems } from './workflow-problem-scan.js'
+import { scanWorkflowProblems, type ProblemScanKeeps } from './workflow-problem-scan.js'
 import type { ViewRead } from './workflow-view-worker.js'
 import { shapePairEdit } from './shape-pair-edit.js'
 
@@ -56,11 +56,14 @@ export type WorkflowCommandResult = Awaited<ReturnType<DocumentCommandEvaluator>
 }
 
 /** Commands, start states, geometry and invariant checks run with captured host measurements. */
-export async function workflowCommand(input: WorkflowCommandInput, read?: (query: ViewRead) => unknown): Promise<WorkflowCommandResult> {
+export async function workflowCommand(input: WorkflowCommandInput, read?: (query: ViewRead) => unknown, scanKeeps?: ProblemScanKeeps): Promise<WorkflowCommandResult> {
   setLocale(input.locale)
+  // Each scan of this call starts from what the one before it remembered.
+  let scanKeep = scanKeeps?.prior
+  const scanKeeping: ProblemScanKeeps | undefined = scanKeeps && { get prior() { return scanKeep }, out: (keep) => { scanKeep = keep; scanKeeps.out(keep) } }
   if (input.beforeEdit !== undefined) {
     const { beforeEdit, groupGeometry: _groupGeometry, dropScene: _dropScene, ...current } = input
-    const applied = await workflowCommand({ ...current, document: beforeEdit, analyzeEdit: false, completeEdit: false }, read)
+    const applied = await workflowCommand({ ...current, document: beforeEdit, analyzeEdit: false, completeEdit: false }, read, scanKeeping)
     if (!applied.ok) return applied
     const commandsOf = (command: CommandInvocation): readonly CommandInvocation[] =>
       command.command === 'batch' || command.command === 'view.navigate'
@@ -69,7 +72,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     const withCompanions = input.completionCommands?.length ? { ...input.invocation, command: 'batch',
       params: { invocations: [...leading, ...input.completionCommands] as unknown as Json[] } } : input.invocation
     const completed = await workflowCommand({ ...current, invocation: withCompanions,
-      document: beforeEdit, analyzeEdit: true, completeEdit: true }, read)
+      document: beforeEdit, analyzeEdit: true, completeEdit: true }, read, scanKeeping)
     if (!completed.ok) return completed
     const planned = completed.analysis?.edit?.invocation ?? completed.invocation ?? withCompanions
     const commands = commandsOf(planned)
@@ -82,7 +85,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     // allocate a second node or move a relative edit twice.
     const invocation: CommandInvocation = { ...planned, command: 'batch',
       params: { invocations: commands.slice(leading.length) as unknown as Json[] } }
-    const corrected = await workflowCommand({ ...current, invocation, analyzeEdit: false, completeEdit: false, numberChainSource: 'steps' }, read)
+    const corrected = await workflowCommand({ ...current, invocation, analyzeEdit: false, completeEdit: false, numberChainSource: 'steps' }, read, scanKeeping)
     return { ...corrected, ...(completed.analysis === undefined ? {} : { analysis: completed.analysis }) }
   }
   const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
@@ -228,7 +231,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     const scanned = new WeakMap<WorkflowDocument, ReturnType<typeof scanWorkflowProblems>>()
     const problems = (document: WorkflowDocument) => {
       if (!scanned.has(document)) scanned.set(document, scanWorkflowProblems({ ...input, schemas, document,
-        numbersOnly: !input.checkItems }, reads))
+        numbersOnly: !input.checkItems }, reads, scanKeeping))
       return scanned.get(document)!
     }
     const numbers = (document: WorkflowDocument): readonly StoredNumberFix[] => input.checkNumbers
