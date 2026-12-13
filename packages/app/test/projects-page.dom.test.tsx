@@ -1248,23 +1248,38 @@ it('keeps search absent on project pages and shows live opening status even with
   }
 })
 
-it('explains a failed open with the project name and tries again on the installation it runs on', async () => {
-  const navigation = shell({
+it.each([false, true])('shows one project failure line in the banner and selected row (requires update: %s)', async (requiresEditorUpdate) => {
+  const [opening, setOpening] = createSignal<ReturnType<ProjectsPageShell['opening']>>({
     projectId: 'p-valley',
     line: 'Starting Nightly',
     failed: 'Nightly did not start.',
+    requiresEditorUpdate,
     reason: 'port 3639 is taken',
   })
+  const navigation = { ...shell(), opening, selectedProjectId: () => 'p-valley',
+    openProject: vi.fn(() => setOpening({ projectId: 'p-valley', line: 'Starting Nightly' })) }
   const data = source(projects)
   data.projectInstallation = async () => nightly.root
   render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
-  expect(document.body.textContent).toContain('Valley matte paintings could not open. Nightly did not start.')
+  const failure = requiresEditorUpdate
+    ? 'Update this installation to open Valley matte paintings.' : 'Could not open Valley matte paintings.'
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(failure)
   const row = document.querySelector('[role="option"][data-state="failed"]')!
+  expect(row.textContent).toContain(failure)
+  expect(row.getAttribute('aria-selected')).toBe('true')
   expect(row.querySelector('[data-tooltip-label="port 3639 is taken"]')).not.toBeNull()
-  const again = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Retry')!
+  const label = requiresEditorUpdate ? 'Check again' : 'Retry'
+  const again = [...document.querySelectorAll('button')].find((button) => button.textContent === label)!
   again.click()
   expect(navigation.openProject).toHaveBeenCalledWith('p-valley', nightly, 'Valley matte paintings')
+  await settle()
+  expect(document.querySelector('[data-testid="projects-open"]')?.textContent).toBe(label)
+  expect(document.querySelector('[data-testid="projects-open"]')?.getAttribute('aria-busy')).toBe('true')
+  document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!.click()
+  expect(navigation.openProject).toHaveBeenCalledTimes(1)
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(failure)
+  expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain(failure)
 })
 
 it('keeps outputs hidden for one project only, across page loads', async () => {

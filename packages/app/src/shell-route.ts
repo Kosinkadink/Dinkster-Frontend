@@ -2,12 +2,13 @@
  * Where the one app stands under the always-on process: the projects page or
  * one project's editor, and how a project opens.
  *
- * A project opens in this app (a fade, no page load) only when its
+ * A project opens in the shared app (a fade, no page load) only when its
  * installation's engine speaks the schema wire version this build speaks and
  * the installation has not chosen a frontend of its own. Otherwise the
  * installation's own frontend opens at the process's installation frontend
  * address with a page load. The check uses the wire version this code speaks,
- * never a declared range.
+ * never a declared range. Once the selected frontend is loaded at its own
+ * address, Shell reuses it for that installation's compatible projects.
  */
 import { DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
 import { requestFetch, requestFailure, type SupervisorProgress } from '@dinkster/client'

@@ -62,12 +62,12 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
     this.immediate = options?.immediate === true
   }
 
-  snapshot(key: string, input: Input, signature: string, read?: (query: ViewRead) => unknown): { readonly result: Result | undefined; readonly pending: boolean; readonly completion: Promise<void> } {
+  snapshot(key: string, input: Input, signature: string, read?: (query: ViewRead) => unknown): { readonly result: Result | undefined; readonly resultInput?: Input; readonly pending: boolean; readonly completion: Promise<void> } {
     if (input.catalogPending) {
       this.release(key)
       return { result: undefined, pending: true, completion: Promise.resolve() }
     }
-    if (typeof Worker === 'undefined') return { result: this.evaluate(input, read), pending: false, completion: Promise.resolve() }
+    if (typeof Worker === 'undefined') return { result: this.evaluate(input, read), resultInput: input, pending: false, completion: Promise.resolve() }
     const desired = { input, signature, read }
     let slot = this.slots.get(key)
     if (slot === undefined) {
@@ -88,7 +88,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       slot.completion = new Promise((resolve) => { slot!.settle = resolve })
     }
     this.startPending()
-    return { result: slot.result, pending, completion: slot.completion }
+    return { result: slot.result, ...(slot.completed === undefined ? {} : { resultInput: slot.completed.input }), pending, completion: slot.completion }
   }
 
   private startPending(): void {

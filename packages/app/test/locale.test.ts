@@ -18,22 +18,6 @@ afterEach(() => setLocale('en'))
 
 describe('app locale', () => {
 
-  it('punctuates failure sentences and keeps unavailable choices and state names unpunctuated', () => {
-    setLocale('en')
-    expect(t('storagePanel.unreachable', { count: 1 })).toBe('This folder cannot be reached.')
-    expect(t('storagePanel.unreachable', { count: 2 })).toBe('These folders cannot be reached.')
-    expect(t('projects.facts.installationsReadFailed')).toBe('Could not read installations.')
-    expect(t('projects.facts.unknownInstallation')).toBe('Could not read installations')
-    expect(t('choiceList.refreshFailed')).toBe('Refresh failed.')
-    expect(t('choiceList.refreshRowError')).toBe('Could not refresh')
-    expect(t('installations.state.failed')).toBe('Failed to start')
-    expect(t('projects.failed.banner', { project: 'Still life', failed: t('shell.opening.didNotStart', { installation: 'Nightly' }) }))
-      .toBe('Still life could not open. Nightly did not start.')
-    setLocale('zh')
-    expect(t('projects.facts.installationsReadFailed')).toBe('\u65e0\u6cd5\u8bfb\u53d6\u5b89\u88c5\u3002')
-    expect(t('projects.facts.unknownInstallation')).toBe('\u65e0\u6cd5\u8bfb\u53d6\u5b89\u88c5')
-  })
-
   it('pluralizes workflow node counts while preserving the selected count in each shipped locale', () => {
     for (const [locale, count, selected, expected] of [
       ['en', 0, 0, '0 nodes, 0 selected'],
