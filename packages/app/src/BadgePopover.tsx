@@ -85,12 +85,15 @@ export function BadgePopover(props: {
           )}
         </Show>
       </Show>
-      <Show when={props.anchor.badge.id === 'core.deprecated'}>
+      <Show when={props.anchor.badge.id === 'core.deprecated' || props.anchor.badge.id === 'core.conversionReview'}>
         <Show when={props.deprecationInfo(props.anchor.nodeId)} fallback={<ProductEmptyState title="Node missing." />}>
           {(info) => (
             <>
-              <div class="badge-popover-title">Deprecated: {info().type}</div>
-              <Show when={info().deprecation}>
+              <div class="badge-popover-title">{info().name}</div>
+              <Show when={props.anchor.badge.id === 'core.deprecated'}>
+                <p class="badge-popover-line">{message('conversion.retiring')}</p>
+              </Show>
+              <Show when={props.anchor.badge.id === 'core.deprecated' && info().deprecation}>
                 {(dep) => (
                   <p class="badge-popover-line" data-testid="badge-deprecation-message">
                     {dep().message}
@@ -100,37 +103,28 @@ export function BadgePopover(props: {
               </Show>
               <Show when={info().item}>{(item) => (
                 <>
-                  <p class="badge-popover-line" data-testid="badge-replace-target">
-                    {item().sourceType} -&gt; {item().terminalType}
-                  </p>
+                  <Show when={item().hops.length > 0}>
+                    <p class="badge-popover-line" data-testid="badge-replace-target">
+                      {message('conversion.target', { name: info().targetName! })}
+                    </p>
+                  </Show>
                   <For each={item().hops}>{(hop) => (
                     <Show when={hop.rule.note}>{(note) => <p class="badge-popover-line">{note()}</p>}</Show>
                   )}</For>
                   <For each={item().diagnostics}>{(entry) => <p class="badge-popover-line">{entry.message}</p>}</For>
                   <Show when={item().hops.length > 0 && props.onApplyReplacement}>
                     <ProductButton icon={Check} size="compact" data-testid="badge-apply-replacement"
-                      onMouseDown={(event) => { event.preventDefault(); props.onApplyReplacement?.(props.anchor.nodeId) }}>
-                      {message('problems.migration.apply')}
+                      onClick={() => props.onApplyReplacement?.(props.anchor.nodeId)}>
+                      {message('conversion.convert')}
                     </ProductButton>
                   </Show>
                 </>
               )}</Show>
-              <Show
-                when={info().pointer}
-                fallback={<p class="badge-popover-line">No successor is declared.</p>}
-              >
-                {(ptr) => (
-                  <p class="badge-popover-line" data-testid="badge-replace-pointer">
-                    Successor: '{ptr().terminal}'
-                    {ptr().path.length > 1 ? ` (via ${ptr().path.slice(0, -1).join(' -> ')})` : ''}
-                    {ptr().status === 'dangling'
-                      ? ' - not installed here'
-                      : ptr().status !== 'ok'
-                        ? ' - successor chain is unresolved'
-                        : ''}{' '}
-                    - no automatic migration.
-                  </p>
-                )}
+              <Show when={props.anchor.badge.id === 'core.deprecated'}>
+                <p class="badge-popover-line" data-testid="badge-replace-pointer">
+                  {info().pointer === undefined ? message('conversion.noReplacement')
+                    : message(info().pointer!.status === 'dangling' ? 'conversion.notInstalled' : 'conversion.manual', { name: info().pointerName! })}
+                </p>
               </Show>
             </>
           )}
