@@ -105,6 +105,7 @@ async function editField(page: Page, nodeId: string, inputId: string, value: str
   await expect(editor).toBeVisible()
   await editor.fill(value)
   await editor.press('Enter')
+  await expect(editor).toHaveCount(0)
 }
 
 /** Put the only node of the shown graph in a new subgraph; return the subgraph node's id. */
@@ -115,6 +116,9 @@ async function extractOnlyNode(page: Page): Promise<string> {
   const before = Object.keys((await activeDoc(page)).graphs).length
   await page.keyboard.press('Control+Shift+E')
   await expect.poll(async () => Object.keys((await activeDoc(page)).graphs).length).toBe(before + 1)
+  const doc = await activeDoc(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id)))
+    .toEqual(Object.keys(doc.graphs[doc.root]!.nodes))
   return onlyNodeId(page)
 }
 
@@ -201,6 +205,7 @@ test('the layers task: add, close, forward through two subgraphs, add and edit o
     const add = await rowPoint(page, 'layers', { kind: 'growth' })
     await page.mouse.click(add.x, add.y)
     await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nodes['layers']!.dynamic?.['layers']?.members).toHaveLength(i + 1)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'layers')!.node.dynamic?.['layers']?.members)).toHaveLength(i + 1)
   }
   expect((await activeDoc(page)).graphs['g0']!.nodes['layers']!.dynamic?.['layers']?.members).toEqual(['1', '2', '3'])
   await editField(page, 'layers', 'layers.1.name', 'base')
