@@ -372,7 +372,7 @@ it('keeps the project name from the stopped first frame until the engine is read
   expect(host.querySelector('[data-testid="engine-banner"]')).toBeNull()
   expect(host.querySelector('[data-testid="engine-start"]')).not.toBeNull()
   active.supervisor.set({ protocol: 1, state: 'starting', progress: { done: 2, total: 5 } })
-  expect(host.querySelector('[data-testid="engine-run-control"]')?.textContent).toContain('Starting40%')
+  expect(host.querySelector('[data-testid="engine-run-control"]')?.textContent).toContain('Starting...40%')
   active.supervisor.set({ protocol: 1, state: 'ready' })
   expect(host.querySelector('[data-testid="engine-start"]')).toBeNull()
   expect(host.querySelector('[data-testid="queue-button"]')).toBeNull()
