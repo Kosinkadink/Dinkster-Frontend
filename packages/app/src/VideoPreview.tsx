@@ -408,8 +408,19 @@ export function VideoPreview(props: {
       setShownFrame(undefined)
       setColor(result.colorTransform)
       setPlaybackColor(result.colorTransform)
-    } catch {
-      if (request === selection) setError(index + 1)
+    } catch (error) {
+      if (request !== selection) return
+      if (error instanceof Error && 'videoNotice' in error && typeof error.videoNotice === 'string') {
+        if (selectedUrl) URL.revokeObjectURL(selectedUrl)
+        selectedUrl = undefined
+        setSrc(undefined)
+        setMime(undefined)
+        setInspection({ index, count: source.count, canSelectFrame: false, notice: error.videoNotice,
+          request: source.request, select: source.select, ...(source.poster === undefined ? {} : { poster: source.poster }) })
+        setPosition(0)
+        setInspecting(false)
+        setShownFrame(undefined)
+      } else setError(index + 1)
     } finally {
       if (request === selection) setBusy(false)
       if (selectionRequest === controller) selectionRequest = undefined
@@ -430,7 +441,7 @@ export function VideoPreview(props: {
     queueMicrotask(() => props.onActiveChange?.(false))
   })
   return (
-    <div class="video-preview" data-unavailable={unavailable()} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
+    <div class="video-preview" data-unavailable={unavailable()} data-poster={mime()?.startsWith('image/') === true} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
       onPointerEnter={() => void showThumbs()} onPointerLeave={() => setHovering(false)}
       onFocusIn={() => { focused = true; void showThumbs(); props.onActiveChange?.(true) }}
       onFocusOut={(event) => {
@@ -447,7 +458,14 @@ export function VideoPreview(props: {
           event.preventDefault(); event.stopPropagation(); void select((inspection()?.index ?? 0) + (event.key === 'ArrowLeft' ? -1 : 1))
         }
       }}>
-      <Show when={!unavailable()} fallback={<ProductNotice tone="error">{message('videoPreview.cannotPlay')}</ProductNotice>}>
+      <Show when={!unavailable()} fallback={<>
+        <Show when={mime()?.startsWith('image/') === true && src()}>{(poster) =>
+          <div class="video-preview-picture"><ProductImage place="viewer" src={poster()} alt={props.ariaLabel ?? message('videoPreview.preview')} /></div>
+        }</Show>
+        <ProductNotice tone={inspection()?.notice === undefined ? 'error' : 'info'}>{message(inspection()?.notice === undefined
+          ? 'videoPreview.cannotPlay'
+          : mime()?.startsWith('image/') === true && src() ? 'videoPreview.stillFrame' : 'videoPreview.cannotPreview')}</ProductNotice>
+      </>}>
       <div class="video-preview-picture">
           <ProductImage place="viewer" src={src()} alt={props.ariaLabel ?? message('videoPreview.preview')} fallback={null}
             testId={props.appView ? 'app-preview-video' : undefined}

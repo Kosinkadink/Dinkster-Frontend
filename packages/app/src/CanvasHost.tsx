@@ -4151,6 +4151,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     createEffect(() => renderer.setTypeDisplayNames((registry() ?? keptRegistry())?.typeDisplayNames))
     createEffect(() => renderer.setRenamingNode(nodePrompt()?.nodeId))
     createEffect(() => renderer.setRenamingNetLabel(netPrompt()?.labelSceneId))
+    createEffect(() => renderer.setVideoPreviewPlayers(Object.fromEntries(
+      visibleMediaPreviewIds().flatMap((id) => {
+        const item = mediaPreviewById().get(id)
+        return item?.media.kind === 'video' && !item.loading &&
+          mediaScreenRect(item.node, item.preview, editorViewport(), canvasClientRect(), item.paintScale) !== undefined
+          ? [[id, true as const]] : []
+      }),
+    )))
     // A picture whose heading controls are mounted shows its count and size there.
     // So does a video or a sound whose player is mounted, with its facts and Download.
     createEffect(() => renderer.setPreviewHeadingControls(Object.fromEntries([
@@ -4874,7 +4882,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ? tab.store.doc.graphs[editGraphId]?.nodes[editTarget.nodeId]
         : undefined
       const menuRegistry = registry()
-      const menuResolve = menuRegistry ? documentResolver(tab.store.doc, menuRegistry.resolve) : undefined
+      const menuResolve = menuRegistry ? documentResolver(tab.store.doc, props.app.resolverWithVirtualNodes(menuRegistry.resolve)) : undefined
       const targetSchema = targetNode ? menuResolve?.(targetNode.type) : undefined
       const previewCapable = previewCapabilityOf(menuResolve)
       const ctx = canvasMenuContext({
@@ -8117,7 +8125,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : undefined
       const currentDiagnostics = composeCanvasProblemDiagnostics({
         owned: problems().filter((diagnostic) =>
-          (diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation' || diagnostic.origin === 'import' || diagnostic.code === 'schema.unreadableNode'))),
+          (diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation' || diagnostic.origin === 'import' || diagnostic.code === 'schema.unreadableNode' || diagnostic.data?.['conversionDecline'] !== undefined))),
         scene: instanceDiagnostics(),
         ...(tab.execution && exec?.artifact !== undefined ? { artifact: exec.artifact.diagnostics } : {}),
         ...(exec === undefined ? {} : { execution: executionProblemDiagnostics(exec) }),

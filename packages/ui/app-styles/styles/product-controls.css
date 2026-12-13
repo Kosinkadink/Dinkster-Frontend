@@ -2,6 +2,8 @@
 
 .product-empty-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dinkster-space-8); width: fit-content; max-width: 100%; min-width: 0; align-self: start; justify-self: start; }
 .product-empty-state > .dinkster-description { margin: 0; }
+.product-empty-state[data-tone='loading'] { width: 100%; }
+.product-empty-state > [data-message-copy]:has(> .dinkster-loading) { flex: 1; min-width: 0; }
 
 .product-list-row { display: grid; min-width: 0; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--dinkster-space-8); padding: var(--dinkster-space-8) var(--dinkster-space-12); border-bottom: 1px solid var(--dinkster-border-subtle); }
 .product-list-row.selected { color: var(--dinkster-text-on-selected); background: var(--dinkster-surface-selected); }

@@ -351,6 +351,28 @@ describe('pairing', () => {
     }
   })
 
+  it('replaces a failed note placeholder but keeps a stale answer above its retry line', () => {
+    const schema = schemaOf([
+      { kind: 'note', id: 'count', text: { lookup: 'pack.count', args: [] }, unknown: 'Counting...' },
+      widget('after'),
+    ])
+    for (const kept of [false, true]) {
+      const elaborated = elaborateInterface(schema, nodeData, EMPTY_CONNECTIVITY, {
+        lookupAnswers: () => kept
+          ? { state: 'stale', answer: '17 choices', reason: 'failed' }
+          : { state: 'unavailable', reason: 'failed' },
+      })
+      const layout = layoutNode(schema, nodeData, defaultTokens, measure, widgetMeasure, { elaborated })
+      const note = layout.rows.find(row => row.kind === 'note')!
+      expect(note.kind).toBe('note')
+      if (note.kind !== 'note') throw new Error('Expected the lookup note')
+      expect(note.lookup?.tone).toBe('warning')
+      expect(note.height).toBe(defaultTokens.rowHeight * (kept ? 2 : 1))
+      if (kept) expect(note.text).toBe('17 choices')
+      expect(layout.rows.find(row => row.kind === 'widget')!.y).toBe(note.y + note.height)
+    }
+  })
+
   it('splits a Row of only buttons evenly and keeps an icon button square beside a field', () => {
     const button = (id: string, label: string): ButtonSpec => ({ kind: 'button', id, label, steps: [] })
     const layout = doLayout([{ kind: 'row', rows: [button('a', 'Import a long sheet name'), button('b', 'Go'), button('c', 'Export')] }])

@@ -1,0 +1,325 @@
+{
+  "id": "a207a7a9-8057-4576-b4d7-364e1eb455bd",
+  "revision": 0,
+  "last_node_id": 4,
+  "last_link_id": 3,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "ModelMergeMOSSImage",
+      "pos": [
+        450,
+        100
+      ],
+      "size": [
+        310,
+        1278
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model1",
+          "type": "MODEL",
+          "link": 1
+        },
+        {
+          "name": "model2",
+          "type": "MODEL",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            3
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelMergeMOSSImage"
+      },
+      "widgets_values": [
+        0.01,
+        0.08,
+        0.15,
+        0.22,
+        0.29,
+        0.36,
+        0.43,
+        0.5,
+        0.57,
+        0.64,
+        0.71,
+        0.78,
+        0.85,
+        0.92,
+        0.99,
+        0.07,
+        0.14,
+        0.21,
+        0.28,
+        0.35,
+        0.42,
+        0.49,
+        0.56,
+        0.63,
+        0.7,
+        0.77,
+        0.84,
+        0.91,
+        0.98,
+        0.06,
+        0.13,
+        0.2,
+        0.27,
+        0.34,
+        0.41,
+        0.48,
+        0.55,
+        0.62,
+        0.69,
+        0.76,
+        0.83,
+        0.9,
+        0.97,
+        0.05,
+        0.12,
+        0.19,
+        0.26,
+        0.33,
+        0.4,
+        0.47,
+        0.54
+      ],
+      "widgets_values_named": {
+        "video_embedder.": 0.01,
+        "text_embedder.proj.": 0.08,
+        "text_embedder.blocks.0.": 0.15,
+        "text_embedder.blocks.1.": 0.22,
+        "time_embedding.": 0.29,
+        "shared_block_modulation.": 0.36,
+        "layers.0.": 0.43,
+        "layers.1.": 0.5,
+        "layers.2.": 0.57,
+        "layers.3.": 0.64,
+        "layers.4.": 0.71,
+        "layers.5.": 0.78,
+        "layers.6.": 0.85,
+        "layers.7.": 0.92,
+        "layers.8.": 0.99,
+        "layers.9.": 0.07,
+        "layers.10.": 0.14,
+        "layers.11.": 0.21,
+        "layers.12.": 0.28,
+        "layers.13.": 0.35,
+        "layers.14.": 0.42,
+        "layers.15.": 0.49,
+        "layers.16.": 0.56,
+        "layers.17.": 0.63,
+        "layers.18.": 0.7,
+        "layers.19.": 0.77,
+        "layers.20.": 0.84,
+        "layers.21.": 0.91,
+        "layers.22.": 0.98,
+        "layers.23.": 0.06,
+        "layers.24.": 0.13,
+        "layers.25.": 0.2,
+        "layers.26.": 0.27,
+        "layers.27.": 0.34,
+        "layers.28.": 0.41,
+        "layers.29.": 0.48,
+        "layers.30.": 0.55,
+        "layers.31.": 0.62,
+        "layers.32.": 0.69,
+        "layers.33.": 0.76,
+        "layers.34.": 0.83,
+        "layers.35.": 0.9,
+        "layers.36.": 0.97,
+        "layers.37.": 0.05,
+        "layers.38.": 0.12,
+        "layers.39.": 0.19,
+        "layers.40.": 0.26,
+        "layers.41.": 0.33,
+        "final_norm_video.": 0.4,
+        "final_linear_video.": 0.47,
+        "video_head_modulation.": 0.54
+      }
+    },
+    {
+      "id": 2,
+      "type": "ModelMergeSimple",
+      "pos": [
+        20,
+        100
+      ],
+      "size": [
+        270,
+        78
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model1",
+          "type": "MODEL",
+          "link": null
+        },
+        {
+          "name": "model2",
+          "type": "MODEL",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelMergeSimple"
+      },
+      "widgets_values": [
+        1
+      ],
+      "widgets_values_named": {
+        "ratio": 1
+      }
+    },
+    {
+      "id": 3,
+      "type": "ModelMergeSimple",
+      "pos": [
+        20,
+        270
+      ],
+      "size": [
+        270,
+        78
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model1",
+          "type": "MODEL",
+          "link": null
+        },
+        {
+          "name": "model2",
+          "type": "MODEL",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            2
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelMergeSimple"
+      },
+      "widgets_values": [
+        1
+      ],
+      "widgets_values_named": {
+        "ratio": 1
+      }
+    },
+    {
+      "id": 4,
+      "type": "ModelMergeSimple",
+      "pos": [
+        900,
+        100
+      ],
+      "size": [
+        270,
+        78
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model1",
+          "type": "MODEL",
+          "link": 3
+        },
+        {
+          "name": "model2",
+          "type": "MODEL",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelMergeSimple"
+      },
+      "widgets_values": [
+        1
+      ],
+      "widgets_values_named": {
+        "ratio": 1
+      }
+    }
+  ],
+  "links": [
+    [
+      1,
+      2,
+      0,
+      1,
+      0,
+      "MODEL"
+    ],
+    [
+      2,
+      3,
+      0,
+      1,
+      1,
+      "MODEL"
+    ],
+    [
+      3,
+      1,
+      0,
+      4,
+      0,
+      "MODEL"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.9,
+      "offset": [
+        416,
+        110
+      ]
+    },
+    "frontendVersion": "1.60.3"
+  },
+  "version": 0.4
+}

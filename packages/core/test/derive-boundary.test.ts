@@ -27,6 +27,7 @@ import { lifecycleCanonicalHash, lifecycleFlattenFingerprint, lifecycleSelection
 import { planFlattenOccurrenceTopology } from '../src/compile/effective-topology.js'
 import { occurrenceDynamicView } from '../src/compile/occurrence-view.js'
 import { buildGraphConnectivity } from '../src/schema/elaborate.js'
+import { countWork } from '../src/work-counts.js'
 
 /** Build a GraphDef from a plain literal (branded ids make literals noisy). */
 const asDef = (d: unknown): GraphDef => d as GraphDef
@@ -1413,7 +1414,11 @@ describe('derivation failures produce diagnostics, never partial schemas', () =>
   })
 })
 
-describe('Boundary sample acceptance compilation', () => {
+// One scenario performs up to 68 full compilations, including serialized reloads
+// and undo/redo after each edit. The slowest measured full-suite case took
+// 6332 ms on two X570 CPUs; 20 seconds preserves over 3x scheduling margin.
+// The work-count regression below bounds product work independently of time.
+describe('Boundary sample acceptance compilation', { timeout: 20_000 }, () => {
   // Let worker progress messages drain between synchronous compilation scenarios.
   afterEach(() => setImmediate())
 
@@ -1426,6 +1431,13 @@ describe('Boundary sample acceptance compilation', () => {
   }
   const storeFor = (doc: WorkflowDocument) => new DocumentStore(doc, coreCommandRegistry(), 200, undefined,
     () => ({ kind: 'initial', schemaResolverFor: (current) => documentResolver(current, resolveBoundarySample) }))
+  it('bounds interface work while compiling independent nested construct instances', () => {
+    const { result, counts } = countWork(() => prompt(boundarySample(2)))
+    expect(result['first.detail.sample']!.inputs).toMatchObject({ strength: 0.2, count: 3 })
+    expect(result['second.detail.sample']!.inputs).toMatchObject({ strength: 0.8, count: 2, 'mode.text': 'second text' })
+    // Six promoted constructs share each node's final state; they need no separate interface walks.
+    expect(counts.interfaceRequests).toBeLessThanOrEqual(30)
+  })
   it('keeps a broken middle binding inert without blocking or changing unrelated rows', () => {
     const doc = boundarySample(2)
     const store = storeFor({ ...doc, graphs: { ...doc.graphs, detail: { ...doc.graphs.detail!, keepUnusedPins: true } } })

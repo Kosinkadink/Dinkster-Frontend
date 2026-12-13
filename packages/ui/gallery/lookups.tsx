@@ -32,7 +32,7 @@ import {
   registerCoreWidgets,
   widgetRegistrationDoors,
 } from '@dinkster/widgets'
-import { CanvasSidePart, ProductLink, ProductSection, ProductScrollbar } from '../src/index.js'
+import { CanvasSidePart, ProductLink, ProductLoading, ProductSection, ProductScrollbar } from '../src/index.js'
 
 const NODE_WIDTH = 300
 const MARGIN = 16
@@ -103,7 +103,7 @@ const noteExamples: readonly Example[] = [
   {
     id: 'stale',
     title: 'Stale, same arguments',
-    caption: 'A refresh failed: the earlier answer for sd stays, with Could not refresh and Try again under it.',
+    caption: 'A refresh failed: the earlier answer for sd stays, with Could not refresh and Retry under it.',
     held: { ...readyFor('sd'), [key('lora_count', 'sd')]: { state: 'stale', answer: '12 LoRAs in sd.', reason: 'failed' } },
   },
   {
@@ -115,7 +115,7 @@ const noteExamples: readonly Example[] = [
   {
     id: 'waiting',
     title: 'Waiting for a wired input',
-    caption: 'category comes from a wire, so its value is not known: nothing is called, and there is no Try again.',
+    caption: 'category comes from a wire, so its value is not known: nothing is called, and there is no Retry.',
     wired: true,
     held: {},
   },
@@ -135,20 +135,20 @@ const noteExamples: readonly Example[] = [
   {
     id: 'offline',
     title: 'Backend not connected',
-    caption: 'The call could not reach the backend: Offline, with Try again.',
+    caption: 'The call could not reach the backend: Offline, with Retry.',
     held: { [key('lora_count', 'sd')]: { state: 'unavailable', reason: 'offline' } },
   },
   {
     id: 'file',
     title: 'File not checked yet',
-    caption: 'A lookup that reads a local file waits until the host has checked it. No Try again.',
+    caption: 'A lookup that reads a local file waits until the host has checked it. No Retry.',
     held: { [key('lora_count', 'sd')]: { state: 'unavailable', reason: 'file-unchecked' } },
   },
   { id: 'off', title: 'Search or registry preview', caption: 'Lookups are off in previews: no calls, and the note says so.', held: 'off' },
   {
     id: 'wrong-shape',
     title: 'Wrong shape',
-    caption: 'The lookup answered a number where the note needs text: unavailable, with Try again. Nothing is repaired.',
+    caption: 'The lookup answered a number where the note needs text: unavailable, with Retry. Nothing is repaired.',
     held: { [key('lora_count', 'sd')]: { state: 'ready', answer: 12 } },
   },
 ]
@@ -185,7 +185,7 @@ interface RangeExample {
 }
 
 const rangeExamples: readonly RangeExample[] = [
-  { id: 'range-loading', title: 'Loading', caption: 'The range line has the spinner and says loading. Any number is accepted meanwhile.', row: 'strength', held: {} },
+  { id: 'range-loading', title: 'Loading', caption: 'The range line says loading... in quiet text. Any number is accepted meanwhile.', row: 'strength', held: {} },
   { id: 'range-ready', title: 'Ready', caption: 'The range line shows the numbers, as for any number.', row: 'strength', held: readyFor('sd') },
   {
     id: 'range-stale',
@@ -354,10 +354,9 @@ function RangeExampleView(props: { example: RangeExample }) {
             key: t(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
             value: (
               <>
-                <Show when={fact.busy === true}>
-                  <span class="dinkster-spinner dinkster-canvas-side-spinner" aria-hidden="true" />
+                <Show when={fact.busy === true} fallback={fact.text}>
+                  <ProductLoading presentation="value" label={fact.text} />
                 </Show>
-                {fact.text}
                 <Show when={fact.note}>{(note) => <span class="dinkster-canvas-side-note">{note()}</span>}</Show>
               </>
             ),

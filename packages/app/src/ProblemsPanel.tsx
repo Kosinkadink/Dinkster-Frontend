@@ -20,7 +20,7 @@ import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
 import { isNativeProjectBackend, isProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { copyText, ProductActionInfo, ProductButton as SharedButton, ProductCommandBlock, ProductLoading, ProductProblems, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
+import { copyText, ProductActionInfo, ProductButton as SharedButton, ProductCommandBlock, ProductDisclosure, ProductLoading, ProductProblems, ProductRetryButton, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
 import { packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
@@ -333,7 +333,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     if (tab === undefined) { fieldWorker.dispose(); return undefined }
     const registry = props.app.registryForTab(tab)
     const input = { document: tab.store.doc, schemas: registry?.schemas ?? emptySchemas,
-      typeAcceptance: registry?.resolve.typeAcceptance?.(), groups: groups().map((group) => ({
+      typeAcceptance: registry?.resolve.typeAcceptance?.(), groups: groups().map(({ members: _members, ...group }) => ({
         ...group,
         lines: group.lines.map((line) => {
           // Ownership belongs to the page; Symbol owners cannot cross a worker boundary.
@@ -403,11 +403,13 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       const where = path.length > 0 ? path : group.graphId === doc.root || graphName === undefined ? [] : [graphName]
       const context = where.length === 0 ? undefined : messageParts(...where.flatMap((part, index) => index === 0 ? [part] : [' / ', part]))
       const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
-      // A node with no title and no readable definition is named only by its type id, which Problems never shows.
+      const importedName = group.lines.map((line) => line.diagnostic.data?.['nodeName']).find((name) => typeof name === 'string')
       const definition = node === undefined ? undefined : subgraphDefIdOf(node.type)
-      const name = definition === undefined ? node?.title || field?.name || unreadable?.displayName
+      const name = group.members !== undefined ? message('problems.nodes', { count: group.members.length })
+        : definition === undefined ? node?.title || field?.name || unreadable?.displayName || importedName
         : doc.graphs[definition]?.name || field?.name
       return { key: group.key, ...(group.category === undefined ? {} : { group: group.category }),
+        ...(group.members === undefined ? {} : { count: group.members.length }),
         title: name === undefined ? message(node === undefined ? 'problems.scope.workflow' : 'executionLog.field.node')
           : definition === undefined ? name : [messageName('subgraph', name)],
         ...(context === undefined ? {} : { context: tNames('problems.inGroup', { group: context }) }),
@@ -418,6 +420,32 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     if (diagnostic === undefined || group.nodeId === undefined) return diagnostic
     return { ...diagnostic, anchor: { ...diagnostic.anchor,
       occurrence: { instancePath: (group.instancePath ?? []).map(asNodeId), node: asNodeId(group.nodeId) } } }
+  }
+  const [conversionNodesOpen, setConversionNodesOpen] = createSignal(false)
+  createEffect(() => { activeTabId(); setConversionNodesOpen(false) })
+  const conversionDetails = (block: ProductProblemBlock) => {
+    const group = () => groups().find((candidate) => candidate.key === block.key)
+    const unavailable = () => group()?.lines.some((line) => line.diagnostic.code === 'schema.unresolvedType' &&
+      (line.diagnostic.data?.['conversionDecline'] as { kind?: string } | undefined)?.kind === 'registryUnavailable')
+    return <Show when={unavailable()}><Show keyed when={tabs().find((tab) => tab.id === activeTabId())}>{(tab) => {
+      const backend = props.app.backendForTab(tab)
+      const pending = useSignal(backend.comfyTranslationsLoading)
+      return <div class="dinkster-problem-details">
+        <ProductRetryButton pending={pending()} disabled={isReadOnlyTab(tab)}
+          onClick={() => props.app.retryComfyTranslations(backend)} />
+        <Show when={group()?.members}>{(members) => <ProductDisclosure open={conversionNodesOpen()} onToggle={setConversionNodesOpen}
+          title={message('problems.showNodes', { count: members().length })}>
+          <For each={members()}>{(member) => {
+            const node = member.nodeId === undefined ? undefined : tab.store.doc.graphs[member.graphId]?.nodes[member.nodeId]
+            const name = node?.title || member.lines[0]?.diagnostic.data?.['nodeName'] || message('executionLog.field.node')
+            return <SharedButton density="panel" onClick={() => {
+              const diagnostic = diagnosticFor(member)
+              if (diagnostic !== undefined) activateProblem(props.app, diagnostic)
+            }}>{String(name)}</SharedButton>
+          }}</For>
+        </ProductDisclosure>}</Show>
+      </div>
+    }}</Show></Show>
   }
   const fixAll = () => {
     if (blocks().length === 0 || missingPacks().length > 0) return undefined
@@ -486,7 +514,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         ]}
         blocks={allBlocks()} fixAll={fixAll()}
         groupDetails={(group) => <Show when={group.key === 'packs' && install()?.managed && install()?.pack === undefined}>{installationDetails()}</Show>}
-        details={(block) => <Show when={install()?.managed && block.key === `pack:${install()?.pack}`}>{installationDetails()}</Show>}
+        details={(block) => <>{conversionDetails(block)}<Show when={install()?.managed && block.key === `pack:${install()?.pack}`}>{installationDetails()}</Show></>}
         reveal={reveal()} onReveal={() => props.app.problemReveal.set(undefined)}
         onActivate={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)

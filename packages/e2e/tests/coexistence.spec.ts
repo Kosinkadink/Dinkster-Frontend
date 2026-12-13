@@ -153,7 +153,8 @@ test.beforeEach(async ({ page }) => {
   await openCoexistenceWorkflow(page)
   await page.waitForFunction(() => {
     const tab = window.__dinksterTest!.app.activeTab()
-    return tab?.store.doc.lineage === 'coexistence-e2e' && 'status' in tab.store
+    return tab?.store.doc.lineage === 'coexistence-e2e' && 'status' in tab.store &&
+      window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'inst')
   })
 })
 
