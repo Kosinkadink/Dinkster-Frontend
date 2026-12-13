@@ -1,6 +1,9 @@
 import { Show, createSignal } from 'solid-js'
+import Folder from 'lucide-solid/icons/folder'
 import {
   ProductButton,
+  ProductField,
+  ProductFolderPath,
   ProductFolderDialog,
   ProductFolderError,
   type ProductFolderListing,
@@ -56,13 +59,22 @@ export function FolderBrowserGallery() {
   }
   return (
     <>
-      <ProductButton onClick={() => setOpen(true)}>Choose folder</ProductButton>
+      <ProductField label="Folder">
+        {(attributes) => (
+          <div class="dinkster-actions">
+            <ProductFolderPath id={attributes.id} value={chosen()} />
+            <ProductButton icon={Folder} onClick={() => setOpen(true)}>
+              Choose folder
+            </ProductButton>
+          </div>
+        )}
+      </ProductField>
       <output aria-label="Chosen folder">{chosen()}</output>
       <Show when={open()}>
         <ProductFolderDialog
           initialPath="/home/sam/dinkster"
           places={[
-            { path: '/home/sam', label: 'Home' },
+            { path: '/home', label: 'Home', freeBytes: 170 * 1024 ** 3 },
             { path: '/', label: '/', freeBytes: 38 * 1024 ** 3 },
             {
               path: '/mnt/fast',

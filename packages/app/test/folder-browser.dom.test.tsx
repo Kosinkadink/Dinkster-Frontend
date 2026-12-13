@@ -30,8 +30,20 @@ const button = (name: string) =>
   [...document.querySelectorAll('button')].find(
     (node) => node.textContent === name,
   )!
-const field = (name: string) =>
-  document.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)!
+const field = (name: string) => {
+  if (
+    name === 'Folder path' &&
+    !document.querySelector('input[aria-label="Folder path"]')
+  )
+    document
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="Type a folder path"]',
+      )
+      ?.click()
+  return document.querySelector<HTMLInputElement>(
+    `input[aria-label="${name}"]`,
+  )!
+}
 const key = (element: HTMLElement, value: string) =>
   element.dispatchEvent(
     new KeyboardEvent('keydown', {
@@ -91,13 +103,13 @@ it('waits for the initial folder answer, keeps its slow sign visible, and retain
   expect(button('models')).toBeUndefined()
   await vi.advanceTimersByTimeAsync(1)
   expect(document.querySelector('[role="status"]')).toBeNull()
-  const path = field('Folder path')
-  expect(path.value).toBe('/home')
+  expect(document.querySelector('input[aria-label="Folder path"]')).toBeNull()
+  expect(field('Folder path').value).toBe('/home')
   const row = button('models')
   row.click()
   await vi.advanceTimersByTimeAsync(1000)
   expect(button('models')).toBe(row)
-  expect(field('Folder path')).toBe(path)
+  expect(field('Folder path').value).toBe('/home')
   expect(document.querySelector('[role="status"]')).toBeNull()
   failure(new ProductFolderError('cannot-open'))
   await settle()
@@ -108,8 +120,7 @@ it('waits for the initial folder answer, keeps its slow sign visible, and retain
   await enter('Folder path', '/empty')
   answer({ path: '/empty', parent: '/', folders: [] })
   await settle()
-  expect(field('Folder path')).toBe(path)
-  expect(path.value).toBe('/empty')
+  expect(field('Folder path').value).toBe('/empty')
   expect(document.body.textContent).toContain('No folders here.')
   expect(document.querySelector('[role="alert"]')).toBeNull()
 
@@ -213,7 +224,7 @@ it('reopens known folders immediately, refreshes unchanged rows in place, and is
   const row = button('models')
   expect(row).toBeDefined()
   expect(field('Folder path').value).toBe('/home')
-  expect(button('Choose this folder').disabled).toBe(false)
+  expect(button('Choose "home"').disabled).toBe(false)
   await vi.advanceTimersByTimeAsync(600)
   expect(document.querySelector('[role="status"]')).toBeNull()
   answer({
@@ -247,7 +258,7 @@ it('reopens known folders immediately, refreshes unchanged rows in place, and is
   dispose?.()
   mount('/disk')
   expect(document.body.textContent).toContain('No folders here.')
-  expect(button('Choose this folder').disabled).toBe(false)
+  expect(button('Choose "disk"').disabled).toBe(false)
   button('New folder').click()
   await enter('Folder name', 'renders')
   await vi.advanceTimersByTimeAsync(0)
@@ -255,7 +266,7 @@ it('reopens known folders immediately, refreshes unchanged rows in place, and is
   dispose?.()
   mount('/disk')
   expect(document.body.textContent).not.toContain('No folders here.')
-  expect(button('Choose this folder').disabled).toBe(true)
+  expect(button('Choose ""').disabled).toBe(true)
 })
 
 it('navigates folders and typed paths, retains the shown folder on failure, and chooses the created folder', async () => {
@@ -324,8 +335,8 @@ it('navigates folders and typed paths, retains the shown folder on failure, and 
     'This folder does not exist.',
   )
   expect(field('Folder path').value).toBe('/missing')
-  expect(button('Choose this folder').disabled).toBe(false)
-  button('Choose this folder').click()
+  expect(button('Choose "disk"').disabled).toBe(false)
+  button('Choose "disk"').click()
   expect(chosen).toBeUndefined()
   expect(button('renders')).toBeDefined()
   await enter('Folder path', '/private')
@@ -336,7 +347,7 @@ it('navigates folders and typed paths, retains the shown folder on failure, and 
   field('Folder path').value = '/disk'
   field('Folder path').dispatchEvent(new Event('input', { bubbles: true }))
   expect(document.querySelector('[role="alert"]')).toBeNull()
-  expect(button('Choose this folder').disabled).toBe(false)
+  expect(button('Choose "disk"').disabled).toBe(false)
   button('New folder').click()
   await settle()
   expect(document.activeElement).toBe(field('Folder name'))
@@ -352,7 +363,7 @@ it('navigates folders and typed paths, retains the shown folder on failure, and 
   await enter('Folder name', 'new renders')
   expect(field('Folder path').value).toBe('/disk/new renders')
   expect(field('Folder name')).toBeNull()
-  button('Choose this folder').click()
+  button('Choose "new renders"').click()
   expect(chosen).toBe('/disk/new renders')
 })
 
@@ -443,7 +454,7 @@ it('uses the agreed browser routes and returns the created canonical folder to t
   await vi.waitFor(() =>
     expect(field('Folder path').value).toBe('/home/renders'),
   )
-  button('Choose this folder').click()
+  button('Choose "renders"').click()
   await vi.waitFor(() =>
     expect(field('Destination').value).toBe('/home/renders'),
   )
@@ -498,15 +509,11 @@ it('waits for folder capability before publishing grant controls and distinguish
   expect(button('Choose folder')).toBeUndefined()
   expect(button('Grant folder')).toBeUndefined()
   expect(document.body.textContent).toContain('Checking folders...')
-  pending
-    .shift()!
-    .resolve(
-      Response.json({
-        places: [
-          { kind: 'home', name: 'Home', path: '/home', freeBytes: null },
-        ],
-      }),
-    )
+  pending.shift()!.resolve(
+    Response.json({
+      places: [{ kind: 'home', name: 'Home', path: '/home', freeBytes: null }],
+    }),
+  )
   await vi.waitFor(() => expect(button('Choose folder')).toBeDefined())
   expect(document.querySelector('#desktop-mount-path')).toBeNull()
 
@@ -532,13 +539,17 @@ it('waits for folder capability before publishing grant controls and distinguish
     .shift()!
     .resolve(Response.json({ message: '/private/detail' }, { status: 503 }))
   await vi.waitFor(() =>
-    expect(document.querySelector('button[aria-label="Try again"]')).not.toBeNull(),
+    expect(
+      document.querySelector('button[aria-label="Try again"]'),
+    ).not.toBeNull(),
   )
   expect(document.querySelector('#folder-purpose')).not.toBeNull()
   expect(document.querySelector('#desktop-mount-path')).toBeNull()
   expect(document.body.textContent).toContain('Could not check folders')
   expect(document.body.textContent).not.toContain('/private/detail')
-  document.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!.click()
+  document
+    .querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!
+    .click()
   await vi.waitFor(() => expect(pending).toHaveLength(1))
   pending
     .shift()!
@@ -579,17 +590,23 @@ it('keeps ProductFolderDialog initial listing failure inside the list area with 
     document.body,
   )
   await vi.waitFor(() =>
-    expect(document.querySelector('.dinkster-folder-list')?.textContent).toContain(
-      'Cannot open this folder.',
-    ),
+    expect(
+      document.querySelector('.dinkster-folder-list')?.textContent,
+    ).toContain('Cannot open this folder.'),
   )
-  expect(document.querySelector('.dinkster-folder-dialog > .dinkster-field-error')).toBeNull()
-  const retry = [...document.querySelectorAll('.dinkster-folder-list button')].find(
-    (entry) => entry.textContent?.trim() === 'Try again',
-  ) as HTMLButtonElement | undefined
+  expect(
+    document.querySelector('.dinkster-folder-dialog > .dinkster-field-error'),
+  ).toBeNull()
+  const retry = [
+    ...document.querySelectorAll('.dinkster-folder-list button'),
+  ].find((entry) => entry.textContent?.trim() === 'Try again') as
+    | HTMLButtonElement
+    | undefined
   expect(retry).toBeDefined()
   retry!.click()
   await vi.waitFor(() =>
-    expect(document.querySelector('.dinkster-folder-list')?.textContent).toContain('projects'),
+    expect(
+      document.querySelector('.dinkster-folder-list')?.textContent,
+    ).toContain('projects'),
   )
 })

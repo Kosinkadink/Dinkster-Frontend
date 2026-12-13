@@ -752,13 +752,30 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-dialog::backdrop { background: var(--dinkster-modal-backdrop); }
 .dinkster-dialog:has(.dinkster-folder-browser) { width: min(var(--dinkster-folder-dialog-max-width), calc(100vw - var(--dinkster-space-32))); }
 .dinkster-folder-browser { display: grid; gap: var(--dinkster-space-12); }
-.dinkster-folder-surface { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: calc(min(280px, 45dvh) + var(--dinkster-input-primary-height) + var(--dinkster-space-24)); min-width: 0; padding: var(--dinkster-space-8); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); }
-.dinkster-folder-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.7fr); align-items: center; gap: var(--dinkster-space-8); }
-.dinkster-folder-bar > .dinkster-select-trigger { width: 100%; }
+.dinkster-folder-layout { display: grid; grid-template-columns: var(--dinkster-folder-places-width) minmax(0, 1fr); gap: var(--dinkster-space-12); }
+.dinkster-folder-places { display: flex; flex-direction: column; min-width: 0; overflow: auto; padding: var(--dinkster-space-8); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-quiet); }
+.dinkster-folder-places > p { margin: 0; padding: var(--dinkster-space-4) var(--dinkster-space-8) var(--dinkster-space-8); }
+.dinkster-dialog .dinkster-folder-places > .dinkster-button { position: relative; flex: none; height: auto; justify-content: flex-start; padding: var(--dinkster-space-8) var(--dinkster-space-12); text-align: left; white-space: nowrap; background: transparent; }
+.dinkster-dialog .dinkster-folder-places > .dinkster-button[aria-current] { background: var(--dinkster-accent-wash); }
+.dinkster-folder-places > .dinkster-button[aria-current]::before { content: ''; position: absolute; inset-block: var(--dinkster-space-8); left: 0; width: var(--dinkster-indicator-width); border-radius: var(--dinkster-radius-small); background: var(--dinkster-accent-foreground); }
+.dinkster-folder-places > .dinkster-button > span { display: grid; gap: var(--dinkster-space-4); }
+.dinkster-folder-places small { color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); }
+.dinkster-folder-places-compact { display: none; }
+.dinkster-folder-surface { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: min(var(--dinkster-folder-browser-height), 55dvh); min-width: 0; }
+.dinkster-folder-bar { display: flex; align-items: center; gap: var(--dinkster-space-8); }
 .dinkster-folder-path { min-width: 0; }
+.dinkster-folder-bar > .dinkster-folder-path { flex: 1; }
 .dinkster-folder-path > .dinkster-input { width: 100%; font-family: var(--dinkster-font-mono); }
+.dinkster-folder-breadcrumbs { display: flex; align-items: center; min-width: 0; overflow: auto; }
+.dinkster-folder-breadcrumbs > .dinkster-button { flex: none; padding-inline: var(--dinkster-space-4); color: var(--dinkster-text-secondary); background: transparent; }
+.dinkster-folder-breadcrumbs > .dinkster-button[aria-current] { color: var(--dinkster-text-primary); font-weight: var(--dinkster-weight-bold); }
+.dinkster-folder-breadcrumbs > .dinkster-icon { flex: none; color: var(--dinkster-text-secondary); }
+.dinkster-folder-value { display: flex; align-items: center; gap: var(--dinkster-space-8); min-width: 0; min-height: var(--dinkster-control-compact-height); }
+.dinkster-actions > .dinkster-folder-value { flex: 1; }
+.dinkster-folder-value > .dinkster-icon { flex: none; color: var(--dinkster-text-secondary); }
+.dinkster-folder-value > .dinkster-path { flex: 1; }
 .dinkster-folder-surface > .dinkster-field-error { grid-row: 2; margin-top: var(--dinkster-space-8); }
-.dinkster-folder-list { grid-row: 3; min-height: 0; overflow: auto; margin-top: var(--dinkster-space-8); }
+.dinkster-folder-list { grid-row: 3; min-height: 0; overflow: auto; margin-top: var(--dinkster-space-8); padding: var(--dinkster-space-8); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-quiet); }
 .dinkster-folder-list:focus-visible { outline: none; }
 .dinkster-folder-list > .dinkster-button { display: flex; justify-content: flex-start; width: 100%; gap: var(--dinkster-space-8); padding-inline: var(--dinkster-space-8); border-color: transparent; border-radius: var(--dinkster-radius-small); background: transparent; text-align: left; }
 .dinkster-folder-list > .dinkster-button:hover:where(:not(:disabled, [aria-disabled='true'])) { background: var(--dinkster-interaction-hover); }
@@ -769,9 +786,11 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-folder-new > .dinkster-input { width: 100%; min-width: 0; }
 .dinkster-folder-footer { display: flex; justify-content: space-between; align-items: center; gap: var(--dinkster-space-8); }
 @media (width < 520px) {
-  .dinkster-folder-surface { height: calc(min(280px, 45dvh) + var(--dinkster-input-primary-height) * 2 + var(--dinkster-space-32)); }
-  .dinkster-folder-bar { grid-template-columns: minmax(0, 1fr) auto; }
-  .dinkster-folder-path { grid-column: 1 / -1; }
+  .dinkster-folder-layout { grid-template-columns: minmax(0, 1fr); }
+  .dinkster-folder-places { display: none; }
+  .dinkster-folder-places-compact { display: block; grid-column: 1 / -1; }
+  .dinkster-folder-places-compact > .dinkster-select-trigger { width: 100%; }
+  .dinkster-folder-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
 }
 .dinkster-dialog .dinkster-dialog-empty { display: grid; justify-items: center; gap: var(--dinkster-space-16); width: 100%; max-width: var(--dinkster-empty-state-max-width); margin-inline: auto; padding: var(--dinkster-space-32); text-align: center; }
 .dinkster-spinner { display: inline-block; flex: none; width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); border: var(--dinkster-indicator-width) solid var(--dinkster-border-subtle); border-top-color: var(--dinkster-accent-border); border-radius: var(--dinkster-radius-capsule); animation: dinkster-spin calc(var(--dinkster-motion-standard) * 4) linear infinite; }
