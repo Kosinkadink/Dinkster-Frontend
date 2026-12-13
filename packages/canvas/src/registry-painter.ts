@@ -17,10 +17,24 @@ import { fitText, measureWidth, paintCenteredText, rowLabelFloor, rowValueWidth,
 import { canvasPaintTokens } from './tokens.js'
 import { paintSeedModeIcon, paintToolboxIcon } from './icons.js'
 import type { ToolboxButton } from './toolbox.js'
-import { paintContainedImage } from './previews.js'
+import { paintContainedImage, type PreviewRect } from './previews.js'
 
 const paint = canvasPaintTokens.widget
 const TEXT_PAD = paint.textPadding
+
+function paintThumbnail(args: WidgetPaintArgs, image: CanvasImageSource, rect: PreviewRect, radius: number): void {
+  if (args.paintThumbnail !== undefined) {
+    args.paintThumbnail(image, rect, radius)
+    return
+  }
+  const { ctx } = args
+  ctx.save()
+  ctx.beginPath()
+  ctx.roundRect(rect.x, rect.y, rect.width, rect.height, radius)
+  ctx.clip()
+  paintContainedImage(ctx, image, rect)
+  ctx.restore()
+}
 
 const stringList = (value: unknown): readonly string[] | undefined =>
   Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : undefined
@@ -357,12 +371,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       if (ownPicture !== undefined) {
         const { iconInset, iconSize } = paint.opener
         const top = Math.round(nameY - iconSize / 2)
-        ctx.save()
-        ctx.beginPath()
-        ctx.roundRect(x + iconInset, top, iconSize, iconSize, paint.valueThumbnail.radius)
-        ctx.clip()
-        paintContainedImage(ctx, ownPicture, { x: x + iconInset, y: top, width: iconSize, height: iconSize })
-        ctx.restore()
+        paintThumbnail(args, ownPicture, { x: x + iconInset, y: top, width: iconSize, height: iconSize }, paint.valueThumbnail.radius)
       } else {
         paintToolboxIcon(ctx, openerIcon, x + paint.opener.iconInset,
           nameY - paint.opener.iconSize / 2, paint.opener.iconSize, tokens.colors.value)
@@ -678,7 +687,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               if ((centered || Math.abs(textY - nameY) < tokens.fontSize) && (text.length > 0 || iconReserve > 0 || drawnWidth > 0)) {
                 labelRight = Math.min(labelRight, (alignRight ? (partsLeft ?? textX - drawnWidth) - drawnReserve : textX - before) - paint.labelValueGap)
               }
-              if (parts !== undefined) paintSummaryParts(ctx, parts, textX, textY, tokens)
+              if (parts !== undefined) paintSummaryParts(ctx, parts, textX, textY, tokens, args.paintThumbnail)
               else if (partsLeft === undefined) paintCenteredText(ctx, text, textX, textY, tokens.fontSize)
               if (centered && sketchStyle !== undefined) {
                 sketchLeft = textX - measureWidth(ctx, text) - sketchGap - sketch.size
@@ -698,12 +707,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
                 const { size, radius, gap } = paint.valueThumbnail
                 const left = Math.round(textX - measureWidth(ctx, text) - gap - size)
                 const top = Math.round(textY - size / 2)
-                ctx.save()
-                ctx.beginPath()
-                ctx.roundRect(left, top, size, size, radius)
-                ctx.clip()
-                paintContainedImage(ctx, thumbnail, { x: left, y: top, width: size, height: size })
-                ctx.restore()
+                paintThumbnail(args, thumbnail, { x: left, y: top, width: size, height: size }, radius)
               }
               if (swatch !== undefined) {
                 paintValueSwatch(ctx, swatch, textX - measureWidth(ctx, text) - paint.valueSwatch.gap - paint.valueSwatch.size,

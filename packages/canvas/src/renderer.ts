@@ -507,6 +507,8 @@ export interface WidgetPaintArgs {
   readonly companionAlpha?: number
   /** What the host says this editor row reads, in place of the text its view derives from the value. */
   readonly editorSummary?: EditorSummary
+  /** Paint a rounded thumbnail through the renderer's retained picture pixels. */
+  readonly paintThumbnail?: (image: CanvasImageSource, rect: { x: number; y: number; width: number; height: number }, radius: number) => void
   /** The host already displays this field's name directly above the row. */
   readonly labelHidden?: boolean
   /** Alpha for the subgraph mark (row.subgraphMark), which a driven row does not dim. */
@@ -1055,6 +1057,8 @@ export class CanvasRenderer {
   private readonly folds = new Map<string, { from: NodeLayout; to: NodeLayout; started: number; initial?: FoldPaint }>()
   private readonly foldPaint = new Map<string, FoldPaint>()
   private previewChecker: CanvasPattern | null | undefined
+  private readonly previewPixels = new Map<string, { readonly nodeId: string; readonly image: CanvasImageSource; readonly pixels: OffscreenCanvas; readonly left: number; readonly top: number }>()
+  private previewPixelCount = 0
   private readonly graphTiles = new Map<string, ImageBitmap | null>()
   /**
    * Tiles whose picture is right except inside the `dirty` areas (graph
@@ -2167,22 +2171,48 @@ export class CanvasRenderer {
     return Math.max(1, Math.min(canvasPaintTokens.node.textOutputMaxRows, count))
   }
 
-  /** A decoded preview picture over the transparency checker. */
+  /** A decoded preview picture, or a rounded widget thumbnail without a checker. */
   private paintPreviewPicture(
     ctx: CanvasRenderingContext2D,
     image: CanvasImageSource,
     fit: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
+    pixelOwner?: SceneNode,
+    radius?: number,
   ): void {
     const t = this.tokens
-    if (this.partialTilePaint !== undefined && typeof ctx.getTransform === 'function') {
+    if (typeof ctx.getTransform === 'function' && ctx.canvas !== undefined) {
       // A picture wholly outside the areas being painted would be clipped away; skip the work.
       const m = ctx.getTransform()
       const xs = [fit.x, fit.x + fit.width].flatMap(x => [fit.y, fit.y + fit.height].map(y => m.a * x + m.c * y + m.e))
       const ys = [fit.x, fit.x + fit.width].flatMap(x => [fit.y, fit.y + fit.height].map(y => m.b * x + m.d * y + m.f))
       const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys)
-      if (!this.partialTilePaint.some(area => right > area.left && left < area.right && bottom > area.top && top < area.bottom)) return
+      const areas = this.partialTilePaint ?? [{ left: 0, top: 0, right: ctx.canvas.width, bottom: ctx.canvas.height }]
+      if (!areas.some(area => right > area.left && left < area.right && bottom > area.top && top < area.bottom)) return
     }
-    if (this.previewChecker === undefined) {
+    const m = ctx.getTransform()
+    // Reuse opaque device pixels, including their antialiased edges, rather than
+    // sampling an unchanged decoded picture again when nearby content changes.
+    const cacheKey = pixelOwner !== undefined && typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap && ctx.globalAlpha === 1 &&
+      this.previews[pixelOwner.id]?.animation === undefined &&
+      typeof OffscreenCanvas !== 'undefined' && ctx.canvas instanceof OffscreenCanvas && m.a > 0 && m.d > 0 && m.b === 0 && m.c === 0
+      ? JSON.stringify([pixelOwner.id, this.nodeBodyFill(pixelOwner), radius,
+        m.a, m.d, m.e, m.f, fit.x, fit.y, fit.width, fit.height, ctx.canvas.width, ctx.canvas.height])
+      : undefined
+    const cached = cacheKey === undefined ? undefined : this.previewPixels.get(cacheKey)
+    if (cached !== undefined) {
+      this.previewPixels.delete(cacheKey!)
+      this.previewPixelCount -= cached.pixels.width * cached.pixels.height
+      if (cached.image === image) {
+        this.previewPixels.set(cacheKey!, cached)
+        this.previewPixelCount += cached.pixels.width * cached.pixels.height
+        ctx.save()
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+        ctx.drawImage(cached.pixels, cached.left, cached.top)
+        ctx.restore()
+        return
+      }
+    }
+    if (radius === undefined && this.previewChecker === undefined) {
       const size = canvasPaintTokens.preview.checkerSize
       const half = size / 2
       const tile = typeof OffscreenCanvas === 'undefined'
@@ -2199,17 +2229,51 @@ export class CanvasRenderer {
     }
     // Squares start at the picture's top-left corner, so they move with the
     // node and scale with it instead of sliding under it on a graph-fixed grid.
-    this.previewChecker?.setTransform({ e: fit.x, f: fit.y })
+    if (radius === undefined) this.previewChecker?.setTransform({ e: fit.x, f: fit.y })
     // The checker stops one device pixel inside the picture: an edge that
     // falls part way across a pixel would otherwise show the checker through
     // the picture's partly covered edge pixels as a dashed line.
     const inset = 1 / (this.viewport.scale * (globalThis.devicePixelRatio ?? 1))
-    ctx.fillStyle = this.previewChecker ?? t.colors.previewChecker
-    ctx.fillRect(fit.x + inset, fit.y + inset, Math.max(0, fit.width - inset * 2), Math.max(0, fit.height - inset * 2))
+    if (radius === undefined) {
+      ctx.fillStyle = this.previewChecker ?? t.colors.previewChecker
+      ctx.fillRect(fit.x + inset, fit.y + inset, Math.max(0, fit.width - inset * 2), Math.max(0, fit.height - inset * 2))
+    } else {
+      ctx.save()
+      ctx.beginPath()
+      ctx.roundRect(fit.x, fit.y, fit.width, fit.height, radius)
+      ctx.clip()
+    }
     try {
       paintContainedImage(ctx, image, fit)
     } catch {
       // A closed/detached ImageBitmap must never kill the frame loop.
+    } finally {
+      if (radius !== undefined) ctx.restore()
+    }
+    if (cacheKey !== undefined) {
+      const left = Math.max(0, Math.floor(m.a * fit.x + m.e) - 1)
+      const top = Math.max(0, Math.floor(m.d * fit.y + m.f) - 1)
+      const width = Math.min(ctx.canvas.width, Math.ceil(m.a * (fit.x + fit.width) + m.e) + 1) - left
+      const height = Math.min(ctx.canvas.height, Math.ceil(m.d * (fit.y + fit.height) + m.f) + 1) - top
+      const count = width * height
+      const budget = this.canvas.width * this.canvas.height
+      if (width <= 0 || height <= 0 || count > budget) return
+      try {
+        const snapshot = ctx.getImageData(left, top, width, height)
+        // Opaque node interiors can be copied exactly, without blending twice.
+        for (let index = 3; index < snapshot.data.length; index += 4) if (snapshot.data[index] !== 255) return
+        while (this.previewPixelCount + count > budget) {
+          const oldest = this.previewPixels.entries().next().value!
+          this.previewPixels.delete(oldest[0])
+          this.previewPixelCount -= oldest[1].pixels.width * oldest[1].pixels.height
+        }
+        const pixels = new OffscreenCanvas(width, height)
+        pixels.getContext('2d')!.putImageData(snapshot, 0, 0)
+        this.previewPixels.set(cacheKey, { nodeId: pixelOwner!.id, image, pixels, left, top })
+        this.previewPixelCount += count
+      } catch {
+        // Cross-origin pictures still paint when their pixels cannot be read.
+      }
     }
   }
 
@@ -2233,6 +2297,7 @@ export class CanvasRenderer {
       readonly thumbnail?: CanvasImageSource
       readonly thumbnailSize?: { readonly width?: number; readonly height?: number }
       readonly hovered: boolean
+      readonly pixelOwner?: SceneNode | undefined
     },
   ): void {
     const t = this.tokens
@@ -2286,7 +2351,8 @@ export class CanvasRenderer {
     if (thumb) {
       const detailWidth = detail === '' ? 0 : measureWidth(ctx, detail) + paint.gap
       const box = { x: right - detailWidth - thumbWidth, y: cy - paint.thumbHeight / 2, width: thumbWidth, height: paint.thumbHeight }
-      this.paintPreviewPicture(ctx, caption.thumbnail!, size === undefined ? box : containRect(box, size))
+      this.paintPreviewPicture(ctx, caption.thumbnail!, size === undefined ? box : containRect(box, size),
+        caption.hovered ? undefined : caption.pixelOwner)
     }
     ctx.textAlign = 'left'
   }
@@ -2458,6 +2524,13 @@ export class CanvasRenderer {
 
   /** Preview imagery/placeholders per node, allocated inside the node body. */
   setNodePreviews(previews: PreviewMap): void {
+    for (const [key, entry] of this.previewPixels) {
+      if (previews[entry.nodeId]?.image === entry.image ||
+          Object.values(this.editorSummaries[entry.nodeId] ?? {}).some(summary =>
+            summary.thumbnail === entry.image || summary.thumbnails?.includes(entry.image))) continue
+      this.previewPixels.delete(key)
+      this.previewPixelCount -= entry.pixels.width * entry.pixels.height
+    }
     // Canvas/video pixels can change without replacing their source object;
     // immutable decoded images and status-only entries invalidate only when changed.
     const mutableIds = new Set<string>()
@@ -2546,10 +2619,16 @@ export class CanvasRenderer {
 
   /** Compiler-derived lazy-selector cones; membership only, never topology. */
   setInactiveNodes(nodes: ReadonlySet<string> | undefined): void {
-    const unchanged = nodes === this.inactiveNodes || (nodes !== undefined && this.inactiveNodes !== undefined &&
-      nodes.size === this.inactiveNodes.size && [...nodes].every((id) => this.inactiveNodes!.has(id)))
+    if (nodes === this.inactiveNodes) return
+    const changed = new Set([...nodes ?? [], ...this.inactiveNodes ?? []]
+      .filter(id => (nodes?.has(id) === true) !== (this.inactiveNodes?.has(id) === true)))
+    // Even an empty set disables overview wire batching, so preserve that transition.
+    const batchingChanged = (nodes === undefined) !== (this.inactiveNodes === undefined)
+    this.invalidateNodeTiles(changed)
     this.inactiveNodes = nodes
-    if (!unchanged) this.invalidate()
+    this.invalidateNodeTiles(changed)
+    if (batchingChanged) this.clearGraphTiles()
+    if (changed.size > 0 || batchingChanged) this.requestRender()
   }
 
   getInactiveNodes(): ReadonlySet<string> | undefined {
@@ -2676,6 +2755,7 @@ export class CanvasRenderer {
 
   private dynamicOverlayIds(overlay: OverlayState = this.overlay): Set<string> {
     const ids = new Set<string>()
+    for (const id of this.folds.keys()) ids.add(id)
     if (overlay.dragOffsets !== undefined) {
       for (const id of overlay.dragOffsets.keys()) ids.add(id)
     }
@@ -2951,6 +3031,8 @@ export class CanvasRenderer {
   }
 
   invalidate(): void {
+    this.previewPixels.clear()
+    this.previewPixelCount = 0
     this.clearGraphTiles()
     this.requestRender()
   }
@@ -3006,6 +3088,8 @@ export class CanvasRenderer {
     this.presentationListeners.clear()
     this.viewportListeners.clear()
     this.frameListeners.clear()
+    this.previewPixels.clear()
+    this.previewPixelCount = 0
     this.clearGraphTiles()
     this.graphTileSurface = undefined
     this.graphPatchSurface = undefined
@@ -3216,6 +3300,10 @@ export class CanvasRenderer {
     if (this.canvas.width !== pixelWidth || this.canvas.height !== pixelHeight) {
       this.canvas.width = pixelWidth
       this.canvas.height = pixelHeight
+      if (this.previewPixelCount > pixelWidth * pixelHeight) {
+        this.previewPixels.clear()
+        this.previewPixelCount = 0
+      }
     }
     const t = this.tokens
     ctx.setTransform(pixelWidth / w, 0, 0, pixelHeight / h, 0, 0)
@@ -3247,7 +3335,7 @@ export class CanvasRenderer {
       !scaleChanging && !dynamicFrameActive &&
       typeof OffscreenCanvas !== 'undefined' &&
       typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function' &&
-      !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size
+      !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size
     ) {
       const dynamicIds = this.dynamicOverlayIds()
       ctx.save()
@@ -5985,7 +6073,8 @@ export class CanvasRenderer {
             : undefined
           ctx.save()
           if (preview.dimmed === true) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
-          this.paintPreviewPicture(ctx, animated ?? preview.image, containRect(mediaRect, preview))
+          this.paintPreviewPicture(ctx, animated ?? preview.image, containRect(mediaRect, preview),
+            node.frame === undefined && fold === undefined ? sceneNode : undefined)
           ctx.restore()
         } else if (preview.status !== undefined && preview.status !== 'loading' && contentDetail) {
           // Loading uses the shared DOM indicator; failures stay readable without a player.
@@ -6031,6 +6120,7 @@ export class CanvasRenderer {
           detailFont: smallFont,
           ...(folded && preview.image !== undefined ? { thumbnail: preview.image, thumbnailSize: preview } : {}),
           hovered: captionHovered && (panel !== undefined || folded),
+          pixelOwner: node.frame === undefined && fold === undefined ? sceneNode : undefined,
         })
       }
     } else if (outputText !== undefined && l.preview?.compact === true && contentDetail) {
@@ -6472,6 +6562,7 @@ export class CanvasRenderer {
       ctx,
       row,
       facts: this.widgetFacts,
+      paintThumbnail: (image, rect, radius) => this.paintPreviewPicture(ctx, image, rect, sceneNode, radius),
       // Selector rows (DynamicCombo) carry their value on the row itself;
       // everything else persists under the row's value key.
       value: display.value,
@@ -7420,7 +7511,8 @@ export function summaryPartsWidth(ctx: CanvasRenderingContext2D, parts: readonly
 }
 
 /** Right-aligned value text, with a picture directly before each name that survived fitting. */
-export function paintSummaryParts(ctx: CanvasRenderingContext2D, parts: readonly SummaryPart[], right: number, y: number, tokens: DesignTokens): void {
+export function paintSummaryParts(ctx: CanvasRenderingContext2D, parts: readonly SummaryPart[], right: number, y: number, tokens: DesignTokens,
+  paintThumbnail?: WidgetPaintArgs['paintThumbnail']): void {
   let left = right - summaryPartsWidth(ctx, parts)
   const align = ctx.textAlign
   if (parts.every((part) => part.thumbnail === undefined)) {
@@ -7441,17 +7533,21 @@ export function paintSummaryParts(ctx: CanvasRenderingContext2D, parts: readonly
       const { size, radius, fileNameGap, entryGap } = canvasPaintTokens.widget.valueThumbnail
       if (part.separator !== undefined) left += entryGap - measureWidth(ctx, ' ')
       const top = Math.round(y - size / 2)
-      ctx.save()
-      ctx.beginPath()
-      ctx.roundRect(Math.round(left), top, size, size, radius)
-      if (part.thumbnail === null) {
-        ctx.strokeStyle = tokens.colors.nodeIdleOutline
-        ctx.stroke()
+      if (part.thumbnail !== null && paintThumbnail !== undefined) {
+        paintThumbnail(part.thumbnail, { x: Math.round(left), y: top, width: size, height: size }, radius)
       } else {
-        ctx.clip()
-        paintContainedImage(ctx, part.thumbnail, { x: Math.round(left), y: top, width: size, height: size })
+        ctx.save()
+        ctx.beginPath()
+        ctx.roundRect(Math.round(left), top, size, size, radius)
+        if (part.thumbnail === null) {
+          ctx.strokeStyle = tokens.colors.nodeIdleOutline
+          ctx.stroke()
+        } else {
+          ctx.clip()
+          paintContainedImage(ctx, part.thumbnail, { x: Math.round(left), y: top, width: size, height: size })
+        }
+        ctx.restore()
       }
-      ctx.restore()
       left += size + fileNameGap
     }
     if (part.text !== '') paintCenteredText(ctx, part.text, left, y, tokens.fontSize)
@@ -7477,7 +7573,7 @@ export interface CompanionSummary extends SummaryFit {
  * the state distinguishable without color. `summary`, when given, is the
  * text the row's own view shows for the value, used instead of its code.
  */
-export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y, width, rowHeight, tokens }: WidgetPaintArgs, summary?: CompanionSummary, bounds?: { readonly left: number; readonly right: number }): number | undefined {
+export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y, width, rowHeight, tokens, paintThumbnail }: WidgetPaintArgs, summary?: CompanionSummary, bounds?: { readonly left: number; readonly right: number }): number | undefined {
   if (companion === undefined) return
   const prevFont = ctx.font
   const prevAlpha = ctx.globalAlpha
@@ -7516,7 +7612,7 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
     : fitSummaryParts(ctx, selected, availableWidth)
   const displayWidth = summaryPartsWidth(ctx, parts)
   ctx.fillStyle = color
-  paintSummaryParts(ctx, parts, textRight, textY, tokens)
+  paintSummaryParts(ctx, parts, textRight, textY, tokens, paintThumbnail)
   if (swatch !== undefined) {
     const { size, gap } = canvasPaintTokens.widget.valueSwatch
     paintValueSwatch(ctx, swatch, textRight - displayWidth - gap - size, textY - size / 2, tokens)
