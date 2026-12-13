@@ -12,7 +12,7 @@ test('lazy branches repaint on worker completion and ignore superseded results',
         super(url, options)
         if (!String(url).includes('scope-closure-worker-entry')) return
         this.addEventListener('message', (event: MessageEvent) => {
-          if (!gate.hold || replayed.has(event) || event.data.reads !== undefined) return
+          if (!gate.hold || replayed.has(event) || event.data.reads !== undefined || event.data.ready) return
           event.stopImmediatePropagation()
           queued.push(() => {
             const replay = new MessageEvent('message', { data: event.data })
