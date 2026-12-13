@@ -546,7 +546,7 @@ describe('canvas tooltip provider', () => {
     ['FLOAT', {}, -11, 0, '-11.0', '0.0'],
     ['INT', {}, -11, 8, '-11', '8'],
     ['FLOAT', { precision: 0 }, -11, 0, '-11', '0'],
-    ['FLOAT', { precision: 4 }, -1.234567, 8, '-1.234567', '8.0'],
+    ['FLOAT', { precision: 4 }, -1.234567, 8, '-1.2346', '8.0'],
     ['FLOAT', { unit: 'ms', unitSpace: true }, -11, 0, '-11.0 ms', '0.0 ms'],
   ])('uses the %s row formatting for arriving and stored numbers (%j)', (widgetType, options, arriving, stored, arrivingText, storedText) => {
     const row = { inputId: 'amount', valueKey: 'amount', label: 'amount', spec: { widgetType, options } }
