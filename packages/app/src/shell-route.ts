@@ -35,6 +35,12 @@ export interface ProjectInstallation {
   readonly name?: string
 }
 
+export const installationKey = (installation: Pick<ProjectInstallation, 'root' | 'locator'>): string =>
+  installation.locator ?? installation.root
+
+export const installationReference = (installation: Pick<ProjectInstallation, 'root' | 'locator'>): { locator: string } | { root: string } =>
+  installation.locator !== undefined ? { locator: installation.locator } : { root: installation.root }
+
 /** The always-on process's status fields the shell reads. */
 export interface HomeStatus {
   readonly role: 'home'
@@ -102,9 +108,9 @@ export async function readInstallationFrontends(): Promise<ReadonlyMap<string, I
   const response = await fetchRequest('/supervisor/installations', { cache: 'no-store' })
   if (!response.ok) throw await requestFailure(response)
   const body = (await response.json()) as {
-    installations: readonly { root: string; frontend: InstallationFrontend }[]
+    installations: readonly { root: string; locator?: string; frontend: InstallationFrontend }[]
   }
-  return new Map(body.installations.map((row) => [row.root, row.frontend]))
+  return new Map(body.installations.map((row) => [installationKey(row), row.frontend]))
 }
 
 export async function readProjectInstallation(project: string): Promise<ProjectInstallation | undefined> {

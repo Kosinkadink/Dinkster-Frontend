@@ -21,6 +21,8 @@ import { DinksterConnection, RequestFailure, requestFetch, requestFailure, reque
 import { activeProjectId, clearProjectBrowserState } from './projects.js'
 import { ProductToast } from '@dinkster/ui'
 import {
+  installationKey,
+  installationReference,
   openPath,
   readHomeStatus,
   readInstallationFrontends,
@@ -87,7 +89,8 @@ const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(
 const nameOf = (installation: ShellInstallation): string =>
   installation.name ?? installation.root.split(/[\\/]/).filter(Boolean).pop() ?? installation.root
 const sameInstallation = (a: ProjectInstallation | undefined, b: ProjectInstallation): boolean =>
-  a?.root === b.root && a.engine === b.engine
+  a !== undefined && (a.locator !== undefined && b.locator !== undefined
+    ? a.locator === b.locator : a.root === b.root) && a.engine === b.engine
 const detailOf = (error: unknown): string => requestFailureReason(error) ?? ''
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 /** Records that a project opened; a failure never touches the open. Survives leaving the page. */
@@ -117,7 +120,7 @@ export function Shell(props: {
   onCleanup(() => { alive = false })
   const registerEngine = async (installation: ProjectInstallation, wanted = () => true): Promise<Awaited<ReturnType<typeof postJson>>> => {
     if (!registrationDenied) {
-      const target = { ...(installation.locator ? { locator: installation.locator } : { root: installation.root }), engine: installation.engine }
+      const target = { ...installationReference(installation), engine: installation.engine }
       try { return await postJson('/supervisor/engine', target) } catch (error) {
         if (!(error instanceof RequestFailure) || (error.status !== 403 && error.status !== 404)) throw error
         registrationDenied = true
@@ -481,7 +484,7 @@ export function Shell(props: {
         return
       }
     }
-    const path = installation === undefined ? { kind: 'unavailable' as const } : openPath((await installationFacts).get(installation.root))
+    const path = installation === undefined ? { kind: 'unavailable' as const } : openPath((await installationFacts).get(installationKey(installation)))
     if (run !== attempt) return
     const target = installation
     if (path.kind === 'own' && target !== undefined) return openElsewhere(projectId, { ...target, ...installation }, path.reason, run)

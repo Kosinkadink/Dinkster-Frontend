@@ -82,7 +82,7 @@ import { ActivityBarButton, IconBar, ShellTooltip, windowBarPlatform } from '../
 import { attachDomTooltips, TooltipController, type DomTooltipTarget } from '../tooltips.js'
 import { useSignal } from '../solid-adapter.js'
 import { clearProjectBrowserState, DEFAULT_PROJECT_ID } from '../projects.js'
-import { readProjectInstallation, urlForView } from '../shell-route.js'
+import { installationKey, installationReference, readProjectInstallation, urlForView, type ProjectInstallation } from '../shell-route.js'
 import { desktopBridge } from '../desktop-bridge.js'
 import { ProjectAccountLink } from '../ProjectAccountLink.js'
 import { engineProjectsRead } from '../engine-reads.js'
@@ -110,9 +110,7 @@ import ScrollText from 'lucide-solid/icons/scroll-text'
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
 /** An installation a project can run on. */
-export interface PageInstallation {
-  readonly root: string
-  readonly engine: string
+export interface PageInstallation extends ProjectInstallation {
   readonly name: string
 }
 
@@ -129,7 +127,7 @@ export interface ProjectsSource {
   projectRemoval(project: LibraryProject): Promise<ProjectRemoval>
   deleteProject(project: LibraryProject, folders?: Pick<ProjectRemoval, 'folderRevision' | 'projectFoldersRevision'>): Promise<ProjectDeletion>
   projectInstallation(project: string): Promise<string | null>
-  selectInstallation(project: LibraryProject, root: string): Promise<LibraryProject>
+  selectInstallation(project: LibraryProject, installation: PageInstallation): Promise<LibraryProject>
   listWorkflows(project: string): Promise<readonly LibraryRecord[]>
   needs(project: string): Promise<ProjectNeeds>
   /** A saved workflow's document; undefined when its bytes cannot be read or loaded. */
@@ -256,12 +254,13 @@ export function processSource(connection: DinksterConnection = processConnection
     projectRemoval: (project) => connection.projectRemoval(project.id),
     deleteProject: (project, folders) => connection.deleteProject(project.id, project.revision, folders).finally(() => invalidatePageReads(connection)),
     async projectInstallation(project) {
-      return (await readProjectInstallation(project))?.root ?? null
+      const installation = await readProjectInstallation(project)
+      return installation ? installationKey(installation) : null
     },
-    async selectInstallation(project, root) {
+    async selectInstallation(project, installation) {
       const response = await fetchRequest(`/supervisor/projects/${encodeURIComponent(project.id)}/installation`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ root, revision: project.revision }),
+        body: JSON.stringify({ ...installationReference(installation), revision: project.revision }),
       })
       if (!response.ok) throw await requestFailure(response)
       return connection.getProject(project.id)
@@ -313,18 +312,18 @@ export function processSource(connection: DinksterConnection = processConnection
           return response.json()
         }),
       ]) as [
-        { state?: EngineState; open?: { root: string; engine: string; name?: string; installationId?: string }; openFolder?: boolean; projectsFolder?: string },
-        { installations?: readonly { root: string; name?: string; installationId?: string }[] },
+        { state?: EngineState; open?: ProjectInstallation & { installationId?: string }; openFolder?: boolean; projectsFolder?: string },
+        { installations?: readonly { root: string; locator?: string; name?: string; installationId?: string }[] },
       ]
-      const named = (root: string, engine = 'main', name?: string): PageInstallation => ({
-        root, engine, name: name?.trim() || folderName(root),
+      const named = (row: { root: string; locator?: string; name?: string | undefined }, engine = 'main'): PageInstallation => ({
+        root: row.root, ...(row.locator !== undefined ? { locator: row.locator } : {}), engine, name: row.name?.trim() || folderName(row.root),
       })
       const opened = status.open
-      const current = opened && rows.installations?.find((row) => row.root === opened.root
+      const current = opened && rows.installations?.find((row) => installationKey(row) === installationKey(opened)
         || (opened.installationId && row.installationId === opened.installationId))
-      const all = (rows.installations ?? []).map((row) => named(row.root, 'main', row.name))
-      const open = opened ? named(current?.root ?? opened.root, opened.engine, current?.name ?? opened.name) : undefined
-      if (open && !all.some((row) => row.root === open.root)) all.unshift(open)
+      const all = (rows.installations ?? []).map((row) => named(row))
+      const open = opened ? named(current ? { ...opened, ...current, name: current.name ?? opened.name } : opened, opened.engine) : undefined
+      if (open && !all.some((row) => installationKey(row) === installationKey(open))) all.unshift(open)
       return {
         all,
         ...(open ? { open } : {}),
@@ -741,12 +740,12 @@ export function ProjectsView(props: {
   createEffect(on(selectedId, closeDialog, { defer: true }))
   const replace = (changed: LibraryProject) =>
     setProjects((list) => list && byProjectTime(list.map((entry) => (entry.id === changed.id ? changed : entry))))
-  const selectInstallation = async (project: LibraryProject, root: string) => {
+  const selectInstallation = async (project: LibraryProject, installation: PageInstallation) => {
     if (installationChanging()) return
     setInstallationChanging(true)
     setInstallationError(undefined)
     try {
-      await replace(await props.source.selectInstallation(project, root))
+      await replace(await props.source.selectInstallation(project, installation))
     } catch (error) {
       setInstallationError(failureMessage(error))
       await rereadPage()
@@ -848,7 +847,7 @@ export function ProjectsView(props: {
       </span></Show>{problem(needsPage)}</>,
     }
     const here = () => opening()?.projectId === project().id ? opening() : undefined
-    const installation = () => installations()?.all.find((row) => row.root === bindingPage.value())
+    const installation = () => installations()?.all.find((row) => installationKey(row) === bindingPage.value())
     const noInstallations = () => installations()?.all.length === 0
     const installationPending = () => !noInstallations() && (installations() === undefined || bindingPage.value() === undefined && !bindingPage.error())
     const unavailable = () => message(noInstallations() ? 'projects.open.noInstallation' : installationPending() ? 'projects.facts.reading' : installations() === null || bindingPage.error() ? 'projects.facts.unknownInstallation' : 'projects.open.noInstallation')
@@ -881,7 +880,7 @@ export function ProjectsView(props: {
         action: <Show when={firstRun()} fallback={<Show when={(installations()?.all.length ?? 0) > 1}>
           <ProductMenu label={message('projects.facts.change')} disabled={installationChanging()} items={(installations()?.all ?? []).map((row) => ({
             label: row.name,
-            onSelect: () => { void selectInstallation(project(), row.root) },
+            onSelect: () => { void selectInstallation(project(), row) },
           }))} />
         </Show>}>
           <ProductButton density="panel" intent="add" fill="outline" onClick={() => setDialog('setup')}>{message('projects.setup.title')}</ProductButton>
@@ -1146,7 +1145,7 @@ export function ProjectsView(props: {
   const [newInstallation, setNewInstallation] = createSignal<string>()
   const creationInstallations = createMemo<readonly PageInstallation[]>((previous) => installations()?.all ?? previous, [])
   const creationProjects = createMemo<readonly LibraryProject[]>((previous) => live() ?? previous, [])
-  const chosenInstallation = () => creationInstallations().find((row) => row.root === newInstallation())
+  const chosenInstallation = () => creationInstallations().find((row) => installationKey(row) === newInstallation())
     ?? installations()?.open ?? creationInstallations()[0]
   const [createError, setCreateError] = createSignal<string>()
   const [creating, setCreating] = createSignal(false)
@@ -1245,14 +1244,14 @@ export function ProjectsView(props: {
       const trimmed = name().trim()
       const startWith = startingContents()
       if (trimmed === '' || !filesFolder().trim() || !startWith) return
-      const installationRoot = newInstallation() ?? chosenInstallation()?.root
-      setNewInstallation(installationRoot)
+      const installation = chosenInstallation()
+      setNewInstallation(installation ? installationKey(installation) : undefined)
       const attempt = creationAttempt() ?? { id: `p-${uuidv4()}`, creation: { filesFolder: filesFolder(), defaultFilesFolder: filesChoice() === undefined, startWith } }
       setCreationAttempt(attempt)
       if (startWith.kind === 'project') setCopySource(startWith.project)
       const registered = await props.source.registerProject(attempt.id, trimmed, attempt.creation)
       let project = registered.name === trimmed ? registered : await props.source.renameProject(registered, trimmed)
-      if (installationRoot) project = await props.source.selectInstallation(project, installationRoot)
+      if (installation) project = await props.source.selectInstallation(project, installation)
       await setProjects((list) => byProjectTime([...(list ?? []).filter((entry) => entry.id !== project.id), project]))
       setChosen(project.id)
       setName('')
@@ -1314,11 +1313,11 @@ export function ProjectsView(props: {
           </Show>
         </div>
         <label for="new-project-runs-on">{message('projects.facts.runsOn')}</label>
-        <ProductSelect id="new-project-runs-on" value={chosenInstallation()?.root ?? ''}
+        <ProductSelect id="new-project-runs-on" value={chosenInstallation() ? installationKey(chosenInstallation()!) : ''}
           disabled={creating() || installations() === null || creationInstallations().length === 0}
           onChange={setNewInstallation}
           options={creationInstallations().length > 0
-            ? creationInstallations().map((row) => ({ value: row.root, label: `${row.name} - ${message('projects.facts.thisComputer')}` }))
+            ? creationInstallations().map((row) => ({ value: installationKey(row), label: `${row.name} - ${message('projects.facts.thisComputer')}` }))
             : [{ value: '', label: message(installations() === null ? 'projects.facts.unknownInstallation' : 'projects.facts.noInstallation') }]} />
         <span>{message('projects.new.startWith')}</span>
         <div class="dinkster-stack">

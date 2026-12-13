@@ -69,23 +69,41 @@ const project = (id: string, name: string, created: string, lastOpenedAt: string
 const stable: PageInstallation = { root: '/home/u/Dinkster/Stable', engine: 'main', name: 'Stable' }
 const nightly: PageInstallation = { root: '/home/u/Dinkster/Nightly', engine: 'main', name: 'Nightly' }
 
-it.each(['projects', 'installations'] as const)('shows saved installation names and unnamed folders on mounted %s', async (page) => {
+it.each([
+  ['projects', false], ['installations', false], ['projects', true], ['installations', true],
+] as const)('shows saved installation names and unnamed folders on mounted %s with locators %s', async (page, located) => {
   const retainedRoot = `${stable.root}/retained`
   const installationId = '/home/u/Dinkster/current'
   const otherRoot = '/home/u/Dinkster/unrelated'
+  const stableLocator = located ? { locator: 'a'.repeat(32) } : {}
+  const nightlyLocator = located ? { locator: 'b'.repeat(32) } : {}
+  let binding = { root: stable.root, ...stableLocator }
+  const changes: unknown[] = []
   const requestedRoots: string[] = []
-  vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost')
     const path = url.pathname
     if (url.searchParams.has('root')) requestedRoots.push(url.searchParams.get('root')!)
-    if (path === '/supervisor/status') return Response.json({ state: 'ready', open: { root: retainedRoot, engine: 'main', name: 'Feature branch', installationId } })
+    if (path === '/supervisor/status') return Response.json({ state: 'ready', open: {
+      root: retainedRoot, engine: 'main', name: 'Feature branch', ...stableLocator, ...(located ? {} : { installationId }),
+    } })
     if (path === '/supervisor/installations') return Response.json({ installations: [
-      { root: stable.root, name: 'Feature branch', installationId }, { root: nightly.root },
+      { root: stable.root, name: 'Feature branch', ...stableLocator, ...(located ? {} : { installationId }) }, { root: nightly.root, ...nightlyLocator },
       { root: otherRoot, name: 'Feature branch', installationId: '/home/u/Dinkster/other-current' },
     ] })
+    if (path === '/supervisor/projects/p-valley/installation') {
+      if (init?.method === 'PUT') {
+        changes.push(JSON.parse(String(init.body)))
+        binding = { root: nightly.root, ...nightlyLocator }
+      }
+      return Response.json(binding)
+    }
+    if (path === '/api/projects/p-valley') return Response.json({ project: { ...project('p-valley', 'Valley', hoursAgo(1)), revision: 1 + changes.length } })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   }))
-  const data = { ...source([project('p-valley', 'Valley', hoursAgo(1))]), installations: processSource().installations }
+  const process = processSource()
+  const data = { ...source([project('p-valley', 'Valley', hoursAgo(1))]), installations: process.installations,
+    projectInstallation: process.projectInstallation, selectInstallation: process.selectInstallation }
   const navigation = shell()
   const dispose = render(() => page === 'projects'
     ? <ProjectsView shell={navigation} source={data} />
@@ -95,6 +113,11 @@ it.each(['projects', 'installations'] as const)('shows saved installation names 
     if (page === 'projects') {
       button('Change')!.click()
       await vi.waitFor(() => expect(document.body.textContent).toContain('Nightly'))
+      button('Nightly')!.click()
+      await vi.waitFor(() => expect(changes).toEqual([{ ...(located ? nightlyLocator : { root: nightly.root }), revision: 1 }]))
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Nightly'))
+      document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!.click()
+      expect(navigation.openProject).toHaveBeenCalledWith('p-valley', { ...nightly, ...nightlyLocator }, 'Valley')
     } else {
       expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('Nightly')
       expect(document.querySelectorAll('[data-project-selection]')).toHaveLength(3)
@@ -105,7 +128,7 @@ it.each(['projects', 'installations'] as const)('shows saved installation names 
     expect(button('Stable')).toBeUndefined()
     const installations = await data.installations()
     expect(installations.all.map((row) => row.root)).toEqual([stable.root, nightly.root, otherRoot])
-    expect(installations.open).toEqual({ root: stable.root, engine: 'main', name: 'Feature branch' })
+    expect(installations.open).toEqual({ root: stable.root, ...stableLocator, engine: 'main', name: 'Feature branch' })
   } finally { dispose() }
 })
 
@@ -119,8 +142,8 @@ function source(projects: readonly LibraryProject[]): ProjectsSource {
     projectRemoval: async (project) => ({ project, workflows: 0, boards: 0, history: 0, runs: 0, sessions: 0, folders: [], folderRevision: 1, projectFoldersRevision: 1 }),
     deleteProject: async () => ({ deleted: true }),
     projectInstallation: async (id) => bindings.get(id) ?? stable.root,
-    selectInstallation: async (entry, root) => {
-      bindings.set(entry.id, root)
+    selectInstallation: async (entry, installation) => {
+      bindings.set(entry.id, installation.locator ?? installation.root)
       return { ...entry, revision: entry.revision + 1 }
     },
     listWorkflows: async () => [],

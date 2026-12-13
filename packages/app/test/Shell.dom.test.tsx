@@ -17,8 +17,9 @@ const installations: Record<string, InstallationFrontend> = {
 }
 const mountedShells: (() => void)[] = []
 const mainLocator = 'a'.repeat(32)
+const olderLocator = 'b'.repeat(32)
 
-function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: ReadonlyMap<string, () => Promise<void | Response>> = new Map(), registrationStatus?: number) {
+function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: ReadonlyMap<string, () => Promise<void | Response>> = new Map(), registrationStatus?: number, located = false) {
   let status: HomeStatus = { ...home }
   const opened: unknown[] = []
   const recorded: string[] = []
@@ -27,7 +28,9 @@ function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: Rea
     const response = await reads.get(path)?.()
     if (response) return response
     if (path === '/supervisor/installations') {
-      return Response.json({ installations: Object.entries(installations).map(([root, frontend]) => ({ root, frontend })) })
+      return Response.json({ installations: Object.entries(installations).map(([root, frontend]) => ({ root, frontend,
+        ...(located && root === '/older' ? { locator: olderLocator } : {}),
+      })) })
     }
     if (path === '/supervisor/status') return Response.json(status)
     if (/^\/supervisor\/projects\/[^/]+\/installation$/.test(path)) return Response.json({ root: status.open?.root ?? '/same' })
@@ -36,7 +39,7 @@ function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: Rea
       opened.push(target)
       if (registrationStatus !== undefined) return new Response('{}', { status: registrationStatus })
       if ((target.root !== undefined) === (target.locator !== undefined)) return new Response('{}', { status: 400 })
-      const root = target.locator === mainLocator && target.root === undefined ? '/same' : target.root
+      const root = target.locator === mainLocator ? '/same' : target.locator === olderLocator ? '/older' : target.root
       if (root === undefined) return new Response('{}', { status: 400 })
       if (target.root === '/broken') return Response.json({ error: 'engine-failed', message: 'port 3639 is taken' })
       status = { ...status, state: 'starting', open: { ...target, root } }
@@ -359,9 +362,9 @@ describe('the one app shell', () => {
     view.dispose()
   })
 
-  it('opens an installation on another wire version at its own address once its engine is ready', async () => {
-    const view = mount()
-    view.shell.openProject('bookshop', { root: '/older', engine: 'main', name: 'Stable 0.0.16' })
+  it.each([false, true])('opens an installation on another wire version at its own address once its engine is ready with locator %s', async (located) => {
+    const view = mount(undefined, undefined, undefined, located)
+    view.shell.openProject('bookshop', { root: '/older', engine: 'main', name: 'Stable 0.0.16', ...(located ? { locator: olderLocator } : {}) })
     await vi.waitFor(() => expect(view.text('line')).toBe("Opening in Stable 0.0.16's own editor"))
     expect(view.root.querySelector('[data-testid="line"]')?.getAttribute('title')).toBe('This installation uses an older editor.')
     expect(view.editors).toEqual([])
