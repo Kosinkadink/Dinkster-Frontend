@@ -40,7 +40,7 @@ import {
 } from '../src/index.js'
 import { MARGIN } from './row-editing.js'
 import { InNodeEditorExampleCard } from './in-node-editors.js'
-import { ContextMenu } from '../../app/src/ContextMenu.js'
+import { ProductCascadingMenu } from '../src/cascading-menu.js'
 
 type WidgetRow = Extract<LayoutRow, { kind: 'widget' }>
 
@@ -279,9 +279,9 @@ function SaveTargetExampleCard(props: {
           }}
         </Show>
         <Show when={menuOpen()}>
-          <ContextMenu menu={{ x: MARGIN + 60, y: MARGIN + 32, worldX: 0, worldY: 0,
-            groups: [{ group: '80-values', items: [{ id: 'core.editor.reset', label: 'Reset to default',
-              action: { kind: 'host', action: 'reset' } }] }] }}
+          <ProductCascadingMenu anchor={{ x: MARGIN + 60, y: MARGIN + 32 }}
+            entries={[{ sep: false, item: { id: 'core.editor.reset', label: 'Reset to default',
+              action: { kind: 'host', action: 'reset' } } }]}
             onClose={() => setMenuOpen(false)} onInvoke={() => {
               setEdited({ mount: null, prefix: galleryDefault.prefix })
               setMenuOpen(false)

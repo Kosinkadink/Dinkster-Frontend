@@ -253,7 +253,7 @@ import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalett
 import { replacementSearchRequirements, replacementSelectionInvocation, replacementSlotMappings } from './replacement-selection.js'
 import { fileRowLiteralType } from '@dinkster/core'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
-import { ContextMenu } from './ContextMenu.js'
+import { ProductCascadingMenu } from '@dinkster/ui'
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, selectionSurfaces, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
 import { BadgePopover, type BadgeAnchor } from './BadgePopover.js'
 import { NamePrompt } from './NamePrompt.js'
@@ -11014,7 +11014,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           </ProductRefusal>
         )}
       </Show>
-      <Show when={readerMenu()} keyed>{(menu) => <ContextMenu menu={menu}
+      <Show when={readerMenu()} keyed>{(menu) => <ProductCascadingMenu anchor={menu} entries={menuFlat(menu.groups)}
         onClose={closeReaderMenu}
         onInvoke={(item) => {
           const read = gestureRefusal()?.read
@@ -12222,8 +12222,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
       <Show when={menuPresence.value()} keyed>
         {(m) => (
-          <ContextMenu
-            menu={m}
+          <ProductCascadingMenu
+            anchor={m}
+            entries={menuFlat(m.groups)}
             closing={menuPresence.closing()}
             onInvoke={(item) => menuInvoke(item)}
             onClose={(reason) => {

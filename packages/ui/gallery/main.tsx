@@ -841,7 +841,7 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#context-menus'}>
-              <Section title="Context menus" components="ContextMenu">
+              <Section title="Context menus" components="ProductCascadingMenu">
                 <ContextMenuGallery />
               </Section>
             </Match>

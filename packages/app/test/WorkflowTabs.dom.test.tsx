@@ -328,7 +328,7 @@ describe('workflow tabs', () => {
     const rootMenu = view.root.querySelector<HTMLElement>('[data-testid="context-menu"]')!
     const submenu = view.root.querySelector<HTMLElement>('[data-testid="context-submenu"]')!
     const checked = [...submenu.querySelectorAll<HTMLElement>('[data-testid="context-menu-item"]')]
-      .filter((row) => row.classList.contains('checked'))
+      .filter((row) => row.hasAttribute('data-checked'))
     expect(checked.map((row) => row.getAttribute('data-item-id'))).toEqual(['workflow.previews.quality'])
 
     await Promise.resolve()
@@ -366,7 +366,7 @@ describe('workflow tabs', () => {
       .dispatchEvent(new MouseEvent('mouseenter'))
     const submenu = view.root.querySelector<HTMLElement>('[data-testid="context-submenu"]')!
     const inherit = submenu.querySelector<HTMLElement>('[data-item-id="workflow.previews.inherit"]')!
-    expect(inherit.classList.contains('checked')).toBe(true)
+    expect(inherit.hasAttribute('data-checked')).toBe(true)
 
     inherit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     expect(set).toHaveBeenCalledExactlyOnceWith(tabs[0], null)
