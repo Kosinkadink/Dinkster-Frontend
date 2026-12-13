@@ -898,8 +898,9 @@ function Gallery() {
                 components="ProductButton"
               >
                 <p class="dinkster-description">
-                  Variant samples only. A real screen has at most one solid main
-                  action; removals open a confirmation first.
+                  Variant samples only. A page, form or window has at most one
+                  bright filled main button, which finishes its job. Removals
+                  open a confirmation first.
                 </p>
                 <For each={['add', 'remove', 'neutral'] as ProductRole[]}>
                   {(intent) => {
