@@ -595,6 +595,29 @@ test('the drawn scrollbar replaces the browser bar, follows scrolling, drags and
   const stripThumb = (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!
   const stripBox = (await strip.boundingBox())!
   await expect.poll(async () => (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!.x + stripThumb.width).toBeCloseTo(stripBox.x + stripBox.width - 1, 0)
+
+  const table = page.locator('[data-example="both"]')
+  const tableY = page.locator('[data-example="both"] + .dinkster-scrollbar[data-axis="y"]')
+  const tableX = page.locator('[data-example="both"] ~ .dinkster-scrollbar[data-axis="x"]')
+  await expect(tableY).toBeVisible()
+  await expect(tableX).toBeVisible()
+  for (const position of [0, 0.37, 1]) {
+    await table.evaluate((element, fraction) => {
+      element.scrollLeft = (element.scrollWidth - element.clientWidth) * fraction
+      element.scrollTop = (element.scrollHeight - element.clientHeight) * fraction
+    }, position)
+    const viewport = (await table.boundingBox())!
+    expect(viewport.x + viewport.width).toBeLessThanOrEqual((await tableY.boundingBox())!.x)
+    expect(viewport.y + viewport.height).toBeLessThanOrEqual((await tableX.boundingBox())!.y)
+  }
+  await expect.poll(async () => {
+    const thumb = (await tableY.locator('.dinkster-scrollbar-thumb').boundingBox())!
+    return thumb.y + thumb.height
+  }).toBeCloseTo((await table.boundingBox())!.y + (await table.boundingBox())!.height, 0)
+  await expect.poll(async () => {
+    const thumb = (await tableX.locator('.dinkster-scrollbar-thumb').boundingBox())!
+    return thumb.x + thumb.width
+  }).toBeCloseTo((await table.boundingBox())!.x + (await table.boundingBox())!.width, 0)
 })
 
 test('wheel input over drawn bars scrolls their own surface', async ({ page }) => {

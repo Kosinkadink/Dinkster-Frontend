@@ -29,12 +29,14 @@ export function ScrollbarsGallery() {
       </section>
       <section class="dinkster-scrollbar-example" aria-label="Both directions">
         <h3 class="dinkster-scrollbar-example-title">Both directions</h3>
-        <div ref={table} class="dinkster-scrollbar-example-table" data-example="both" tabindex="0">
-          <For each={rows}>{(row) => <div class="dinkster-scrollbar-example-strip-row">
-            <For each={columns}>{(column) => <span class="dinkster-scrollbar-example-cell">{row}, {column}</span>}</For>
-          </div>}</For>
+        <div class="dinkster-scrollbar-example-table dinkster-scroll-frame">
+          <div ref={table} class="dinkster-scroll-viewport" data-example="both" tabindex="0">
+            <For each={rows}>{(row) => <div class="dinkster-scrollbar-example-strip-row">
+              <For each={columns}>{(column) => <span class="dinkster-scrollbar-example-cell">{row}, {column}</span>}</For>
+            </div>}</For>
+          </div>
+          <ProductScrollbar target={() => table} outside />
         </div>
-        <ProductScrollbar target={() => table} />
       </section>
       <section class="dinkster-scrollbar-example" aria-label="List inside a scrolling panel">
         <h3 class="dinkster-scrollbar-example-title">List inside a scrolling panel</h3>
