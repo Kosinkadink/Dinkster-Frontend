@@ -903,6 +903,7 @@ describe('AppState multi-window workspace', () => {
           expect(app.tabs.get().indexOf(copies[0]!)).toBe(app.tabs.get().indexOf(shared) + 1)
           expect(app.requestCloseTab(copies[0]!.id, () => false)).toBe(false)
           expect(app.problems.get()).toContain(notices[0])
+          expect(notices[0]!.message).toBe('Workflow is different from your unsaved version. That version is open as "Workflow (recovered)".')
         }
         app.activeTabId.set(shared.id)
         app.flushPersistTabs()
