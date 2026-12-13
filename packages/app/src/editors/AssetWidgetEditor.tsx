@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
-import { ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
+import { ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductPath, ProductProgress, ProductSelect, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetGuessCandidate, AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
@@ -1065,18 +1065,29 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             <SearchState kind="empty" title="No exact local matches" detail="Refresh or search the assets below." />
           </Show>
           <div class="asset-match-candidates">
-            <For each={assetMatchCandidates()}>
-              {(candidate) => (
-                <ProductButton size="compact" type="button" data-testid="asset-match-candidate" disabled={assetUploading()} onClick={() => pickMatchedAsset(candidate)}>
-                  <span class="asset-match-candidate-copy">
-                    <strong>{candidate.name}</strong>
-                    <span>{candidate.virtualPath}</span>
-                  </span>
-                  <span class="asset-match-candidate-size">{formatByteSize(candidate.size!)}</span>
-                  <code data-tooltip-label={candidate.digest} data-tooltip-visible-label>{candidate.digest}</code>
-                </ProductButton>
-              )}
-            </For>
+            <Show when={assetMatchCandidates().length > 0}>
+              <ProductSelect aria-label={message('assets.match.label')} placeholder={message('assets.match.choose')} disabled={assetUploading()}
+                options={assetMatchCandidates().map((candidate) => ({
+                  value: refKey(candidate as AssetRef), label: candidate.name, path: candidate.virtualPath,
+                }))}
+                value={assetSelection()[0] ? refKey(assetSelection()[0]!) : undefined}
+                selectedValues={assetMulti ? assetSelection().map(refKey) : undefined}
+                onSelect={(value) => {
+                  const candidate = assetMatchCandidates().find((candidate) => refKey(candidate as AssetRef) === value)
+                  if (candidate) pickMatchedAsset(candidate)
+                }} />
+              <For each={assetSelection().filter((selected) => assetMatchCandidates().some((candidate) =>
+                candidate.digest === selected.digest && candidate.virtualPath === selected.virtualPath))}>
+                {(selected) => <section data-testid="asset-match-selected">
+                  <strong>{selected.name}</strong>
+                  <ProductPath plain value={selected.virtualPath} />
+                  <dl class="widget-modal-metadata">
+                    <dt>{message('assets.fact.size')}</dt><dd>{formatByteSize(selected.size)}</dd>
+                    <dt>{message('assets.fact.digest')}</dt><dd><ProductPath plain value={selected.digest} /></dd>
+                  </dl>
+                </section>}
+              </For>
+            </Show>
           </div>
           <ProductNotice tone="info" testId="asset-not-on-disk">{message('assets.logicalModel.notOnDisk')}</ProductNotice>
         </section>

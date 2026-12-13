@@ -1266,16 +1266,21 @@ describe('ASSET widget modal integration', () => {
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-retry-match"]')!.click()
     await new Promise<void>((resolve) => queueMicrotask(resolve))
 
-    const row = mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-match-candidate"]')!
+    const chooser = mounted.root.querySelector<HTMLButtonElement>('[aria-label="Exact local matches"]')!
     expect(mounted.connection.guessAssets).toHaveBeenCalledWith([mounted.ed.initial])
-    expect(mounted.root.querySelectorAll('[data-testid="asset-match-candidate"]')).toHaveLength(1)
+    chooser.click()
+    const row = document.querySelector<HTMLDivElement>('[role="option"]')!
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(1)
     expect(row.textContent).toContain(candidate.name)
     expect(row.textContent).toContain(candidate.virtualPath)
-    expect(row.querySelector('.asset-match-candidate-size')?.textContent).toBe('121 KB')
-    expect(row.textContent).toContain(candidate.digest)
+    expect(row.textContent).not.toContain(candidate.digest)
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
     row.click()
     await vi.waitFor(() => expect(mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.disabled).toBe(false))
+    const selected = mounted.root.querySelector('[data-testid="asset-match-selected"]')!
+    expect(selected.textContent).toContain(candidate.virtualPath)
+    expect(selected.textContent).toContain('121 KB')
+    expect(selected.textContent).toContain(candidate.digest)
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
     expect(mounted.dispatchTo).toHaveBeenCalledOnce()
