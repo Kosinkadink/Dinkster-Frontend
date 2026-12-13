@@ -4759,7 +4759,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const active = exposed.has(exposedKey(home))
       return {
         id: 'core.widget.expose.toggle',
-        label: active ? 'Remove from app view' : 'Expose in app view',
+        label: active ? 'Remove from app view' : 'Add to app view',
         checked: active,
         action: { kind: 'command', invocation: {
           command: active ? 'params.unexpose' : 'params.expose',
@@ -4777,7 +4777,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const active = exposed.has(exposedPreviewKey(home))
       return {
         id: 'core.node.preview.expose.toggle',
-        label: active ? 'Remove from app view' : 'Promote to app view',
+        label: active ? 'Remove from app view' : 'Add to app view',
         checked: active,
         action: { kind: 'command', invocation: {
           command: active ? 'previews.unexpose' : 'previews.expose',
