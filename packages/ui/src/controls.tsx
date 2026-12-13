@@ -231,6 +231,7 @@ export function ProductRetryButton(props: {
   pending?: boolean | undefined
   disabled?: boolean | undefined
   iconOnly?: boolean | undefined
+  fill?: ProductFill | undefined
   'data-testid'?: string | undefined
   'data-action'?: string | undefined
   'data-focused'?: boolean | undefined
@@ -249,7 +250,7 @@ export function ProductRetryButton(props: {
     finally { setRunning(false) }
   }
   return <Show when={props.iconOnly} fallback={
-    <ProductButton density="panel" icon={pending() ? undefined : RotateCcw}
+    <ProductButton density="panel" fill={props.fill ?? 'outline'} icon={pending() ? undefined : RotateCcw}
       pending={pending()} disabled={props.disabled} onClick={retry}
       ref={props.ref} onKeyDown={props.onKeyDown}
       aria-label={strings.tryAgain}
