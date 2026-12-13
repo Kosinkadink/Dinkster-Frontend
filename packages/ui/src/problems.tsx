@@ -143,11 +143,11 @@ export function ProductProblems(props: {
                 <Show when={block().detail}>{(detail) => <>{detail()}</>}</Show>
               </div>
             </Show>
-            <ProblemLines lines={block().lines} compact={block().group === 'packs'} leading={block().group === 'packs' ? () => <>
+            <ProblemLines lines={block().lines} compact={block().group === 'packs'} actionsBeside={block().group !== 'packs'} leading={() => <Show when={block().group === 'packs'}>
               <strong><Box class="dinkster-problem-pack-icon" aria-hidden="true" /><ProductMessageText parts={block().title} /></strong>{' '}
               <Show when={block().context}>{(context) => <><span class="dinkster-metadata"><ProductMessageText parts={context()} /></span>{' '}</>}</Show>
               <Show when={block().detail}>{(detail) => <>{detail()}{' '}</>}</Show>
-            </> : undefined} onAction={(line, action) => props.onAction(block(), line, action)} />
+            </Show>} onAction={(line, action) => props.onAction(block(), line, action)} />
           </div>
           </ProductContextMenu></Show>
           {props.details?.(block())}</Show>
