@@ -2,7 +2,7 @@ import { buildSceneKept, CanvasRenderer, defaultTokens, planNodeDrop, retainFram
 import { lookupArgsJson } from '@dinkster/client'
 import {
   applyStoredProblemFixes, asNodeId, coreCommandRegistry, createTransactionBuilder, diag, DocumentStore, documentNodeResolver, documentResolver, executeCommand,
-  completeIncompleteImport, initializeBoundaryViews, jsonSameValue, occurrenceDynamicView, onEditParts, runSteps, schemaForEditorRole, setLocale, t,
+  completeIncompleteImport, initializeBoundaryViews, jsonSameValue, occurrenceDynamicView, onEditParts, ownedDocument, runSteps, schemaForEditorRole, setLocale, t, uncounted,
   type ComfyTranslation,
   type ActionHost, type ActionSession, type CommandInvocation, type CommandOutcome, type Diagnostic, type DocumentCommandEvaluator,
   type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type StoredRuleFix, type WorkflowDocument,
@@ -56,6 +56,9 @@ export type WorkflowCommandResult = Awaited<ReturnType<DocumentCommandEvaluator>
   readonly invocation?: CommandInvocation
   readonly selection?: Omit<NonNullable<ReturnType<typeof planNodeDrop>>, 'invocation'>
 }
+
+declare const __DINKSTER_COMPARE_INTERFACES__: boolean
+const comparing = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
 
 /**
  * Commands, start states, geometry and invariant checks run with captured host measurements.
@@ -136,14 +139,15 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
   }
   const geometry = commandGeometry(sceneInput, undefined, picture)
   const commands = coreCommandRegistry([], base)
-  const createStore = () => {
-    const store = new DocumentStore(input.document, commands, 0, undefined,
+  const start = ownedDocument(input.document)
+  const createStore = (document = start) => {
+    const store = new DocumentStore(document, commands, 0, undefined,
       () => ({ kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }),
       undefined, geometry.boundaryPositionsFor, geometry.nodeHeightFor,
       (document, graphId) => measuredGeometry.groupGeometryFor(document, graphId))
     // The store owns a frozen copy; compare its immutable edits with that copy.
     const measuredGeometry = commandGeometry(sceneInput, input.groupGeometry === undefined ? undefined
-      : { document: store.doc, graphId: input.graphId, items: input.groupGeometry }, picture)
+      : { document: start, graphId: input.graphId, items: input.groupGeometry }, picture)
     return store
   }
   const dispatch = (command: CommandInvocation, source = input.numberChainSource ?? 'person') => {
@@ -215,9 +219,24 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       if (growth.length > 0) {
         const leading = command.command === 'batch'
           ? (command.params as JsonObject)['invocations'] as readonly Json[] : [command as unknown as Json]
+        const first = result
         command = { ...command, command: command.command === 'view.setSubgraphFrame' ? 'view.navigate' : 'batch',
           params: { invocations: [...leading, ...growth] as unknown as Json[] } }
-        result = createStore().dispatch(command)
+        if (command.command === 'batch' && growth.every((edit) => edit.command === 'node.move')) {
+          // Moves change only where nodes stand, so after the edit they leave the document as they would at the end of
+          // its batch; only the invariant check after the edit is replaced by the one after the moves.
+          const moved = createStore(first.doc).dispatch({ command: 'batch', params: { invocations: growth as unknown as Json[] },
+            ...(command.actor === undefined ? {} : { actor: command.actor }) })
+          result = !moved.ok ? moved : { ...first, doc: moved.doc, forward: [...first.forward, ...moved.forward],
+            inverse: [...moved.inverse, ...first.inverse],
+            diagnostics: [...first.diagnostics.filter((diagnostic) => diagnostic.origin !== 'invariant'), ...moved.diagnostics] }
+          if (comparing) {
+            const whole = uncounted(() => createStore().dispatch(command))
+            if (whole.ok !== result.ok || !jsonSameValue(whole.diagnostics as unknown as Json, result.diagnostics as unknown as Json) ||
+              whole.ok && result.ok && !jsonSameValue(whole.doc as unknown as Json, result.doc as unknown as Json))
+              throw new Error('Moves applied after an edit differ from the same moves at the end of its batch')
+          }
+        } else result = createStore().dispatch(command)
       }
     }
     return { command, result }
