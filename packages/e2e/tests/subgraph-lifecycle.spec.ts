@@ -345,6 +345,10 @@ nativeTest('entered panel wire drops search, bind and undo the inserted node tog
     .map(([id, { actorCursors: _cursors, ...graph }]) => [id, graph])))
   for (const [side, item] of [['inputs', 'bound'], ['inputs', 'unbound'], ['outputs', 'result'], ['outputs', 'empty']] as const) {
     const before = await graphs()
+    await expect.poll(() => page.evaluate(({ side, item }) =>
+      window.__dinksterTest!.renderer!.getScene().boundaryNodes
+        .find((node) => node.side === side)?.layout.pins.some((pin) => pin.portId === item) ?? false,
+    { side, item })).toBe(true)
     const point = await page.evaluate(({ side, item }) => {
       const renderer = window.__dinksterTest!.renderer!
       const node = renderer.getScene().boundaryNodes.find((node) => node.side === side)!
