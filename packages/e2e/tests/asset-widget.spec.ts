@@ -553,6 +553,9 @@ test.describe('multi-select on list-of-asset declarations', () => {
       document.graphs.g0!.nodes.asset!.values.image = [a, b]
       await app.openDocument(document, 'Asset Widget')
     }, [ref(1), ref(2)] as const)
+    await page.evaluate(async () => {
+      await (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).fetchMountSettings({ fresh: true })
+    })
   })
 
   test('shows staged chips, deselects via chip remove, and Apply commits one array', async ({ page }) => {
