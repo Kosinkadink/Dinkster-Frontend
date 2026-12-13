@@ -3158,7 +3158,8 @@ describe('node chrome paint on the live renderer', () => {
     expect(caption('')).toEqual([])
     const empty = paintWith(scene, (renderer) => renderer.setNodeOutputTexts({ [node.id]: { text: '' } }))
       .filter((call) => call.method === 'fillText').map((call) => call.args[0])
-    expect(empty).toEqual(expect.arrayContaining(['=', 'nothing yet']))
+    expect(empty).toContain('Preview')
+    expect(empty.some((text) => fitted(text, 'nothing yet'))).toBe(true)
     const summary = paintWith(scene, (renderer) => renderer.setNodeOutputTexts({
       [node.id]: { text: '1 latent', summary: true },
     })).filter((call) => call.method === 'fillText').map((call) => call.args[0])
@@ -3278,7 +3279,12 @@ describe('node chrome paint on the live renderer', () => {
     }
     const before = regionOf(source)
     expect(before.layout.preview).toMatchObject({ compact: true, height: defaultTokens.previewCaptionHeight })
-    expect(before.texts).toEqual(expect.arrayContaining(['Preview', 'nothing yet']))
+    expect(before.texts).toEqual(expect.arrayContaining(['Preview', 'no picture yet']))
+    const emptyVideo = regionOf({ ...source, videoPreview: true }, { kind: 'video', state: 'estimate' })
+    expect(emptyVideo.layout.preview).toMatchObject({ compact: true })
+    expect(emptyVideo.texts).toEqual(expect.arrayContaining(['Preview', 'no picture yet']))
+    const emptyAudio = regionOf({ ...source, audioPreview: true }, { kind: 'audio' })
+    expect(emptyAudio.texts).toEqual(expect.arrayContaining(['Preview', 'no sound yet']))
     const open = regionOf(source, { image, width: 320, height: 240 })
     expect(open.layout.preview?.compact).toBeUndefined()
     expect(open.texts).toEqual(expect.arrayContaining(['Preview', '320 x 240']))
@@ -3300,12 +3306,16 @@ describe('node chrome paint on the live renderer', () => {
       renderer.renderNow()
       return calls.filter((call) => call.method === 'fillText').map((call) => String(call.args[0]))
     }
-    expect(words()).toContain('nothing yet')
+    expect(words()).toContain('no picture yet')
     renderer.setScenePending(true)
     expect(words()).toContain('loading...')
     expect(renderer.getScene().nodes[0]!.layout).toEqual(layout)
     renderer.setScenePending(false)
-    expect(words()).toContain('nothing yet')
+    expect(words()).toContain('no picture yet')
+    renderer.setNodePreviews({ [source.id]: { kind: 'image', state: 'estimate' } })
+    expect(words()).toContain('no picture yet')
+    renderer.setScenePending(true)
+    expect(words()).toContain('loading...')
     renderer.setNodePreviews({ [source.id]: { statusMessage: 'nothing yet' } })
     renderer.setScenePending(true)
     expect(words()).toContain('loading...')
@@ -3491,6 +3501,7 @@ describe('node chrome paint on the live renderer', () => {
     const node = nodeOf(scene, 'img')
     for (const [status, word] of [['loading', 'loading...'], ['failed', 'failed'], ['unavailable', 'unavailable']] as const) {
       const calls = paintWith(scene, (renderer) => renderer.setNodePreviews({ [node.id]: { status } }))
+      expect(calls.some((call) => call.method === 'fillText' && call.args[0] === 'Preview')).toBe(true)
       expect(calls.some((call) => call.method === 'fillText' && fitted(call.args[0], word))).toBe(true)
       // A page of a list output keeps its panel, so its paging controls stay.
       const page = paintWith(scene, (renderer) => renderer.setNodePreviews({ [node.id]: { status, count: 3, index: 1 } }))
