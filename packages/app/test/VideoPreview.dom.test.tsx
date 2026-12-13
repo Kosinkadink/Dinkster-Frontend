@@ -37,6 +37,7 @@ it('maps original frame inspection to one native playable timeline and retains s
     Object.defineProperties(this, {
       duration: { configurable: true, value: this.src.endsWith('mapped.mp4') ? 1 : 2 },
       readyState: { configurable: true, value: 2 },
+      videoWidth: { configurable: true, value: 60 }, videoHeight: { configurable: true, value: 40 },
     })
     this.dispatchEvent(new Event('loadedmetadata'))
     this.dispatchEvent(new Event('loadeddata'))
@@ -122,6 +123,38 @@ it('maps original frame inspection to one native playable timeline and retains s
   restored.dispatchEvent(new Event('timeupdate'))
   expect(transport.frame()).toBe(1)
   expect(restored.currentTime).toBe(0.249999)
+})
+
+it.each([
+  { duration: 0.75, width: 60, height: 40, reason: 'incoming timeline' },
+  { duration: 1, width: 48, height: 40, reason: 'returned pixels' },
+])('refuses an edited rendition that loses the $reason', async ({ duration, width, height, reason }) => {
+  let video!: HTMLVideoElement
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) { video = this })
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const source = { src: '/original.mp4', sourceBox: { x: 20, y: 10, width: 60, height: 40 },
+    sourceFps: 10, fps: 4, frames: [4, 6, 9, 13] }
+  let transport!: VideoTransport
+  const root = document.createElement('div')
+  document.body.append(root)
+  disposers.push(render(() => {
+    transport = createVideoTransport({ source: () => source, playback: () => undefined,
+      resolvePlayback: async () => ({ src: '/mapped.mp4', sourceBox: { x: 0, y: 0, width: 60, height: 40 } }) })
+    return null
+  }, root))
+  Object.defineProperties(video, {
+    duration: { configurable: true, value: duration }, readyState: { configurable: true, value: 2 },
+    videoWidth: { configurable: true, value: width }, videoHeight: { configurable: true, value: height },
+  })
+  await transport.play()
+  video.dispatchEvent(new Event('loadedmetadata'))
+  video.dispatchEvent(new Event('loadeddata'))
+  expect(transport.error()).toBeInstanceOf(Error)
+  expect((transport.error() as Error).message).toContain(reason)
+  expect(transport.ready()).toBe(false)
+  expect(transport.playing()).toBe(false)
+  expect(transport.picture()).toBeUndefined()
+  await expect(transport.play()).rejects.toThrow(reason)
 })
 
 it('keeps each clip time, playback and sound settings when its player is recreated', () => {

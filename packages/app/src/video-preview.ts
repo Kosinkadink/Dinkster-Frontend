@@ -118,7 +118,7 @@ export function createVideoTransport(options: {
         playing: wanted, level, preferences: { ...preferences } }
     }
     const paint = () => {
-      if (element.readyState < 2 || closed) return
+      if (element.readyState < 2 || loading || closed) return
       setPicture({ image: element, sourceBox: playable?.sourceBox ?? source.sourceBox, revision: ++revision })
     }
     seek = (value) => {
@@ -163,7 +163,7 @@ export function createVideoTransport(options: {
     }
     const failed = (cause: unknown) => { if (!closed) { setError(cause); pause(); setReady(false) } }
     const start = async () => {
-      if (!wanted || closed) return
+      if (!wanted || loading || closed) return
       try { await element.play() } catch (cause) { failed(cause); throw cause }
     }
     play = async () => {
@@ -181,6 +181,7 @@ export function createVideoTransport(options: {
         await resolving
       }
       if (closed) return
+      if (loading && error() !== undefined) throw error()
       const { start: lower, end } = bounds()
       if (end <= lower) { pause(); return }
       setError(undefined); applyRange(); remember()
@@ -188,6 +189,19 @@ export function createVideoTransport(options: {
     }
     element.crossOrigin = 'anonymous'; element.preload = 'auto'; configure()
     element.onloadedmetadata = () => {
+      if (playable !== undefined) {
+        const count = source.frames?.length
+        const box = playable.sourceBox
+        // MP4 duration is quantized to milliseconds; a missing frame is not a complete timeline.
+        if (count !== undefined && (!Number.isFinite(element.duration)
+          || Math.abs(element.duration - count / source.fps) > Math.min(0.001, 0.25 / source.fps))) {
+          failed(new Error('Video rendition does not cover the incoming timeline')); return
+        }
+        if (![box.x, box.y, box.width, box.height].every(Number.isFinite) || box.x < 0 || box.y < 0
+          || box.width <= 0 || box.height <= 0 || box.x + box.width > element.videoWidth || box.y + box.height > element.videoHeight) {
+          failed(new Error('Video rendition picture is outside its returned pixels')); return
+        }
+      }
       loading = false; seek(frame())
       setReady(source.frames === undefined || playable !== undefined)
       if (wanted) void play().catch(() => {})
