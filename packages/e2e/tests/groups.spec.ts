@@ -220,10 +220,10 @@ test('SE group corner grows the frame without moving members', async ({ page }) 
   const nodeBefore = before.view.graphs['g0']!.nodes['n0']!.position
   const from = await groupPoint(page, id, 'se')
   await drag(page, from, { x: from.x + 80, y: from.y + 50 })
-  const after = await activeDoc(page)
-  expect(after.view.graphs['g0']!.groups![id]!.bounds).toEqual({
+  await expect.poll(async () => (await groupsInDoc(page))[id]!.bounds).toEqual({
     ...bounds, width: bounds.width + 80, height: bounds.height + 50,
   })
+  const after = await activeDoc(page)
   expect(after.view.graphs['g0']!.nodes['n0']!.position).toEqual(nodeBefore)
 })
 
@@ -502,6 +502,7 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   }
   await select([firstA.id, firstB.id])
   await group.click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups.length)).toBe(2)
   const bodyMarksBefore = await page.evaluate(() => {
     const scene = window.__dinksterTest!.renderer!.getScene()
     return { groups: scene.groups.map(({ x, y, width, height }) => ({ x, y, width, height })),

@@ -1092,7 +1092,7 @@ export function deriveSceneOverlays(args: {
   const runLogsByNode = new Map<string, ExecutionLogEntry[]>()
   if (exec !== undefined) {
     for (const entry of exec.logs) {
-      if (entry.runtimeNodeId === undefined) continue
+      if (entry.runtimeNodeId === undefined || (entry.level === 'info' && entry.logOnly === true)) continue
       const sceneNodeId = sceneNodeOfRuntime.get(entry.runtimeNodeId)
       if (sceneNodeId === undefined) continue
       const list = runLogsByNode.get(sceneNodeId)
@@ -1520,7 +1520,9 @@ export function deriveSceneOverlays(args: {
       ...(args.retainedRuntimeIds === undefined ? {} : { retainedRuntimeIds: args.retainedRuntimeIds }),
       companionSources: derived.sources,
       values: args.values,
-      selectedAsset: mirrorsOn && viewedSnapshot.pending ? undefined
+      // An edit anywhere makes the answer pending. Until the new one arrives every node keeps
+      // what it showed under the last answer; nodes show nothing only before the first answer.
+      selectedAsset: mirrorsOn && viewedSnapshot.pending && viewedSnapshot.media === undefined ? undefined
         : representedAsset ?? selectedPreviewAssetForNode(n, args.previewRendererFor),
       loader: args.loader,
       ...(args.typeDisplayNames === undefined ? {} : { typeDisplayNames: args.typeDisplayNames }),

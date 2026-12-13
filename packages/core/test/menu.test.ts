@@ -670,7 +670,7 @@ describe('core contributions', () => {
     )
     const item = groups.flatMap((g) => g.items).find((i) => i.id === 'core.node.queueSelection')
     expect(item).toMatchObject({
-      label: 'Execute up to selection',
+      label: 'Run up to selection',
       action: { kind: 'host', action: 'queueSelection', params: { nodeIds: ['n1', 'n2'] } },
     })
   })

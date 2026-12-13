@@ -90,7 +90,8 @@ test('served mirror estimates edited gain without submitting and yields to execu
   })
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()
-    .some((backend) => backend.registry.get()?.schemas.has('dev.features.mirror'))),
+    .some((backend) => backend.registry.get()?.schemas.has('dev.features.mirror') &&
+      (backend as unknown as { templatesEnabled: { get(): boolean } }).templatesEnabled.get())),
   { timeout: 15_000 }).toBe(true)
   expect(await page.evaluate(() => document.createElement('canvas').getContext('webgl2') !== null)).toBe(true)
   expect(await page.evaluate(async () => {

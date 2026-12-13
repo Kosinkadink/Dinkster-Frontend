@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs'
+import type { WorkflowDocument } from '@dinkster/core'
 import { expect, openRailPanel, test, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
 
 const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+XxW8WQAAAABJRU5ErkJggg==', 'base64')
@@ -152,6 +153,80 @@ test.beforeEach(async ({ page }) => {
   } }))
   await page.route('**/api/assets/*', (route) => route.fulfill({ contentType: 'image/png', body: pixel }))
   await openDoc(page)
+})
+
+test('saving the first executed previews preserves positions inside offset and nested frames', async ({ page }, testInfo) => {
+  const before = await page.evaluate(async () => {
+    const graph = (id: string, nodes: Record<string, unknown>) => ({
+      id, name: id, nodes, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nextOrdinal: 10,
+    })
+    const result = (id: string) => ({ id, type: 'PreviewRetentionTest', values: {} })
+    const app = window.__dinksterTest!.app
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-preview-position', root: 'root',
+      graphs: {
+        root: graph('root', { outer: { id: 'outer', type: '#body', values: {} }, plain: result('plain') }),
+        body: graph('body', { direct: result('direct'), chosen: result('chosen'),
+          inner: { id: 'inner', type: '#leaf', values: {} } }),
+        leaf: graph('leaf', { deep: result('deep'), untouched: result('untouched') }),
+      },
+      view: { graphs: {
+        root: { nodes: {
+          outer: { position: { x: 420.125, y: 150.375 }, frame: { open: true, origin: { x: 25.5, y: -75.25 } } },
+          plain: { position: { x: -235.123456789, y: 80.987654321 } },
+        } },
+        body: { nodes: {
+          direct: { position: { x: 40.123456789, y: 110.987654321 } },
+          chosen: { position: { x: 310.345678901, y: 110.567890123 }, previewHeight: 137 },
+          inner: { position: { x: 60.875, y: 520.625 }, frame: { open: true, origin: { x: -15.25, y: 32.125 } } },
+        } },
+        leaf: { nodes: {
+          deep: { position: { x: 50.456789012, y: 90.678901234 } },
+          untouched: { position: { x: 340.789012345, y: 90.234567891 } },
+        } },
+      } },
+    }, 'Frame preview positions')
+    return JSON.parse(JSON.stringify((app.exportDocument(app.activeTab()!.id) as WorkflowDocument).view.graphs)) as WorkflowDocument['view']['graphs']
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.source?.graphId === 'leaf' && node.source.nodeId === 'deep'))).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene())
+  await page.screenshot({ path: testInfo.outputPath('before-previews.png') })
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error(`frame preview compile failed: ${JSON.stringify(compiled)}`)
+    const ref = { connection: compiled.artifact.connection, prompt: 'frame-preview-position-run' }
+    const store = app.store as never as {
+      register(ref: unknown, artifact: unknown, now: number): void
+      apply(event: unknown): void
+    }
+    store.register(ref, compiled.artifact, Date.now())
+    store.apply({ kind: 'started', execution: ref, timestamp: Date.now() })
+    for (const runtimeNodeId of ['plain', 'outer.direct', 'outer.chosen', 'outer.inner.deep']) {
+      store.apply({ kind: 'nodeOutput', execution: ref, runtimeNodeId, timestamp: Date.now(),
+        output: { image: { typeId: 'ASSET', meta: { digest: `blake3:${'a'.repeat(64)}`,
+          mediaType: 'image/png', name: 'result.png' } } } })
+    }
+    store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
+  })
+  await expect.poll(() => page.evaluate(() => {
+    const graphs = (window.__dinksterTest!.app.activeTab()!.store.doc as WorkflowDocument).view.graphs
+    return [graphs.root?.nodes.plain?.previewHeight, graphs.body?.nodes.direct?.previewHeight,
+      graphs.leaf?.nodes.deep?.previewHeight].every((height) => height !== undefined)
+  })).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene())
+  await page.screenshot({ path: testInfo.outputPath('after-previews.png') })
+  const saved = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return JSON.parse(JSON.stringify((app.exportDocument(app.activeTab()!.id) as WorkflowDocument).view.graphs)) as WorkflowDocument['view']['graphs']
+  })
+  for (const [graphId, view] of Object.entries(before)) {
+    for (const [nodeId, node] of Object.entries(view.nodes))
+      expect(saved[graphId]!.nodes[nodeId]!.position, `${graphId}/${nodeId}`).toEqual(node.position)
+  }
+  expect(saved.body!.nodes.chosen!.previewHeight).toBe(137)
+  expect(saved.leaf!.nodes.untouched).toEqual(before.leaf!.nodes.untouched)
 })
 
 test('canvas: executed image survives while a disjoint partial run is RUNNING', async ({ page }) => {

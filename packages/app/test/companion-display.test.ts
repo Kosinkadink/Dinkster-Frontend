@@ -102,7 +102,7 @@ describe('deriveCompanions: literals', () => {
     }
     const int = (id: string, value: number) => ({ ...node(id), type: 'Int', values: { value } })
     const use = (id: string, type: string, value: number) => ({ ...node(id), type, values: { value } })
-    const doc = {
+    let doc = {
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'wall-values', root: 'root', view: { graphs: {} },
       graphs: {
         root: graph({ id: 'root', nodes: {
@@ -139,13 +139,17 @@ describe('deriveCompanions: literals', () => {
     expect(display('outer', ['first']).inner?.value).toEqual({ value: 113 })
     expect(display('leaf', ['first', 'inner']).value?.value).toEqual({ value: 113 })
     expect(display('leaf', ['second', 'inner']).value?.value).toEqual({ value: 201 })
-    const root = doc.graphs['root']!
-    ;(root.nodes['source']!.values as Record<string, number>)['value'] = 127
+    // An edit replaces the graph, as every command does; nothing is changed in place.
+    const edit = (change: (root: WorkflowDocument['graphs'][string]) => Partial<WorkflowDocument['graphs'][string]>): void => {
+      const root = doc.graphs['root']!
+      doc = { ...doc, graphs: { ...doc.graphs, root: { ...root, ...change(root) } } }
+    }
+    edit((root) => ({ nodes: { ...root.nodes, source: { ...root.nodes['source']!, values: { value: 127 } } } }))
     expect(display('root', []).sink?.value).toEqual({ value: 127 })
     expect(display('root', []).peer?.value).toEqual({ value: 201 })
-    Object.assign(root, { links: Object.fromEntries(Object.entries(root.links).filter(([id]) => id !== 'incoming')) })
+    edit((root) => ({ links: Object.fromEntries(Object.entries(root.links).filter(([id]) => id !== 'incoming')) as typeof root.links }))
     expect(display('root', []).sink?.value).toEqual({ value: 41 })
-    expect(root.nodes['sink']!.values).toEqual({ value: 83 })
+    expect(doc.graphs['root']!.nodes['sink']!.values).toEqual({ value: 83 })
   })
 
   it('keeps prior companion values stale until the current source evaluation arrives', () => {

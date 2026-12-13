@@ -6,8 +6,8 @@ import {
   syntheticWorkflow, typeAcceptanceFromDinksterWire,
   type CommandInvocation, type DinksterNodesPayload, type JsonObject, type NodeSchema, type WorkCounts, type WorkflowDocument,
 } from '@dinkster/core'
-import { scanWorkflowProblems } from '../src/workflow-problem-scan.js'
-import { workflowScenes, type WorkflowScenesInput } from '../src/workflow-scenes.js'
+import { scanWorkflowProblems, type ProblemScanKeep } from '../src/workflow-problem-scan.js'
+import { workflowScenes, type WorkflowSceneKeeps, type WorkflowScenesInput } from '../src/workflow-scenes.js'
 
 const fixture = (path: string): unknown => JSON.parse(readFileSync(new URL(`../../core/${path}`, import.meta.url), 'utf8'))
 const catalog = fixture('fixtures/recorded-edits-catalog.json') as DinksterNodesPayload
@@ -22,16 +22,19 @@ const typeAcceptance = typeAcceptanceFromDinksterWire(catalog)!
  * the size of the workflow. An edit touches the node and its wired neighbours,
  * and each is asked for by the picture and the problem scan.
  * The picture reads wiring from three graphs it derives (the shown wires, the
- * wires as an occurrence sees them and the solver's) and the scan from a fourth.
+ * wires as an occurrence sees them and the solver's) and the scan from a fourth;
+ * after a wire edit the wires before and after are compared once for all of them.
  */
-const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 4, scenes: 1, nodeLayouts: 20 }
+const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 4, fedFieldWalks: 1, scenes: 1, nodeLayouts: 20 }
 
 /**
  * Kinds over their limit today. Each listed row must fail, so the change that fixes one removes it here.
- * A workflow with primitive nodes still compiles every graph to find the fields they feed, which solves types and builds wiring tables for each subgraph it enters.
+ * A workflow with primitive nodes still walks every graph to find the fields they feed, which asks for every node's interface,
+ * solves types and builds wiring tables for each subgraph it enters; nodes seen through a subgraph node are checked for
+ * problems every time.
  */
-const OVER_LIMIT: readonly (keyof WorkCounts)[] = ['interfaceRequests', 'nodeLayouts']
-const OVER_LIMIT_WITH_SUBGRAPHS: readonly (keyof WorkCounts)[] = [...OVER_LIMIT, 'typeSolves', 'wiringIndexes']
+const OVER_LIMIT: readonly (keyof WorkCounts)[] = []
+const OVER_LIMIT_WITH_SUBGRAPHS: readonly (keyof WorkCounts)[] = ['interfaceRequests', 'typeSolves', 'wiringIndexes']
 
 function generated(nodes: number): WorkflowDocument {
   return loadDocument(syntheticWorkflow({ chains: nodes / 10, chainLength: 10, body: 'blur' })).document!
@@ -44,16 +47,19 @@ function imported(): WorkflowDocument {
 }
 
 /** What the background works out for one accepted document: the picture, then the problem scan. */
-function serve(document: WorkflowDocument, memory: ElaborationMemory): { readonly counts: Readonly<WorkCounts>; readonly drawn: number; readonly unknown: number } {
+function serve(document: WorkflowDocument, memory: ElaborationMemory, kept: { prior: WorkflowSceneKeeps['prior']; scan?: ProblemScanKeep }): { readonly counts: Readonly<WorkCounts>; readonly drawn: number; readonly unknown: number } {
   const input: WorkflowScenesInput = {
     document, schemas, typeDisplayNames: undefined, typeAcceptance, locale: 'en-US', seedControllerEnabled: true, schemasPending: false,
     live: false, onlyCurrent: true, current: { path: [], graphId: document.root, presentation: {} },
   }
   const { result, counts } = countWork(() => {
     memory.activate(document, schemas)
-    const scenes = workflowScenes(input, (query) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined)
+    const keeps = { prior: kept.prior, next: new Map(kept.prior) }
+    const scenes = workflowScenes(input, (query) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined, undefined, keeps)
       .map((entry) => entry.scene)
-    scanWorkflowProblems({ document, schemas, typeDisplayNames: undefined, typeAcceptance }, { lookupAnswers: () => undefined, fileFacts: () => undefined })
+    kept.prior = keeps.next
+    scanWorkflowProblems({ document, schemas, typeDisplayNames: undefined, typeAcceptance }, { lookupAnswers: () => undefined, fileFacts: () => undefined },
+      { prior: kept.scan, out: (keep) => { kept.scan = keep } })
     return scenes
   })
   const nodes = result.flatMap((scene) => scene.nodes)
@@ -92,23 +98,27 @@ describe.each([
   ['generated, 2,000 nodes', () => generated(2000), true, 0, OVER_LIMIT],
   ['imported MiniMax H3 animation workflow', imported, false, 10, OVER_LIMIT_WITH_SUBGRAPHS],
 ] as const)('work after an edit to one node: %s', (name, make, few, undeclared, over) => {
-  let rows: { readonly drawn: number; readonly unknown: number; readonly nodes: number; readonly worst: WorkCounts } | undefined
+  let rows: { readonly drawn: number; readonly unknown: number; readonly nodes: number; readonly worst: WorkCounts; readonly viewWalks: number } | undefined
   const measured = async (): Promise<NonNullable<typeof rows>> => {
     if (rows !== undefined) return rows
     const document = make()
     const memory = new ElaborationMemory(false)
-    const open = serve(document, memory)
+    const kept = { prior: new Map() }
+    // The store keeps its own copy, and what is kept between pictures goes by the objects of one copy.
     const store = new DocumentStore(document, coreCommandRegistry())
-    const worst: WorkCounts = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, scenes: 0, nodeLayouts: 0 }
+    const open = serve(store.doc, memory, kept)
+    const worst: WorkCounts = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, fedFieldWalks: 0, scenes: 0, nodeLayouts: 0 }
+    let viewWalks = 0
     for (const [label, invocation] of edits(document, few)) {
       // Let the test worker deliver pending reports between complete measurements.
       await setImmediate()
       const outcome = store.dispatch(invocation)
       if (!outcome.ok) throw new Error(`${label} was refused: ${JSON.stringify(outcome.diagnostics)}`)
-      const { counts } = serve(store.doc, memory)
+      const { counts } = serve(store.doc, memory, kept)
       for (const kind of Object.keys(worst) as (keyof WorkCounts)[]) worst[kind] = Math.max(worst[kind], counts[kind])
+      if (invocation.command.startsWith('view.')) viewWalks = Math.max(viewWalks, counts.fedFieldWalks)
     }
-    return rows = { drawn: open.drawn, unknown: open.unknown, nodes: Object.keys(document.graphs[document.root]!.nodes).length, worst }
+    return rows = { drawn: open.drawn, unknown: open.unknown, nodes: Object.keys(document.graphs[document.root]!.nodes).length, worst, viewWalks }
   }
 
   it('draws every node', { timeout: 120_000 }, async () => {
@@ -122,6 +132,10 @@ describe.each([
       expect((await measured()).worst[kind]).toBeLessThanOrEqual(LIMITS[kind])
     })
   }
+
+  it('does not look again for the fields primitives feed after folding, resizing or colouring a node', { timeout: 120_000 }, async () => {
+    expect((await measured()).viewWalks).toBe(0)
+  })
 
   it('reports the counts', { timeout: 120_000 }, async () => {
     console.log(`work after one edit, ${name}: ${JSON.stringify((await measured()).worst)}`)

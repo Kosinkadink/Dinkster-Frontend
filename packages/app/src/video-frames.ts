@@ -1,7 +1,7 @@
-import { asNodeId, asPortId, buildGraphConnectivity, companionSourceOf, defaultValuesOf, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, valueKeyOf, type ElaborateOptions, type ElaboratedEditor, type FileFactName, type GraphDef, type Json, type NodeSchema } from '@dinkster/core'
+import { MAX_FORMULA_LIST_LENGTH, asNodeId, asPortId, buildGraphConnectivity, companionSourceOf, defaultValuesOf, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, valueKeyOf, type ElaborateOptions, type ElaboratedEditor, type FileFactName, type GraphDef, type Json, type NodeSchema } from '@dinkster/core'
 import { applyMediaEdits, mediaBeforeRun, mediaPassThroughOf, registerMediaPassThrough, type FramePick, type MediaEdit, type MediaEditorParts } from './media-before-run.js'
 
-/** Picture, mask and spatial latent facts from held envelopes, without opening payloads. */
+/** Picture, mask and explicit latent facts from held envelopes, without opening payloads. */
 export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
   if (typeof descriptor !== 'object' || descriptor === null) return undefined
   const data = descriptor as Record<string, unknown>
@@ -23,7 +23,38 @@ export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNulla
       !shape.every((part): part is number => typeof part === 'number' && Number.isSafeInteger(part) && part >= 0)) return undefined
   if (latent) {
     const height = shape.at(-2) as number, width = shape.at(-1) as number
-    return height > 0 && width > 0 ? { kind: 'latent', width, height, sizes: [`${width} x ${height}`] } : undefined
+    if (height === 0 || width === 0) return undefined
+    const description = (meta as Record<string, unknown>)['description']
+    let frameSizes: number[] | undefined
+    let clipCount: number | undefined
+    if (typeof description === 'object' && description !== null &&
+        (description as Record<string, unknown>)['kind'] === 'video') {
+      const temporal = (description as Record<string, unknown>)['temporal']
+      if (typeof temporal === 'object' && temporal !== null) {
+        const packing = temporal as Record<string, unknown>, axis = packing['axis']
+        if (typeof axis === 'number' && Number.isSafeInteger(axis) && axis >= 0 && axis < shape.length) {
+          clipCount = axis === 0 ? Number(shape[0]! > 0) : shape[0]
+        }
+        if (typeof axis === 'number' && Number.isSafeInteger(axis) && axis >= 0 && axis < shape.length &&
+            shape[axis]! <= MAX_FORMULA_LIST_LENGTH) {
+          const count = shape[axis]!, sizes = packing['sizes']
+          if (Array.isArray(sizes) && sizes.length === count &&
+              sizes.every((size): size is number => typeof size === 'number' && Number.isSafeInteger(size) && size >= 0)) {
+            frameSizes = [...sizes]
+          } else if (sizes === undefined) {
+            const first = packing['first'], stride = packing['stride']
+            if (typeof first === 'number' && Number.isSafeInteger(first) && first >= 0 &&
+                typeof stride === 'number' && Number.isSafeInteger(stride) && stride > 0) {
+              frameSizes = Array.from({ length: count }, (_, index) => index === 0 ? first : stride)
+            }
+          }
+        }
+      }
+    }
+    const frames = frameSizes?.reduce((total, size) => total + size, 0)
+    return { kind: 'latent', width, height, sizes: [`${width} x ${height}`],
+      ...(clipCount === undefined ? {} : { clipCount }),
+      ...(frameSizes !== undefined && frames !== undefined && Number.isSafeInteger(frames) ? { frames, frameSizes } : {}) }
   }
   const [frames, height, width] = shape as [number, number, number]
   if (height === 0 || width === 0) return undefined
