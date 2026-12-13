@@ -2951,7 +2951,7 @@ export class AppState {
     return this.virtualNodeKinds.get(type)?.schema
   }
   private readonly virtualSchemaResolvers = new WeakMap<CompileInput['resolve'], CompileInput['resolve']>()
-  private resolverWithVirtualNodes(fallback: CompileInput['resolve']): CompileInput['resolve'] {
+  resolverWithVirtualNodes(fallback: CompileInput['resolve']): CompileInput['resolve'] {
     let resolver = this.virtualSchemaResolvers.get(fallback)
     if (resolver === undefined) {
       resolver = Object.assign(
