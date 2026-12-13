@@ -257,11 +257,10 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     keeping?.next.set(input.document.root, { ...keeping.next.get(input.document.root),
       uses: { graphs: input.document.graphs, whole, schemas: input.schemas, views: input.document.view, byPath: usesNow } })
   }
-  if (keeping !== undefined) {
-    // What the solves kept asks these solvers until the next call replaces them, and would hold all they solved here.
-    solvers.types.forget()
-    solvers.projection.forget()
-  }
+  // The pictures and what the solves kept ask these solvers after this call, and would hold all they solved here: the
+  // solve of every graph and of every graph seen through a subgraph node. A later question solves again.
+  solvers.types.forget()
+  solvers.projection.forget()
   keeping = undefined
   usesBefore = uses = changedParts = usesNow = undefined
   return result
