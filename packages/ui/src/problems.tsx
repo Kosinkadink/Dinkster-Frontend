@@ -22,6 +22,7 @@ export interface ProductProblemBlock {
   /** Where the node is, such as its subgraph; its marked names are drawn as names. */
   readonly context?: string | MessageParts
   readonly detail?: string
+  readonly count?: number
   readonly lines: readonly ProblemBoxViewLine[]
 }
 
@@ -160,7 +161,7 @@ export function ProductProblems(props: {
               if (open) setOpened((previous) => new Set([...previous, key]))
             }} title={<><span class="dinkster-problem-group-title"><Show when={group().kind === 'info'} fallback={<TriangleAlert class="dinkster-problem-group-icon" aria-hidden="true" />}>
               <Server class="dinkster-problem-group-icon" aria-hidden="true" />
-            </Show><strong>{group().title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + block.lines.length, 0)}</span>
+            </Show><strong>{group().title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + (block.count ?? block.lines.length), 0)}</span>
               </span><Show when={groupOpen(group()) && members().flatMap((block) => block.lines).filter((line) => line.actions.length > 0).length > 1 && action()}>{(action) =>
                 <span class="dinkster-problem-group-action"><ProductButton density="panel" fill="solid"
                   disabled={action().disabled}

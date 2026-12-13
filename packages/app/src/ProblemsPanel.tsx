@@ -409,6 +409,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         : definition === undefined ? node?.title || field?.name || unreadable?.displayName || importedName
         : doc.graphs[definition]?.name || field?.name
       return { key: group.key, ...(group.category === undefined ? {} : { group: group.category }),
+        ...(group.members === undefined ? {} : { count: group.members.length }),
         title: name === undefined ? message(node === undefined ? 'problems.scope.workflow' : 'executionLog.field.node')
           : definition === undefined ? name : [messageName('subgraph', name)],
         ...(context === undefined ? {} : { context: tNames('problems.inGroup', { group: context }) }),
