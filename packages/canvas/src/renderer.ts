@@ -3446,37 +3446,58 @@ export class CanvasRenderer {
           const target = surface.getContext('2d')! as unknown as CanvasRenderingContext2D
           const originX = -column * size + bleed
           const originY = -row * size + bleed
-          let painted: TileScene = tileScene
-          if (stale !== undefined) {
-            // Whole pixels, one beyond each changed area, so edges inside an area are painted as in a whole tile.
-            const areas = stale.dirty.map(dirty => ({
-              left: Math.max(0, Math.floor(dirty.minX * densityX * scale + originX) - 1),
-              top: Math.max(0, Math.floor(dirty.minY * densityY * scale + originY) - 1),
-              right: Math.min(fullTileSize, Math.ceil(dirty.maxX * densityX * scale + originX) + 1),
-              bottom: Math.min(fullTileSize, Math.ceil(dirty.maxY * densityY * scale + originY) + 1),
-            })).filter(area => area.right > area.left && area.bottom > area.top)
-            target.drawImage(stale.tile, 0, 0)
-            stale.tile.close()
-            target.beginPath()
-            for (const area of areas) target.rect(area.left, area.top, area.right - area.left, area.bottom - area.top)
-            target.clip()
-            for (const area of areas) target.clearRect(area.left, area.top, area.right - area.left, area.bottom - area.top)
-            // Paint may spill past an item's bounds by up to the bleed, as it may past a tile's edge.
-            const inArea = (bounds: ReturnType<typeof linkBounds>): boolean => areas.some(area =>
-              !(bounds.maxX * densityX * scale + originX < area.left - bleed || bounds.minX * densityX * scale + originX > area.right + bleed ||
-                bounds.maxY * densityY * scale + originY < area.top - bleed || bounds.minY * densityY * scale + originY > area.bottom + bleed))
-            painted = { ...tileScene, nodes: tileScene.nodes.filter(node => inArea(this.staticNodePaintBounds(node))),
-              links: tileScene.links.filter(link => inArea(this.staticLinkPaintBounds(link))) }
-            this.partialTilePaint = areas
-          }
-          target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
-          this.drawGraph(target, {
+          const view = {
             x: -originX / (densityX * scale),
             y: -originY / (densityY * scale),
             w: (size + bleed * 2) / (densityX * scale),
             h: (size + bleed * 2) / (densityY * scale),
-          }, scale, { ...this.scene, nodes: painted.nodes, links: painted.links }, 'static', staticIds)
-          this.partialTilePaint = undefined
+          }
+          if (stale === undefined) {
+            target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
+            this.drawGraph(target, view, scale, { ...this.scene, nodes: tileScene.nodes, links: tileScene.links }, 'static', staticIds)
+          } else {
+            // Whole pixels, one beyond each changed area, so edges inside an area are painted as in a whole tile.
+            // Areas that meet are joined: each is then painted once, through a plain rectangle.
+            const areas: { left: number; top: number; right: number; bottom: number }[] = []
+            for (const dirty of stale.dirty) {
+              let area = {
+                left: Math.max(0, Math.floor(dirty.minX * densityX * scale + originX) - 1),
+                top: Math.max(0, Math.floor(dirty.minY * densityY * scale + originY) - 1),
+                right: Math.min(fullTileSize, Math.ceil(dirty.maxX * densityX * scale + originX) + 1),
+                bottom: Math.min(fullTileSize, Math.ceil(dirty.maxY * densityY * scale + originY) + 1),
+              }
+              if (area.right <= area.left || area.bottom <= area.top) continue
+              for (let index = areas.length - 1; index >= 0; index--) {
+                const other = areas[index]!
+                if (other.right < area.left || other.left > area.right || other.bottom < area.top || other.top > area.bottom) continue
+                area = { left: Math.min(area.left, other.left), top: Math.min(area.top, other.top),
+                  right: Math.max(area.right, other.right), bottom: Math.max(area.bottom, other.bottom) }
+                areas.splice(index, 1)
+                index = areas.length
+              }
+              areas.push(area)
+            }
+            target.drawImage(stale.tile, 0, 0)
+            stale.tile.close()
+            for (const area of areas) {
+              target.save()
+              target.setTransform(1, 0, 0, 1, 0, 0)
+              target.beginPath()
+              target.rect(area.left, area.top, area.right - area.left, area.bottom - area.top)
+              target.clip()
+              target.clearRect(area.left, area.top, area.right - area.left, area.bottom - area.top)
+              // Paint may spill past an item's bounds by up to the bleed, as it may past a tile's edge.
+              const inArea = (bounds: ReturnType<typeof linkBounds>): boolean =>
+                !(bounds.maxX * densityX * scale + originX < area.left - bleed || bounds.minX * densityX * scale + originX > area.right + bleed ||
+                  bounds.maxY * densityY * scale + originY < area.top - bleed || bounds.minY * densityY * scale + originY > area.bottom + bleed)
+              this.partialTilePaint = [area]
+              target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
+              this.drawGraph(target, view, scale, { ...this.scene, nodes: tileScene.nodes.filter(node => inArea(this.staticNodePaintBounds(node))),
+                links: tileScene.links.filter(link => inArea(this.staticLinkPaintBounds(link))) }, 'static', staticIds)
+              this.partialTilePaint = undefined
+              target.restore()
+            }
+          }
           tile = surface.transferToImageBitmap()
           this.graphTiles.set(key, tile)
         }
