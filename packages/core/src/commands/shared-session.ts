@@ -299,6 +299,7 @@ class SharedDocumentSession implements DocumentSession {
    */
   private readonly opNonce = `${Date.now().toString(36)}${Math.floor(Math.random() * 0xffffff).toString(36)}`
   private pumpPromise: Promise<void> | undefined
+  private cancelThrottleWait: (() => void) | undefined
   /** True while the sync loop (catch-up / resync) is running. */
   private syncing = false
   private syncPromise: Promise<void> | undefined
@@ -547,6 +548,7 @@ class SharedDocumentSession implements DocumentSession {
     this.unsubscribe = undefined
     unsubscribe?.()
     this.cancelSnapshotTimer()
+    this.cancelThrottleWait?.()
     if (this.snapshotPolicy.shouldFlushOnClose(this.clock(), this.connected)) {
       // The confirmed document is synchronously available and contains no
       // optimistic pending intentions. Fire once before closing transport;
@@ -997,6 +999,17 @@ class SharedDocumentSession implements DocumentSession {
         // A rebase during the request reminted the head; its new op is judged afresh.
         if (this.pending[0] === head) this.dropRefused(head, outcome.code, outcome.message)
         continue
+      }
+      if (outcome.kind === 'rate-limited' && outcome.diagnostic.code === 'rate-limited') {
+        const delay = outcome.diagnostic.retryAfterMs
+        if (typeof delay === 'number' && Number.isFinite(delay) && delay > 0) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, delay)
+            this.cancelThrottleWait = () => { clearTimeout(timer); resolve() }
+          })
+          this.cancelThrottleWait = undefined
+          continue
+        }
       }
       if ('diagnostic' in outcome) {
         this.submissionDenial = outcome.diagnostic
@@ -1615,6 +1628,7 @@ class SharedDocumentSession implements DocumentSession {
     this.statusSignal.set('error')
     this.connected = false
     this.cancelSnapshotTimer()
+    this.cancelThrottleWait?.()
     try {
       this.onErrorCb?.(message)
     } catch (e) {

@@ -139,7 +139,7 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
     await page.getByTestId('projects-open').click()
     const sentence = stage === 'installation' ? 'nightly did not start' : 'Dinkster is not answering'
     await expect(page.locator('[role="option"][data-state="failed"]')).toContainText(sentence)
-    await expect(page.getByRole('alert').filter({ hasText: project.name })).toContainText(`${sentence}, so Mountain lanterns could not open.`)
+    await expect(page.getByRole('alert').filter({ hasText: project.name })).toContainText(`Mountain lanterns could not open. ${sentence}.`)
     await expect(page.getByTestId('projects-open')).toHaveText('Retry')
     const showLog = page.getByRole('button', { name: 'Show log', exact: true })
     if (stage === 'installation') {

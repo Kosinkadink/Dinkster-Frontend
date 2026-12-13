@@ -1241,8 +1241,21 @@ export function createPreviewLoader(deps: {
     },
 
     peekSource(values, exec, candidates, sceneNodeId, batchIndex = 0) {
-      const baseKey = `peek:${JSON.stringify([exec.key, sceneNodeId, candidates.map((c) => [c.node, c.output, c.model3d])])}`
+      const originals = exec.artifacts.filter((artifact) => artifact.mediaType.startsWith('video/') &&
+        candidates.some((candidate) => candidate.node === artifact.nodeId))
+      const baseKey = `peek:${JSON.stringify([exec.key, sceneNodeId, candidates.map((c) => [c.node, c.output, c.model3d]), originals])}`
       const key = `${baseKey}:batch:${batchIndex}`
+      const downloadFor = (nodeId: string): NodePreview['download'] => {
+        const files = originals.filter((artifact) => artifact.nodeId === nodeId)
+        // A list or several files do not identify which saved original belongs to a value.
+        if (files.length !== 1 || candidates.filter((candidate) => candidate.node === nodeId).length !== 1) return undefined
+        const file = files[0]!
+        return {
+          src: deps.assetUrlForExecution(exec.ref, file.digest),
+          name: safeDownloadName(file.name, downloadNameForRendition(nodeId, file.mediaType)),
+          load: async (signal) => new Blob([await recordedAssetBytes(exec.ref, file.digest, signal)], { type: file.mediaType }),
+        }
+      }
       const declaredIntent = candidates.some((candidate) => candidate.declaredIntent === true)
       if (peekMisses.has(key) && !declaredIntent && !imageBatches.has(baseKey) && !imageRefusals.has(baseKey)) return undefined
       const batch = imageBatches.get(baseKey)
@@ -1309,7 +1322,10 @@ export function createPreviewLoader(deps: {
             throw error
           })
           if (typeof result === 'string') {
-            return { kind: 'video', status: 'unavailable', statusMessage: t('videoPreview.cannotPreview') }
+            const download = candidates.length === 1 && parseListTypeId(initialType ?? '') === undefined
+              ? downloadFor(candidates[0]!.node) : undefined
+            return { kind: 'video', status: 'unavailable', statusMessage: t('videoPreview.cannotPreview'),
+              ...(download === undefined ? {} : { download }) }
           }
           if (result.empty !== undefined) {
             const view = valueViewOf(result.empty, undefined)
@@ -1387,9 +1403,10 @@ export function createPreviewLoader(deps: {
               },
             })
           }
-          const videoInspection = await videoInspectionFor(result, values, candidates, deps.validateMediaRendition, signal)
+          const videoInspection = await videoInspectionFor(result, values, candidates, deps.validateMediaRendition, signal, downloadFor)
           signal?.throwIfAborted()
           const typeId = peekTypes.get(key)
+          const download = videoInspection?.download?.(videoInspection.index)
           const preview = { ...await decodeRendition(result), ...(typeId === undefined ? {} : { typeId }) }
           if (videoInspection === undefined && result.video === undefined && batch === undefined && (result.count ?? 0) > 1 && !disposed) {
             if (listShapes.size >= PREVIEW_CACHE_MAX) listShapes.delete(listShapes.keys().next().value!)
@@ -1397,6 +1414,7 @@ export function createPreviewLoader(deps: {
           }
           const decoded = videoInspection === undefined ? preview : {
             ...preview, kind: 'video' as const, videoInspection,
+            ...(download === undefined ? {} : { download }),
             ...(videoInspection.width === undefined || videoInspection.height === undefined ? {} : {
               width: videoInspection.width, height: videoInspection.height,
             }),

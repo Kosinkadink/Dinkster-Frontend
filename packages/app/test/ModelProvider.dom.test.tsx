@@ -84,7 +84,7 @@ it('can forget expired credentials without replacing them', async () => {
     readFailed = true
     button('Check sign-in status').click()
     const visibleProblem = () => [...root.querySelectorAll('[role="alert"]')].find((row) => !row.closest('[aria-hidden="true"]'))
-    await vi.waitFor(() => expect(visibleProblem()?.textContent).toBe('Could not check sign-in'))
+    await vi.waitFor(() => expect(visibleProblem()?.textContent).toBe('Could not check sign-in.'))
     expect(button('Retry')).toBeUndefined()
     expect(root.querySelector('[role="status"]')?.textContent).toContain('Sign-in expired.')
     readFailed = false

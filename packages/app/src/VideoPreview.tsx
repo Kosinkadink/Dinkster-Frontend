@@ -11,6 +11,8 @@ import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, typ
 export function VideoPreview(props: {
   readonly media: NodePreview
   readonly playback?: VideoPlaybackState | undefined
+  readonly initialIndex?: number | undefined
+  readonly onIndexChange?: ((index: number) => void) | undefined
   readonly preferences?: VideoPreferences | undefined
   readonly onPreferences?: ((preferences: VideoPreferences) => void) | undefined
   readonly onActiveChange?: ((active: boolean) => void) | undefined
@@ -53,6 +55,7 @@ export function VideoPreview(props: {
   const [localPreferences, setLocalPreferences] = createSignal(DEFAULT_VIDEO_PREFERENCES)
   const preferences = () => props.preferences ?? localPreferences()
   const [inspection, setInspection] = createSignal<VideoInspection>()
+  createEffect(() => props.onIndexChange?.(inspection()?.index ?? 0))
   // The first frame of each video in a list, loaded once per list; stepping keeps them.
   const [posters, setPosters] = createSignal<readonly { readonly src?: string }[]>()
   createEffect(on(() => props.strip === true ? props.media : undefined, (media) => {
@@ -228,6 +231,7 @@ export function VideoPreview(props: {
         props.onPreferences?.(restoring.preferences)
       }
     }
+    if (props.initialIndex !== undefined && props.initialIndex !== restoring?.index) restoring = undefined
     selection++
     fallbackRequest?.abort()
     fallbackRequest = undefined
@@ -254,7 +258,8 @@ export function VideoPreview(props: {
     setColor(props.media.colorTransform)
     setPlaybackColor(props.media.colorTransform)
     setBusy(false)
-    if (restoring !== undefined && restoring.index !== (inspection()?.index ?? 0)) void select(restoring.index)
+    const index = props.initialIndex ?? restoring?.index
+    if (index !== undefined && index !== (inspection()?.index ?? 0)) void select(index)
   }))
   createEffect(on(() => videoInspectionOf(props.media), (incoming) => {
     // A parent refresh still describes its own list item after another item was selected here.
@@ -360,9 +365,14 @@ export function VideoPreview(props: {
       known?.fps === undefined ? undefined : message('videoPreview.fps', { rate: Number(known.fps.toFixed(3)) }),
     ].filter((part) => part !== undefined).join(', ') || undefined)
   })
-  createEffect(() => props.onDownload?.(props.media.download && src() && !decodeFailed()
-    ? { src: frame() ?? src()!, name: `preview.${frame() || !canPlay() ? 'png' : mime() === 'video/webm' ? 'webm' : 'mp4'}` }
-    : undefined))
+  createEffect(() => {
+    const known = inspection()
+    const original = !unavailable() ? undefined : known?.download !== undefined ? known.download(known.index)
+      : props.media.download?.previewOnly === true ? undefined : props.media.download
+    props.onDownload?.(original ?? (props.media.download && src() && !decodeFailed()
+      ? { src: frame() ?? src()!, name: `preview.${frame() || !canPlay() ? 'png' : mime() === 'video/webm' ? 'webm' : 'mp4'}`, previewOnly: true }
+      : undefined))
+  })
   const showThumbs = async (): Promise<void> => {
     setHovering(true)
     const source = inspection()
@@ -383,6 +393,7 @@ export function VideoPreview(props: {
   const select = async (index: number): Promise<void> => {
     const source = inspection()
     if (!source || index < 0 || index >= source.count) return
+    if (restoring !== undefined && restoring.index !== index) restoring = undefined
     const request = ++selection
     selectionRequest?.abort()
     const controller = new AbortController()
@@ -416,7 +427,8 @@ export function VideoPreview(props: {
         setSrc(undefined)
         setMime(undefined)
         setInspection({ index, count: source.count, canSelectFrame: false, notice: error.videoNotice,
-          request: source.request, select: source.select, ...(source.poster === undefined ? {} : { poster: source.poster }) })
+          request: source.request, select: source.select, ...(source.poster === undefined ? {} : { poster: source.poster }),
+          ...(source.download === undefined ? {} : { download: source.download }) })
         setPosition(0)
         setInspecting(false)
         setShownFrame(undefined)

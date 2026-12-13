@@ -202,6 +202,8 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
       return Math.round(box.left) >= Math.round(row.left) && Math.round(box.right) <= Math.round(row.right)
     })).toBe(true)
   }
+  const keyboardErrors: string[] = []
+  page.on('pageerror', (error) => keyboardErrors.push(error.message))
   await page.getByTestId('palette-search').press('Tab')
   await expect(tabs.getByRole('tab').first()).toBeFocused()
   for (let index = 1; index < await tabs.getByRole('tab').count(); index += 1) {
@@ -221,4 +223,5 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await page.getByTestId('palette-search').focus()
   await expect(page.getByTestId('palette-search')).toBeFocused()
   await page.screenshot({ path: evidencePath('issue-457', 'full-pseudo-locale-constrained.png'), fullPage: true })
+  expect(keyboardErrors).toEqual([])
 })

@@ -797,7 +797,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
       } else if (name === 'storage') {
         await expect(state).toHaveText('No folders used by this project.')
       } else {
-        await expect(state).toHaveText(name === 'resources' ? 'Engine not connected Retry' : `Could not load ${name} Retry`)
+        await expect(state).toHaveText(name === 'resources' ? 'Engine not connected Retry' : `Could not load ${name}. Retry`)
         await expect(state.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
       }
       await page.mouse.move(width / 2, height / 2)
@@ -862,7 +862,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
     if (state === 'loading') await expect(presentation.getByRole('status')).toContainText('Loading workflows')
     if (state === 'error') {
       const error = presentation.getByRole('alert')
-      await expect(error).toHaveText('Could not load workflows Retry')
+      await expect(error).toHaveText('Could not load workflows. Retry')
       await expect(error.getByTestId('collection-retry')).toBeEnabled()
     }
     if (state === 'empty') {
@@ -905,7 +905,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await openRail(page, 'Runs')
   await chooseRunScope(page, 'all')
   const runs = page.getByTestId('runs-panel')
-  await expect(runs.getByRole('alert')).toHaveText('Could not load runs Retry')
+  await expect(runs.getByRole('alert')).toHaveText('Could not load runs. Retry')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await page.screenshot({ path: testInfo.outputPath(`runs-read-failed-${width}.png`), animations: 'disabled' })
@@ -917,7 +917,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await openDock(page, 'assets-toggle')
   await page.locator('[data-testid=asset-kind][data-kind=models]').click()
   const models = page.getByTestId('asset-models')
-  await expect(models.getByRole('alert')).toHaveText('Could not read models Retry')
+  await expect(models.getByRole('alert')).toHaveText('Could not read models. Retry')
   await page.screenshot({ path: testInfo.outputPath('models-read-failed.png'), animations: 'disabled' })
   await page.unroute('**/collection-visual/api/models/settings?*')
   await models.getByRole('button', { name: 'Retry', exact: true }).click()
@@ -1340,7 +1340,7 @@ test('Storage settings distinguish accounting policy and permission failures', a
   await page.getByTestId('settings-button').click()
   await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('link', { name: 'Storage', exact: true }).click()
   const panel = page.getByTestId('library-storage-settings')
-  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes Retry')
+  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes. Retry')
   await page.screenshot({ path: testInfo.outputPath('storage-first-failure.png') })
   state = 'ready'
   await panel.getByRole('button', { name: 'Retry', exact: true }).click()
@@ -1398,7 +1398,7 @@ test('Storage settings distinguish accounting policy and permission failures', a
   await screenshot(page, 'storage-unavailable-900')
   state = 'failed'
   await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
-  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes Retry')
+  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes. Retry')
   await expect(panel.getByText('The limit could not be read.', { exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('storage-refresh-failure.png') })
   state = 'forbidden'
@@ -1635,7 +1635,7 @@ test('Templates page presents loading error retry and empty search states', asyn
   await expect.poll(() => release !== undefined).toBe(true)
   mode = 'error'
   release?.()
-  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates Retry')
+  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates. Retry')
   await expect(gallery).not.toContainText('GET /api/templates')
   await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
   await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
@@ -1653,7 +1653,7 @@ test('Templates page presents loading error retry and empty search states', asyn
     const connection = app.backends.get().find((backend) => backend.baseUrl === '/gallery-visual')!.connection as unknown as { ingest(event: { type: string }): void }
     connection.ingest({ type: 'mounts_changed' })
   })
-  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates Retry')
+  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates. Retry')
   await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('templates-refresh-failure.png') })
   mode = 'empty'
