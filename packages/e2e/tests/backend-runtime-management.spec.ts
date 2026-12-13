@@ -407,6 +407,9 @@ test('backend and runtime management remains truthful and usable across wide, na
     }
     return lines.size
   })).toBe(1)
+  const restartBounds = await farm.getByRole('button', { name: 'Restart engine', exact: true }).boundingBox()
+  const storageBounds = await farm.getByRole('button', { name: 'Storage', exact: true }).boundingBox()
+  expect(storageBounds!.x).toBe(restartBounds!.x)
   expect(await auditLayout(page, BACKENDS_SURFACE)).toEqual([])
   await page.screenshot({ path: evidencePath('issue-37', 'after-backends-narrow.png') })
 

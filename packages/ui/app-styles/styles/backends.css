@@ -101,6 +101,7 @@
 
 @container (max-width: 440px) {
   .backends-panel .dinkster-row-details { padding-left: 0; }
+  .backends-panel .backend-row-destinations { margin-left: 0; justify-content: flex-start; }
   .backends-panel .dinkster-facts { grid-template-columns: minmax(0, 1fr); }
   .backends-panel .dinkster-fact { row-gap: var(--dinkster-space-4); }
   .backend-facts { grid-template-columns: minmax(0, 1fr); }
