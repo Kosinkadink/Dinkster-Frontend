@@ -50,7 +50,7 @@ import { AssetQuickList, assetQuickListAllowed, assetSelectionHoldsFile, type As
 import type { Backend } from '../app-state.js'
 import type { WidgetEditorState } from '../WidgetEditorController.js'
 import { rowPlacement, visibleCanvas } from './row-placement.js'
-import { AssetChooserColumns, ChooserPlaces, PickedFile, PickedList, PickedModel, typeWord, type ChooserPlace } from './asset-chooser.js'
+import { AssetChooserColumns, AssetChooserPicture, AssetChooserResetSpacing, ChooserPlaces, PickedFile, PickedList, PickedModel, typeWord, type ChooserPlace } from './asset-chooser.js'
 
 interface AssetRef extends JsonObject {
   readonly digest: string
@@ -861,7 +861,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           <Show when={assetSelection()[0]} keyed fallback={
             <Show when={assetPreview()} fallback={<h3 class="asset-chooser-name">{message('assets.selection.empty.title')}</h3>}>
               {(preview) => <div class="asset-chooser-picked-file">
-                <div class="asset-chooser-picture"><PickedPicture /></div>
+                <AssetChooserPicture resizable={preview().kind !== 'audio'}><PickedPicture /></AssetChooserPicture>
                 <h3 class="asset-chooser-name">{preview().name}</h3>
               </div>}
             </Show>
@@ -888,7 +888,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               <Show when={unresolvedAsset !== undefined}><p class="asset-chooser-fact">{message('assets.selection.missingFile', { name: unresolvedAssetBasename(unresolvedAsset!) })}</p></Show>
             </>}>
               {(preview) => <div class="asset-chooser-picked-file">
-                <div class="asset-chooser-picture"><PickedPicture /></div>
+                <AssetChooserPicture resizable={preview().kind !== 'audio'}><PickedPicture /></AssetChooserPicture>
                 <h3 class="asset-chooser-name">{preview().name}</h3>
               </div>}
             </Show>
@@ -1214,6 +1214,8 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
     <ModalSurface title={title()} ariaLabel={title()} modalId="widget-asset" testId="widget-modal-surface"
       closeLabel={message('assets.chooser.close', { title: title() })} dismissBlocked={dismissBlocked()}
       onRequestClose={() => requestClose(props.close)}
+      headerActions={<Show when={browseFiles()}><AssetChooserResetSpacing models={kind()?.startsWith('model/') === true}
+        disabled={dismissBlocked() || props.commitPending()} /></Show>}
       {...(props.onBackdropPointerDown === undefined ? {} : { onBackdropPointerDown: props.onBackdropPointerDown })}>
       <Show when={props.commitError()}>{(error) => <ProductNotice tone="error" testId="widget-commit-error">{error()}</ProductNotice>}</Show>
       <div class="widget-commit-content" inert={props.commitPending()} aria-busy={props.commitPending()}>
