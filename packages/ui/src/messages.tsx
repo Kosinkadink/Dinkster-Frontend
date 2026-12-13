@@ -213,7 +213,7 @@ export function ProductPointerChoice(props: Omit<JSX.HTMLAttributes<HTMLDivEleme
 
 export function ProductPanelMessage(props: {
   message: JSX.Element
-  tone?: 'info' | 'warning' | 'error' | 'loading' | undefined
+  tone?: 'empty' | 'info' | 'warning' | 'error' | 'loading' | undefined
   action?: JSX.Element
   testId?: string | undefined
 }) {

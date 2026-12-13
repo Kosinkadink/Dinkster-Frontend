@@ -396,9 +396,9 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     // The mode icon always shows; the label and value share the rest of the row.
     const modeIconSize = paint.modeIconSize
     const modeIconReserve = modeIcon === undefined ? 0 : paint.modeIconLead + modeIconSize + paint.modeIconGap
-    // File rows, empty editors and valueless openers keep their label whole
+    // Numbers, file rows, empty editors and valueless openers keep their label whole
     // while it fits; the value takes what is left and is cut first.
-    const labelFirst = combo || row.viewId === 'core.asset' || (args.editorSummary?.placeholder ?? (RAISED_ROW_ICONS[row.viewId] === undefined
+    const labelFirst = numeric || combo || row.viewId === 'core.asset' || (args.editorSummary?.placeholder ?? (RAISED_ROW_ICONS[row.viewId] === undefined
       ? undefined
       : compactSummary(view, resolved, row.spec)?.labelFirst)) === true
     const nameInset = numeric && !row.readOnly && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset

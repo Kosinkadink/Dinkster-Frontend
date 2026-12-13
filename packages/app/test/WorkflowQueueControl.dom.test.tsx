@@ -256,6 +256,12 @@ describe('WorkflowQueueControl', () => {
     expect(root.querySelector('[data-testid="workflow-progress"]')?.getAttribute('aria-valuenow')).toBe('0.75')
     expect(node().getAttribute('aria-valuenow')).toBe('0')
     expect(node().getAttribute('aria-hidden')).toBe('true')
+    setEntries([{
+      ...entries()[0]!,
+      artifact: { ...artifact, prompt: { a: {} } } as unknown as CompileArtifact,
+      nodes: { a: { state: 'running', value: 0.25 } },
+    }])
+    expect(root.querySelector('[data-testid="workflow-progress"]')?.getAttribute('aria-valuetext')).toBe('25%, 0 of 1 node')
     unmount()
   })
 

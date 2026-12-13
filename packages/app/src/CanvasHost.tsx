@@ -1379,7 +1379,7 @@ export function NodeValueOverlay(props: {
             }</Match>
             <Match when={content().kind === 'message' && content() as Extract<NodeValueContent, { kind: 'message' }>}>{(note) =>
               <Show when={note().empty} fallback={<div class="node-value-message" data-testid="value-message">{note().message}</div>}>
-                <ProductPanelMessage message={note().message} testId="value-message" />
+                <ProductPanelMessage tone="empty" message={note().message} testId="value-message" />
               </Show>
             }</Match>
           </Switch>
