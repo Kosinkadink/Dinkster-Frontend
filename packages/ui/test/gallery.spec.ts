@@ -119,7 +119,7 @@ test('pressed buttons stay cyan while on and keep their labels and widths', asyn
   const desktop = page.getByRole('button', { name: 'Desktop', exact: true })
   const mobile = page.getByRole('button', { name: 'Mobile', exact: true })
   const widths = await Promise.all([desktop, mobile].map(async (button) => (await button.boundingBox())!.width))
-  for (const [selected, other] of [[desktop, mobile], [mobile, desktop], [desktop, mobile]]) {
+  for (const [selected, other] of [[desktop, mobile], [mobile, desktop], [desktop, mobile]] as const) {
     await selected.click()
     await page.mouse.move(0, 0)
     await expect(selected).toHaveAttribute('aria-pressed', 'true')
