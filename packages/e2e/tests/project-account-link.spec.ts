@@ -176,12 +176,12 @@ test('refuses a replaced project and retries save failure without discarding the
   await page.screenshot({ path: info.outputPath('refused.png') })
   state.uid = '7b42c8d9-2f8b-4ce9-9d87-82fc78a31457'
   state.refuse = true
-  await dialog.getByRole('button', { name: 'Try again', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(dialog.getByRole('alert')).toContainText('Could not save.')
   expect(state.writes).toBe(1)
   await expect(dialog).not.toContainText('do-not-show-private-detail')
   state.refuse = false
-  await dialog.getByRole('button', { name: 'Try again', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   expect(state.writes).toBe(2)
 })
