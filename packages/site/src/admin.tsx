@@ -451,6 +451,7 @@ export function adminView(options: AdminOptions) {
                   read={read}
                   loadingLabel={`Loading ${section()}...`}
                   loadingPlacement="start"
+                  presentation="inline"
                   arrival="fade"
                   inert={current.pending() && current.value() !== undefined}
                   known={
