@@ -263,7 +263,7 @@ for (const choice of ['Add reroute', 'Insert node...'] as const) {
     const expected = await page.evaluate(async (choice) => {
       const tab = window.__dinksterTest!.app.activeTab()!
       const menu = document.querySelector('[data-testid=link-double-click-menu]')!
-      const button = [...menu.querySelectorAll('button')].find((button) => button.textContent?.trim() === choice)!
+      const button = Array.from(menu.querySelectorAll('button')).find((button) => button.textContent?.trim() === choice)!
       const outcome = tab.store.dispatch({ command: 'link.rewire', params: {
         graphId: 'g0', linkId: 'l2', to: { node: 'n2', port: 'input' },
       } })
