@@ -4995,7 +4995,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             if (child.children !== undefined || child.action.kind !== 'command') return child
             const params = child.action.invocation.params as JsonObject
             return { ...child,
-              checked: modeNodes.every((node) => (node.node.mode ?? 'active') === params.mode),
+              checked: modeNodes.every((node) => (tab.store.doc.graphs[
+                node.source?.graphId ?? currentGraphId(tab)
+              ]?.nodes[node.source?.nodeId ?? node.id]?.mode ?? 'active') === params.mode),
               action: { kind: 'command' as const, invocation: commandForScene(menuScene, { ...child.action.invocation, params: {
                 ...params, graphId: currentGraphId(tab), nodeIds: modeNodes.map((node) => node.id),
               } }) },
