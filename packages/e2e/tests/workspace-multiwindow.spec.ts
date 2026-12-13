@@ -31,7 +31,7 @@ for (const otherWindow of ['changed', 'identical', 'untouched', 'single window']
       } },
       view: { graphs: { g0: { nodes: { n0: { position: { x: 80, y: 120 } } } } } },
     }, 'Recovery'))).toEqual([])
-    const source = await page.evaluate(async () => {
+    const source = await page.evaluate(async (otherWindow) => {
       const app = window.__dinksterTest!.app
       const tab = app.activeTab()!
       const moduleUrl = '/src/projects.ts'
@@ -39,8 +39,9 @@ for (const otherWindow of ['changed', 'identical', 'untouched', 'single window']
       const doc = structuredClone(tab.store.doc)
       const node = Object.values(doc.graphs[doc.root]!.nodes)[0]!
       node.title = 'Recovered edit'
-      return { doc, nodeId: node.id, title: tab.title, scope: scopedStorageKey('dinkster.openTabs') }
-    })
+      return { doc, nodeId: node.id, title: tab.title, scope: scopedStorageKey('dinkster.openTabs'),
+        recoveredAt: otherWindow === 'changed' ? new Date(2026, 11, 12, 8, 46).getTime() : undefined }
+    }, otherWindow)
     const peer = otherWindow === 'single window' ? undefined : await context.newPage()
     if (peer) {
       await peer.goto('/')
@@ -70,7 +71,7 @@ for (const otherWindow of ['changed', 'identical', 'untouched', 'single window']
       sessionStorage.setItem(`${source.scope}.refresh`, JSON.stringify({
         key: `${source.scope}DocumentCandidate.${encodeURIComponent(source.doc.lineage)}`,
         value: JSON.stringify({ v: 1, stageId: 'interrupted-refresh', tab: {
-          title: source.title, doc: source.doc, documentRevision: 999, documentDirty: true,
+          title: source.title, doc: source.doc, recoveredAt: source.recoveredAt, documentRevision: 999, documentDirty: true,
         } }),
       }))
     }, source)
@@ -93,7 +94,7 @@ for (const otherWindow of ['changed', 'identical', 'untouched', 'single window']
         return tab.store.doc.graphs[tab.store.doc.root]!.nodes[source.nodeId]!.title
       }, source)).toBe('Recovered edit')
       await page.getByTestId('status-problems').click()
-      await expect(page.getByText(`${source.title} was changed in another window. Your unsaved version is open as "${source.title} (recovered)".`, { exact: true })).toBeVisible()
+      await expect(page.getByText(`${source.title} is different from your unsaved version from 8:46 AM. That version is open as "${source.title} (recovered)".`, { exact: true })).toBeVisible()
     }
     await page.screenshot({ path: testInfo.outputPath('recovery.png') })
     if (otherWindow === 'changed') {
