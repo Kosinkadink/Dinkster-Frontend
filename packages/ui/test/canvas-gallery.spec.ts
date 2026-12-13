@@ -2,6 +2,7 @@ import { expect, test, type Page } from '../../e2e/shared-class-test.js'
 import { build } from 'vite'
 import solid from 'vite-plugin-solid'
 import { fileURLToPath } from 'node:url'
+import { readFile } from 'node:fs/promises'
 import { chooseOption } from '../../e2e/choices.js'
 import {
   canvasGalleryPages,
@@ -30,6 +31,130 @@ async function choosePage(page: Page, id: string) {
 /** Opens a page by its own link. */
 const openPage = (page: Page, id: string, _theme: 'dark' = 'dark') =>
   page.goto(`/?page=${id}#canvas`)
+
+test('canvas list retries stay compact and warnings align with the first text line', async ({ page }) => {
+  await openPage(page, 'row-lists')
+  for (const id of ['stale', 'failed']) {
+    const card = page.getByTestId(`row-list-${id}`)
+    await card.scrollIntoViewIfNeeded()
+    const status = card.locator('.dinkster-canvas-list-status')
+    await status.locator('.dinkster-canvas-list-status-text').evaluate((element) => {
+      element.textContent = 'Could not refresh options for the selected model. The previous answer is still available.'
+    })
+    const retry = status.getByRole('button', { name: 'Retry', exact: true })
+    await expect(retry).toBeEnabled()
+    await expect(retry).toHaveAttribute('data-tooltip-label', 'Retry')
+    const geometry = await status.evaluate((element) => {
+      const text = element.querySelector('.dinkster-canvas-list-status-text')!
+      const icon = element.querySelector('svg')!.getBoundingClientRect()
+      const button = element.querySelector('button')!.getBoundingClientRect()
+      const box = text.getBoundingClientRect()
+      const line = parseFloat(getComputedStyle(text).lineHeight)
+      const padding = parseFloat(getComputedStyle(text).paddingTop)
+      const firstLine = box.y + padding + line / 2
+      return {
+        width: button.width, height: button.height, lines: (box.height - padding * 2) / line,
+        iconOffset: icon.y + icon.height / 2 - firstLine,
+        buttonOffset: button.y + button.height / 2 - (box.y + box.height / 2),
+        buttonTop: button.y - element.getBoundingClientRect().y,
+      }
+    })
+    expect(geometry.lines).toBeGreaterThan(1)
+    expect(geometry.width).toBe(24)
+    expect(geometry.height).toBe(24)
+    expect(Math.abs(geometry.iconOffset)).toBeLessThan(1)
+    expect(Math.abs(geometry.buttonOffset)).toBeLessThan(1)
+    expect(geometry.buttonTop).toBeGreaterThanOrEqual(0)
+  }
+})
+
+test('project header failures align the icon with the first line and center retry on all lines', async ({ page }) => {
+  const result = await build({
+    configFile: false, logLevel: 'error', plugins: [solid()],
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/warning-alignment.tsx', import.meta.url)),
+      name: 'warningFixture', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(result) ? result[0] : result
+  if (!output || !('output' in output)) throw new Error('Missing warning fixture bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing warning fixture script')
+  await page.goto('/')
+  await page.evaluate(() => {
+    document.documentElement.setAttribute('data-dinkster-app', '')
+    document.documentElement.removeAttribute('data-density')
+  })
+  await page.addScriptTag({ content: script.code })
+  await page.evaluate(() => {
+    (window as typeof window & { warningFixture: typeof import('./fixtures/warning-alignment.js') }).warningFixture.mountProjectHeader()
+  })
+  await page.evaluate(() => document.fonts.ready)
+  for (const width of [256, 700]) {
+    await page.locator('main').evaluate((element, width) => { element.style.width = `${width}px` }, width)
+    const measured = await page.locator('.dinkster-inline-problem').evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element.querySelector(':scope > span')!)
+      const lines = [...range.getClientRects()]
+      const first = lines[0]!
+      const center = first.y + first.height / 2
+      const icon = element.querySelector('svg')!.getBoundingClientRect()
+      const retry = element.querySelector('button')!.getBoundingClientRect()
+      const next = element.closest('header')!.nextElementSibling!.getBoundingClientRect()
+      return { lines: lines.length, iconOffset: icon.y + icon.height / 2 - center,
+        retryOffset: retry.y + retry.height / 2 - (first.y + lines.at(-1)!.bottom) / 2,
+        bottom: Math.max(retry.bottom, lines.at(-1)!.bottom), next: next.top }
+    })
+    expect(measured.lines).toBe(width === 256 ? 2 : 1)
+    expect(Math.abs(measured.iconOffset)).toBeLessThan(1)
+    expect(Math.abs(measured.retryOffset)).toBeLessThan(1)
+    expect(measured.bottom).toBeLessThanOrEqual(measured.next)
+  }
+})
+
+test('warning messages keep their icons beside the first line with and without actions', async ({ page }) => {
+  const result = await build({
+    configFile: false, logLevel: 'error', plugins: [solid()],
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/warning-alignment.tsx', import.meta.url)),
+      name: 'warningFixture', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(result) ? result[0] : result
+  if (!output || !('output' in output)) throw new Error('Missing warning fixture bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing warning fixture script')
+  await page.goto('/')
+  await page.addScriptTag({ content: script.code })
+  await page.addStyleTag({ content: await readFile(new URL('../app-styles/styles/activity.css', import.meta.url), 'utf8') })
+  await page.addStyleTag({ content: 'main > section { width: 320px; } .problem-box, .button-box { position: static; } .dinkster-toast { position: static; width: 320px; }' })
+  await page.evaluate(() => {
+    (window as typeof window & { warningFixture: typeof import('./fixtures/warning-alignment.js') }).warningFixture.mount()
+  })
+  await page.evaluate(() => document.fonts.ready)
+  await expect.poll(() => page.locator('main > section [data-message-actions]').evaluateAll((actions) =>
+    actions.filter((action) => !action.closest('[data-message-measuring]')).every((action) =>
+      action.parentElement!.hasAttribute('data-actions-below') && action.parentElement!.hasAttribute('data-message-wrapped'),
+    ),
+  )).toBe(true)
+  await expect(page.locator('#single-line-dismiss .dinkster-message:visible'))
+    .toHaveAttribute('data-message-wrapped', 'false')
+  const offsets = await page.locator('main > section').evaluateAll((sections) => sections.map((section) => {
+    const icon = section.querySelector('svg')!.getBoundingClientRect()
+    const text = section.querySelector('.dinkster-canvas-editor-note-summary, [data-message-copy], .dinkster-message-copy, .dinkster-panel-message-copy, .problem-box-text, .button-box-lines') ?? section.querySelector('svg')!.parentElement!
+    const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) {
+      if (!walker.currentNode.textContent?.trim()) continue
+      const range = document.createRange()
+      range.selectNodeContents(walker.currentNode)
+      const line = range.getClientRects()[0]!
+      return { id: section.id, offset: icon.y + icon.height / 2 - line.y - line.height / 2 }
+    }
+    throw new Error(`No warning text in ${section.id}`)
+  }))
+  expect(offsets).toHaveLength(12)
+  for (const { id, offset } of offsets) expect(Math.abs(offset), id).toBeLessThan(1)
+})
 
 test('video editors draw and seek the browser rendition when the original cannot play', async ({ page }) => {
   const bundle = await build({

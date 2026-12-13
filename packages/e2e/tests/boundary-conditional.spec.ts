@@ -238,6 +238,9 @@ test('region occurrences author independent promoted widget state', async ({ pag
   })
   await page.getByRole('button', { name: /^Toggle right rail/ }).click()
   await returnToRoot(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort(),
+  )).toEqual(['i0', 'i1'])
   const amount = await widgetRowPoint(page, 'i0', 'amount')
   await page.mouse.click(amount.x, amount.y)
   const editor = page.getByTestId('widget-editor').locator('input')
