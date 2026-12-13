@@ -1093,7 +1093,7 @@ export function deriveSceneOverlays(args: {
   const runLogsByNode = new Map<string, ExecutionLogEntry[]>()
   if (exec !== undefined) {
     for (const entry of exec.logs) {
-      if (entry.runtimeNodeId === undefined) continue
+      if (entry.runtimeNodeId === undefined || (entry.level === 'info' && entry.logOnly === true)) continue
       const sceneNodeId = sceneNodeOfRuntime.get(entry.runtimeNodeId)
       if (sceneNodeId === undefined) continue
       const list = runLogsByNode.get(sceneNodeId)

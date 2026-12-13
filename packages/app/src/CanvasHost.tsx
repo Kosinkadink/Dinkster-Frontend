@@ -4125,6 +4125,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     createEffect(() => renderer.setTypeDisplayNames((registry() ?? keptRegistry())?.typeDisplayNames))
     createEffect(() => renderer.setRenamingNode(nodePrompt()?.nodeId))
     createEffect(() => renderer.setRenamingNetLabel(netPrompt()?.labelSceneId))
+    createEffect(() => renderer.setVideoPreviewPlayers(Object.fromEntries(
+      visibleMediaPreviewIds().flatMap((id) => {
+        const item = mediaPreviewById().get(id)
+        return item?.media.kind === 'video' && !item.loading &&
+          mediaScreenRect(item.node, item.preview, editorViewport(), canvasClientRect(), item.paintScale) !== undefined
+          ? [[id, true as const]] : []
+      }),
+    )))
     // A picture whose heading controls are mounted shows its count and size there.
     // So does a video or a sound whose player is mounted, with its facts and Download.
     createEffect(() => renderer.setPreviewHeadingControls(Object.fromEntries([

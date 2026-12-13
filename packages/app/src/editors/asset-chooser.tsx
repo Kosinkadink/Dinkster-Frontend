@@ -7,7 +7,8 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
 import { formatByteSize, type CollectionEntry } from '@dinkster/core'
-import { ProductDisclosure, ProductPanel, ProductScrollbar } from '@dinkster/ui'
+import { defaultTokens } from '@dinkster/canvas'
+import { ProductDisclosure, ProductPanel, ProductResizeHandle, ProductScrollbar } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
 import X from 'lucide-solid/icons/x'
@@ -24,6 +25,7 @@ import { safeLocalStorage } from '../collections.js'
 import { ShellResizeHandle } from '../ShellChrome.js'
 
 const WIDTHS_KEY = 'dinkster.assetChooser.widths.v1'
+const PREVIEW_HEIGHT_KEY = 'dinkster.assetChooser.previewHeight.v1'
 const FOLDERS_MIN = 128
 const FILES_MIN = 384
 const PICKED_MIN = 192
@@ -37,6 +39,52 @@ function storedWidths(): readonly number[] {
   return []
 }
 const [chooserWidths, setChooserWidths] = createSignal(storedWidths())
+
+function storedPreviewHeight(): number | undefined {
+  try {
+    const height = Number(safeLocalStorage()?.getItem(PREVIEW_HEIGHT_KEY))
+    if (Number.isFinite(height) && height >= defaultTokens.previewMinHeight) return height
+  } catch { /* Keep the picture's natural size when browser storage is unavailable. */ }
+  return undefined
+}
+const [chooserPreviewHeight, setChooserPreviewHeight] = createSignal(storedPreviewHeight())
+
+const defaultWidths = (models: boolean) => [176, models ? 300 : 256] as const
+
+export function AssetChooserResetSpacing(props: { readonly models: boolean; readonly disabled?: boolean }) {
+  const message = useAppMessage()
+  const changed = () => chooserPreviewHeight() !== undefined ||
+    chooserWidths().some((width, index) => width !== defaultWidths(props.models)[index])
+  return <Show when={changed()}>
+    <ProductButton size="compact" disabled={props.disabled} onClick={() => {
+      setChooserWidths([])
+      setChooserPreviewHeight(undefined)
+      try {
+        safeLocalStorage()?.removeItem(WIDTHS_KEY)
+        safeLocalStorage()?.removeItem(PREVIEW_HEIGHT_KEY)
+      } catch { /* Keep the defaults for this session. */ }
+    }}>{message('assets.chooser.resetSpacing')}</ProductButton>
+  </Show>
+}
+
+export function AssetChooserPicture(props: { readonly resizable: boolean; readonly children: JSX.Element }) {
+  const message = useAppMessage()
+  let element!: HTMLDivElement
+  createEffect(() => {
+    element.style.setProperty('--asset-preview-min-height', `${defaultTokens.previewMinHeight}px`)
+    element.style.height = props.resizable && chooserPreviewHeight() !== undefined ? `${chooserPreviewHeight()}px` : ''
+  })
+  return <div ref={element} class="asset-chooser-picture" data-resizable={props.resizable}
+    data-resized={props.resizable && chooserPreviewHeight() !== undefined}>
+    {props.children}
+    <ProductResizeHandle target={() => element} axis="vertical" disabled={!props.resizable}
+      label={message('common.resize', { label: message('assets.details.title') })}
+      onResize={({ height }) => {
+        setChooserPreviewHeight(height)
+        try { safeLocalStorage()?.setItem(PREVIEW_HEIGHT_KEY, String(height)) } catch { /* Keep the height for this session. */ }
+      }} />
+  </div>
+}
 
 /** Shared browser preferences, constrained to leave a file column when the dialog shrinks. */
 export function AssetChooserColumns(props: {
@@ -53,8 +101,9 @@ export function AssetChooserColumns(props: {
   const [narrow, setNarrow] = createSignal(false)
   const stacked = () => narrow() || width() < FOLDERS_MIN + FILES_MIN + PICKED_MIN + GAPS_WIDTH
   const widths = createMemo(() => {
-    const folders = Math.max(FOLDERS_MIN, chooserWidths()[0] ?? 176)
-    const picked = Math.max(PICKED_MIN, chooserWidths()[1] ?? (props.models ? 300 : 256))
+    const defaults = defaultWidths(props.models)
+    const folders = Math.max(FOLDERS_MIN, chooserWidths()[0] ?? defaults[0])
+    const picked = Math.max(PICKED_MIN, chooserWidths()[1] ?? defaults[1])
     const extra = folders + picked - FOLDERS_MIN - PICKED_MIN
     const room = Math.max(0, width() - GAPS_WIDTH - FILES_MIN - FOLDERS_MIN - PICKED_MIN)
     const scale = extra > room ? room / extra : 1
@@ -224,9 +273,9 @@ export function PickedFile(props: {
   const facts = () => pickedFacts(props.entry, preview(), props.measured, typeLabel, (count) => message('assets.fact.lines', { count }))
   const name = () => <h3 class="asset-chooser-name"><FileName value={props.entry.title} /></h3>
   return <div ref={setElement} class="asset-chooser-picked-file" data-testid="asset-picked-file" data-family={assetFamilyOf(props.entry)}>
-    <div class="asset-chooser-picture">
+    <AssetChooserPicture resizable={['image', 'video', 'model3d'].includes(assetFamilyOf(props.entry))}>
       <Show when={props.picture} fallback={<AssetPicture entry={props.entry} preview={preview()} place="card" />}>{props.picture}</Show>
-    </div>
+    </AssetChooserPicture>
     {name()}
     <For each={facts()}>{(line) => <p class="asset-chooser-fact" data-testid="asset-picked-fact">{line}</p>}</For>
     <Show when={props.place}>{(place) => <p class="asset-chooser-fact" data-testid="asset-picked-place">{message('assets.chooser.in', { place: place() })}</p>}</Show>
