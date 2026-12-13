@@ -406,6 +406,7 @@ export function semanticHashOf(
     Object.values(graph.nodes).filter((node) => node.mode === 'bypassed').map((node) => node.type)))
   const semantic = {
     root: doc.root,
+    ...(doc.imageStorageFloat16 === true ? { imageStorageFloat16: true } : {}),
     graphs: Object.fromEntries(Object.entries(doc.graphs).map(([k, g]) => [k, semanticGraph(g, isVirtualType, bypassedTypes.has(`#${k}`))])),
     ...(Object.keys(doc.occurrenceListCounts ?? {}).length > 0
       ? { occurrenceListCounts: doc.occurrenceListCounts }

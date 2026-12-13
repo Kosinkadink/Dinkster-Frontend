@@ -462,7 +462,12 @@ export function ContextMenu(props: {
                             <Show when={menuIcon(entry().item)}>{(icon) => <Icon icon={icon()} />}</Show>
                           </span>
                         </Show>
-                        <span class="menu-label">{entry().item.label}</span>
+                        <span class="menu-label">
+                          {entry().item.label}
+                          <Show when={entry().item.description}>
+                            <span class="menu-description">{entry().item.description}</span>
+                          </Show>
+                        </span>
                         <Show when={entry().item.shortcut}>
                           <span class="menu-shortcut" data-testid="menu-shortcut"><ProductShortcut keys={entry().item.shortcut!} /></span>
                         </Show>

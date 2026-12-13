@@ -3497,6 +3497,11 @@ export function App(props: {
               if (isPageTab(tab) || isReadOnlyTab(tab)) return
               app.dispatchTo(tab, { command: 'workflow.setPreviews', params: { previews: mode } })
             }}
+            imageStorageFloat16={(tab) => !isPageTab(tab) && tab.store.doc.imageStorageFloat16 === true}
+            onSetImageStorageFloat16={(tab, enabled) => {
+              if (isPageTab(tab) || isReadOnlyTab(tab)) return
+              app.dispatchTo(tab, { command: 'workflow.setImageStorageFloat16', params: { enabled } })
+            }}
           />
           <Show when={multiBackend() && paneTarget()}>
             {(target) => (

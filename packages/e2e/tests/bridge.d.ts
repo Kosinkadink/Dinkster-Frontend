@@ -165,6 +165,7 @@ interface DinksterBridgeTab {
     doc: {
       lineage: string
       root: string
+      imageStorageFloat16?: boolean
       graphs: Record<
         string,
         {

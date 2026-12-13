@@ -166,6 +166,8 @@ interface MenuItemBase {
   /** Stable id, namespaced by the contributor ('core.node.mode.muted'). */
   readonly id: string
   readonly label: string
+  /** Supporting text displayed beneath the label. */
+  readonly description?: string
   /** Optional frontend-local decorative icon name. */
   readonly icon?: string
   /** Optional visible keybinding display string. */

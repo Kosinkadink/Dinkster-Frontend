@@ -2230,6 +2230,8 @@ button.dinkster-row-main { cursor: pointer; }
 .menu-item.active { color: var(--dinkster-text-on-selected); background: var(--dinkster-surface-selected); }
 .menu-item.disabled { color: var(--dinkster-text-disabled); cursor: default; }
 .menu-label { white-space: nowrap; }
+.menu-description { display: block; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); white-space: normal; }
+.menu-item.active .menu-description { color: inherit; }
 .menu-icon { display: inline-flex; width: 14px; height: 14px; flex: none; color: var(--dinkster-text-secondary); }
 .menu-shortcut { margin-left: auto; }
 .menu-item.disabled .menu-icon, .menu-item.disabled .menu-shortcut, .menu-item.disabled .dinkster-shortcut { color: var(--dinkster-text-disabled); }

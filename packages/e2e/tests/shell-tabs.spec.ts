@@ -27,7 +27,14 @@ const center = async (locator: Locator): Promise<{ x: number; y: number }> => {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, testInfo) => {
+  if (testInfo.annotations.some((annotation) => annotation.type === 'mock-storage-catalog')) {
+    await page.route(/\/api\//, (route) => route.fulfill({ status: 503, json: {} }))
+    await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+      schemaVersion: 1, epoch: 1, dinkster: { version: 'storage-test', schemaWire: 2 }, nodes: {},
+    } }))
+    await page.routeWebSocket('**/api/events?*', () => {})
+  }
   await page.goto('/')
   await expect(page.getByTestId('tab-bar').locator('.tab')).toHaveCount(2)
   await waitForWorkspaceReady(page)
@@ -244,6 +251,38 @@ test('a workflow tab moves to a new window through the context menu, not a chrom
   await expect(tab(page, 'Basic')).toHaveCount(0)
   await popup.close()
   await expect(tab(page, 'Basic')).toBeVisible()
+})
+
+test('picture storage belongs to the clicked workflow and survives reopening', {
+  annotation: { type: 'mock-storage-catalog', description: 'Workflow document control requires no executing backend' },
+}, async ({ page }) => {
+  const storage = () => page.locator('[data-item-id="workflow.imageStorage"]')
+  const full = () => page.locator('[data-item-id="workflow.imageStorage.full"]')
+  const reduced = () => page.locator('[data-item-id="workflow.imageStorage.float16"]')
+  const open = async () => {
+    await tab(page, 'Subgraph').click({ button: 'right' })
+    await storage().hover()
+    await expect(full()).toBeVisible()
+    await expect(page.getByTestId('context-submenu')).toHaveCSS('opacity', '1')
+  }
+  await open()
+  await expect(full()).toHaveClass(/checked/)
+  await expect(reduced()).toContainText('Can change saved pictures and mask selections.')
+  await page.screenshot({ path: evidencePath('picture-storage', 'full.png'), animations: 'disabled' })
+  await reduced().click()
+  expect(await page.evaluate(() => window.__dinksterTest!.app.tabs.get().map((entry) => entry.store.doc.imageStorageFloat16 === true)))
+    .toEqual([false, true])
+  await page.evaluate(() => {
+    ;(window.__dinksterTest!.app as unknown as { flushPersistTabs(): void }).flushPersistTabs()
+  })
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await open()
+  await expect(reduced()).toHaveClass(/checked/)
+  await page.screenshot({ path: evidencePath('picture-storage', 'reduced.png'), animations: 'disabled' })
+  await full().click()
+  expect(await page.evaluate(() => window.__dinksterTest!.app.tabs.get().map((entry) => entry.store.doc.imageStorageFloat16 === true)))
+    .toEqual([false, false])
 })
 
 test('the workflow tab context menu is keyboard reachable and Escape restores focus', async ({ page }) => {
