@@ -21,6 +21,16 @@ for (const otherWindow of ['changed', 'identical', 'untouched', 'single window']
   test(`recovered work opens separately only for a differing edited peer: ${otherWindow}`, async ({ page, context }, testInfo) => {
     await page.goto('/')
     await waitForWorkspaceReady(page)
+    // Legacy seed migration edits the authority before the peer opens. Use an
+    // already-native document so only the explicit peer edit changes it.
+    expect(await page.evaluate(() => window.__dinksterTest!.app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: crypto.randomUUID(), root: 'g0',
+      graphs: { g0: {
+        id: 'g0', name: 'root', nodes: { n0: { id: 'n0', type: 'TestNode', values: {} } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      } },
+      view: { graphs: { g0: { nodes: { n0: { position: { x: 80, y: 120 } } } } } },
+    }, 'Recovery'))).toEqual([])
     const source = await page.evaluate(async (otherWindow) => {
       const app = window.__dinksterTest!.app
       const tab = app.activeTab()!

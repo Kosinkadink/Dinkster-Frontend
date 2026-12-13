@@ -256,6 +256,13 @@ documentTest('right-click empty canvas offers Add Node, which opens the palette 
 })
 
 test('right-click a link offers Delete Link', async ({ page }) => {
+  await expect.poll(() => page.evaluate(() => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return ['n0', 'n1'].every((id) => {
+      const node = scene.nodes.find((node) => node.id === id)
+      return node !== undefined && !node.unrecognized && !node.schemaPending
+    }) && scene.links.some((link) => link.id === 'l2')
+  })).toBe(true)
   const mid = await page.evaluate(() => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()
