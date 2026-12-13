@@ -1163,7 +1163,8 @@ export function createPreviewLoader(deps: {
           if (!facts?.width || !facts.height) throw new Error('File picture facts unavailable')
           const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
             ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits)
-          if (typeof media === 'string') throw new Error(media)
+          // An estimate that needs execution has no result yet; its file did not fail to load.
+          if (typeof media === 'string') return { kind: mediaKind === 'video' ? 'video' : 'image' }
           const renditionUrl = mediaKind === 'video'
             ? `${url}/video?edits=${encodeURIComponent(JSON.stringify(media.videoEdits))}` : url
           const response = await (deps.fetchRecordedOutput ?? fetch)(renditionUrl,
