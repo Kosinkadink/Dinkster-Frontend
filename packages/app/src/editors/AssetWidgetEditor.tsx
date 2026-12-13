@@ -50,7 +50,7 @@ import { AssetQuickList, assetQuickListAllowed, assetSelectionHoldsFile, type As
 import type { Backend } from '../app-state.js'
 import type { WidgetEditorState } from '../WidgetEditorController.js'
 import { rowPlacement, visibleCanvas } from './row-placement.js'
-import { AssetChooserColumns, ChooserPlaces, PickedFile, PickedList, PickedModel, typeWord, type ChooserPlace } from './asset-chooser.js'
+import { AssetChooserColumns, AssetChooserPicture, ChooserPlaces, PickedFile, PickedList, PickedModel, typeWord, type ChooserPlace } from './asset-chooser.js'
 
 interface AssetRef extends JsonObject {
   readonly digest: string
@@ -858,7 +858,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           <Show when={assetSelection()[0]} keyed fallback={
             <Show when={assetPreview()} fallback={<h3 class="asset-chooser-name asset-chooser-nothing">{message('assets.selection.empty.title')}</h3>}>
               {(preview) => <div class="asset-chooser-picked-file">
-                <div class="asset-chooser-picture"><PickedPicture /></div>
+                <AssetChooserPicture resizable={preview().kind !== 'audio'}><PickedPicture /></AssetChooserPicture>
                 <h3 class="asset-chooser-name">{preview().name}</h3>
               </div>}
             </Show>
@@ -885,7 +885,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               <Show when={unresolvedAsset !== undefined}><p class="asset-chooser-fact">{message('assets.selection.missingFile', { name: unresolvedAssetBasename(unresolvedAsset!) })}</p></Show>
             </>}>
               {(preview) => <div class="asset-chooser-picked-file">
-                <div class="asset-chooser-picture"><PickedPicture /></div>
+                <AssetChooserPicture resizable={preview().kind !== 'audio'}><PickedPicture /></AssetChooserPicture>
                 <h3 class="asset-chooser-name">{preview().name}</h3>
               </div>}
             </Show>

@@ -1,7 +1,7 @@
 import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 import type { DinksterConnection } from '@dinkster/client'
 
-test('asset chooser gaps resize within bounds and remember widths across windows and reloads', async ({ page }, testInfo) => {
+test('asset chooser gaps and preview resize and remember their sizes across windows and reloads', async ({ page }, testInfo) => {
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
@@ -56,6 +56,20 @@ test('asset chooser gaps resize within bounds and remember widths across windows
   const panels = columns.locator(':scope > .dinkster-panel')
   const folders = page.getByTestId('asset-folders-resize')
   const details = page.getByTestId('asset-details-resize')
+  const picture = page.locator('.asset-chooser-picture')
+  const previewHandle = picture.getByRole('button', { name: 'Resize Details' })
+  await expect(picture.locator('img')).toBeVisible()
+  const pictureHeight = () => picture.evaluate((element) => element.getBoundingClientRect().height)
+  const initialHeight = await pictureHeight()
+  const handleBox = (await previewHandle.boundingBox())!
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2 + 180)
+  await page.mouse.up()
+  expect(await pictureHeight()).toBeCloseTo(initialHeight + 180, 0)
+  await previewHandle.press('ArrowUp')
+  const rememberedHeight = await pictureHeight()
+  expect(rememberedHeight).toBeCloseTo(initialHeight + 164, 0)
   const widths = () => panels.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().width))
   const capture = async (name: string) => {
     await page.mouse.move(0, 0)
@@ -105,6 +119,7 @@ test('asset chooser gaps resize within bounds and remember widths across windows
   await waitForWorkspaceReady(page, 3)
   await open()
   expect(await widths()).toEqual(remembered)
+  expect(await pictureHeight()).toBeCloseTo(rememberedHeight, 0)
   await capture('reloaded-image')
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(folders).toHaveCount(0)
