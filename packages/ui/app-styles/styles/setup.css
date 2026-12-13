@@ -23,12 +23,12 @@
 .setup-facts-rows dd > div { min-width: 0; overflow-wrap: anywhere; }
 .setup-facts-rows dd > p { grid-column: 1 / -1; }
 .setup-facts p { margin: var(--dinkster-space-4) 0 0; }
-.editor-first-run-setup { position: absolute; inset: 0 0 var(--canvas-corner-inset, 0px); z-index: 10; display: flex; padding: var(--dinkster-space-24); overflow: auto; pointer-events: none; }
-.editor-first-run-setup .setup-host { display: block; flex: none; width: 100%; max-width: calc(560px + 2 * var(--dinkster-space-24)); height: auto; box-sizing: border-box; margin: min(calc(var(--dinkster-space-32) * 3), 10vh) auto auto; padding: var(--dinkster-space-24); background: var(--dinkster-surface-panel); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); pointer-events: auto; }
+.editor-first-run-setup { position: absolute; inset: max(var(--canvas-toolbar-bottom, 0px), calc(var(--dinkster-space-24) + min(calc(var(--dinkster-space-32) * 3), 10vh))) 0 var(--canvas-corner-inset, 0px); z-index: 10; display: flex; padding: 0 var(--dinkster-space-24) var(--dinkster-space-24); overflow: auto; pointer-events: none; }
+.editor-first-run-setup .setup-host { display: block; flex: none; width: 100%; max-width: calc(560px + 2 * var(--dinkster-space-24)); height: auto; box-sizing: border-box; margin: 0 auto auto; padding: var(--dinkster-space-24); background: var(--dinkster-surface-panel); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); pointer-events: auto; }
 .editor-first-run-setup .setup-form, .editor-first-run-setup .dinkster-dialog { pointer-events: auto; }
 .setup-actions { justify-content: flex-end; min-height: var(--dinkster-control-compact-height); }
 @media (max-width: 640px) {
-  .editor-first-run-setup { top: var(--canvas-toolbar-bottom, 0px); pointer-events: auto; }
+  .editor-first-run-setup { top: calc(var(--canvas-toolbar-bottom, 0px) + var(--dinkster-space-24) + min(calc(var(--dinkster-space-32) * 3), 10vh)); pointer-events: auto; }
   .setup-facts .dinkster-field[data-layout='responsive'] { grid-template-rows: auto minmax(var(--dinkster-control-compact-height), auto) minmax(calc(var(--dinkster-control-compact-height) + var(--dinkster-space-4)), auto); }
   .setup-facts > .dinkster-panel:has(> .setup-facts-rows) { min-height: calc(2 * var(--dinkster-space-16) + 5 * var(--dinkster-type-body-line) + 2 * var(--dinkster-space-12) + 5 * var(--dinkster-space-4) + var(--dinkster-control-compact-height) + var(--dinkster-border-width)); }
   .setup-facts-rows { grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-4); }
