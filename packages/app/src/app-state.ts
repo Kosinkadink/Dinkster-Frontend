@@ -276,6 +276,7 @@ import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowRepl
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
 import { isAvailabilityProblem } from './availability-problems.js'
+import type { LiveRecipeResult } from './companion-display.js'
 import { availabilityStands, comparisonCompile, fullScopeClosure, type AvailabilityStandsInput, selectionExecutionScopes, type ComparisonCompileInput, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
 export type { SelectionExecutionScopes } from './selection-execution-scopes.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
@@ -1193,7 +1194,7 @@ export function advancementInvocation(steps: readonly AdvancementStep[]): Comman
  */
 export function controllerAdvancementPlan(
   document: WorkflowDocument,
-  artifact: CompileArtifact,
+  artifact: Pick<CompileArtifact, 'provenance'>,
   random: () => number = Math.random,
 ): readonly AdvancementStep[] {
   const steps: AdvancementStep[] = []
@@ -12203,7 +12204,7 @@ export class AppState {
   }
 
   /** Paint edits first; comparison-only diagnostics and previews wait for a pause. */
-  previewComparisonCompile(tab: Tab): CompileResult | undefined {
+  previewComparisonCompile(tab: Tab): LiveRecipeResult | undefined {
     const registry = this.registryForTab(tab)
     if (!registry || this.disposed || this.workflowCatalogPending(tab)) return undefined
     const extensions = this.extensionRevision.get()

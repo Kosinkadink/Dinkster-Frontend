@@ -91,7 +91,7 @@ import {
 import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, type ExecutionState } from '@dinkster/client'
 import { pictureDescriptorFacts } from './video-frames.js'
 import { mediaBeforeRun, type MediaBeforeRun } from './media-before-run.js'
-import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
+import { deriveCompanions, liveExactnessFor, recordedProducerDisplay, type LiveRecipe } from './companion-display.js'
 import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { projectExecutionNodeStates, projectRegionIterationLabels, regionRuntimeIdForNode } from './execution-projection.js'
 import { cancelledIterationMessage, iterationForView, selectedRegionIteration } from './region-iteration.js'
@@ -115,7 +115,7 @@ import { problemBoxRows, runtimeProblemBoxLines } from './problem-box.js'
 import type { ExecutedImage, ExecutedImageBatch } from './executed-image-inventory.js'
 
 const controllerSensitiveFor = (
-  artifact: NonNullable<ExecutionState['artifact']>,
+  artifact: Pick<LiveRecipe, 'prompt' | 'provenance' | 'snapshot'>,
   resolveSchema: ((type: string) => NodeSchema | undefined) | undefined,
 ) => {
   const controlled = new Set(Object.entries(artifact.provenance.toSource).flatMap(([runtimeId, key]) => {
@@ -229,7 +229,7 @@ function eachRecordedAutomaticRow(
 
 /** Pruned producers have no summaries; their decisions need an unchanged execution document. */
 export function lastRunListCountChoices(
-  live: CompileArtifact | undefined,
+  live: LiveRecipe | undefined,
   execution: Pick<ExecutionState, 'artifact' | 'ref'> | undefined,
 ): CompileArtifact['listCountChoices'] {
   const ran = execution?.artifact
@@ -242,7 +242,7 @@ export function lastRunListCountChoices(
 
 /** Held output summaries remain estimates, and only for an unchanged producer recipe. */
 export function lastRunListCounts(
-  live: CompileArtifact | undefined,
+  live: LiveRecipe | undefined,
   execution: Pick<ExecutionState, 'artifact' | 'ref' | 'nodes'> | undefined,
 ): Readonly<Record<string, Readonly<Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>>>> | undefined {
   const ran = execution?.artifact
@@ -400,7 +400,7 @@ export function withRecordedAutomaticValues(
 export function retainProvenExecution(
   current: ExecutionState,
   executions: readonly ExecutionState[],
-  live: NonNullable<ExecutionState['artifact']> | undefined,
+  live: LiveRecipe | undefined,
   instancePath: readonly string[] | undefined,
   resolveSchema?: ((type: string) => NodeSchema | undefined) | undefined,
 ): RetainedExecutionView {
@@ -414,7 +414,7 @@ export function retainProvenExecution(
   const outputs = { ...current.outputs }
   const previews = { ...current.previews }
   const artifacts = [...current.artifacts]
-  const idsFor = (artifact: NonNullable<ExecutionState['artifact']>) => {
+  const idsFor = (artifact: Pick<LiveRecipe, 'prompt' | 'provenance'>) => {
     const occurrences = occurrencesForView({
       instancePath,
       runtimeIds: Object.keys(artifact.prompt),

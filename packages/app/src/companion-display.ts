@@ -41,6 +41,7 @@ import {
   type CompanionOccurrence,
   type CompanionSourceMap,
   type CompileArtifact,
+  type CompileResult,
   type GraphDef,
   type Json,
   type MirrorEstimateMap,
@@ -67,12 +68,20 @@ import {
  * same value.
  */
 export function liveExactnessFor(
-  live: CompileArtifact | undefined,
-  ran: CompileArtifact | undefined,
+  live: Pick<CompileArtifact, 'schemaHash' | 'prompt'> | undefined,
+  ran: Pick<CompileArtifact, 'schemaHash' | 'prompt'> | undefined,
 ): ((runtimeId: string) => boolean) | undefined {
   const standing = recipeStandingFor(live, ran)
   return standing && ((runtimeId) => standing(runtimeId) === 'same')
 }
+
+/**
+ * What the readers of a compile of the current document use: each runtime node's recipe and where it came from, and
+ * what tells two compiles apart. Nothing else of the artifact is read, so these can be kept per wired part.
+ */
+export type LiveRecipe = Pick<CompileArtifact, 'prompt' | 'provenance' | 'listCountChoices' | 'snapshot' | 'revision' | 'connection' | 'schemaHash' | 'semanticHash'>
+/** A compile of the current document as its readers see it. */
+export type LiveRecipeResult = { readonly ok: true; readonly artifact: LiveRecipe } | Extract<CompileResult, { readonly ok: false }>
 
 /** Whether a runtime node's upstream recipe in a past run equals the current one. */
 export type RecipeStanding = 'same' | 'changed' | 'unknown'
@@ -83,8 +92,8 @@ export type RecipeStanding = 'same' | 'changed' | 'unknown'
  * `ignored` leaves literal inputs out of the comparison (upstreamRecipesEqual).
  */
 export function recipeStandingFor(
-  live: CompileArtifact | undefined,
-  ran: CompileArtifact | undefined,
+  live: Pick<CompileArtifact, 'schemaHash' | 'prompt'> | undefined,
+  ran: Pick<CompileArtifact, 'schemaHash' | 'prompt'> | undefined,
   ignored?: (runtimeId: string, input: string) => boolean,
 ): ((runtimeId: string) => RecipeStanding) | undefined {
   if (!live || !ran) return undefined
