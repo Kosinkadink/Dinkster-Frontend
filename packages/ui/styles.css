@@ -2498,8 +2498,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-templates-search { position: relative; display: flex; flex: 1; min-width: 0; }
 .dinkster-templates-search > .dinkster-icon { position: absolute; z-index: 1; top: 50%; left: 10px; color: var(--dinkster-text-muted); transform: translateY(-50%); pointer-events: none; }
 .dinkster-templates-search .dinkster-input { padding-left: 32px; background: var(--dinkster-surface-field); }
-.dinkster-templates-main > .dinkster-panel-message,
-.dinkster-templates-main .dinkster-page-load-answer > .dinkster-panel-message { margin: var(--dinkster-space-8); }
+.dinkster-templates-main > :is(.dinkster-panel-message, .dinkster-description, .product-empty-state),
+.dinkster-templates-main .dinkster-page-load-answer > :is(.dinkster-panel-message, .dinkster-description, .product-empty-state) { margin: var(--dinkster-space-8); }
 .dinkster-templates:not(:has(> .dinkster-template-detail)) > .dinkster-templates-main { grid-column: 2 / -1; }
 .dinkster-templates:not(:has(> .dinkster-template-detail)) .dinkster-templates-bar { margin-right: max(var(--dinkster-space-8), min(calc(372px + var(--dinkster-space-8)), calc(100% - 300px))); }
 .dinkster-template-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); align-content: start; gap: 2px; min-height: 0; margin: 0; padding: 0 0 var(--dinkster-space-12); overflow: auto; list-style: none; }
@@ -3532,7 +3532,7 @@ button.dinkster-row-main { cursor: pointer; }
   cursor: pointer;
 }
 .suggestion-surface-option:hover { background: var(--dinkster-interaction-hover); }
-.suggestion-surface-option:is(.active, [aria-selected='true']) {
+.suggestion-surface-option[aria-selected='true'] {
   color: var(--dinkster-text-on-selected);
   background: var(--dinkster-surface-selected);
 }
@@ -3554,7 +3554,7 @@ button.dinkster-row-main { cursor: pointer; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.suggestion-surface-option:is(.active, [aria-selected='true']) .suggestion-surface-detail { color: inherit; }
+.suggestion-surface-option[aria-selected='true'] .suggestion-surface-detail { color: inherit; }
 
 .suggestion-surface-status {
   flex: none;

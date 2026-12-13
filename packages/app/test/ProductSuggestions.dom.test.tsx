@@ -2,12 +2,12 @@ import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  createSuggestionInteraction,
-  SuggestionSurface,
-  type SuggestionInteraction,
-  type SuggestionSurfaceItem,
-  type SuggestionSurfaceState,
-} from '../src/SuggestionSurface.js'
+  createProductSuggestionInteraction,
+  ProductSuggestions,
+  type ProductSuggestionInteraction,
+  type ProductSuggestionItem,
+  type ProductSuggestionsState,
+} from '@dinkster/ui'
 
 let dispose: (() => void) | undefined
 
@@ -19,7 +19,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const items: readonly SuggestionSurfaceItem[] = [
+const items: readonly ProductSuggestionItem[] = [
   { id: 'first', label: 'A long suggestion label that must remain contained', detail: 'Provider detail' },
   { id: 'second', label: 'Second suggestion' },
   { id: 'third', label: 'Third suggestion' },
@@ -27,21 +27,21 @@ const items: readonly SuggestionSurfaceItem[] = [
 
 function mountSurface(
   rect: DOMRect = new DOMRect(880, 700, 120, 40),
-  initialState: SuggestionSurfaceState<SuggestionSurfaceItem> = { status: 'ready', items },
+  initialState: ProductSuggestionsState<ProductSuggestionItem> = { status: 'ready', items },
   boundaryRect: DOMRect = new DOMRect(72, 40, 960, 760),
 ) {
   const root = document.createElement('div')
   document.body.append(root)
   vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(boundaryRect)
   let anchor!: HTMLTextAreaElement
-  let interaction!: SuggestionInteraction<SuggestionSurfaceItem>
+  let interaction!: ProductSuggestionInteraction<ProductSuggestionItem>
   const onAccept = vi.fn()
   const [state, setState] = createSignal(initialState)
   dispose = render(() => {
-    interaction = createSuggestionInteraction<SuggestionSurfaceItem>()
+    interaction = createProductSuggestionInteraction<ProductSuggestionItem>()
     return <>
       <textarea ref={anchor} />
-      <SuggestionSurface
+      <ProductSuggestions
         ariaLabel="Proof suggestions"
         anchor={anchor}
         boundary={root}
@@ -61,7 +61,7 @@ const flush = async (): Promise<void> => {
   await new Promise<void>((resolve) => queueMicrotask(resolve))
 }
 
-describe('SuggestionSurface', () => {
+describe('ProductSuggestions', () => {
   it('renders host-owned listbox semantics, long content, and status announcements', async () => {
     const mounted = mountSurface()
     await flush()

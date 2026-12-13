@@ -205,7 +205,7 @@ export function ProductTemplatesPage<T>(props: {
     read: () => Promise<T>
   }
   /** Shown in place of the tiles when no template is in the group or matches the search. */
-  empty: string
+  empty: JSX.Element
   error?: JSX.Element
   onCancel?: () => void
   pending?: boolean
@@ -271,7 +271,7 @@ export function ProductTemplatesPage<T>(props: {
           when={templates().length > 0}
           fallback={
             props.error ?? <Show when={!props.load?.page.error()}>
-              <ProductPanelMessage message={props.empty} />
+              {typeof props.empty === 'string' ? <ProductPanelMessage message={props.empty} /> : props.empty}
             </Show>
           }
         >
