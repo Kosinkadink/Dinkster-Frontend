@@ -6,7 +6,7 @@
 
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show } from 'solid-js'
 import { cardinalityOf, semanticDesignTokens, type MenuActionItem, type MenuItem, type MenuSubmenuItem } from '@dinkster/core'
-import { ArrowLeftRight, Ban, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
+import { ArrowLeftRight, Ban, Check, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
 import { defaultTokens, presentedType, SUBGRAPH_ICON } from '@dinkster/canvas'
 import { BlueprintIcon, createProductMenuPresence, ProductScrollbar, ProductSearchTypeLabel } from '@dinkster/ui'
 import { placeFloatingSurface, type FloatingSurfacePlacement } from '@dinkster/core/floating-surface'
@@ -455,7 +455,9 @@ export function ContextMenu(props: {
                         }}
                       >
                         <Show when={checkColumn}>
-                          <span class="menu-check" />
+                          <span class="menu-check" aria-hidden="true">
+                            <Show when={entry().item.checked === true}><Icon icon={Check} /></Show>
+                          </span>
                         </Show>
                         <Show when={iconColumn}>
                           <span class="menu-icon" data-testid={menuIcon(entry().item) ? 'menu-icon' : undefined}>
