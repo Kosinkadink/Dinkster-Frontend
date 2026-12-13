@@ -1,4 +1,4 @@
-import { buildScene, CanvasRenderer, defaultTokens, planNodeDrop, retainFrameSceneInput, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
+import { buildSceneKept, CanvasRenderer, defaultTokens, planNodeDrop, retainFrameSceneInput, type BuildSceneInput, type Scene, type SceneKeep, type WidgetMeasure } from '@dinkster/canvas'
 import { lookupArgsJson } from '@dinkster/client'
 import {
   applyStoredProblemFixes, asNodeId, coreCommandRegistry, createTransactionBuilder, diag, DocumentStore, documentNodeResolver, documentResolver, executeCommand,
@@ -105,6 +105,8 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       document, graphId, resolve, tokens: defaultTokens,
       measure: (text, role) => ask('measure', [text, role]) as number ?? 0,
       widgetMeasure, seedControllerEnabled: input.seedControllerEnabled,
+      // The page's answers to the measurements stay the same for one call, and its pictures are kept for that call only.
+      keepToken: JSON.stringify(['command', input.locale]),
       renderVirtualNode: (node) => ask('virtual', [node]) as ReturnType<NonNullable<BuildSceneInput['renderVirtualNode']>>,
       occurrenceView: occurrenceDynamicView(document, resolve, path, path.length === 0 ? graphId : document.root),
       ...(path.length === 0 ? {} : { occurrence: {
@@ -113,7 +115,21 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       } }),
     }
   }
-  const geometry = commandGeometry(sceneInput)
+  // One call draws the same document again for each check, and each document after an edit differs from the one before
+  // in a few nodes: a document is drawn once, and a new one keeps what its graph's last picture can share.
+  const pictures = new WeakMap<WorkflowDocument, Map<string, Scene>>()
+  const pictureKeeps = new Map<string, SceneKeep>()
+  const picture = (sceneInput: BuildSceneInput): Scene => {
+    let drawn = pictures.get(sceneInput.document)
+    const known = drawn?.get(sceneInput.graphId)
+    if (known !== undefined) return known
+    const { scene, keep } = buildSceneKept(sceneInput, pictureKeeps.get(sceneInput.graphId))
+    if (keep !== undefined) pictureKeeps.set(sceneInput.graphId, keep)
+    if (drawn === undefined) pictures.set(sceneInput.document, drawn = new Map())
+    drawn.set(sceneInput.graphId, scene)
+    return scene
+  }
+  const geometry = commandGeometry(sceneInput, undefined, picture)
   const commands = coreCommandRegistry([], base)
   const createStore = () => {
     const store = new DocumentStore(input.document, commands, 0, undefined,
@@ -122,7 +138,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       (document, graphId) => measuredGeometry.groupGeometryFor(document, graphId))
     // The store owns a frozen copy; compare its immutable edits with that copy.
     const measuredGeometry = commandGeometry(sceneInput, input.groupGeometry === undefined ? undefined
-      : { document: store.doc, graphId: input.graphId, items: input.groupGeometry })
+      : { document: store.doc, graphId: input.graphId, items: input.groupGeometry }, picture)
     return store
   }
   const dispatch = (command: CommandInvocation, source = input.numberChainSource ?? 'person') => {
@@ -140,7 +156,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       const params = command.params as JsonObject
       if (command.command === 'import.complete' && params.layout === undefined) {
         const repeatGeometry = importedRepeatGeometry((document, graphId) =>
-          CanvasRenderer.sceneWithBodyRegions(buildScene(sceneInput(document, graphId)), undefined, defaultTokens))
+          CanvasRenderer.sceneWithBodyRegions(picture(sceneInput(document, graphId)), undefined, defaultTokens))
         const completed = completeIncompleteImport(input.document, base,
           params.translations as unknown as readonly ComfyTranslation[], input.schemas.values(), repeatGeometry.layout)
         if (completed.document !== undefined) {
@@ -181,7 +197,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       let placed = result.doc
       for (const [graphId, groups] of helpers) {
         const nodes = new Set(groups.flatMap((group) => [...group.nodes, ...input.moveReplacementNodes ? [group.nodeId] : []]))
-        const next = importedHelperGeometry(placed, groups, buildScene(sceneInput(placed, graphId)), widgetMeasure, input.diagnostics, input.moveReplacementNodes)
+        const next = importedHelperGeometry(placed, groups, picture(sceneInput(placed, graphId)), widgetMeasure, input.diagnostics, input.moveReplacementNodes)
         const positions = Object.fromEntries([...nodes].flatMap((id) => {
           const position = next.view.graphs[graphId]?.nodes[id]?.position
           return position !== undefined && position !== placed.view.graphs[graphId]?.nodes[id]?.position ? [[id, { ...position }]] : []
@@ -189,7 +205,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         if (Object.keys(positions).length > 0) growth.push({ command: 'node.move', params: { graphId, positions } })
         placed = next
       }
-      growth.push(...frameEditGeometry(input.document, placed, command, sceneInput, input.moveNodesAsideForSubgraphs))
+      growth.push(...frameEditGeometry(input.document, placed, command, sceneInput, input.moveNodesAsideForSubgraphs, picture))
       if (growth.length > 0) {
         const leading = command.command === 'batch'
           ? (command.params as JsonObject)['invocations'] as readonly Json[] : [command as unknown as Json]
@@ -208,7 +224,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     const params = requested.params as unknown as {
       positions: Parameters<typeof planNodeDrop>[2]; point: Parameters<typeof planNodeDrop>[3]
     } & NonNullable<Parameters<typeof planNodeDrop>[6]>
-    const scene = input.dropScene ?? buildScene(sceneInput(input.document, input.graphId))
+    const scene = input.dropScene ?? picture(sceneInput(input.document, input.graphId))
     retainFrameSceneInput(scene, () => sceneInput(input.document, input.graphId))
     let refusal: readonly Diagnostic[] = []
     const planned = planNodeDrop(scene, input.document, params.positions, params.point, (candidate, document) => {
@@ -220,9 +236,9 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         refusal = diagnostics
         return
       }
-      let stagedScene: ReturnType<typeof buildScene> | undefined
+      let stagedScene: Scene | undefined
       return { document: tx.current,
-        get scene() { return stagedScene ??= buildScene(sceneInput(tx.current, input.graphId)) } }
+        get scene() { return stagedScene ??= picture(sceneInput(tx.current, input.graphId)) } }
     }, requested.actor, params, base)
     if (planned === undefined) return { ok: false, diagnostics: refusal.length > 0 ? refusal
       : [diag('error', 'command', 'node.drop.refused', 'This selection cannot move across this frame boundary.')] }
