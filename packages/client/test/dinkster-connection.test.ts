@@ -1239,13 +1239,14 @@ describe('mount listing decode', () => {
     const digestA = `blake3:${'a'.repeat(64)}`
     const digestB = `blake3:${'b'.repeat(64)}`
     let socket!: WebSocketLike
+    let details = true
     const calls: { method: string; url: string; body?: string }[] = []
     const fetchFn = vi.fn<FetchLike>(async (input, init) => {
       calls.push({ method: init?.method ?? 'GET', url: String(input), ...(typeof init?.body === 'string' ? { body: init.body } : {}) })
       return jsonResponse(200, {
         locationsByDigest: {
-          [digestA]: [{ storage: 'vault', path: '/vault/a' }],
-          [digestB]: [{ storage: 'mount', mount: 'imports', virtualPath: 'mounts/imports/b.png', path: '/imports/b.png' }],
+          [digestA]: [{ storage: 'vault', ...(details ? { path: '/vault/a' } : {}) }],
+          [digestB]: [{ storage: 'mount', mount: 'imports', virtualPath: 'mounts/imports/b.png', ...(details ? { path: '/imports/b.png' } : {}) }],
         },
       })
     })
@@ -1271,6 +1272,10 @@ describe('mount listing decode', () => {
     }])
     expect(batch.get(digestA)).toEqual([{ storage: 'vault', path: '/vault/a' }])
     expect(batch.get(digestB)).toEqual([{ storage: 'mount', mount: 'imports', virtualPath: 'mounts/imports/b.png', path: '/imports/b.png' }])
+    details = false
+    const hidden = await connection.fetchAssetLocationsBatch([digestA, digestB])
+    expect(hidden.get(digestA)).toEqual([])
+    expect(hidden.get(digestB)).toEqual([])
     connection.disconnect()
   })
 
@@ -1454,6 +1459,11 @@ describe('mount listing decode', () => {
     expect(await conn.fetchAssetLocationDetails(digest)).toEqual(locations)
     const query = new URL(urls[0]!).searchParams
     expect(Object.fromEntries(query)).toEqual({ digest, scope: 'local', project: 'p-film' })
+    response = jsonResponse(200, { locations: [{ storage: 'mount', mount: 'imports', virtualPath: 'mounts/imports/final-2.png' }, { storage: 'vault' }] })
+    expect(await conn.fetchAssetLocations(digest)).toEqual([])
+    expect(await conn.fetchAssetLocationDetails(digest)).toEqual([])
+    response = jsonResponse(200, { locations: [{ storage: 'vault', path: 17 }] })
+    await expect(conn.fetchAssetLocations(digest)).rejects.toThrow('malformed location')
     response = jsonResponse(403, {})
     await expect(conn.fetchAssetLocations(digest)).rejects.toThrow('403')
     response = jsonResponse(200, { mounts: [] })

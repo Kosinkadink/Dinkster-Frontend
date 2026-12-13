@@ -4580,16 +4580,17 @@ export class DinksterConnection {
     }
   }
 
-  private decodeAssetLocation(value: unknown, label: string): AssetLocation {
-    if (typeof value !== 'object' || value === null || typeof (value as Record<string, unknown>)['path'] !== 'string') {
+  private decodeAssetLocation(value: unknown, label: string): AssetLocation[] {
+    if (typeof value !== 'object' || value === null) {
       throw new Error(`${label}: malformed location`)
     }
     const row = value as Record<string, unknown>
-    const path = row['path'] as string
-    if (row['storage'] === 'vault') return { storage: 'vault', path }
+    const path = row['path']
+    if (path !== undefined && typeof path !== 'string') throw new Error(`${label}: malformed location`)
+    if (row['storage'] === 'vault') return path === undefined ? [] : [{ storage: 'vault', path }]
     if (row['storage'] === 'mount' && typeof row['mount'] === 'string' && typeof row['virtualPath'] === 'string' &&
         row['virtualPath'].startsWith(`mounts/${row['mount']}/`)) {
-      return { storage: 'mount', path, mount: row['mount'], virtualPath: row['virtualPath'] }
+      return path === undefined ? [] : [{ storage: 'mount', path, mount: row['mount'], virtualPath: row['virtualPath'] }]
     }
     throw new Error(`${label}: malformed location`)
   }
@@ -4604,7 +4605,7 @@ export class DinksterConnection {
     if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { locations?: unknown }
     if (!Array.isArray(payload.locations)) throw new Error('GET asset locations: malformed response')
-    return payload.locations.map((value: unknown): AssetLocation => this.decodeAssetLocation(value, 'GET asset locations'))
+    return payload.locations.flatMap((value: unknown) => this.decodeAssetLocation(value, 'GET asset locations'))
   }
 
   async fetchAssetLocationsBatch(digests: readonly string[], signal?: AbortSignal): Promise<ReadonlyMap<string, readonly AssetLocation[]>> {
@@ -4640,7 +4641,7 @@ export class DinksterConnection {
           continue
         }
         if (!Array.isArray(rows)) throw new Error('POST asset locations: malformed response')
-        result.set(digest, rows.map((value: unknown) => this.decodeAssetLocation(value, 'POST asset locations')))
+        result.set(digest, rows.flatMap((value: unknown) => this.decodeAssetLocation(value, 'POST asset locations')))
       }
     }
     return result
