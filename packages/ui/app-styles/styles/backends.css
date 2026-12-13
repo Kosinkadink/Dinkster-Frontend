@@ -106,9 +106,12 @@
 .runtime-setting-content { min-width: 0; padding: var(--dinkster-space-12); }
 .runtime-setting-metadata { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--dinkster-space-8); margin: 0; }
 .runtime-setting-metadata > div { min-width: 0; padding: var(--dinkster-space-8); background: var(--dinkster-surface-panel); border-radius: var(--dinkster-radius-small); }
-.runtime-setting-metadata code { display: block; max-height: calc(var(--dinkster-space-32) * 4); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.runtime-settings-editor fieldset { min-width: 0; margin: var(--dinkster-space-12) 0 0; padding: var(--dinkster-space-8); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); }
-.runtime-settings-editor legend { padding: 0 var(--dinkster-space-4); color: var(--dinkster-text-secondary); font-weight: var(--dinkster-weight-regular); }
+.runtime-setting-metadata > div:first-child { grid-column: 1 / -1; }
+.runtime-setting-metadata code { display: block; max-height: calc(var(--dinkster-space-32) * 4); overflow: auto; overflow-wrap: normal; user-select: text; }
+.runtime-setting-metadata code > span { white-space: nowrap; }
+.runtime-setting-metadata code:has(~ .dinkster-scrollbar[data-axis='x']:not([hidden])) { padding-bottom: var(--dinkster-scrollbar-size); }
+.runtime-setting-category .runtime-settings-editor fieldset { min-width: 0; margin: var(--dinkster-space-12) 0 0; padding: 0; border: 0; }
+.runtime-settings-editor h3 { margin: 0; color: var(--dinkster-text-secondary); font-weight: var(--dinkster-weight-regular); }
 .runtime-settings-editor .product-field { margin-top: var(--dinkster-space-4); }
 .runtime-settings-editor .product-field-control > input,
 .runtime-settings-editor .product-field-control > .product-number,
