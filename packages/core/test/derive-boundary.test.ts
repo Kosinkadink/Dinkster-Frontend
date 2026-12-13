@@ -1414,7 +1414,11 @@ describe('derivation failures produce diagnostics, never partial schemas', () =>
   })
 })
 
-describe('Boundary sample acceptance compilation', () => {
+// One scenario performs up to 68 full compilations, including serialized reloads
+// and undo/redo after each edit. The slowest measured full-suite case took
+// 6332 ms on two X570 CPUs; 20 seconds preserves over 3x scheduling margin.
+// The work-count regression below bounds product work independently of time.
+describe('Boundary sample acceptance compilation', { timeout: 20_000 }, () => {
   // Let worker progress messages drain between synchronous compilation scenarios.
   afterEach(() => setImmediate())
 
