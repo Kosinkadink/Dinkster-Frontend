@@ -14,7 +14,7 @@ import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import type { GraphDef, Json, WorkflowDocument } from '../src/format/document.js'
 import { netViewPositions } from '../src/format/net-views.js'
-import { asGraphDefId, asLineageId, asLinkId, asNetId, asNodeId, asPortId } from '../src/ids.js'
+import { asGraphDefId, asLineageId, asLinkId, asNetId, asNodeId, asPortId, isPortEndpoint } from '../src/ids.js'
 import { checkDocument } from '../src/invariants.js'
 import { isReplacementRule, type ReplacementRule } from '../src/replace/model.js'
 import { planReplacement, REPLACEMENT_MIGRATION_ARCHIVE_EXT_KEY, type NodeReplacePlan } from '../src/replace/plan.js'
@@ -26,6 +26,7 @@ import { compile } from '../src/compile/compile.js'
 import { joinedNodeRemovalInvocation, planReplacementJoins } from '../src/replace/join-plan.js'
 import { importLitegraph } from '../src/format/import-litegraph.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
+import { PRIMITIVE_SCHEMAS, withPrimitives } from './fixtures/primitive-schemas.js'
 
 // ---------------------------------------------------------------------------
 // Builders
@@ -459,6 +460,54 @@ describe('isReplacementRule', () => {
 // ---------------------------------------------------------------------------
 
 describe('planReplacement guards', () => {
+  it('keeps a Primitive-driven Video Combine loop count instead of selecting its stored-zero conversion', () => {
+    const source = schemaOf('VHS_VideoCombine', [widgetInput('loop_count', 0, {
+      type: { kind: 'concrete', name: 'INT' },
+      widget: { widgetType: 'INT', options: { min: 0, step: 1 }, default: 0 },
+    })])
+    const target = schemaOf('SaveGif', [widgetInput('repeat', 0)])
+    const localResolve = withPrimitives((type) => [source, target].find((schema) => schema.type === type))
+    const rule: ReplacementRule = { from: source.type, cases: [
+      { when: { kind: 'valueEquals', input: 'loop_count', value: 0 }, to: target.type,
+        inputs: { repeat: { kind: 'constant', value: 0 } } },
+      { to: target.type, inputs: { repeat: { kind: 'constant', value: 1 } } },
+    ] }
+    for (const connected of [false, true]) {
+      const imported = importLitegraph({ nodes: [
+        { id: 1, type: 'PrimitiveNode', outputs: [{ name: 'INT', type: 'INT', links: connected ? [1] : [] }],
+          widgets_values: [3, 'increment'] },
+        { id: 2, type: source.type, inputs: [{ name: 'loop_count', type: 'INT', link: connected ? 1 : null,
+          widget: { name: 'loop_count' } }], widgets_values: [0] },
+      ], links: connected ? [[1, 1, 0, 2, 0, 'INT']] : [] }, localResolve, undefined, [], [source, ...PRIMITIVE_SCHEMAS])
+      const document = imported.document!
+      expect(document).toBeDefined()
+      const original = structuredClone(document)
+      const registry = createReplacementRegistry()
+      expect(registry.register('pack', rule)).toEqual([])
+      const result = planReplacement(document, 'g0', 'n2', rule, localResolve)
+      expect(document).toEqual(original)
+      if (connected) {
+        expect(document.graphs.g0!.nodes.n1!.controllers?.value).toBe('increment')
+        expect(Object.values(document.graphs.g0!.links).some((wire) => isPortEndpoint(wire.from) &&
+          isPortEndpoint(wire.to) && wire.from.node === 'n1' && wire.to.port === 'loop_count')).toBe(true)
+        expect(result.plan).toBeUndefined()
+        expect(result.diagnostics.some((diagnostic) => diagnostic.code === 'replace.case.runtimeInput' &&
+          diagnostic.data?.input === 'loop_count')).toBe(true)
+        expect(replacementInvocation(scanReplacements(document, registry, localResolve), document, localResolve)).toBeUndefined()
+      } else {
+        const store = new DocumentStore(document, coreCommandRegistry())
+        expect(store.dispatch(replacementInvocation(scanReplacements(document, registry, localResolve), document, localResolve)!).ok).toBe(true)
+        expect(store.doc.graphs.g0!.nodes.n2!.type).toBe(target.type)
+        expect(store.doc.graphs.g0!.nodes.n2!.values.repeat).toBe(0)
+        const converted = structuredClone(store.doc)
+        expect(store.undo()).toBe(true)
+        expect(store.doc).toEqual(original)
+        expect(store.redo()).toBe(true)
+        expect(store.doc).toEqual(converted)
+      }
+    }
+  })
+
   it('leaves a controlled selector unconverted without blocking controllers on copied inputs', () => {
     const rule: ReplacementRule = {
       from: 'OldNode',
