@@ -1,5 +1,6 @@
 import type { NodePreview } from '@dinkster/canvas'
 import type { DinksterValuesClient, RenditionOptions, RenditionResult } from '@dinkster/client'
+import { RequestFailure, requestFetch } from '@dinkster/client'
 import type { NodeViewState } from '@dinkster/core'
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js'
 import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
@@ -119,10 +120,18 @@ export function createVideoTransport(options: {
     let inspectionRequest: AbortController | undefined, inspectionUrl: string | undefined, positionRequest: AbortController | undefined
     let timedRange: { start: number; last: number; end: number; firstIndex: number; lastIndex: number } | undefined
     let boundsKey = '', boundsReady: Promise<void> | undefined
+    let rangeFailed = false
+    let retryInspection: (() => void) | undefined
     const frameTimes = new Map<number | `${number}s`, Promise<{ index: number; time: number }>>()
     let loading = true, closed = false, initialized = false, revision = 0, request: number | undefined, fallback: string | undefined
     let boundaryTimer: ReturnType<typeof setTimeout> | undefined
     const clearBoundary = () => { clearTimeout(boundaryTimer); boundaryTimer = undefined }
+    const readFrame = async (options: RenditionOptions) => {
+      const result = await source.inspection!.request('frame', options)
+      if (!result.available && result.reason === 'http-error')
+        throw new RequestFailure('GET', source.src, result.status)
+      return result
+    }
     setFrame(saved?.frame ?? Math.max(0, Math.floor((saved?.position ?? 0) * source.fps)))
     setPosition(saved?.position ?? 0)
     const rate = () => playable === undefined ? source.sourceFps : source.fps
@@ -180,12 +189,12 @@ export function createVideoTransport(options: {
       let url: string | undefined
       try {
         await boundsReady
-        if (pending.signal.aborted || closed) return
-        let result = await inspection.request('frame', { frame: selector, signal: pending.signal })
+        if (pending.signal.aborted || closed || rangeFailed) return
+        let result = await readFrame({ frame: selector, signal: pending.signal })
         if (pending.signal.aborted || closed) return
         if (result.available && result.frameIndex !== undefined) {
           const at = clamp(result.frameIndex + delta)
-          if (at !== result.frameIndex) result = await inspection.request('frame', { frame: at, signal: pending.signal })
+          if (at !== result.frameIndex) result = await readFrame({ frame: at, signal: pending.signal })
         }
         if (pending.signal.aborted || closed) return
         if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
@@ -199,10 +208,15 @@ export function createVideoTransport(options: {
         inspected = { index: result.frameIndex, time: result.frameTime, image }
         if (inspectionUrl) URL.revokeObjectURL(inspectionUrl)
         inspectionUrl = url; url = undefined
+        retryInspection = undefined
         setError(undefined)
+        setReady(source.frames === undefined || playable !== undefined)
         seek(result.frameIndex); paint()
       } catch (cause) {
-        if (!pending.signal.aborted && !closed) failed(cause)
+        if (!pending.signal.aborted && !closed) {
+          retryInspection = () => { boundsKey = ''; applyRange(); void inspect(selector, delta) }
+          inspectionFailed(cause)
+        }
       } finally {
         if (url) URL.revokeObjectURL(url)
         if (inspectionRequest === pending && !closed) setPending(false)
@@ -235,12 +249,13 @@ export function createVideoTransport(options: {
       if (changed) { pause(); inspectionRequest?.abort(); positionRequest?.abort() }
       const rangeIntent = intent
       boundsKey = key
+      rangeFailed = false
       timedRange = undefined
       setRangeFrameCount(undefined)
       const frameTime = (selector: number | `${number}s`): Promise<{ index: number; time: number }> => {
         let time = frameTimes.get(selector)
         if (!time) {
-          time = inspection.request('frame', { frame: selector, signal: controller.signal }).then((result) => {
+          time = readFrame({ frame: selector, signal: controller.signal }).then((result) => {
             if (!result.available || result.frameTime === undefined || result.frameIndex === undefined) throw new Error('Video range timing unavailable')
             return { index: result.frameIndex, time: result.frameTime }
           }).catch((cause) => {
@@ -266,7 +281,13 @@ export function createVideoTransport(options: {
         timedRange = { start: lower.time, last: last.time, end: upper, firstIndex: lower.index, lastIndex: last.index }
         setRangeFrameCount(last.index - lower.index + 1)
         if (changed && rangeIntent === intent) void inspect(at === undefined ? `${position}s` : at)
-      }).catch((cause) => { if (!closed && key === boundsKey) failed(cause) })
+      }).catch((cause) => {
+        if (!closed && key === boundsKey) {
+          rangeFailed = true
+          retryInspection = () => { boundsKey = ''; applyRange(); void inspect(at ?? `${position}s`) }
+          inspectionFailed(cause)
+        }
+      })
     }
     const sync = (timestamp = element.currentTime) => {
       if (closed || loading || element.seeking || inspected !== undefined || source.inspection?.canSelectFrame && timedRange === undefined) return
@@ -313,6 +334,17 @@ export function createVideoTransport(options: {
       element.playbackRate = playable === undefined ? source.fps / source.sourceFps : 1
     }
     const failed = (cause: unknown) => { if (!closed) { setError(cause); pause(); setReady(false) } }
+    const inspectionFailed = (cause: unknown) => {
+      // An unanswered frame read says nothing about the pixels already shown.
+      if (cause instanceof RequestFailure && (cause.status === undefined || cause.status >= 500)) return
+      failed(cause)
+    }
+    const stopRefresh = source.inspection?.onRefresh?.(() => {
+      if (closed || !retryInspection) return
+      const retry = retryInspection
+      retryInspection = undefined
+      retry()
+    })
     const start = async () => {
       if (!wanted || loading || closed) return
       try { await element.play() } catch (cause) { failed(cause); throw cause }
@@ -414,6 +446,7 @@ export function createVideoTransport(options: {
       loop: (loop) => { preferences = { ...preferences, loop }; setLoop(loop); remember() } }
     onCleanup(() => {
       remember(); closed = true; controller.abort()
+      stopRefresh?.()
       clearBoundary()
       inspectionRequest?.abort()
       positionRequest?.abort()
@@ -450,6 +483,8 @@ export interface VideoInspection {
   readonly canSelectFrame: boolean
   readonly thumbnailCount?: number
   readonly notice?: string
+  /** A healthy connection or changed file availability can answer a failed read. */
+  readonly onRefresh?: (listener: () => void) => () => void
   /** Saved originals are independent of whether an item's browser rendition plays. */
   download?(index: number): NodePreview['download']
   request(kind: 'frame' | 'thumbs', options: RenditionOptions): Promise<RenditionResult>
@@ -468,7 +503,8 @@ const positive = (value: unknown): number | undefined =>
 /** Saved-file inspection uses the engine's decoded frame positions when available. */
 export function fileVideoInspection(
   facts: Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> | undefined,
-  source?: { readonly url: string; readonly fetch?: (url: string, options?: RequestInit) => Promise<Response> },
+  source?: { readonly url: string; readonly fetch?: (url: string, options?: RequestInit) => Promise<Response>;
+    readonly onRefresh?: (listener: () => void) => () => void },
 ): VideoInspection | undefined {
   const fps = facts?.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
   if (fps === undefined && source === undefined) return undefined
@@ -478,12 +514,13 @@ export function fileVideoInspection(
     ...(facts?.width === undefined || facts.height === undefined ? {} : { width: facts.width, height: facts.height }),
     ...(facts?.frames === undefined ? {} : { frameCount: facts.frames, frameCountKind: 'exact' }),
     index: 0, count: 1, canSelectFrame: source !== undefined,
+    ...(source?.onRefresh === undefined ? {} : { onRefresh: source.onRefresh }),
     request: async (kind, options) => {
       if (kind !== 'frame' || source === undefined) return {
         available: false, status: 406, reason: 'unadvertised-rendition', error: 'This saved-file rendition is not available',
       }
       const url = `${source.url}${source.url.includes('?') ? '&' : '?'}frame=${encodeURIComponent(options.frame ?? 0)}`
-      const response = await (source.fetch ?? fetch)(url, options.signal === undefined ? undefined : { signal: options.signal })
+      const response = await requestFetch(source.fetch ?? fetch)(url, options.signal === undefined ? undefined : { signal: options.signal })
       if (!response.ok) return { available: false, status: response.status, reason: 'http-error', error: 'Video frame unavailable' }
       const index = response.headers.get('X-Dinkster-Frame-Index'), time = response.headers.get('X-Dinkster-Frame-Time')
       if (response.headers.get('Content-Type')?.split(';')[0] !== 'image/png' || index === null || time === null

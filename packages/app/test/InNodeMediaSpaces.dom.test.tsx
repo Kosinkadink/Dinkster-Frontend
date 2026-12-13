@@ -35,6 +35,62 @@ it('shows only the empty picture message when a crop has no source, even with st
   }
 })
 
+it('retains derived pictures across unanswered frame reads and clears a genuine refusal after recovery', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (!this.getAttribute('src')) return
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: 6 }, readyState: { configurable: true, value: 2 },
+      videoWidth: { configurable: true, value: 800 }, videoHeight: { configurable: true, value: 400 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+    this.dispatchEvent(new Event('loadeddata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  const refreshes = new Set<() => void>()
+  let status = 200
+  const inspection = fileVideoInspection({ fps: 24, frames: 144, duration: 6 }, {
+    url: '/source/video?edits=[]',
+    onRefresh: (listener) => { refreshes.add(listener); return () => { refreshes.delete(listener) } },
+    fetch: async (url) => {
+      const frame = new URL(url, 'http://engine').searchParams.get('frame')!
+      const index = frame.endsWith('s') ? Math.floor(Number(frame.slice(0, -1)) * 24) : Number(frame)
+      const response = status === 200 ? new Response(new Uint8Array([1]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
+      } }) : new Response(JSON.stringify({ error: status === 502 ? 'engine-unreachable' : 'asset-not-found' }), { status })
+      return response
+    },
+  })!
+  const video = { ...source, src: '/source.mp4', video: true, inspection }
+  const [start, setStart] = createSignal(0)
+  const element = root()
+  dispose = render(() => <>
+    <TrimSpace source={video} field={(part) => part === 'start_time' ? start() : 0}
+      choice={() => 'time'} fixed={() => false} commit={() => {}} />
+    <CropSpace source={video} field={(part) => part === 'multiple_of' ? 1 : 0}
+      choice={() => 'edges'} fixed={() => false} commit={() => {}} />
+  </>, element)
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.00 s to the end, 144 frames'))
+  const slider = element.querySelector('[aria-label="Video position"]')!
+  const disabled = () => slider.getAttribute('aria-disabled') === 'true'
+  await vi.waitFor(() => expect(disabled()).toBe(false))
+  status = 502
+  slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+  expect(disabled()).toBe(true)
+  await vi.waitFor(() => expect({ disabled: disabled(), unavailable: element.textContent!.includes('Picture unavailable') })
+    .toEqual({ disabled: false, unavailable: false }))
+  status = 200
+  for (const refresh of refreshes) refresh()
+  await vi.waitFor(() => expect(element.textContent).toContain('0:05.9 / 0:06.0'))
+  expect(element.textContent).not.toContain('Picture unavailable')
+  status = 404
+  setStart(2)
+  await vi.waitFor(() => expect(element.textContent).toContain('Picture unavailable'))
+  status = 200
+  for (const refresh of refreshes) refresh()
+  await vi.waitFor(() => expect(element.textContent).not.toContain('Picture unavailable'))
+  expect(element.textContent).toContain('keeps 2.00 s to the end, 96 frames')
+})
+
 it('previews crop numbers during a drag and holds the released box until acceptance', async () => {
   const [values, setValues] = createSignal<Record<string, number | string>>({ left: 10, top: 20, right: 30, bottom: 10, multiple_of: 1, unit: 'percent' })
   let written: unknown
