@@ -968,6 +968,13 @@ describe('native open-time replacement', () => {
     expect(outcome.diagnostics).toEqual([])
     expect(app.problems.get().filter((problem) => problem.origin === 'command')).toEqual([])
     expect(app.problemFixes.diagnostics(app.activeTab()!)).toEqual([])
+    await vi.waitFor(() => expect(app.conversionNotices.get()).toEqual([
+      expect.objectContaining({ refused: true, labels: ['amount'] }),
+    ]))
+    await app.dispatchEditTo(app.activeTab()!, { command: 'node.setTitle', params: {
+      graphId: 'g0', nodeId: 'first', title: 'Example',
+    } })
+    expect(app.conversionNotices.get()).toEqual([])
   })
 
   it.each([false, true])('shows current crop field problems after refused conversion and clears them on manual correction, background=%s', async (background) => {

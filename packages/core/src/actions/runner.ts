@@ -2047,7 +2047,7 @@ export async function runSteps(
 
 /** Declarations triggered by explicit field edits, never by their resulting writes. */
 export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, invocation: CommandInvocation, host: ActionViewHost,
-  instancePath: readonly string[] = []): readonly (StepPart & { readonly field: string })[] {
+  instancePath: readonly string[] = []): readonly (StepPart & { readonly field: string; readonly label: string })[] {
   const targets = new Map<string, { place: StepPlace; fields: Set<string> }>()
   const wireGraphs = new Set<string>()
   const paths = new Map<string, readonly string[]>()
@@ -2139,7 +2139,8 @@ export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, i
       if (!specs?.length) return []
       const prefix = [...view.contexts].find(([, context]) => [...context.paths.values()].includes(field))?.[0]
       if (prefix === undefined) return []
-      return [{ ...place, field, prefix, steps: decodeSteps(specs) }]
+      const label = input?.ownLabel ?? input?.spec.displayName ?? input?.spec.id ?? field
+      return [{ ...place, field, label, prefix, steps: decodeSteps(specs) }]
     })
   })
 }

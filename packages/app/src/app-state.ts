@@ -145,6 +145,7 @@ import {
   type StoredProblemFix,
   type PressOutcome,
   type PressOptions,
+  type StepPlace,
   subgraphDefIdOf,
   resetMenuContributions,
   schemaForEditorRole,
@@ -3214,9 +3215,17 @@ export class AppState {
   readonly conversionNotices = createSignal<readonly {
     readonly tab: Tab; readonly graphId: string; readonly nodeId: string; readonly instancePath: readonly string[]
     readonly labels: readonly string[]
+    readonly refused?: boolean
     readonly kept: readonly { readonly labels: readonly string[]; readonly reason: string }[]
     readonly owners: readonly { readonly graphId: string; readonly nodeId: string; readonly value: string | undefined }[]
   }[]>([])
+  private conversionNoticeDismissals = 0
+
+  dismissConversionNotices(notices: ReturnType<AppState['conversionNotices']['get']>): void {
+    this.conversionNoticeDismissals++
+    if (notices.length > 0) this.conversionNotices.update((current) => current.filter((notice) => !notices.includes(notice)))
+  }
+
   readonly queueRefusal = createSignal<Tab | undefined>(undefined)
   homeRecovery: HomeRecovery | undefined
   readonly frozenEditRefusal = createSignal<{ readonly tabId: string } | undefined>(undefined)
@@ -8549,7 +8558,7 @@ export class AppState {
         if (numberFixes.length > 0 && outcome.forward.length > 0)
           this.reportNumberAdjustments(tab, numberFixes, outcome, outcome.doc, true)
         const steps = editAnalysis?.edit?.stepsOutcome
-        this.reportUnconvertedEdit(tab, steps, tab.graphStack.get() !== stack || tab.instancePath.get() !== path)
+        void this.reportUnconvertedEdit(tab, steps, tab.graphStack.get() !== stack || tab.instancePath.get() !== path, editAnalysis?.parts)
         return outcome
       } })
   }
@@ -8575,13 +8584,28 @@ export class AppState {
     return result instanceof Promise ? result.then(remember) : remember(result)
   }
 
-  private reportUnconvertedEdit(tab: Tab, outcome: PressOutcome | undefined, leftView = false): void {
+  private async reportUnconvertedEdit(tab: Tab, outcome: PressOutcome | undefined, leftView = false,
+    parts: ReturnType<typeof onEditParts> = []): Promise<void> {
     tab = this.tabs.get().find((current) => current.id === tab.id && current.store.doc.lineage === tab.store.doc.lineage) ?? tab
     // After navigation, name the edited root use rather than an unrelated use now in view.
     const graphId = leftView ? tab.store.doc.root : currentGraphId(tab)
     const instancePath = leftView ? [] : viewInstancePath(tab) ?? []
+    const refused = outcome?.kind === 'failed'
+    let unconverted = outcome?.unconverted ?? []
+    if (refused) {
+      const document = tab.store.doc
+      const dismissals = this.conversionNoticeDismissals
+      const current = await this.scanTabProblemsInBackground(tab).catch(() => undefined)
+      if (current === undefined || tab.store.doc !== document || !this.tabs.get().includes(tab) ||
+        this.conversionNoticeDismissals !== dismissals) return
+      const invalid = (target: StepPlace): boolean => current.fixes.some((fix) =>
+        fix.part.graphId === target.graphId && fix.part.nodeId === target.nodeId) ||
+        [...(current.defaultNumbers ?? []), ...this.problems.get().filter((problem) => problem.owner === tab.id)].some((problem) =>
+          problem.refs?.some((ref) => ref.graphId === target.graphId && ref.nodeId === target.nodeId))
+      unconverted = [...unconverted, ...parts.map((part) => ({ target: part, label: part.label }))].filter(({ target }) => !invalid(target))
+    }
     const grouped = new Map<string, { labels: string[]; kept: Map<string, string[]>; owners: { graphId: string; nodeId: string }[] }>()
-    for (const { target, label, reason } of outcome?.unconverted ?? []) {
+    for (const { target, label, reason } of unconverted) {
       const path = target.instancePath ?? []
       const nodeId = path[instancePath.length] ?? target.nodeId
       const entry = grouped.get(nodeId) ?? { labels: [], kept: new Map<string, string[]>(), owners: [{ graphId, nodeId }] }
@@ -8594,6 +8618,7 @@ export class AppState {
     if (grouped.size > 0) this.conversionNotices.update((notices) => [
       ...notices.filter((notice) => notice.tab.store !== tab.store || notice.graphId !== graphId || !grouped.has(notice.nodeId)),
       ...[...grouped].map(([nodeId, entry]) => ({ tab, graphId, nodeId, instancePath, labels: entry.labels,
+        ...(refused ? { refused: true } : {}),
         kept: [...entry.kept].map(([reason, labels]) => ({ reason, labels })),
         owners: entry.owners.map((owner) => ({ ...owner, value: JSON.stringify(tab.store.doc.graphs[owner.graphId]?.nodes[owner.nodeId]) })),
       })),
@@ -8640,7 +8665,7 @@ export class AppState {
         if (stored === undefined && tab.store === store && store.doc === prepared.currentDocument && this.tabs.get().includes(tab)) {
           result = await this.dispatchCorrectedEditTo(tab, invocation, reportFailure)
         }
-        if (result.ok) this.reportUnconvertedEdit(tab, outcome)
+        if (result.ok) void this.reportUnconvertedEdit(tab, outcome, false, parts)
         return result
       })
     }
