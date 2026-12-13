@@ -2,7 +2,7 @@
   "issue": 382,
   "ceilings": {
     "rawControl": 147,
-    "inlineStyle": 65,
+    "inlineStyle": 64,
     "cssLiteral": 65
   },
   "entries": [
@@ -207,12 +207,6 @@
     {
       "kind": "rawControl",
       "path": "packages/app/src/SubgraphDefinitionsDialog.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/SuggestionSurface.tsx",
       "count": 1,
       "issue": 382
     },
