@@ -7,6 +7,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
 import { formatByteSize, type CollectionEntry } from '@dinkster/core'
+import { defaultTokens } from '@dinkster/canvas'
 import { ProductDisclosure, ProductPanel, ProductResizeHandle, ProductScrollbar } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
@@ -42,16 +43,35 @@ const [chooserWidths, setChooserWidths] = createSignal(storedWidths())
 function storedPreviewHeight(): number | undefined {
   try {
     const height = Number(safeLocalStorage()?.getItem(PREVIEW_HEIGHT_KEY))
-    if (Number.isFinite(height) && height >= 64) return height
+    if (Number.isFinite(height) && height >= defaultTokens.previewMinHeight) return height
   } catch { /* Keep the picture's natural size when browser storage is unavailable. */ }
   return undefined
 }
 const [chooserPreviewHeight, setChooserPreviewHeight] = createSignal(storedPreviewHeight())
 
+const defaultWidths = (models: boolean) => [176, models ? 300 : 256] as const
+
+export function AssetChooserResetSpacing(props: { readonly models: boolean; readonly disabled?: boolean }) {
+  const message = useAppMessage()
+  const changed = () => chooserPreviewHeight() !== undefined ||
+    chooserWidths().some((width, index) => width !== defaultWidths(props.models)[index])
+  return <Show when={changed()}>
+    <ProductButton size="compact" disabled={props.disabled} onClick={() => {
+      setChooserWidths([])
+      setChooserPreviewHeight(undefined)
+      try {
+        safeLocalStorage()?.removeItem(WIDTHS_KEY)
+        safeLocalStorage()?.removeItem(PREVIEW_HEIGHT_KEY)
+      } catch { /* Keep the defaults for this session. */ }
+    }}>{message('assets.chooser.resetSpacing')}</ProductButton>
+  </Show>
+}
+
 export function AssetChooserPicture(props: { readonly resizable: boolean; readonly children: JSX.Element }) {
   const message = useAppMessage()
   let element!: HTMLDivElement
   createEffect(() => {
+    element.style.setProperty('--asset-preview-min-height', `${defaultTokens.previewMinHeight}px`)
     element.style.height = props.resizable && chooserPreviewHeight() !== undefined ? `${chooserPreviewHeight()}px` : ''
   })
   return <div ref={element} class="asset-chooser-picture" data-resizable={props.resizable}
@@ -81,8 +101,9 @@ export function AssetChooserColumns(props: {
   const [narrow, setNarrow] = createSignal(false)
   const stacked = () => narrow() || width() < FOLDERS_MIN + FILES_MIN + PICKED_MIN + GAPS_WIDTH
   const widths = createMemo(() => {
-    const folders = Math.max(FOLDERS_MIN, chooserWidths()[0] ?? 176)
-    const picked = Math.max(PICKED_MIN, chooserWidths()[1] ?? (props.models ? 300 : 256))
+    const defaults = defaultWidths(props.models)
+    const folders = Math.max(FOLDERS_MIN, chooserWidths()[0] ?? defaults[0])
+    const picked = Math.max(PICKED_MIN, chooserWidths()[1] ?? defaults[1])
     const extra = folders + picked - FOLDERS_MIN - PICKED_MIN
     const room = Math.max(0, width() - GAPS_WIDTH - FILES_MIN - FOLDERS_MIN - PICKED_MIN)
     const scale = extra > room ? room / extra : 1

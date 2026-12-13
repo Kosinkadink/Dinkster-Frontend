@@ -3558,6 +3558,7 @@
   "assets.chooser.choose.fileMany": "Choose files",
   "assets.chooser.chooseModel": "Choose {type}",
   "assets.chooser.close": "Close {title}",
+  "assets.chooser.resetSpacing": "Reset spacing",
   "assets.chooser.use.image": "Use image",
   "assets.chooser.use.video": "Use video",
   "assets.chooser.use.audio": "Use audio",

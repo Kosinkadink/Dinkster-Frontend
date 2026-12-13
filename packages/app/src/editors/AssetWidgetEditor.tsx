@@ -50,7 +50,7 @@ import { AssetQuickList, assetQuickListAllowed, assetSelectionHoldsFile, type As
 import type { Backend } from '../app-state.js'
 import type { WidgetEditorState } from '../WidgetEditorController.js'
 import { rowPlacement, visibleCanvas } from './row-placement.js'
-import { AssetChooserColumns, AssetChooserPicture, ChooserPlaces, PickedFile, PickedList, PickedModel, typeWord, type ChooserPlace } from './asset-chooser.js'
+import { AssetChooserColumns, AssetChooserPicture, AssetChooserResetSpacing, ChooserPlaces, PickedFile, PickedList, PickedModel, typeWord, type ChooserPlace } from './asset-chooser.js'
 
 interface AssetRef extends JsonObject {
   readonly digest: string
@@ -1211,6 +1211,8 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
     <ModalSurface title={title()} ariaLabel={title()} modalId="widget-asset" testId="widget-modal-surface"
       closeLabel={message('assets.chooser.close', { title: title() })} dismissBlocked={dismissBlocked()}
       onRequestClose={() => requestClose(props.close)}
+      headerActions={<Show when={browseFiles()}><AssetChooserResetSpacing models={kind()?.startsWith('model/') === true}
+        disabled={dismissBlocked() || props.commitPending()} /></Show>}
       {...(props.onBackdropPointerDown === undefined ? {} : { onBackdropPointerDown: props.onBackdropPointerDown })}>
       <Show when={props.commitError()}>{(error) => <ProductNotice tone="error" testId="widget-commit-error">{error()}</ProductNotice>}</Show>
       <div class="widget-commit-content" inert={props.commitPending()} aria-busy={props.commitPending()}>
