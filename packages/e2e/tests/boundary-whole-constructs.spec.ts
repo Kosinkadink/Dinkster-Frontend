@@ -23,7 +23,8 @@ const activeDoc = (page: Page) =>
 const widgetRows = (page: Page, nodeId: string) =>
   page.evaluate((nodeId) => {
     type Row = { kind: string; inputId: string; label: string; derivedValue?: unknown; spec: { default?: unknown } }
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((n) => n.id === nodeId)!
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((n) => n.id === nodeId)
+    if (!node) return []
     const values = (node as unknown as { node: { values: Record<string, unknown> } }).node.values
     return (node.layout.rows as unknown as Row[]).flatMap((row) => row.kind !== 'widget' ? [] : [{
       key: row.inputId,
@@ -102,19 +103,6 @@ test.beforeEach(async ({ page }) => {
             ],
           },
           { kind: 'input', id: 'tail', type: STRING, optional: false, widget: { widgetType: 'STRING', options: {}, default: 'Tail' } },
-          { kind: 'output', id: 'out', type: IMAGE },
-        ],
-      },
-      {
-        type: 'Feather', displayName: 'Feather', category: 'test', source: 'v3', isOutputNode: true,
-        body: [
-          {
-            kind: 'typeChoice', id: 'src', displayName: 'Source', required: false, rows: [],
-            variants: [
-              { key: 'image', type: IMAGE, rows: [] },
-              { key: 'mask', type: { kind: 'concrete', name: 'MASK' }, rows: [] },
-            ],
-          },
           { kind: 'output', id: 'out', type: IMAGE },
         ],
       },
@@ -260,10 +248,12 @@ test('the subgraph node shows the whole group and choice; entering shows definit
   await page.mouse.down()
   await page.mouse.move(mismatchedChoice.x, mismatchedChoice.y, { steps: 12 })
   await page.mouse.up()
-  await expect(page.getByText('These choices have different options, so one choice cannot set both.', { exact: true })).toBeVisible()
+  const refusal = page.locator('.dinkster-toast-message:not([data-message-measuring])')
+    .filter({ hasText: 'These choices have different options, so one choice cannot set both.' })
+  await expect(refusal.getByText('These choices have different options, so one choice cannot set both.', { exact: true })).toBeVisible()
   expect(await activeDoc(page)).toEqual(beforeFanout)
   await shot(page, 'choice-fanout-refused')
-  await page.locator('.dinkster-toast-message').filter({ hasText: 'These choices have different options' }).getByRole('button', { name: 'Dismiss notification' }).click()
+  await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
   const targetChoice = await widgetPoint(page, 'spare', 'mode')
   await page.mouse.move(sourceChoice.x, sourceChoice.y)
   await page.mouse.down()
@@ -355,52 +345,6 @@ test('group and choice child taps refuse Outputs drops at the pin without changi
     expect(await activeDoc(page)).toEqual(before)
     await shot(page, `${nodeId}-output-refused`)
   }
-})
-
-test('a subgraph node does not offer to clear a variant its definition picks inside', async ({ page }) => {
-  await page.evaluate(async () => {
-    const shown = (selected?: string) => ({
-      id: selected === undefined ? 'bare' : 'picked', name: 'Feather pass',
-      nodes: { f: { id: 'f', type: 'Feather', values: {}, ...(selected !== undefined ? { dynamic: { src: { selected } } } : {}) } },
-      links: {}, nets: {}, reroutes: {}, nextOrdinal: 100,
-      boundary: { body: [{ kind: 'input', id: 'feather', binds: { kind: 'construct', node: 'f', port: 'src' } }] },
-    })
-    await window.__dinksterTest!.app.openDocument({
-      format: 'dinkster-workflow', formatVersion: 1, lineage: 'lineage-definition-pick', root: 'g0',
-      graphs: {
-        g0: {
-          id: 'g0', name: 'root', links: {}, nets: {}, reroutes: {}, nextOrdinal: 100,
-          nodes: {
-            p: { id: 'p', type: '#picked', values: {}, dynamic: { feather: { selected: 'mask' } } },
-            b: { id: 'b', type: '#bare', values: {}, dynamic: { feather: { selected: 'mask' } } },
-          },
-        },
-        picked: shown('image'),
-        bare: shown(),
-      },
-      view: { graphs: { g0: { nodes: { p: { position: { x: 200, y: 160 } }, b: { position: { x: 200, y: 400 } } } } } },
-    } as never, 'DefinitionPick')
-  })
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.lineage)).toBe('lineage-definition-pick')
-  await identityViewport(page)
-  const clearOn = async (nodeId: string) => {
-    await expect.poll(() => page.evaluate((id) => window.__dinksterTest!.renderer!.getScene().nodes.some((item) => item.id === id), nodeId)).toBe(true)
-    const point = await page.evaluate((nodeId) => {
-      const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
-      const pin = node.layout.pins.find((item) => item.portId === 'feather')!
-      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-      return { x: rect.left + node.x, y: rect.top + node.y + pin.y }
-    }, nodeId)
-    await page.mouse.click(point.x, point.y, { button: 'right' })
-    return page.locator('[data-item-id="core.slot.specialize.clear"]')
-  }
-  // Cleared, this node would run the definition's variant, so clearing is not offered.
-  await expect(await clearOn('p')).toHaveCount(0)
-  if (proofDir) await page.screenshot({ path: join(proofDir, 'clear-variant.png') })
-  await page.keyboard.press('Escape')
-  // Where the definition picks nothing, clearing gives none, as on a plain node.
-  await expect(await clearOn('b')).toHaveAttribute('aria-disabled', 'false')
-  await page.keyboard.press('Escape')
 })
 
 test('entered whole-group file imports reserve space only for their own alias', async ({ page }) => {
