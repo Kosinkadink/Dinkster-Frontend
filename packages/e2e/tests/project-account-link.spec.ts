@@ -95,6 +95,7 @@ test('links one library project and saves Not linked while signed out without a 
   await expect(page.getByTestId('projects-content')).toContainText('Other project')
   await page.screenshot({ path: info.outputPath('configured-list.png') })
   let dialog = await open()
+  await expect(dialog).toHaveAttribute('data-size', 'wide')
   await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
   await page.screenshot({ path: info.outputPath('unlinked.png') })
   await chooseOption(dialog.getByRole('combobox', { name: 'Account project', exact: true }), 'Film cloud')
@@ -136,6 +137,15 @@ test('links one library project and saves Not linked while signed out without a 
   expect(Math.abs(choiceBox!.y + choiceBox!.height / 2 - signInBox!.y - signInBox!.height / 2)).toBeLessThan(1)
   await page.screenshot({ path: info.outputPath('signed-out-unnamed.png') })
   await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(dialog).toHaveAttribute('data-size', 'wide')
+  await expect.poll(() => dialog.getByRole('combobox').locator('.dinkster-canvas-list-label')
+    .evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  const desktopChoice = (await dialog.getByRole('combobox').boundingBox())!
+  const desktopLabel = (await dialog.getByText('Account project', { exact: true }).boundingBox())!
+  const desktopSignIn = (await dialog.getByRole('button', { name: 'Sign in', exact: true }).boundingBox())!
+  for (const box of [desktopLabel, desktopSignIn]) {
+    expect(Math.abs(box.y + box.height / 2 - desktopChoice.y - desktopChoice.height / 2)).toBeLessThan(1)
+  }
   await page.screenshot({ path: info.outputPath('signed-out-unnamed-wide.png') })
   await chooseOption(dialog.getByRole('combobox'), 'Not linked')
   expect(state.writes).toBe(1)
