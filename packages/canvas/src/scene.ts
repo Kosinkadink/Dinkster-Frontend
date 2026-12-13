@@ -887,12 +887,12 @@ export interface BuildSceneInput {
 
 /** One answer a node's interface asked for from outside the node. */
 interface KeptRead {
-  readonly name: 'lookup' | 'file' | 'problem' | 'listCount' | 'cardinality' | 'type' | 'upstream'
+  readonly name: 'lookup' | 'file' | 'inputFacts' | 'problem' | 'listCount' | 'cardinality' | 'type' | 'upstream'
   readonly args: readonly unknown[]
   readonly answer: unknown
 }
 
-/** `far` marks a node that asked something only a full rebuild can answer again: facts about what feeds an input, or another occurrence's list. */
+/** `far` marks a node that asked something only a full rebuild can answer again: another occurrence's list. */
 interface KeptReads {
   readonly reads: KeptRead[]
   far: boolean
@@ -968,6 +968,8 @@ const heldAnswer = (live: SceneLive, nodeId: string, name: KeptRead['name'], arg
   switch (name) {
     case 'lookup': return (live.input.lookupAnswers as ((...all: unknown[]) => unknown) | undefined)?.(...args)
     case 'file': return (live.input.fileFacts as ((...all: unknown[]) => unknown) | undefined)?.(...args)
+    // Worked out by the caller from the document and the files it knows, so the facts themselves are compared.
+    case 'inputFacts': return live.input.inputFacts?.(live.input.graphId, nodeId, args[0] as string)
     case 'problem': return (live.input.storedValueProblem as ((...all: unknown[]) => unknown) | undefined)?.(...args)
     case 'listCount': return live.solved.listCountOf(asNodeId(nodeId), 'input', args[0] as string)
     case 'cardinality': return live.solved.incomingCardinalityOf(asNodeId(nodeId), args[0] as string)
@@ -1008,7 +1010,8 @@ const nodeLookups = (live: SceneLive, nodeId: string, asked: KeptReads | undefin
     ...(live.input.fileFacts === undefined ? {} : { fileFacts: ((...args: unknown[]) => held('file', args)) as NonNullable<BuildSceneInput['fileFacts']> }),
     listCountOf: (port: string) => held('listCount', [port]) as ReturnType<SceneLive['solved']['listCountOf']>,
     ...(listCountValues === undefined ? {} : { listCountValues }),
-    ...(live.input.inputFacts === undefined ? {} : { inputFacts: (path: string) => far(live.input.inputFacts!(live.input.graphId, nodeId, path)) }),
+    ...(live.input.inputFacts === undefined ? {} : {
+      inputFacts: (path: string) => held('inputFacts', [path]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>> }),
     incomingCardinality: (path: string, source?: OuterSource) => source === undefined
       ? held('cardinality', [path]) as ReturnType<SceneLive['solved']['incomingCardinalityOf']>
       : far(live.cardinalityFrom(nodeId, path, source)),
