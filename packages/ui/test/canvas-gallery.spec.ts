@@ -68,7 +68,7 @@ test('canvas list retries stay compact and warnings align with the first text li
   }
 })
 
-test('multiline warning messages keep their icons beside the first line', async ({ page }) => {
+test('warning messages keep their icons beside the first line with and without actions', async ({ page }) => {
   const result = await build({
     configFile: false, logLevel: 'error', plugins: [solid()],
     build: { write: false, lib: {
@@ -88,6 +88,8 @@ test('multiline warning messages keep their icons beside the first line', async 
   await page.addStyleTag({ content: await readFile(new URL('../app-styles/styles/activity.css', import.meta.url), 'utf8') })
   await page.addStyleTag({ content: 'main > section { width: 320px; } .problem-box, .button-box { position: static; } .dinkster-toast { position: static; width: 320px; }' })
   await page.evaluate(() => document.fonts.ready)
+  await expect(page.locator('#single-line-dismiss .dinkster-message'))
+    .toHaveAttribute('data-message-wrapped', 'false')
   const offsets = await page.locator('main > section').evaluateAll((sections) => sections.map((section) => {
     const icon = section.querySelector('svg')!.getBoundingClientRect()
     const text = section.querySelector('.dinkster-canvas-editor-note-summary, [data-message-copy], .dinkster-message-copy, .dinkster-panel-message-copy, .problem-box-text, .button-box-lines') ?? section.querySelector('svg')!.parentElement!
@@ -101,7 +103,7 @@ test('multiline warning messages keep their icons beside the first line', async 
     }
     throw new Error(`No warning text in ${section.id}`)
   }))
-  expect(offsets).toHaveLength(10)
+  expect(offsets).toHaveLength(11)
   for (const { id, offset } of offsets) expect(Math.abs(offset), id).toBeLessThan(1)
 })
 

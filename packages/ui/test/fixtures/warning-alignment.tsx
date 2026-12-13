@@ -59,6 +59,12 @@ export function mount() {
           <h2>Shared warning notice</h2>
           <ProductNotice tone="warning">{copy}</ProductNotice>
         </section>
+        <section id="single-line-dismiss">
+          <h2>One-line error with close</h2>
+          <ProductNotice tone="error" onDismiss={() => {}}>
+            Sign-in timed out. Sign in again.
+          </ProductNotice>
+        </section>
         <section id="panel">
           <h2>Shared panel warning</h2>
           <ProductPanelMessage tone="warning" message={copy} />
