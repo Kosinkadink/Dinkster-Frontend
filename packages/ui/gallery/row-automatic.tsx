@@ -221,7 +221,7 @@ const groups: readonly {
       {
         id: "open-stale",
         caption:
-          "Opened while the kept answer could not be refreshed: its 25 is the hint, an amber mark precedes ordinary Could not refresh text and Try again, and the default line reads automatic (25).",
+          "Opened while the kept answer could not be refreshed: its 25 is the hint, an amber mark precedes ordinary Could not refresh text and Retry, and the default line reads automatic (25).",
         automatic: STALE,
         open: { text: "" },
       },
@@ -505,7 +505,7 @@ function AutomaticExampleView(props: {
         })), {
           key: "",
           hidden: automatic.kept !== "stale",
-          value: <CanvasSideLink onClick={() => undefined}>Try again</CanvasSideLink>,
+          value: <CanvasSideLink onClick={() => undefined}>Retry</CanvasSideLink>,
         }]}
         help={RATE_HELP}
         messages={<>

@@ -5782,13 +5782,22 @@ export class CanvasRenderer {
           const room = width - canvasPaintTokens.widget.labelInset * 2
           ctx.fillStyle = t.colors.label
           ctx.textAlign = 'left'
-          const unit = row.lookup === undefined ? row.height : row.height / noteLookupRows(row.lookup)
-          ctx.fillText(fitText(ctx, row.text.replace(/[\r\n]+/g, ' '), Math.max(0, room)), textX, rowY + unit / 2)
+          const rows = row.lookup === undefined ? 1 : noteLookupRows(row.lookup, row.unknown)
+          const unit = row.height / rows
+          const showText = !(row.unknown && row.lookup?.tone === 'warning')
+          if (showText) ctx.fillText(fitText(ctx, row.text.replace(/[\r\n]+/g, ' '), Math.max(0, room)), textX, rowY + unit / 2)
           if (row.lookup !== undefined) {
             const retry = noteLookupRetryRect(row, l.width)
-            this.paintNoteLookup(ctx, row.lookup, textX, rowY + unit, unit, room,
-              this.overlay.hoveredButton?.nodeId === node.id && this.overlay.hoveredButton.key === `lookup:${row.noteId}`,
-              retry === undefined ? undefined : { x: node.x + retry.x, y: node.y + retry.y + retry.height / 2 })
+            const statusRoom = room - (retry === undefined ? 0 : retry.width + canvasPaintTokens.node.lookupNote.textGap)
+            this.paintNoteLookup(ctx, row.lookup, textX, rowY + (showText ? unit : 0), unit, statusRoom)
+            if (retry !== undefined) {
+              const inset = t.rowGeometry.fieldInsetY
+              paintButton(node.x + retry.x, node.y + retry.y - inset, retry.width, retry.height + inset * 2,
+                '', `lookup:${row.noteId}`, true, (chrome, color) => {
+                  const size = canvasPaintTokens.node.lookupNote.retryIconSize
+                  paintButtonIcon(ctx, 'rotate-ccw', chrome.x + (chrome.width - size) / 2, chrome.y + (chrome.height - size) / 2, size, color)
+                })
+            }
           }
         } else if (row.kind === 'button') {
           {
@@ -6875,7 +6884,7 @@ export class CanvasRenderer {
    * A lookup note's state line and its retry action. Stale answers warn at
    * full strength; other informational states keep their quiet appearance.
    */
-  private paintNoteLookup(ctx: CanvasRenderingContext2D, line: NoteLookupLine, x: number, top: number, unit: number, room: number, hovered: boolean, retry?: { x: number; y: number }): void {
+  private paintNoteLookup(ctx: CanvasRenderingContext2D, line: NoteLookupLine, x: number, top: number, unit: number, room: number): void {
     const t = this.tokens
     const alpha = ctx.globalAlpha
     const paint = canvasPaintTokens.node.lookupNote
@@ -6909,20 +6918,6 @@ export class CanvasRenderer {
     ctx.textAlign = 'left'
     ctx.fillText(fitText(ctx, line.text, Math.max(0, room - gap)), x + gap, cy)
     ctx.globalAlpha = alpha
-    if (retry === undefined) return
-    const label = fitText(ctx, translate('canvas.lookup.tryAgain'), room - (retry.x - x))
-    const ry = retry.y
-    ctx.fillStyle = hovered ? t.colors.value : t.colors.label
-    ctx.fillText(label, retry.x, ry)
-    ctx.save()
-    ctx.strokeStyle = t.colors.valueMark
-    ctx.lineWidth = paint.retryUnderline.stroke
-    ctx.setLineDash([...paint.retryUnderline.dash])
-    ctx.beginPath()
-    ctx.moveTo(retry.x, ry + paint.retryUnderline.offset)
-    ctx.lineTo(retry.x + ctx.measureText(label).width, ry + paint.retryUnderline.offset)
-    ctx.stroke()
-    ctx.restore()
   }
 
   private paintEditorSpace(
