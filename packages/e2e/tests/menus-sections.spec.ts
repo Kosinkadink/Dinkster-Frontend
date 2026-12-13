@@ -232,9 +232,18 @@ test('rename a node with instant original-name provenance, equal-name clear, and
 })
 
 test('menu delete removes the node + links in ONE undo step', async ({ page }) => {
+  // Startup replacements are separate from the delete being measured.
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
   const before = await revision(page)
   await menuItem(page, 'core.node.delete').click()
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
 
   expect(await revision(page)).toBe(before + 1)
   const after = await activeDoc(page)
@@ -712,7 +721,12 @@ documentTest('right-click on the section strip offers Collapse/Expand', async ({
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')), { button: 'right' })
   await expect(menuItem(page, 'core.section.toggle')).toContainText('Collapse section')
   await menuItem(page, 'core.section.toggle').click()
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   expect((await sectionState(page, 's0')).viewSections).toEqual({ adv: { collapsed: true } })
+  await expect.poll(async () => (await sectionState(page, 's0')).rowKinds).toEqual(['ports', 'section'])
 
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')), { button: 'right' })
   await expect(menuItem(page, 'core.section.toggle')).toContainText('Expand section')
