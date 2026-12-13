@@ -1,12 +1,20 @@
 import { createSignal, onCleanup, type Accessor } from 'solid-js'
 import { RequestFailure, subscribeRequestOutcomes } from '@dinkster/client'
 import { t } from '@dinkster/core'
-import { readHomeStatus, type HomeStatus, type ProjectInstallation } from './shell-route.js'
+import {
+  FRONTEND_BUILD,
+  readHomeStatus,
+  sameInstallation,
+  type HomeStatus,
+  type ProjectInstallation,
+} from './shell-route.js'
 
 export type HomeLibraryPause = 'updating' | 'moving'
 
 export interface HomeRecovery {
   readonly state: Accessor<'ready' | 'reconnecting' | 'restarting' | 'failed'>
+  readonly updating: Accessor<boolean>
+  readonly frontendBuild: Accessor<string | undefined>
   readonly libraryPause: Accessor<HomeLibraryPause | undefined>
   readonly libraryError: Accessor<string | undefined>
   readonly revision: Accessor<number>
@@ -98,11 +106,20 @@ export function createLibraryErrorTracker(): {
 }
 
 const RESTART_GRACE_MS = 60_000
+const UPDATE_GRACE_MS = 10 * 60_000
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 1000))
+
+const isDifferentBuild = (build: string | undefined): boolean =>
+  FRONTEND_BUILD !== 'development' && build !== undefined && build !== FRONTEND_BUILD
 
 /** One outage state for the page and its retained editor, not one error per read. */
 export function createHomeRecovery(initial: HomeStatus, resume: (installation: ProjectInstallation) => Promise<void>): HomeRecovery {
   const [state, setState] = createSignal<'ready' | 'reconnecting' | 'restarting' | 'failed'>('ready')
+  const [frontendBuild, setFrontendBuild] = createSignal<string | undefined>(initial.frontendBuild)
+  const [updating, setUpdating] = createSignal<boolean>(
+    initial.updating === true ||
+      (isDifferentBuild(initial.frontendBuild) && (initial.state !== 'ready' || initial.progress !== undefined)),
+  )
   const [libraryPause, setLibraryPause] = createSignal<HomeLibraryPause | undefined>(initial.libraryPause)
   const libraryErrors = createLibraryErrorTracker()
   const [revision, setRevision] = createSignal(0)
@@ -110,11 +127,34 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
   const [retrying, setRetrying] = createSignal(false)
   let alive = true
   let since: number | undefined
+  let updateUnansweredSince: number | undefined
   let wasReady = initial.state === 'ready'
   let enginePending = initial.state === 'starting' || initial.progress !== undefined
   let installation = initial.open
   let homeId = initial.homeId
   let probing: Promise<boolean> | undefined
+  const applyBuildAndUpdate = (status: HomeStatus | undefined): void => {
+    if (status === undefined) {
+      if (updating()) {
+        updateUnansweredSince ??= Date.now()
+        if (Date.now() - updateUnansweredSince >= UPDATE_GRACE_MS) {
+          updateUnansweredSince = undefined
+          setUpdating(false)
+        }
+      }
+      return
+    }
+    updateUnansweredSince = undefined
+    if (status.frontendBuild !== frontendBuild()) setFrontendBuild(status.frontendBuild)
+    if (
+      status.updating === true ||
+      (isDifferentBuild(status.frontendBuild) && (status.state !== 'ready' || status.progress !== undefined))
+    ) {
+      setUpdating(true)
+    } else if (updating() && status.state === 'ready' && status.progress === undefined) {
+      setUpdating(false)
+    }
+  }
   const applyPause = (status: HomeStatus | undefined): boolean => {
     const nextPause = status?.libraryPause === 'updating' || status?.libraryPause === 'moving' ? status.libraryPause : undefined
     const previousPause = libraryPause()
@@ -141,6 +181,7 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
   const probe = (): Promise<boolean> => probing ??= (async () => {
     const status = await readHomeStatus(AbortSignal.timeout(2000))
     if (!alive) return false
+    applyBuildAndUpdate(status)
     enginePending = status?.state === 'starting' || status?.progress !== undefined
     const hadPause = libraryPause() !== undefined
     if (applyPause(status)) return true
@@ -148,17 +189,17 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
     // Only a new Home process lost its open selection. An intentional engine stop stays stopped.
     const resumeInstallation = status?.homeId !== undefined && status.homeId !== homeId
       && (status.state === 'stopped' || status.state === 'failed')
-      && (status.open === undefined || status.open.root === installation?.root) ? installation : undefined
+      && (status.open === undefined || sameInstallation(status.open, installation)) ? installation : undefined
     const unavailable = status === undefined || ((wasReady || since !== undefined) && status.state === 'starting')
       || (since !== undefined && status.state === 'failed') || resumeInstallation !== undefined
     if (unavailable) {
       since ??= Date.now()
       const restarting = status?.state === 'starting' || resumeInstallation !== undefined || state() === 'restarting'
-      setState(Date.now() - since >= RESTART_GRACE_MS ? 'failed' : restarting ? 'restarting' : 'reconnecting')
+      setState(!updating() && Date.now() - since >= RESTART_GRACE_MS ? 'failed' : restarting ? 'restarting' : 'reconnecting')
       if (resumeInstallation) await resume(resumeInstallation).catch(() => undefined)
       return false
     }
-    const movedRoot = status.open !== undefined && installation !== undefined && status.open.root !== installation.root
+    const movedRoot = status.open !== undefined && installation !== undefined && !sameInstallation(status.open, installation)
     installation = status.open
     homeId = status.homeId
     wasReady ||= status.state === 'ready'
@@ -181,6 +222,8 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
   onCleanup(() => { alive = false })
   return {
     state,
+    updating,
+    frontendBuild,
     libraryPause,
     libraryError: libraryErrors.error,
     revision,
@@ -189,7 +232,10 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
     dismissBanner: () => setBannerDismissed(true),
     dismissLibraryError: libraryErrors.dismiss,
     reportLibraryError: (message) => libraryErrors.report(message),
-    observeStatus: (status) => { void applyPause(status) },
+    observeStatus: (status) => {
+      applyBuildAndUpdate(status)
+      void applyPause(status)
+    },
     async read<T>(work: () => Promise<T>): Promise<T> {
       let waitingForEngine = false
       while (alive) {

@@ -533,26 +533,28 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
       <footer class="statusbar statusbar-state" aria-label={message('shell.applicationStatus')}>
         <div class="status-items">
           <span class="status-item status-connection projects-page-status"
-            data-recovery={props.shell.recovery?.state() !== 'ready' ? props.shell.recovery?.state() : undefined}
-            data-state={props.shell.recovery && props.shell.recovery.state() !== 'ready'
+            data-recovery={!props.shell.recovery?.updating() && props.shell.recovery?.state() !== 'ready' ? props.shell.recovery?.state() : undefined}
+            data-state={props.shell.recovery?.updating()
+              ? 'updating'
+              : props.shell.recovery && props.shell.recovery.state() !== 'ready'
               ? props.shell.recovery.state()
               : props.shell.recovery?.libraryPause() !== undefined
               ? 'starting'
               : engineDot(engine().state)}>
             <span class="status-connection-dot" aria-hidden="true" />
-            <span class="status-connection-name">{message('projects.status.local')}</span>
-            <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && props.shell.recovery?.libraryPause() === undefined && !openingLine() && setupStatus()}>{(status) => <span>{message(status() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')}</span>}</Show>
+            <span class="status-connection-name">{props.shell.recovery?.updating() ? `${message('projects.status.local')} - ${message('shell.status.updating')}` : message('projects.status.local')}</span>
+            <Show when={!props.shell.recovery?.updating() && (!props.shell.recovery || props.shell.recovery.state() === 'ready') && props.shell.recovery?.libraryPause() === undefined && !openingLine() && setupStatus()}>{(status) => <span>{message(status() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')}</span>}</Show>
           </span>
-          <Show when={props.shell.recovery && props.shell.recovery.state() !== 'ready'}>
+          <Show when={!props.shell.recovery?.updating() && props.shell.recovery && props.shell.recovery.state() !== 'ready'}>
             <span class="status-item" role="status">{message(props.shell.recovery?.state() === 'failed' ? 'shell.opening.notAnswering'
               : props.shell.recovery?.state() === 'restarting' ? 'shell.status.restarting' : 'shell.status.connection.reconnecting')}</span>
           </Show>
-          <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && props.shell.recovery?.libraryPause()}>{(pause) =>
+          <Show when={!props.shell.recovery?.updating() && (!props.shell.recovery || props.shell.recovery.state() === 'ready') && props.shell.recovery?.libraryPause()}>{(pause) =>
             <span class="status-item" role="status" data-testid="library-pause-status">
               {message(pause() === 'moving' ? 'shell.library.movingWait' : 'shell.library.updatingWait')}
             </span>
           }</Show>
-          <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && props.shell.recovery?.libraryPause() === undefined && (openingLine() || (!setupStatus() && engine().state))}><span class="status-item" data-testid="projects-engine-status">
+          <Show when={!props.shell.recovery?.updating() && (!props.shell.recovery || props.shell.recovery.state() === 'ready') && props.shell.recovery?.libraryPause() === undefined && (openingLine() || (!setupStatus() && engine().state))}><span class="status-item" data-testid="projects-engine-status">
             {openingLine() ?? (engine().notSetUp ? message('shell.status.notSetUp')
               : engine().state === 'ready' && engine().open
               ? message('projects.status.ready', { installation: engine().open!.name })

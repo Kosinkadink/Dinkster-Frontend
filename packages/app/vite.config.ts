@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import solid from 'vite-plugin-solid'
 import { semanticCssRoot } from '../core/src/ui/tokens.js'
+import { randomUUID } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { extname } from 'node:path'
@@ -30,8 +31,13 @@ const NATIVE = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:3639'
 // Preserve the browser origin for the engine's same-origin account controls.
 const nativeHttp = { target: NATIVE, changeOrigin: false }
 
-export default defineConfig(({ mode }) => ({
-  define: { __DINKSTER_COMPARE_INTERFACES__: process.env['DINKSTER_COMPARE_INTERFACES'] === '1' },
+export default defineConfig(({ command, mode }) => {
+  const buildId = command === 'build' ? randomUUID() : 'development'
+  return {
+  define: {
+    __DINKSTER_COMPARE_INTERFACES__: process.env['DINKSTER_COMPARE_INTERFACES'] === '1',
+    __DINKSTER_BUILD__: JSON.stringify(buildId),
+  },
   ...(mode === 'test' ? { cacheDir: process.env['DINKSTER_TEST_CACHE_DIR'] ?? 'node_modules/.vite' } : {}),
   // Keep linked core bundled during tests, but rebuild it at startup because
   // changing its source does not change the dependency lockfile.
@@ -105,6 +111,18 @@ export default defineConfig(({ mode }) => ({
         }],
       },
     },
+    {
+      name: 'dinkster-build-identity',
+      generateBundle() {
+        if (command === 'build') {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'build.json',
+            source: JSON.stringify({ build: buildId }),
+          })
+        }
+      },
+    },
     solid(),
   ],
   server: {
@@ -125,4 +143,5 @@ export default defineConfig(({ mode }) => ({
       '/supervisor': nativeHttp,
     },
   },
-}))
+  }
+})

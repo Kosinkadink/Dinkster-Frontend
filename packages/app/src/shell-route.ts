@@ -12,9 +12,53 @@
  */
 import { DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
 import { requestFetch, requestFailure, type SupervisorProgress } from '@dinkster/client'
+import { createSignal, type Accessor } from 'solid-js'
 import { PROJECT_URL_PARAM, validProjectId } from './projects.js'
 
+declare const __DINKSTER_BUILD__: string | undefined
+
+export const FRONTEND_BUILD: string =
+  typeof __DINKSTER_BUILD__ === 'string' && __DINKSTER_BUILD__ !== '' ? __DINKSTER_BUILD__ : 'development'
+
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
+
+const [buildAssetMissingSignal, setBuildAssetMissing] = createSignal(false)
+let buildAssetListenersInstalled = false
+
+export const buildAssetMissing: Accessor<boolean> = buildAssetMissingSignal
+
+export function checkBuildAsset404(candidateUrl?: string): void {
+  if (buildAssetMissingSignal() || typeof fetch !== 'function' || typeof location === 'undefined') return
+  const target = candidateUrl ?? import.meta.url
+  let parsed: URL
+  try {
+    parsed = new URL(target, location.origin)
+  } catch {
+    return
+  }
+  if (parsed.origin !== location.origin || !parsed.pathname.startsWith('/assets/')) return
+  void fetch(parsed.href, { method: 'HEAD', cache: 'no-store' })
+    .then((response) => {
+      if (response.status === 404) setBuildAssetMissing(true)
+    })
+    .catch(() => undefined)
+}
+
+export function installBuildAssetFailureListeners(): void {
+  if (buildAssetListenersInstalled || typeof window === 'undefined') return
+  buildAssetListenersInstalled = true
+  window.addEventListener(
+    'error',
+    (event) => {
+      const target = event.target
+      if (target instanceof HTMLScriptElement && target.src) checkBuildAsset404(target.src)
+    },
+    true,
+  )
+  window.addEventListener('vite:preloadError', () => {
+    checkBuildAsset404()
+  })
+}
 
 export type ShellView =
   | { readonly kind: 'projects'; readonly newProject: boolean; readonly installationRoot?: string }
@@ -32,6 +76,7 @@ export interface InstallationFrontend {
 export interface ProjectInstallation {
   readonly root: string
   readonly engine: string
+  readonly installationId?: string
   readonly name?: string
 }
 
@@ -44,7 +89,20 @@ export interface HomeStatus {
   readonly progress?: SupervisorProgress | undefined
   readonly libraryPause?: 'updating' | 'moving'
   readonly installationFrontend?: string
+  readonly frontendBuild?: string
+  readonly updating?: boolean
   readonly open?: ProjectInstallation
+}
+
+export function sameInstallation(
+  a: ProjectInstallation | undefined,
+  b: ProjectInstallation | undefined,
+): boolean {
+  if (a === undefined || b === undefined) return false
+  if (a.installationId !== undefined && b.installationId !== undefined) {
+    return a.installationId === b.installationId
+  }
+  return a.root === b.root && a.engine === b.engine
 }
 
 export type OpenPath =
@@ -89,7 +147,11 @@ export function openPath(
 /** The status of the always-on process serving this page, or undefined when none does. */
 export async function readHomeStatus(signal?: AbortSignal): Promise<HomeStatus | undefined> {
   try {
-    const response = await fetchRequest('/supervisor/status', { cache: 'no-store', ...(signal ? { signal } : {}) })
+    const response = await fetchRequest('/supervisor/status', {
+      cache: 'no-store',
+      headers: { 'X-Dinkster-Build': FRONTEND_BUILD },
+      ...(signal ? { signal } : {}),
+    })
     if (!response.ok) return undefined
     const status = (await response.json()) as { role?: unknown }
     return status.role === 'home' ? (status as HomeStatus) : undefined
@@ -110,8 +172,12 @@ export async function readInstallationFrontends(): Promise<ReadonlyMap<string, I
 export async function readProjectInstallation(project: string): Promise<ProjectInstallation | undefined> {
   const response = await fetchRequest(`/supervisor/projects/${encodeURIComponent(project)}/installation`, { cache: 'no-store' })
   if (!response.ok) throw await requestFailure(response)
-  const { root } = await response.json() as { root: string | null }
+  const { root, installationId } = await response.json() as { root: string | null; installationId?: unknown }
   if (root === null) return undefined
   if (typeof root !== 'string' || !root) throw new Error('Malformed project installation')
-  return { root, engine: 'main' }
+  return {
+    root,
+    engine: 'main',
+    ...(typeof installationId === 'string' && installationId !== '' ? { installationId } : {}),
+  }
 }

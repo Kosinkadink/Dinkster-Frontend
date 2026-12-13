@@ -25,6 +25,7 @@ import {
   readHomeStatus,
   readInstallationFrontends,
   readProjectInstallation,
+  sameInstallation,
   urlForView,
   viewFromUrl,
   type HomeStatus,
@@ -88,8 +89,6 @@ const reducedMotion = (): boolean => globalThis.matchMedia?.('(prefers-reduced-m
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 const nameOf = (installation: ShellInstallation): string =>
   installation.name ?? installation.root.split(/[\\/]/).filter(Boolean).pop() ?? installation.root
-const sameInstallation = (a: ProjectInstallation | undefined, b: ProjectInstallation): boolean =>
-  a?.root === b.root && a.engine === b.engine
 const detailOf = (error: unknown): string => requestFailureReason(error) ?? ''
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 /** Records that a project opened; a failure never touches the open. Survives leaving the page. */
@@ -136,7 +135,14 @@ export function Shell(props: {
     if (alive && wanted()) throw new RequestFailure('GET', '/supervisor/status')
     throw new DOMException('The project view was closed', 'AbortError')
   }
-  const recovery = createHomeRecovery(props.home, async (installation) => { await registerEngine(installation) })
+  const recovery = createHomeRecovery(props.home, async (installation) => {
+    const current = view()
+    const projectId = editorProject() ?? (current.kind === 'editor' ? current.projectId : undefined)
+    const resolved = projectId !== undefined ? (await readProjectInstallation(projectId)) ?? installation : installation
+    openInstallation = resolved
+    if (editorInstallation !== undefined) editorInstallation = resolved
+    await registerEngine({ root: resolved.root, engine: resolved.engine, ...(resolved.name === undefined ? {} : { name: resolved.name }) })
+  })
   const [view, setView] = createSignal<ShellView>(viewFromUrl(new URL(location.href)))
   const [pageShown, setPageShown] = createSignal(view().kind === 'projects')
   const [pageOpaque, setPageOpaque] = createSignal(view().kind === 'projects')
@@ -572,6 +578,9 @@ export function Shell(props: {
       if (installation === undefined || !sameInstallation(openInstallation, installation)) {
         facts = undefined
         void open(current.projectId, installation)
+      } else {
+        openInstallation = installation
+        if (editorInstallation !== undefined) editorInstallation = installation
       }
     } catch {
       // An unreachable Home is not a changed project. Keep its mounted editor and drafts.

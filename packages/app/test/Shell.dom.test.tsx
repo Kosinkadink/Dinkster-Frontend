@@ -604,4 +604,39 @@ describe('the one app shell', () => {
       delete installations['/moved']
     }
   })
+
+  it('keeps an open editor when a release update moves the folder under the same installationId', async () => {
+    installations['/release-a'] = { wire: here, selected: null, available: true }
+    installations['/release-b'] = { wire: here, selected: null, available: true }
+    let projectRoot = '/release-a'
+    let requests = 0
+    const reads = new Map([
+      ['/supervisor/projects/film/installation', async () => {
+        requests += 1
+        return Response.json({ root: projectRoot, installationId: '/current/environment' })
+      }],
+    ])
+    try {
+      history.replaceState(null, '', `/?${PROJECT_URL_PARAM}=film`)
+      const view = mount(
+        { role: 'home', state: 'ready', open: { root: '/release-a', engine: 'main', installationId: '/current/environment' } },
+        reads,
+      )
+      await vi.waitFor(() => expect(view.editors).toEqual(['film']))
+      expect(view.opened).toEqual([])
+
+      projectRoot = '/release-b'
+      const beforeFocusReads = requests
+      window.dispatchEvent(new Event('focus'))
+      await vi.waitFor(() => expect(requests).toBeGreaterThan(beforeFocusReads))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+
+      expect(view.disposed).toEqual([])
+      expect(view.editors).toEqual(['film'])
+      expect(view.opened).toEqual([])
+    } finally {
+      delete installations['/release-a']
+      delete installations['/release-b']
+    }
+  })
 })

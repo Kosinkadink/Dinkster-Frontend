@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { noEngineOpen, type MemoryStatus } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { ProductFixesCount, ProductRunActivity, ProductRunIcon, ProductScrollbar } from '@dinkster/ui'
+import { ProductButton as UiProductButton, ProductFixesCount, ProductRunActivity, ProductRunIcon, ProductScrollbar } from '@dinkster/ui'
+import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
 import Workflow from 'lucide-solid/icons/workflow'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import Download from 'lucide-solid/icons/download'
@@ -21,6 +22,7 @@ import type { PanelIndicator } from './panels.js'
 import { useSignal } from './solid-adapter.js'
 import type { SetupStatus } from './SetupForm.js'
 import type { HomeRecovery } from './home-recovery.js'
+import { FRONTEND_BUILD, installBuildAssetFailureListeners } from './shell-route.js'
 
 interface BackgroundTask { readonly key: string; readonly backend: string; readonly text: string }
 
@@ -112,6 +114,7 @@ function MemoryItem(props: { readonly backend: Backend; readonly connected: () =
 
 export function StatusBar(props: {
   readonly recovery?: HomeRecovery | undefined
+  readonly updating?: (() => boolean) | undefined
   readonly app: AppState
   readonly backend: () => Backend
   readonly tab: () => Tab | undefined
@@ -182,8 +185,31 @@ export function StatusBar(props: {
     const own = props.backend().supervisor.get()?.libraryPause
     return props.backend().id === 'local' ? props.recovery?.libraryPause() ?? own : own
   }
+  const isUpdating = () => props.backend().id === 'local' && (props.updating?.() ?? props.recovery?.updating() ?? false)
+  const olderPage = () => {
+    backendTick()
+    installBuildAssetFailureListeners()
+    return props.app.isOlderPage(props.tab())
+  }
+  const showNewVersion = () => {
+    if (isUpdating() || props.backend().id !== 'local') return false
+    const served = props.recovery?.frontendBuild()
+    if (FRONTEND_BUILD !== 'development' && served !== undefined && served !== FRONTEND_BUILD) return true
+    return olderPage()
+  }
+  const [reloading, setReloading] = createSignal(false)
+  const reloadPage = async (): Promise<void> => {
+    if (reloading()) return
+    setReloading(true)
+    try {
+      await props.app.prepareForReload()
+    } finally {
+      location.reload()
+    }
+  }
   const connection = () => {
     backendTick()
+    if (isUpdating()) return 'updating'
     if (props.backend().id === 'local' && props.recovery && props.recovery.state() !== 'ready') return props.recovery.state()
     const supervisor = props.backend().supervisor.get()
     if (libraryPause() !== undefined) return 'starting'
@@ -192,6 +218,7 @@ export function StatusBar(props: {
     return backendConnectionStatus(props.backend())
   }
   const connectionWords = () => {
+    if (isUpdating()) return message('shell.status.updating')
     if (connection() === 'restarting') return message('shell.status.restarting')
     if (props.backend().id === 'local' && props.recovery?.state() === 'failed') return message('shell.opening.notAnswering')
     const pause = libraryPause()
@@ -205,7 +232,9 @@ export function StatusBar(props: {
     }
   }
   const backendName = () => props.backend().id === 'local' ? message('shell.status.local') : props.backend().label
-  const connectionLabel = () => `${backendName()}: ${connectionWords()}`
+  const connectionLabel = () => isUpdating()
+    ? `${backendName()} - ${message('shell.status.updating')}`
+    : `${backendName()}: ${connectionWords()}`
   const backgroundLabel = () => allTasks().map((task) => `${task.backend}: ${task.text}`).join('; ')
   let footer!: HTMLElement
   let row!: HTMLDivElement
@@ -230,15 +259,15 @@ export function StatusBar(props: {
       <div ref={row} class="status-items">
         <Show when={props.placement()}>{(value) => <span class="placement-status" data-testid="placement-status">{value()}</span>}</Show>
         <ProductButton icon={Server} variant="ghost" size="compact" class="status-item status-connection" data-testid="status-connection"
-          data-state={connection()} data-recovery={props.backend().id === 'local' && props.recovery?.state() !== 'ready' ? props.recovery?.state() : undefined}
+          data-state={connection()} data-recovery={!isUpdating() && props.backend().id === 'local' && props.recovery?.state() !== 'ready' ? props.recovery?.state() : undefined}
           aria-label={connectionLabel()} data-tooltip-label={connectionLabel()} onClick={() => props.openPanel('backends')}>
-          <span class="status-connection-dot" aria-hidden="true" /><span class="status-connection-name">{backendName()}</span>
-          <Show when={!enginePending() && libraryPause() === undefined && (!props.recovery || props.recovery.state() === 'ready' || props.backend().id !== 'local') && (props.setupStatus?.() !== undefined || connection() !== 'connected')}><span>{connectionWords()}</span></Show>
+          <span class="status-connection-dot" aria-hidden="true" /><span class="status-connection-name">{isUpdating() ? `${backendName()} - ${message('shell.status.updating')}` : backendName()}</span>
+          <Show when={!isUpdating() && !enginePending() && libraryPause() === undefined && (!props.recovery || props.recovery.state() === 'ready' || props.backend().id !== 'local') && (props.setupStatus?.() !== undefined || connection() !== 'connected')}><span>{connectionWords()}</span></Show>
         </ProductButton>
-        <Show when={libraryPause() !== undefined}>
+        <Show when={!isUpdating() && libraryPause() !== undefined}>
           <span class="status-item" role="status" data-testid={libraryPause() !== undefined ? 'library-pause-status' : undefined}>{connectionWords()}</span>
         </Show>
-        <Show when={workflowTab() && (!enginePending() || busy() || props.tab()?.execution !== undefined)}>
+        <Show when={workflowTab() && (!enginePending() || isUpdating() || busy() || props.tab()?.execution !== undefined)}>
           <ProductButton variant="ghost" size="compact" class="status-item" data-testid="status-run"
             aria-label={runLabel()} data-tooltip-label={runLabel()} onClick={props.openRuns}>
             <Show when={props.tab()?.execution !== undefined}><Icon icon={Snowflake} /><span>{message(run().frozen !== undefined && !busy() && runWords() !== '' ? 'shell.status.frozenEnded' : 'shell.status.frozen')}</span></Show>
@@ -252,6 +281,15 @@ export function StatusBar(props: {
         <Show when={props.problems()}>{(problem) => <ProductButton icon={TriangleAlert} variant="ghost" size="compact" class="status-item status-problems"
           data-testid="status-problems" data-severity={problem().severity} aria-label={problem().label} data-tooltip-label={problem().label}
           onClick={() => props.openPanel('problems')}>{message('shell.status.problemCount', { count: problem().count })}</ProductButton>}</Show>
+        <Show when={showNewVersion()}>
+          <span class="status-item status-new-version" data-testid="status-new-version">
+            <Icon icon={CircleArrowUp} />
+            <span>{message('shell.status.newVersion')}</span>
+            <UiProductButton intent="neutral" pending={reloading()} onClick={() => void reloadPage()}>
+              {message('shell.status.reload')}
+            </UiProductButton>
+          </span>
+        </Show>
         <Show when={adjusted() > 0}>
           <span class="status-item status-adjusted" data-testid="status-adjusted">
             <ProductFixesCount size="compact" count={adjusted()} label={message('fixesNotice.count', { count: adjusted() })}
@@ -263,7 +301,7 @@ export function StatusBar(props: {
           <Icon icon={Download} /><span class="status-background-description">{allTasks().length === 1 ? allTasks()[0]!.text : message('shell.status.tasks', { count: allTasks().length })}</span>
           <span class="status-background-count" aria-hidden="true">{allTasks().length}</span>
         </ProductButton></Show>
-        <Show when={(backendTick(), props.setupStatus?.() === undefined && !['no-engine', 'starting', 'failed'].includes(connection()) && props.backend().connection.status.get() === 'connected' && props.backend().schemaState.get().status === 'error')}>
+        <Show when={(backendTick(), !isUpdating() && !olderPage() && props.setupStatus?.() === undefined && !['no-engine', 'starting', 'failed'].includes(connection()) && props.backend().connection.status.get() === 'connected' && props.backend().schemaState.get().status === 'error')}>
           <ProductButton variant="ghost" size="compact" class="status-item" data-testid="status-catalog"
             onClick={() => props.openPanel('backends')}>{message('shell.status.nodesNotLoaded')}</ProductButton>
         </Show>
