@@ -46,7 +46,7 @@ async function openProjects(page: Page): Promise<void> {
 
 async function accountFixture(page: Page) {
   const state = { available: true, signedIn: true, revision: 7, uid: '7b42c8d9-2f8b-4ce9-9d87-82fc78a31457',
-    link: null as { issuer: string; id: string } | null, refuse: false, writes: 0, wait: undefined as Promise<void> | undefined }
+    link: null as { issuer: string; id: string; displayName?: string } | null, refuse: false, writes: 0, wait: undefined as Promise<void> | undefined }
   const project = () => ({ id: 'default', uid: state.uid, name: 'Film', created: '2026-01-01T00:00:00Z', revision: state.revision,
     deleted: false, environment: null, accountProject: state.link })
   const sibling = { ...project(), id: 'sibling', name: 'Other project', accountProject: null }
@@ -73,7 +73,7 @@ async function accountFixture(page: Page) {
     const body = route.request().postDataJSON() as { revision: number; accountProject: string | null }
     expect(body.revision).toBe(state.revision)
     expect(Object.keys(body).sort()).toEqual(['accountProject', 'revision'])
-    state.link = body.accountProject === null ? null : { issuer, id: body.accountProject }
+    state.link = body.accountProject === null ? null : { issuer, id: body.accountProject, displayName: 'Film cloud' }
     state.revision++
     return route.fulfill({ json: { project: project() } })
   })
@@ -100,7 +100,7 @@ test('links one library project and saves Not linked while signed out without a 
   await chooseOption(dialog.getByRole('combobox', { name: 'Account project', exact: true }), 'Film cloud')
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  expect(state.link).toEqual({ issuer, id: accountId })
+  expect(state.link).toEqual({ issuer, id: accountId, displayName: 'Film cloud' })
   expect(sibling.accountProject).toBeNull()
   const projects = page.getByTestId('projects-content')
   await expect(projects).toContainText('Account link saved.')
@@ -117,7 +117,14 @@ test('links one library project and saves Not linked while signed out without a 
   await openProjects(page)
   dialog = await open()
   await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('combobox')).toHaveText('Film cloud')
   await page.screenshot({ path: info.outputPath('signed-out.png') })
+  state.link = { issuer, id: accountId }
+  await page.reload()
+  await openProjects(page)
+  dialog = await open()
+  await expect(dialog.getByRole('combobox')).not.toContainText(accountId)
+  await page.screenshot({ path: info.outputPath('signed-out-unnamed.png') })
   await chooseOption(dialog.getByRole('combobox'), 'Not linked')
   expect(state.writes).toBe(1)
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
