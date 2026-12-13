@@ -998,7 +998,7 @@ function* importLitegraphSteps(
       const saved = node.ext?.['importer.inputs']
       // A refused conversion must not replace saved labels with its inferred interface.
       if (saved !== null && typeof saved === 'object' && !Array.isArray(saved) &&
-        saved['type'] === node.type && node.ext?.['importer.comfyTranslation'] === undefined) continue
+        'type' in saved && saved.type === node.type && node.ext?.['importer.comfyTranslation'] === undefined) continue
       const labels = Object.fromEntries(elabInputsOf(elaborateInterface(schema, node, connectivity(node.id)))
         .filter((input) => !(input.origin.kind === 'member' && input.origin.ghost === true) &&
           input.ancestry?.some((ancestor) => ancestor.ghost === true) !== true)
