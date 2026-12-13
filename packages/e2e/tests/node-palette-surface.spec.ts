@@ -626,7 +626,7 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   await input.press('Enter')
   await expect(palette).toHaveCount(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
-  await page.mouse.move(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2)
+  await page.mouse.move(canvasBox.x + 20, canvasBox.y + 400)
   await expect(canvas).toHaveAttribute('data-placement-ghost', 'visible')
   await page.keyboard.press('Escape')
   await expect(canvas).not.toHaveAttribute('data-placement-ghost', 'visible')
