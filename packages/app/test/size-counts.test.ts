@@ -89,6 +89,40 @@ function edits(document: WorkflowDocument, few: boolean): readonly (readonly [st
   return few ? all.slice(0, 2) : all
 }
 
+/**
+ * Registered commands with no sample edit above, so nothing counts the work they cause.
+ * A new command must get a sample or be listed here; a listed command that gets a sample is removed.
+ */
+const NO_SAMPLE: readonly string[] = [
+  'app.layout.add', 'app.layout.move', 'app.layout.moveMobile', 'app.layout.remove', 'app.layout.resetMobile', 'app.layout.setGrid',
+  'app.layout.setGroupTitle', 'app.layout.setQueue', 'app.layout.setText', 'batch', 'boundary.addBinding', 'boundary.addItem', 'boundary.arrange',
+  'boundary.hideButton', 'boundary.insertReroute', 'boundary.removeBinding', 'boundary.removeDisconnected', 'boundary.renameItem',
+  'boundary.setBinding', 'boundary.setKeepUnusedPins', 'boundary.setLimits', 'boundary.setTooltip', 'boundary.setVisible', 'boundary.setWireHidden',
+  'boundary.showButton', 'boundary.showOnAncestor', 'boundary.showOnSubgraphNode', 'boundary.unbind', 'clipboard.paste', 'dynamic.compact',
+  'dynamic.labelMember', 'dynamic.labelMembers', 'dynamic.materialize', 'dynamic.moveMember', 'dynamic.removeMember', 'dynamic.selectOption',
+  'dynamic.setOptions', 'dynamic.specializeSlot', 'dynamic.storeStartState', 'graph.deleteItems', 'image.applyAsset', 'image.compositorApply',
+  'link.connect', 'link.rewire', 'link.rewireSource', 'net.connectInput', 'net.create', 'net.disconnectInput', 'net.remove', 'net.rename',
+  'net.resetView', 'net.setSource', 'node.joinOutputs', 'node.move', 'node.replace', 'node.setController', 'node.setNumberChain', 'node.setPreviews',
+  'node.setValues', 'occurrence.link.connect', 'occurrence.link.disconnect', 'occurrence.link.restore', 'occurrence.link.rewire',
+  'occurrence.link.rewireSource', 'occurrence.localize', 'occurrence.reroute.insert', 'occurrence.reroute.move', 'occurrence.reroute.remove',
+  'occurrence.setListCount', 'params.expose', 'params.move', 'params.setLabel', 'params.unexpose', 'previews.expose', 'previews.move',
+  'previews.setLabel', 'previews.unexpose', 'region.setBinding', 'region.setCarriedPair', 'region.setContinueOutput', 'region.setMaxIterations',
+  'region.setOutputRole', 'region.setPortRole', 'region.setRepeat', 'reroute.add', 'reroute.insert', 'reroute.move', 'reroute.remove',
+  'selection.move', 'subgraph.deleteDefinition', 'subgraph.extract', 'subgraph.flatten', 'subgraph.import', 'subgraph.removeUnusedDefinitions',
+  'text.splice', 'view.answerListCountEstimate', 'view.clearBookmark', 'view.createGroup', 'view.initializePreviewSize', 'view.moveBoundaryNode',
+  'view.moveGroup', 'view.navigate', 'view.removeGroup', 'view.setAllNetsDisplay', 'view.setBookmark', 'view.setEditorUnfolded',
+  'view.setGroupBounds', 'view.setGroupColor', 'view.setGroupTitle', 'view.setHistogramVisible', 'view.setLineFolded', 'view.setNetCollapsed',
+  'view.setNetDisplay', 'view.setNodeVideo', 'view.setPictureHeight', 'view.setPreviewFolded', 'view.setSectionCollapsed', 'view.setSubgraphFrame',
+  'view.setTextBoxLines', 'view.setWidgetRepresentation', 'workflow.setPreviews',
+]
+
+it('has a sample edit, or a listing, for every registered command', () => {
+  const sampled = new Set(edits(generated(100), false).map(([, invocation]) => invocation.command))
+  const registered = [...coreCommandRegistry().keys()]
+  expect(registered.filter((command) => !sampled.has(command) && !NO_SAMPLE.includes(command))).toEqual([])
+  expect(NO_SAMPLE.filter((command) => sampled.has(command) || !registered.includes(command))).toEqual([])
+})
+
 // Each picture of the 2,000-node workflow takes seconds, so it gets the two edits that change what nodes accept.
 // The imported workflow has ten nodes this catalog does not declare: four notes, which the app
 // draws itself, two LineArtPreprocessor from a pack no engine build serves, and four
