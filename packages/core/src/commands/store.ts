@@ -15,7 +15,7 @@
  */
 
 import { diag, type Diagnostic } from '../diagnostics.js'
-import type { BoundarySide, BoundaryNodeViewState, Json, WorkflowDocument } from '../format/document.js'
+import type { BoundarySide, BoundaryNodeViewState, Json, NodeViewState, WorkflowDocument } from '../format/document.js'
 import { ownJson } from '../format/json.js'
 import { isValidActorId, parseOccurrenceKey } from '../ids.js'
 import { checkDocument, subgraphDefIdOf } from '../invariants.js'
@@ -1111,10 +1111,23 @@ export function replayHistoryOps(
   const preserveFrame = (graphId: string, nodeId: string, comparing = false): boolean => comparing
     ? subgraphDefIdOf(doc.graphs[graphId]?.nodes[nodeId]?.type ?? '') !== undefined
     : frameSurvives(graphId, nodeId)
+  // Only views that hold a frame can record a displacement; a whole-map op
+  // asks once per node, so the frames of a graph are listed once.
+  type Frame = NonNullable<NodeViewState['frame']>
+  const framesByGraph = [new Map<string, readonly Frame[]>(), new Map<string, readonly Frame[]>()] as const
+  const framesOf = (graphId: string, comparing: boolean): readonly Frame[] => {
+    const known = framesByGraph[comparing ? 1 : 0]
+    let frames = known.get(graphId)
+    if (frames === undefined) {
+      frames = Object.entries(doc.view.graphs[graphId]?.nodes ?? {}).flatMap(([frameId, view]) =>
+        view.frame !== undefined && preserveFrame(graphId, frameId, comparing) ? [view.frame] : [])
+      known.set(graphId, frames)
+    }
+    return frames
+  }
   const preservePosition = (graphId: string, id: string, boundary: boolean, comparing = false): Preserve => (current, next) => {
-    for (const [frameId, view] of Object.entries(doc.view.graphs[graphId]?.nodes ?? {})) {
-      if (!preserveFrame(graphId, frameId, comparing)) continue
-      const displacement = boundary ? view.frame?.boundaryNeighbours?.[id as 'inputs' | 'outputs'] : view.frame?.neighbours?.[id]
+    for (const frame of framesOf(graphId, comparing)) {
+      const displacement = boundary ? frame.boundaryNeighbours?.[id as 'inputs' | 'outputs'] : frame.neighbours?.[id]
       if (displacement !== undefined && jsonSameValue(current, displacement.after) &&
         jsonSameValue(next, displacement.before)) return current
     }

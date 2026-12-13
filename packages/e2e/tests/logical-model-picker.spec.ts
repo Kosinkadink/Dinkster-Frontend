@@ -69,6 +69,9 @@ async function installRoutes(page: Page): Promise<void> {
 }
 
 async function openWidget(page: Page, nodeId: string, inputId: string): Promise<void> {
+  await expect.poll(() => page.evaluate(({ nodeId, inputId }) => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((item) => item.id === nodeId)?.layout.rows.some((item) => item.kind === 'widget' && item.inputId === inputId),
+  { nodeId, inputId })).toBe(true)
   const point = await page.evaluate(({ nodeId, inputId }) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
     const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!

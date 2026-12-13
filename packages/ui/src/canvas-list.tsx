@@ -280,7 +280,7 @@ export function CanvasRowList(
     query: string
     onQuery: (text: string) => void
     onKeyDown?: (event: KeyboardEvent) => void
-    inputRef?: (element: HTMLInputElement) => void
+    inputRef?: (element: HTMLElement) => void
     inputLabel: string
     listLabel?: string
     savedLabel?: string
@@ -327,7 +327,17 @@ export function CanvasRowList(
   const pointer = createListPointer((index) => { if (props.frozen !== true) props.onHighlight?.(index) })
   const measure = () => {
     if (!body) return
-    props.onHeadingSize?.({ width: Math.max(heading.offsetWidth, status?.scrollWidth ?? 0), height: ((root?.firstElementChild as HTMLElement | undefined)?.offsetHeight ?? 0) * (props.rowScale ?? 1) })
+    let width = Math.max(heading.offsetWidth, status?.scrollWidth ?? 0)
+    if (props.filter === false) {
+      for (const option of entries.querySelectorAll<HTMLElement>('[role="option"]')) {
+        const label = option.querySelector<HTMLElement>('.dinkster-canvas-list-label')!
+        const style = getComputedStyle(option)
+        // Reserve the saved check for either choice, so choosing one never changes the width.
+        width = Math.max(width, label.scrollWidth + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+          + parseFloat(style.getPropertyValue('--dinkster-space-12')) + parseFloat(style.gap))
+      }
+    }
+    props.onHeadingSize?.({ width, height: ((root?.firstElementChild as HTMLElement | undefined)?.offsetHeight ?? 0) * (props.rowScale ?? 1) })
     // Offsets and scrollHeight measure the contents without removing the
     // height limit, which would reset the keyboard's scroll position.
     const items = [...entries.children] as HTMLElement[]
@@ -437,12 +447,12 @@ export function CanvasRowList(
   // pauses; with none, it stands where the options would be.
   const statusBelow = (): boolean => props.status !== undefined && props.options.length > 0
   const listBody = (<>
-    <div ref={(element) => (body = element)} class="dinkster-canvas-list" data-frozen={props.frozen === true}
+    <div ref={(element) => (body = element)} class="dinkster-canvas-list" data-frozen={props.frozen === true} data-filter={props.filter !== false}
       on:wheel={{ handleEvent: pointer.wheel, capture: true }}
       onPointerLeave={pointer.leave}
       onPointerDown={pointer.wheel}
       onScroll={() => pointer.scroll(body)}>
-      <span ref={heading} class="dinkster-canvas-list-heading-measure" aria-hidden="true"><span>{props.label}</span><span>{props.placeholder ?? 'Filter options'}</span></span>
+      <span ref={heading} class="dinkster-canvas-list-heading-measure" aria-hidden="true"><span>{props.label}</span><Show when={props.filter !== false}><span>{props.placeholder ?? 'Filter options'}</span></Show></span>
       <Show when={!statusBelow() && props.status} keyed>{(current) => statusLine(current, true)}</Show>
       <div
         ref={(element) => (entries = element)}
@@ -505,10 +515,19 @@ export function CanvasRowList(
   </>) as JSX.Element
   if (props.filter === false) return <CanvasRowFrame
     rowWidth={props.rowWidth} place={props.place} panel={listBody}
+    {...(props.rowScale === undefined ? {} : { rowScale: props.rowScale })}
+    {...(props.look === undefined ? {} : { look: props.look })}
+    {...(props.zoomed === undefined ? {} : { zoomed: props.zoomed })}
+    {...(props.sideTop === undefined ? {} : { sideTop: props.sideTop })}
+    {...(props.sideMaxHeight === undefined ? {} : { sideMaxHeight: props.sideMaxHeight })}
+    {...(props.sideLeft === undefined ? {} : { sideLeft: props.sideLeft })}
+    {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
+    {...(props.side === undefined ? {} : { side: props.side })}
+    {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
     panelPlace={props.listPlace ?? 'below'}
     {...(props.listMaxHeight === undefined ? {} : { panelMaxHeight: props.listMaxHeight })}
     ref={(element) => { root = element; props.ref?.(element) }}>
-    <span ref={(element) => { input = element }} class="dinkster-canvas-field-label"
+    <span ref={(element) => { input = element; props.inputRef?.(element) }} class="dinkster-canvas-field-label"
       tabindex="0" role="combobox" aria-expanded="true" aria-controls={listboxId}
       aria-label={props.inputLabel} aria-readonly="true"
       onKeyDown={(event) => { pointer.keyboard(); props.onKeyDown?.(event) }}>{props.label}</span>

@@ -138,7 +138,7 @@ export function AssetModels(props: {
   const copyDetails = (modelId: string, versionId: string | undefined) => {
     const selected = chosen(modelId, versionId)
     if (!selected) return
-    void copyText(selected.variants.map((variant) => [
+    return copyText(selected.variants.map((variant) => [
       `${message('assets.fact.name')}: ${selected.model.displayName}`,
       `${message('library.models.file')}: ${models.filePaths(selected.model, variant).join(', ') || message('assets.logicalModel.notDownloaded')}`,
       `${message('library.models.folder')}: ${models.providersFor(variant).map((location) => location.id).join(', ')}`,
@@ -152,7 +152,7 @@ export function AssetModels(props: {
     : [
         ...(chosen(modelId, versionId)?.variants.some((variant) => models.localRef(chosen(modelId, versionId)!.model, variant) !== undefined)
           ? [{ label: message('modelVisibility.hide'), disabled: busy(), onSelect: () => { void hide(modelId, versionId) } }] : []),
-        { label: message('library.detail.copy'), onSelect: () => copyDetails(modelId, versionId) },
+        { label: message('library.detail.copy'), copy: true, onSelect: () => copyDetails(modelId, versionId) },
       ]
   const download = (modelId: string, versionId: string) => {
     const selected = models.resolve(sorted(), modelId, versionId)

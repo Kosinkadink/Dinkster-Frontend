@@ -267,7 +267,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const recoveryProblems = () => props.diagnostics().filter((entry) => entry.code.startsWith('workspace.recovery.'))
   const recoveryBlock = (): ProductProblemBlock[] => recoveryProblems().length === 0 ? [] : [{
     key: 'workflow-recovery', group: 'dinkster', title: '', notice: true, lines: recoveryProblems().map((entry) => ({
-      key: entry.code, kind: 'warning', message: entry.message,
+      key: entry.data?.['recoveredTabId'] === undefined ? entry.code : `${entry.code}:${entry.data['recoveredTabId']}`,
+      kind: 'warning', message: entry.message,
       actions: entry.code === 'workspace.recovery.storageFailed' ? [{ id: 'save-recovery', label: message('command.workflow.save') }] : [],
     })),
   }]
@@ -430,10 +431,11 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             props.app.projectPackInstallations.has(props.app.backendForTab(tab)) }] }],
     }))
   }
+  const allBlocks = createMemo(() => [...recoveryBlock(), ...blocks(), ...packBlocks(), ...projectBlock()])
 
   return (
     <section ref={panel} class="rail-section" aria-label={message('shell.panel.problems.title')} tabIndex={-1} data-testid="problems-panel" data-native-text-scope>
-      <Show when={!diagnosticsLoading()} fallback={<ProductLoading label={message('problems.loading')} />}>
+      <Show when={!diagnosticsLoading() || allBlocks().length > 0} fallback={<ProductLoading label={message('problems.loading')} />}>
       <ProductProblems label={message('shell.panel.problems.title')}
         emptyLabel={message('problems.emptyWorkflow')}
         showOnCanvasLabel={message('problems.action.showOnCanvas')} copyDetailsLabel={message('problems.action.copyDetails')}
@@ -446,7 +448,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           { key: 'packs', title: message('problems.group.packs') },
           { key: 'run', title: message('problems.group.run'), open: false },
         ]}
-        blocks={[...recoveryBlock(), ...blocks(), ...packBlocks(), ...projectBlock()]} fixAll={fixAll()}
+        blocks={allBlocks()} fixAll={fixAll()}
         details={(block) => <Show when={install()?.managed && block.key === `pack:${install()?.pack}`}><div class="dinkster-problem-details">
           <Show when={install()?.error}>{(error) => <ProductNotice tone="error">{error()}</ProductNotice>}</Show>
           <Show when={install()?.phase === 'planning' || install()?.phase === 'applying'}>
@@ -472,7 +474,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         }}
         onCopyDetails={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)
-          if (group !== undefined) void copyText(JSON.stringify(group.lines.map((line) => line.diagnostic), null, 2))
+          if (group !== undefined) return copyText(JSON.stringify(group.lines.map((line) => line.diagnostic), null, 2))
         }}
         onAction={(block, line, action) => {
           if (action === 'save-recovery') {
@@ -521,13 +523,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
                 <For each={commands()}>{(command) => <ProductCommandBlock value={command} copy={async (text) => {
                   const review = install()
                   if (!review?.current()) throw new Error(message('projectNeeds.changed'))
-                  try {
-                    await copyText(text)
-                    if (install() === review && review.current()) setInstall({ current: review.current, phase: 'review', plan: plan() })
-                  } catch (error) {
-                    if (install() === review && review?.current()) setInstall({ ...review, error: message('problems.importedPacks.copyFailed') })
-                    throw error
-                  }
+                  await copyText(text)
+                  if (install() === review && review.current()) setInstall({ current: review.current, phase: 'review', plan: plan() })
                 }} />}</For>
               </div>}</Show>
             </div>

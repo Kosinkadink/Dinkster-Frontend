@@ -8,7 +8,8 @@ import { useAppMessage } from './locale.js'
 
 /**
  * A preview's Volume button opens its slider and mute button. Unmuting
- * restores the last positive level; outside presses and Escape close it.
+ * restores the level before muting or dragging to zero; outside presses
+ * and Escape close it.
  */
 export function MediaVolume(props: { readonly value: number; readonly onInput: (value: number) => void; readonly disabled?: boolean }) {
   const message = useAppMessage()
@@ -16,7 +17,6 @@ export function MediaVolume(props: { readonly value: number; readonly onInput: (
   let previousVolume = props.value > 0 ? props.value : 1
   let root: HTMLDivElement | undefined
   let button: HTMLButtonElement | undefined
-  createEffect(() => { if (props.value > 0) previousVolume = props.value })
   createEffect(() => {
     if (!open()) return
     const outside = (event: PointerEvent): void => {
@@ -41,8 +41,15 @@ export function MediaVolume(props: { readonly value: number; readonly onInput: (
         <div class="media-volume-popup">
           <ProductIconButton fill="outline" label={message(props.value <= 0 ? 'mediaPlayer.unmute' : 'mediaPlayer.mute')}
             disabled={props.disabled} icon={props.value <= 0 ? VolumeX : Volume2}
-            onClick={() => props.onInput(props.value <= 0 ? previousVolume : 0)} />
-          <ProductSlider ariaLabel={message('mediaPlayer.volume')} disabled={props.disabled === true} min={0} max={1} step={0.01} value={props.value} onInput={props.onInput} />
+            onClick={() => {
+              if (props.value > 0) previousVolume = props.value
+              props.onInput(props.value <= 0 ? previousVolume : 0)
+            }} />
+          <ProductSlider ariaLabel={message('mediaPlayer.volume')} disabled={props.disabled === true} min={0} max={1} step={0.01} value={props.value} onInput={props.onInput}
+            onCommit={(value, previous) => {
+              if (value > 0) previousVolume = value
+              else if (previous > 0) previousVolume = previous
+            }} />
         </div>
       </Show>
     </div>

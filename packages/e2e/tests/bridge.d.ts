@@ -23,6 +23,7 @@ interface DinksterBridgeSceneNode {
     headerHeight: number
     minimized?: true
     preview?: { x: number; y: number; width: number; height: number; compact?: true }
+    textOutput?: { x: number; y: number; width: number; height: number; folded?: true }
     advancedGroup?: { y: number; height: number }
     boxes?: ReadonlyArray<{ id: string; y: number; height: number; closed?: true }>
     rows: ReadonlyArray<{
@@ -34,6 +35,7 @@ interface DinksterBridgeSceneNode {
       inputId?: string
       viewId?: string
       representationId?: string
+      readOnly?: boolean
       shapeChain?: { peer: string; closed: boolean }
       repeatPin?: { side: 'in' | 'out'; port: string }
       derivedValue?: unknown

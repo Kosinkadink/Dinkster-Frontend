@@ -1,8 +1,7 @@
-import type { Json, TypeExpr, WidgetSpec } from '@dinkster/core'
-import { isComboValue, semanticDesignTokens } from '@dinkster/core'
-import { defaultTokens, presentedType } from '@dinkster/canvas'
-import { CanvasRowList, ProductRepeatChoiceLabel, createPageLoad, invalidatePageReads, retainedPageRead } from '@dinkster/ui'
-import { batch, createMemo, createSignal, onCleanup, onMount, type Component } from 'solid-js'
+import type { Json, WidgetSpec } from '@dinkster/core'
+import { isComboValue } from '@dinkster/core'
+import { createPageLoad, invalidatePageReads, retainedPageRead } from '@dinkster/ui'
+import { batch, createMemo, createSignal, onCleanup, type Component } from 'solid-js'
 import { comboOptions, remoteComboRefreshCanAdvance } from '../app-view-rows.js'
 import type { ComboOption } from '../combo-search.js'
 import { failureMessage } from '../request-failure.js'
@@ -148,56 +147,5 @@ export function createComboChoices(props: {
 }
 
 export const createComboImplementation = (multi: boolean): Component<WidgetEditorImplementationProps> => (props) => {
-  if (props.editor.ed.target.kind === 'input' && props.editor.ed.target.repeatPin !== undefined)
-    return <RepeatChoices {...props} side={props.editor.ed.target.repeatPin.side} type={props.editor.ed.target.repeatPin.type ?? { kind: 'wildcard' }} />
   return <InRowListImplementation {...props} multiple={multi} />
-}
-
-function RepeatChoices(props: WidgetEditorImplementationProps & { readonly type: TypeExpr; readonly side: 'in' | 'out' }) {
-  const ed = props.editor.ed
-  const options = comboOptions(ed.spec!)
-  const [highlight, setHighlight] = createSignal(Math.max(0, options.findIndex((option) => option.value === ed.initial)))
-  const [width, setWidth] = createSignal(340)
-  const color = presentedType(defaultTokens, props.type).color
-  props.editor.bindClickAway?.(() => { if (props.commitPending()) return false; props.close(); return true })
-  onCleanup(() => props.editor.bindClickAway?.(undefined))
-  const pick = (index: number): void => {
-    if (props.commitPending()) return
-    const option = options[index]
-    if (option) void props.commitValue(option.value)
-  }
-  return <CanvasRowList rowWidth={width()} place="right" filter={false}
-    label={ed.label || props.side} inputLabel={ed.label || props.side} query="" onQuery={() => {}}
-    ref={(element) => {
-      element.classList.add('widget-in-row-field')
-      props.bindPopover(element)
-      onMount(() => {
-        const layer = element.closest<HTMLElement>('.widget-popover-layer')
-        const measure = (): void => {
-          const margin = semanticDesignTokens.space[4] * 2
-          const available = layer && layer.clientWidth > margin ? layer.clientWidth : window.innerWidth
-          setWidth(Math.min(340, Math.max(0, available - margin)))
-        }
-        const observer = new ResizeObserver(measure)
-        if (layer) observer.observe(layer)
-        window.addEventListener('resize', measure)
-        onCleanup(() => { observer.disconnect(); window.removeEventListener('resize', measure) })
-        measure()
-        element.querySelector<HTMLElement>('[role="combobox"]')?.focus()
-      })
-    }}
-    options={options.map((option) => ({ key: String(option.value), label: option.label, saved: option.value === ed.initial,
-      labelContent: <ProductRepeatChoiceLabel value={String(option.value)} label={option.label} color={color}
-        shape={option.value === 'last' || option.value === 'element' ? 'circle' : 'diamond'} /> }))}
-    highlight={highlight()} onHighlight={setHighlight} onPick={pick} frozen={props.commitPending()}
-    {...(props.commitError() === undefined ? {} : { status: { tone: 'error' as const, text: props.commitError()! } })}
-    onKeyDown={(event) => {
-      if (event.isComposing) return
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
-        event.preventDefault()
-        setHighlight((current) => event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1
-          : Math.max(0, Math.min(options.length - 1, current + (event.key === 'ArrowDown' ? 1 : -1))))
-      } else if (event.key === 'Enter') { event.preventDefault(); pick(highlight()) }
-      else if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); props.close() }
-    }} />
 }

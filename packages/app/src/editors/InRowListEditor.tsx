@@ -1,11 +1,13 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup, untrack, type Component } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, type Json } from '@dinkster/core'
+import { defaultTokens, presentedType } from '@dinkster/canvas'
 import type { MountSettings } from '@dinkster/client'
 import {
   createPageLoad,
   CanvasListSideLink,
   CanvasRowList,
+  ProductRepeatChoiceLabel,
   CanvasSidePart,
   canvasListLayout,
   canvasListBox,
@@ -92,6 +94,9 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   const host = props.editor
   const ed = host.ed
   const spec = ed.spec!
+  const repeatPin = ed.target.kind === 'input' ? ed.target.repeatPin : undefined
+  const label = ed.label || repeatPin?.side || ''
+  const repeatColor = repeatPin === undefined ? undefined : presentedType(defaultTokens, repeatPin.type ?? { kind: 'wildcard' }).color
   const multi = props.multiple === true
   const inRow: NonNullable<typeof ed.inRow> = ed.inRow ?? {
     look: 'original',
@@ -234,6 +239,10 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     return {
       key: `option:${mount || remote !== undefined ? JSON.stringify(option.value) : index}`,
       label: option.label,
+      ...(repeatPin === undefined ? {} : {
+        labelContent: <ProductRepeatChoiceLabel value={String(option.value)} label={option.label} color={repeatColor!}
+          shape={option.value === 'last' || option.value === 'element' ? 'circle' : 'diamond'} />,
+      }),
       ...(mount && option.info !== undefined ? { suffix: option.info } : {}),
       ...(parts.length > 0 ? { detail: parts.join(' / ') } : {}),
       ...(isStored(option) ? { saved: true } : {}),
@@ -255,9 +264,6 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   const [shown, setShown] = createStore<CanvasListOption[]>([])
   createEffect(() => setShown(reconcile(listed().slice(window().start, window().end), { key: 'key' })))
   const target = ed.target
-  const focusRow = (): void => {
-    if (target.kind === 'input') host.focusRow?.({ nodeId: target.nodeId, valueKey: target.valueKey })
-  }
   const store = (value: Json): void => {
     if (props.commitPending()) return
     if (multi) {
@@ -269,10 +275,8 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       })
       return
     }
-    if (value === stored) { props.close(); focusRow(); return }
-    void props.commitValue(mount && value === '' ? null : value).then((closed) => {
-      if (closed || !live) focusRow()
-    })
+    if (value === stored) { props.close(); return }
+    void props.commitValue(mount && value === '' ? null : value)
   }
   const openFolder = (path: readonly string[]): void => {
     setFolder(path)
@@ -338,7 +342,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   // The declared default, stored by its link even when the current options
   // do not hold it: a choice the person makes, checked like any other.
   // A press's Pick has nothing stored and no default.
-  const defaultValue = mount || (inRow.recordSelectionDepth ?? 0) > 0 || ed.target.kind === 'local' && stored === undefined
+  const defaultValue = repeatPin !== undefined || mount || (inRow.recordSelectionDepth ?? 0) > 0 || ed.target.kind === 'local' && stored === undefined
     ? undefined : effectiveWidgetDefault(spec)
   const storeDefault = (): void => {
     if (defaultValue === undefined) return
@@ -352,7 +356,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     ...(status()?.action !== undefined ? [{ kind: 'action' as const, id: status()!.action!.id }] : []),
     ...actions().map((action) => ({ kind: 'action' as const, id: action.id })),
     ...(defaultValue === undefined ? [] : [{ kind: 'default' as const }]),
-    { kind: 'filter' },
+    ...(repeatPin === undefined ? [{ kind: 'filter' as const }] : []),
   ]
   const sameZone = (a: Zone, b: Zone): boolean => a.kind === b.kind && (a.kind !== 'action' || (b.kind === 'action' && a.id === b.id))
   // An action that goes away once used, such as Clear filter, gives the keyboard back to the list.
@@ -417,7 +421,6 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     } else if (event.key === 'Escape') {
       event.preventDefault()
       props.close()
-      focusRow()
     } else if (event.key === 'Tab') {
       // Tab keeps the stored value and moves to the next or previous row.
       event.preventDefault()
@@ -544,7 +547,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       bounds(),
       sideSize(),
     )
-    const screen = canvasListBox(row.screen, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
+    const screen = canvasListBox(repeatPin === undefined ? row.screen : { ...row.screen, width: 0 }, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
     const layout = canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale, row.sideEdges, opening()?.layout)
     return {
       ...row,
@@ -562,7 +565,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   }))
   createEffect(() => { if (!authoring()) placeRow(frame, placement()) })
   // The field cannot be used while a pick is stored; a refusal gives it back.
-  let input: HTMLInputElement | undefined
+  let input: HTMLElement | undefined
   createEffect((wasPending: boolean) => {
     const pending = props.commitPending()
     if (wasPending && !pending && live) queueMicrotask(() => input?.focus())
@@ -589,11 +592,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
         data-lookup={lookupState()?.kind ?? 'static'}
       >
         <CanvasRowList
+          filter={repeatPin === undefined}
           look={inRow.look}
           rowWidth={placement().rowWidth}
           rowScale={placement().rowScale}
           onHeadingSize={setHeadingSize}
-          label={ed.label}
+          label={label}
           query={query()}
           onQuery={onQuery}
           onKeyDown={onKeyDown}
@@ -602,8 +606,8 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
             element.setAttribute('aria-description', spec.widgetType)
             queueMicrotask(() => element.focus())
           }}
-          inputLabel={ed.label}
-          listLabel={message('choiceList.options', { label: ed.label })}
+          inputLabel={label}
+          listLabel={message('choiceList.options', { label })}
           savedLabel={message('fieldSide.fieldSaved')}
           earlierLabel={(count) => message('choiceList.earlier', { count })}
           moreLabel={(count) => message('choiceList.more', { count })}

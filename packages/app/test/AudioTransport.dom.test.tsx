@@ -39,6 +39,22 @@ describe('shared audio transport lifecycle', () => {
     click('Mute')
     click('Unmute')
     expect(level()).toBe(0.38)
+    setLevel(0.7)
+    const slider = root.querySelector<HTMLElement>('[role="slider"]')!
+    slider.querySelector<HTMLElement>('.product-slider-rail')!.getBoundingClientRect = () => ({ left: 0, right: 100, top: 0, bottom: 32, width: 100, height: 32, x: 0, y: 0, toJSON: () => ({}) })
+    slider.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX: 70, bubbles: true }))
+    slider.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 25, bubbles: true }))
+    expect(level()).toBe(0.25)
+    slider.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 0, bubbles: true }))
+    slider.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: 0, bubbles: true }))
+    expect(level()).toBe(0)
+    click('Unmute')
+    expect(level()).toBe(0.7)
+    slider.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 2, clientX: 43, bubbles: true }))
+    slider.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, clientX: 43, bubbles: true }))
+    click('Mute')
+    click('Unmute')
+    expect(level()).toBe(0.43)
   })
   it('shows known empty audio without a failure and still reports failed loads when length is positive or unknown', async () => {
     const values = { peek: vi.fn(), rendition: vi.fn(async () => { throw new Error('Audio request failed') }) }

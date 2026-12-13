@@ -1016,6 +1016,7 @@ test('copy retains focus while the clipboard is pending', async ({ page }) => {
 test('clipboard refusal keeps the value selectable and reports no success', async ({
   page,
 }) => {
+  await page.clock.install()
   await page.addInitScript(() => {
     navigator.clipboard.writeText = async () => {
       throw new Error('Clipboard refused')
@@ -1023,8 +1024,12 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
   })
   await page.setViewportSize({ width: 390, height: 900 })
   await page.goto('/#account-data')
-  await page.getByRole('region', { name: 'Example API key', exact: true }).getByRole('button', { name: 'Copy', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveText(/Could not copy/)
+  const value = page.getByRole('region', { name: 'Example API key', exact: true })
+  const before = await value.boundingBox()
+  await value.getByRole('button', { name: 'Copy', exact: true }).click()
+  await expect(value.getByRole('button', { name: 'Copy failed', exact: true })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(await value.boundingBox()).toEqual(before)
   await expect(
     page.locator('.dinkster-toast').filter({ hasText: 'Copied.' }),
   ).toHaveCount(0)
@@ -1046,8 +1051,43 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
     fullPage: true,
   })
   await expectNoAxeViolations(page)
-  await page.getByRole('button', { name: 'Dismiss error', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.clock.runFor(2000)
+  await expect(value.getByRole('button', { name: 'Copy', exact: true })).toBeVisible()
+  const feedback = page.getByRole('region', { name: 'Copy feedback', exact: true })
+  await feedback.scrollIntoViewIfNeeded()
+  const bounds = await feedback.boundingBox()
+  await feedback.getByRole('button', { name: 'Copy path', exact: true }).click()
+  await feedback.getByRole('button', { name: 'Copy image', exact: true }).click()
+  await page.mouse.move(0, 0)
+  await expect(feedback.getByRole('button', { name: 'Copy failed', exact: true })).toHaveCount(2)
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toBeVisible()
+  await feedback.getByRole('button', { name: 'Copy value', exact: true }).click()
+  await expect(feedback.getByRole('button', { name: 'Copied', exact: true })).toBeVisible()
+  expect(await feedback.boundingBox()).toEqual(bounds)
+  await expect(page).toHaveScreenshot('copy-feedback-390.png', { fullPage: true })
+  await page.clock.runFor(2000)
+  await expect(feedback.getByRole('button', { name: 'Copy path', exact: true })).toBeVisible()
+  await expect(feedback.getByRole('button', { name: 'Copy image', exact: true })).toBeVisible()
+  await expect(feedback.getByRole('button', { name: 'Copy value', exact: true })).toBeVisible()
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toHaveCount(0)
+  const menus = page.getByRole('region', { name: 'Copy menus', exact: true })
+  const menu = menus.getByRole('button', { name: 'Copy menu', exact: true })
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
+  await page.clock.runFor(300)
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toBeVisible()
+  await page.clock.runFor(2000)
+  await menus.getByText('Right-click for Copy details', { exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  await page.clock.runFor(300)
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  const toast = page.locator('.dinkster-toast-message')
+  await expect(toast).toHaveText('Copy failed')
+  await expect(toast.getByRole('button')).toHaveCount(1)
+  await page.clock.runFor(10000)
+  await expect(toast).toHaveCount(0)
 })
 
 test('enabled controls expose actual hover, keyboard focus and pressed states', async ({
@@ -1454,6 +1494,8 @@ test('menus support pointer dismissal, keyboard navigation and immediate sign ou
   await expect(
     page.getByText('Package viewed', { exact: true }).first(),
   ).toBeVisible()
+  await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await expect(page.locator('.dinkster-toast')).toBeEmpty()
   const account = page
     .getByRole('banner')
     .getByRole('button', { name: 'Account menu: Alex Morgan' })
@@ -1476,6 +1518,8 @@ test('menus support pointer dismissal, keyboard navigation and immediate sign ou
   await expect(
     page.getByText('Signed out', { exact: true }).first(),
   ).toBeVisible()
+  await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await expect(page.locator('.dinkster-toast')).toBeEmpty()
   await page.setViewportSize({ width: 390, height: 900 })
   await trigger.click()
   const bounds = await page.getByRole('menu').boundingBox()
@@ -1752,6 +1796,7 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   page,
 }) => {
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
   await page.goto('/#messages')
   await expect(page.getByRole('note').getByRole('button')).toHaveCount(0)
   const region = page.locator('.dinkster-toast')
@@ -1759,7 +1804,18 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   await expect(region).toBeEmpty()
   await page.getByRole('button', { name: 'Show success toast' }).click()
   await expect(region).toHaveText('Changes saved', { useInnerText: true })
+  await page.clock.runFor(32)
+  // Keep the actual CSS halfway frame without letting screenshot animation cleanup finish it.
+  await region.locator('.dinkster-toast-lifetime:visible').evaluate(async (bar) => {
+    for (const animation of bar.getAnimations()) {
+      animation.pause()
+      await animation.ready
+      animation.currentTime = 2500
+      animation.playbackRate = 0
+    }
+  })
   await expect(page).toHaveScreenshot('toast-visible.png', { fullPage: true })
+  await page.clock.resume()
   await expectNoAxeViolations(page)
   await page.getByRole('button', { name: 'Dismiss notification' }).focus()
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
