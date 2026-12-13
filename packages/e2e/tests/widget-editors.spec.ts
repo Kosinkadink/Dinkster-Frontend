@@ -1665,6 +1665,7 @@ catalogTest('numeric union uses FLOAT editing in canvas and exposed AppView with
   const field = editor.locator('input')
   await expect(editor).toHaveAttribute('data-editor-mode', 'FLOAT')
   await expect(field).toHaveValue('25')
+  await page.screenshot({ path: testInfo.outputPath('numeric-union-exact-open.png'), animations: 'disabled' })
   await field.fill('23.976')
   await page.screenshot({ path: testInfo.outputPath('numeric-union-canvas.png'), animations: 'disabled' })
   await field.press('Enter')
