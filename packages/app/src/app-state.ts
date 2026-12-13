@@ -276,7 +276,7 @@ import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowRepl
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
 import { isAvailabilityProblem } from './availability-problems.js'
-import { comparisonCompile, fullScopeClosure, selectionExecutionScopes, type ComparisonCompileInput, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
+import { availabilityStands, comparisonCompile, fullScopeClosure, type AvailabilityStandsInput, selectionExecutionScopes, type ComparisonCompileInput, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
 export type { SelectionExecutionScopes } from './selection-execution-scopes.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
 import { parsePersistenceJson, persistenceJson, persistenceValuePrepared, persistedWorkflowDigest, persistedWorkflowDocument, withPersistenceSources } from './workflow-persistence-value.js'
@@ -4119,6 +4119,7 @@ export class AppState {
     }
     this.pendingComparisonCompiles.clear()
     this.comparisonCompileWorker.dispose()
+    this.availabilityStandsWorker.dispose()
     this.scopeClosureWorker.dispose()
     this.importGeometryWorker.dispose()
     this.replacementWorker.dispose()
@@ -5218,6 +5219,7 @@ export class AppState {
       watcher.unsubscribe()
       this.workflowDependenciesWorker.release(id)
       this.comparisonCompileWorker.release(id)
+      this.availabilityStandsWorker.release(id)
       this.scopeClosureWorker.release(id)
       const lineage = watcher.tab.store.doc.lineage
       if (![...live.values()].some((tab) => tab.store.doc.lineage === lineage)) {
@@ -12116,6 +12118,15 @@ export class AppState {
     timer?: ReturnType<typeof setTimeout> | undefined
   }>()
 
+  /** Whether the problems of nodes that cannot run are the same as for an earlier version of the workflow. */
+  private readonly availabilityStandsWorker = new WorkflowViewWorker<AvailabilityStandsInput, boolean>(
+    () => new Worker(new URL('./availability-stands-worker-entry.ts', import.meta.url), { type: 'module' }),
+    (input, read) => input.beforeEdit !== undefined && availabilityStands(input, input.beforeEdit, read),
+    () => { if (!this.disposed) this.comparisonCompilesChanged.update((version) => version + 1) },
+    { executionOnly: true },
+  )
+  private readonly availabilityDocumentTokens = new WeakMap<WorkflowDocument, number>()
+  private lastAvailabilityDocumentToken = 0
   private readonly availabilityPreviews = new WeakMap<Tab, {
     readonly document: WorkflowDocument
     readonly registry: SchemaRegistry
@@ -12141,6 +12152,24 @@ export class AppState {
         (sameExecutionDocument(cached.document, document) || workflowNodeTitlesOnlyChanged(cached.document, document))) {
       if (cached.document !== document) this.availabilityPreviews.set(tab, { ...cached, document })
       return cached.diagnostics
+    }
+    // After an edit a worker compiles only the wired parts that changed, and the last answer stands when they compile as before.
+    if (cached && cached.registry === registry && cached.connection === connection && cached.extensions === extensions &&
+        cached.facts === facts && cached.execution === execution && execution === undefined && typeof Worker !== 'undefined') {
+      const input = this.selectionScopesInput(tab, [], document)
+      if (!input) return undefined
+      const { nodeIds: _nodeIds, ...compileInput } = input
+      const backend = this.backendForTab(tab)
+      let token = this.availabilityDocumentTokens.get(cached.document)
+      if (token === undefined) this.availabilityDocumentTokens.set(cached.document, token = ++this.lastAvailabilityDocumentToken)
+      const snapshot = this.availabilityStandsWorker.snapshot(tab.id, { ...compileInput, beforeEdit: cached.document },
+        JSON.stringify([connection, registry.hash, extensions, compileInput.locale, backend.lookupGeneration.get(),
+          backend.fileFacts.generation.get(), tab.execution, token]), this.selectionScopesReads(tab))
+      if (snapshot.pending || snapshot.result === undefined) return undefined
+      if (snapshot.result) {
+        this.availabilityPreviews.set(tab, { ...cached, document })
+        return cached.diagnostics
+      }
     }
     const result = this.previewComparisonCompile(tab)
     if (result === undefined) return undefined

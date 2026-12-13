@@ -50,6 +50,8 @@ export interface SelectionScopesInput {
 }
 
 export type ComparisonCompileInput = Omit<SelectionScopesInput, 'nodeIds'>
+/** A workflow to compile, with an earlier version of it to compare against. */
+export type AvailabilityStandsInput = ComparisonCompileInput & { readonly beforeEdit?: WorkflowDocument }
 
 function workerCompileContext(input: ComparisonCompileInput, read?: (query: ViewRead) => unknown) {
   setLocale(input.locale)
