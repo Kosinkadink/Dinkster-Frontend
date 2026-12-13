@@ -53,6 +53,7 @@
 .activity-log-list:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .project-needs-content:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .project-import-results > .dinkster-page-load:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.dinkster-templates-main > .dinkster-page-load:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .widget-editor-host-ui-content:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .asset-quick-model-rows:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .asset-chooser-files .asset-model-rows:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
