@@ -1431,12 +1431,13 @@ it('keeps the chosen installation, starting contents and one project identity ac
   expect(document.querySelector('[data-testid="new-project-files"]')?.textContent).toBe('/configured/projects/my-film')
   button('Change')!.click()
   await settle()
+  document.querySelector<HTMLButtonElement>('dialog button[aria-label="Type a folder path"]')!.click()
   const folder = document.querySelector<HTMLInputElement>('dialog input')!
   folder.value = '/custom/My film files'
   folder.dispatchEvent(new Event('input', { bubbles: true }))
   folder.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
   await settle()
-  button('Choose this folder')!.click()
+  button('Choose "My film files"')!.click()
   await settle()
   document.querySelector<HTMLInputElement>('input[type="radio"][value="project"]')!.click()
   await settle()
@@ -2589,6 +2590,7 @@ it.each([
 
 it('checks Move destinations before starting and follows the original row through cancellation and completed relocation', async () => {
   vi.useFakeTimers()
+  vi.stubGlobal('dinksterDesktop', { fileCapabilities: async () => ({ nativeFolderChoice: true }), chooseDirectory: async () => '/mnt/fast' })
   const installation = { engine: 'main', name: 'Stable', folderName: 'Stable', locator: 'c'.repeat(32) }
   const movedLocator = 'f'.repeat(32)
   let plans = 0
@@ -2630,15 +2632,17 @@ it('checks Move destinations before starting and follows the original row throug
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Move to another folder')!.click()
     await vi.advanceTimersByTimeAsync(0)
-    const input = document.querySelector<HTMLInputElement>('dialog input')!
     const submit = () => document.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-    expect(input.value).toBe('')
-    expect(button('Choose folder')).toBeUndefined()
+    expect(document.querySelector('dialog input')).toBeNull()
+    expect(document.querySelector('dialog .dinkster-folder-value')?.textContent).toBe('No folder chosen')
+    expect(button('Choose folder')).toBeDefined()
     expect(button('Move')!.disabled).toBe(false)
     submit()
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Type or choose a folder.')
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Choose a folder.')
+    expect(document.activeElement).toBe(document.querySelector('dialog [aria-invalid="true"]'))
     expect(plans).toBe(0)
-    input.value = destination; input.dispatchEvent(new Event('input', { bubbles: true }))
+    button('Choose folder')!.click(); await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('dialog .dinkster-folder-value .dinkster-visually-hidden')?.textContent).toBe(destination)
     submit(); await vi.advanceTimersByTimeAsync(0)
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('This folder already exists. Choose a new one.')
     expect(document.body.textContent).not.toContain('PRIVATE_MOVE_PATH')
@@ -2914,15 +2918,15 @@ it('offers only the available native Move picker and appends the installation na
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Move to another folder')!.click()
     expect(button('Choose folder')).toBeUndefined()
     finishCapabilities({ nativeFolderChoice: true }); await settle()
-    const input = document.querySelector<HTMLInputElement>('dialog input')!
+    const path = () => document.querySelector('dialog .dinkster-folder-value .dinkster-visually-hidden')?.textContent ?? document.querySelector('dialog .dinkster-folder-value')?.textContent
     button('Choose folder')!.click(); await settle()
-    expect(input.value).toBe('')
+    expect(path()).toBe('No folder chosen')
     parent = '/mnt/new/'; button('Choose folder')!.click(); await settle()
-    expect(input.value).toBe('/mnt/new/Stable')
+    expect(path()).toBe('/mnt/new/Stable')
     parent = undefined; button('Choose folder')!.click(); await settle()
-    expect(input.value).toBe('/mnt/new/Stable')
+    expect(path()).toBe('/mnt/new/Stable')
     parent = 'D:\\Dinkster\\'; button('Choose folder')!.click(); await settle()
-    expect(input.value).toBe('D:\\Dinkster\\Stable')
+    expect(path()).toBe('D:\\Dinkster\\Stable')
     expect(document.querySelectorAll('dialog')).toHaveLength(1)
   } finally { dispose() }
 })
@@ -2943,20 +2947,20 @@ it('uses browser folder choices as Move parents and exact development sources wi
     await settle()
   }
   const choose = async (index: number, path?: string) => {
-    const field = [...document.querySelectorAll<HTMLInputElement>('form input')][index]!
+    const field = document.querySelector('dialog [aria-label="To"]') ?? [...document.querySelectorAll<HTMLInputElement>('form input')][index] ?? document.querySelector('.dinkster-folder-value')?.parentElement
     ;[...document.querySelectorAll<HTMLButtonElement>('button')].filter((node) => node.textContent === 'Choose folder')[index]!.click()
     await settle()
     const dialog = [...document.querySelectorAll('dialog')].at(-1)!
-    dialog.querySelector<HTMLInputElement>('input')!.focus()
     if (path === undefined) {
       ;[...dialog.querySelectorAll<HTMLButtonElement>('button')].find((node) => node.textContent === 'Cancel')!.click()
     } else {
+      dialog.querySelector<HTMLButtonElement>('button[aria-label="Type a folder path"]')!.click()
       const address = dialog.querySelector<HTMLInputElement>('input')!
       address.value = path
       address.dispatchEvent(new Event('input', { bubbles: true }))
       address.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
       await settle()
-      ;[...dialog.querySelectorAll<HTMLButtonElement>('button')].find((node) => node.textContent === 'Choose this folder')!.click()
+      ;[...dialog.querySelectorAll<HTMLButtonElement>('button')].find((node) => node.textContent === `Choose "${path.split('/').at(-1)}"`)!.click()
     }
     await settle()
     expect(document.activeElement).toBe(field)
@@ -2965,9 +2969,9 @@ it('uses browser folder choices as Move parents and exact development sources wi
     await settle()
     await menu('Move to another folder')
     await choose(0, '/work/moved')
-    expect(document.querySelector<HTMLInputElement>('dialog input')!.value).toBe('/work/moved/Stable')
+    expect(document.querySelector('dialog .dinkster-folder-value .dinkster-visually-hidden')?.textContent).toBe('/work/moved/Stable')
     await choose(0)
-    expect(document.querySelector<HTMLInputElement>('dialog input')!.value).toBe('/work/moved/Stable')
+    expect(document.querySelector('dialog .dinkster-folder-value .dinkster-visually-hidden')?.textContent).toBe('/work/moved/Stable')
     button('Cancel')!.click()
     await menu('Use development sources')
     await choose(0, '/work/engine')
@@ -2978,7 +2982,8 @@ it('uses browser folder choices as Move parents and exact development sources wi
     ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) => node.textContent === 'Folder')!.click()
     await choose(2, '/work/editor')
     await choose(0)
-    expect([...form.querySelectorAll<HTMLInputElement>('input')].map((input) => input.value)).toEqual(['/work/engine', '/work/custom-pack', '/work/editor'])
+    expect([...form.querySelectorAll<HTMLInputElement>('input')].map((input) => input.value)).toEqual(['/work/engine', '/work/custom-pack'])
+    expect(form.querySelector('.dinkster-folder-value .dinkster-visually-hidden')?.textContent).toBe('/work/editor')
     expect(posts).toEqual([])
   } finally { dispose() }
 })

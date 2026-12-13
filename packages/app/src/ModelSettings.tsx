@@ -18,7 +18,7 @@ import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
 import { ModelLicenseSettings } from './ModelLicenseSettings.js'
 import { createFolderChooser } from './ChooseFolder.js'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductReservedControl, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductPathInput, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput, useProductStrings } from '@dinkster/ui'
+import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductReservedControl, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductFolderPath, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput, useProductStrings } from '@dinkster/ui'
 import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 import { engineRead } from './engine-reads.js'
@@ -359,7 +359,7 @@ export function ModelSettings(props: {
         description={listed() ? recognised().length > 0 ? foundLine() : message('storagePanel.nothingRecognised') : editing() ? undefined : '\u00a0'}>
         {(attributes) => <div class="dinkster-actions" data-layout="input">
           <Show when={editing() && state()?.settings.locations.find((row) => row.id === editing())?.path === undefined && !path()}
-            fallback={<ProductPathInput {...attributes} value={path()} placeholder={message('storagePanel.noFolderChosen')} disabled={disabled()} onInput={(event) => enterPath(event.currentTarget.value)} />}>
+            fallback={<ProductFolderPath {...attributes} value={path()} />}>
             <span {...attributes}>{folderName(editing()!)}</span>
           </Show>
           <folderChooser.Control><SharedButton icon={Folder} disabled={disabled() || !folderChooser.available()} onClick={() => void choose()}>{message('storagePanel.choose')}</SharedButton></folderChooser.Control>

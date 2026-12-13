@@ -3110,7 +3110,7 @@
   "installations.move.chooseFolder": "选择文件夹",
   "installations.move.free": "{size} 可用",
   "installations.move.freeFailed": "无法检查可用空间",
-  "installations.move.empty-destination": "请输入或选择文件夹。",
+  "installations.move.empty-destination": "请选择文件夹。",
   "installations.move.destination-exists": "此文件夹已存在。请选择新文件夹。",
   "installations.move.parent-missing": "上级文件夹不存在。",
   "installations.move.insufficient-space": "空间不足。需要 {size}。",

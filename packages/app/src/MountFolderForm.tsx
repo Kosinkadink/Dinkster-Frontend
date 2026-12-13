@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'sol
 import Folder from 'lucide-solid/icons/folder'
 import X from 'lucide-solid/icons/x'
 import type { MountDescriptor, MountGrantOptions } from '@dinkster/client'
-import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductPathInput, ProductTextInput as SharedInput } from '@dinkster/ui'
+import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductFolderPath, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { createFolderChooser } from './ChooseFolder.js'
 import { ProductButton, ProductCheckbox, ProductTextInput } from './ProductControls.js'
@@ -20,7 +20,7 @@ type StatusMessage = { readonly key: string } | { readonly raw: string }
 /**
  * Folder grant form shared by the desktop management dialog and the
  * browser template gallery. The shared chooser uses the shell's native picker
- * or the backend's available folders; typed backend paths remain editable.
+ * or the backend's available folders.
  */
 export function MountFolderForm(props: {
   readonly connection: MountFolderConnection
@@ -121,33 +121,17 @@ export function MountFolderForm(props: {
         <label class="project-folder-shared"><ProductCheckbox checked={shared()} disabled={busy()} ariaLabel={message('projectFolders.shared')} onChange={setShared} />{message('projectFolders.shared')}</label>
         <p>{message('projectFolders.projectOnly')}</p>
       </div>
-      <Show when={folderChooser.ready()} fallback={
         <div class="desktop-management-actions">
+          <ProductFolderPath value={mountPath()} />
           <folderChooser.Action label={message('desktopManagement.folders.choose')} disabled={busy()} onClick={() => void choose()} />
-        </div>
-      }>
-      <Show when={folderChooser.available()} fallback={
-        <form class="desktop-mount-form desktop-mount-form-typed" onSubmit={(event) => { event.preventDefault(); void addMount() }}>
-          <label for="desktop-mount-path">{message('desktopManagement.folders.path')}</label>
-          <ProductTextInput id="desktop-mount-path" value={mountPath()} onInput={(event) => enterPath(event.currentTarget.value)} required />
-          <label for="desktop-mount-id">{message('desktopManagement.folders.mountName')}</label>
-          <ProductTextInput id="desktop-mount-id" value={mountId()} onInput={(event) => setMountId(event.currentTarget.value)} required />
-          <ProductButton icon={Folder} type="submit" variant="primary" disabled={busy() || !mountId().trim() || !mountPath().trim()}>{message('desktopManagement.folders.grant')}</ProductButton>
-        </form>
-      }>
-        <div class="desktop-management-actions">
-          <ProductButton icon={Folder} type="button" disabled={busy()} onClick={() => void choose()}>{message('desktopManagement.folders.choose')}</ProductButton>
         </div>
         <Show when={mountPath()}>
           <form class="desktop-mount-form" onSubmit={(event) => { event.preventDefault(); void addMount() }}>
             <label for="desktop-mount-id">{message('desktopManagement.folders.mountName')}</label>
             <ProductTextInput id="desktop-mount-id" value={mountId()} onInput={(event) => setMountId(event.currentTarget.value)} required />
-            <code>{mountPath()}</code>
             <ProductButton icon={Folder} type="submit" variant="primary" disabled={busy() || !mountId().trim()}>{message('desktopManagement.folders.grant')}</ProductButton>
           </form>
         </Show>
-      </Show>
-      </Show>
       <Show when={status()}>
         <p class="desktop-management-message" role="status">{statusText()}</p>
       </Show>
@@ -155,7 +139,7 @@ export function MountFolderForm(props: {
       <form class="dinkster-stack" onSubmit={(event) => { event.preventDefault(); void addMount() }}>
         <SharedField label={message('storagePanel.mountFolder')} error={status() && 'raw' in status()! ? statusText() : ''}>
           {(attributes) => <div class="dinkster-actions" data-layout="input">
-            <ProductPathInput {...attributes} value={mountPath()} disabled={busy()} required onInput={(event) => enterPath(event.currentTarget.value)} />
+            <ProductFolderPath {...attributes} value={mountPath()} />
             <folderChooser.Action label={message('desktopManagement.folders.choose')} disabled={busy()} onClick={() => void choose()} />
           </div>}
         </SharedField>

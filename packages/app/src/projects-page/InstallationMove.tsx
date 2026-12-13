@@ -4,7 +4,7 @@ import { formatByteSize } from '@dinkster/core'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import {
   ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductInlineProblem, ProductPanel,
-  ProductPath, ProductPathInput, ProductProjectSection,
+  ProductFolderPath, ProductPath, ProductProjectSection,
 } from '@dinkster/ui'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
@@ -31,7 +31,7 @@ export function InstallationMove(props: InstallationReference & {
   const [freeRetry, setFreeRetry] = createSignal(0)
   const [choosing, setChoosing] = createSignal(false)
   const folderChooser = createFolderChooser()
-  let input!: HTMLInputElement
+  let destinationField!: HTMLDivElement
   let disposed = false
   onCleanup(() => { disposed = true })
   const busy = () => props.jobs.changing() || choosing()
@@ -93,7 +93,7 @@ export function InstallationMove(props: InstallationReference & {
     finally {
       if (!disposed) {
         setChoosing(false)
-        input.focus()
+        destinationField.focus()
       }
     }
   }
@@ -102,7 +102,7 @@ export function InstallationMove(props: InstallationReference & {
     if (props.jobs.blocked()) { setError(message('installations.jobs.failed')); return }
     setInvalid(undefined)
     setError(undefined)
-    if (!destination().trim()) { setInvalid(message('installations.move.empty-destination')); input.focus(); return }
+    if (!destination().trim()) { setInvalid(message('installations.move.empty-destination')); destinationField.focus(); return }
     const started = await props.jobs.start({ operation: 'move', ...installationReference(props), destination: destination().trim() })
     if (disposed) return
     if (started) {
@@ -114,7 +114,7 @@ export function InstallationMove(props: InstallationReference & {
     const known = ['empty-destination', 'destination-exists', 'parent-missing', 'insufficient-space', 'inside-installation']
     if (known.includes(refusal.code) && (refusal.code !== 'insufficient-space' || typeof refusal.neededBytes === 'number')) {
       setInvalid(message(`installations.move.${refusal.code}`, { size: formatByteSize(refusal.neededBytes ?? 0) }))
-      input.focus()
+      destinationField.focus()
     } else setError(message('installations.move.failed'))
   }
   const sizeAside = () => sizeStatus() === 'pending'
@@ -135,8 +135,8 @@ export function InstallationMove(props: InstallationReference & {
           aside={sizeAside()}><Show when={props.root} fallback={props.folderName}>{(root) => <ProductPath value={root()} />}</Show></ProductProjectSection></ProductPanel>
         <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.move.to')}
           aside={freeAside()}>
-          <ProductField label="" error={invalid() ?? ''}>{(attributes) => <ProductPathInput {...attributes} aria-label={message('installations.move.to')}
-            ref={input} value={destination()} autofocus required readOnly={busy()} onInput={(event) => edit(event.currentTarget.value)} />}</ProductField>
+          <ProductField label="" error={invalid() ?? ''}>{(attributes) => <div {...attributes} ref={destinationField} tabIndex={-1} aria-label={message('installations.move.to')}>
+            <ProductFolderPath value={destination()} /></div>}</ProductField>
           <folderChooser.Action label={message('installations.move.chooseFolder')} disabled={busy()} onClick={() => { void choose() }} />
         </ProductProjectSection></ProductPanel>
       </form>

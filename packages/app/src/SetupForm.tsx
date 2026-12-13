@@ -5,7 +5,7 @@ import Cpu from 'lucide-solid/icons/cpu'
 import X from 'lucide-solid/icons/x'
 import Folder from 'lucide-solid/icons/folder'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
-import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPath, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented } from '@dinkster/ui'
+import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductFolderPath, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductProgress, ProductProjectHeader, ProductSegmented } from '@dinkster/ui'
 import { createFolderChooser } from './ChooseFolder.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { desktopBridge, type WslStatus } from './desktop-bridge.js'
@@ -103,8 +103,6 @@ export function SetupForm(props: {
     onCleanup(() => props.onStatusChange?.(undefined))
   })
   const folderChooser = createFolderChooser()
-  const [typedRoot, setTypedRoot] = createSignal<string>()
-  createEffect(() => setTypedRoot(setup.plan()?.root))
   const [folderBusy, setFolderBusy] = createSignal(false)
   const [folderError, setFolderError] = createSignal<string>()
   const problem = () => (setup.page.error() ? undefined : setup.error()?.message) ?? folderError() ?? setup.job()?.error?.message
@@ -271,19 +269,8 @@ export function SetupForm(props: {
           <ProductField label={message('setup.folder')} layout="responsive"
             description={isWsl() ? message('wsl.folderDescription') : canChange() && !busy() && (!folderChooser.ready() || folderChooser.available())
               ? <folderChooser.Action label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /> : undefined}>{(attributes) =>
-            <Show when={isWsl() || busy() || !canChange() || plan().root === undefined} fallback={
-            <ProductPathInput {...attributes} aria-label={message('setup.folder')} value={typedRoot() ?? plan().root!}
-              readOnly={folderChooser.available()}
-              onInput={(event) => setTypedRoot(event.currentTarget.value)}
-              onChange={(event) => {
-                const root = event.currentTarget.value.trim()
-                setTypedRoot(root)
-                if (!root || root === plan().root) return
-                setFolderBusy(true)
-                void replanRoot(root).finally(() => setFolderBusy(false))
-              }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
-            }><div id={attributes.id}><Show when={setupJobActive(setup.job()) ? setup.job()!.root : typedRoot() ?? plan().root}
-              fallback={setup.job()?.folderName ?? plan().folderName}>{(root) => <ProductPath value={root()} />}</Show></div></Show>
+            <div id={attributes.id}><Show when={setupJobActive(setup.job()) ? setup.job()!.root : plan().root}
+              fallback={setup.job()?.folderName ?? plan().folderName}>{(root) => <ProductFolderPath value={root()} />}</Show></div>
           }</ProductField>
           </Show>
           <Show when={host() === 'wsl' && preparation.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
@@ -345,7 +332,7 @@ export function SetupForm(props: {
               <>
                 <Show when={hostReady() && !busy() && (setup.error() || plan().refusal || canChange() && graphicsWarning() && repairable())}><ProductButton icon={RotateCw} onClick={checkAgain}>{message('setup.retry')}</ProductButton></Show>
                 <Show when={hostReady() && !busy() && canChange() && !plan().variant && !plan().refusal && cpuChoice()}>{(cpu) => <ProductButton icon={Cpu} onClick={() => { void setup.refresh({ ...destinationQuery(), channel: plan().channel, variant: cpu().variant }) }}>{message('setup.useCpu')}</ProductButton>}</Show>
-                <Show when={hostReady() && setup.canStart() && !busy() && typedRoot() === plan().root}><ProductButton icon={Wrench} intent="add" fill="solid" onClick={() => { if (hostReady()) void setup.start() }}>{message('setup.start')}</ProductButton></Show>
+                <Show when={hostReady() && setup.canStart() && !busy()}><ProductButton icon={Wrench} intent="add" fill="solid" onClick={() => { if (hostReady()) void setup.start() }}>{message('setup.start')}</ProductButton></Show>
               </>
             }><Show when={!setup.changing() && setup.job()?.state !== 'cancelling'}><ProductButton icon={X} onClick={() => void setup.cancel()}>{message('setup.cancel')}</ProductButton></Show></Show>
           </div>

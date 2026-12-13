@@ -59,7 +59,7 @@ describe('exact asset location actions', () => {
     } finally { dispose() }
   })
 
-  it.each([true, false])('adds a storage mount using browser choice or a typed path with places available: %s', async (available) => {
+  it.each([true, false])('adds a storage mount only through an available folder choice: %s', async (available) => {
     vi.stubGlobal('fetch', async (url: string) => new Response(JSON.stringify(url.includes('/folders/places')
       ? { places: available ? [{ kind: 'home', name: 'Home', path: '/home/user', freeBytes: null }] : [] }
       : { path: '/data/models', parent: '/data', folders: [] })))
@@ -73,27 +73,28 @@ describe('exact asset location actions', () => {
       if (available) {
         await vi.waitFor(() => expect(button('Choose folder')).toBeDefined())
         button('Choose folder')!.click()
-        await vi.waitFor(() => expect(button('Choose this folder')?.disabled).toBe(false))
+        await vi.waitFor(() => expect(button('Choose "models"')?.disabled).toBe(false))
         expect(button('Add mount')!.getAttribute('aria-busy')).not.toBe('true')
         ;[...document.querySelectorAll('dialog button')].find((node) => node.textContent === 'Cancel')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
         await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
-        expect(root.querySelector<HTMLInputElement>('input')!.value).toBe('')
+        expect(root.querySelector('.dinkster-folder-value')?.textContent).toBe('No folder chosen')
         expect(button('Add mount')!.getAttribute('aria-busy')).not.toBe('true')
         expect(addMount).not.toHaveBeenCalled()
         await vi.waitFor(() => expect(button('Choose folder')!.disabled).toBe(false))
         button('Choose folder')!.click()
-        await vi.waitFor(() => expect(button('Choose this folder')?.disabled).toBe(false))
-        button('Choose this folder')!.click()
+        await vi.waitFor(() => expect(button('Choose "models"')?.disabled).toBe(false))
+        button('Choose "models"')!.click()
         await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
         expect(button('Add mount')!.getAttribute('aria-busy')).not.toBe('true')
       } else {
         await vi.waitFor(() => expect(root.querySelector('input')).not.toBeNull())
         expect(button('Choose folder')).toBeUndefined()
-        const input = root.querySelector<HTMLInputElement>('input')!
-        input.value = '/data/models'
-        input.dispatchEvent(new Event('input', { bubbles: true }))
+        expect(root.querySelector('.dinkster-folder-value')?.textContent).toBe('No folder chosen')
+        expect(button('Add mount')!.disabled).toBe(true)
+        expect(addMount).not.toHaveBeenCalled()
+        return
       }
-      await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>('input')!.value).toBe('/data/models'))
+      await vi.waitFor(() => expect(root.querySelector('.dinkster-folder-value .dinkster-visually-hidden')?.textContent).toBe('/data/models'))
       root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
       await vi.waitFor(() => expect(addMount).toHaveBeenCalledWith('models', '/data/models', 'readwrite', expect.objectContaining({ shared: false })))
       expect(button('Add mount')!.getAttribute('aria-busy')).toBe('true')

@@ -3117,7 +3117,7 @@
   "installations.move.chooseFolder": "Choose folder",
   "installations.move.free": "{size} free",
   "installations.move.freeFailed": "Could not check free space",
-  "installations.move.empty-destination": "Type or choose a folder.",
+  "installations.move.empty-destination": "Choose a folder.",
   "installations.move.destination-exists": "This folder already exists. Choose a new one.",
   "installations.move.parent-missing": "The folder above this one does not exist.",
   "installations.move.insufficient-space": "Not enough room. {size} needed.",

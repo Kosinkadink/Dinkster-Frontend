@@ -773,7 +773,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-folder-value { display: flex; align-items: center; gap: var(--dinkster-space-8); min-width: 0; min-height: var(--dinkster-control-compact-height); }
 .dinkster-actions > .dinkster-folder-value { flex: 1; }
 .dinkster-folder-value > .dinkster-icon { flex: none; color: var(--dinkster-text-secondary); }
-.dinkster-folder-value > .dinkster-path { flex: 1; }
+.dinkster-folder-value > .dinkster-path { flex: 1; width: 0; }
 .dinkster-folder-surface > .dinkster-field-error { grid-row: 2; margin-top: var(--dinkster-space-8); }
 .dinkster-folder-list { grid-row: 3; min-height: 0; overflow: auto; margin-top: var(--dinkster-space-8); padding: var(--dinkster-space-8); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-quiet); }
 .dinkster-folder-list:focus-visible { outline: none; }

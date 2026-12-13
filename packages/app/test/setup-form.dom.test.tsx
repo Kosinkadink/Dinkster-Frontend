@@ -130,7 +130,7 @@ it.each([false, true])('prepares WSL and retains its native-owned destination an
   expect(button('Set up').disabled).toBe(false)
   choose('windows')
   await vi.advanceTimersByTimeAsync(0)
-  expect(document.querySelector<HTMLInputElement>('[aria-label="Install to"]')!.value).toBe(plan.root)
+  expect(document.querySelector('.setup-facts .dinkster-folder-value .dinkster-visually-hidden')?.textContent).toBe(plan.root)
   choose('wsl')
   await vi.advanceTimersByTimeAsync(0)
   expect(button('Set up')).toBeUndefined()
@@ -904,7 +904,7 @@ it('uses the Desktop native picker and reviews the returned folder before starti
   expect(fetch).toHaveBeenCalledTimes(2)
 })
 
-it.each([true, false])('reviews a browser folder choice or a typed root when places are available: %s', async (available) => {
+it.each([true, false])('reviews a browser folder choice and keeps the default when places are unavailable: %s', async (available) => {
   vi.useFakeTimers()
   vi.stubGlobal('fetch', async (url: string) => {
     if (url.endsWith('/folders/places')) return answer({ places: available ? [{ kind: 'home', name: 'Home', path: '/home/user', freeBytes: null }] : [] })
@@ -917,21 +917,14 @@ it.each([true, false])('reviews a browser folder choice or a typed root when pla
   if (available) {
     button('Choose another folder').click()
     await vi.advanceTimersByTimeAsync(0)
-    button('Choose this folder').click()
+    button('Choose "selected"').click()
   } else {
     expect(button('Choose another folder')).toBeUndefined()
-    const input = document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')!
-    input.value = ''
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(button('Set up')).toBeUndefined()
-    input.value = '/home/user/selected'
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(button('Set up')).toBeUndefined()
-    input.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(document.querySelector('input[aria-label="Install to"]')).toBeNull()
   }
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('dialog')).toBeNull()
   if (available) expect(document.querySelector('.setup-facts')?.textContent).toContain('/home/user/selected')
-  else expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')!.value).toBe('/home/user/selected')
+  else expect(document.querySelector('.setup-facts .dinkster-folder-value .dinkster-visually-hidden')?.textContent).toBe(plan.root)
   expect(button('Set up').disabled).toBe(false)
 })

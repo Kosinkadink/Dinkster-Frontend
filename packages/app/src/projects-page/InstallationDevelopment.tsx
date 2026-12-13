@@ -5,7 +5,7 @@ import Folder from 'lucide-solid/icons/folder'
 import Hammer from 'lucide-solid/icons/hammer'
 import {
   ProductButton, ProductErrorBanner, ProductField, ProductFieldError, ProductIconButton, ProductInlineProblem, ProductPanel,
-  ProductPathInput, ProductProjectHeader, ProductProjectSection, ProductSelect,
+  ProductFolderPath, ProductPathInput, ProductProjectHeader, ProductProjectSection, ProductSelect,
   ProductSwitch,
   createPageLoad, retainedPageRead,
 } from '@dinkster/ui'
@@ -41,8 +41,9 @@ function SourceFields(props: {
   const address = createMemo(() => props.value.location.trim())
   const refs = createPageLoad<{ readonly refs: readonly string[]; readonly defaultBranch: string | null } | undefined>()
   const [refsRetry, setRefsRetry] = createSignal(0)
-  let input!: HTMLInputElement
-  onMount(() => { if (props.autofocus) input.focus() })
+  let input: HTMLInputElement | undefined
+  let field!: HTMLDivElement
+  onMount(() => { if (props.autofocus) (input ?? field).focus() })
   createEffect(() => {
     const location = address()
     const sourceKind = kind()
@@ -87,9 +88,9 @@ function SourceFields(props: {
             disabled={props.busy} onClick={async () => {
               try {
                 const chosen = await props.onChoose(props.value.location)
-                if (chosen && input.isConnected) changeLocation(chosen)
+                if (chosen && field.isConnected) changeLocation(chosen)
               } finally {
-                if (input.isConnected) input.focus()
+                if (field.isConnected) (props.kind === 'folder' ? field : input ?? field).focus()
               }
             }} />
           <Show when={props.liveLabel && props.value.location.trim()}>
@@ -103,9 +104,9 @@ function SourceFields(props: {
         <Show when={props.errors[`${props.prefix}.live`]}>{(error) => <ProductFieldError>{error()}</ProductFieldError>}</Show>
       </div> : undefined}>{(attributes) =>
       <div class="dinkster-row-main">
-      <div class="dinkster-row-copy"><ProductPathInput {...attributes} aria-label={label() || message('installations.development.source')} ref={input} value={props.value.location} readOnly={props.busy}
+      <div class="dinkster-row-copy" ref={field} tabIndex={-1}><Show when={props.kind === 'folder'} fallback={<ProductPathInput {...attributes} aria-label={label() || message('installations.development.source')} ref={(element) => { input = element }} value={props.value.location} readOnly={props.busy}
         placeholder={props.kind ? undefined : message('installations.development.placeholder')}
-        onInput={(event) => changeLocation(event.currentTarget.value)} /></div>
+        onInput={(event) => changeLocation(event.currentTarget.value)} />}><ProductFolderPath {...attributes} value={props.value.location} /></Show></div>
       <Show when={props.onRemove}><ProductIconButton label={message('installations.development.removePack')} icon={X} disabled={props.busy}
         onClick={() => props.onRemove?.()} /></Show>
       </div>

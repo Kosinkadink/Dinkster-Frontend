@@ -522,15 +522,9 @@ it('waits for folder capability before publishing grant controls and distinguish
   expect(button('Choose folder')).toBeUndefined()
   expect(document.querySelector('#desktop-mount-path')).toBeNull()
   pending.shift()!.resolve(Response.json({ places: [] }))
-  await vi.waitFor(() =>
-    expect(document.querySelector('#desktop-mount-path')).not.toBeNull(),
-  )
-  const path = document.querySelector<HTMLInputElement>('#desktop-mount-path')!
-  path.value = '/typed/models'
-  path.dispatchEvent(new Event('input', { bubbles: true }))
-  expect(
-    document.querySelector<HTMLInputElement>('#desktop-mount-id')!.value,
-  ).toBe('models')
+  await vi.waitFor(() => expect(document.body.textContent).not.toContain('Checking folders...'))
+  expect(document.querySelector('#desktop-mount-path')).toBeNull()
+  expect(button('Grant folder')).toBeUndefined()
   expect(button('Choose folder')).toBeUndefined()
 
   setBackend('/failure')

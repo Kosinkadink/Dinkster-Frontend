@@ -59,10 +59,18 @@ export class ProductFolderError extends Error {
 export function ProductFolderPath(props: {
   readonly value: string
   readonly id?: string
+  readonly 'aria-describedby'?: string | undefined
+  readonly 'aria-invalid'?: 'true' | undefined
 }) {
   const strings = useProductStrings()
   return (
-    <div id={props.id} class="dinkster-folder-value">
+    <div
+      id={props.id}
+      class="dinkster-folder-value"
+      tabIndex={-1}
+      aria-describedby={props['aria-describedby']}
+      aria-invalid={props['aria-invalid']}
+    >
       <Show
         when={props.value}
         fallback={

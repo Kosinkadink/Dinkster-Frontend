@@ -1,12 +1,25 @@
 import { render } from 'solid-js/web'
 import { createSignal, Show, type ComponentProps } from 'solid-js'
 import { createSignal as createCoreSignal } from '@dinkster/core'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ModelFolderInspection, ModelSettingsState } from '@dinkster/client'
 import { ModelSettings } from '../src/ModelSettings.js'
 import { LibraryStorageSettings } from '../src/LibraryStorageSettings.js'
 
+let selectedFolder: string | undefined
+beforeEach(() => {
+  selectedFolder = undefined
+  window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: false }), chooseDirectory: async () => selectedFolder }
+})
 afterEach(() => { document.body.replaceChildren(); delete window.dinksterDesktop; vi.restoreAllMocks() })
+
+const chooseFolder = async (root: ParentNode, path: string) => {
+  selectedFolder = path
+  const button = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Choose')!
+  await vi.waitFor(() => expect(button()?.disabled).toBe(false))
+  button().click()
+  await vi.waitFor(() => expect(root.querySelector('.dinkster-folder-value .dinkster-visually-hidden')?.textContent).toBe(path))
+}
 
 const initial: ModelSettingsState = {
   settings: { version: 1, downloadLocation: null, locations: [
@@ -116,20 +129,20 @@ it('edits access explicitly, preserves the shared visibility, and ignores cancel
   const root = document.createElement('div'); document.body.append(root)
   const dispose = render(() => <ModelSettings variant="storage" connection={connection} backendUrl="" editLocation="studio" />, root)
   const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === text)!
-  const path = () => root.querySelector<HTMLInputElement>('input')!
+  const path = () => root.querySelector('.dinkster-folder-value .dinkster-visually-hidden')?.textContent
   const downloads = () => root.querySelector<HTMLButtonElement>('[aria-label="Download new models into this folder"]')!
   try {
-    await vi.waitFor(() => expect(path()?.value).toBe('/existing/checkpoints'))
+    await vi.waitFor(() => expect(path()).toBe('/existing/checkpoints'))
     expect(button('Choose').disabled).toBe(true)
     finishCapabilities({ nativeFolderChoice: true, reveal: false })
     await vi.waitFor(() => expect(button('Choose').disabled).toBe(false))
-    expect(path().value).toBe('/existing/checkpoints')
+    expect(path()).toBe('/existing/checkpoints')
     button('Choose').click()
     await vi.waitFor(() => expect(button('Choose').disabled).toBe(false))
-    expect(path().value).toBe('/existing/checkpoints')
+    expect(path()).toBe('/existing/checkpoints')
     selected = '/second/checkpoints'
     button('Choose').click()
-    await vi.waitFor(() => expect(path().value).toBe('/second/checkpoints'))
+    await vi.waitFor(() => expect(path()).toBe('/second/checkpoints'))
     downloads().click()
     button('Save model folder').click()
     await vi.waitFor(() => expect(state.settings.downloadLocation).toBe('studio'))
@@ -172,17 +185,15 @@ it('keeps an open visibility choice across a refresh and refuses a stale edit wi
   const disposePage = render(() => <ModelSettings variant="storage" connection={connection} editLocation="studio" />, page)
   const save = () => [...page.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Save model folder')!
   try {
-    await vi.waitFor(() => expect(page.querySelector<HTMLInputElement>('input')?.value).toBe('/existing/checkpoints'))
-    const draft = page.querySelector<HTMLInputElement>('input')!
-    draft.value = '/edited/checkpoints'
-    draft.dispatchEvent(new Event('input', { bubbles: true }))
+    await vi.waitFor(() => expect(page.textContent).toContain('/existing/checkpoints'))
+    await chooseFolder(page, '/edited/checkpoints')
     state = { ...state, revision: 'changed-elsewhere' }
     for (const callback of notify) callback()
     await vi.waitFor(() => expect(page.querySelector('[aria-busy="true"]')).toBeNull())
     save().click()
     await vi.waitFor(() => expect(page.textContent).toContain('changed while you were editing'))
     expect(saves).toBe(0)
-    expect(page.querySelector<HTMLInputElement>('input')!.value).toBe('/edited/checkpoints')
+    expect(page.querySelector('.dinkster-folder-value .dinkster-visually-hidden')?.textContent).toBe('/edited/checkpoints')
   } finally { disposePage() }
 })
 
@@ -203,19 +214,16 @@ it('edits a Storage model folder with the Add form and keeps the stored name, ki
   const cancel = vi.fn()
   const root = document.createElement('div'); document.body.append(root)
   const dispose = render(() => <ModelSettings variant="storage" connection={connection} editLocation="studio" onCancel={cancel} />, root)
-  const folder = () => root.querySelector<HTMLInputElement>('input')!
+  const folder = () => root.querySelector('.dinkster-folder-value .dinkster-visually-hidden')?.textContent
   const save = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Save model folder')!
-  const type = (value: string) => { folder().value = value; folder().dispatchEvent(new Event('input', { bubbles: true })) }
   try {
-    await vi.waitFor(() => expect(folder()?.value).toBe('/existing/checkpoints'))
-    expect(root.querySelectorAll('input')).toHaveLength(1)
+    await vi.waitFor(() => expect(folder()).toBe('/existing/checkpoints'))
+    expect(root.querySelectorAll('input')).toHaveLength(0)
     expect(root.textContent).not.toContain('model/checkpoint')
     expect(root.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('true')
     save().click()
     expect(cancel).toHaveBeenCalledTimes(1)
-    type(' ')
-    expect(save().disabled).toBe(true)
-    type('/moved/checkpoints')
+    await chooseFolder(root, '/moved/checkpoints')
     expect(save().disabled).toBe(false)
     save().click()
     await vi.waitFor(() => expect(writes).toHaveLength(1))
@@ -250,20 +258,19 @@ it('reads a folder before adding it: names what it holds, asks what the files ar
   const dispose = render(() => <ModelSettings variant="storage" connection={connection} onChanged={changed} />, root)
   const field = (label: string) => root.querySelector<HTMLInputElement>(`#${[...root.querySelectorAll('label')].find((row) => row.textContent === label)!.htmlFor}`)!
   const add = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Add folder')!
-  const choose = (path: string) => { field('Folder').value = path; field('Folder').dispatchEvent(new Event('input', { bubbles: true })) }
   try {
     await vi.waitFor(() => expect(add()).toBeDefined())
     expect(add().disabled).toBe(true)
     expect(root.textContent).not.toContain('pack sandboxing')
-    choose('/library/models')
+    await chooseFolder(root, '/library/models')
     await vi.waitFor(() => expect(root.textContent).toContain('Found inside: checkpoints, loras, vae, and 2 more'))
     expect(field('Name').value).toBe('models')
     expect(root.textContent).not.toContain('The files in it are')
     expect(add().disabled).toBe(false)
-    choose('/locked')
+    await chooseFolder(root, '/locked')
     await vi.waitFor(() => expect(root.textContent).toContain('This folder cannot be read.'))
     expect(add().disabled).toBe(true)
-    choose('/library/My LoRAs')
+    await chooseFolder(root, '/library/My LoRAs')
     await vi.waitFor(() => expect(root.textContent).toContain('No model folders were recognised inside.'))
     expect(field('Name').value).toBe('my-loras')
     expect(add().disabled).toBe(true)
