@@ -11584,7 +11584,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               ...(source.rendition === 'video' ? { fallbackSrc: `${url}/video`,
                 inspection: fileVideoInspection({ ...facts, width: media.width, height: media.height,
                   ...(media.fps === undefined ? {} : { fps: media.fps }),
-                  ...(count === undefined ? {} : { frames: count }), ...(duration === undefined ? {} : { duration }) }, { url: renditionUrl }),
+                  ...(count === undefined ? {} : { frames: count }), ...(duration === undefined ? {} : { duration }) }, { url: renditionUrl,
+                  onRefresh: (listener) => {
+                    const principal = backend.connection.principalGeneration.get()
+                    const refresh = () => {
+                      if (!pictureAbort?.signal.aborted && identity === pictureIdentity
+                        && principal === backend.connection.principalGeneration.get()
+                        && backend.connection.status.get() === 'connected') listener()
+                    }
+                    const stops = [backend.connection.status.subscribe(refresh),
+                      backend.connection.onMountsChanged(refresh), backend.connection.onLibraryChanged(refresh),
+                      backend.supervisor.subscribe((status) => {
+                        if (status?.state === 'ready' && !status.progress && !status.libraryPause) refresh()
+                      })]
+                    return () => { for (const stop of stops) stop() }
+                  } }),
                 resolvePlayback: async (signal: AbortSignal) => {
                   const response = await fetch(renditionUrl, { signal })
                   if (!response.ok) throw new Error(`Incoming video request failed (${response.status})`)
