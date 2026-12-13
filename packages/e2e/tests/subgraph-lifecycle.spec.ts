@@ -860,7 +860,7 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
   const ids = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.source?.nodeId === 'a').map((node) => node.id))
   const select = async (nodeIds: string[]) => {
-    await page.getByTestId('graph-canvas').click({ position: { x: 900, y: 700 } })
+    await page.getByTestId('graph-canvas').click({ position: { x: 20, y: 400 } })
     for (const [index, id] of nodeIds.entries()) {
       const point = await page.evaluate((id) => {
         const renderer = window.__dinksterTest!.renderer!
