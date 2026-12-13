@@ -143,7 +143,7 @@ import { findUpstreamSetting } from '../upstream-settings.js'
 import { fileTapOutput } from '../schema/type-relations.js'
 import { activeLocale } from '../i18n/index.js'
 import { noteWork, uncounted } from '../work-counts.js'
-import { documentOfParts, samePart, workflowPartsWith, type WorkflowPart } from './workflow-parts.js'
+import { documentOfParts, samePart, workflowPartsFromPrior, workflowPartsWith, type KeptWorkflowParts, type WorkflowPart } from './workflow-parts.js'
 
 // ---------------------------------------------------------------------------
 // Schema resolution over a document (backend types + '#<defId>' boundaries)
@@ -233,6 +233,12 @@ interface KeptFedPart {
  * elsewhere leaves a part's answer standing, and an edit inside one walks
  * that part alone.
  */
+interface KeptPrimitiveParts {
+  readonly kept: KeptWorkflowParts
+  readonly catalogTypes: ReadonlyMap<string, NodeSchema | undefined>
+}
+const primitivePartsByGraphs = new WeakMap<WorkflowDocument['graphs'], KeptPrimitiveParts>()
+const recentPrimitiveGraphs: WeakRef<WorkflowDocument['graphs']>[] = []
 const fedFieldsByFirstNode = new WeakMap<NodeData, KeptFedPart[]>()
 const fedConsumers = new WeakMap<ReturnType<typeof occurrenceTypeSolver>, WeakMap<SchemaResolver, readonly FedConsumer[]>>()
 const primitiveSchemas = new WeakMap<NodeSchema, boolean>()
@@ -282,11 +288,56 @@ export function documentPrimitiveResolver(
     const locale = activeLocale.get().tag
     const typeAcceptance = base.typeAcceptance?.()
     const primitives = new Set<string>()
-    const parts = workflowPartsWith(doc, (def, node) => {
-      if (!isPrimitiveSchema(resolve(node.type))) return false
-      if (comparingFedFields) primitives.add(JSON.stringify([def.id, node.id]))
-      return true
-    })
+    const parts = (() => {
+      const sameCatalog = (types: ReadonlyMap<string, NodeSchema | undefined>): boolean =>
+        [...types].every(([type, schema]) => base(type) === schema)
+      const direct = primitivePartsByGraphs.get(doc.graphs)
+      if (direct !== undefined && sameCatalog(direct.catalogTypes)) return direct.kept.parts
+      let priorGraphs: WorkflowDocument['graphs'] | undefined
+      let priorKept: KeptPrimitiveParts | undefined
+      for (let i = recentPrimitiveGraphs.length - 1; i >= 0; i--) {
+        const candidate = recentPrimitiveGraphs[i]!.deref()
+        if (candidate === undefined) { recentPrimitiveGraphs.splice(i, 1); continue }
+        const entry = primitivePartsByGraphs.get(candidate)
+        if (entry !== undefined && sameCatalog(entry.catalogTypes)) {
+          priorGraphs = candidate
+          priorKept = entry
+          break
+        }
+      }
+      const catalogTypes = new Map<string, NodeSchema | undefined>(priorKept?.catalogTypes)
+      const wanted = (_def: GraphDef, node: NodeData): boolean => {
+        if (subgraphDefIdOf(node.type) === undefined) catalogTypes.set(node.type, base(node.type))
+        return isPrimitiveSchema(resolve(node.type))
+      }
+      const kept = workflowPartsFromPrior(doc, priorGraphs, priorKept?.kept, wanted)
+      if (kept.nodeOnly !== true) {
+        for (const def of Object.values(doc.graphs)) {
+          if (priorGraphs?.[def.id] === def) continue
+          for (const node of Object.values(def.nodes)) {
+            if (subgraphDefIdOf(node.type) === undefined && !catalogTypes.has(node.type)) {
+              catalogTypes.set(node.type, base(node.type))
+            }
+          }
+        }
+      }
+      primitivePartsByGraphs.set(doc.graphs, { kept, catalogTypes })
+      if (!recentPrimitiveGraphs.some((ref) => ref.deref() === doc.graphs)) {
+        if (recentPrimitiveGraphs.length >= 8) recentPrimitiveGraphs.shift()
+        recentPrimitiveGraphs.push(new WeakRef(doc.graphs))
+      }
+      return kept.parts
+    })()
+    if (comparingFedFields) {
+      const freshParts = uncounted(() => workflowPartsWith(doc, (def, node) => {
+        if (!isPrimitiveSchema(resolve(node.type))) return false
+        primitives.add(JSON.stringify([def.id, node.id]))
+        return true
+      }))
+      if (parts.length !== freshParts.length || parts.some((part, index) => !samePart(part, freshParts[index]!))) {
+        throw new Error('Kept primitive parts differ from fresh workflow parts')
+      }
+    }
     const standing = new Map<FedFieldsAsked, boolean>()
     const stands = (asked: FedFieldsAsked): boolean => {
       let known = standing.get(asked)
