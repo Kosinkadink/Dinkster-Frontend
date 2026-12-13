@@ -131,6 +131,7 @@ import { ModelDownloadsGallery } from './model-downloads.js'
 import { EngineStatesGallery } from './engine-states.js'
 import { PageTabsGallery } from './page-tabs.js'
 import { SearchGallery } from './search.js'
+import { SuggestionsGallery } from './suggestions.js'
 import { BoardGallery } from './board.js'
 import { BoardCardsGallery } from './board-cards.js'
 import { BoardResultsGallery } from './board-results.js'
@@ -332,6 +333,8 @@ function Gallery() {
             ? 'Scrollbars'
             : route() === '#search-field'
             ? 'Search field'
+            : route() === '#suggestions'
+            ? 'Text suggestions'
             : route() === '#message-names'
             ? 'Names in messages'
             : route() === '#refusals'
@@ -778,6 +781,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#search'}>
               <SearchGallery />
+            </Match>
+            <Match when={route() === '#suggestions'}>
+              <SuggestionsGallery />
             </Match>
             <Match when={route() === '#board'}>
               <BoardGallery />
