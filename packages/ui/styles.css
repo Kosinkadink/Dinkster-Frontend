@@ -700,6 +700,7 @@ button.dinkster-row-main { cursor: pointer; }
 [data-message-row][data-actions-below='true'] > [data-message-copy] { flex-basis: 100%; text-wrap: wrap; }
 [data-message-row][data-actions-below='true']:has(> .dinkster-icon) > [data-message-copy] { flex-basis: calc(100% - var(--dinkster-icon-size) - var(--dinkster-space-8)); }
 [data-message-row][data-actions-below='true'] > [data-message-actions] { flex-basis: 100%; }
+.dinkster-message[data-recovery][data-actions-below='true']:not([data-message-measuring]) > [data-message-actions] > .dinkster-button { min-width: 0; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
 [data-message-measuring] { position: fixed !important; left: -10000px; top: 0; visibility: hidden; pointer-events: none; flex-wrap: nowrap !important; max-width: none; }
 [data-message-measuring] > [data-message-copy] { flex: 1 !important; text-wrap: wrap; }
 [data-message-measuring] > [data-message-actions] { flex: none !important; flex-wrap: nowrap; width: max-content; max-width: none; }
