@@ -52,6 +52,11 @@
 .execution-log-list:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .dinkster-search-section-rows:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .dinkster-select-list > [role='listbox']:has(~ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.dinkster-scrollbar-example-list:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.dinkster-folder-list:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.dinkster-toast-list:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.dinkster-model-download-list:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.dinkster-text-list-rows:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .markdown-editor-preview:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .runtime-setting-metadata code:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])) { padding-right: var(--dinkster-scrollbar-size); }
 :root[data-shell-topbar] { scroll-padding-top: calc(var(--dinkster-top-bar-height) + var(--dinkster-space-16)); }
@@ -1747,6 +1752,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-examples { display: flex; flex-wrap: wrap; align-items: start; gap: var(--dinkster-space-24); contain: inline-size; }
 /* As wide as its picture, so a long caption wraps under it; wider than the column, it scrolls inside itself, never the page. */
 .dinkster-canvas-example { display: grid; grid-template-columns: min-content; gap: var(--dinkster-space-8); width: min-content; max-width: 100%; margin: 0; overflow-x: auto; }
+.dinkster-canvas-example:has(+ .dinkster-scrollbar + .dinkster-scrollbar[data-axis='x']:not([hidden])) { padding-bottom: var(--dinkster-scrollbar-size); }
 .dinkster-canvas-example-side.dinkster-canvas-field-side { position: static; }
 .dinkster-automatic-fixes-example { width: min(900px, 100%); grid-template-columns: minmax(0, 1fr); }
 .dinkster-problem-fixes-example { width: min(var(--dinkster-fixes-review-width), 100%); grid-template-columns: minmax(0, 1fr); }

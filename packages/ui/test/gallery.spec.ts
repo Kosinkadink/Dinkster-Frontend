@@ -571,6 +571,10 @@ test('the drawn scrollbar replaces the browser bar, follows scrolling, drags and
   const listBox = (await list.boundingBox())!
   expect(track.x + track.width).toBeCloseTo(listBox.x + listBox.width - 1, 0)
   expect(track.width).toBe(8)
+  const row = list.locator('li').first()
+  await row.hover()
+  const rowBox = (await row.boundingBox())!
+  expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(track.x)
 
   await list.evaluate((element) => { element.scrollTop = (element.scrollHeight - element.clientHeight) / 2 })
   await expect.poll(async () => (await thumb.boundingBox())!.y - track.y).toBeCloseTo((track.height - (await thumb.boundingBox())!.height) / 2, 0)
@@ -2426,6 +2430,14 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   await expect(page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes')).toBeInViewport()
   await page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes').click()
   await expect(page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes')).toHaveAttribute('aria-checked', 'false')
+
+  await page.setViewportSize({ width: 390, height: 900 })
+  const figure = page.getByTestId('canvas-chrome-run-off')
+  await figure.scrollIntoViewIfNeeded()
+  const rail = page.locator('[data-testid="canvas-chrome-run-off"] ~ .dinkster-scrollbar[data-axis="x"]').first()
+  await expect(rail).toBeVisible()
+  const caption = (await figure.locator('figcaption').boundingBox())!
+  expect(caption.y + caption.height).toBeLessThanOrEqual((await rail.boundingBox())!.y)
 })
 
 test('product resize handles retain content, axes and CSS limits with pointer and keyboard', async ({ page }) => {
