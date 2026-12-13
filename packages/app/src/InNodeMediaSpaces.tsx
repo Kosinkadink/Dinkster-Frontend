@@ -240,7 +240,7 @@ export function TrimSpace(props: MediaSpaceProps) {
         onMove={(from, to, preview) => {
           video.transport.pause()
           const step = frames() ? 1 : 0.01
-          setDraft({ start: roundHalfUp(from / step) * step, end: roundHalfUp(to / step) * step })
+          setDraft({ start: Number((roundHalfUp(from / step) * step).toFixed(2)), end: Number((roundHalfUp(to / step) * step).toFixed(2)) })
           seek(preview)
         }} onEnd={(cancelled) => {
           const moved = draft()
