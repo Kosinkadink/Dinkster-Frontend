@@ -656,7 +656,7 @@ const positioned = (count: string, items: readonly string[]): string[] =>
 const fmt = (v: unknown): string =>
   typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '.0')) : String(v ?? '')
 
-/** FLOAT compact text shows the stored value, with one decimal for whole values. */
+/** FLOAT compact text follows field precision, with one decimal for whole values. */
 export function formatCompactFloat(value: number, spec: WidgetSpec): string {
   return formatWidgetDisplayValue(value, spec)
 }

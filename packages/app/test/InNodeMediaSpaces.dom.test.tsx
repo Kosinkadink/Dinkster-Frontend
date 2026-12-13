@@ -61,12 +61,15 @@ it('writes a trim duration, not its end time, and zero when the end reaches the 
   const values = { start_time: 0.5, duration: 2 }
   let written: unknown
   const element = root()
-  dispose = render(() => <TrimSpace source={source} field={(part) => part === 'last_duration' ? 6 : values[part as keyof typeof values]}
+  const video = { ...source, sourceFps: 100, media: { ...source.media, fps: 100 } }
+  dispose = render(() => <TrimSpace source={video} field={(part) => part === 'last_duration' ? 6 : values[part as keyof typeof values]}
     choice={() => 'time'} fixed={() => false} commit={(value) => { written = value }} />, element)
   drag(element, '[data-handle="end"]', [417, 10], [750, 10])
   expect(written).toEqual({ start_time: 0.5, duration: 4 })
   drag(element, '[data-handle="end"]', [417, 10], [1000, 10])
   expect(written).toEqual({ start_time: 0.5, duration: 0 })
+  drag(element, '[data-handle="start"]', [83, 10], [58.3333333333, 10])
+  expect(written).toEqual({ start_time: 0.35, duration: 0 })
 })
 
 it('keeps the released trim range until acceptance, including a cancelled following drag, then follows Undo', async () => {
