@@ -257,27 +257,29 @@ test('Field names use the unused room before their drawn values', async ({ page 
   expect(edits[6]).toBe(edits[3])
   expect(edits[7]).toBe(edits[0])
   expect(edits[3]!.length).toBeLessThan(edits[0]!.length)
-  await page.evaluate(() => (window as typeof window & {
-    rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
-  }).rowLabelsFixture.mountTyping())
-  const input = page.getByRole('textbox', { name: 'Drag name' })
-  const label = page.locator('.dinkster-canvas-field-label')
-  await expect(label).toHaveText(idle)
-  const typed: string[] = []
-  for (const value of ['10', '100', '1000', '999', '1000', '1']) {
-    await input.fill(value)
-    typed.push((await label.textContent())!)
+  for (const [kind, name] of [['number', 'Width'], ['text', 'Caption'], ['multiline', 'Notes'], ['asset', 'Image']] as const) {
+    await page.evaluate((kind) => (window as typeof window & {
+      rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
+    }).rowLabelsFixture.mountTyping(kind), kind)
+    const input = page.getByRole('textbox', { name, exact: true })
+    const label = page.locator('.dinkster-canvas-field-label')
+    for (const value of ['1', '1234567890'.repeat(8), '1']) {
+      await input.fill(value)
+      await expect(label).toHaveText(name)
+      await expect(input).toHaveValue(value)
+      const geometry = await input.evaluate((element) => {
+        const row = element.closest('.dinkster-canvas-field-row')!.getBoundingClientRect()
+        const name = element.parentElement!.querySelector('.dinkster-canvas-field-label')!.getBoundingClientRect()
+        const value = element.getBoundingClientRect()
+        return { nameLeft: name.left - row.left, gap: value.left - name.right, right: row.right - value.right,
+          scrolls: element.scrollWidth > element.clientWidth }
+      })
+      expect(geometry.nameLeft).toBeGreaterThanOrEqual(0)
+      expect(geometry.gap).toBeGreaterThanOrEqual(0)
+      expect(geometry.right).toBeGreaterThanOrEqual(0)
+      expect(geometry.scrolls).toBe(value.length > 1)
+    }
   }
-  expect(typed[5]).toBe(typed[2])
-  expect(typed[2]!.length).toBeLessThan(idle.length)
-  for (let index = 1; index < typed.length; index++) expect(typed[index]!.length).toBeLessThanOrEqual(typed[index - 1]!.length)
-  await page.evaluate(() => (window as typeof window & {
-    rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
-  }).rowLabelsFixture.mountTyping(true))
-  const whole = (await label.textContent())!
-  await input.fill('1'.repeat(80))
-  await expect(label).toHaveText(whole)
-  await expect(input).toHaveAttribute('data-cut', 'true')
 })
 
 test('import wording follows phase changes without resizing the node', async ({ page }) => {
