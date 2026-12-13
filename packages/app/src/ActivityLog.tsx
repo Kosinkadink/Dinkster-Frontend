@@ -113,10 +113,12 @@ export function ActivityLog(props: ActivityLogProps) {
             <Show when={filter !== 'all'}><span>{props.entries().filter((entry) => entry.severity === filter).length}</span></Show>
           </ProductButton>}</For>
         </div>
-        <Show when={props.onClear}><ProductButton icon={CircleX} variant="ghost" size="compact" class="log-clear" data-testid="logs-clear" onClick={props.onClear}>
-          {message('shell.action.clear')}
-        </ProductButton></Show>
-        <Show when={entries().length > 0}><LogCopyButton list={() => list} /></Show>
+        <span class="execution-log-actions">
+          <Show when={props.onClear}><ProductButton icon={CircleX} variant="ghost" size="compact" class="log-clear" data-testid="logs-clear" onClick={props.onClear}>
+            {message('shell.action.clear')}
+          </ProductButton></Show>
+          <Show when={entries().length > 0}><LogCopyButton list={() => list} /></Show>
+        </span>
       </div>
       <div
         class="activity-log-list dinkster-log-feed"

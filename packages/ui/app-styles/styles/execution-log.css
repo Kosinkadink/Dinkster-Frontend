@@ -18,6 +18,7 @@
 .execution-log-controls label { display: inline-flex; min-width: 0; align-items: center; }
 .execution-log-controls .execution-log-run { flex: 0 1 auto; max-width: 100%; }
 .execution-log-controls > .dinkster-select-trigger { width: auto; max-width: 100%; }
+.execution-log-actions { display: inline-flex; flex: none; align-items: center; gap: var(--dinkster-space-4); }
 .execution-log-run .dinkster-select-trigger { width: max-content; max-width: 100%; }
 .execution-log-run-label { display: flex; min-width: 0; }
 .execution-log-run-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

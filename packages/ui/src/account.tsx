@@ -2,7 +2,7 @@ import { For, Show, createSignal, onCleanup, splitProps, type ComponentProps, ty
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Copy from 'lucide-solid/icons/copy'
 import Check from 'lucide-solid/icons/check'
-import CircleX from 'lucide-solid/icons/circle-x'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
 import { ProductIcon, ProductIconButton } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { copyText } from './clipboard.js'
@@ -21,7 +21,8 @@ export function ProductCopyButton(props: Omit<ComponentProps<typeof ProductIconB
   onCleanup(() => { disposed = true; clearTimeout(timer) })
   const label = () => local.label ?? strings.copy
   return <ProductIconButton {...button}
-      icon={result() === 'failed' ? CircleX : result() === 'copied' ? Check : Copy} label={label()}
+      data-copy-result={result()}
+      icon={result() === 'failed' ? CircleAlert : result() === 'copied' ? Check : Copy} label={label()}
       data-tooltip-label={result() === 'failed' ? strings.couldNotCopy : local.iconOnly ? label() : ''}
       labelContent={local.iconOnly ? undefined : <span role="status">{label()}</span>}
       pending={pending()} onClick={async () => {
