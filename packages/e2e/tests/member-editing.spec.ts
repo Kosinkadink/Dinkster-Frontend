@@ -386,7 +386,7 @@ test('growing members preserve wires and undo, and refusals use one readable toa
     })
     await page.mouse.up()
     const toast = page
-      .locator('.dinkster-toast-message')
+      .locator('.dinkster-toast-message:not([data-message-measuring])')
       .filter({ hasText: 'Cannot reorder: this list has a fixed order.' })
     await expect(toast).toBeVisible()
     await page.mouse.move(start.x, start.y)
