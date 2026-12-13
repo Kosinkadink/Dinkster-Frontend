@@ -7291,6 +7291,7 @@ export class AppState {
     const unreadable: Diagnostic[] = []
     const unconverted: Diagnostic[] = []
     const converted = new Set<string>()
+    const unambiguous = new Set<string>()
     for (const graph of Object.values(tab.store.doc.graphs)) for (const node of Object.values(graph.nodes)) {
       const metadata = node.ext?.['importer.inputs']
       const imported = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata as JsonObject : undefined
@@ -7314,8 +7315,10 @@ export class AppState {
         continue
       if (imported !== undefined) {
         const rules = this.replacementRegistryFor(registry).rulesFor(node.type)
-        const decline = rules.map((rule) => planReplacement(tab.store.doc, graph.id, node.id, rule, registry.resolve, registry.schemas.values()).decline)
-          .find((result) => result !== undefined)
+        const results = rules.map((rule) => planReplacement(tab.store.doc, graph.id, node.id, rule, registry.resolve, registry.schemas.values()))
+        if (results.filter((result) => result.plan !== undefined).length < 2)
+          unambiguous.add(JSON.stringify([graph.id, node.id]))
+        const decline = results.map((result) => result.decline).find((result) => result !== undefined)
         const labels = imported['labels']
         const label = decline === undefined || labels === null || typeof labels !== 'object' || Array.isArray(labels)
           ? undefined : (labels as JsonObject)[decline.input]
@@ -7340,7 +7343,9 @@ export class AppState {
         ...problems.filter((entry) => entry.owner !== tab.id ||
           !(entry.origin === 'schema' && ['schema.unresolvedType', 'schema.unreadableNode'].includes(entry.code) ||
             ['import.schema.missing', 'import.registry.unreachable', 'import.translation.ambiguous'].includes(entry.code) &&
-            entry.refs?.some((ref) => converted.has(JSON.stringify([ref.graphId, ref.nodeId]))))),
+            entry.refs?.some((ref) => converted.has(JSON.stringify([ref.graphId, ref.nodeId]))) ||
+            entry.code === 'import.translation.ambiguous' &&
+            entry.refs?.some((ref) => unambiguous.has(JSON.stringify([ref.graphId, ref.nodeId]))))),
         ...[...unreadable, ...unconverted].map((entry) => ({ ...entry, owner: tab.id })),
       ])
       this.reportProblems(tab.id,

@@ -80,6 +80,7 @@ describe('native open-time replacement', () => {
     expect(problem.data?.['nodeName']).toBe('Batch Uncrop Advanced')
     expect(messagePlainText(compilerProblemMessage(problem, tab.store.doc, backend.registry.get())!))
       .toBe('Not converted: no match while use_combined_mask is on.')
+    expect(uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === tab.id), tab.store.doc)).toEqual([problem])
     expect(tab.store.doc.graphs.g0!.nodes.n1!.type).toBe('BatchUncropAdvanced')
     for (const unavailable of [true, false]) {
       backend.comfyTranslationsUnavailable.set(unavailable)
