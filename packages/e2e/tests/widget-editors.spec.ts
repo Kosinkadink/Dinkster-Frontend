@@ -6,6 +6,76 @@ const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, {
 
 const catalogTest = test.extend({ widgetDocument: false })
 
+catalogTest('file rows keep their names whole beside shortened stored and wired filenames', async ({ page }) => {
+  await page.addInitScript(() => {
+    const words: string[] = []
+    ;(window as any).paintedFileNames = words
+    for (const context of [CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D]) {
+      const fillText = context.prototype.fillText
+      context.prototype.fillText = function (text, x, y, maxWidth) {
+        if (/^(image|file|audio|ima\.\.\.|fil\.\.\.|aud\.\.\.)$/.test(text)) words.push(text)
+        fillText.call(this, text, x, y, maxWidth)
+      }
+    }
+  })
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await mockProjectPacks(page)
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'file-row-names', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.route('/api/assets/blake3%3A*', (route) => route.fulfill({ contentType: 'image/jpeg',
+    body: readFileSync(new URL('../../ui/gallery/public/templates/teapot.jpg', import.meta.url)) }))
+  await page.goto('/?dinksterTheme=dark')
+  await waitForWorkspaceReady(page)
+  await waitForProductFonts(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const fields = ['image', 'file', 'audio']
+    app.registerSchemas(fields.map((field) => ({
+      type: `FileRow-${field}`, displayName: field, category: 'test', source: 'v3' as const, isOutputNode: false,
+      body: [{ kind: 'input' as const, id: field, type: { kind: 'concrete' as const, name: 'ASSET' }, optional: false,
+        widget: { widgetType: 'ASSET', kind: `media/${field === 'file' ? 'video' : field}`, options: {} } }],
+    })))
+    const file = (field: string, dormant: boolean) => ({ digest: `blake3:${(dormant ? 'b' : 'a').repeat(64)}`,
+      name: field === 'image' ? 'wwwwww.jpg' : `${'long-file-name-'.repeat(6)}.${field === 'file' ? 'webm' : 'wav'}`,
+      size: 42, mediaType: field === 'image' ? 'image/jpeg' : field === 'file' ? 'video/webm' : 'audio/wav',
+      virtualPath: `mounts/pictures/${field}-${dormant ? 'dormant' : 'chosen'}` })
+    const nodes = Object.fromEntries(fields.flatMap((field) => [false, true].map((wired) => {
+      const id = `${field}-${wired ? 'wired' : 'stored'}`
+      return [id, { id, type: `FileRow-${field}`, values: { [field]: file(field, wired) } }]
+    })))
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'file-row-names', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'File names', nodes, links: Object.fromEntries(fields.map((field) =>
+        [field, { id: field, from: { node: `${field}-stored`, tap: field }, to: { node: `${field}-wired`, port: field } }])),
+      nets: {}, reroutes: {}, nextOrdinal: 6 } },
+      view: { graphs: { g0: { nodes: Object.fromEntries(fields.flatMap((field, index) => [false, true].map((wired) =>
+        [`${field}-${wired ? 'wired' : 'stored'}`, { position: { x: wired ? 400 : 40, y: 80 + index * 180 },
+          size: { width: [198, 296, 240][index]!, height: 100 } }]))) } } },
+    }, 'File row names')
+    app.dock.setOpen('right', false)
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() => ['image', 'file', 'audio'].every((field) => {
+    const companion = (window.__dinksterTest!.renderer as any).fieldCompanion(`${field}-wired`, field)
+    return companion?.value !== null && typeof companion?.value === 'object'
+  }))).toBe(true)
+  for (let count = 3; count <= 15; count++) {
+    const name = `${'w'.repeat(count)}.jpg`
+    await page.evaluate((name) => {
+      const store = window.__dinksterTest!.app.activeTab()!.store
+      const value = store.doc.graphs['g0']!.nodes['image-stored']!.values['image'] as Record<string, string | number>
+      store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'image-stored', inputId: 'image', value: { ...value, name } } })
+    }, name)
+    await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.renderer as any)
+      .fieldCompanion('image-wired', 'image')?.value?.name)).toBe(name)
+    await page.screenshot()
+  }
+  const words = await page.evaluate(() => (window as any).paintedFileNames as string[])
+  for (const name of ['image', 'file', 'audio']) expect(words).toContain(name)
+  expect(words.filter((word) => word.endsWith('...'))).toEqual([])
+})
+
 catalogTest('file rows and previews follow two wires and source changes, and unwiring restores dormant files', async ({ page }) => {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
   await page.routeWebSocket('**/api/events?*', () => {})
