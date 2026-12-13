@@ -239,6 +239,15 @@ it('keeps frame-step controls visible but disabled without frame timing or selec
   const { root, setMedia } = mount(inspection)
   const steps = () => root.querySelectorAll('[aria-label="Previous frame"], [aria-label="Next frame"]')
   expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
+  const video = root.querySelector('video')!
+  video.currentTime = 1.25
+  video.dispatchEvent(new Event('timeupdate'))
+  setMedia({ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: { ...inspection, fps: 24, frameCount: 48, frameCountKind: 'exact' } })
+  expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([false, false])
+  expect(root.querySelector('video')).toBe(video)
+  expect(video.currentTime).toBe(1.25)
+  setMedia({ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: inspection })
+  expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
   setMedia({ kind: 'video', src: 'blob:with-frames', mime: 'video/mp4', videoInspection: { ...inspection, canSelectFrame: true } })
   // At the first frame Previous is drawn dimmed: it leads nowhere yet.
   expect([...steps()].map((step) => [step.getAttribute('aria-label'), (step as HTMLButtonElement).disabled])).toEqual([['Previous frame', true], ['Next frame', false]])
@@ -412,7 +421,7 @@ it.each(['success', 'refusal'] as const)('keeps old thumbnail %s bound to the pr
   const initial: VideoInspection = { index: 0, count: 2, canSelectFrame: false, thumbnailCount: 2, request, select: () => selected.promise }
   const nextRequest = vi.fn<VideoInspection['request']>(async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'new', kind: 'thumbs' }))
   const next: VideoInspection = { ...initial, index: 1, thumbnailCount: 5, request: nextRequest }
-  const { root } = mount(initial)
+  const { root, setMedia } = mount(initial)
   const controls = root.querySelector('[role="group"]')!
   controls.dispatchEvent(new Event('pointerenter'))
   expect(request).toHaveBeenCalledOnce()
@@ -422,6 +431,9 @@ it.each(['success', 'refusal'] as const)('keeps old thumbnail %s bound to the pr
   expect(request.mock.calls[0]![1].signal?.aborted).toBe(true)
   selected.resolve({ bytes: new ArrayBuffer(1), mime: 'video/mp4', node: 'n', output: 'second', inspection: next })
   await vi.waitFor(() => expect(root.querySelector('.video-preview-navigation')?.textContent).toContain('2 / 2'))
+  setMedia({ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: { ...initial, fps: 30 } })
+  expect(root.querySelector('.video-preview-navigation')?.textContent).toContain('2 / 2')
+  expect(root.querySelector('video')?.getAttribute('src')).toBe('blob:new-video')
   oldThumbs.resolve(outcome === 'success'
     ? { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'old', kind: 'thumbs', colorTransform: 'old color' }
     : { available: false, status: 406, reason: 'unavailable-rendition', error: 'old refusal' })

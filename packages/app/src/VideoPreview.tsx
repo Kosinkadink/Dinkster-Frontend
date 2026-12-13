@@ -254,6 +254,10 @@ export function VideoPreview(props: {
     setBusy(false)
     if (restoring !== undefined && restoring.index !== (inspection()?.index ?? 0)) void select(restoring.index)
   }))
+  createEffect(on(() => videoInspectionOf(props.media), (incoming) => {
+    // A parent refresh still describes its own list item after another item was selected here.
+    if ((incoming?.index ?? 0) === (inspection()?.index ?? 0)) setInspection(incoming)
+  }))
   createEffect(on(() => props.fallbackSrc, () => {
     if (decodeFailed() || rendered()?.width === 0) useFallback()
   }))
