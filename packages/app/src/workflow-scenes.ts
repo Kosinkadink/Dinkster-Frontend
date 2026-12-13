@@ -1,6 +1,6 @@
 import { buildSceneKept, defaultTokens, type BuildSceneInput, type OutputTextMap, type Scene, type SceneKeep, type WidgetMeasure } from '@dinkster/canvas'
 import {
-  asNodeId, documentResolver, occurrenceDynamicView, occurrenceTypeSolver, setLocale, subgraphDefIdOf,
+  asNodeId, documentResolver, occurrenceDynamicView, occurrenceTypeSolver, setLocale, type OccurrenceSolveKeep, subgraphDefIdOf,
   type NodeSchema, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
@@ -31,8 +31,15 @@ export type WorkflowScenes = readonly { readonly scene: Scene; readonly path: re
 
 /** What the last complete pictures remembered, by root graph, and where this call puts what it remembers. */
 export interface WorkflowSceneKeeps {
-  readonly prior: ReadonlyMap<string, SceneKeep>
-  readonly next: Map<string, SceneKeep>
+  readonly prior: ReadonlyMap<string, WorkflowGraphKeep>
+  readonly next: Map<string, WorkflowGraphKeep>
+}
+
+/** What is kept for one graph: its picture, and its solve by each of the two solvers the pictures share. */
+export interface WorkflowGraphKeep {
+  readonly scene?: SceneKeep
+  readonly types?: OccurrenceSolveKeep
+  readonly projection?: OccurrenceSolveKeep
 }
 
 /**
@@ -60,8 +67,12 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
   const listCountEstimateOf: NonNullable<BuildSceneInput['listCountEstimateOf']> = (path, node, port) =>
     ask('listCount', [path, node, port]) as ReturnType<NonNullable<BuildSceneInput['listCountEstimateOf']>>
   // One pair of solvers for every graph drawn here: each picture needs the types of the graphs around it.
-  const solvers = { types: occurrenceTypeSolver(input.document, resolve),
-    projection: occurrenceTypeSolver(input.document, resolve, { estimateOf: listCountEstimateOf, ...(input.live ? { fileFacts } : {}) }) }
+  const keptBy = (solver: 'types' | 'projection') => keeping === undefined ? {} : { kept: {
+    prior: (graphId: string) => keeping?.prior.get(graphId)?.[solver],
+    out: (graphId: string, keep: OccurrenceSolveKeep) => { keeping?.next.set(graphId, { ...keeping.next.get(graphId), [solver]: keep }) },
+  } }
+  const solvers = { types: occurrenceTypeSolver(input.document, resolve, keptBy('types')),
+    projection: occurrenceTypeSolver(input.document, resolve, { estimateOf: listCountEstimateOf, ...(input.live ? { fileFacts } : {}), ...keptBy('projection') }) }
   const result: { scene: Scene; path: readonly string[]; outputTexts?: OutputTextMap }[] = []
   const currentGraph = input.current.graphId
   const visit = (graphId: string, path: readonly string[], ancestors: ReadonlySet<string>): void => {
@@ -108,8 +119,8 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
       } satisfies Partial<BuildSceneInput> : {}),
       storedValueProblem: (row, value) => ask('problem', [graphId, path, row, value]) as boolean,
       occurrenceView: occurrenceDynamicView(input.document, resolve, path, path.length === 0 ? graphId : input.document.root),
-    }, path.length === 0 ? keeping?.prior.get(graphId) : undefined)
-    if (kept.keep !== undefined) keeping?.next.set(graphId, kept.keep)
+    }, path.length === 0 ? keeping?.prior.get(graphId)?.scene : undefined)
+    if (kept.keep !== undefined) keeping?.next.set(graphId, { ...keeping.next.get(graphId), scene: kept.keep })
     const scene = kept.scene
     const outputTexts = input.importMirrorPreviews === undefined ? undefined : deriveSceneOverlays({
       scene, exec: undefined, graphId, doc: input.document, def: input.document.graphs[graphId],

@@ -3641,7 +3641,7 @@ describe('node chrome paint on the live renderer', () => {
     }
   })
 
-  it('keeps separate outputs below their input and hides a wired alternative-list literal until disconnect', () => {
+  it('keeps separate outputs and dims a wired alternative-list field without hiding its stored text', () => {
     const integer = { kind: 'concrete', types: ['INT'] }
     const list = { kind: 'list', element: integer }
     const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'out', type: list }] }).schema!
@@ -3654,7 +3654,7 @@ describe('node chrome paint on the live renderer', () => {
           acceptsList: 'INT', widget: { type: 'STRING', multiline: false }, default: '1,3' },
       ] })
       expect(parsed.diagnostics).toEqual([])
-      for (const wired of [true, false]) {
+      for (const wired of [false, true]) {
         const document = loadDocument({
           format: 'dinkster-workflow', formatVersion: 1, lineage: 'wired-indexes', root: 'g0',
           graphs: { g0: { id: 'g0', name: 'Root', nextOrdinal: 2,
@@ -3666,7 +3666,8 @@ describe('node chrome paint on the live renderer', () => {
         }).document!
         const scene = buildScene({ document, graphId: 'g0', resolve: (type) => type === 'Edit' ? { ...parsed.schema!, source: schemaSource } : source,
           tokens: defaultTokens, measure, widgetMeasure })
-        const text = paint(scene).filter((call) => call.method === 'fillText')
+        const calls = paintWith(scene, (renderer) => renderer.setOverlay({ hoveredNode: 'edit' }))
+        const text = calls.filter((call) => call.method === 'fillText')
         const mask = text.find((call) => call.args[0] === 'Mask')!
         const dropped = text.find((call) => call.args[0] === 'Dropped')!
         const offsets = text.find((call) => call.args[0] === 'Offsets')!
@@ -3674,8 +3675,19 @@ describe('node chrome paint on the live renderer', () => {
         else expect(dropped.args[2]).toBe(mask.args[2])
         expect(offsets.args[2]).toBeGreaterThan(dropped.args[2] as number)
         expect(text.some((call) => call.args[0] === 'Indexes')).toBe(true)
-        expect(text.some((call) => call.args[0] === '1,3')).toBe(!wired)
+        const literal = text.find((call) => call.args[0] === '1,3')!
+        expect(literal).toBeDefined()
+        expect(literal.globalAlpha).toBe(wired ? canvasPaintTokens.widget.connectedOpacity : 1)
         expect(document.graphs['g0']!.nodes['edit']!.values['indexes']).toBe('1,3')
+        if (!wired) {
+          const node = nodeOf(scene, 'edit')
+          const pin = node.layout.pins.find((pin) => pin.portId === 'indexes' && pin.direction === 'in')!
+          const wedges = calls.flatMap((call, index) => call.method === 'arc' &&
+            call.args[0] === node.x + PIN_INSET && call.args[1] === node.y + pin.y + PIN_DROP &&
+            call.args[2] === defaultTokens.pinRadius * canvasPaintTokens.pin.eitherDiamond * 2
+            ? [paintedAfter(calls, index, 'fill')!.fillStyle] : [])
+          expect(wedges).toEqual([typeColor(defaultTokens, 'STRING'), typeColor(defaultTokens, 'INT')])
+        }
       }
     }
   })

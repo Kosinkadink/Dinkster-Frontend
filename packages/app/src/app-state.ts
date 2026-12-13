@@ -203,7 +203,7 @@ import {
 import { lookupAnswersOf, recordRunAnswers } from './lookup-demand.js'
 import { FileFacts } from './file-facts.js'
 import { pictureDescriptorFacts, videoInputFacts } from './video-frames.js'
-import { videoTiming } from './video-preview.js'
+import { VideoPlaybackMemory, videoTiming } from './video-preview.js'
 import { editorInputSource } from './in-node-editor-source.js'
 import {
   DINKSTER_GRAPH_FEATURE_PLACEMENT,
@@ -2726,6 +2726,7 @@ export class AppState {
   /** Default backend's connection (single-backend code path; always exists). */
   readonly connection: Backend['connection']
   readonly store = new ExecutionStore()
+  readonly videoPlayback = new VideoPlaybackMemory()
   readonly iterationSelections = createSignal<Readonly<Record<string, Readonly<Record<string, number>>>>>({})
 
   selectRegionIteration(execution: ExecutionState, runtimeId: string, index: number): void {
@@ -10828,8 +10829,9 @@ export class AppState {
           label: t('blueprint.showInLibrary'),
           icon: Library,
           onSelect: () => {
-            if (!this.tabs.get().includes(tab) || !this.backends.get().includes(backend) || this.backendForTab(tab) !== backend || activeProjectId() !== project) return
-            this.activeTabId.set(tab.id)
+            const current = this.liveTabContinuing(tab.store)
+            if (!current || !this.backends.get().includes(backend) || this.backendForTab(current) !== backend || activeProjectId() !== project) return
+            this.activeTabId.set(current.id)
             this.blueprintLibraryRequest.set({})
             this.modalPanel.set('')
             setPanelOpen(this.panels, this.dock, 'library', 'left', true)

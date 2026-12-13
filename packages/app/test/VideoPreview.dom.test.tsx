@@ -1,4 +1,4 @@
-import { createSignal } from 'solid-js'
+import { Show, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DinksterValuesClient, type RenditionResult } from '@dinkster/client'
@@ -6,7 +6,7 @@ import { VideoPreview } from '../src/VideoPreview.js'
 import { PreviewDownload } from '../src/PreviewDownload.js'
 import { AppPreviewSurface } from '../src/AppPreviewSurface.js'
 import { createPreviewLoader } from '../src/node-previews.js'
-import { videoInspectionFor, type VideoInspection, type VideoNodePreview } from '../src/video-preview.js'
+import { VideoPlaybackMemory, createVideoTransport, videoInspectionFor, type VideoInspection, type VideoNodePreview, type VideoTransport } from '../src/video-preview.js'
 import { fetchPeekRendition } from '../src/peek-preview.js'
 
 const disposers: (() => void)[] = []
@@ -31,7 +31,206 @@ function mount(inspection: VideoInspection) {
   return { root, dispose, setMedia }
 }
 
-it('shows frame-step controls only for a preview with frame selection', () => {
+it('maps original frame inspection to one native playable timeline and retains sound and position across remounts', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (!this.getAttribute('src')) return
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: this.src.endsWith('mapped.mp4') ? 1 : 2 },
+      readyState: { configurable: true, value: 2 },
+      videoWidth: { configurable: true, value: 60 }, videoHeight: { configurable: true, value: 40 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+    this.dispatchEvent(new Event('loadeddata'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false })
+    this.dispatchEvent(new Event('play'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true })
+    this.dispatchEvent(new Event('pause'))
+  })
+  const memory = new VideoPlaybackMemory(), state = memory.for('editor/source')
+  state.current = { index: 3, position: 0.5, playing: false, level: 0.37,
+    preferences: { muted: false, loop: false, autoplay: false } }
+  const source = { src: '/original.mp4', sourceBox: { x: 20, y: 10, width: 60, height: 40 },
+    sourceFps: 10, fps: 4, frames: [4, 6, 9, 13] }
+  const outputBox = { x: 0, y: 0, width: 60, height: 40 }
+  const [visible, setVisible] = createSignal(true)
+  let transport!: VideoTransport
+  let unavailable = true
+  const Picture = () => {
+    transport = createVideoTransport({ source: () => source, playback: () => state,
+      range: () => ({ start: 1, end: 3 }), resolvePlayback: async () => {
+        if (unavailable) throw new Error('Edited video unavailable')
+        return { src: '/mapped.mp4', sourceBox: outputBox }
+      } })
+    return null
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  disposers.push(render(() => <Show when={visible()}><Picture /></Show>, root))
+  const original = transport.picture()!.image
+  expect(transport.frame()).toBe(2)
+  expect(original.currentTime).toBeGreaterThan(0.9)
+  expect(original.currentTime).toBeLessThan(1)
+  expect(transport.ready()).toBe(false)
+  await expect(transport.play()).rejects.toThrow('Edited video unavailable')
+  expect(transport.playing()).toBe(false)
+  expect(original.src).toContain('/original.mp4')
+  unavailable = false
+  await transport.play()
+  expect(transport.picture()!.image).toBe(original)
+  expect(transport.picture()!.sourceBox).toEqual(outputBox)
+  expect(original.currentTime).toBeGreaterThan(0.5)
+  expect(original.currentTime).toBeLessThan(0.75)
+  expect(original.volume).toBeCloseTo(0.37)
+  expect(original.muted).toBe(false)
+  expect(transport.playing()).toBe(true)
+  original.currentTime = 0.75
+  original.dispatchEvent(new Event('timeupdate'))
+  expect(transport.frame()).toBe(2)
+  expect(original.currentTime).toBeGreaterThan(0.5)
+  expect(original.currentTime).toBeLessThan(0.75)
+  expect(transport.playing()).toBe(false)
+  setVisible(false)
+  expect(original.getAttribute('src')).toBeNull()
+  expect(state.current).toMatchObject({ index: 3, position: 0.5, playing: false, level: 0.37 })
+  setVisible(true)
+  expect(transport.frame()).toBe(2)
+  expect(transport.picture()!.image.currentTime).toBeGreaterThan(0.9)
+  expect(transport.picture()!.image.currentTime).toBeLessThan(1)
+  expect(transport.volume()).toBeCloseTo(0.37)
+  expect(transport.muted()).toBe(false)
+  expect(transport.loop()).toBe(false)
+  transport.setVolume(0)
+  expect(transport.muted()).toBe(true)
+  expect(transport.volume()).toBeCloseTo(0.37)
+  expect(transport.picture()!.image.muted).toBe(true)
+  transport.setMuted(false)
+  transport.setLoop(true)
+  expect(transport.loop()).toBe(true)
+  expect(transport.muted()).toBe(false)
+  expect(transport.picture()!.image.volume).toBeCloseTo(0.37)
+  setVisible(false)
+  setVisible(true)
+  expect(transport.loop()).toBe(true)
+  expect(transport.muted()).toBe(false)
+  expect(transport.volume()).toBeCloseTo(0.37)
+  transport.setLoop(false)
+  await transport.play()
+  expect(transport.picture()!.image.currentTime).toBeGreaterThan(0.5)
+  expect(transport.picture()!.image.currentTime).toBeLessThan(0.75)
+  expect(transport.picture()!.image.muted).toBe(false)
+  transport.seek(1)
+  const restored = transport.picture()!.image
+  restored.currentTime = 0.249999
+  restored.dispatchEvent(new Event('timeupdate'))
+  expect(transport.frame()).toBe(1)
+  expect(restored.currentTime).toBe(0.249999)
+})
+
+it.each([
+  { duration: 0.75, width: 60, height: 40, reason: 'incoming timeline' },
+  { duration: 1, width: 48, height: 40, reason: 'returned pixels' },
+])('refuses an edited rendition that loses the $reason', async ({ duration, width, height, reason }) => {
+  let video!: HTMLVideoElement
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) { video = this })
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const source = { src: '/original.mp4', sourceBox: { x: 20, y: 10, width: 60, height: 40 },
+    sourceFps: 10, fps: 4, frames: [4, 6, 9, 13] }
+  let transport!: VideoTransport
+  const root = document.createElement('div')
+  document.body.append(root)
+  disposers.push(render(() => {
+    transport = createVideoTransport({ source: () => source, playback: () => undefined,
+      resolvePlayback: async () => ({ src: '/mapped.mp4', sourceBox: { x: 0, y: 0, width: 60, height: 40 } }) })
+    return null
+  }, root))
+  Object.defineProperties(video, {
+    duration: { configurable: true, value: duration }, readyState: { configurable: true, value: 2 },
+    videoWidth: { configurable: true, value: width }, videoHeight: { configurable: true, value: height },
+  })
+  await transport.play()
+  video.dispatchEvent(new Event('loadedmetadata'))
+  video.dispatchEvent(new Event('loadeddata'))
+  expect(transport.error()).toBeInstanceOf(Error)
+  expect((transport.error() as Error).message).toContain(reason)
+  expect(transport.ready()).toBe(false)
+  expect(transport.playing()).toBe(false)
+  expect(transport.picture()).toBeUndefined()
+  await expect(transport.play()).rejects.toThrow(reason)
+})
+
+it('keeps each clip time, playback and sound settings when its player is recreated', () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false })
+    this.dispatchEvent(new Event('play'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true })
+    this.dispatchEvent(new Event('pause'))
+  })
+  const memory = new VideoPlaybackMemory()
+  const [visible, setVisible] = createSignal(true)
+  const [clip, setClip] = createSignal('first')
+  const [projection, setProjection] = createSignal(0)
+  const root = document.createElement('div')
+  document.body.append(root)
+  disposers.push(render(() => <Show when={visible()}>
+    <VideoPreview media={{ kind: 'video', src: `blob:${clip()}`, mime: 'video/mp4' }} playback={(projection(), memory.for(clip()))} />
+  </Show>, root))
+  const loaded = () => {
+    const video = root.querySelector('video')!
+    Object.defineProperties(video, {
+      duration: { configurable: true, value: 40 }, videoWidth: { configurable: true, value: 640 },
+      videoHeight: { configurable: true, value: 360 },
+    })
+    video.dispatchEvent(new Event('loadedmetadata'))
+    return video
+  }
+  const click = (label: string) => root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click()
+  let video = loaded()
+  setProjection(1)
+  video.currentTime = 18.5
+  video.dispatchEvent(new Event('timeupdate'))
+  click('Pause video')
+  click('Loop video')
+  click('Volume')
+  const volume = root.querySelector<HTMLElement>('[role="slider"][aria-label="Volume"]')!
+  volume.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+  for (let index = 0; index < 37; index++) volume.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  click('Mute')
+  setVisible(false)
+  setVisible(true)
+  video = loaded()
+  expect(video.currentTime).toBe(18.5)
+  expect(video.paused).toBe(true)
+  expect(video.muted).toBe(true)
+  expect(video.loop).toBe(false)
+  click('Volume')
+  click('Unmute')
+  expect(video.volume).toBeCloseTo(0.37)
+  expect(video.muted).toBe(false)
+  click('Play video')
+  video.currentTime = 23.75
+  video.dispatchEvent(new Event('timeupdate'))
+  setVisible(false)
+  setVisible(true)
+  video = loaded()
+  expect(video.currentTime).toBe(23.75)
+  expect(video.paused).toBe(false)
+  expect(video.volume).toBeCloseTo(0.37)
+  setVisible(false)
+  setClip('second')
+  setVisible(true)
+  video = loaded()
+  expect(video.currentTime).toBe(0)
+  expect(video.volume).toBe(1)
+  expect(video.loop).toBe(true)
+})
+
+it('keeps frame-step controls visible but disabled without frame timing or selection', () => {
   const inspection: VideoInspection = {
     index: 0, count: 1, canSelectFrame: false,
     request: async () => ({ available: false, status: 406, reason: 'unavailable-rendition', error: 'No frames' }),
@@ -39,12 +238,21 @@ it('shows frame-step controls only for a preview with frame selection', () => {
   }
   const { root, setMedia } = mount(inspection)
   const steps = () => root.querySelectorAll('[aria-label="Previous frame"], [aria-label="Next frame"]')
-  expect(steps()).toHaveLength(0)
+  expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
+  const video = root.querySelector('video')!
+  video.currentTime = 1.25
+  video.dispatchEvent(new Event('timeupdate'))
+  setMedia({ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: { ...inspection, fps: 24, frameCount: 48, frameCountKind: 'exact' } })
+  expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([false, false])
+  expect(root.querySelector('video')).toBe(video)
+  expect(video.currentTime).toBe(1.25)
+  setMedia({ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: inspection })
+  expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
   setMedia({ kind: 'video', src: 'blob:with-frames', mime: 'video/mp4', videoInspection: { ...inspection, canSelectFrame: true } })
   // At the first frame Previous is drawn dimmed: it leads nowhere yet.
   expect([...steps()].map((step) => [step.getAttribute('aria-label'), (step as HTMLButtonElement).disabled])).toEqual([['Previous frame', true], ['Next frame', false]])
   setMedia({ kind: 'video', src: 'blob:without-frames', mime: 'video/mp4', videoInspection: inspection })
-  expect(steps()).toHaveLength(0)
+  expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
 })
 
 it('selects the first frame with Home when playback is already at zero', async () => {
@@ -181,7 +389,7 @@ it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop
   const [download, setDownload] = createSignal<NonNullable<VideoNodePreview['download']>>()
   const dispose = render(() => <>
     <VideoPreview media={media} preferences={{ autoplay: false, muted: true, loop: true }} onDownload={setDownload} />
-    {download() && <PreviewDownload class="heading-download" download={download()!} label="Download" />}
+    {download() && <PreviewDownload testId="heading-download" download={download()!} label="Download" />}
   </>, root)
   disposers.push(dispose)
   try {
@@ -189,7 +397,7 @@ it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop
       root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
       await vi.waitFor(() => expect(root.querySelector('.video-preview-frame')).not.toBeNull())
     }
-    const link = root.querySelector<HTMLAnchorElement>('.heading-download')!
+    const link = root.querySelector<HTMLAnchorElement>('[data-testid="heading-download"]')!
     expect(link.href).toBe(kind === 'frame' ? 'blob:indexed-frame' : 'blob:video')
     expect(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(false)
     await vi.waitFor(() => expect(saveFile).toHaveBeenCalledOnce())
@@ -213,7 +421,7 @@ it.each(['success', 'refusal'] as const)('keeps old thumbnail %s bound to the pr
   const initial: VideoInspection = { index: 0, count: 2, canSelectFrame: false, thumbnailCount: 2, request, select: () => selected.promise }
   const nextRequest = vi.fn<VideoInspection['request']>(async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'new', kind: 'thumbs' }))
   const next: VideoInspection = { ...initial, index: 1, thumbnailCount: 5, request: nextRequest }
-  const { root } = mount(initial)
+  const { root, setMedia } = mount(initial)
   const controls = root.querySelector('[role="group"]')!
   controls.dispatchEvent(new Event('pointerenter'))
   expect(request).toHaveBeenCalledOnce()
@@ -223,6 +431,9 @@ it.each(['success', 'refusal'] as const)('keeps old thumbnail %s bound to the pr
   expect(request.mock.calls[0]![1].signal?.aborted).toBe(true)
   selected.resolve({ bytes: new ArrayBuffer(1), mime: 'video/mp4', node: 'n', output: 'second', inspection: next })
   await vi.waitFor(() => expect(root.querySelector('.video-preview-navigation')?.textContent).toContain('2 / 2'))
+  setMedia({ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: { ...initial, fps: 30 } })
+  expect(root.querySelector('.video-preview-navigation')?.textContent).toContain('2 / 2')
+  expect(root.querySelector('video')?.getAttribute('src')).toBe('blob:new-video')
   oldThumbs.resolve(outcome === 'success'
     ? { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'old', kind: 'thumbs', colorTransform: 'old color' }
     : { available: false, status: 406, reason: 'unavailable-rendition', error: 'old refusal' })

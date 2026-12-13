@@ -97,7 +97,10 @@ import {
   type OccurrenceLinkEndpoint,
   type OccurrenceRef,
   type OccurrenceSolveOptions,
+  oncePerGraph,
   type OuterSource,
+  type SolveKeep,
+  wireTouchedNodes,
   type PortRef,
   type RegionContract,
   type RerouteTrace,
@@ -930,6 +933,7 @@ export interface SceneKeep {
   readonly def: GraphDef
   readonly document: WorkflowDocument
   readonly live: SceneLive
+  readonly solve: SolveKeep | undefined
   readonly nodes: ReadonlyMap<string, KeptNode>
   readonly keepToken: string
   readonly provided: string
@@ -1499,12 +1503,34 @@ function buildSceneWithPrimitives(
   const { constraints: parentConstraints, types: parentInputTypes, boundaryTypes, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf } =
     projectionSolver.parentTypesOf(effective, input.graphId, input.occurrence?.owner)
   typeSolver ??= occurrenceTypeSolver(input.document, input.resolve)
+  // A keep is made and used for a root picture only; subgraph pictures are built from nothing.
+  const keepable = keeping !== undefined && input.keepToken !== undefined && input.occurrence === undefined && sourcePath?.length === 0 &&
+    (input.occurrenceView === undefined || [input.occurrenceView.dynamic, input.occurrenceView.values, input.occurrenceView.controllers,
+      input.occurrenceView.valueOwners].every((entries) => (entries?.size ?? 0) === 0))
+  const provided = JSON.stringify([input.lookupAnswers, input.fileFacts, input.inputFacts, input.storedValueProblem, input.renderVirtualNode,
+    input.listCountEstimateOf].map((provider) => provider !== undefined))
+  const listCounts = [input.listCountChoices, input.listCountFallback]
+  const candidate = keepable ? keeping.prior : undefined
+  const prior = candidate !== undefined && candidate.graphId === input.graphId && candidate.keepToken === input.keepToken &&
+    candidate.provided === provided && candidate.typeAcceptance === typeAcceptance &&
+    sameReferencesExcept(candidate.tokens as unknown as Readonly<Record<string, unknown>>, input.tokens as unknown as Readonly<Record<string, unknown>>, '') &&
+    candidate.seedControllerEnabled === input.seedControllerEnabled && candidate.schemasPending === input.schemasPending &&
+    structuralEqual(candidate.listCounts, listCounts) && candidate.document.environment === input.document.environment &&
+    candidate.document.occurrenceTopologies === input.document.occurrenceTopologies &&
+    candidate.document.occurrenceListCounts === input.document.occurrenceListCounts &&
+    candidate.def.nets === def.nets && candidate.def.boundary === def.boundary && candidate.def.reroutes === def.reroutes
+    ? candidate : undefined
+  // Nodes at either end of a wire that changed. A changed wire that runs through a reroute point rebuilds every node.
+  const { all: rewiredAll, nodes: rewired } = prior === undefined ? { all: false, nodes: new Set<string>() } : wireTouchedNodes(prior.def, def)
+  let solveKeep: SolveKeep | undefined
   const solveOptions = {
     resolveNode: (node: NodeData) => resolveNode(input.graphId, node, sourcePath),
     connectivityOf,
     projectedInputs: parentConstraints,
     boundaryTypes,
     ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
+    // The solver keeps the port tables of the nodes this picture keeps.
+    ...(keepable ? { kept: { prior: prior?.solve, touched: (node: NodeId) => rewiredAll || rewired.has(node), out: (keep: SolveKeep) => { solveKeep = keep } } } : {}),
     ...(outputListCountOf === undefined ? {} : { outputListCountOf }),
     ...(outputListCountEstimateOf === undefined ? {} : { outputListCountEstimateOf }),
     ...(outputListCountFilesOf === undefined ? {} : { outputListCountFilesOf }),
@@ -1619,23 +1645,6 @@ function buildSceneWithPrimitives(
   // Declared field warnings also belong in Problems, where picking one
   // moves to its field. Several projected ports can share one selection.
   const fieldDiagnostics = new Map<string, Diagnostic>()
-  // A keep is made and used for a root picture only; subgraph pictures are built from nothing.
-  const keepable = keeping !== undefined && input.keepToken !== undefined && input.occurrence === undefined && sourcePath?.length === 0 &&
-    (input.occurrenceView === undefined || [input.occurrenceView.dynamic, input.occurrenceView.values, input.occurrenceView.controllers,
-      input.occurrenceView.valueOwners].every((entries) => (entries?.size ?? 0) === 0))
-  const provided = JSON.stringify([input.lookupAnswers, input.fileFacts, input.inputFacts, input.storedValueProblem, input.renderVirtualNode,
-    input.listCountEstimateOf].map((provider) => provider !== undefined))
-  const listCounts = [input.listCountChoices, input.listCountFallback]
-  const candidate = keepable ? keeping.prior : undefined
-  const prior = candidate !== undefined && candidate.graphId === input.graphId && candidate.keepToken === input.keepToken &&
-    candidate.provided === provided && candidate.typeAcceptance === typeAcceptance &&
-    sameReferencesExcept(candidate.tokens as unknown as Readonly<Record<string, unknown>>, input.tokens as unknown as Readonly<Record<string, unknown>>, '') &&
-    candidate.seedControllerEnabled === input.seedControllerEnabled && candidate.schemasPending === input.schemasPending &&
-    structuralEqual(candidate.listCounts, listCounts) && candidate.document.environment === input.document.environment &&
-    candidate.document.occurrenceTopologies === input.document.occurrenceTopologies &&
-    candidate.document.occurrenceListCounts === input.document.occurrenceListCounts &&
-    candidate.def.nets === def.nets && candidate.def.boundary === def.boundary && candidate.def.reroutes === def.reroutes
-    ? candidate : undefined
   const cardinalityFrom: SceneLive['cardinalityFrom'] = (nodeId, path, source) => {
     typeSolver ??= occurrenceTypeSolver(input.document, input.resolve)
     return typeSolver.incomingCardinalityOf(input.graphId, sourcePath ?? [], asNodeId(nodeId), path, source)
@@ -1645,20 +1654,6 @@ function buildSceneWithPrimitives(
   live.solved = solvedTypes
   live.connectivityOf = connectivityOf
   live.cardinalityFrom = cardinalityFrom
-  // Nodes at either end of a wire that changed. A changed wire that runs through a reroute point rebuilds every node.
-  const rewired = new Set<string>()
-  let rewiredAll = false
-  if (prior !== undefined && prior.def.links !== def.links) {
-    for (const id of new Set([...Object.keys(prior.def.links), ...Object.keys(def.links)])) {
-      const before = prior.def.links[id]
-      const after = def.links[id]
-      if (before === after) continue
-      for (const link of [before, after]) for (const end of link === undefined ? [] : [link.from, link.to]) {
-        if ('node' in end) rewired.add(end.node)
-        else rewiredAll = true
-      }
-    }
-  }
   const keptNodes = keepable ? new Map<string, KeptNode>() : undefined
   let ownDiagnostics: Diagnostic[] = []
   const noteField = (diagnostic: Diagnostic): void => {
@@ -3234,7 +3229,7 @@ function buildSceneWithPrimitives(
         }),
     } } : {}),
   }
-  if (keptNodes !== undefined) keeping!.out({ graphId: input.graphId, def, document: input.document, live, nodes: keptNodes,
+  if (keptNodes !== undefined) keeping!.out({ graphId: input.graphId, def, document: input.document, live, solve: solveKeep, nodes: keptNodes,
     keepToken: input.keepToken!, provided, typeAcceptance, tokens: input.tokens, seedControllerEnabled: input.seedControllerEnabled,
     schemasPending: input.schemasPending, listCounts })
   if (input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined && view !== undefined &&
@@ -3734,38 +3729,49 @@ export function frameBoundaryGrowthCommands(
  * (or widget tap) so the unresolved node keeps its pins and every visible
  * noodle stays attached. Keyed/deduped by flattened port id, document order.
  */
-function missingConnections(
-  def: GraphDef,
-  nodeId: string,
-): { inputs: PortRef[]; outputs: PortRef[]; taps: string[] } {
-  const ins = new Map<string, PortRef>()
-  const outs = new Map<string, PortRef>()
-  const taps = new Set<string>()
-  const mark = (map: Map<string, PortRef>, ref: PortRef): void => {
-    if (ref.node === nodeId && !map.has(ref.port)) map.set(ref.port, ref)
+type MissingConnections = { inputs: PortRef[]; outputs: PortRef[]; taps: string[] }
+
+function allMissingConnections(def: GraphDef): Map<string, MissingConnections> {
+  const found = new Map<string, { readonly ins: Map<string, PortRef>; readonly outs: Map<string, PortRef>; readonly taps: Set<string> }>()
+  const of = (nodeId: string) => {
+    let entry = found.get(nodeId)
+    if (entry === undefined) found.set(nodeId, entry = { ins: new Map(), outs: new Map(), taps: new Set() })
+    return entry
+  }
+  const mark = (side: 'ins' | 'outs', ref: PortRef): void => {
+    const map = of(ref.node)[side]
+    if (!map.has(ref.port)) map.set(ref.port, ref)
   }
   for (const link of Object.values(def.links)) {
-    if (isPortEndpoint(link.from)) mark(outs, link.from)
-    else if (isWidgetTapRef(link.from) && link.from.node === nodeId) taps.add(link.from.tap)
-    if (isPortEndpoint(link.to)) mark(ins, link.to)
+    if (isPortEndpoint(link.from)) mark('outs', link.from)
+    else if (isWidgetTapRef(link.from)) of(link.from.node).taps.add(link.from.tap)
+    if (isPortEndpoint(link.to)) mark('ins', link.to)
   }
   for (const net of Object.values(def.nets)) {
-    mark(outs, net.source)
-    for (const sink of net.sinks) mark(ins, sink)
+    mark('outs', net.source)
+    for (const sink of net.sinks) mark('ins', sink)
   }
   if (def.boundary) {
     for (const item of boundaryItems(def.boundary, 'inputs')) {
       for (const b of [item.binds, ...(item.alsoBinds ?? [])]) {
-        if (b.kind === 'port') mark(ins, { node: b.node, port: b.port })
+        if (b.kind === 'port') mark('ins', { node: b.node, port: b.port })
       }
     }
     for (const item of boundaryItems(def.boundary, 'outputs')) {
       const b = item.binds
-      if (b.kind === 'port') mark(outs, { node: b.node, port: b.port })
-      else if (b.kind === 'widgetTap' && b.node === nodeId) taps.add(b.tap)
+      if (b.kind === 'port') mark('outs', { node: b.node, port: b.port })
+      else if (b.kind === 'widgetTap') of(b.node).taps.add(b.tap)
     }
   }
-  return { inputs: [...ins.values()], outputs: [...outs.values()], taps: [...taps] }
+  return new Map([...found].map(([nodeId, entry]) => [nodeId, { inputs: [...entry.ins.values()], outputs: [...entry.outs.values()], taps: [...entry.taps] }]))
+}
+
+// One pass over a graph's wires serves every node drawn without a declaration.
+const missingConnectionsOf = oncePerGraph(allMissingConnections,
+  (table) => (nodeId: string): MissingConnections => table.get(nodeId) ?? { inputs: [], outputs: [], taps: [] })
+
+function missingConnections(def: GraphDef, nodeId: string): MissingConnections {
+  return missingConnectionsOf(def)(nodeId)
 }
 
 /** Bounded read-only text for stored values whose schema is missing. */

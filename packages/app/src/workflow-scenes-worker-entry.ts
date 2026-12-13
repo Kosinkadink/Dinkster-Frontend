@@ -93,7 +93,8 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     else {
       pending.delete(data.id)
       built = { id: data.id, result }
-      if (keeps !== undefined) kept = keeps.next
+      // A graph no longer in the workflow would otherwise keep its last solve, and through it a whole document, for good.
+      if (keeps !== undefined) kept = new Map([...keeps.next].filter(([graphId]) => Object.hasOwn(task.input.document.graphs, graphId)))
       self.postMessage({ id: data.id, result: scenes.send(result), dependencies: [...requested.values()] })
     }
   } catch (error) {
