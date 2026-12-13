@@ -22,7 +22,7 @@ import {
   type Occurrence,
   type WorkflowDocument,
 } from '@dinkster/core'
-import { boundarySceneId, outputRowKey, type ProblemKind, type RowProblemMap } from '@dinkster/canvas'
+import { boundarySceneId, outputRowKey, structuralEqual, type ProblemKind, type RowProblemMap } from '@dinkster/canvas'
 import type { ExecutionState } from '@dinkster/client'
 
 export interface ProblemSchemaRegistry {
@@ -1020,9 +1020,90 @@ export interface NodeProblemGroup {
   readonly members?: readonly NodeProblemGroup[]
 }
 
+declare const __DINKSTER_COMPARE_INTERFACES__: boolean
+const comparingGroups = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
+
+/**
+ * Whether grouping problems reads the same from both documents: the same
+ * graphs, each with the same wires, boundary and nodes of the same types.
+ * Grouping never reads a node's values, title or place, so an edit of
+ * those leaves the groups as they were.
+ */
+function sameProblemPlaces(a: WorkflowDocument, b: WorkflowDocument): boolean {
+  if (a === b || a.graphs === b.graphs) return a.root === b.root
+  if (a.root !== b.root) return false
+  const ids = Object.keys(a.graphs)
+  const otherIds = Object.keys(b.graphs)
+  if (ids.length !== otherIds.length) return false
+  return ids.every((id, at) => {
+    if (otherIds[at] !== id) return false
+    const before = a.graphs[id]
+    const after = b.graphs[id]
+    if (before === after) return true
+    if (before === undefined || after === undefined || before.links !== after.links || before.nets !== after.nets ||
+      before.reroutes !== after.reroutes || before.boundary !== after.boundary) return false
+    if (before.nodes === after.nodes) return true
+    const nodes = Object.keys(before.nodes)
+    const otherNodes = Object.keys(after.nodes)
+    return nodes.length === otherNodes.length && nodes.every((node, at) => {
+      const was = before.nodes[node]!
+      const is = after.nodes[node]
+      return otherNodes[at] === node && (was === is || was.type === is!.type)
+    })
+  })
+}
+
+interface GroupedProblems {
+  readonly diagnostics: readonly Diagnostic[]
+  // Weak, so a closed workflow is not held for its problems.
+  document: WeakRef<WorkflowDocument>
+  readonly view: string
+  readonly groups: readonly NodeProblemGroup[]
+}
+
+// The badge, the Problems panel and the canvas group the same problems again
+// after every edit, before the checks have answered for it.
+const recentGroups: GroupedProblems[] = []
+const RECENT_GROUPS = 8
+// Some problems are made anew on every read; comparing a whole new list costs more than grouping it.
+const UNSHARED_DIAGNOSTICS = 32
+const sameDiagnostics = (before: readonly Diagnostic[], after: readonly Diagnostic[]): boolean => {
+  let unshared = 0
+  return before.every((diagnostic, at) => diagnostic === after[at] ||
+    (++unshared <= UNSHARED_DIAGNOSTICS && structuralEqual(diagnostic, after[at])))
+}
+const emptyPlaces = { root: '', graphs: {} } as unknown as WorkflowDocument
+
 /** Shared findings count once in Problems; canvas projection retains every occurrence. */
 export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: WorkflowDocument, graphId: string,
   instancePath: readonly string[] | undefined, mergeShared = true): readonly NodeProblemGroup[] {
+  const view = JSON.stringify([graphId, instancePath ?? null, mergeShared])
+  const index = recentGroups.findIndex((entry) => entry.view === view && entry.diagnostics.length === diagnostics.length &&
+    sameProblemPlaces(entry.document.deref() ?? emptyPlaces, document) && sameDiagnostics(entry.diagnostics, diagnostics))
+  if (index >= 0) {
+    const entry = recentGroups[index]!
+    recentGroups.splice(index, 1)
+    recentGroups.push(entry)
+    entry.document = new WeakRef(document)
+    // Lines name the diagnostics given now, which may be equal copies of the ones grouped.
+    const now = new Map(entry.diagnostics.flatMap((diagnostic, at) => diagnostic === diagnostics[at] ? [] : [[diagnostic, diagnostics[at]!] as const]))
+    const regroup = (group: NodeProblemGroup): NodeProblemGroup => ({ ...group,
+      lines: group.lines.map((line) => now.has(line.diagnostic) ? { ...line, diagnostic: now.get(line.diagnostic)! } : line),
+      ...(group.members === undefined ? {} : { members: group.members.map(regroup) }) })
+    const groups = now.size === 0 ? entry.groups : entry.groups.map(regroup)
+    if (comparingGroups && JSON.stringify(groups) !== JSON.stringify(groupProblems(diagnostics, document, graphId, instancePath, mergeShared))) {
+      throw new Error('Problems grouped for an earlier document differ from a fresh grouping')
+    }
+    return groups
+  }
+  const groups = groupProblems(diagnostics, document, graphId, instancePath, mergeShared)
+  recentGroups.push({ diagnostics, document: new WeakRef(document), view, groups })
+  if (recentGroups.length > RECENT_GROUPS) recentGroups.shift()
+  return groups
+}
+
+function groupProblems(diagnostics: readonly Diagnostic[], document: WorkflowDocument, graphId: string,
+  instancePath: readonly string[] | undefined, mergeShared: boolean): readonly NodeProblemGroup[] {
   const groups = new Map<string, NodeProblemGroup & { lines: NodeProblemLine[] }>()
   const paths = new Map<string, readonly string[][]>()
   const visit = (id: string, path: readonly string[], parents: ReadonlySet<string>): void => {
