@@ -6,6 +6,7 @@ import { ExecutionStore } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, lastRunListCounts, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
+import { canRetainCompanionDisplay, type DisplayCompanionInput } from '../src/display-companion-sources.js'
 import { receiveWorkflowScenes, WorkflowSceneSender } from '../src/workflow-scene-transfer.js'
 import type { WorkflowScenes } from '../src/workflow-scenes.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
@@ -346,6 +347,19 @@ describe('represented output previews', () => {
     })
     expect(pending.previewSources['loader']).toBeUndefined()
     expect(pending.selectedInputPreviews['loader']).toBeUndefined()
+    const document = boundarySample(1)
+    const previous: DisplayCompanionInput = { document, def: representedBase().def,
+      instancePath: [], schemas: new Map(), automaticValues: undefined, mirrorPreviews: true }
+    const refreshed = { ...previous, schemas: new Map<string, NodeSchema>() }
+    const retained = deriveSceneOverlays({ ...representedBase(), companionSources: () => ({
+      sources: new Map(), pending: !canRetainCompanionDisplay(previous, refreshed),
+    }) })
+    expect(retained.previews['loader']).toEqual({ ...decoded, count: 1, state: 'estimate' })
+    expect(canRetainCompanionDisplay(undefined, refreshed)).toBe(false)
+    expect(canRetainCompanionDisplay(previous, { ...refreshed, document: { ...document, graphs: { ...document.graphs } } })).toBe(false)
+    expect(canRetainCompanionDisplay(previous, { ...refreshed, def: { ...previous.def!, nodes: {} } })).toBe(false)
+    expect(canRetainCompanionDisplay(previous, { ...refreshed, instancePath: ['other'] })).toBe(false)
+    expect(canRetainCompanionDisplay(previous, { ...refreshed, mirrorPreviews: false })).toBe(false)
     const ready = deriveSceneOverlays({ ...representedBase(),
       companionSources: () => ({ sources: new Map(), pending: false }),
     })
@@ -2734,6 +2748,8 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       expect(view.snapshot('shown', latest, '2')).toMatchObject({ pending: false, result: 'latest' })
       expect(view.snapshot('other', { ...input, document: otherDocument }, '1').result).toBe('other')
       const superseded = view.snapshot('shown', input, '3')
+      expect(superseded.resultInput).toBe(latest)
+      expect(superseded.pending).toBe(true)
       const reused = view.snapshot('shown', latest, '2')
       expect(workers[0]!.stopped).toBe(true)
       expect(reused).toMatchObject({ pending: false, result: 'latest' })

@@ -230,7 +230,7 @@ import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics,
 import { sameExecutionDocument, WorkflowViewWorker } from './workflow-view-worker.js'
 import { workflowScenes as buildWorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
-import { displayCompanionSources } from './display-companion-sources.js'
+import { canRetainCompanionDisplay, displayCompanionSources } from './display-companion-sources.js'
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
 import { NodeProblemBox } from './NodeProblemBox.js'
@@ -8067,7 +8067,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
       }
       const mirrorsOn = !frozen && props.app.settings.get<boolean>('execution.mirrorPreviews') === true
-      const fileFacts = frozen ? undefined : props.app.backendForTab(tab).fileFacts
+      const displayBackend = props.app.backendForTab(tab)
+      const fileFacts = frozen ? undefined : displayBackend.fileFacts
       const model = deriveSceneOverlays({
         scene,
         companionSources: (def, path, defaults, producerValue) => {
@@ -8083,18 +8084,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             mirrorPreviews: mirrorsOn,
             hasExecution: exec !== undefined,
           }
-          const snapshot = displayCompanionWorker.snapshot(JSON.stringify([tab.id, gid, path, defaults]), input,
+          const snapshot = displayCompanionWorker.snapshot(JSON.stringify([tab.id, gid, path, defaults, displayBackend.id,
+            displayBackend.protocol === 'dinkster' ? displayBackend.connection.principalGeneration.get() : null]), input,
             JSON.stringify([path, def, mirrorsOn, fileFacts?.generation.get(), exec?.key ?? null, exec?.status ?? null,
               exec === undefined ? null : Object.keys(exec.nodes),
               input.automaticValues === undefined ? null
                 : [...input.automaticValues].map(([id, values]) => [id, [...values]])]),
-            ({ method, args: callArgs }) => method === 'file' ? fileFacts?.read(callArgs[0] as string)
+            ({ method, args: callArgs }) => method === 'file' ? fileFacts?.displayRead(callArgs[0] as string)
               : method === 'producer' ? producerValue?.(...callArgs as [string, string, (readonly string[])?]) : undefined)
           return {
             sources: snapshot.result?.sources ?? new Map(),
             ...(snapshot.result?.estimates === undefined ? {} : { estimates: snapshot.result.estimates }),
             media: snapshot.result?.media ?? new Map(),
-            pending: snapshot.pending,
+            pending: snapshot.pending && !canRetainCompanionDisplay(snapshot.resultInput, input),
           }
         },
         exec,
