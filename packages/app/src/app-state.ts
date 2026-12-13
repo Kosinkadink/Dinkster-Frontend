@@ -1357,6 +1357,7 @@ export interface DiagnosticFocusRequest {
   readonly focusRow?: string
   readonly openField?: string
   readonly openAssetInput?: string
+  readonly openConversionReview?: boolean
   readonly missingAssetDigest?: string
   /** The problem Show on canvas picked; the node's box opens on its line. */
   readonly diagnostic?: Diagnostic
