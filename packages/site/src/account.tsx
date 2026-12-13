@@ -11,7 +11,7 @@ import {
 } from 'solid-js'
 import { render } from 'solid-js/web'
 import { createStore, reconcile } from 'solid-js/store'
-import { CreditCard, KeyRound, Package, Shield, User } from 'lucide-solid'
+import { CreditCard, KeyRound, Package, Plus, Shield, User } from 'lucide-solid'
 import {
   ProductAccountMenu,
   ProductAuthCard,
@@ -45,6 +45,7 @@ import '@dinkster/ui/styles.css'
 
 export interface AccountControl {
   text: string
+  icon?: 'plus'
   role?: ProductRole
   press?: 'commits' | 'opens' | 'aside'
   go?: string
@@ -235,6 +236,7 @@ export function accountView(options: AccountViewOptions) {
       <ProductButton
         intent={control.role ?? 'neutral'}
         fill={control.press === 'commits' ? 'solid' : 'outline'}
+        icon={control.icon === 'plus' ? Plus : undefined}
         type={control.press === 'commits' ? 'submit' : 'button'}
         disabled={disabled(control) || (!!pending() && pending() !== control)}
         pending={pending() === control}
