@@ -553,15 +553,15 @@ test.describe('multi-select on list-of-asset declarations', () => {
       document.graphs.g0!.nodes.asset!.values.image = [a, b]
       await app.openDocument(document, 'Asset Widget')
     }, [ref(1), ref(2)] as const)
+    await page.evaluate(async () => {
+      await (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).fetchMountSettings({ fresh: true })
+    })
   })
 
   test('shows staged chips, deselects via chip remove, and Apply commits one array', async ({ page }) => {
     const folder = { id: 'plates', path: '/studio/plates', mode: 'readwrite', state: 'ready' }
     await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [folder] } }))
     await page.route('**/api/mounts/locations', (route) => route.fulfill({ json: { mounts: [folder], activeMounts: [folder], importMount: null } }))
-    await page.evaluate(async () => {
-      await (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).fetchMountSettings({ fresh: true })
-    })
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
     await editor.getByTestId('asset-chooser-place').filter({ hasText: /^plates$/ }).click()
