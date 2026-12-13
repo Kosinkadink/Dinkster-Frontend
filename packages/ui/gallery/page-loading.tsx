@@ -19,6 +19,9 @@ import {
   ProductSettingsSection,
   ProductPanelMessage,
   ProductInlineProblem,
+  ProductLoading,
+  ProductFacts,
+  ProductPanel,
   ProductTile,
   ProductTileGrid,
 } from '../src/index.js'
@@ -54,6 +57,14 @@ function RetryGallery() {
 
 export function PageLoadingGallery(props: { activity: string }) {
   const page = createPageLoad<[string, string]>()
+  const [checking, setChecking] = createSignal(false)
+  const [checks, setChecks] = createSignal(0)
+  const check = async () => {
+    setChecking(true)
+    setChecks((count) => count + 1)
+    await new Promise<void>((resolve) => setTimeout(resolve, 1000))
+    setChecking(false)
+  }
   let request: () => Promise<[string, string]>
   const read = (delay: number, fail = false, email = 'alex@example.test') => {
     let failNext = fail
@@ -151,6 +162,21 @@ export function PageLoadingGallery(props: { activity: string }) {
           <ProductInlineProblem message={page.error() ? 'Could not check output files' : undefined}
             onRetry={() => { void read(80) }} />
         </ProductProjectSection></Show>
+      </ProductSection>
+      <ProductSection title="One loading look">
+        <ProductPanel>
+          <ProductFacts label="Installation" items={[
+            { label: 'Packs', value: 'None needed' },
+            { label: 'Size', value: <ProductLoading presentation="value" label="Measuring" /> },
+          ]} />
+        </ProductPanel>
+        <ProductProjectSection title="Workflows">
+          <ProductLoading label="Reading workflows..." />
+        </ProductProjectSection>
+        <div class="dinkster-actions">
+          <ProductButton icon={RotateCw} pending={checking()} onClick={() => { void check() }}>Check again</ProductButton>
+        </div>
+        <p class="dinkster-metadata" role="status">Checks: {checks()}</p>
       </ProductSection>
     </>
   )

@@ -1361,6 +1361,31 @@ describe('Board Library persistence', () => {
   })
 })
 
+describe('saved blueprint actions', () => {
+  it('shows the library after a tab rename but ignores a closed and reopened document', async () => {
+    const { backend } = await nativeSetup()
+    const document = JSON.parse(readFileSync(join(coreRoot, 'fixtures/workflows/seed-subgraph.json'), 'utf8'))
+    expect(await app.openDocument(document, 'Blueprint source')).toEqual([])
+    const tab = app.activeTab()!
+    app.setTabTarget(tab.id, backend.id)
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
+    vi.spyOn(backend.connection, 'createLibraryRecord').mockResolvedValue(record({ labels: ['blueprint'] }))
+    expect(await app.saveSubgraphAsBlueprint(tab.id, 'g0', 'n0')).toBe(true)
+    const action = app.toastNotifications.get().at(-1)!.action!
+
+    expect(await app.renameTab(tab.id, 'Renamed source')).toBeUndefined()
+    action.onSelect()
+    expect(app.blueprintLibraryRequest.get()).toEqual({})
+
+    app.blueprintLibraryRequest.set(undefined)
+    app.closeTab(tab.id)
+    expect(await app.openDocument(document, 'Reopened source')).toEqual([])
+    app.setTabTarget(app.activeTab()!.id, backend.id)
+    action.onSelect()
+    expect(app.blueprintLibraryRequest.get()).toBeUndefined()
+  })
+})
+
 describe('saveWorkflow', () => {
   it.each(['workflow', 'board'] as const)('keeps distinct %s names across saved records, open drafts, gaps and refused writes', async (kind) => {
     const { backend } = await nativeSetup()

@@ -5,7 +5,7 @@ type Edge = 'left' | 'right' | 'top' | 'bottom'
 async function openFixture(page: Page, tall = false): Promise<number> {
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  return page.evaluate(async (tall) => {
+  const revision = await page.evaluate(async (tall) => {
     const test = window.__dinksterTest!
     test.app.registerSchemas([{
       type: 'OutlineEdgeE2E', displayName: 'Outline Edge E2E', category: 'test', source: 'v3', isOutputNode: false,
@@ -28,6 +28,10 @@ async function openFixture(page: Page, tall = false): Promise<number> {
     }, 'Outline Edge E2E')
     return test.app.activeTab()!.store.revision
   }, tall)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id),
+  )).toEqual(['edge'])
+  return revision
 }
 
 async function selectNode(page: Page): Promise<void> {
@@ -88,87 +92,96 @@ async function putNodeUnderOverlay(page: Page, edge: 'top' | 'bottom', selector:
   }, { edge, selector })
 }
 
-async function coveredOutlineSlices(page: Page, edge: Edge, inset = 0): Promise<number> {
+async function selectionBorderSlices(page: Page, edge: Edge): Promise<{ inside: number; outside: number }> {
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-  return page.evaluate(({ edge, inset }) => {
+  return page.evaluate((edge) => {
     const renderer = window.__dinksterTest!.renderer!
     const canvas = document.querySelector<HTMLCanvasElement>('[data-testid=graph-canvas]')!
     const ctx = canvas.getContext('2d')!
-    // Primary title text shares the selection's off-white. Suppress glyphs
-    // in both raster targets, including retained tiles, before scanning strokes.
+    // Compare selected and unselected paint at the same geometry. Suppress
+    // glyphs in both raster targets so only the border can satisfy a slice.
     const restore = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
       const fillText = prototype.fillText
       prototype.fillText = () => {}
       return () => { prototype.fillText = fillText }
     })
-    const paint = renderer as unknown as { invalidate(): void; renderNow(): void }
-    try {
-      paint.invalidate()
-      paint.renderNow()
-    } finally {
-      for (const reset of restore) reset()
+    const paint = renderer as unknown as {
+      invalidate(): void
+      renderNow(): void
+      setOverlay(overlay: ReturnType<typeof renderer.getOverlay>): void
     }
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'edge')!
     const viewport = renderer.getViewport()
-    const x = viewport.x + node.x * viewport.scale
-    const y = viewport.y + node.y * viewport.scale
+    // Retained graph tiles use device density, not the rounded backing-size ratio.
+    const density = window.devicePixelRatio
+    const x = Math.round(viewport.x * density) / density + node.x * viewport.scale
+    const y = Math.round(viewport.y * density) / density + node.y * viewport.scale
     const width = node.layout.width * viewport.scale
     const height = node.layout.height * viewport.scale
-    const sx = canvas.width / canvas.clientWidth
-    const sy = canvas.height / canvas.clientHeight
-    const band = 7
-    const cssRect = edge === 'left'
-      ? { x: inset, y: y + 7, width: band, height: height - 14 }
-      : edge === 'right'
-        ? { x: canvas.clientWidth - band, y: y + 7, width: band, height: height - 14 }
-        : edge === 'top'
-          ? { x: x + 7, y: 0, width: width - 14, height: band }
-          : { x: x + 7, y: canvas.clientHeight - band, width: width - 14, height: band }
-    const px = Math.max(0, Math.floor(cssRect.x * sx))
-    const py = Math.max(0, Math.floor(cssRect.y * sy))
-    const pw = Math.max(1, Math.min(canvas.width - px, Math.ceil(cssRect.width * sx)))
-    const ph = Math.max(1, Math.min(canvas.height - py, Math.ceil(cssRect.height * sy)))
-    const image = ctx.getImageData(px, py, pw, ph)
-    paint.invalidate()
-    paint.renderNow()
-    const longitudinalLength = edge === 'left' || edge === 'right' ? ph : pw
-    const slices = 5
-    let covered = 0
-    for (let slice = 0; slice < slices; slice++) {
-      const start = Math.floor(longitudinalLength * slice / slices)
-      const end = Math.max(start + 1, Math.floor(longitudinalLength * (slice + 1) / slices))
-      let bright = false
-      for (let longitudinal = start; longitudinal < end && !bright; longitudinal++) {
-        const crossLength = edge === 'left' || edge === 'right' ? pw : ph
-        for (let cross = 0; cross < crossLength; cross++) {
-          const imageX = edge === 'left' || edge === 'right' ? cross : longitudinal
-          const imageY = edge === 'left' || edge === 'right' ? longitudinal : cross
-          const offset = (imageY * image.width + imageX) * 4
-          if (
-            image.data[offset]! > 230 &&
-            image.data[offset + 1]! > 230 &&
-            image.data[offset + 2]! > 230 &&
-            image.data[offset + 3]! > 0
-          ) {
-            bright = true
-            break
+    const vertical = edge === 'left' || edge === 'right'
+    const boundary = (edge === 'left' ? x : edge === 'right' ? x + width : edge === 'top' ? y : y + height) * density
+    const band = 7 * density
+    const leading = edge === 'left' || edge === 'top'
+    const overlay = renderer.getOverlay()
+    try {
+      paint.setOverlay({ ...overlay, selection: new Set([...overlay.selection ?? []].filter((id) => id !== 'edge')) })
+      paint.invalidate()
+      paint.renderNow()
+      const unselected = ctx.getImageData(0, 0, canvas.width, canvas.height)
+      paint.setOverlay(overlay)
+      paint.invalidate()
+      paint.renderNow()
+      const selected = ctx.getImageData(0, 0, canvas.width, canvas.height)
+      const coverage = (outside: boolean): number => {
+        // Pixels intersecting the box boundary can antialias on either side.
+        const positive = outside ? !leading : leading
+        const crossStart = Math.max(0, Math.ceil(positive ? boundary : boundary - band))
+        const crossEnd = Math.min(vertical ? canvas.width : canvas.height, Math.floor(positive ? boundary + band : boundary))
+        const alongStart = Math.max(0, Math.ceil((vertical ? y + 7 : x + 7) * density))
+        const alongEnd = Math.min(vertical ? canvas.height : canvas.width, Math.floor((vertical ? y + height - 7 : x + width - 7) * density))
+        const interior = Math.max(0, Math.min((vertical ? canvas.width : canvas.height) - 1,
+          leading ? Math.ceil(boundary + band) : Math.floor(boundary - band)))
+        let covered = 0
+        for (let slice = 0; slice < 5; slice++) {
+          const start = alongStart + Math.floor((alongEnd - alongStart) * slice / 5)
+          const end = alongStart + Math.floor((alongEnd - alongStart) * (slice + 1) / 5)
+          let changed = false
+          for (let along = start; along < end && !changed; along++) {
+            for (let cross = crossStart; cross < crossEnd; cross++) {
+              const offset = ((vertical ? along : cross) * canvas.width + (vertical ? cross : along)) * 4
+              const interiorOffset = ((vertical ? along : interior) * canvas.width + (vertical ? interior : along)) * 4
+              // A one-step channel change is edge antialiasing, not selection paint.
+              // The inside must also brighten the fill; header tint alone is not a border.
+              if ([0, 1, 2].some((channel) =>
+                selected.data[offset + channel]! - unselected.data[offset + channel]! > 1 &&
+                (outside || selected.data[offset + channel]! - selected.data[interiorOffset + channel]! > 1))) {
+                changed = true
+                break
+              }
+            }
           }
+          if (changed) covered++
         }
+        return covered
       }
-      if (bright) covered++
+      return { inside: coverage(false), outside: coverage(true) }
+    } finally {
+      paint.setOverlay(overlay)
+      for (const reset of restore) reset()
+      paint.invalidate()
+      paint.renderNow()
     }
-    return covered
-  }, { edge, inset })
+  }, edge)
 }
 
-test('selected outline clips naturally at every viewport edge across DPR and zoom', async ({ browser }) => {
+test('selected border stays inside every node edge across viewport positions, DPR and zoom', async ({ browser }) => {
   for (const deviceScaleFactor of [1, 1.25, 1.5, 2]) {
     const context = await browser.newContext({ deviceScaleFactor, viewport: { width: 1440, height: 900 } })
     const page = await context.newPage()
     const revision = await openFixture(page)
     expect(await page.evaluate(() => window.devicePixelRatio)).toBe(deviceScaleFactor)
     await putNodeAtEdge(page, 'left', 0.75)
-    expect(await coveredOutlineSlices(page, 'left')).toBe(0)
+    expect(await selectionBorderSlices(page, 'left')).toEqual({ inside: 0, outside: 0 })
     await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene())
     await selectNode(page)
 
@@ -178,12 +191,17 @@ test('selected outline clips naturally at every viewport edge across DPR and zoo
       const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'edge')!
       renderer.setViewport({ x: 20 - node.x, y: 100 - node.y, scale: 1 })
     })
-    expect(await coveredOutlineSlices(page, 'left', 16)).toBe(5)
+    for (const edge of ['left', 'right', 'top', 'bottom'] as const) {
+      expect(await selectionBorderSlices(page, edge)).toEqual({ inside: 5, outside: 0 })
+    }
 
     for (const scale of [0.75, 1.75]) {
       for (const edge of ['left', 'right', 'top', 'bottom'] as const) {
         expect(await putNodeAtEdge(page, edge, scale)).toBe(revision)
-        expect(await coveredOutlineSlices(page, edge), `DPR ${deviceScaleFactor}, zoom ${scale}, ${edge}`).toBe(0)
+        for (const side of ['left', 'right', 'top', 'bottom'] as const) {
+          expect(await selectionBorderSlices(page, side), `DPR ${deviceScaleFactor}, zoom ${scale}, viewport ${edge}, border ${side}`)
+            .toEqual({ inside: 5, outside: 0 })
+        }
         expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
       }
     }
@@ -207,13 +225,13 @@ test('selected outline clips naturally at every viewport edge across DPR and zoo
     expect(chrome.status.top).toBeGreaterThanOrEqual(chrome.canvas.bottom)
 
     await putNodeUnderOverlay(page, 'top', '.workflow-queue-control')
-    expect(await coveredOutlineSlices(page, 'top')).toBe(0)
+    expect(await selectionBorderSlices(page, 'top')).toEqual({ inside: 5, outside: 0 })
     expect(await page.locator('.workflow-queue-control').evaluate((control) => {
       const rect = control.getBoundingClientRect()
       return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)?.closest('.workflow-queue-control') === control
     })).toBe(true)
     await putNodeUnderOverlay(page, 'bottom', '[data-testid=minimap]')
-    expect(await coveredOutlineSlices(page, 'bottom')).toBe(0)
+    expect(await selectionBorderSlices(page, 'bottom')).toEqual({ inside: 5, outside: 0 })
     expect(await page.locator('[data-testid=minimap]').evaluate((minimap) => {
       const rect = minimap.getBoundingClientRect()
       return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === minimap

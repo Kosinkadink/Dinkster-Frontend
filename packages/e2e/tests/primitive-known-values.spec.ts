@@ -209,7 +209,7 @@ test('wire-34 primitive identity declarations show typed values before execution
   } })
 
   const coercedFloat = page.getByTestId('canvas-widget-a11y')
-    .filter({ has: page.getByText('Known value results, integer_as_float', { exact: true }) })
+    .filter({ has: page.getByText('Known value results, integer as float', { exact: true }) })
   const tooltip = page.getByTestId('app-tooltip')
   await expect(async () => {
     await coercedFloat.focus()
