@@ -305,8 +305,9 @@ test('runtime error opens the shared box and keeps its traceback in Log', async 
 
 test('a run error loses its color once the failed node changes, and undo brings it back', async ({ page }) => {
   // A synthetic error on a registered run of the current document, as above.
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
     const result = app.compileTab(app.activeTab()!)
     if (!result?.ok) throw new Error('compile failed')
     const ref = { connection: result.artifact.connection, prompt: 'synthetic-runtime-error-changed' }
