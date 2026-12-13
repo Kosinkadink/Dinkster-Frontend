@@ -566,14 +566,28 @@ test('picking a node inserts it and connects the dangling end - ONE undo step', 
 })
 
 test('rewire dropped on empty still disconnects (no palette); a free input then seeks outputs', async ({ page }) => {
+  const failures = await page.evaluate(async () => window.__dinksterTest!.app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'typed-rewire-input', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'root', nodes: {
+      n0: { id: 'n0', type: 'dinkster.image.empty_image', values: {} },
+      n1: { id: 'n1', type: 'dinkster.image.image_invert', values: {} },
+    }, links: { l2: { id: 'l2', from: { node: 'n0', port: 'IMAGE' }, to: { node: 'n1', port: 'image' } } },
+    nets: {}, reroutes: {}, nextOrdinal: 3 } },
+    view: { graphs: { g0: { nodes: {
+      n0: { position: { x: 80, y: 120 } }, n1: { position: { x: 420, y: 120 } },
+    } } } },
+  }, 'Typed rewire input'))
+  expect(failures).toEqual([])
+  await identityViewport(page)
   const previousIds = Object.keys((await activeDoc(page)).graphs.g0!.nodes)
-  // n1.input is CONNECTED: grabbing it is a rewire; empty drop = disconnect.
-  await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
+  // n1.image is CONNECTED: grabbing it is a rewire; empty drop = disconnect.
+  await drag(page, await pinPoint(page, 'n1', 'in', 'image'), EMPTY)
   await expect(page.getByTestId('node-palette')).not.toBeVisible()
-  expect(Object.keys((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(0)
+  await expect.poll(async () => Object.keys((await activeDoc(page)).graphs.g0!.links)).toHaveLength(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(0)
 
   // Now the input is free: a fresh drag from it seeks IMAGE producers.
-  await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
+  await drag(page, await pinPoint(page, 'n1', 'in', 'image'), EMPTY)
   const palette = page.getByTestId('node-palette')
   await expect(palette).toBeVisible()
   await expect(palette).toHaveAttribute('data-link-drop', 'out')
@@ -596,7 +610,7 @@ test('rewire dropped on empty still disconnects (no palette); a free input then 
     links.some(
       (l) =>
         'node' in l.from && l.from.node === added.id && l.from.port === 'IMAGE' &&
-        'node' in l.to && l.to.node === 'n1' && l.to.port === 'input',
+        'node' in l.to && l.to.node === 'n1' && l.to.port === 'image',
     ),
   ).toBe(true)
 })
