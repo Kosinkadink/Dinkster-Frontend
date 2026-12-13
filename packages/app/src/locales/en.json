@@ -2478,7 +2478,7 @@
   "templateGallery.search.description": "Searches template names, identifiers, descriptions, families, and tags.",
   "templateGallery.search.label": "Search starter templates",
   "templateGallery.search.placeholder": "Search starter templates...",
-  "templateGallery.source.builtIn": "Built-in",
+  "templateGallery.source.installed": "Installed pack",
   "templateGallery.source.remote": "Registry",
   "templateGallery.title": "Start with a template",
   "templatesPage.all": "All",
