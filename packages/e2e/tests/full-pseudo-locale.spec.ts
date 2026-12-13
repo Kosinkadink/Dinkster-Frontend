@@ -149,6 +149,19 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
 
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.getByTestId('palette-search')).toBeFocused()
+  await expect.poll(() => palette.evaluate((root) => {
+    const button = root.querySelector('[data-recovery]:not([data-message-measuring]) button')!
+    const icon = button.querySelector('svg')!.getBoundingClientRect()
+    const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) {
+      if (!walker.currentNode.textContent?.trim()) continue
+      const range = document.createRange()
+      range.selectNodeContents(walker.currentNode)
+      const firstLine = range.getClientRects()[0]!
+      return icon.top >= firstLine.top && icon.bottom <= firstLine.bottom
+    }
+    return false
+  })).toBe(true)
   const tabs = palette.getByRole('tablist')
   await expect(tabs).toHaveCSS('overflow-x', 'auto')
   expect(await tabs.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
