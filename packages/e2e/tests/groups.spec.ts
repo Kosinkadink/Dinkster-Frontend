@@ -203,6 +203,10 @@ test('NW group resize moves only the frame, commits once, and undo restores', as
   const before = await revision(page)
   const from = await groupPoint(page, id, 'nw')
   await drag(page, from, { x: from.x - 80, y: from.y - 50 })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
 
   expect(await revision(page)).toBe(before + 1)
   const resized = (await groupsInDoc(page))[id]!.bounds
