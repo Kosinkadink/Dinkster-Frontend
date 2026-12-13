@@ -152,6 +152,7 @@ export function ViewerImage(props: {
 function ViewerMedia(props: {
   readonly item: ExecutedImage
   readonly videoPlayback: VideoPlaybackMemory
+  readonly initialIndex?: number | undefined
   readonly onDimensions: (dimensions: { width: number; height: number }) => void
   readonly onDuration: (seconds: number) => void
   readonly onFrameRate: (fps: number) => void
@@ -194,7 +195,7 @@ function ViewerMedia(props: {
   })
   return <Show when={media()} keyed fallback={<span class="output-image-pending" aria-hidden="true" />}>
     {(current) => <Show when={kind() === 'video'} fallback={<AudioTransport media={current} interactive decodeWaveform={current.audio === undefined} onDuration={props.onDuration} />}>
-      <VideoPreview media={current} playback={props.videoPlayback.for(props.item.key)} autoplay={false} onDimensions={props.onDimensions} onDuration={props.onDuration} />
+      <VideoPreview media={current} playback={props.videoPlayback.for(props.item.key)} initialIndex={props.initialIndex} autoplay={false} onDimensions={props.onDimensions} onDuration={props.onDuration} />
     </Show>}
   </Show>
 }
@@ -611,6 +612,7 @@ function ResultStrip(props: {
  */
 export function ViewerBody(props: ViewerResults & {
   readonly initialIndex: number
+  readonly initialVideoIndex?: number | undefined
   /** Opens comparing the first two pictures side by side. */
   readonly initialSideBySide?: boolean
   readonly onIndexChange?: (index: number) => void
@@ -872,7 +874,7 @@ export function ViewerBody(props: ViewerResults & {
             onWheel={onWheel} onPointerDown={onPointerDown}>
             <Show when={kind() === 'picture'} fallback={
               <Show when={!failure(image)} fallback={<div class="output-viewer-unavailable" role="alert"><strong>{failure(image)}</strong><Show when={image.name}><span>{image.name}</span></Show></div>}>
-                <ViewerMedia item={image} videoPlayback={videoPlayback}
+                <ViewerMedia item={image} videoPlayback={videoPlayback} initialIndex={props.initialVideoIndex}
                   onDimensions={(size) => { if (size.width > 0 && size.height > 0) remember(setSizes, image.key, size) }}
                   onDuration={(seconds) => remember(setLengths, image.key, seconds)}
                   onFrameRate={(fps) => remember(setRates, image.key, fps)}
@@ -939,6 +941,7 @@ export function ViewerBody(props: ViewerResults & {
 
 export function ExecutedImageViewer(props: ViewerResults & {
   readonly initialIndex: number
+  readonly initialVideoIndex?: number | undefined
   readonly initialMode?: 'single' | 'side-by-side'
   /** Where Open as tab moves the viewer; without it the viewer offers no tab. */
   readonly tabs?: ViewerTabHost | undefined
@@ -959,7 +962,7 @@ export function ExecutedImageViewer(props: ViewerResults & {
       onRequestClose={props.onRequestClose}
     >
       <ViewerBody images={props.images} batch={props.batch} provenance={props.provenance} backendUrl={props.backendUrl} videoFacts={props.videoFacts} videoPlayback={props.videoPlayback}
-        initialIndex={props.initialIndex} initialSideBySide={props.initialMode === 'side-by-side'}
+        initialIndex={props.initialIndex} initialVideoIndex={props.initialVideoIndex} initialSideBySide={props.initialMode === 'side-by-side'}
         onClose={props.onRequestClose}
         onOpenAsTab={props.tabs === undefined ? undefined : (index) => {
           openViewerTab(props.tabs!, { images: props.images, batch: props.batch, provenance: props.provenance, backendUrl: props.backendUrl, videoFacts: props.videoFacts, videoPlayback: props.videoPlayback }, index)
