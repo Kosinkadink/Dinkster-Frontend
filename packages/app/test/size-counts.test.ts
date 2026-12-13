@@ -225,6 +225,29 @@ describe.each([
   })
 })
 
+/**
+ * The most opening a workflow may do: its first picture and first problem scan. Work per node is held to what it is
+ * today, which is three interfaces worked out from the declaration for each node where two readers ask; the count
+ * falls when the readers share one answer. A wiring table is built per group of wired nodes, so that count is per
+ * node too. The rest is the same at every size.
+ */
+const OPEN_LIMITS_PER_NODE: Partial<Readonly<WorkCounts>> = { interfaceRequests: 4, interfacesFromNothing: 3, nodeLayouts: 1, wiringIndexes: 0.2 }
+const OPEN_LIMITS: Partial<Readonly<WorkCounts>> = { typeSolves: 1, fedFieldWalks: 0, scenes: 1 }
+
+describe.each([
+  ['generated, 100 nodes', () => generated(100)],
+  ['generated, 500 nodes', () => generated(500)],
+] as const)('work to open a workflow: %s', (name, make) => {
+  it('stays within its limits', { timeout: 120_000 }, () => {
+    const document = new DocumentStore(make(), coreCommandRegistry()).doc
+    const nodes = Object.keys(document.graphs[document.root]!.nodes).length
+    const { counts } = serve(document, new ElaborationMemory(false), { prior: new Map() })
+    console.log(`work to open, ${name}: ${JSON.stringify(counts)}`)
+    for (const kind of Object.keys(OPEN_LIMITS_PER_NODE) as (keyof WorkCounts)[]) expect(counts[kind] / nodes, kind).toBeLessThanOrEqual(OPEN_LIMITS_PER_NODE[kind]!)
+    for (const kind of Object.keys(OPEN_LIMITS) as (keyof WorkCounts)[]) expect(counts[kind], kind).toBeLessThanOrEqual(OPEN_LIMITS[kind]!)
+  })
+})
+
 it('works out only the graphs the page does not already show', () => {
   const document = imported()
   new ElaborationMemory(false).activate(document, schemas)
