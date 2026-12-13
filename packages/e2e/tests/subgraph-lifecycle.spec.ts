@@ -1796,7 +1796,7 @@ nativeTest('keyboard flatten explains bypass and repeat without exposing other r
     await selectNode(page)
     const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
     await page.keyboard.press('Control+Shift+F')
-    const refusal = page.locator('.dinkster-toast-message')
+    const refusal = page.locator('.dinkster-toast-message:not([data-message-measuring])')
     await expect(refusal).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`flatten-${mode}.png`), animations: 'disabled' })
     if (mode === 'map') {
