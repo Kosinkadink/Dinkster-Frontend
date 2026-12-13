@@ -1688,6 +1688,27 @@ test('Templates page presents loading error retry and empty search states', asyn
   await expect(bar).not.toBeVisible()
   await expect(use).toBeInViewport()
   await page.screenshot({ path: testInfo.outputPath('templates-short-detail.png'), animations: 'disabled' })
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    const geometry = await detail.evaluate(element => {
+      const content = element.querySelector<HTMLElement>('.dinkster-template-content')!
+      const actions = element.querySelector<HTMLElement>('.dinkster-template-actions')!
+      const button = actions.querySelector('button')!
+      const style = getComputedStyle(actions)
+      return {
+        contentBottom: content.getBoundingClientRect().bottom,
+        actionTop: actions.getBoundingClientRect().top,
+        actionHeight: actions.getBoundingClientRect().height,
+        expectedHeight: button.getBoundingClientRect().height + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
+        scrollRange: content.scrollHeight - content.clientHeight,
+      }
+    })
+    await page.screenshot({ path: testInfo.outputPath(`templates-short-detail-${width}.png`), animations: 'disabled' })
+    expect(geometry.actionHeight).toBeCloseTo(geometry.expectedHeight, 0)
+    expect(geometry.contentBottom).toBeCloseTo(geometry.actionTop, 0)
+    expect(geometry.scrollRange).toBeLessThanOrEqual(8)
+    await expect(use).toBeInViewport()
+  }
 
   description = 'This template describes a repeatable image workflow with editable controls and a final preview. '.repeat(180)
   await page.evaluate(() => {
