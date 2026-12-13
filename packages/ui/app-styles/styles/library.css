@@ -157,7 +157,7 @@
   flex-direction: column;
   overflow: hidden;
 }
-.dock-zone-tabs .product-tabpanel:has(> .assets-panel) {
+.dock-zone-tabs .product-tabpanel:not([hidden]):has(> .assets-panel) {
   display: flex;
   overflow: hidden;
 }
