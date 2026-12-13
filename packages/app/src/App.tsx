@@ -2398,19 +2398,11 @@ export function App(props: {
     }
     return <div class="graph-editor-with-gallery">
       <div class="graph-editor-canvas">
-        <Show when={!sessionFailed()} fallback={
-          <ProductEmptyState tone="error" testId="workflow-session-recovery"
-            title={message('shell.workflow.recovery.failed')}
-            hint={message('shell.workflow.recovery.description')}
-            action={<ProductButton icon={Workflow} variant="primary" loading={recovering()} onClick={() => void recover()}>
-              {message('shell.workflow.recovery.action')}
-            </ProductButton>} />
-        }>
-          <Show when={empty() || nodeTablesReady()}>
-            <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
-              {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
-              />
-          </Show>
+        <Show when={empty() || nodeTablesReady()}>
+          <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
+            {...(sessionFailed() ? { stoppedSession: { pending: recovering(), onCopy: () => void recover() } } : {})}
+            {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
+            />
         </Show>
       </div>
       <Show when={empty() && !catalogSetupRequested()}>
