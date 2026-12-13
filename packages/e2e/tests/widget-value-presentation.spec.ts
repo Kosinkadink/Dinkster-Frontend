@@ -138,7 +138,7 @@ test('ASSET rows preserve readable labels and fit long filenames', async ({ page
   })
   expect(populated.calls).not.toContain(longName)
   const narrowLabel = populated.calls.find((call) => call.startsWith('ckp'))
-  expect(narrowLabel).toMatch(/^ckp[a-z ]*\.\.\.$/)
+  expect(narrowLabel).toBe('ckpt name')
   // The extension cannot fit; retain a readable beginning instead.
   const narrowName = populated.calls.find((call) => call.startsWith('this'))
   expect(narrowName).toMatch(/^this.*\.\.\.$/)
