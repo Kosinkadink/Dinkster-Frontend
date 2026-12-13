@@ -574,7 +574,7 @@
   "runs.details": "Details",
   "runs.outputs.all": "Show all {count} outputs",
   "runs.outputs.failed": "Run failed: {error}",
-  "runs.outputs.backendDisconnected": "Could not load outputs: the backend is not connected",
+  "runs.outputs.backendDisconnected": "Could not load outputs. The engine is not connected.",
   "runs.outputs.loading": "Loading outputs",
   "runs.outputs.empty": "No image outputs",
   "runs.pending": "Queued and running runs",

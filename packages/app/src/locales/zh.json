@@ -592,7 +592,7 @@
   "runs.details": "详情",
   "runs.outputs.all": "显示全部 {count} 个输出",
   "runs.outputs.failed": "运行失败：{error}",
-  "runs.outputs.backendDisconnected": "无法加载输出：后端未连接",
+  "runs.outputs.backendDisconnected": "无法加载输出。引擎未连接。",
   "runs.outputs.loading": "正在加载输出",
   "runs.outputs.empty": "无图像输出",
   "runs.pending": "排队中和运行中的任务",
