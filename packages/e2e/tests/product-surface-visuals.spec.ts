@@ -1524,11 +1524,23 @@ test('App view explains an empty flow and an empty arrangement group', async ({ 
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   await expect(page.getByTestId('app-view-empty')).toHaveText('Nothing here yet. Right-click a widget or a node preview on the canvas to add it.')
+  let headerWidths: number[] | undefined
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
+    const title = (await page.locator('.app-view-title').boundingBox())!
+    const actions = await Promise.all(['app-view-arrange-toggle', 'app-view-queue'].map(async id => (await page.getByTestId(id).boundingBox())!))
+    headerWidths ??= actions.map(action => action.width)
+    expect(actions.map(action => action.width)).toEqual(headerWidths)
+    for (const action of actions) expect(Math.abs(action.y - title.y)).toBeLessThanOrEqual(1)
     await page.mouse.move(0, 0)
     await screenshot(page, `app-flow-empty-${width}`)
   }
+  await page.setViewportSize({ width: 650, height: 700 })
+  const wrappedTitle = (await page.locator('.app-view-title').boundingBox())!
+  const wrappedActions = await Promise.all(['app-view-arrange-toggle', 'app-view-queue'].map(async id => (await page.getByTestId(id).boundingBox())!))
+  expect(wrappedActions.map(action => action.width)).toEqual(headerWidths)
+  expect(wrappedActions[0]!.y).toBeGreaterThanOrEqual(wrappedTitle.y + wrappedTitle.height)
+  expect(wrappedActions[1]!.y).toBe(wrappedActions[0]!.y)
   await page.getByTestId('app-view-arrange-toggle').click()
   await page.getByTestId('app-layout-add-group').click()
   await expect(page.getByText('Move a control, preview, or text block into this group.', { exact: true })).toBeVisible()
@@ -1669,9 +1681,12 @@ test('Templates page presents loading error retry and empty search states', asyn
   await gallery.getByRole('option', { name: 'All 2', exact: true }).click()
   await gallery.getByRole('listbox', { name: 'Templates', exact: true }).getByRole('option', { name: /^Image starter / }).click()
   const detail = gallery.locator('.dinkster-template-detail')
-  const bar = gallery.locator('.dinkster-template-detail + .dinkster-scrollbar[data-axis="y"]')
+  const content = detail.locator('.dinkster-template-content')
+  const bar = detail.locator('.dinkster-scrollbar[data-axis="y"]')
+  const use = detail.getByRole('button', { name: 'Use template', exact: true })
   await expect(detail).toContainText(description)
   await expect(bar).not.toBeVisible()
+  await expect(use).toBeInViewport()
   await page.screenshot({ path: testInfo.outputPath('templates-short-detail.png'), animations: 'disabled' })
 
   description = 'This template describes a repeatable image workflow with editable controls and a final preview. '.repeat(180)
@@ -1681,23 +1696,30 @@ test('Templates page presents loading error retry and empty search states', asyn
     connection.ingest({ type: 'mounts_changed' })
   })
   await expect(detail).toContainText(description)
-  await expect(bar).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('templates-overflow-top.png'), animations: 'disabled' })
-  const thumb = bar.locator('.dinkster-scrollbar-thumb')
-  const top = (await thumb.boundingBox())!
-  await detail.hover()
-  await page.mouse.wheel(0, 500)
-  await expect.poll(async () => (await thumb.boundingBox())!.y).toBeGreaterThan(top.y)
-  await expect.poll(() => detail.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
-  const handle = (await thumb.boundingBox())!
-  const track = (await bar.boundingBox())!
-  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(handle.x + handle.width / 2, track.y + track.height, { steps: 5 })
-  await page.mouse.up()
-  await expect.poll(() => detail.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1)
-  await expect(detail.getByRole('button', { name: 'Use template', exact: true })).toBeInViewport()
-  await page.screenshot({ path: testInfo.outputPath('templates-overflow-bottom.png'), animations: 'disabled' })
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    await content.evaluate(element => { element.scrollTop = 0 })
+    await expect(bar).toBeVisible()
+    await expect(use).toBeInViewport()
+    const action = (await use.boundingBox())!
+    await page.screenshot({ path: testInfo.outputPath(`templates-overflow-top-${width}.png`), animations: 'disabled' })
+    const thumb = bar.locator('.dinkster-scrollbar-thumb')
+    const top = (await thumb.boundingBox())!
+    await content.hover()
+    await page.mouse.wheel(0, 500)
+    await expect.poll(async () => (await thumb.boundingBox())!.y).toBeGreaterThan(top.y)
+    await expect.poll(() => content.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+    const handle = (await thumb.boundingBox())!
+    const track = (await bar.boundingBox())!
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(handle.x + handle.width / 2, track.y + track.height, { steps: 5 })
+    await page.mouse.up()
+    await expect.poll(() => content.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1)
+    await expect(use).toBeInViewport()
+    expect(await use.boundingBox()).toEqual(action)
+    await page.screenshot({ path: testInfo.outputPath(`templates-overflow-bottom-${width}.png`), animations: 'disabled' })
+  }
 })
 
 test('Badge popover empty and unavailable states preserve focus and actions', async ({ page }) => {
