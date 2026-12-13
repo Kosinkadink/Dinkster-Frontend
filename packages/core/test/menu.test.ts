@@ -19,6 +19,7 @@ import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
 import { asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId } from '../src/ids.js'
 import { readFileSync } from 'node:fs'
 import { registerCatalog, setLocale } from '../src/i18n/index.js'
+import { CORE_VIRTUAL_NODE_KINDS } from '../src/virtual-node.js'
 
 for (const locale of ['en', 'zh']) {
   registerCatalog(locale, JSON.parse(readFileSync(new URL(`../../app/src/locales/${locale}.json`, import.meta.url), 'utf8')))
@@ -679,6 +680,32 @@ describe('core contributions', () => {
     const reg = coreRegistry()
     const groups = reg.resolve(ctx({ kind: 'node', nodeId: 'n1' }, { graphId: 'sub1' }))
     expect(groups.flatMap((g) => g.items).find((i) => i.id === 'core.node.queueSelection')).toBeUndefined()
+  })
+
+  it('omits selection execution only when every selected node is known to be virtual', () => {
+    const reg = coreRegistry()
+    const schemas = new Map(CORE_VIRTUAL_NODE_KINDS.map((kind) => [kind.id, kind.schema]))
+    schemas.set('extension.annotation', { ...CORE_VIRTUAL_NODE_KINDS[0]!.schema, type: 'extension.annotation' })
+    const doc = docWith({ graphs: { g0: graph({ id: 'g0', nodes: {
+      note: { ...node('note', 'dinkster.note'), virtual: true },
+      markdown: { ...node('markdown', 'dinkster.markdown_note'), virtual: true },
+      annotation: { ...node('annotation', 'extension.annotation'), virtual: true },
+      unknown: { ...node('unknown', 'extension.unknown'), virtual: true },
+      unmarked: node('unmarked', 'dinkster.note'),
+      runnable: node('runnable'),
+    } }) } })
+    const runItem = (nodes: string[]) => reg.resolve(ctx({ kind: 'node', nodeId: nodes[0]! }, {
+      doc, resolve: (type) => schemas.get(type), selection: { nodes, links: [], reroutes: [] },
+    })).flatMap((group) => group.items).find((item) => item.id === 'core.node.queueSelection')
+    for (const nodes of [['note'], ['markdown'], ['annotation'], ['note', 'markdown', 'annotation']]) {
+      expect(runItem(nodes)).toBeUndefined()
+    }
+    for (const nodes of [['note', 'runnable'], ['note', 'unknown'], ['unmarked']]) {
+      expect(runItem(nodes)).toMatchObject({
+        keepWhenDisabled: true,
+        action: { kind: 'host', action: 'queueSelection', params: { nodeIds: nodes } },
+      })
+    }
   })
 })
 
