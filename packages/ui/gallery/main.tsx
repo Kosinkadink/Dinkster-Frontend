@@ -30,6 +30,7 @@ import {
   Search,
   Plus,
   Play,
+  Repeat,
   Settings,
   SlidersHorizontal,
   Trash2,
@@ -891,6 +892,28 @@ function Gallery() {
                     )
                   }}
                 </For>
+              </Section>
+              <Section title="Toggle buttons" components="ProductButton, ProductIconButton">
+                <p class="dinkster-description">Independent toggles keep their label and turn cyan when on.</p>
+                <For each={['text', 'outline', 'quiet'] as const}>
+                  {(kind) => {
+                    const [on, setOn] = createSignal(false)
+                    return <div class="dinkster-actions">
+                      <span class="dinkster-description">{kind === 'text' ? 'Text' : kind === 'outline' ? 'Outline icon' : 'Quiet icon'}</span>
+                      <Show when={kind === 'text'} fallback={
+                        <ProductIconButton fill={kind === 'outline' ? 'outline' : 'quiet'}
+                          icon={Repeat} label={kind === 'outline' ? 'Loop outlined media' : 'Loop quiet media'}
+                          aria-pressed={on()} onClick={() => setOn(!on())} />
+                      }>
+                        <ProductButton icon={Repeat} aria-pressed={on()} onClick={() => setOn(!on())}>Loop media</ProductButton>
+                      </Show>
+                    </div>
+                  }}
+                </For>
+                <div class="dinkster-actions">
+                  <ProductButton icon={Repeat} aria-pressed="true" disabled>Loop unavailable media</ProductButton>
+                  <ProductButton icon={Repeat} aria-pressed="true" pending>Loop pending media</ProductButton>
+                </div>
               </Section>
               <Section title="Buttons on every surface" components="ProductButton">
                 <For each={['Page', 'Panel', 'Raised block', 'Dialog']}>

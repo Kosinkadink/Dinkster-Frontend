@@ -90,6 +90,33 @@ for (const control of [
   })
 }
 
+test('independent toggle buttons stay cyan while on and keep their labels and widths', async ({ page }) => {
+  await page.goto('/#controls')
+  for (const label of ['Loop media', 'Loop outlined media', 'Loop quiet media']) {
+    const button = page.getByRole('button', { name: label, exact: true })
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    const width = (await button.boundingBox())!.width
+    await button.click()
+    await page.mouse.move(0, 0)
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await expect(button).toHaveCSS('color', 'rgb(50, 230, 197)')
+    await expect(button).toHaveAccessibleName(label)
+    expect((await button.boundingBox())!.width).toBe(width)
+    await button.hover()
+    await expect(button).toHaveCSS('color', 'rgb(50, 230, 197)')
+    await button.focus()
+    await page.keyboard.press('Space')
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    await expect(button).not.toHaveCSS('color', 'rgb(50, 230, 197)')
+  }
+  for (const label of ['Loop unavailable media', 'Loop pending media']) {
+    const button = page.getByRole('button', { name: label, exact: true })
+    await expect(button).toBeDisabled()
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await expect(button).toHaveCSS('color', 'rgb(50, 230, 197)')
+  }
+})
+
 test('resource history stays named for assistive technology without browser tooltip titles', async ({ page }) => {
   await page.goto('/#resource-usage')
   const card = page.getByRole('region', { name: 'Compact card memory', exact: true })
