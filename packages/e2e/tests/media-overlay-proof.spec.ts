@@ -316,6 +316,64 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
     }, capture.toString('base64'))
     expect(outside, `node width ${width} at ${scale * 100}%`).toBe(0)
   }
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const doc = structuredClone(app.activeTab()!.store.doc)
+    const original = doc.graphs.g0!.nodes.webm!
+    doc.graphs.g0!.nodes = Object.fromEntries(Array.from({ length: 30 }, (_, index) => {
+      const id = `chosen-${index}`
+      return [id, { ...original, id }]
+    }))
+    doc.view = { graphs: { g0: { nodes: Object.fromEntries(Array.from({ length: 30 }, (_, index) => [
+      `chosen-${index}`, { position: { x: 10 + index % 6 * 405, y: Math.floor(index / 6) * 285 }, size: { width: 400, height: 280 } },
+    ])) } } }
+    await app.openDocument(doc, 'Chosen video cap preservation')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 20, scale: 0.5 })
+  })
+  await page.getByRole('button', { name: 'Hide minimap' }).click()
+  const rail = page.getByRole('button', { name: 'Toggle right rail' })
+  if (await rail.getAttribute('aria-pressed') === 'true') await rail.click()
+  await expect(page.locator('.node-media-overlay')).toHaveCount(24)
+  await expect(page.locator('.node-media-overlay[data-node-id="chosen-29"]')).toHaveCount(0)
+  await expect.poll(() => page.locator('.node-media-overlay video').evaluateAll((videos) =>
+    videos.filter((element) => {
+      const video = element as HTMLVideoElement
+      return video.videoWidth === 1444 && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+    }).length,
+  )).toBe(24)
+  await page.locator('.node-media-overlay video').evaluateAll((videos) => Promise.all(videos.map((element) => {
+    const video = element as HTMLVideoElement
+    return new Promise<void>((resolve) => {
+      video.requestVideoFrameCallback(() => resolve())
+      video.currentTime = 0.25
+    })
+  })))
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['chosen-29']?.image !== undefined)).toBe(true)
+  const capped = await page.screenshot({ path: testInfo.outputPath('chosen-capped-posters.png'), animations: 'disabled' })
+  const colored = await page.evaluate(async ({ png, captionHeight }) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'chosen-29')!
+    const preview = node.layout.preview!
+    const viewport = renderer.getViewport()
+    const bounds = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    const rect = { x: bounds.x + viewport.x + (node.x + preview.x) * viewport.scale,
+      y: bounds.y + viewport.y + (node.y + preview.y + captionHeight) * viewport.scale,
+      width: preview.width * viewport.scale, height: (preview.height - captionHeight) * viewport.scale }
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob())
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width; canvas.height = image.height
+    const context = canvas.getContext('2d')!
+    context.drawImage(image, 0, 0); image.close()
+    const pixels = context.getImageData(Math.ceil(rect.x) + 2, Math.ceil(rect.y) + 2,
+      Math.floor(rect.width) - 4, Math.floor(rect.height) - 4).data
+    let count = 0
+    for (let at = 0; at < pixels.length; at += 4) {
+      const r = pixels[at]!, g = pixels[at + 1]!, b = pixels[at + 2]!
+      if ((r > 80 && g < 45 && b < 45) || (g > 80 && r < 45 && b < 45) || (b > 80 && r < 45 && g < 45)) count++
+    }
+    return count
+  }, { png: capped.toString('base64'), captionHeight: previewCaptionHeight })
+  expect(colored, 'a visible video excluded by the player cap keeps its poster').toBeGreaterThan(200)
 })
 
 test('file drops over node players stay in the app and ignore nodes without file inputs', async ({ page }, testInfo) => {
