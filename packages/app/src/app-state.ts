@@ -4096,6 +4096,7 @@ export class AppState {
     this.persistPendingEdits()
     this.disposed = true
     this.cancelPendingDocumentOpen?.()
+    for (const cancel of this.queueCatalogWaits) cancel()
     for (const controller of this.projectNeedsChecks.values()) controller.abort()
     this.projectNeedsChecks.clear()
     this.flushPersistTabs(true)
@@ -13554,14 +13555,43 @@ export class AppState {
     }
   }
 
+  private readonly queueCatalogWaits = new Set<() => void>()
+
   private hasPendingQueueSettle(tab: Tab): boolean {
-    return this.workspacePromotions.get(tab.id)?.tab === tab || this.backgroundEdits.has(tab.store) ||
+    return this.workflowCatalogPending(tab) || this.workspacePromotions.get(tab.id)?.tab === tab || this.backgroundEdits.has(tab.store) ||
       this.pendingSchemaProcessing.has(tab.id) || this.pendingStartStateProcessing.has(tab.id)
   }
 
-  /** Wait for schema processing, promotion and edit corrections before consuming the completed workflow. */
+  /** Wait for catalog readiness, schema processing, promotion and edit corrections before consuming the completed workflow. */
   async settleWorkflow(tab: Tab): Promise<Tab | undefined> {
     while (true) {
+      if (this.workflowCatalogPending(tab)) {
+        await new Promise<void>((resolve) => {
+          const subscriptions: (() => void)[] = []
+          const finish = (): void => {
+            subscriptions.forEach((unsubscribe) => unsubscribe())
+            this.queueCatalogWaits.delete(finish)
+            resolve()
+          }
+          const check = (): void => {
+            const current = this.liveTabContinuing(tab.store)
+            if (this.disposed || current === undefined) { finish(); return }
+            const backend = this.backendForTab(current)
+            const state = backend.supervisor.get()?.state
+            if (!this.workflowCatalogPending(current) || backend.schemaState.get().status === 'error' ||
+              state === 'failed' || state === 'stopped') finish()
+          }
+          this.queueCatalogWaits.add(finish)
+          subscriptions.push(this.backendsTick.subscribe(check), this.backends.subscribe(check),
+            this.tabs.subscribe(check), this.tabTargets.subscribe(check))
+          check()
+        })
+        if (this.disposed) return undefined
+        const current = this.liveTabContinuing(tab.store)
+        if (current === undefined || this.workflowCatalogPending(current)) return undefined
+        tab = current
+        continue
+      }
       const schemas = this.pendingStartStateProcessing.get(tab.id) ?? this.pendingSchemaProcessing.get(tab.id)
       if (schemas !== undefined) {
         await schemas
