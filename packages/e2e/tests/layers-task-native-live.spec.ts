@@ -205,7 +205,7 @@ test('the layers task: add, close, forward through two subgraphs, add and edit o
     const add = await rowPoint(page, 'layers', { kind: 'growth' })
     await page.mouse.click(add.x, add.y)
     await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nodes['layers']!.dynamic?.['layers']?.members).toHaveLength(i + 1)
-    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'layers')!.node.dynamic?.['layers']?.members)).toHaveLength(i + 1)
+    await expect.poll(async () => (await rowsOf(page, 'layers')).filter((row) => row.kind === 'member')).toHaveLength(i + 1)
   }
   expect((await activeDoc(page)).graphs['g0']!.nodes['layers']!.dynamic?.['layers']?.members).toEqual(['1', '2', '3'])
   await editField(page, 'layers', 'layers.1.name', 'base')
