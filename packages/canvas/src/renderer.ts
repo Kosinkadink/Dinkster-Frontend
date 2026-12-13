@@ -1067,6 +1067,7 @@ export class CanvasRenderer {
   private readonly graphTileBins = new Map<string, { readonly nodes: readonly string[]; readonly links: readonly string[]; readonly hasStaticNodesOrBoundaries: boolean }>()
   private graphTileTransform = ''
   private graphTileSurface: OffscreenCanvas | undefined
+  private graphPatchSurface: OffscreenCanvas | undefined
   private dynamicTileSurface: OffscreenCanvas | undefined
   private readonly nodePaintCache = new NodePaintCache()
   private replayNodePaint = false
@@ -2999,6 +3000,7 @@ export class CanvasRenderer {
     this.frameListeners.clear()
     this.clearGraphTiles()
     this.graphTileSurface = undefined
+    this.graphPatchSurface = undefined
     this.dynamicTileSurface = undefined
   }
 
@@ -3223,9 +3225,10 @@ export class CanvasRenderer {
     // Visible world rect for culling.
     const view = { x: -vx / scale, y: -vy / scale, w: w / scale, h: h / scale }
     this.drawCanvasLayers('background', ctx, view, scale)
-    if (this.graphTileSurface?.getContext('2d')?.isContextLost() || this.dynamicTileSurface?.getContext('2d')?.isContextLost()) {
+    if (this.graphTileSurface?.getContext('2d')?.isContextLost() || this.graphPatchSurface?.getContext('2d')?.isContextLost() || this.dynamicTileSurface?.getContext('2d')?.isContextLost()) {
       this.clearGraphTiles()
       this.graphTileSurface = undefined
+      this.graphPatchSurface = undefined
       this.dynamicTileSurface = undefined
     }
     const animateCarry = this.hasAnimatedCarryLines()
@@ -3457,7 +3460,7 @@ export class CanvasRenderer {
             this.drawGraph(target, view, scale, { ...this.scene, nodes: tileScene.nodes, links: tileScene.links }, 'static', staticIds)
           } else {
             // Whole pixels, one beyond each changed area, so edges inside an area are painted as in a whole tile.
-            // Areas that meet are joined: each is then painted once, through a plain rectangle.
+            // Areas that meet are joined so each pixel is replaced once.
             const areas: { left: number; top: number; right: number; bottom: number }[] = []
             for (const dirty of stale.dirty) {
               let area = {
@@ -3479,23 +3482,26 @@ export class CanvasRenderer {
             }
             target.drawImage(stale.tile, 0, 0)
             stale.tile.close()
+            const patch = this.graphPatchSurface ??= new OffscreenCanvas(fullTileSize, fullTileSize)
             for (const area of areas) {
-              target.save()
-              target.setTransform(1, 0, 0, 1, 0, 0)
-              target.beginPath()
-              target.rect(area.left, area.top, area.right - area.left, area.bottom - area.top)
-              target.clip()
-              target.clearRect(area.left, area.top, area.right - area.left, area.bottom - area.top)
+              patch.width = patch.height = fullTileSize
+              const paint = patch.getContext('2d')! as unknown as CanvasRenderingContext2D
               // Paint may spill past an item's bounds by up to the bleed, as it may past a tile's edge.
               const inArea = (bounds: ReturnType<typeof linkBounds>): boolean =>
                 !(bounds.maxX * densityX * scale + originX < area.left - bleed || bounds.minX * densityX * scale + originX > area.right + bleed ||
                   bounds.maxY * densityY * scale + originY < area.top - bleed || bounds.minY * densityY * scale + originY > area.bottom + bleed)
               this.partialTilePaint = [area]
-              target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
-              this.drawGraph(target, view, scale, { ...this.scene, nodes: tileScene.nodes.filter(node => inArea(this.staticNodePaintBounds(node))),
-                links: tileScene.links.filter(link => inArea(this.staticLinkPaintBounds(link))) }, 'static', staticIds)
-              this.partialTilePaint = undefined
-              target.restore()
+              paint.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
+              try {
+                this.drawGraph(paint, view, scale, { ...this.scene, nodes: tileScene.nodes.filter(node => inArea(this.staticNodePaintBounds(node))),
+                  links: tileScene.links.filter(link => inArea(this.staticLinkPaintBounds(link))) }, 'static', staticIds)
+              } finally {
+                this.partialTilePaint = undefined
+              }
+              // Rasterize without an extra clip, which can change antialiasing at item edges.
+              const width = area.right - area.left, height = area.bottom - area.top
+              target.clearRect(area.left, area.top, width, height)
+              target.drawImage(patch, area.left, area.top, width, height, area.left, area.top, width, height)
             }
           }
           tile = surface.transferToImageBitmap()
