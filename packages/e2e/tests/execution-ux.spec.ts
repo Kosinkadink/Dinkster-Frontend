@@ -305,8 +305,9 @@ test('runtime error opens the shared box and keeps its traceback in Log', async 
 
 test('a run error loses its color once the failed node changes, and undo brings it back', async ({ page }) => {
   // A synthetic error on a registered run of the current document, as above.
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
     const result = app.compileTab(app.activeTab()!)
     if (!result?.ok) throw new Error('compile failed')
     const ref = { connection: result.artifact.connection, prompt: 'synthetic-runtime-error-changed' }
@@ -383,9 +384,12 @@ test('execute-between toolbox hover previews and submits the selected sinks', as
   await expect.poll(() => page.evaluate(() =>
     ['n0', 'n1'].every((id) => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id)))).toBe(true)
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['n0', 'n1']))
+  await expect.poll(async () => {
+    const button = await toolboxButtonPoint(page, 'core.queueBetween')
+    await page.mouse.move(button.x, button.y)
+    return highlight()
+  }).toEqual(['n0', 'n1'])
   const betweenButton = await toolboxButtonPoint(page, 'core.queueBetween')
-  await page.mouse.move(betweenButton.x, betweenButton.y)
-  await expect.poll(highlight).toEqual(['n0', 'n1'])
   await page.mouse.click(betweenButton.x, betweenButton.y)
 
   const row = page.getByTestId('execution-row').first()
