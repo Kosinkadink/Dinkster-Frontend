@@ -5842,7 +5842,9 @@ export class CanvasRenderer {
           ctx.textAlign = 'center'
           ctx.textBaseline = 'middle'
           ctx.fillText(label, mediaRect.x + mediaRect.width / 2, mediaRect.y + mediaRect.height / 2)
-        } else if (preview.image !== undefined) {
+        } else if (preview.image !== undefined &&
+          (preview.kind !== 'video' || preview.src === undefined || l.minimized === true)) {
+          // A ready video belongs to its player. A poster underneath leaks at fractional overlay edges.
           // Live animation cycles on the running-node frame loop; reduced
           // motion (which also stops that loop) keeps the newest still. A
           // model3d preview keeps its src for the orbit overlay but paints
