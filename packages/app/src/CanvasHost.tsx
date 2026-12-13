@@ -8137,6 +8137,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const sameProjection = problemProjection !== undefined && problemProjection.key.every((value, index) => value === projectionKey[index]) &&
         problemProjection.diagnostics.length === currentDiagnostics.length &&
         problemProjection.diagnostics.every((diagnostic, index) => diagnostic === currentDiagnostics[index])
+      let sceneNodes: Map<string, SceneNode> | undefined
       const projectedProblems = sameProjection ? problemProjection!.result : deriveProblemProjection({
         diagnostics: currentDiagnostics,
         document: tab.store.doc,
@@ -8144,7 +8145,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         instancePath: viewInstancePath(tab),
         visibleNodes: scene.nodes,
         portSideOf: (nodeId, port) => {
-          const pins = scene.nodes.find((node) => node.id === nodeId)?.layout.pins ?? []
+          sceneNodes ??= new Map([...scene.nodes].reverse().map((node) => [node.id, node]))
+          const pins = sceneNodes.get(nodeId)?.layout.pins ?? []
           if (pins.some((pin) => pin.direction === 'in' && pin.address.port === port)) return 'input'
           return pins.some((pin) => pin.direction === 'out' && pin.address.port === port) ? 'output' : undefined
         },

@@ -391,6 +391,22 @@ export function deriveProblemProjection(args: {
   const boundary = args.document?.graphs[args.graphId]?.boundary
   const seen = new Set<string>()
   const groups = args.document === undefined ? [] : groupNodeProblems(args.diagnostics, args.document, args.graphId, args.instancePath, false)
+  // One pass over the picture's nodes and the groups' lines, so each diagnostic finds its places without walking them again.
+  const visibleById = new Map<string, NonNullable<typeof args.visibleNodes>[number]>()
+  const visibleBySource = new Map<string, NonNullable<typeof args.visibleNodes>[number][]>()
+  for (const node of args.visibleNodes ?? []) {
+    if (!visibleById.has(node.id)) visibleById.set(node.id, node)
+    if (node.source === undefined) continue
+    const key = JSON.stringify([node.source.graphId, node.source.nodeId])
+    if (!visibleBySource.has(key)) visibleBySource.set(key, [])
+    visibleBySource.get(key)!.push(node)
+  }
+  const sourced = (args.visibleNodes ?? []).filter((node) => node.source !== undefined)
+  const groupLines = new Map<Diagnostic, { readonly group: NodeProblemGroup; readonly line: NodeProblemLine }[]>()
+  for (const group of groups) for (const line of group.lines) {
+    if (!groupLines.has(line.diagnostic)) groupLines.set(line.diagnostic, [])
+    groupLines.get(line.diagnostic)!.push({ group, line })
+  }
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(args.diagnostics), args.document)) {
     if (diagnostic.severity === 'info') continue
     const nodeIds = new Map<string, { readonly graphId: string; readonly nodeId: string }>()
@@ -415,9 +431,8 @@ export function deriveProblemProjection(args: {
         // the active graph instead of scanning graph-local node ids.
         nodeIds.set(target.nodeId, { graphId: args.graphId, nodeId: target.nodeId })
       }
-      for (const node of args.visibleNodes ?? []) {
-        const source = node.source
-        if (source === undefined || target.graphId !== source.graphId || target.nodeId !== source.nodeId) continue
+      for (const node of visibleBySource.get(JSON.stringify([target.graphId, target.nodeId])) ?? []) {
+        const source = node.source!
         if (target.instancePath === undefined ? target.source !== 'ref'
           : target.instancePath.length !== source.instancePath.length ||
             !target.instancePath.every((id, index) => id === source.instancePath[index])) continue
@@ -427,12 +442,10 @@ export function deriveProblemProjection(args: {
     const ancestorTargets: { readonly sceneId: string; readonly graphId: string; readonly nodeId: string; readonly row: string | undefined }[] = []
     if (args.document !== undefined && args.instancePath !== undefined &&
       !hasOuterInputProblem(diagnostic, args.diagnostics, args.document)) {
-      for (const group of groups) {
-        const line = group.lines.find((line) => line.diagnostic === diagnostic)
-        if (line === undefined) continue
+      for (const { group, line } of groupLines.get(diagnostic) ?? []) {
         const path = group.instancePath
         if (path === undefined) continue
-        const visible = (args.visibleNodes ?? []).filter((node) => {
+        const visible = sourced.filter((node) => {
           const source = node.source
           return source !== undefined && path.length > source.instancePath.length &&
             source.instancePath.every((id, index) => id === path[index]) &&
@@ -488,7 +501,7 @@ export function deriveProblemProjection(args: {
       ;(lines[sceneId] ??= []).push({ kind, diagnostic, ...(lineRow === undefined ? {} : { row: lineRow }) })
     }
     for (const [sceneId, target] of nodeIds) {
-      const visible = args.visibleNodes?.find((node) => node.id === sceneId)?.source
+      const visible = visibleById.get(sceneId)?.source
       if (source !== undefined && args.document !== undefined &&
         !missingBoundaryUsed(args.document, diagnostic, target.graphId, target.nodeId, visible?.instancePath ?? args.instancePath)) continue
       const row = diagnosticRow(diagnostic, target.nodeId, (_node, port) => args.portSideOf?.(sceneId, port))
