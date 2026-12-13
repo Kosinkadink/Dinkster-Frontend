@@ -520,6 +520,11 @@ export function ProductSelect(
             }}
             id={triggerId()}
             class="dinkster-input dinkster-select-trigger"
+            data-path={
+              (local.selectedValues ?? [value()]).some(
+                (selected) => optionsByValue().get(selected)?.path,
+              ) ? '' : undefined
+            }
             type="button"
             disabled={local.disabled}
             role="combobox"
