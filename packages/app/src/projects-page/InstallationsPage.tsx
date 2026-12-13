@@ -306,9 +306,10 @@ export function InstallationsView(props: {
   const jobs = createInstallationJobs((job) => {
     invalidatePageReads(fetch)
     invalidatePageReads(source().readIdentity?.().owner ?? source())
-    setRevisions((previous) => new Map(previous).set(job.root, (previous.get(job.root) ?? 0) + 1))
-    if (job.operation === 'move' && job.state === 'completed' && job.installation && chosen() === job.root) {
-      setChosen(job.installation.root)
+    const key = installationKey(job)
+    setRevisions((previous) => new Map(previous).set(key, (previous.get(key) ?? 0) + 1))
+    if (job.operation === 'move' && job.state === 'completed' && job.installation && (chosen() === key || chosen() === job.root)) {
+      setChosen(installationKey(job.installation))
     }
     if (job.state === 'completed') setNotification({ message: `${job.root}: ${jobStatus(job)}` })
     void refresh()
@@ -317,9 +318,12 @@ export function InstallationsView(props: {
     const job = jobs.page.value()
     return job?.operation && job.operation !== 'setup' ? job : undefined
   }
-  const jobFor = (root: string) => maintenanceJob()?.root === root ? maintenanceJob() : undefined
+  const jobFor = (key: string) => {
+    const job = maintenanceJob()
+    return job && installationKey(job) === key ? job : undefined
+  }
   const rowDetail = (row: PageInstallation) => {
-    const job = jobFor(row.root)
+    const job = jobFor(installationKey(row))
     if (!job) return stateLabel(row)
     const value = job.progress
     const status = jobStatus(job)
@@ -331,15 +335,16 @@ export function InstallationsView(props: {
     return setupJobActive(job) && value?.total && value.total > 0
       ? `${status} - ${Math.round(Math.min(1, Math.max(0, value.completed / value.total)) * 100)}%` : status
   }
-  const selected = () => page.value()?.all.find((row) => row.root === chosen()) ?? page.value()?.all[0]
+  const selected = () => page.value()?.all.find((row) => installationKey(row) === chosen() || row.root === chosen()) ?? page.value()?.all[0]
   createEffect(() => {
-    if (chosen() === undefined) setChosen(page.value()?.all[0]?.root)
+    const first = page.value()?.all[0]
+    if (chosen() === undefined && first) setChosen(installationKey(first))
   })
   const showSetup = () => settingUp() || page.value()?.settingUp || page.value()?.all.length === 0
   const state = (installation: PageInstallation) => {
     const found = page.value()
     if (!found?.engine) return 'unknown'
-    return found.open?.root === installation.root && found.open.engine === installation.engine ? found.engine : 'stopped'
+    return found.open && installationKey(found.open) === installationKey(installation) && found.open.engine === installation.engine ? found.engine : 'stopped'
   }
   const stateLabel = (installation: PageInstallation) => message(`installations.state.${state(installation)}`)
   const canStop = (installation: PageInstallation) => state(installation) === 'starting' || state(installation) === 'ready'
@@ -392,9 +397,9 @@ export function InstallationsView(props: {
           </Show>
           <ProductProjectRows labelledBy={heading} loadingLabel={message('installations.loading')}
             projects={page.value()?.all.map((row) => {
-              const job = jobFor(row.root)
+              const job = jobFor(installationKey(row))
               const value = job?.progress
-              return { id: row.root, name: row.name, detail: rowDetail(row),
+              return { id: installationKey(row), name: row.name, detail: rowDetail(row),
                 state: job?.state === 'failed' ? 'failed' as const : setupJobActive(job) ? 'opening' as const : undefined,
                 progress: setupJobActive(job) ? { label: rowDetail(row), value: value?.total && value.total > 0 ? Math.min(1, Math.max(0, value.completed / value.total)) : undefined } : undefined }
             })}
@@ -402,7 +407,7 @@ export function InstallationsView(props: {
               <ProductButton density="panel" icon={X}
                 onClick={() => { void jobs.cancel() }}>{message('setup.cancel')}</ProductButton>
             </Show>}
-            selected={showSetup() ? undefined : developing()?.root ?? selected()?.root}
+            selected={showSetup() ? undefined : developing() ? installationKey(developing()!) : selected() ? installationKey(selected()!) : undefined}
             onSelect={(root) => { if (developing() && jobs.changing()) return; setDeveloping(undefined); setChosen(root); setSettingUp(false); setNarrowDetail(true) }} />
         </ProductPageAnswer>
       </>}
@@ -419,15 +424,15 @@ export function InstallationsView(props: {
             : `${maintenanceJob()!.root}: ${jobStatus(maintenanceJob()!)}`}</ProductErrorBanner>}</Show>
         <Show when={!showSetup()} fallback={
           <SetupForm surface="projects" initialHost={setupHost()} onStatusChange={props.onSetupStatusChange} onInstallation={(installation) => {
-            setChosen(installation.root)
+            setChosen(installationKey(installation))
             setSettingUp(false)
             void refresh()
           }} />
         }>
           <Show when={developing()} keyed fallback={<Show when={selected()}>
             {(installation) => <div class="projects-page-detail installations-page-detail">
-              <Show when={installation().root} keyed>{(root) => <>
-                <SelectedInstallationHeader root={root} locator={installation().locator} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
+              <Show when={installationKey(installation())} keyed>{(key) => <>
+                <SelectedInstallationHeader root={installation().root} locator={installation().locator} name={installation().name} status={stateLabel(installation())} revision={revisions().get(key)}
                   actions={<Show when={actionsAvailable()}>
                     <ProductMenu label={message('installations.menu')} icon={Ellipsis} iconOnly items={[{
                       label: message('projects.menu.rename'),
@@ -450,14 +455,14 @@ export function InstallationsView(props: {
                       onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
                   </Show>} />
                 <JobsReadFailure />
-                <SelectedInstallationFacts root={root} locator={installation().locator} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true}
+                <SelectedInstallationFacts root={installation().root} locator={installation().locator} revision={revisions().get(key)} openFolder={page.value()?.openFolder === true}
                   disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onUpdate={(planId) => { void jobs.start({ operation: 'update', planId }) }} />
-                <InstallationSandbox root={root} locator={installation().locator} engine={installation().engine}
+                <InstallationSandbox root={installation().root} locator={installation().locator} engine={installation().engine}
                   onSetupWsl={canSetupWsl() && actionsAvailable() ? () => { setSetupHost('wsl'); setSettingUp(true); setNarrowDetail(true) } : undefined}
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onRestart={canStop(installation()) ? () => changeEngine(installation(), 'restart') : undefined} />
-                <SelectedInstallationHistory root={root} locator={installation().locator} revision={revisions().get(root)} disabled={engineChanging() || jobs.blocked()}
+                <SelectedInstallationHistory root={installation().root} locator={installation().locator} revision={revisions().get(key)} disabled={engineChanging() || jobs.blocked()}
                   onRestore={(entry, time) => setRestoring({ ...installation(), entry, time })} />
               </>}</Show>
             </div>}

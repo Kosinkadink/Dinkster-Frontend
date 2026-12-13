@@ -11,7 +11,7 @@ import { setupJobActive } from '../setup-job.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
 import { useSignal } from '../solid-adapter.js'
-import { installationReference, type InstallationReference } from '../shell-route.js'
+import { installationKey, installationReference, type InstallationReference } from '../shell-route.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -341,7 +341,7 @@ export function InstallationRestore(props: {
   let before: string | undefined
   const started = () => {
     const job = props.jobs.page.value()
-    return job?.operation === 'restore' && job.root === props.root && job.id !== before
+    return job?.operation === 'restore' && installationKey(job) === installationKey(props) && job.id !== before
   }
   createEffect(() => { if (outcome() === 'unconfirmed' && started()) props.onDismiss() })
   const restore = async () => {

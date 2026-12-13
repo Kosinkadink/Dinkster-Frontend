@@ -2572,6 +2572,7 @@ it.each([
 it('checks Move destinations before starting and follows the original row through cancellation and completed relocation', async () => {
   vi.useFakeTimers()
   const installation = { ...stable, locator: 'c'.repeat(32) }
+  const movedLocator = 'f'.repeat(32)
   let plans = 0
   let starts = 0
   let deletes = 0
@@ -2604,7 +2605,7 @@ it('checks Move destinations before starting and follows the original row throug
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({
-    all: relocated ? [nightly, { ...installation, root: destination }] : [installation, nightly], engine: 'stopped',
+    all: relocated ? [nightly, { ...installation, root: destination, locator: movedLocator }] : [installation, nightly], engine: 'stopped',
   }) }} />, document.body)
   try {
     await vi.advanceTimersByTimeAsync(0)
@@ -2631,7 +2632,7 @@ it('checks Move destinations before starting and follows the original row throug
     submit()
     expect(starts).toBe(2)
     expect(button('Move')!.disabled).toBe(false)
-    job = { id: 'moving-stable', root: stable.root, operation: 'move', state: 'running',
+    job = { id: 'moving-stable', root: stable.root, locator: installation.locator, operation: 'move', state: 'running',
       error: null, progress: { stage: 'moving', completed: 2, total: 8, unit: 'bytes' }, installation: null }
     finishStart(Response.json(job, { status: 202 })); await vi.advanceTimersByTimeAsync(0)
     expect(document.querySelector('dialog')).toBeNull()
@@ -2645,7 +2646,7 @@ it('checks Move destinations before starting and follows the original row throug
     relocated = true
     globalThis.dispatchEvent(new Event('focus'))
     await vi.advanceTimersByTimeAsync(0)
-    job = { ...job, state: 'completed', installation: { root: destination, engine: 'main' } }
+    job = { ...job, state: 'completed', installation: { root: destination, locator: movedLocator, engine: 'main' } }
     await vi.advanceTimersByTimeAsync(750)
     expect(document.querySelector('.dinkster-project-header h2')?.textContent).toBe('Stable')
     expect(document.querySelector('.projects-page-detail')?.textContent).toContain(destination)
@@ -2681,7 +2682,7 @@ it('reviews removal without deleting, requires fresh approval after refusal, and
       starts++
       expect(JSON.parse(String(init?.body))).toEqual({ planId: `remove-${plans}` })
       if (starts === 1) return Response.json({ error: 'plan-changed', refusal: { code: 'plan-changed', message: 'PRIVATE_REMOVAL_DETAIL' } }, { status: 409 })
-      job = { id: `remove-stable-${starts}`, root: stable.root, operation: 'remove', state: 'running', error: null, progress: null, installation: null }
+      job = { id: `remove-stable-${starts}`, root: stable.root, locator: installation.locator, operation: 'remove', state: 'running', error: null, progress: null, installation: null }
       return Response.json(job, { status: 202 })
     }
     if (url.pathname.includes('/jobs/remove-stable-')) {
@@ -2830,7 +2831,7 @@ it('builds development sources from structured inputs and keeps plan and start r
     expect(button('Build')!.disabled).toBe(false)
     ;[...document.querySelectorAll<HTMLElement>('[data-project-selection]')][1]!.click()
     expect(form()).not.toBeNull()
-    job = { id: 'dev-build', root: stable.root, operation: 'development', state: 'running', error: null,
+    job = { id: 'dev-build', root: stable.root, locator: installation.locator, operation: 'development', state: 'running', error: null,
       progress: { stage: 'building', completed: 3, total: 8, unit: 'items' } }
     finishStart(Response.json(job, { status: 202 })); await vi.advanceTimersByTimeAsync(0)
     expect(document.querySelector('form')).toBeNull()

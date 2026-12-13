@@ -69,6 +69,8 @@ export interface SetupPlan {
 export interface SetupJob {
   readonly id: string
   readonly root: string
+  readonly locator?: string
+  readonly folderName?: string
   readonly operation?: 'setup' | 'update' | 'restore' | 'check' | 'cleanup' | 'move' | 'development' | 'remove'
   readonly channel: 'nightly' | 'stable'
   readonly variant: string
@@ -80,7 +82,7 @@ export interface SetupJob {
     readonly unit: 'bytes' | 'items'
   }
   readonly error: SetupProblem | null
-  readonly installation: null | { readonly root: string; readonly engine: 'main' }
+  readonly installation: null | { readonly root: string; readonly locator?: string; readonly folderName?: string; readonly engine: 'main' }
   readonly result?: { readonly status: string }
 }
 
