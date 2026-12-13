@@ -7317,6 +7317,7 @@ export class AppState {
         const label = decline === undefined || labels === null || typeof labels !== 'object' || Array.isArray(labels)
           ? undefined : (labels as JsonObject)[decline.input]
         unconverted.push(diag('warning', 'schema', 'schema.unresolvedType', 'The imported node was not converted.', {
+          blocksExecution: true,
           refs: [{ graphId: graph.id, nodeId: node.id }], data: {
             nodeType: node.type, nodeName: node.title ?? imported['name'] ?? node.type,
             conversionDecline: decline === undefined ? { kind: rules.length === 0

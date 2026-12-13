@@ -67,6 +67,7 @@ describe('native open-time replacement', () => {
     const tab = app.activeTab()!
     const problem = app.problems.get().find((entry) => entry.owner === tab.id && entry.code === 'schema.unresolvedType')!
     expect(problem.refs).toEqual([{ graphId: 'g0', nodeId: 'n1' }])
+    expect(problem.blocksExecution).toBe(true)
     expect(problem.data?.['nodeName']).toBe('Batch Uncrop Advanced')
     expect(messagePlainText(compilerProblemMessage(problem, tab.store.doc, backend.registry.get())!))
       .toBe('Not converted: no match while use_combined_mask is on.')
