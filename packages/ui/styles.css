@@ -3619,3 +3619,56 @@ button.dinkster-row-main { cursor: pointer; }
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.product-tabs { min-width: 0; color: var(--dinkster-text-primary); }
+.product-tablist { position: relative; display: flex; gap: var(--dinkster-space-4); border-bottom: 1px solid var(--dinkster-border-subtle); }
+.product-tablist[aria-orientation='vertical'] { flex-direction: column; border-right: 1px solid var(--dinkster-border-subtle); border-bottom: 0; }
+.product-tab {
+  min-height: var(--dinkster-control-compact-height);
+  padding: var(--dinkster-space-4) var(--dinkster-space-12);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--dinkster-text-secondary);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.product-tab:hover:not(:disabled) { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
+.product-tab[aria-selected='true'] { color: var(--dinkster-text-primary); background: var(--dinkster-surface-raised); }
+.product-tab-mark { position: absolute; pointer-events: none; border-bottom: 2px solid var(--dinkster-border-selected); transition: left var(--dinkster-motion-tab-mark) var(--dinkster-motion-curve), top var(--dinkster-motion-tab-mark) var(--dinkster-motion-curve), width var(--dinkster-motion-tab-mark) var(--dinkster-motion-curve), height var(--dinkster-motion-tab-mark) var(--dinkster-motion-curve); }
+.product-tablist[aria-orientation='vertical'] > .product-tab-mark { border-bottom: 0; border-right: 2px solid var(--dinkster-border-selected); }
+.product-tabpanel:not([hidden]) { animation: dinkster-tab-arrival var(--dinkster-motion-tab-content) ease-out; }
+.product-tabs[data-tab-direction='backward'] > .product-tabpanel:not([hidden]) { animation-name: dinkster-tab-arrival-backward; }
+@keyframes dinkster-tab-arrival { from { opacity: 0; transform: translateX(var(--dinkster-motion-tab-offset)); } to { opacity: 1; transform: none; } }
+@keyframes dinkster-tab-arrival-backward { from { opacity: 0; transform: translateX(calc(-1 * var(--dinkster-motion-tab-offset))); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .product-tab-mark { transition: none; } .product-tabpanel:not([hidden]) { animation: none; } }
+.product-tab:focus-visible,
+.product-tabpanel:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-focus); outline-offset: 1px; }
+/* Dock tabs sit outside .dinkster-root, whose pointer rule hides rings after a click; a clicked tab would otherwise look selected twice. */
+:root[data-control-focus='pointer'] :is(.product-tab, .product-tabpanel):focus-visible { outline: none; }
+.product-tab:disabled { color: var(--dinkster-text-disabled); cursor: default; }
+.product-tabpanel { padding: var(--dinkster-space-12); background: var(--dinkster-surface-inset); }
+.dock-zone-tabs { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.dock-zone-tabs .product-tabs-header { position: relative; display: flex; align-items: center; gap: var(--dinkster-space-4); }
+.dock-zone-tabs .product-tabs-header .product-tablist { flex: 1; min-width: 0; padding: var(--dinkster-space-4); overflow-x: auto; overflow-y: hidden; border-bottom: 0; }
+/* The strip's bar sits two pixels under the selected tab's underline, over the
+   strip's bottom edge without taking height; only its thumb takes the pointer,
+   so the panel body under it stays reachable. */
+.dock-zone-tabs .product-tabs-header > .dinkster-scrollbar[data-axis='x'] { translate: 0 calc(var(--dinkster-scrollbar-size) - var(--dinkster-space-4) + 2px); pointer-events: none; }
+.dock-zone-tabs .product-tabs-header > .dinkster-scrollbar[data-axis='x'] > .dinkster-scrollbar-thumb { pointer-events: auto; }
+.dock-zone-tabs .product-tab { position: relative; flex: none; min-width: 64px; border-radius: var(--dinkster-radius-control); background: transparent; border-color: transparent; }
+.dock-zone-tabs .product-tab[aria-selected='true'] { color: var(--dinkster-text-primary); background: var(--dinkster-surface-raised); }
+.dock-zone-tabs .product-tab-mark { border: 0; }
+.dock-zone-tabs .product-tab-mark::after { content: ''; position: absolute; right: 10px; bottom: 0; left: 10px; height: 3px; border-radius: 3px; background: var(--dinkster-accent-foreground); pointer-events: none; }
+.dock-zone-tabs .product-tab[data-dragged='true'] { display: none; }
+.panel-tab-drop-slot { flex: none; width: var(--tab-drag-width); min-height: var(--dinkster-control-compact-height); }
+.dock-zone-title-only > .product-tabs-header > .product-tablist { display: none; }
+.dock-zone-tabs .product-tabpanel { flex: 1; min-height: 0; padding: 0; overflow: auto; border-radius: 0 0 8px 8px; background: transparent; }
+.dock-zone-tabs .product-tabpanel[hidden] { display: none; }
+.dinkster-dock-tabs-gallery { min-width: 0; }
+.dinkster-dock-tabs-gallery > .dinkster-stack { grid-template-columns: minmax(0, 1fr); }
+.dinkster-dock-tabs-example { display: flex; flex-direction: column; width: min(100%, calc(var(--dinkster-space-32) * 13)); min-height: calc(var(--dinkster-space-32) * 3); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-panel); }
+.dinkster-dock-tabs-example[data-overflow] { width: min(100%, calc(var(--dinkster-space-32) * 8)); }
+.dinkster-dock-tabs-example[data-drag] .panel-tab-drop-slot { width: calc(var(--dinkster-space-32) * 2); }
+.dinkster-dock-tabs-example .product-tabpanel { padding: var(--dinkster-space-12); color: var(--dinkster-text-secondary); }
+.dinkster-dock-tabs-example-title { margin: 0; font-size: var(--dinkster-type-body-size); font-weight: var(--dinkster-weight-bold); }

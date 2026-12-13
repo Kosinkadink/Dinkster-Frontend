@@ -19,6 +19,7 @@ const primitiveTags = new Map(
     ['problem-box.tsx', new Set(['button'])],
     ['layout.tsx', new Set(['button'])],
     ['menu.tsx', new Set(['button'])],
+    ['dock-tabs.tsx', new Set(['button'])],
     ['resize.tsx', new Set(['button'])],
     ['messages.tsx', new Set(['dialog'])],
     ['search.tsx', new Set(['button', 'input'])],
