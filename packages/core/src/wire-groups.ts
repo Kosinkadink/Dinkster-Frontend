@@ -76,7 +76,8 @@ export function wireGroupsOf(def: Pick<GraphDef, 'links' | 'nets' | 'reroutes'>)
   }
   for (const link of Object.values(def.links)) groups[groupAt(end(link.from))]!.links.push(link)
   for (const net of Object.values(def.nets)) groups[groupAt(vertex(`n${net.source.node}`))]!.nets.push(net)
-  for (const reroute of Object.values(def.reroutes)) {
+  // A graph written by hand may leave its reroute points out.
+  for (const reroute of Object.values(def.reroutes ?? {})) {
     const index = at.get(`r${reroute.id}`)
     if (index !== undefined) groups[groupAt(index)]!.reroutes.push(reroute)
   }

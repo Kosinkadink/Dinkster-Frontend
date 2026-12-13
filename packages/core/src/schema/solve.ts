@@ -633,13 +633,9 @@ export function solveGraphTypes(
       part.result = solvePreparedGraphTypes(partDef(part), resolve, lasting, tablesOf(part.entries, connectivityOf, lasting))
       continue
     }
-    // A kept solve asks whichever solve is then running, and holds none.
-    const mark = { asked: false }
-    const resolved = new Map<string, NodeSchema | undefined>()
-    const through = solveOptionsThrough(live, mark)
-    part.result = solvePreparedGraphTypes(partDef(part), resolverThrough(live, resolved), through,
-      tablesOf(part.entries, (nodeId) => connectivityThrough(live, nodeId), through))
-    keptParts!.set(part.first, { entries: part.entries, mark, resolved, result: part.result })
+    const kept = solvePartThrough(partDef(part), part.entries, live)
+    part.result = kept.result
+    keptParts!.set(part.first, kept)
   }
   if (solved) noteWork('typeSolves')
   keep(keptParts, solvedAgain)
@@ -681,6 +677,20 @@ export function solveGraphTypes(
     if (text(whole) !== text(result)) throw new Error(`Graph '${def.id}' solved by its groups of wired nodes differs from the graph solved whole`)
   }
   return result
+}
+
+/**
+ * Solve one group so that its solve can be kept: it asks whichever solve is
+ * then running and holds none. Nothing here may be made inside a solve, or
+ * the kept group would hold that solve and through it the one before.
+ */
+function solvePartThrough(def: GraphDef, entries: readonly PreparedNode[], live: SolveLive): KeptPartSolve {
+  const mark = { asked: false }
+  const resolved = new Map<string, NodeSchema | undefined>()
+  const through = solveOptionsThrough(live, mark)
+  const result = solvePreparedGraphTypes(def, resolverThrough(live, resolved), through,
+    tablesOf(entries, (nodeId) => connectivityThrough(live, nodeId), through))
+  return { entries, mark, resolved, result }
 }
 
 /** The options a kept solve of one group reads: each provider asks the solve then running and marks the group as having asked. */
