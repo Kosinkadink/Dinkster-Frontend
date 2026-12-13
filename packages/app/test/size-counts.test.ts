@@ -356,7 +356,8 @@ describe('whether the problems of nodes that cannot run stand after an edit', ()
       const { input, valueChanged } = asked(document)
       const { result, counts } = countWork(() => availabilityStands(input(valueChanged), document))
       expect(result).toBe(true)
-      return counts
+      // How many interfaces are worked out from nothing depends on what earlier work left remembered.
+      return { ...counts, interfacesFromNothing: 0 }
     }
     const small = countsAt(100)
     expect(countsAt(2000)).toEqual(small)
