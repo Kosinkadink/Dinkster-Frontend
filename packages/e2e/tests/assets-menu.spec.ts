@@ -52,7 +52,7 @@ const mounted = {
   beta: [
     { virtualPath: 'mounts/beta/images/blue.png', name: 'blue.png', digest: digest('c'), size: 12, mediaType: 'image/png', kind: 'media/image' },
   ],
-} as const
+}
 
 test('global Assets browse surface is aggregated, persistent, and read-only', async ({ page }, testInfo) => {
   const PROOF = testInfo.outputPath('assets')
