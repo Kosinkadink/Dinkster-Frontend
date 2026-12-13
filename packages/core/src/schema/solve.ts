@@ -1640,10 +1640,12 @@ function solvePreparedGraphTypes(
         facts,
         declared: (name, fact) => {
           const path = context.paths.get(name)
-          const value = path === undefined || context.fixed?.has(name) || context.unknown?.has(name)
-            ? undefined : declaredFactOf(node, 'input', path, fact)
-          if (value === undefined) unresolved = true
-          return value
+          if (path === undefined || context.fixed?.has(name) || context.unknown?.has(name)) {
+            unresolved = true
+            return undefined
+          }
+          // Missing facts support known(); onRead still checks input membership.
+          return declaredFactOf(node, 'input', path, fact)
         },
         onRead: (name, fact) => {
           const path = context.paths.get(name)

@@ -91,8 +91,10 @@ it.each(['video', 'picture', undefined])('refuses picture-only work only for a d
     ...(kind === undefined ? {} : { declaredFacts: { latent_kind: { formula: JSON.stringify(kind) } } }),
     mediaFacts: { frames: { formula: '9' } },
   }])
-  const forward = schemaOf('DeclaredForward', [input('samples'), {
-    ...output('out'), declaredFacts: { latent_kind: { formula: 'declared(samples, "latent_kind")' } },
+  const forward = schemaOf('DeclaredForward', [input('samples'), input('other', { optional: true }), {
+    ...output('out'), declaredFacts: { latent_kind: {
+      formula: 'declared(other, "latent_kind") if known(declared(other, "latent_kind")) else declared(samples, "latent_kind")',
+    } },
   }])
   const sink: NodeSchema = { ...schemaOf('PictureOnly', [input('samples')]), validate: [{
     check: { formula: 'not known(declared(samples, "latent_kind")) or declared(samples, "latent_kind") != "video"' },
