@@ -23,6 +23,7 @@ const primitiveTags = new Map(
     ['dock-tabs.tsx', new Set(['button'])],
     ['resize.tsx', new Set(['button'])],
     ['messages.tsx', new Set(['dialog'])],
+    ['modal-surface.tsx', new Set(['dialog', 'button'])],
     ['search.tsx', new Set(['button', 'input'])],
   ].map(([file, tags]) => [resolve(repository, 'packages/ui/src', file), tags]),
 )
@@ -460,18 +461,23 @@ export async function checkDesignSystem(args = []) {
     const visitShortcut = (node) => {
       if (
         ts.isStringLiteralLike(node) &&
-        (!['ContextMenu', 'ProductSlider', 'ProductNumberInput'].includes(node.text) ||
+        (![
+          'ContextMenu',
+          'ProductSlider',
+          'ProductNumberInput',
+          'ModalSurface',
+        ].includes(node.text) ||
           ts.isImportDeclaration(node.parent) ||
           ts.isExportDeclaration(node.parent) ||
           ts.isCallExpression(node.parent)) &&
-        /(?:^|\/)(?:SuggestionSurface|ProductTabs|SearchSurface|ContextMenu|ProductSlider|ProductNumberInput)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
+        /(?:^|\/)(?:SuggestionSurface|ProductTabs|SearchSurface|ContextMenu|ProductSlider|ProductNumberInput|ModalSurface)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
           node.text,
         )
       )
         report(
           path,
           line(node),
-          'App-local SuggestionSurface, ProductTabs, SearchSurface, ContextMenu, ProductSlider and ProductNumberInput were removed; use ProductSuggestions, ProductTabs, ProductSearchInput, ProductCascadingMenu, ProductSlider or ProductNumberInput from @dinkster/ui',
+          'App-local SuggestionSurface, ProductTabs, SearchSurface, ContextMenu, ProductSlider, ProductNumberInput and ModalSurface were removed; use ProductSuggestions, ProductTabs, ProductSearchInput, ProductCascadingMenu, ProductSlider, ProductNumberInput or ProductModalSurface from @dinkster/ui',
         )
       if (
         shortcutsOnly &&

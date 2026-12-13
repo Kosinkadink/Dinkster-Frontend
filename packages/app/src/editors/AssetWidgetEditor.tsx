@@ -42,7 +42,7 @@ import { WidgetEditorController, type WidgetEditorImplementationProps, type Widg
 import { AssetSelectionEditor } from './AssetSelectionEditor.js'
 import { ImagePlacePicker } from './ImagePlacePicker.js'
 import { activeProjectId } from '../projects.js'
-import { ModalSurface } from '../ModalSurface.js'
+import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { useAppMessage, useModelKindLabel } from '../locale.js'
 import { tabDocumentUnchanged } from '../widget-editor-anchor.js'
 import { AssetQuickList, assetQuickListAllowed, assetSelectionHoldsFile, type AssetQuickListProps } from './AssetQuickList.js'

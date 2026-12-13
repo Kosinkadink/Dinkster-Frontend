@@ -17,7 +17,7 @@ import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
 import type { NodePreview } from '@dinkster/canvas'
 import { resolveNodeOccurrence } from './problem-display.js'
-import { ModalSurface } from './ModalSurface.js'
+import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { executedImageLabel, isPlayableMedia, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
 import { VideoPreview } from './VideoPreview.js'
 import { AudioTransport } from './AudioTransport.js'
@@ -983,9 +983,9 @@ export function ExecutedImageViewer(props: ViewerResults & {
       title={message('viewer.title')}
       modalId="execution-images"
       testId="output-viewer"
-      style={{
-        width: `calc(100vw / ${pageZoom} - 16px)`,
-        height: `calc(100vh / ${pageZoom} - 16px)`,
+      ref={(element) => {
+        element.style.width = `calc(100vw / ${pageZoom} - 16px)`
+        element.style.height = `calc(100vh / ${pageZoom} - 16px)`
       }}
       onRequestClose={props.onRequestClose}
     >
