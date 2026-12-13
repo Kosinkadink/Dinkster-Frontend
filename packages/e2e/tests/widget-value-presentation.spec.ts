@@ -4,6 +4,8 @@ import { expect, nativeTest as test, skipWithoutNativeCatalog, waitForWorkspaceR
 
 async function paintNode(page: Page, width?: number): Promise<{
   calls: string[]
+  textBounds: { text: string; left: number; right: number }[]
+  field: { left: number; right: number }
   nodeWidth: number
   minimumWidth: number
   clip: { x: number; y: number; width: number; height: number }
@@ -24,10 +26,14 @@ async function paintNode(page: Page, width?: number): Promise<{
   return page.evaluate(() => {
     const test = window.__dinksterTest!
     const calls: string[] = []
+    const textBounds: { text: string; left: number; right: number }[] = []
     const restore = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
       const original = prototype.fillText
       prototype.fillText = function (text, x, y, maxWidth) {
         calls.push(text)
+        const width = Math.min(this.measureText(text).width, maxWidth ?? Infinity)
+        const left = x - (this.textAlign === 'right' || this.textAlign === 'end' ? width : this.textAlign === 'center' ? width / 2 : 0)
+        textBounds.push({ text, left, right: left + width })
         if (maxWidth === undefined) return original.call(this, text, x, y)
         return original.call(this, text, x, y, maxWidth)
       }
@@ -43,8 +49,11 @@ async function paintNode(page: Page, width?: number): Promise<{
     const node = test.renderer!.getScene().nodes.find((candidate) => candidate.id === 'loader')!
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const viewport = test.renderer!.getViewport()
+    const padding = test.renderer!.getDesignTokens().padX
     return {
       calls,
+      textBounds,
+      field: { left: node.x + padding, right: node.x + node.layout.width - padding },
       nodeWidth: node.layout.width,
       minimumWidth: node.layout.minWidth,
       clip: {
@@ -128,10 +137,20 @@ test('ASSET rows preserve readable labels and fit long filenames', async ({ page
     contentType: 'image/png',
   })
   expect(populated.calls).not.toContain(longName)
+  const narrowLabel = populated.calls.find((call) => call.startsWith('ckp'))
+  expect(narrowLabel).toMatch(/^ckp[a-z ]*\.\.\.$/)
   // The extension cannot fit; retain a readable beginning instead.
   const narrowName = populated.calls.find((call) => call.startsWith('this'))
   expect(narrowName).toMatch(/^this.*\.\.\.$/)
   expect(longName.startsWith(narrowName!.slice(0, -3))).toBe(true)
+  for (const text of [narrowLabel!, narrowName!]) {
+    const bounds = populated.textBounds.filter((call) => call.text === text)
+    expect(bounds.length).toBeGreaterThan(0)
+    for (const bound of bounds) {
+      expect(bound.left).toBeGreaterThanOrEqual(populated.field.left)
+      expect(bound.right).toBeLessThanOrEqual(populated.field.right)
+    }
+  }
   const populatedWide = await paintNode(page, 320)
   expect(populatedWide.nodeWidth).toBe(320)
   expect(populatedWide.calls).not.toContain(longName)
@@ -143,6 +162,28 @@ test('ASSET rows preserve readable labels and fit long filenames', async ({ page
   expect(longName.endsWith(ending!)).toBe(true)
   await test.info().attach('asset-long-value-wide-width', {
     body: await page.screenshot({ clip: populatedWide.clip, animations: 'disabled' }),
+    contentType: 'image/png',
+  })
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    const node = tab.store.doc.graphs.g0!.nodes.loader!
+    return (await app.dispatchTo(tab, {
+      command: 'node.setValue',
+      params: { graphId: tab.store.doc.root, nodeId: 'loader', inputId: 'ckpt_name',
+        value: { ...node.values!.ckpt_name as object, name: 'a', virtualPath: 'checkpoints/a' } },
+    })).ok
+  })).toBe(true)
+  await expect.poll(() => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'loader')!
+    return (node.node.values.ckpt_name as { name?: string } | undefined)?.name
+  })).toBe('a')
+  const fitting = await paintNode(page, 140)
+  expect(fitting.nodeWidth).toBe(fitting.minimumWidth)
+  expect(fitting.calls).toContain('a')
+  expect(fitting.calls).toContain('ckpt name')
+  await test.info().attach('asset-fitting-value-minimum-width', {
+    body: await page.screenshot({ clip: fitting.clip, animations: 'disabled' }),
     contentType: 'image/png',
   })
 })
