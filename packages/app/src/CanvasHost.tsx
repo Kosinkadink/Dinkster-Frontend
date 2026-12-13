@@ -305,6 +305,28 @@ import Undo2 from 'lucide-solid/icons/undo-2'
 type WidgetLayoutRow = Extract<Hit, { kind: 'widget' }>['row']
 
 const outputPreviewDocumentTokens = new WeakMap<object, number>()
+const companionGraphTokens = new WeakMap<object, number>()
+let nextCompanionGraphToken = 0
+/** A number that stands for one graph object, and for no other. */
+function companionGraphToken(graph: object): number {
+  let token = companionGraphTokens.get(graph)
+  if (token === undefined) companionGraphTokens.set(graph, (token = ++nextCompanionGraphToken))
+  return token
+}
+const automaticValuesIn = (scene: Scene) => {
+  const values = new Map(scene.nodes.map((node) => [node.id,
+    new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
+      ? [[row.valueKey, row.automatic.value] as const] : [])),
+  ]))
+  return { values, text: JSON.stringify([...values].map(([id, fields]) => [id, [...fields]])) }
+}
+const automaticValuesByNodes = new WeakMap<Scene['nodes'], ReturnType<typeof automaticValuesIn>>()
+/** The automatic value of every field a picture shows one for, with the same written out, worked out once per picture. */
+function automaticValuesOf(scene: Scene): ReturnType<typeof automaticValuesIn> {
+  let made = automaticValuesByNodes.get(scene.nodes)
+  if (made === undefined) automaticValuesByNodes.set(scene.nodes, (made = automaticValuesIn(scene)))
+  return made
+}
 let nextOutputPreviewDocumentToken = 1
 
 function outputPreviewDocumentToken(document: object): number {
@@ -8102,18 +8124,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             def,
             instancePath: path,
             schemas: reg?.schemas ?? emptyCompanionSchemas,
-            automaticValues: defaults ? new Map(scene.nodes.map((node) => [node.id,
-              new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
-                ? [[row.valueKey, row.automatic.value] as const] : [])),
-            ])) : undefined,
+            automaticValues: defaults ? automaticValuesOf(scene).values : undefined,
             mirrorPreviews: mirrorsOn,
             hasExecution: exec !== undefined,
           }
           const snapshot = displayCompanionWorker.snapshot(JSON.stringify([tab.id, gid, path, defaults]), input,
-            JSON.stringify([path, def, mirrorsOn, fileFacts?.generation.get(), exec?.key ?? null, exec?.status ?? null,
+            // A graph of the document is named by which object it is: writing all of it out for every refresh grows with it.
+            JSON.stringify([path, def !== undefined && def === tab.store.doc.graphs[def.id] ? ['graph', companionGraphToken(def)] : def,
+              mirrorsOn, fileFacts?.generation.get(), exec?.key ?? null, exec?.status ?? null,
               exec === undefined ? null : Object.keys(exec.nodes),
-              input.automaticValues === undefined ? null
-                : [...input.automaticValues].map(([id, values]) => [id, [...values]])]),
+              input.automaticValues === undefined ? null : automaticValuesOf(scene).text]),
             ({ method, args: callArgs }) => method === 'file' ? fileFacts?.read(callArgs[0] as string)
               : method === 'producer' ? producerValue?.(...callArgs as [string, string, (readonly string[])?]) : undefined)
           return {
