@@ -88,6 +88,41 @@ describe('golden pairs', () => {
     const rest = workflowPartsWith(document, (_def, node) => node.id !== 'stray')
     expect(compilePart({ ...input, document: documentOfParts(document, rest) }, false)).toMatchObject({ stage: 'done', hasOutputs: true, diagnostics: [] })
   })
+  it('puts together the recipes of the parts of a workflow into the recipe of the whole', () => {
+    const used = loadWorkflow('exec-subgraph')
+    const chain = loadWorkflow('exec-basic')
+    const outer = used.graphs[used.root]!
+    const other = chain.graphs[chain.root]!
+    const renamed = (prefix: string, graph: typeof outer) => ({
+      nodes: Object.fromEntries(Object.values(graph.nodes).map((node) => [`${prefix}${node.id}`, { ...node, id: asNodeId(`${prefix}${node.id}`) }])),
+      links: Object.fromEntries(Object.values(graph.links).map((link) => [`${prefix}${link.id}`, {
+        ...link, id: `${prefix}${link.id}`,
+        from: { ...link.from, node: asNodeId(`${prefix}${(link.from as { node: string }).node}`) },
+        to: { ...link.to, node: asNodeId(`${prefix}${(link.to as { node: string }).node}`) },
+      }])),
+    })
+    // Two nodes use one subgraph, which joins them into one part; the plain chain is the other part.
+    const [a, b, c] = [renamed('a', outer), renamed('b', outer), renamed('c', other)]
+    const document = {
+      ...used,
+      graphs: { ...used.graphs, [used.root]: { ...outer, nodes: { ...a.nodes, ...b.nodes, ...c.nodes }, links: { ...a.links, ...b.links, ...c.links } } },
+    } as WorkflowDocument
+    const input = compileInput(document)
+    const whole = compile(input)
+    if (!whole.ok) throw new Error(JSON.stringify(whole.diagnostics))
+    const parts = workflowPartsWith(document, () => true)
+    expect(parts).toHaveLength(2)
+    const recipes = parts.map((part) => compilePart({ ...input, document: documentOfParts(document, [part]) }, true).recipe!)
+    expect(recipes.map((recipe) => recipe.outputNodes).sort()).toEqual([1, 2])
+    const union = <T>(pick: (recipe: typeof recipes[number]) => Readonly<Record<string, T>> | undefined) =>
+      Object.assign({}, ...recipes.map((recipe) => pick(recipe) ?? {})) as Record<string, T>
+    expect(Object.keys(whole.artifact.prompt)).toHaveLength(6)
+    expect(union((recipe) => recipe.prompt)).toEqual(whole.artifact.prompt)
+    expect(union((recipe) => recipe.provenance.toSource)).toEqual(whole.artifact.provenance.toSource)
+    expect(union((recipe) => recipe.provenance.fromSource)).toEqual(whole.artifact.provenance.fromSource)
+    expect(union((recipe) => recipe.provenance.inputSources)).toEqual(whole.artifact.provenance.inputSources)
+    expect(union((recipe) => recipe.listCountChoices)).toEqual(whole.artifact.listCountChoices ?? {})
+  })
   it.each([false, true])('checks resident process affinity before submit (shared=%s)', (shared) => {
     const document = loadWorkflow('minimal')
     const resolve: CompileInput['resolve'] = (type) => {

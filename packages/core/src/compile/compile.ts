@@ -808,6 +808,19 @@ interface PartCompile {
   readonly outputsElsewhere: boolean
   stage: CompileStage
   hasOutputs: boolean
+  recipe?: PartRecipe
+}
+
+/**
+ * What a part puts in the compile of the whole workflow when that compile succeeds: its runtime nodes' recipes, where
+ * they came from, and its list counts, keyed as the whole compile keys them. The prompt shares values with the document.
+ */
+export interface PartRecipe {
+  readonly prompt: Prompt
+  readonly provenance: Provenance
+  readonly listCountChoices: NonNullable<CompileArtifact['listCountChoices']>
+  /** How many output nodes the part holds. */
+  readonly outputNodes: number
 }
 
 /** What one compile of some wired parts of a workflow says about the compile of the whole workflow. */
@@ -816,6 +829,8 @@ export interface PartCompileSummary {
   /** Whether the parts hold an output node. */
   readonly hasOutputs: boolean
   readonly diagnostics: readonly Diagnostic[]
+  /** Present when the part compiles through every stage. */
+  readonly recipe?: PartRecipe
 }
 
 /**
@@ -826,7 +841,12 @@ export interface PartCompileSummary {
 export function compilePart(input: CompileInput, outputsElsewhere: boolean): PartCompileSummary {
   const part: PartCompile = { outputsElsewhere, stage: 'done', hasOutputs: false }
   const { result } = compileImpl({ ...input, scope: { kind: 'full' } }, false, undefined, part)
-  return { stage: part.stage, hasOutputs: part.hasOutputs, diagnostics: part.stage === 'done' || result.ok ? [] : result.diagnostics }
+  return {
+    stage: part.stage,
+    hasOutputs: part.hasOutputs,
+    diagnostics: part.stage === 'done' || result.ok ? [] : result.diagnostics,
+    ...(part.recipe === undefined ? {} : { recipe: part.recipe }),
+  }
 }
 
 /** A field a primitive's value reaches, found by the fed-fields query. */
@@ -3130,6 +3150,7 @@ function compileImpl(
   }
   /** The nodes this run asks for: the output nodes, or the partial targets. */
   let requested: readonly string[] = []
+  let outputNodes = 0
   if (scope.kind === 'full') {
     // 'full' = all output nodes (artifact contract), i.e. their upstream
     // closure. Anything unreachable from an output node - a disconnected
@@ -3148,7 +3169,10 @@ function compileImpl(
     requested = roots
     // A part of a workflow compiled alone is told whether the rest has an output node: with one, a part without its own runs nothing.
     const anyOutputs = roots.length > 0 || part?.outputsElsewhere === true
-    if (part !== undefined) part.hasOutputs = roots.length > 0
+    if (part !== undefined) {
+      part.hasOutputs = roots.length > 0
+      outputNodes = roots.length
+    }
     const derived = liveness.derive(flat, anyOutputs ? roots : [...flat.keys()], wouldRunInputEdges)
     successfulDestinations = derived.successfulDestinations
     included = anyOutputs ? derived.included : new Set(flat.keys())
@@ -3934,15 +3958,11 @@ function compileImpl(
     return { result: { ok: false, diagnostics: diags } }
   }
 
-  // A part is compiled for its summary alone, and every stage is behind it: the artifact, which copies the document, is not made.
-  if (part !== undefined) return { result: { ok: false, diagnostics: [] } }
-
-  const snapshot = deepFreeze(structuredClone(doc) as WorkflowDocument)
   const listCountChoices = Object.fromEntries([...flat.values()].flatMap(fn => {
     const counts = countValuesFor(fn.graphId, fn.occ.instancePath).get(fn.node.id)
     return counts === undefined ? [] : [[occurrenceKey(fn.occ), counts]]
   }))
-  const provenance: Provenance = deepFreeze({
+  const provenanceOf = (): Provenance => ({
     toSource,
     fromSource,
     inputSources,
@@ -3950,6 +3970,15 @@ function compileImpl(
     ...(Object.keys(dynamicPromptInputs).length > 0 ? { dynamicPromptInputs } : {}),
     ...(controllerInputs.length > 0 ? { controllerInputs } : {}),
   })
+  // A part is compiled for its summary and recipe alone, and every stage is behind it: the artifact, which copies the
+  // document, is not made.
+  if (part !== undefined) {
+    part.recipe = { prompt, provenance: provenanceOf(), listCountChoices, outputNodes }
+    return { result: { ok: false, diagnostics: [] } }
+  }
+
+  const snapshot = deepFreeze(structuredClone(doc) as WorkflowDocument)
+  const provenance: Provenance = deepFreeze(provenanceOf())
   // The whole artifact is deeply owned and frozen (CO1): consumers cache and
   // share it, and a mutated prompt would silently diverge from the snapshot/
   // hash it claims to describe. Everything that could alias caller data
