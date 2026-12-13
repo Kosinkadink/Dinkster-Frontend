@@ -384,7 +384,7 @@ test('refused video renditions show their poster and reason while supported vide
     const query = new URL(route.request().url()).searchParams
     const rendition = query.get('rendition')
     const output = query.get('outputId')
-    const refused = output === 'mp4' || (output === 'list' && query.get('element') === '[1]')
+    const refused = output === 'mp4' || (output === 'list' && query.get('element') === '1')
     if (!refused) {
       if (rendition !== null && (output === 'webm' || output === 'list')) {
         return route.fulfill({ contentType: output === 'webm' ? 'video/webm' : 'video/mp4', body: output === 'webm' ? silent : supportedAv })
@@ -414,8 +414,9 @@ test('refused video renditions show their poster and reason while supported vide
   await expect(preview).toContainText(reason)
   await expect(preview).not.toContainText('This video could not be played.')
   await expect(preview.locator('video')).toHaveCount(0)
-  await preview.locator('.video-preview-picture').click({ button: 'right' })
-  await page.locator('[data-item-id="core.node.preview.expose.toggle"]').click()
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+    command: 'previews.expose', params: { graphId: 'g0', nodeId: 'mp4' },
+  }))
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: 0, scale: 1 }))
   const supported = page.locator('.node-media-overlay[data-node-id="webm"]')
   await expect.poll(() => supported.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
