@@ -285,7 +285,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
             }</Show>}
           />
         </label>
-        <label class="execution-log-node-filter">
+        <label>
           <ProductSelect
             testId="execution-log-node-select"
             ariaLabel={message('executionLog.field.node')}
@@ -349,7 +349,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                 <ProductLogRow
                   testId="execution-log-row"
                   dataAttributes={{ 'data-level': row().level, 'data-source': row().source, 'data-origin': row().origin }}
-                  time={<LogTimestamp class="execution-log-time" timestamp={row().timestamp} />}
+                  time={<LogTimestamp timestamp={row().timestamp} />}
                   source={nodeButton(row())}
                   severity={row().level === 'info' ? undefined : { level: row().level as 'warning' | 'error', label: message(`executionLog.level.${row().level}`) }}
                   detail={row().runtime === undefined ? undefined : <Show when={row().runtime}>{(runtime) => <>

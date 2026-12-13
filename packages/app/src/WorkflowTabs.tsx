@@ -305,7 +305,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
   return (
     <nav
       ref={(root) => props.setRoot(root)}
-      classList={{ 'workflow-tabs': true, 'tab-dragging': props.draggedId !== undefined }}
+      class="workflow-tabs"
       data-testid="tab-bar"
       aria-label={props.label ?? message('shell.workflowTabs.documents')}
     >
@@ -321,10 +321,10 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
             classList={{
               tab: true,
               active: tab.id === props.activeId,
-              frozen: props.isFrozen(tab),
-              shared: props.isShared(tab),
               dragging: props.draggedId === tab.id,
             }}
+            data-frozen={props.isFrozen(tab) ? 'true' : undefined}
+            data-shared={props.isShared(tab) ? 'true' : undefined}
             data-tab-id={tab.id}
             data-drop-index={props.draggedId === tab.id ? props.insertionIndex : undefined}
             onPointerDown={(event) => props.onPointerDown(event, tab)}
@@ -346,7 +346,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
             }}
           >
             {props.renderLeading?.(tab)}
-            <Show when={renaming() !== tab.id} fallback={<span class="tab-select tab-rename-field">
+            <Show when={renaming() !== tab.id} fallback={<span class="tab-select">
               <ProductRunIcon
                 icon={workflowTabIcon(tab, props.isFrozen(tab))}
                 running={props.runState?.(tab) === 'running'}
@@ -432,10 +432,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
               <span class="tab-title" data-tooltip-visible-label onDblClick={() => startRename(tab)}>{tab.title}</span>
             </button>
             </Show>
-            <span classList={{
-              'tab-affordance': true,
-              dirty: props.isDirty(tab),
-            }}>
+            <span class="tab-affordance">
               <Show when={props.isDirty(tab)}><span class="tab-dirty" aria-hidden="true" /></Show>
               <button
                 class="tab-close"

@@ -366,6 +366,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     }
     await page.evaluate(async ({ asset, selected, kind }) => {
       const app = window.__dinksterTest!.app
+      ;(app.backends.get()[0]!.connection as DinksterConnection).invalidateMountSettings()
       await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'picker-folder-messages', root: 'g0',
         graphs: { g0: { id: 'g0', name: 'root', nodes: { file: { id: 'file', type: kind, values: { file: selected ? asset : null } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
         view: { graphs: { g0: { nodes: { file: { position: { x: 100, y: 100 } } } } } },

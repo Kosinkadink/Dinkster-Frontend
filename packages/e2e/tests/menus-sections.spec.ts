@@ -256,6 +256,13 @@ documentTest('right-click empty canvas offers Add Node, which opens the palette 
 })
 
 test('right-click a link offers Delete Link', async ({ page }) => {
+  await expect.poll(() => page.evaluate(() => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return ['n0', 'n1'].every((id) => {
+      const node = scene.nodes.find((node) => node.id === id)
+      return node !== undefined && !node.unrecognized && !node.schemaPending
+    }) && scene.links.some((link) => link.id === 'l2')
+  })).toBe(true)
   const mid = await page.evaluate(() => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()
@@ -438,13 +445,13 @@ test('oversized root and child menus stay in a short viewport, flip left, and re
 }, async ({ page }, testInfo) => {
   const needs = page.getByRole('dialog', { name: 'Project needs', exact: true })
   if (await needs.isVisible()) await needs.getByRole('button', { name: 'Close', exact: true }).click()
+  // Dismiss the seed's migration notice before it can cover short-viewport controls.
+  const notice = page.getByTestId('fixes-notice')
+  if (await notice.isVisible()) await notice.getByRole('button', { name: 'Dismiss', exact: true }).click()
   await page.setViewportSize({ width: 700, height: 350 })
   await page.addStyleTag({ content: '.context-menu .menu-item { padding-top: 30px; padding-bottom: 30px; }' })
   await page.getByRole('button', { name: 'Toggle right rail' }).click()
   await page.getByRole('button', { name: 'Hide minimap' }).click()
-  // The seed's migration notice can cover the node header in this short viewport.
-  const notice = page.getByTestId('fixes-notice')
-  if (await notice.isVisible()) await notice.getByRole('button', { name: 'Dismiss', exact: true }).click()
   const canvas = await page.getByTestId('graph-canvas').boundingBox()
   expect(canvas).not.toBeNull()
   await page.evaluate(({ canvasWidth, canvasHeight }) => {
@@ -686,6 +693,8 @@ documentTest('clicking the section strip collapses; height shrinks; undo re-expa
 documentTest('noodle into a collapsed section stays anchored on the header row', async ({ page }) => {
   await openSectionedWorkflow(page)
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')))
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 's0')?.layout.boxes?.some((box) => box.id === 'adv' && box.closed) ?? false)).toBe(true)
 
   const anchored = await page.evaluate(() => {
     const r = window.__dinksterTest!.renderer!
