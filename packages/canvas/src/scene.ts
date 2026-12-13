@@ -841,6 +841,8 @@ export interface BuildSceneInput {
   readonly listCountFallback?: OccurrenceSolveOptions['fallbackCounts']
   readonly listCountChoices?: import('@dinkster/core').ListCountChoices
   readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
+  /** Whether the facts `inputFacts` gave in the last picture still stand without asking or comparing. */
+  readonly inputFactsStand?: ((graphId: string, nodeId: string, path: string, answer: unknown) => boolean) | undefined
   /** Ephemeral measured result boxes, by visible node and elaborated button id. */
   readonly buttonNoticeHeights?: Readonly<Record<string, Readonly<Record<string, number>>>>
   /** Graph definition to render (the root, or a subgraph being edited). */
@@ -1754,7 +1756,9 @@ function buildSceneWithPrimitives(
         sameMembers(kept.connected, connectedByNode.get(node.id)) && sameMembers(kept.wireless, wirelessByNode.get(node.id)) &&
         structuralEqual(kept.countValues, countValues.get(node.id)) &&
         structuralEqual(kept.presentation, [input.editorControls?.[node.id], input.fieldStatus?.[node.id], input.buttonNoticeHeights?.[node.id]]) &&
-        kept.asked.reads.every((read) => settled && WIRED_READS.has(read.name) || structuralEqual(read.answer, heldAnswer(live, node.id, read.name, read.args))) &&
+        kept.asked.reads.every((read) => (settled && WIRED_READS.has(read.name)) ||
+          (read.name === 'inputFacts' && input.inputFactsStand?.(input.graphId, node.id, read.args[0] as string, read.answer) === true) ||
+          structuralEqual(read.answer, heldAnswer(live, node.id, read.name, read.args))) &&
         (kept.schema === undefined ? kept.missingTitle === input.missingNodeTitles?.get(node.type)
           : settled || structuralEqual(kept.scene.layout.pins, kept.rawPins.map(solvedPin(kept.scene.elaborated, undefined)))) &&
         (settled || structuralEqual(kept.scene.previewType, kept.previewOutput === undefined ? undefined
@@ -4052,6 +4056,7 @@ export function scenesEqual(a: Scene, b: Scene): boolean {
 }
 
 export function structuralEqual(a: unknown, b: unknown): boolean {
+  if (a === b || (Number.isNaN(a) && Number.isNaN(b))) return true
   // Exposed rows share entire formula scopes. Compare each shared pair once,
   // without keeping scene objects or equality answers beyond this call.
   const compared = new WeakMap<object, WeakSet<object>>()

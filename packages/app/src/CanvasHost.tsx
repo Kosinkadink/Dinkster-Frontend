@@ -7474,6 +7474,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames, typeAcceptance: shown?.resolve.typeAcceptance?.(),
             locale: currentLocale, seedControllerEnabled, schemasPending: reg === undefined, live: lookupBackend !== undefined,
             recordedInputFacts: inputFactsExecution?.artifact !== undefined,
+            recordedOutputs: inputFactsExecution?.outputs,
+            lookupGeneration,
             catalogPending: waitingForCatalog,
             widgetMeasureKey,
             ...(tab.execution === undefined ? {} : { listCountChoices: props.app.executionForTab(tab)?.artifact?.listCountChoices ?? {} }),
@@ -7554,7 +7556,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const input = { document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
           typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
           schemasPending: reg === undefined, catalogPending: waitingForCatalog,
-          recordedInputFacts: inputFactsExecution?.artifact !== undefined, widgetMeasureKey,
+          recordedInputFacts: inputFactsExecution?.artifact !== undefined,
+          recordedOutputs: inputFactsExecution?.outputs, lookupGeneration, widgetMeasureKey,
           current: { graphId, path }, live: lookupBackend !== undefined }
         const signature = String(++workflowSceneGeneration)
         workflowSceneWorker.snapshot('workflow', input, signature, read)
