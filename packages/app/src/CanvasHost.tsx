@@ -7572,13 +7572,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         publishWorkflowScenes = () => {
           if (workflowSceneNonCurrent !== state) return
           const snapshot = workflowSceneWorker.snapshot('workflow', input, signature, read)
-          if (snapshot.pending || snapshot.result === undefined || activeTab() !== tab ||
-              !sameExecutionDocument(tab.store.doc, doc)) return
+          const currentTab = activeTab()
+          // Tab metadata can change while its store and scene inputs stay current.
+          if (snapshot.pending || snapshot.result === undefined || currentTab?.store !== tab.store ||
+              !sameExecutionDocument(currentTab.store.doc, doc)) return
           state.ready = true
           const current = workflowSceneCurrent ?? { scene: built, path }
           workflowScenes = [current, ...snapshot.result.filter((entry) =>
             entry.scene.graphId !== current.scene.graphId || JSON.stringify(entry.path) !== JSON.stringify(current.path))]
-          if (!refreshSceneDiagnostics(tab)) refreshOverlaysForOtherScenes(tab)
+          if (!refreshSceneDiagnostics(currentTab)) refreshOverlaysForOtherScenes(currentTab)
         }
       }
       const graphView = doc.view.graphs[graphId]
