@@ -46,6 +46,9 @@ async function pinPoint(
 
 /** Page coordinates of a reroute dot's center (assumes identity viewport). */
 async function reroutePoint(page: Page, rerouteId: string): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((rerouteId) =>
+    window.__dinksterTest!.renderer!.getScene().reroutes.some((dot) => dot.id === rerouteId),
+  rerouteId)
   return page.evaluate((rerouteId) => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()
