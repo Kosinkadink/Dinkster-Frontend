@@ -117,7 +117,8 @@ export function Shell(props: {
   onCleanup(() => { alive = false })
   const registerEngine = async (installation: ProjectInstallation, wanted = () => true): Promise<Awaited<ReturnType<typeof postJson>>> => {
     if (!registrationDenied) {
-      try { return await postJson('/supervisor/engine', installation) } catch (error) {
+      const target = { ...(installation.locator ? { locator: installation.locator } : { root: installation.root }), engine: installation.engine }
+      try { return await postJson('/supervisor/engine', target) } catch (error) {
         if (!(error instanceof RequestFailure) || (error.status !== 403 && error.status !== 404)) throw error
         registrationDenied = true
       }

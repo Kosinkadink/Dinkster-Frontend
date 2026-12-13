@@ -16,6 +16,7 @@ const installations: Record<string, InstallationFrontend> = {
   '/none': { wire: here + 1, selected: null, available: false },
 }
 const mountedShells: (() => void)[] = []
+const mainLocator = 'a'.repeat(32)
 
 function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: ReadonlyMap<string, () => Promise<void | Response>> = new Map(), registrationStatus?: number) {
   let status: HomeStatus = { ...home }
@@ -31,11 +32,14 @@ function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: Rea
     if (path === '/supervisor/status') return Response.json(status)
     if (/^\/supervisor\/projects\/[^/]+\/installation$/.test(path)) return Response.json({ root: status.open?.root ?? '/same' })
     if (path === '/supervisor/engine') {
-      const target = JSON.parse(String(init?.body)) as { root: string; engine: string }
+      const target = JSON.parse(String(init?.body)) as { root?: string; locator?: string; engine: string }
       opened.push(target)
       if (registrationStatus !== undefined) return new Response('{}', { status: registrationStatus })
+      if ((target.root !== undefined) === (target.locator !== undefined)) return new Response('{}', { status: 400 })
+      const root = target.locator === mainLocator && target.root === undefined ? '/same' : target.root
+      if (root === undefined) return new Response('{}', { status: 400 })
       if (target.root === '/broken') return Response.json({ error: 'engine-failed', message: 'port 3639 is taken' })
-      status = { ...status, state: 'starting', open: target }
+      status = { ...status, state: 'starting', open: { ...target, root } }
       return Response.json(status)
     }
     if (path.startsWith('http://127.0.0.1:3637/')) return new Response('')
@@ -263,12 +267,12 @@ describe('the one app shell', () => {
     view.dispose()
   })
 
-  it('opens a project on this wire version in the same page and keeps its editor behind the page', async () => {
+  it.each([undefined, mainLocator])('opens a project on this wire version with locator %s and keeps its editor behind the page', async (locator) => {
     const view = mount()
-    view.shell.openProject('film', { root: '/same', engine: 'main' })
+    view.shell.openProject('film', { root: '/same', engine: 'main', ...(locator ? { locator } : {}) })
     await vi.waitFor(() => expect(view.page()).toBeNull())
     expect(view.editors).toEqual(['film'])
-    expect(view.opened).toEqual([{ root: '/same', engine: 'main' }])
+    expect(view.opened).toEqual([{ ...(locator ? { locator } : { root: '/same' }), engine: 'main' }])
     expect(new URL(location.href).searchParams.get(PROJECT_URL_PARAM)).toBe('film')
     expect(view.navigated).toEqual([])
 
@@ -476,7 +480,7 @@ describe('the one app shell', () => {
       // Update finishes -> pending open continues once automatically with no duplicate mount.
       status = { role: 'home', state: 'ready', open: { root: '/same', engine: 'main' } }
       await vi.waitFor(() => expect(editors).toEqual(['film']), { timeout: 3000 })
-      expect(engineStarts).toEqual([{ root: '/same', engine: 'main', name: 'Main' }])
+      expect(engineStarts).toEqual([{ root: '/same', engine: 'main' }])
       expect(shell.recovery?.libraryPause()).toBeUndefined()
 
       // Move pause followed by destination registration opens at the moved destination.

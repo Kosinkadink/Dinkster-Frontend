@@ -30,6 +30,7 @@ export interface InstallationFrontend {
 
 export interface ProjectInstallation {
   readonly root: string
+  readonly locator?: string
   readonly engine: string
   readonly name?: string
 }
@@ -109,8 +110,9 @@ export async function readInstallationFrontends(): Promise<ReadonlyMap<string, I
 export async function readProjectInstallation(project: string): Promise<ProjectInstallation | undefined> {
   const response = await fetchRequest(`/supervisor/projects/${encodeURIComponent(project)}/installation`, { cache: 'no-store' })
   if (!response.ok) throw await requestFailure(response)
-  const { root } = await response.json() as { root: string | null }
+  const { root, locator } = await response.json() as { root: string | null; locator?: unknown }
   if (root === null) return undefined
   if (typeof root !== 'string' || !root) throw new Error('Malformed project installation')
-  return { root, engine: 'main' }
+  if (locator !== undefined && (typeof locator !== 'string' || !/^[0-9a-f]{32}$/.test(locator))) throw new Error('Malformed installation locator')
+  return { root, engine: 'main', ...(typeof locator === 'string' ? { locator } : {}) }
 }
