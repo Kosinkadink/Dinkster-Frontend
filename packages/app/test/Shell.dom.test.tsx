@@ -107,6 +107,28 @@ describe('the one app shell', () => {
     document.body.replaceChildren()
   })
 
+  it('returns to the editor when a replacement installation becomes compatible', async () => {
+    let replacementReady = false
+    const reads = new Map([
+      ['/supervisor/installations', async () => Response.json({ installations: [
+        { root: '/same', frontend: { wire: here, selected: null, available: false } },
+        { root: '/replacement', frontend: { wire: replacementReady ? here : null, selected: null, available: false } },
+      ] })],
+    ])
+    const view = mount({ role: 'home', state: 'ready', open: { root: '/same', engine: 'main' } }, reads, 403)
+    view.shell.openProject('film', { root: '/same', engine: 'main' })
+    await vi.waitFor(() => expect(view.shell.view().kind).toBe('editor'))
+    expect(view.editors).toEqual(['film'])
+
+    replacementReady = true
+    view.become({ state: 'ready', open: { root: '/replacement', engine: 'main' } })
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(view.editors).toEqual(['film', 'film']))
+    await vi.waitFor(() => expect(view.shell.opening()).toBeUndefined())
+    expect(view.shell.view()).toEqual({ kind: 'editor', projectId: 'film' })
+    expect(view.text('failed')).toBe('')
+  })
+
   it.each([403, 404])('watches status after registration is denied with %s without posting again', async (status) => {
     const view = mount(undefined, undefined, status)
     try {
@@ -335,9 +357,9 @@ describe('the one app shell', () => {
     view.gates.set('bookshop', failing)
     view.shell.openProject('bookshop')
     await vi.waitFor(() => expect(view.page()).not.toBeNull())
-    expect(view.text('failed')).toBe('The editor did not open')
+    expect(view.text('failed')).toBe('The editor did not open.')
     expect(view.root.querySelector('[data-testid="line"]')?.getAttribute('title')).toBe('')
-    expect(held().childElementCount).toBe(0)
+    await vi.waitFor(() => expect(held().childElementCount).toBe(0))
     await vi.waitFor(() => expect(view.root.querySelector('[data-testid="app-shell-cover"]')?.classList.contains('app-shell-covered')).toBe(false))
     expect(location.search).toBe('')
   })
@@ -377,7 +399,7 @@ describe('the one app shell', () => {
     await vi.waitFor(() => expect(view.text('line')).toBe("Opening in developed's own editor"))
     expect(view.root.querySelector('[data-testid="line"]')?.getAttribute('title')).toBe('This installation uses a development editor.')
     view.become({ state: 'failed', detail: 'port 3639 is taken' })
-    await vi.waitFor(() => expect(view.text('failed')).toBe('developed did not start'))
+    await vi.waitFor(() => expect(view.text('failed')).toBe('developed did not start.'))
     expect(view.root.querySelector('[data-testid="line"]')?.getAttribute('title')).toBe('port 3639 is taken')
     expect(view.navigated).toEqual([])
   })
@@ -385,7 +407,7 @@ describe('the one app shell', () => {
   it('names the installation whose engine did not start, with the engine detail as the reason', async () => {
     const view = mount()
     view.shell.openProject('diner', { root: '/broken', engine: 'main', name: 'Nightly' })
-    await vi.waitFor(() => expect(view.text('failed')).toBe('Nightly did not start'))
+    await vi.waitFor(() => expect(view.text('failed')).toBe('Nightly did not start.'))
     expect(view.text('line')).toBe('Starting Nightly')
     expect(view.root.querySelector('[data-testid="line"]')?.getAttribute('title')).toBe('port 3639 is taken')
     expect(view.editors).toEqual([])
@@ -502,7 +524,7 @@ describe('the one app shell', () => {
       await vi.waitFor(() =>
         expect(shell.recovery?.libraryError()).toBe('Library update did not start: it is still in use. Nothing was changed.'),
       )
-      expect(root.querySelector('[data-testid="failed"]')?.textContent).toBe('Could not open')
+      expect(root.querySelector('[data-testid="failed"]')?.textContent).toBe('Could not open.')
       expect(editors).toEqual(['film', 'cut'])
       shell.recovery?.dismissLibraryError()
       expect(shell.recovery?.libraryError()).toBeUndefined()

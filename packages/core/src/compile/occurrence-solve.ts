@@ -260,7 +260,8 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       return {
         isWidgetTapConnected: (port: string) => base.isWidgetTapConnected?.(port) ?? false,
         isInputConnected: (port: string) => projectedInputKeys.get(nodeId)?.has(port) || base.isInputConnected(port),
-        isOutputConnected: (port: string) => projectedOutputKeys.get(nodeId)?.has(port) || base.isOutputConnected(port),
+        isOutputConnected: (port: string, kind?: 'port' | 'tap') =>
+          (kind !== 'tap' && projectedOutputKeys.get(nodeId)?.has(port)) || base.isOutputConnected(port, kind),
         inputPorts: () => [...new Set([...(base.inputPorts?.() ?? []), ...(projectedInputKeys.get(nodeId) ?? [])])],
         outputPorts: () => [...new Set([...(base.outputPorts?.() ?? []), ...(projectedOutputKeys.get(nodeId) ?? [])])],
       }

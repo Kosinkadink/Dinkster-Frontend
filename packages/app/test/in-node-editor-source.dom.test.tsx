@@ -1,13 +1,14 @@
 import { expect, it, vi } from 'vitest'
 import { asLinkId, asNodeId, asPortId, coreCommandRegistry, DocumentStore, importLitegraph, parseDinksterSchema, type CompileArtifact, type Json } from '@dinkster/core'
+import type { ValuePeekResult } from '@dinkster/client'
 import type { AppState, Tab } from '../src/app-state.js'
-import { readEditorCurve } from '../src/in-node-editor-source.js'
+import { openEditorPicture, readEditorCurve } from '../src/in-node-editor-source.js'
 import { frameBitmap, readImageCompareInput } from '../src/image-compare-frames.js'
 
 const carriedCurve = { interpolation: 'linear', points: [{ position: 0, value: 0.12 }, { position: 0.3, value: 0.83 }, { position: 1, value: 0.44 }] }
 const dormantCurve = { interpolation: 'linear', points: [{ position: 0, value: 0.9 }, { position: 1, value: 0.2 }] }
 
-function fixture(value: Json, tap = false) {
+function fixture(value: Json, tap = false, peeked?: ValuePeekResult) {
   const schema = parseDinksterSchema('EditorSourceFixture', { body: [
     { kind: 'input', id: 'input', type: { kind: 'concrete', types: ['CURVE'] }, widget: { type: 'CURVE' } },
   ] }).schema!
@@ -30,12 +31,13 @@ function fixture(value: Json, tap = false) {
     read: async <T,>(_query: unknown, _descriptor: unknown, consume: () => Promise<T>) => consume(),
     peek: async (query: unknown) => {
       expect(query).toEqual({ jobId: 'job', nodeId: 'runtime', outputId: 'actual-output' })
-      return { available: true, descriptor: { typeId: 'CURVE', fingerprint: 'curve' },
+      return peeked ?? { available: true, descriptor: { typeId: 'CURVE', fingerprint: 'curve' },
         renditions: [{ kind: 'curve-points', mime: 'application/json' }] }
     },
-    rendition: async () => {
+    rendition: async (_query: unknown, kind: string) => {
       await pause
-      return { available: true, mime: 'application/json', fingerprint: 'curve', bytes: new TextEncoder().encode(JSON.stringify(value)).buffer }
+      return { available: true, mime: kind === 'preview' ? 'video/mp4' : kind === 'frame' ? 'image/png' : 'application/json',
+        fingerprint: peeked?.available ? peeked.descriptor.fingerprint : 'curve', bytes: new TextEncoder().encode(JSON.stringify(value)).buffer }
     },
   }
   const connection = { values: () => values, fetchAssetBytes: async () => {
@@ -47,6 +49,7 @@ function fixture(value: Json, tap = false) {
     executionForTab: () => ({ key: 'owner:job', ref: { connection: 'owner', prompt: 'job' }, status: 'completed',
       artifact, nodes: { runtime: { state: 'completed' } }, outputs: {} }),
     compileTabCached: () => ({ ok: true, artifact: live }),
+    compileTab: () => ({ ok: true, artifact: live }),
   } as unknown as AppState
   const tab = { store, graphStack: { get: () => ['g0'] }, instancePath: { get: () => [] } } as unknown as Tab
   return { app, tab, at: { graphId: 'g0', nodeId: 'n1', inputId: 'input' },
@@ -69,6 +72,39 @@ it('does not publish a curve rendition when rewired while the read was pending',
   setup.tab.store.dispatch({ command: 'link.disconnect', params: { graphId: 'g0', linkId: 'wire' } })
   setup.finish()
   expect(await read).toBeUndefined()
+})
+
+it('opens the complete generated video timeline at rendition pixel size, but leaves a shortened rendition as a still', async () => {
+  let duration = 2
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  vi.spyOn(HTMLMediaElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLVideoElement) {
+    Object.defineProperties(this, { videoWidth: { value: 640 }, videoHeight: { value: 360 }, duration: { value: duration } })
+    queueMicrotask(() => this.dispatchEvent(new Event('loadedmetadata')))
+  })
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 640, height: 360, close() {} }))
+  try {
+    const setup = fixture(null, false, { available: true, descriptor: { typeId: 'VIDEO', fingerprint: 'generated',
+      meta: { effective: { width: 1920, height: 1080, duration: [2, 1], fps: [30, 1], frame_count: 60, frame_count_kind: 'exact' } } },
+    renditions: [{ kind: 'preview', mime: 'video/mp4' }, { kind: 'frame', mime: 'image/png' }] })
+    const controller = new AbortController()
+    const picture = await openEditorPicture(setup.app, setup.tab, setup.at, controller.signal)
+    expect(picture).toMatchObject({ video: true, sourceFps: 30, duration: 2, count: 60,
+      media: { width: 1920, height: 1080, fps: 30, box: { x: 0, y: 0, width: 640, height: 360 } } })
+    expect(picture?.still).not.toBe(true)
+    controller.abort()
+    duration = 1
+    const shortened = new AbortController()
+    expect(await openEditorPicture(setup.app, setup.tab, setup.at, shortened.signal)).toMatchObject({ video: true, still: true })
+    shortened.abort()
+    setup.pause()
+    const obsolete = openEditorPicture(setup.app, setup.tab, setup.at, new AbortController().signal)
+    setup.tab.store.dispatch({ command: 'link.disconnect', params: { graphId: 'g0', linkId: 'wire' } })
+    setup.finish()
+    expect(await obsolete).toBeUndefined()
+  } finally {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
 })
 
 it('reads a known tapped image without any comparison execution and rejects a cancelled read', async () => {

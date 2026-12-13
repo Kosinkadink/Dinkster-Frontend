@@ -244,7 +244,7 @@ export function AudioTransport(props: {
       onTimeUpdate={() => { if (!busy()) setTime(start + (element?.currentTime ?? 0)) }}
       onPlay={() => { setPlaying(true); active() }} onPause={() => { setPlaying(false); active() }} onEnded={ended} />
     <Show when={!empty() && !failure()} fallback={empty()
-      ? <ProductPanelMessage message={message('preview.value.nothing')} />
+      ? <ProductPanelMessage tone="empty" message={message('preview.value.nothing')} />
       : <ProductFieldError>{failure()}</ProductFieldError>}>
       <Show when={!props.row}>{waveformView()}</Show>
       <div ref={playerRow} class="media-player-row">
@@ -267,7 +267,7 @@ export function AudioTransport(props: {
               <ProductIconButton fill="outline" label={message('audioPreview.next')} icon={ChevronRight} disabled={batch() + 1 >= batches() || props.media.audio?.canSelectBatch !== true} onClick={() => { setBatch(batch() + 1); void load(0, batch(), false) }} />
             </div>
           </Show>
-          <ProductIconButton fill="outline" label={message('audioPreview.loop')} icon={Repeat} disabled={!src()} aria-pressed={loop()} onClick={() => setLoop(!loop())} />
+          <ProductIconButton data-toggle="" fill="outline" label={message('audioPreview.loop')} icon={Repeat} disabled={!src()} aria-pressed={loop()} onClick={() => setLoop(!loop())} />
           <MediaVolume value={gain()} disabled={!src()} onInput={(value) => { setGain(value); if (element) element.volume = value }} />
         </Show>
       </div>

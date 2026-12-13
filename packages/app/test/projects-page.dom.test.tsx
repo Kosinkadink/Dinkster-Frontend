@@ -492,7 +492,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   subscribeRequestFailures((failure) => replayed.push(failure), true)()
   expect(replayed.some((failure) => failure.path === '/supervisor/installations/usage'
     && failure.serverMessage === 'Project library cannot be read')).toBe(true)
-  expect(summary().querySelector('p')?.textContent).toBe('StoppedCould not read usageRetry')
+  expect(summary().querySelector('p')?.textContent).toBe('StoppedCould not read usage.Retry')
   expect(facts().textContent).toContain('0.3.7')
   expect(facts().textContent).toContain('2 GB')
   usageUnavailable = false
@@ -552,8 +552,8 @@ it('selects installations independently of the running engine and opens setup in
 it('does not invent stopped status when the installation list is readable but engine status is not', async () => {
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable] }) }} />, document.body)
   await settle()
-  expect(rows()).toEqual(['StableCould not read engine status'])
-  expect(document.querySelector('.dinkster-project-header')?.textContent).toContain('Could not read engine status')
+  expect(rows()).toEqual(['StableCould not read engine status.'])
+  expect(document.querySelector('.dinkster-project-header')?.textContent).toContain('Could not read engine status.')
   dispose()
 })
 
@@ -1250,14 +1250,14 @@ it('explains a failed open with the project name and tries again on the installa
   const navigation = shell({
     projectId: 'p-valley',
     line: 'Starting Nightly',
-    failed: 'Nightly did not start',
+    failed: 'Nightly did not start.',
     reason: 'port 3639 is taken',
   })
   const data = source(projects)
   data.projectInstallation = async () => nightly.root
   render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
-  expect(document.body.textContent).toContain('Nightly did not start, so Valley matte paintings could not open.')
+  expect(document.body.textContent).toContain('Valley matte paintings could not open. Nightly did not start.')
   const row = document.querySelector('[role="option"][data-state="failed"]')!
   expect(row.querySelector('[data-tooltip-label="port 3639 is taken"]')).not.toBeNull()
   const again = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Retry')!
@@ -1720,7 +1720,8 @@ it('offers no Delete for the default project', async () => {
 })
 
 it('does not open a project when the process cannot say which installation it runs on', async () => {
-  const navigation = shell()
+  const [view, setView] = createSignal<ReturnType<ProjectsPageShell['view']>>({ kind: 'projects', newProject: false })
+  const navigation: ProjectsPageShell = { ...shell(), view, showProjects: (options) => setView({ kind: 'projects', newProject: options?.newProject ?? false }) }
   const data = {
     ...source(projects),
     installations: async () => Promise.reject(new Error('GET /supervisor/installations failed: 500')),
@@ -1732,8 +1733,13 @@ it('does not open a project when the process cannot say which installation it ru
   expect(open.disabled).toBe(true)
   expect(open.getAttribute('aria-hidden')).toBe('true')
   expect(document.body.textContent).not.toContain('No installation')
-  expect(document.body.textContent).toContain('Could not read installations')
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe('Could not read installations.Retry')
   expect(navigation.openProject).not.toHaveBeenCalled()
+  button('New')!.click()
+  await settle()
+  const choice = document.querySelector<HTMLButtonElement>('#new-project-runs-on')!
+  expect(choice.disabled).toBe(true)
+  expect(choice.textContent).toBe('Could not read installations')
 })
 
 it('offers setup for each selected project and offers Open only after setup completes', async () => {
@@ -2427,7 +2433,7 @@ it('shows one message at a time: a failed or empty check, then what a restore do
   const table = () => [...dialog().querySelectorAll('tbody td')].map((cell) => cell.textContent)
   try {
     await settle(); button('Restore')!.click(); await settle()
-    expect(messages()).toEqual(['Could not check what can be restored Retry'])
+    expect(messages()).toEqual(['Could not check what can be restored. Retry'])
     expect(dialog().textContent).not.toContain('History cannot be read.')
     expect(dialogButton('Restore')!.disabled).toBe(true)
     mode = 'empty'; dialogButton('Retry')!.click(); await settle()
@@ -2458,7 +2464,7 @@ it('shows one message at a time: a failed or empty check, then what a restore do
     checkRead = undefined; mode = 'error'
     dialogButton('Restore')!.click(); await settle(); await settle()
     expect(posts).toBe(3)
-    expect(messages()).toEqual(['Could not check what can be restored Retry'])
+    expect(messages()).toEqual(['Could not check what can be restored. Retry'])
     expect(table()).toEqual(['Dinkster', '2.0', '1.9'])
     expect(dialogButton('Restore')!.disabled).toBe(true)
     mode = 'available'; dialogButton('Retry')!.click(); await settle()

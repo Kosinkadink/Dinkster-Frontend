@@ -51,7 +51,8 @@
 .glsl-preview-viewport { display: grid; place-items: center; flex: 1; min-height: 0; padding: 16px; overflow: hidden; background: var(--dinkster-surface-panel); }
 .glsl-preview-viewport canvas { display: block; max-width: 100%; max-height: 100%; border: 1px solid var(--dinkster-border-subtle); box-shadow: var(--dinkster-elevation-low); object-fit: contain; }
 .glsl-preview-panel > p { margin: 0; padding: 7px 12px; font-size: 11px; text-align: center; }
-.glsl-diagnostics { max-height: 150px; margin: 0; padding: 9px 12px 9px 30px; overflow: auto; color: var(--dinkster-danger-foreground); border-top: 1px solid var(--dinkster-danger-border); background: var(--dinkster-danger-background); font: 11px/1.4 var(--dinkster-font-mono); }
+.glsl-diagnostics-frame { max-height: 150px; border-top: 1px solid var(--dinkster-danger-border); background: var(--dinkster-danger-background); }
+.glsl-diagnostics { margin: 0; padding: 9px 12px 9px 30px; color: var(--dinkster-danger-foreground); font: 11px/1.4 var(--dinkster-font-mono); }
 .glsl-uniform-panel { min-width: 0; padding: 12px; overflow: auto; border-left: 1px solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); }
 .glsl-uniform-panel h3 { margin: 0 0 12px; font-size: 13px; }
 .glsl-uniform-panel dl { display: grid; gap: 5px; margin: 0; }

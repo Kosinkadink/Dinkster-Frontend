@@ -1,5 +1,6 @@
 import { children, createRenderEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
-import { useFieldFocus, ProductScrollbar } from '@dinkster/ui'
+import { useFieldFocus } from './field-focus.js'
+import { ProductScrollbar } from './scroll.js'
 
 export interface ProductTab {
   readonly id: string
@@ -12,7 +13,7 @@ interface ProductTabsBaseProps {
   readonly tabs: readonly ProductTab[]
   readonly orientation?: 'horizontal' | 'vertical'
   readonly id?: string
-  readonly class?: string
+  readonly class?: 'dock-zone-tabs' | 'dock-zone-tabs dock-zone-title-only'
   /** Actions rendered in the tab row, after the tablist (e.g. host chrome). */
   readonly trailing?: JSX.Element
   readonly draggedId?: string | undefined
@@ -76,6 +77,7 @@ export function ProductTabs(props: ProductTabsProps) {
   let tablist!: HTMLDivElement
   let marker!: HTMLSpanElement
   const [direction, setDirection] = createSignal<'forward' | 'backward'>('forward')
+  const [scrolling, setScrolling] = createSignal(false)
   let motionSelected = resolvedSelected()
   const measureMark = () => {
     const selected = tablist.querySelector<HTMLElement>('[aria-selected="true"]')
@@ -191,6 +193,9 @@ export function ProductTabs(props: ProductTabsProps) {
       aria-label={props.ariaLabel}
       aria-labelledby={props.ariaLabelledBy}
       aria-orientation={props.orientation ?? 'horizontal'}
+      data-scrolling={scrolling() ? '' : undefined}
+      onScroll={() => setScrolling(true)}
+      onScrollEnd={() => setScrolling(false)}
     >
         <For each={tabIds()}>
           {(id) => (<>
@@ -246,7 +251,7 @@ export function ProductTabs(props: ProductTabsProps) {
   // JSX getters can create another tree on each read, overwriting action refs.
   const trailing = children(() => props.trailing)
   return (
-    <div ref={root} id={props.id} data-tab-direction={direction()} class={`product-tabs${props.class ? ` ${props.class}` : ''}`}>
+    <div ref={root} id={props.id} data-tab-direction={direction()} class={props.class === 'dock-zone-tabs dock-zone-title-only' ? 'product-tabs dock-zone-tabs dock-zone-title-only' : props.class === 'dock-zone-tabs' ? 'product-tabs dock-zone-tabs' : 'product-tabs'}>
       {trailing() !== undefined
         ? <div class="product-tabs-header">{tablistRow}{trailing()}</div>
         : tablistRow}

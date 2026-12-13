@@ -2692,7 +2692,11 @@ describe('Autogrow endpoint reconstruction', () => {
     expect(Object.values(graph.nets)).toEqual([expect.objectContaining({
       source: { node: 'n3', port: 'value' }, sinks: [{ node: 'n7', port: 'steps' }],
     })])
-    expect(result.diagnostics.map((d) => d.code)).toEqual(expect.arrayContaining(['import.primitive.converted', 'import.primitive.dropped']))
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'import.primitive.dropped', severity: 'warning',
+      message: '1 PrimitiveNode(s) had no value to keep or no installed primitive to become; dropped',
+    }))
+    expect(result.diagnostics.map((d) => d.code)).not.toContain('import.primitive.converted')
   })
 
   it.each([

@@ -203,6 +203,10 @@ async function installProductionCollabTransport(page: Page): Promise<void> {
 test('sharing opens a collaboration session directly', async ({ page }, info) => {
   await appReady(page)
   await installProductionCollabTransport(page)
+  await openCollaboration(page)
+  await expect(page.getByTestId('collab-panel')).toContainText('Not shared')
+  await page.getByRole('dialog', { name: 'Sharing', exact: true }).screenshot({ path: info.outputPath('sharing-not-shared.png') })
+  await page.keyboard.press('Escape')
   const shared = () => page.evaluate(() => {
     const app = window.__dinksterTest!.app as unknown as {
       activeTab(): { id: string }
@@ -496,6 +500,7 @@ test('Sharing shows names and suggestions without program identifiers', async ({
   await expect(panel).toContainText('assist')
   await expect(page.getByTestId('collab-proposals')).toContainText('off')
   await expect(panel).not.toContainText(/session-one|document-one|agent-private-id|canvas\.grid\.visible|Revision|Backend/)
+  await expect(page.getByTestId('collab-leave')).toHaveAttribute('data-role', 'neutral')
   await page.getByRole('dialog', { name: 'Sharing', exact: true }).screenshot({ path: info.outputPath('sharing-names.png') })
   await page.getByTestId('collab-end').click()
   await expect(page.getByTestId('collab-end-confirm')).toContainText('Everyone keeps their own copy.')
@@ -503,9 +508,26 @@ test('Sharing shows names and suggestions without program identifiers', async ({
   await page.getByTestId('collab-end-confirm').getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(page.getByTestId('collab-end-confirm')).toHaveCount(0)
   await page.setViewportSize({ width: 390, height: 844 })
+  for (const [firstId, secondId] of [['collab-leave', 'collab-end'], ['collab-proposal-dismiss', 'collab-proposal-apply']]) {
+    const [first, second] = await Promise.all([page.getByTestId(firstId!).boundingBox(), page.getByTestId(secondId!).boundingBox()])
+    expect(first!.y).toBe(second!.y)
+    expect(first!.x + first!.width).toBeLessThanOrEqual(second!.x)
+    expect(second!.x + second!.width).toBeLessThanOrEqual(390)
+  }
+  const [title, people] = await Promise.all([panel.getByRole('heading', { name: 'Section audit', exact: true }).boundingBox(), page.getByTestId('collab-participants').boundingBox()])
+  expect(title!.x).toBe(people!.x)
   await page.getByRole('dialog', { name: 'Sharing', exact: true }).screenshot({ path: info.outputPath('sharing-names-narrow.png') })
   await page.getByTestId('collab-end').click()
   await expect(page.getByTestId('collab-end-confirm')).toBeInViewport()
+  const popup = page.getByTestId('collab-end-confirm')
+  const [cancel, stop, copy] = await Promise.all([
+    popup.getByRole('button', { name: 'Cancel', exact: true }).boundingBox(),
+    popup.getByRole('button', { name: 'Stop', exact: true }).boundingBox(),
+    popup.getByText('Everyone keeps their own copy.', { exact: true }).boundingBox(),
+  ])
+  expect(cancel!.y).toBe(stop!.y)
+  expect(cancel!.x + cancel!.width).toBeLessThanOrEqual(stop!.x)
+  expect(copy!.y + copy!.height).toBeLessThanOrEqual(cancel!.y)
   await page.getByRole('dialog', { name: 'Sharing', exact: true }).screenshot({ path: info.outputPath('sharing-stop-narrow.png') })
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('collab-end-confirm')).toHaveCount(0)
@@ -569,5 +591,7 @@ test('Sharing keeps a Board name in receiving, ended and failed states', async (
     await dialog.screenshot({ path: info.outputPath(`sharing-board-${status}.png`) })
   }
   await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByTestId('collab-leave')).toHaveAttribute('data-role', 'neutral')
+  await expect(dialog.locator('.dinkster-panel-message[data-kind="warning"]')).toContainText('Sharing stopped working.')
   await dialog.screenshot({ path: info.outputPath('sharing-board-error-narrow.png') })
 })

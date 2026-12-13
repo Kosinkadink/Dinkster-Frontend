@@ -30,7 +30,7 @@ import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type Recor
 import { isModel3dMime } from './model3d-mime.js'
 import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedError, listStartsOf, mediaKindOfType, MEDIA_VALIDATION_BUDGET_MS, peekCandidatesFor, type PeekCandidate, type PeekImageBatch } from './peek-preview.js'
 import { executedImageInventory, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
-import { fileVideoInspection, videoInspectionFor } from './video-preview.js'
+import { fileVideoInspection, videoInspectionFor, type VideoNodePreview } from './video-preview.js'
 import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
@@ -1162,8 +1162,9 @@ export function createPreviewLoader(deps: {
           signal?.throwIfAborted()
           if (!facts?.width || !facts.height) throw new Error('File picture facts unavailable')
           const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
-            ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits)
-          if (typeof media === 'string') throw new Error(media)
+            ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits, mediaKind === 'video')
+          // An estimate that needs execution has no result yet; its file did not fail to load.
+          if (typeof media === 'string') return { kind: mediaKind === 'video' ? 'video' : 'image' }
           const renditionUrl = mediaKind === 'video'
             ? `${url}/video?edits=${encodeURIComponent(JSON.stringify(media.videoEdits))}` : url
           const response = await (deps.fetchRecordedOutput ?? fetch)(renditionUrl,
@@ -1175,7 +1176,8 @@ export function createPreviewLoader(deps: {
               const preview = await decodeVideo(src, 'video/mp4', signal)
               return { ...preview, videoInspection: fileVideoInspection({ width: media.width, height: media.height,
                 ...(media.fps === undefined ? {} : { fps: media.fps }),
-                ...(media.frames === undefined ? (facts.frames === undefined ? {} : { frames: facts.frames }) : { frames: media.frames.length }) }) }
+                ...(media.frames === undefined ? (facts.frames === undefined ? {} : { frames: facts.frames }) : { frames: media.frames.length }) },
+              { url: renditionUrl, ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) }) }
             }
             catch (error) { URL.revokeObjectURL(src); throw error }
           }
@@ -1197,11 +1199,15 @@ export function createPreviewLoader(deps: {
         failureKey: `asset-url:${url}`,
         ...(mediaKind !== 'image' ? { mediaKind } : {}),
         load: (signal) => {
-          const decode = async (): Promise<NodePreview> => {
+          const decode = async (): Promise<VideoNodePreview> => {
             signal?.throwIfAborted()
             if (mediaKind === 'video' && !await deps.inputVideoAvailable?.(digest, signal)) {
               return { kind: 'video', status: 'unavailable' }
             }
+            const videoInspection = mediaKind === 'video'
+              ? fileVideoInspection(await deps.inputFileFacts?.(digest),
+                { url: `${url}/video`, ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) })
+              : undefined
             signal?.throwIfAborted()
             const bytes = await (deps.fetchRecordedOutput ?? fetch)(url, signal === undefined ? undefined : { signal }).then((response) => {
               if (!response.ok) throw new Error(`Input asset request failed (${response.status})`)
@@ -1216,7 +1222,7 @@ export function createPreviewLoader(deps: {
                 : mediaKind === 'video' ? await decodeVideo(src, mediaType, signal)
                 : mediaKind === 'model3d' ? await model3dPreview(src, mediaType) : { ...await decodeUrl(src), src }
               signal?.throwIfAborted()
-              return preview
+              return videoInspection === undefined ? preview : { ...preview, videoInspection }
             } catch (error) {
               if (preview === undefined) URL.revokeObjectURL(src)
               else release(preview)
@@ -1224,7 +1230,7 @@ export function createPreviewLoader(deps: {
                 const response = await (deps.fetchRecordedOutput ?? fetch)(`${url}/video`, signal === undefined ? undefined : { signal })
                 if (!response.ok) throw error
                 const rendered = URL.createObjectURL(await response.blob())
-                try { return await decodeVideo(rendered, 'video/mp4', signal) }
+                try { return { ...await decodeVideo(rendered, 'video/mp4', signal), ...(videoInspection === undefined ? {} : { videoInspection }) } }
                 catch (error) { URL.revokeObjectURL(rendered); throw error }
               }
               throw error
@@ -1236,8 +1242,22 @@ export function createPreviewLoader(deps: {
     },
 
     peekSource(values, exec, candidates, sceneNodeId, batchIndex = 0) {
-      const baseKey = `peek:${JSON.stringify([exec.key, sceneNodeId, candidates.map((c) => [c.node, c.output, c.model3d])])}`
+      const originals = exec.artifacts.filter((artifact) => artifact.mediaType.startsWith('video/') &&
+        candidates.some((candidate) => candidate.node === artifact.nodeId))
+      const baseKey = `peek:${JSON.stringify([exec.key, sceneNodeId, candidates.map((c) => [c.node, c.output, c.model3d]), originals])}`
       const key = `${baseKey}:batch:${batchIndex}`
+      const downloadFor = (nodeId: string): NodePreview['download'] => {
+        const files = originals.filter((artifact) => artifact.nodeId === nodeId)
+        // A list or several files do not identify which saved original belongs to a value.
+        if (files.length !== 1 || candidates.filter((candidate) => candidate.node === nodeId).length !== 1) return undefined
+        const file = files[0]!
+        return {
+          src: deps.assetUrlForExecution(exec.ref, file.digest),
+          name: safeDownloadName(file.name, downloadNameForRendition(nodeId, file.mediaType)),
+          mediaType: file.mediaType,
+          load: async (signal) => new Blob([await recordedAssetBytes(exec.ref, file.digest, signal)], { type: file.mediaType }),
+        }
+      }
       const declaredIntent = candidates.some((candidate) => candidate.declaredIntent === true)
       if (peekMisses.has(key) && !declaredIntent && !imageBatches.has(baseKey) && !imageRefusals.has(baseKey)) return undefined
       const batch = imageBatches.get(baseKey)
@@ -1304,7 +1324,10 @@ export function createPreviewLoader(deps: {
             throw error
           })
           if (typeof result === 'string') {
-            return { kind: 'video', status: 'unavailable', statusMessage: t('videoPreview.cannotPreview') }
+            const download = candidates.length === 1 && parseListTypeId(initialType ?? '') === undefined
+              ? downloadFor(candidates[0]!.node) : undefined
+            return { kind: 'video', status: 'unavailable', statusMessage: t('videoPreview.cannotPreview'),
+              ...(download === undefined ? {} : { download }) }
           }
           if (result.empty !== undefined) {
             const view = valueViewOf(result.empty, undefined)
@@ -1382,9 +1405,10 @@ export function createPreviewLoader(deps: {
               },
             })
           }
-          const videoInspection = await videoInspectionFor(result, values, candidates, deps.validateMediaRendition, signal)
+          const videoInspection = await videoInspectionFor(result, values, candidates, deps.validateMediaRendition, signal, downloadFor)
           signal?.throwIfAborted()
           const typeId = peekTypes.get(key)
+          const download = videoInspection?.download?.(videoInspection.index)
           const preview = { ...await decodeRendition(result), ...(typeId === undefined ? {} : { typeId }) }
           if (videoInspection === undefined && result.video === undefined && batch === undefined && (result.count ?? 0) > 1 && !disposed) {
             if (listShapes.size >= PREVIEW_CACHE_MAX) listShapes.delete(listShapes.keys().next().value!)
@@ -1392,6 +1416,7 @@ export function createPreviewLoader(deps: {
           }
           const decoded = videoInspection === undefined ? preview : {
             ...preview, kind: 'video' as const, videoInspection,
+            ...(download === undefined ? {} : { download }),
             ...(videoInspection.width === undefined || videoInspection.height === undefined ? {} : {
               width: videoInspection.width, height: videoInspection.height,
             }),

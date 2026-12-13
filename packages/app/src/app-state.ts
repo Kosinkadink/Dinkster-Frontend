@@ -3233,9 +3233,9 @@ export class AppState {
   readonly adjustmentNotices = createSignal<ReadonlyMap<string, AdjustmentNotice>>(new Map())
   readonly conversionNotices = createSignal<readonly {
     readonly tab: Tab; readonly graphId: string; readonly nodeId: string; readonly instancePath: readonly string[]
+    readonly field: string
     readonly labels: readonly string[]
     readonly refused?: boolean
-    readonly kept: readonly { readonly labels: readonly string[]; readonly reason: string }[]
     readonly owners: readonly { readonly graphId: string; readonly nodeId: string; readonly value: string | undefined }[]
   }[]>([])
   private conversionNoticeDismissals = 0
@@ -7230,11 +7230,17 @@ export class AppState {
    * so an undone migration stays undone within a session.
    */
   private readonly legacyBooleanPending = new Set<string>()
+  private readonly pendingStartStateProcessing = new Map<string, Promise<void>>()
 
   /** Normalize pending tabs whose target backend has schemas (see above). */
   private async drainLegacyBooleans(): Promise<void> {
     const completions: Promise<unknown>[] = []
     for (const tab of this.tabs.get()) {
+      const pending = this.pendingStartStateProcessing.get(tab.id)
+      if (pending !== undefined) {
+        completions.push(pending)
+        continue
+      }
       if (!this.legacyBooleanPending.has(tab.id)) continue
       if (isReadOnlyTab(tab)) {
         this.legacyBooleanPending.delete(tab.id) // frozen snapshots never migrate
@@ -7243,20 +7249,27 @@ export class AppState {
       if (!this.registryForTab(tab)) continue // still waiting for schemas
       this.legacyBooleanPending.delete(tab.id)
       const store = tab.store
-      completions.push(this.normalizeLegacyBooleans(tab).then(async () => {
+      const completion = this.normalizeLegacyBooleans(tab).then(async () => {
         // A required choice saved with nothing stored gets its start key.
         const invocation = { command: 'dynamic.storeStartState', params: {} }
-        while (!this.disposed && this.tabs.get().includes(tab) && tab.store === store) {
-          const prepared = await this.prepareEditInBackground(tab, invocation, 'automatic')
+        while (!this.disposed) {
+          const current = this.liveTabContinuing(store)
+          if (current === undefined) break
+          const prepared = await this.prepareEditInBackground(current, invocation, 'automatic')
           const outcome = prepared.ok ? prepared.commit() : prepared
           if (!outcome.ok && outcome.diagnostics.length > 0 &&
             outcome.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale')) continue
-          if (!outcome.ok) this.reportProblems(tab.id, outcome.diagnostics.map((diagnostic) =>
+          if (!outcome.ok) this.reportProblems(current.id, outcome.diagnostics.map((diagnostic) =>
             diagnostic.code === 'command.threw' ? { ...diagnostic, message: 'This workflow could not be updated. Please try again.' } : diagnostic))
-          return this.acceptPendingRedoBranch(tab, invocation, outcome)
+          this.acceptPendingRedoBranch(current, invocation, outcome)
+          return
         }
-        return undefined
-      }).catch(() => undefined)) // A tab whose schemas vanish keeps its document as saved.
+      }).catch(() => undefined).finally(() => { // A tab whose schemas vanish keeps its document as saved.
+        if (this.pendingStartStateProcessing.get(tab.id) === completion) this.pendingStartStateProcessing.delete(tab.id)
+        if (!this.disposed) void this.drainLegacyBooleans()
+      })
+      this.pendingStartStateProcessing.set(tab.id, completion)
+      completions.push(completion)
     }
     await Promise.all(completions)
   }
@@ -7595,9 +7608,7 @@ export class AppState {
     if (!source || ![GRAPH_EDITOR_KIND, APP_EDITOR_KIND].includes(source.editorKind)) return undefined
     const suffix = source.execution === undefined ? '' : this.frozenTitleSuffix(source.execution)
     const title = suffix !== '' && source.title.endsWith(suffix) ? source.title.slice(0, -suffix.length) : source.title
-    const titles = new Set(this.tabs.get().map((tab) => tab.title))
-    let copyTitle = `${title} copy`
-    for (let ordinal = 2; titles.has(copyTitle); ordinal++) copyTitle = `${title} copy ${ordinal}`
+    const copyTitle = lowestFreeName(t('shell.workflow.copyTitle', { title }), this.tabs.get().map((tab) => tab.title))
     let lineage: LineageId
     do lineage = asLineageId(`${source.store.doc.lineage}-copy-${Date.now()}-${++newWorkflowOrdinal}`)
     while (this.tabs.get().some((tab) => tab.id === lineage))
@@ -8704,22 +8715,22 @@ export class AppState {
           problem.refs?.some((ref) => ref.graphId === target.graphId && ref.nodeId === target.nodeId))
       unconverted = [...unconverted, ...parts.map((part) => ({ target: part, label: part.label }))].filter(({ target }) => !invalid(target))
     }
-    const grouped = new Map<string, { labels: string[]; kept: Map<string, string[]>; owners: { graphId: string; nodeId: string }[] }>()
+    const grouped = new Map<string, { field: string; labels: string[]; owners: { graphId: string; nodeId: string }[] }>()
     for (const { target, label, reason } of unconverted) {
+      if (reason !== undefined) continue
       const path = target.instancePath ?? []
       const nodeId = path[instancePath.length] ?? target.nodeId
-      const entry = grouped.get(nodeId) ?? { labels: [], kept: new Map<string, string[]>(), owners: [{ graphId, nodeId }] }
-      const labels = reason === undefined ? entry.labels : entry.kept.get(reason) ?? []
-      if (!labels.includes(label)) labels.push(label)
-      if (reason !== undefined) entry.kept.set(reason, labels)
+      const field = parts.find(part => part.graphId === target.graphId && part.nodeId === target.nodeId)?.field
+      if (field === undefined) continue
+      const entry = grouped.get(nodeId) ?? { field, labels: [], owners: [{ graphId, nodeId }] }
+      if (!entry.labels.includes(label)) entry.labels.push(label)
       entry.owners.push({ graphId: target.graphId, nodeId: target.nodeId })
       grouped.set(nodeId, entry)
     }
     if (grouped.size > 0) this.conversionNotices.update((notices) => [
       ...notices.filter((notice) => notice.tab.store !== tab.store || notice.graphId !== graphId || !grouped.has(notice.nodeId)),
-      ...[...grouped].map(([nodeId, entry]) => ({ tab, graphId, nodeId, instancePath, labels: entry.labels,
+      ...[...grouped].map(([nodeId, entry]) => ({ tab, graphId, nodeId, instancePath, field: entry.field, labels: entry.labels,
         ...(refused ? { refused: true } : {}),
-        kept: [...entry.kept].map(([reason, labels]) => ({ reason, labels })),
         owners: entry.owners.map((owner) => ({ ...owner, value: JSON.stringify(tab.store.doc.graphs[owner.graphId]?.nodes[owner.nodeId]) })),
       })),
     ])
@@ -9623,10 +9634,11 @@ export class AppState {
   }
 
   /** Preserve a stopped session as a new, acknowledged workspace document. */
-  async recoverWorkflow(tabId: string, title: string): Promise<boolean> {
+  async recoverWorkflow(tabId: string): Promise<boolean> {
     const source = this.tabs.get().find((tab) => tab.id === tabId)
     if (!source || !('status' in source.store) ||
       !['error', 'closed'].includes((source.store as SharedDocumentSession).status.get())) return false
+    const title = lowestFreeName(t('shell.workflow.copyTitle', { title: source.title }), this.tabs.get().map((tab) => tab.title))
     const generation = this.workspaceAuthorityGeneration
     const project = activeProjectId()
     const backend = this.backendForTab(source)
@@ -13650,13 +13662,13 @@ export class AppState {
 
   private hasPendingQueueSettle(tab: Tab): boolean {
     return this.workspacePromotions.get(tab.id)?.tab === tab || this.backgroundEdits.has(tab.store) ||
-      this.pendingSchemaProcessing.has(tab.id)
+      this.pendingSchemaProcessing.has(tab.id) || this.pendingStartStateProcessing.has(tab.id)
   }
 
   /** Wait for schema processing, promotion and edit corrections before consuming the completed workflow. */
   async settleWorkflow(tab: Tab): Promise<Tab | undefined> {
     while (true) {
-      const schemas = this.pendingSchemaProcessing.get(tab.id)
+      const schemas = this.pendingStartStateProcessing.get(tab.id) ?? this.pendingSchemaProcessing.get(tab.id)
       if (schemas !== undefined) {
         await schemas
         if (this.disposed) return undefined

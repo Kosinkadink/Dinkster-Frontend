@@ -21,7 +21,7 @@ export const defaultProductStrings = {
   allProjects: 'All projects',
   newProject: 'New project',
   openInNewWindow: 'Open in a new window',
-  projectsUnavailable: 'Projects could not be loaded',
+  projectsUnavailable: 'Projects could not be loaded.',
   noMenuMatches: 'No matches',
   dismissError: 'Dismiss error',
   dismissNotification: 'Dismiss notification',

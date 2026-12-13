@@ -6,6 +6,7 @@
  */
 
 import {
+  atomNamesOf,
   asLinkId,
   asNodeId,
   asPortId,
@@ -298,6 +299,15 @@ const matchVariableOf = (type: TypeExpr): string | undefined => {
   let element = type
   while (element.kind === 'list' || element.kind === 'asset' || element.kind === 'stream') element = element.element
   return element.kind === 'variable' ? element.templateId : undefined
+}
+
+const displayWithBindings = (type: TypeExpr, bindings: ReadonlyMap<string, TypeExpr>): TypeExpr => {
+  if (type.kind === 'variable') return bindings.get(type.templateId) ?? type
+  if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') {
+    const element = displayWithBindings(type.element, bindings)
+    return element === type.element ? type : { ...type, element }
+  }
+  return type
 }
 
 const matchConstraintOf = (type: TypeExpr): TypeExpr | undefined => {
@@ -1012,7 +1022,7 @@ const liveConnectivity = (live: SceneLive, nodeId: NodeId): Connectivity => ({
   isWidgetTapConnected: (port) => live.connectivityOf(nodeId).isWidgetTapConnected?.(port) ?? false,
   isInputBound: (port) => live.connectivityOf(nodeId).isInputBound?.(port) ?? false,
   isInputConnected: (port) => live.connectivityOf(nodeId).isInputConnected(port),
-  isOutputConnected: (port) => live.connectivityOf(nodeId).isOutputConnected(port),
+  isOutputConnected: (port, kind) => live.connectivityOf(nodeId).isOutputConnected(port, kind),
   inputPorts: () => live.connectivityOf(nodeId).inputPorts?.() ?? [],
   outputPorts: () => live.connectivityOf(nodeId).outputPorts?.() ?? [],
 })
@@ -1436,8 +1446,8 @@ function buildSceneWithPrimitives(
       isInputBound: (port: string) => base.isInputBound?.(port) ?? false,
       isInputConnected: (port: string) =>
         projectedInputs.get(nodeId)?.has(port) || base.isInputConnected(port),
-      isOutputConnected: (port: string) =>
-        projectedOutputs.get(nodeId)?.has(port) || base.isOutputConnected(port),
+      isOutputConnected: (port: string, kind?: 'port' | 'tap') =>
+        (kind !== 'tap' && projectedOutputs.get(nodeId)?.has(port)) || base.isOutputConnected(port, kind),
       inputPorts: () => [...new Set([...(base.inputPorts?.() ?? []), ...(projectedInputPorts.get(nodeId) ?? [])])],
       outputPorts: () => [...new Set([...(base.outputPorts?.() ?? []), ...(projectedOutputs.get(nodeId) ?? [])])],
     }
@@ -1614,9 +1624,28 @@ function buildSceneWithPrimitives(
     const pos = view?.position ?? { x: canvasPaintTokens.scene.nodeFallbackX, y: (fallbackY += canvasPaintTokens.scene.nodeFallbackStepY) }
     ownDiagnostics = []
     /** A laid-out pin with the type and list count the solve gives it. */
-    const solvedPin = (elaborated: ElaboratedInterface | undefined, definitionId: string | undefined) => (pin: NodeLayout['pins'][number]) => {
+    const solvedPin = (elaborated: ElaboratedInterface | undefined, definitionId: string | undefined) => {
+      const unwiredBindings = new Map<string, TypeExpr>()
+      for (const item of elaborated === undefined ? [] : elabInputsOf(elaborated)) {
+        const origin = item.origin
+        if (origin.kind !== 'slot' || origin.typeTemplateId === undefined ||
+            connectedByNode.get(node.id)?.has(connectedPortKey('in', item.address.port))) continue
+        const names = [...new Set(origin.variants?.flatMap(variant => atomNamesOf(variant.type) ?? []))]
+        if (names.length > 1) unwiredBindings.set(origin.typeTemplateId, { kind: 'union', names })
+      }
+      return (pin: NodeLayout['pins'][number]) => {
             const fileRow = elaborated && elabInputsOf(elaborated).find((item) => item.spec.fileReader !== undefined && item.address.port === pin.address.port)
-            let type = pin.widgetTap === true || (pin.direction === 'in' && fileRow !== undefined) ? pin.type : solvedTypes.portTypeOf(
+            const disconnected = pin.direction === 'in' &&
+              !connectedByNode.get(node.id)?.has(connectedPortKey('in', pin.portId))
+            const accepted = disconnected && pin.dynamicSlot !== undefined
+              ? [...new Set(pin.dynamicSlot.variants.flatMap(variant => atomNamesOf(variant.type) ?? []))] : []
+            const declared = accepted.length > 1 ? { kind: 'union' as const, names: accepted } : pin.type
+            const outputType = pin.direction === 'out' && pin.widgetTap !== true &&
+              !connectedByNode.get(node.id)?.has(connectedPortKey('out', pin.portId))
+              ? displayWithBindings(pin.type, unwiredBindings) : pin.type
+            let type = pin.widgetTap === true || (pin.direction === 'in' && fileRow !== undefined) ||
+              (disconnected && (atomNamesOf(declared)?.length ?? 0) > 1)
+              ? declared : outputType !== pin.type ? outputType : solvedTypes.portTypeOf(
               asNodeId(node.id),
               pin.direction === 'in' ? 'input' : 'output',
               pin.portId,
@@ -1671,6 +1700,7 @@ function buildSceneWithPrimitives(
                 : {}),
               ...(!sameTypeExpr(type, pin.type) ? { inferred: true as const } : {}),
             }
+      }
     }
     const kept = rewiredAll ? undefined : prior?.nodes.get(node.id)
     // Nothing a wire brings this node can differ while the solve kept its group of wired nodes.
@@ -3774,9 +3804,8 @@ function missingLayout(
   const labels = Object.fromEntries(inputKeys.map((key, index) => [key,
     savedLabels[key] ?? (/^field_[0-9a-f]+$/.test(key) ? `Field ${index + 1}` : key),
   ]))
-  // Append unwired inputs without moving existing pins or their noodles.
-  const inputPorts = [...new Set([...connections.inputs.map((ref) => ref.port),
-    ...inputKeys.filter((key) => !Object.hasOwn(node.values ?? {}, key))])]
+  // Stored values own their input pin on the read-only value row.
+  const inputPorts = inputKeys.filter((key) => !Object.hasOwn(node.values ?? {}, key))
   const pairs = Math.max(inputPorts.length, connections.outputs.length)
   for (let i = 0; i < pairs; i++) {
     const inPort = inputPorts[i]
@@ -3826,7 +3855,7 @@ function missingLayout(
     const lines = text.split('\n')
     const height = tokens.rowHeight * lines.length
     rows.push({ kind: 'fallback', y, height, valueKey: key, label, text })
-    if (!inputPorts.includes(key)) pins.push({ portId: asPortId(key), label, direction: 'in',
+    pins.push({ portId: asPortId(key), label, direction: 'in',
       y: y + tokens.rowHeight / 2, type: unknownType, address: { port: key } })
     contentWidth = Math.max(
       contentWidth,

@@ -206,6 +206,8 @@ test('node-opened asset lists keep screen size at every canvas zoom', async ({ p
     }, 'Load Image')
     app.dock.setOpen('right', false)
   })
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'image')?.layout.rows.some((row) => row.kind === 'widget'))
   const popup = page.locator('.dinkster-canvas-row-popup')
   let normal: { width: number; height: number } | undefined
   let normalField: { width: number; height: number } | undefined
@@ -433,7 +435,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     entriesFail = true
     await open()
     editor = page.getByTestId('asset-editor')
-    await expect(editor.getByRole('alert')).toHaveText('Could not load files Retry')
+    await expect(editor.getByRole('alert')).toHaveText('Could not load files. Retry')
     await expect(editor.getByTestId('asset-upload-trigger')).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`list-only-failed-${width}.png`) })
     listedMount = false
@@ -443,7 +445,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     await open(true)
     editor = page.getByTestId('asset-editor')
     const list = editor.locator('.asset-chooser-files')
-    await expect(list.getByRole('alert')).toHaveText('Could not load files Retry')
+    await expect(list.getByRole('alert')).toHaveText('Could not load files. Retry')
     await expect(editor.getByTestId('asset-error')).toHaveCount(0)
     await expect(editor.getByTestId('asset-selection-summary')).toContainText('Could not load preview')
     await page.screenshot({ path: testInfo.outputPath(`failed-files-${width}.png`) })
@@ -527,7 +529,7 @@ test('native source choices preserve names, cancel, unavailable values and backe
   await page.keyboard.press('Escape')
   fail = true
   await open()
-  await expect(page.getByTestId('asset-selection-editor').getByRole('alert')).toHaveText('Could not load assets Retry')
+  await expect(page.getByTestId('asset-selection-editor').getByRole('alert')).toHaveText('Could not load assets. Retry')
   await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('source-choice-error.png') })
   await page.keyboard.press('Escape')

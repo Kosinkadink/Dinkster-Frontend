@@ -257,10 +257,12 @@ export function GlslEditor(props: {
             </div>
             <p>Browser preview uses bounded run inputs. Native execution is authoritative.</p>
             <Show when={diagnostics().length > 0}>
-              <ul class="glsl-diagnostics" role="alert">
-                <For each={diagnostics()}>{(diagnostic) => <li>{diagnostic}</li>}</For>
-              </ul>
-              <ProductScrollbar />
+              <div class="glsl-diagnostics-frame dinkster-scroll-frame">
+                <ul class="glsl-diagnostics dinkster-scroll-viewport" role="alert">
+                  <For each={diagnostics()}>{(diagnostic) => <li>{diagnostic}</li>}</For>
+                </ul>
+                <ProductScrollbar outside />
+              </div>
             </Show>
           </main>
           <aside class="glsl-uniform-panel" aria-label="Shader inputs">

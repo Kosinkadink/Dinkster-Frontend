@@ -139,7 +139,7 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
     await page.getByTestId('projects-open').click()
     const sentence = stage === 'installation' ? 'nightly did not start' : 'Dinkster is not answering'
     await expect(page.locator('[role="option"][data-state="failed"]')).toContainText(sentence)
-    await expect(page.getByRole('alert').filter({ hasText: project.name })).toContainText(`${sentence}, so Mountain lanterns could not open.`)
+    await expect(page.getByRole('alert').filter({ hasText: project.name })).toContainText(`Mountain lanterns could not open. ${sentence}.`)
     await expect(page.getByTestId('projects-open')).toHaveText('Retry')
     const showLog = page.getByRole('button', { name: 'Show log', exact: true })
     if (stage === 'installation') {
@@ -526,21 +526,28 @@ test('editor setup stays actionable above canvas controls while short windows sc
     return route.fulfill({ json: { items: [], cursor: null } })
   })
   await page.routeWebSocket('**/api/events?*', () => {})
-  for (const [width, height] of [[900, 700], [640, 480]] as const) {
+  for (const [width, height] of [[900, 700], [640, 480], [641, 480]] as const) {
     await page.setViewportSize({ width, height })
     await page.goto('/?dinksterProject=default')
     const form = page.getByTestId('setup-form')
     await form.getByText('Details', { exact: true }).click()
-    if (height === 480) {
-      await page.screenshot({ path: testInfo.outputPath('editor-setup-640-expanded.png') })
-      const box = await page.locator('.editor-first-run-setup').boundingBox()
-      if (!box) throw new Error('Missing editor setup scroll area')
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-      await page.mouse.wheel(0, 1000)
-    }
+    await page.locator('.editor-first-run-setup').evaluate((element) => { element.scrollTop = 0 })
+    await page.screenshot({ path: testInfo.outputPath(`editor-setup-${width}-expanded.png`) })
+    const box = await page.locator('.editor-first-run-setup').boundingBox()
+    const card = await page.locator('.editor-first-run-setup .setup-host').boundingBox()
+    const toolbar = await page.locator('.canvas-stage-toolbar').boundingBox()
+    const controls = await page.getByRole('group', { name: 'Minimap and zoom', exact: true }).boundingBox()
+    if (!box || !card || !toolbar || !controls) throw new Error('Missing editor setup scroll area or canvas controls')
+    expect(box.y).toBe(card.y)
+    expect(box.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height)
+    expect(box.y + box.height).toBeLessThanOrEqual(controls.y)
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.wheel(0, 1000)
+    await form.getByRole('button', { name: 'Set up', exact: true }).evaluate((button) => button.scrollIntoView({ block: 'center' }))
     await expect(form.getByRole('button', { name: 'Set up', exact: true })).toBeInViewport()
-    await page.screenshot({ path: testInfo.outputPath(`editor-setup-${width}.png`) })
     await form.getByRole('button', { name: 'Set up', exact: true }).click({ trial: true })
+    await page.screenshot({ path: testInfo.outputPath(`editor-setup-${width}.png`) })
+    await page.getByTestId('engine-run-control').click({ trial: true })
     await page.getByTestId('canvas-fit-view').click({ trial: true })
   }
 })

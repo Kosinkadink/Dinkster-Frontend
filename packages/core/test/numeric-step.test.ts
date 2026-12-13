@@ -95,8 +95,11 @@ describe('stepNumericValue', () => {
     expect(formatWidgetValue(0, scale)).toBe('off')
     expect(formatWidgetValue(0.5, scale)).toBe('0.5')
     expect(formatWidgetValue(640, { widgetType: 'FLOAT', options: { precision: 0 } })).toBe('640')
-    expect(formatWidgetValue(-10.5, { widgetType: 'FLOAT', options: { precision: 0 } })).toBe('-10.5')
+    expect(formatWidgetValue(-10.5, { widgetType: 'FLOAT', options: { precision: 0 } })).toBe('-10')
     expect(formatWidgetValue(50, { widgetType: 'FLOAT', options: { precision: 1 } })).toBe('50.0')
+    expect(formatWidgetValue(0.35000000000000003, scale)).toBe('0.35')
+    expect(formatWidgetValue(0.123456789, { widgetType: 'FLOAT', options: { precision: 9 } })).toBe('0.123456789')
+    expect(formatWidgetValue(0.123456789, scale)).toBe('0.123457')
     const percent = { widgetType: 'FLOAT', options: { step: 0.1, unit: '%' } }
     expect(formatWidgetDisplayValue(12.5, percent)).toBe('12.5%')
     expect(formatWidgetValue(12.5, percent)).toBe('12.5')

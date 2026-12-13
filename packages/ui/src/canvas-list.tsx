@@ -22,7 +22,7 @@ import { ProductSearchTypeLabel } from './search.js'
 import {
   CanvasRowFrame,
   CanvasRowField,
-  canvasSideLayout,
+  canvasPanelLayout,
   canvasSideText,
   type CanvasBox,
   type CanvasSideLayout,
@@ -42,6 +42,7 @@ export function CanvasRowPopup(props: {
   readonly children: JSX.Element
 }) {
   let popup!: HTMLDivElement
+  let viewport!: HTMLDivElement
   const place = () => {
     const zoom = Math.max(1, props.scale)
     const row = props.row
@@ -49,7 +50,7 @@ export function CanvasRowPopup(props: {
     const width = Math.min(bounds.width, Math.max(340, props.width ?? row.width / zoom))
     popup.style.width = `${width}px`
     const placed = placeFloatingSurface({
-      surface: { width, height: popup.scrollHeight + popup.offsetHeight - popup.clientHeight },
+      surface: { width, height: viewport.scrollHeight + popup.offsetHeight - viewport.clientHeight },
       anchor: { left: row.x, top: row.y, right: row.x + row.width, bottom: row.y + row.height },
       bounds: { left: bounds.x, top: bounds.y, right: bounds.x + bounds.width, bottom: bounds.y + bounds.height },
       direction: 'block',
@@ -65,10 +66,13 @@ export function CanvasRowPopup(props: {
   onMount(() => {
     const observer = new ResizeObserver(place)
     observer.observe(popup)
-    if (popup.firstElementChild) observer.observe(popup.firstElementChild)
+    if (viewport.firstElementChild) observer.observe(viewport.firstElementChild)
     onCleanup(() => observer.disconnect())
   })
-  return <div ref={popup} class="dinkster-canvas-row-popup">{props.children}<ProductScrollbar target={() => popup} /></div>
+  return <div ref={popup} class="dinkster-canvas-row-popup dinkster-scroll-frame">
+    <div ref={viewport} class="dinkster-scroll-viewport">{props.children}</div>
+    <ProductScrollbar target={() => viewport} outside />
+  </div>
 }
 
 /** One entry of a list opened in a row. */
@@ -155,6 +159,7 @@ export function canvasListBox(row: CanvasBox, bounds: CanvasBox, heading: Canvas
 
 /** Where a list opened in a row goes and how it fits the visible canvas. */
 export interface CanvasListLayout extends CanvasSideLayout {
+  readonly rowTop: number
   /** The visible canvas width, at normal size. */
   readonly sideMaxWidth: number
   /** The rendered side height, used to keep its bottom fixed above the field. */
@@ -169,11 +174,8 @@ export interface CanvasListLayout extends CanvasSideLayout {
  * Lays out a list opened in a row and the row's side part on the visible
  * canvas, which never moves for them. The list goes under the row, or over
  * it when the room under it is too short and the room over it is larger,
- * and takes the room there is. The side part stays beside the row, touching
- * it, as `canvasSideLayout` places it. Without room beside the row it sits
- * against the field on the side away from the list, or past the list when
- * that side has no room, never over it, inside the outline of the row and
- * list; it is never detached under or over the node.
+ * and takes the room there is. Facts protect the whole field/list block
+ * and stay at their opening position as its contents change.
  * The side part's top is measured from the top of
  * the row and list together, as the row field's frame places it.
  *
@@ -185,68 +187,19 @@ export function canvasListLayout(
   list: number,
   side: CanvasSideSize,
   scale: number,
-  edges?: { readonly left: boolean; readonly right: boolean },
+  node?: { readonly left: number; readonly right: number },
   opening?: CanvasListLayout,
 ): CanvasListLayout {
   const zoom = Math.max(1, scale)
-  const fieldHeight = row.height / zoom
-  const roomBelow = Math.max(0, (bounds.y + bounds.height - row.y) / zoom - fieldHeight)
-  const roomAbove = Math.max(0, (row.y - bounds.y) / zoom)
-  if (opening !== undefined) {
-    // Hold the side against the row, not a list whose contents can grow or
-    // shrink. A list sharing its side uses only the gap left at opening.
-    const sideHeight = Math.min(side.height, opening.sideMaxHeight ?? Infinity)
-    const sideTop = opening.sideTop - (opening.listPlace === 'above' ? opening.listHeight : 0)
-      + (opening.place.startsWith('above') ? opening.sideHeight - sideHeight : 0)
-    const room = opening.listPlace === 'below' ? roomBelow : roomAbove
-    const limit = opening.listPlace === 'below' && opening.place.startsWith('below')
-      ? Math.min(room, Math.max(0, sideTop - fieldHeight))
-      : opening.listPlace === 'above' && opening.place.startsWith('above')
-        ? Math.min(room, Math.max(0, -sideTop - side.height)) : room
-    const listHeight = Math.min(list, limit)
-    return {
-      ...opening,
-      sideTop: sideTop + (opening.listPlace === 'above' ? listHeight : 0),
-      sideHeight,
-      listHeight,
-      listMaxHeight: limit,
-    }
-  }
-  const listPlace = list <= roomBelow || roomBelow >= roomAbove ? 'below' : 'above'
-  const room = listPlace === 'below' ? roomBelow : roomAbove
-  const listHeight = Math.min(list, room)
-  const fits = list <= room ? {} : { listMaxHeight: room }
-  // The side part's top is measured from the column of row and list.
-  const offset = listPlace === 'above' ? listHeight : 0
-  const beside = canvasSideLayout(row, bounds, side, scale, undefined, undefined, edges)
-  if (beside.place === 'right' || beside.place === 'left')
-    return { ...beside, sideTop: beside.sideTop + offset, sideHeight: Math.min(side.height, beside.sideMaxHeight ?? Infinity), sideMaxWidth: bounds.width / zoom, listPlace, listHeight, ...fits }
-  // Under or over: the side part sits against the field, away from the list,
-  // or past the list when that side has no room.
-  if (listPlace === 'below' && side.height <= roomAbove)
-    return { place: 'above-field', sideTop: -side.height, sideHeight: side.height, sideMaxHeight: roomAbove, sideMaxWidth: bounds.width / zoom, listPlace, listHeight, ...fits }
-  const box = {
-    x: row.x,
-    y: row.y - offset * zoom,
-    width: row.width,
-    height: row.height + listHeight * zoom,
-  }
-  const around = canvasSideLayout(
-    box,
-    bounds,
-    side,
-    scale,
-    undefined,
-    undefined,
-    edges,
-  )
+  const layout = canvasPanelLayout(row, bounds, list, side, scale, node,
+    opening === undefined ? undefined : { ...opening, panelPlace: opening.listPlace })
   return {
-    ...around,
-    sideHeight: Math.min(side.height, around.sideMaxHeight ?? Infinity),
+    ...layout,
+    sideHeight: side.height,
     sideMaxWidth: bounds.width / zoom,
-    listPlace,
-    listHeight,
-    ...fits,
+    listPlace: layout.panelPlace,
+    listHeight: layout.panelMaxHeight ?? list,
+    ...(layout.panelMaxHeight === undefined ? {} : { listMaxHeight: layout.panelMaxHeight }),
   }
 }
 
@@ -271,6 +224,7 @@ export function CanvasRowList(
     sideLeft?: number
     sideMaxWidth?: number
     sideFullWidth?: boolean
+    sideHidden?: boolean
     side?: JSX.Element
     onSideSize?: (size: CanvasSideSize) => void
     ref?: (element: HTMLDivElement) => void
@@ -530,6 +484,7 @@ export function CanvasRowList(
     {...(props.sideMaxHeight === undefined ? {} : { sideMaxHeight: props.sideMaxHeight })}
     {...(props.sideLeft === undefined ? {} : { sideLeft: props.sideLeft })}
     {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
+    {...(props.sideHidden === undefined ? {} : { sideHidden: props.sideHidden })}
     {...(props.side === undefined ? {} : { side: props.side })}
     {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
     panelPlace={props.listPlace ?? 'below'}
@@ -550,6 +505,7 @@ export function CanvasRowList(
       {...(props.sideLeft === undefined ? {} : { sideLeft: props.sideLeft })}
       {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
       {...(props.sideFullWidth === undefined ? {} : { sideFullWidth: props.sideFullWidth })}
+      {...(props.sideHidden === undefined ? {} : { sideHidden: props.sideHidden })}
       {...(props.side === undefined ? {} : { side: props.side })}
       {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
       ref={(element) => { root = element; props.ref?.(element) }}

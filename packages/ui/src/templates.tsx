@@ -270,7 +270,7 @@ export function ProductTemplatesPage<T>(props: {
           when={templates().length > 0}
           fallback={
             props.error ?? <Show when={!props.load?.page.error()}>
-              {typeof props.empty === 'string' ? <ProductPanelMessage message={props.empty} /> : props.empty}
+              {typeof props.empty === 'string' ? <ProductPanelMessage tone="empty" message={props.empty} /> : props.empty}
             </Show>
           }
         >
