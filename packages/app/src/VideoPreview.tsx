@@ -484,9 +484,9 @@ export function VideoPreview(props: {
         <VideoControls playing={playing()} disabled={!canPlay() || busy()}
           time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${clock(position())} / ${clock(total())}`}
           onPlayPause={() => { if (playing()) video?.pause(); else void play() }}
-          step={inspection()?.canSelectFrame === true || localFps() !== undefined ? {
+          step={{
             ready: canStep(), previousDisabled: !stepAvailable() || atFirstFrame(), nextDisabled: !stepAvailable() || atLastFrame(), onStep: step,
-          } : undefined}
+          }}
           loop={preferences().loop} onLoop={() => changePreference('loop', !preferences().loop)}
           volume={muted() ? 0 : level()} unmutedVolume={level()} onVolumeInput={props.overview !== true ? changeVolume : undefined} />
         <Show when={color()}>{(label) => <span class="video-preview-readout" data-testid="video-color-transform">{message('videoPreview.color', { transform: label() })}</span>}</Show>

@@ -228,7 +228,7 @@ it('keeps each clip time, playback and sound settings when its player is recreat
   expect(video.loop).toBe(true)
 })
 
-it('shows frame-step controls only for a preview with frame selection', () => {
+it('keeps frame-step controls visible but disabled without frame timing or selection', () => {
   const inspection: VideoInspection = {
     index: 0, count: 1, canSelectFrame: false,
     request: async () => ({ available: false, status: 406, reason: 'unavailable-rendition', error: 'No frames' }),
@@ -236,12 +236,12 @@ it('shows frame-step controls only for a preview with frame selection', () => {
   }
   const { root, setMedia } = mount(inspection)
   const steps = () => root.querySelectorAll('[aria-label="Previous frame"], [aria-label="Next frame"]')
-  expect(steps()).toHaveLength(0)
+  expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
   setMedia({ kind: 'video', src: 'blob:with-frames', mime: 'video/mp4', videoInspection: { ...inspection, canSelectFrame: true } })
   // At the first frame Previous is drawn dimmed: it leads nowhere yet.
   expect([...steps()].map((step) => [step.getAttribute('aria-label'), (step as HTMLButtonElement).disabled])).toEqual([['Previous frame', true], ['Next frame', false]])
   setMedia({ kind: 'video', src: 'blob:without-frames', mime: 'video/mp4', videoInspection: inspection })
-  expect(steps()).toHaveLength(0)
+  expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
 })
 
 it('selects the first frame with Home when playback is already at zero', async () => {
