@@ -221,7 +221,7 @@ export function TrimSpace(props: MediaSpaceProps) {
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
-      <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={true} sourceBox={source().media.box}
+      <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video && !source().still} sourceBox={source().media.box}
         fallbackSrc={source().fallbackSrc}
         picture={video.source() ? video.transport.picture : undefined}
         frames={source().media.frames} sourceFps={source().sourceFps} fps={fps()} onThumbnails={setThumbnails}
