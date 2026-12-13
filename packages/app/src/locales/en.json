@@ -1601,6 +1601,7 @@
   "common.apply": "Apply",
   "common.cancel": "Cancel",
   "common.open": "Open",
+  "common.refresh": "Refresh",
   "common.tryAgain": "Try again",
   "common.retry": "Retry",
   "common.resize": "Resize {label}",
