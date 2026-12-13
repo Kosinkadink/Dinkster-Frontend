@@ -441,7 +441,23 @@ test('queue-selection menu action submits a real partial prompt', async ({ page 
     .getByTestId('context-menu')
     .locator('[data-item-id="core.node.queueSelection"]')
   await expect.poll(() => page.evaluate(() => (window as typeof window & { selectionScopesWaiting: () => number }).selectionScopesWaiting())).toBeGreaterThan(0)
-  await expect(item).not.toBeVisible()
+  await expect(item).toBeVisible()
+  await expect(item).toHaveText('Run up to selection')
+  await expect(item).toHaveAttribute('aria-disabled', 'true')
+  await expect(item).toHaveAttribute('data-tooltip-label', 'Checking executable selection...')
+  const menuLayout = () => page.getByTestId('context-menu').evaluate((menu) =>
+    Array.from(menu.querySelectorAll<HTMLElement>('[data-item-id]')).map((row) => ({
+      id: row.dataset['itemId'], x: row.offsetLeft, y: row.offsetTop, width: row.offsetWidth, height: row.offsetHeight,
+    })))
+  const pendingLayout = await menuLayout()
+  await item.hover()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowRight')
+  const activeMode = page.getByRole('menuitem', { name: 'Active', exact: true })
+  await expect(activeMode).toBeVisible()
+  const cascade = page.locator('.context-menu-cascade')
+  const activeModeId = await activeMode.getAttribute('id')
+  await expect(cascade).toHaveAttribute('aria-activedescendant', activeModeId!)
   expect(await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     return (await app.dispatchTo(app.activeTab()!, { command: 'view.setNodeSize', params: {
@@ -449,8 +465,14 @@ test('queue-selection menu action submits a real partial prompt', async ({ page 
     } })).ok
   })).toBe(true)
   await page.evaluate(() => (window as typeof window & { releaseSelectionScopes: () => void }).releaseSelectionScopes())
-  await expect(item).toBeVisible()
-  await item.click()
+  await expect(item).toHaveAttribute('aria-disabled', 'false')
+  expect(await menuLayout()).toEqual(pendingLayout)
+  await expect(activeMode).toBeVisible()
+  await expect(cascade).toHaveAttribute('aria-activedescendant', activeModeId!)
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('Home')
+  await expect(cascade).toHaveAttribute('aria-activedescendant', (await item.getAttribute('id'))!)
+  await page.keyboard.press('Enter')
 
   const row = page.getByTestId('execution-row').first()
   await expect(row).toBeVisible({ timeout: 10_000 })

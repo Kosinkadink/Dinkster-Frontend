@@ -2272,7 +2272,7 @@ export class CanvasRenderer {
   /** Measure body regions before a renderer exists, including in command workers. */
   static sceneWithBodyRegions(scene: Scene, canvas: HTMLCanvasElement | undefined, baseTokens: DesignTokens, previews: PreviewMap = {}, outputTexts: OutputTextMap = {}, previousScene?: Scene): Scene {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
-        !scene.nodes.some((node) => node.previewCapable === true || node.textResultRow === true)) return scene
+        !scene.nodes.some((node) => node.frame !== undefined || node.previewCapable === true || node.textResultRow === true)) return scene
     const previousLayouts = new Map(previousScene?.nodes.map((node) => [node.id, node.layout]))
     const context = canvas?.getContext('2d')
     let nodes = scene.nodes.map((node) => {
@@ -5878,7 +5878,9 @@ export class CanvasRenderer {
         const affordance = l.minimized || panel !== undefined ? undefined : this.lensCapabilities.previewSurfaceAffordance?.(sceneNode)
         const captionBox = affordance !== undefined && affordance.disabled !== true
         const lens = canvasPaintTokens.lensAffordance
-        this.paintPreviewCaption(ctx, panel?.caption ?? (captionBox ? { ...rect, width: rect.width - lens.previewSize - lens.previewInset } : rect), {
+        // Folding shrinks the surrounding area, not the heading's own row.
+        const caption = panel?.caption ?? (folded ? { ...rect, height: Math.min(rect.height, t.previewCaptionHeight) } : rect)
+        this.paintPreviewCaption(ctx, captionBox ? { ...caption, width: caption.width - lens.previewSize - lens.previewInset } : caption, {
           arrow: panel !== undefined ? 'open' : folded ? 'folded' : undefined,
           label: panel !== undefined ? this.previewHeadingControls[node.id] === false ? '' : 'Preview'
             : folded ? 'Preview' : previewIcon === undefined && (rowText !== undefined || previewKind !== undefined) ? '=' : '',
@@ -6315,7 +6317,7 @@ export class CanvasRenderer {
     }
     const display = this.widgetPaintState(node, row, driven)
     const { companion, connected } = display
-    if (connected && (row.fileReader !== undefined || typeof row.acceptsList === 'string')) {
+    if (connected && typeof row.acceptsList === 'string') {
       ctx.fillStyle = t.colors.label
       ctx.textAlign = 'left'
       paintCenteredText(ctx, row.label, node.x + row.inset + t.padX, rowY + t.rowHeight / 2, t.fontSize)
