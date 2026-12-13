@@ -114,7 +114,7 @@
 .widget-editor input,
 .widget-editor textarea,
 .widget-editor select,
-.widget-editor button:not(.product-button),
+.widget-editor button:not(.product-button, .dinkster-resize-handle),
 .widget-editor a,
 .widget-editor [data-editor-interactive] { cursor: initial; }
 
