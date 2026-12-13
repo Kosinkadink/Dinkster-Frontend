@@ -26,8 +26,7 @@ export function schemaLoadFailure(error: unknown): { readonly reason: SchemaFail
 
 export function pageLoadFailure(error: unknown, sentence: string, accessDeniedSentence = t('request.reason.access')): PageLoadError {
   const accessDenied = (error instanceof RequestFailure || error instanceof PrincipalsError || error instanceof RuntimeSettingsError) && (error.status === 401 || error.status === 403)
-  const message = sentence.replace(/[.\u3002]$/, '')
-  return new PageLoadError(accessDenied ? accessDeniedSentence.replace(/[.\u3002]$/, '') : message, !accessDenied)
+  return new PageLoadError(accessDenied ? accessDeniedSentence : sentence, !accessDenied)
 }
 
 export function failureMessage(error: unknown, sentence = t('request.failure')): string {

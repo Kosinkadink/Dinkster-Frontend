@@ -2125,7 +2125,8 @@ function occurrenceValuesDef(def: GraphDef | undefined, scene: Scene): GraphDef 
   return nodes === undefined ? def : { ...def, nodes: nodes as GraphDef['nodes'] }
 }
 
-export function CanvasHost(props: { app: AppState; host?: EditorHostContext; tooltips?: TooltipController; occurrencePlanner?: OccurrenceMutationPlanner }) {
+export function CanvasHost(props: { app: AppState; host?: EditorHostContext; tooltips?: TooltipController; occurrencePlanner?: OccurrenceMutationPlanner;
+  stoppedSession?: { readonly pending: boolean; readonly onCopy: () => void } }) {
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
   const tooltipOwner = Symbol('canvas-host')
@@ -10636,21 +10637,25 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (!stage || !toolbar) return
       const place = (): void => {
         const area = stage.getBoundingClientRect()
-        const half = line.offsetWidth / 2 + FROZEN_LINE_CLEARANCE
+        const first = line.firstElementChild as HTMLElement | null
+        const width = first?.offsetWidth ?? 0
+        const half = width / 2 + FROZEN_LINE_CLEARANCE
         const centre = area.left + area.width / 2
         const path = stage.querySelector<HTMLElement>('.breadcrumb[data-row="top"]')
-        const controls = [...toolbar.children, ...(path ? [path] : [])].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 0)
+        const controls = [...toolbar.children, ...toolbar.querySelectorAll('button'), ...(path ? [path] : [])].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 0)
         const firstRow = Math.min(...controls.map((box) => box.top))
         const touches = controls.some((box) => box.top === firstRow && box.left < centre + half && box.right > centre - half)
-        line.dataset['row'] = touches || line.offsetWidth > area.width - 2 * FROZEN_LINE_CLEARANCE ? 'below' : 'top'
+        line.dataset['row'] = touches || width > area.width - 2 * FROZEN_LINE_CLEARANCE ? 'below' : 'top'
+        line.style.setProperty('--canvas-notice-controls-bottom', `${Math.max(...controls.map((box) => box.bottom)) - area.top}px`)
       }
       const observer = new ResizeObserver(place)
-      for (const element of [stage, toolbar, line, ...toolbar.children]) observer.observe(element)
+      for (const element of [stage, toolbar, line, ...line.children, ...toolbar.children]) observer.observe(element)
       const children = new MutationObserver(() => {
-        for (const child of toolbar.children) observer.observe(child)
+        for (const child of [...toolbar.children, ...line.children]) observer.observe(child)
         place()
       })
-      children.observe(toolbar, { childList: true })
+      children.observe(toolbar, { childList: true, subtree: true })
+      children.observe(line, { childList: true })
       stage.addEventListener('canvas-chrome-layout', place)
       place()
       onCleanup(() => { observer.disconnect(); children.disconnect(); stage.removeEventListener('canvas-chrome-layout', place) })
@@ -11457,7 +11462,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             if (request !== pictureRequest) return
             const facts = backend.fileFacts.read(source.asset.digest)
             if (!facts?.width || !facts.height) return
-            const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height, ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, source.edits)
+            const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height, ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, source.edits, source.rendition === 'video')
             if (typeof media === 'string') return
             const count = media.frames?.length ?? facts.frames
             const duration = count !== undefined && media.fps ? count / media.fps : facts.duration
@@ -11941,8 +11946,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         onZoomTo={(scale) => zoomCanvasTo?.(scale)}
       />
 
+      <div ref={placeFrozenLine} class="frozen-banners">
+      <Show when={props.stoppedSession}>{(stopped) =>
+        <div class="frozen-banner" data-testid="workflow-session-recovery" role="status">
+          <span class="frozen-words" data-tone="warning">
+            <Icon icon={TriangleAlert} />
+            <strong class="frozen-label">{message('shell.workflow.recovery.failed')}</strong>
+            <span class="frozen-sync">{message('shell.workflow.recovery.description')}</span>
+          </span>
+          <ProductButton icon={CopyPlus} size="compact" type="button" class="frozen-action"
+            loading={stopped().pending} data-tooltip-label={message('shell.workflow.recovery.tooltip')}
+            onClick={() => stopped().onCopy()}
+          >{message('frozen.openCopy')}</ProductButton>
+        </div>
+      }</Show>
       <Show when={missingModels().length > 0}>
-        <div ref={placeFrozenLine} class="frozen-banner" data-testid="missing-models-banner" role="status">
+        <div class="frozen-banner" data-testid="missing-models-banner" role="status">
           <span class="frozen-words">
             <Icon icon={TriangleAlert} />
             <span class="frozen-label">{message('modelPresence.missingSummary', { count: missingModels().length })}</span>
@@ -11964,13 +11983,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
       <Show when={activeTab()?.readOnlyDocument && activeTab()}>
         {(tab) => (
-          <div ref={placeFrozenLine} class="frozen-banner" data-testid="blueprint-readonly-banner">
+          <div class="frozen-banner" data-testid="blueprint-readonly-banner">
             <span class="frozen-words">
               <Icon icon={Snowflake} />
               <span class="frozen-label">{message('frozen.label')}</span>
             </span>
-            <span class="canvas-chrome-divider" aria-hidden="true" />
-            <ProductButton icon={CopyPlus} variant="ghost" type="button" class="canvas-chrome-button frozen-action"
+            <ProductButton icon={CopyPlus} size="compact" type="button" class="frozen-action"
               data-testid="frozen-open-copy"
               onClick={() => { void props.app.duplicateTab(tab().id, true) }}
             >{message('frozen.openCopy')}</ProductButton>
@@ -11979,7 +11997,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
       <Show when={frozenInfo()}>
         {(f) => (
-          <div ref={placeFrozenLine} class="frozen-banner" data-testid="frozen-banner" data-sync={f().sync}>
+          <div class="frozen-banner" data-testid="frozen-banner" data-sync={f().sync}>
             <span class="frozen-words" data-tooltip-label={f().tooltip}>
               <Icon icon={Snowflake} />
               <span class="frozen-label">{message('frozen.label')}</span>
@@ -11999,14 +12017,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 </span>
               </Show>
             </span>
-            <span class="canvas-chrome-divider" aria-hidden="true" />
-            <ProductButton icon={CopyPlus} variant="ghost" type="button" class="canvas-chrome-button frozen-action"
+            <ProductButton icon={CopyPlus} size="compact" type="button" class="frozen-action"
               data-testid="frozen-open-copy"
               onClick={() => { void props.app.duplicateTab(f().tab.id, true) }}
             >{message('frozen.openCopy')}</ProductButton>
             <Show when={f().live}>
               {(live) => (
-                <ProductButton icon={ArrowDownToLine} variant="ghost" type="button" class="canvas-chrome-button frozen-action"
+                <ProductButton icon={ArrowDownToLine} size="compact" type="button" class="frozen-action"
                   data-testid="frozen-go-live"
                   onClick={() => props.app.activeTabId.set(live().id)}
                 >
@@ -12017,6 +12034,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           </div>
         )}
       </Show>
+      </div>
 
       <Show when={stack().length > 1}>
         <CanvasGraphPath levels={stack().map(breadcrumbName)} onNavigate={(depth) => {

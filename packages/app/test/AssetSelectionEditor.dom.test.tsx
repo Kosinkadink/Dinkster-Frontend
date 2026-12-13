@@ -109,7 +109,7 @@ it('disables stale picks during refresh, reports errors, and aborts superseded a
   expect(root.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe('')
   expect(button('Use selection').disabled).toBe(true)
   requests[4]!.reject(new RequestFailure('GET', '/api/assets/selections', 503, 'selection service unavailable'))
-  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Could not load assets Retry'))
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Could not load assets. Retry'))
   expect(root.textContent).not.toContain('selection service unavailable')
   expect(button('Use selection')).toBeUndefined()
   expect(root.querySelector('[data-entry="pixel_space"]')).toBeNull()

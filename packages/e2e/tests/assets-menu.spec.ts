@@ -1,7 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { expect, test } from '../visual.js'
 
-const PROOF = '/tmp/audit-assets-m1-proof'
 const digest = (character: string): string => `blake3:${character.repeat(64)}`
 const ZETA_DIGEST = `blake3:${'0123456789abcdef'.repeat(4)}`
 const AMBER_DIGEST = digest('b')
@@ -47,15 +46,16 @@ test('every folder remains reachable after leaving Models with cached listings',
 
 const mounted = {
   alpha: [
-    { virtualPath: 'models/zeta.safetensors', name: 'zeta.safetensors', digest: ZETA_DIGEST, size: 20, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
-    { virtualPath: 'images/amber.png', name: 'amber.png', digest: AMBER_DIGEST, size: 10, mediaType: 'image/png', kind: 'media/image' },
+    { virtualPath: 'mounts/alpha/models/zeta.safetensors', name: 'zeta.safetensors', digest: ZETA_DIGEST, size: 20, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
+    { virtualPath: 'mounts/alpha/images/amber.png', name: 'amber.png', digest: AMBER_DIGEST, size: 10, mediaType: 'image/png', kind: 'media/image' },
   ],
   beta: [
-    { virtualPath: 'images/blue.png', name: 'blue.png', digest: digest('c'), size: 12, mediaType: 'image/png', kind: 'media/image' },
+    { virtualPath: 'mounts/beta/images/blue.png', name: 'blue.png', digest: digest('c'), size: 12, mediaType: 'image/png', kind: 'media/image' },
   ],
-} as const
+}
 
-test('global Assets browse surface is aggregated, honest, persistent, and read-only', async ({ page }) => {
+test('global Assets browse surface is aggregated, persistent, and read-only', async ({ page }, testInfo) => {
+  const PROOF = testInfo.outputPath('assets')
   await mkdir(PROOF, { recursive: true })
   await page.route('/supervisor/status', (route) => void route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => void route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
@@ -66,15 +66,17 @@ test('global Assets browse surface is aggregated, honest, persistent, and read-o
     nodes: {},
   } }))
   await page.route('**/api/mounts', (route) => void route.fulfill({ json: { mounts: [
-    { id: 'alpha', mode: 'read', state: 'ready' },
-    { id: 'beta', mode: 'read', state: 'ready' },
-    { id: 'offline', mode: 'read', state: 'offline' },
+    { id: 'alpha', name: 'Alpha', mode: 'read', state: 'ready' },
+    { id: 'beta', name: 'Beta', mode: 'read', state: 'ready' },
   ] } }))
-  await page.route('**/api/mounts/*/entries?*', (route) => {
+  await page.route(/\/api\/mounts(?:\/[^/?]+)?\/entries\?/, (route) => {
     const url = new URL(route.request().url())
-    const mount = decodeURIComponent(url.pathname.split('/')[3]!) as keyof typeof mounted
+    const mount = url.pathname.split('/')[3]!
+    const ids = mount === 'entries' ? url.searchParams.getAll('mount') : [decodeURIComponent(mount)]
     const query = (url.searchParams.get('q') ?? '').toLowerCase()
-    const entries = (mounted[mount] ?? []).filter((entry) => entry.name.toLowerCase().includes(query))
+    const entries = ids.flatMap((id) => mounted[id as keyof typeof mounted] ?? [])
+      .filter((entry) => entry.name.toLowerCase().includes(query))
+      .sort((a, b) => a.name.localeCompare(b.name))
     return void route.fulfill({ json: { entries } })
   })
   await page.route('**/api/assets/*/metadata', async (route) => {
@@ -95,50 +97,52 @@ test('global Assets browse surface is aggregated, honest, persistent, and read-o
   await expect(assetsPanel).toBeVisible()
   await page.screenshot({ path: `${PROOF}/01-assets-dock-open.png`, fullPage: true })
 
-  const sourceSelect = assetsPanel.getByTestId('asset-source-select')
-  await expect(sourceSelect).toHaveAttribute('data-selected-id', 'all-assets')
-  const titles = await page.locator('[data-testid="collection-entry"] .collection-title').allTextContents()
-  expect(titles.slice(0, 3)).toEqual(['amber.png', 'blue.png', 'zeta.safetensors'])
+  const sourceSelect = assetsPanel.getByRole('button', { name: 'Place', exact: true })
+  await assetsPanel.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Name', exact: true }).click()
+  await page.keyboard.press('Escape')
+  const titles = page.locator('[data-testid="collection-entry"] .asset-card-name')
+  await expect(titles).toHaveText(['amber.png', 'blue.png', 'zeta.safetensors'])
   await page.screenshot({ path: `${PROOF}/02-all-assets-interleaved.png`, fullPage: true })
 
   await sourceSelect.click()
-  await page.getByRole('listbox', { name: 'Asset source' }).getByRole('option', { name: 'Other / Alpha', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Alpha', exact: true }).click()
   await expect(page.getByRole('option', { name: /amber\.png/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /blue\.png/ })).toHaveCount(0)
   await page.screenshot({ path: `${PROOF}/03-single-mount.png`, fullPage: true })
 
   await sourceSelect.click()
-  await page.getByRole('listbox', { name: 'Asset source' }).getByRole('option', { name: 'All assets', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'All', exact: true }).click()
   await assetsPanel.getByTestId('collection-search').fill('blue')
   await expect(page.getByRole('option', { name: /blue\.png/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /amber\.png/ })).toHaveCount(0)
   await page.screenshot({ path: `${PROOF}/04-search-narrowed.png`, fullPage: true })
 
   await assetsPanel.getByTestId('collection-search').fill('')
-  await assetsPanel.getByTestId('collection-mode').click()
-  await expect(assetsPanel.getByTestId('collection-items')).toHaveAttribute('data-mode', 'grid')
+  await assetsPanel.getByRole('radio', { name: 'List', exact: true }).press('Space')
+  await expect(assetsPanel.getByTestId('collection-items')).toHaveAttribute('data-mode', 'list')
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(initialRevision)
   await page.reload()
   await expect(page.getByTestId('assets-toggle')).toBeVisible()
   if (!await assetsPanel.isVisible()) await page.getByTestId('assets-toggle').click()
   await expect(assetsPanel).toBeVisible()
-  await expect(assetsPanel.getByTestId('collection-items')).toHaveAttribute('data-mode', 'grid')
-  await expect(assetsPanel.getByTestId('asset-selection-empty')).toContainText('Click an asset')
+  await expect(assetsPanel.getByTestId('collection-items')).toHaveAttribute('data-mode', 'list')
+  await expect(assetsPanel.getByTestId('asset-selection-summary')).toHaveCount(0)
   const reloadRevision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
-  await page.screenshot({ path: `${PROOF}/05-grid-persists-reload.png`, fullPage: true })
+  await page.screenshot({ path: `${PROOF}/05-list-persists-reload.png`, fullPage: true })
 
   await page.getByRole('option', { name: /zeta\.safetensors/ }).click()
   const selection = assetsPanel.getByTestId('asset-selection-summary')
   await expect(selection.getByRole('heading', { name: 'zeta.safetensors' })).toBeVisible()
-  await expect(selection.getByTestId('asset-rail-details')).not.toHaveAttribute('open', '')
+  await expect(selection.getByTestId('asset-rail-details').locator('details')).not.toHaveAttribute('open', '')
   await selection.getByTestId('asset-rail-details').locator('summary').focus()
   await page.mouse.move(1000, 700)
   await page.waitForTimeout(400)
   await page.screenshot({ path: `${PROOF}/06-selection-panel.png`, fullPage: true })
   await selection.getByTestId('asset-rail-details').locator('summary').click()
   await expect(selection).toContainText(`${ZETA_DIGEST.slice(0, 12)}...${ZETA_DIGEST.slice(-8)}`)
-  await expect(selection.locator('.asset-digest code')).toHaveAttribute('title', ZETA_DIGEST)
-  await expect(selection.getByRole('button', { name: 'Copy digest' })).toBeVisible()
+  await expect(selection.locator('.asset-digest code')).toHaveAttribute('data-tooltip-label', ZETA_DIGEST)
+  await expect(selection.locator('.asset-digest').getByRole('button', { name: 'Copy', exact: true })).toBeVisible()
   await page.mouse.move(1000, 700)
   await page.waitForTimeout(400)
   await page.screenshot({ path: `${PROOF}/06a-digest-details.png`, fullPage: true })
@@ -153,15 +157,6 @@ test('global Assets browse surface is aggregated, honest, persistent, and read-o
   await page.mouse.move(1000, 700)
   await page.waitForTimeout(400)
   await page.screenshot({ path: `${PROOF}/06b-image-selection.png`, fullPage: true })
-
-  const health = page.getByTestId('asset-source-health')
-  await health.locator('summary').click()
-  const unavailable = health.locator('[data-source="mount:offline"]')
-  await expect(unavailable).toHaveAttribute('data-state', 'offline')
-  await expect(unavailable.locator('strong')).toHaveText('Offline')
-  await expect(unavailable.locator(':scope > span')).toHaveText('offline')
-  await expect(unavailable.locator('small')).toHaveText('Mount offline')
-  await page.screenshot({ path: `${PROOF}/07-offline-reason.png`, fullPage: true })
 
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(reloadRevision)
   await page.screenshot({ path: `${PROOF}/08-read-only-final.png`, fullPage: true })

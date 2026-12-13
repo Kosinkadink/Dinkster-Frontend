@@ -326,7 +326,7 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
     } }))
     await openEditor(page, 'mount')
     const editor = page.locator('[data-editor-surface="in-row-list"]')
-    await expect(editor.getByRole('status')).toHaveText('Could not load folders')
+    await expect(editor.getByRole('status')).toHaveText('Could not load folders.')
     await expect(editor.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('editor-mount-unavailable.png') })
     expect(await auditLayout(page, '[data-editor-surface="in-row-list"]')).toEqual([])

@@ -218,3 +218,64 @@ test('Crop previews its image result rather than its cropped selection mask', as
     })
   })).toEqual([{ width: 3, height: 2, rgba: expected }, { width: 3, height: 2, rgba: expected }])
 })
+
+test('a still crop keeps odd pixels in its editor, pre-run preview and executed picture', async ({ page }) => {
+  await page.goto('/?dinksterTheme=dark')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 800; canvas.height = 600
+    const context = canvas.getContext('2d')!
+    context.fillStyle = '#537c40'; context.fillRect(0, 0, 800, 600)
+    const bytes = await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!)))
+    const response = await fetch('/api/assets?scope=local&mount=output&name=still-crop.png', {
+      method: 'POST', headers: { 'Content-Type': 'image/png' }, body: bytes,
+    })
+    if (!response.ok) throw new Error(await response.text())
+    const { asset } = await response.json()
+    const app = window.__dinksterTest!.app
+    const diagnostics = await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'still-crop-size', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Still crop', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
+        source: { id: 'source', type: 'dinkster.image.load_image', values: { image: asset } },
+        crop: { id: 'crop', type: 'dinkster.image.crop', values: {
+          'set_by.unit': 'pixels', 'set_by.left': 159, 'set_by.top': 0,
+          'set_by.right': 0, 'set_by.bottom': 0, multiple_of: 1,
+        }, dynamic: { input: { selected: 'image' }, set_by: { selected: 'edges' } } },
+      }, links: { feed: { id: 'feed', from: { node: 'source', port: 'images' }, to: { node: 'crop', port: 'input' } } } } },
+      view: { graphs: { g0: { nodes: {
+        source: { position: { x: 1100, y: 40 } },
+        crop: { position: { x: 40, y: 40 }, size: { width: 600, height: 850 } },
+      } } } },
+    } as never, 'Still crop')
+    if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 })
+  })
+  const editor = page.locator('.node-editor-space-overlay[data-node-id="crop"]')
+  for (const [left, width] of [[159, 641], [160, 640], [161, 639]] as const) {
+    await page.evaluate(async (left) => {
+      const app = window.__dinksterTest!.app
+      await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: 'crop', inputId: 'set_by.left', value: left,
+      } })
+    }, left)
+    await expect(editor).toContainText(`keeps ${width} x 600`)
+    await expect.poll(() => page.evaluate(() => {
+      const preview = window.__dinksterTest!.renderer!.getNodePreviews().crop
+      return { width: preview?.width, height: preview?.height, state: preview?.state }
+    })).toEqual({ width, height: 600, state: 'estimate' })
+    await page.evaluate(async () => {
+      const app = window.__dinksterTest!.app
+      await app.queueSelection(app.activeTab()!, ['crop'])
+    })
+    await expect.poll(() => page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      return app.executionForTab(app.activeTab()!)?.status
+    })).toBe('completed')
+    await expect.poll(() => page.evaluate(() => {
+      const preview = window.__dinksterTest!.renderer!.getNodePreviews().crop
+      return { width: preview?.width, height: preview?.height, state: preview?.state,
+        decoded: preview?.image !== undefined }
+    })).toEqual({ width, height: 600, state: undefined, decoded: true })
+  }
+})
