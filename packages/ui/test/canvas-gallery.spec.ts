@@ -31,6 +31,41 @@ async function choosePage(page: Page, id: string) {
 const openPage = (page: Page, id: string, _theme: 'dark' = 'dark') =>
   page.goto(`/?page=${id}#canvas`)
 
+test('canvas list retries stay compact and warnings align with the first text line', async ({ page }) => {
+  await openPage(page, 'row-lists')
+  for (const id of ['stale', 'failed']) {
+    const card = page.getByTestId(`row-list-${id}`)
+    await card.scrollIntoViewIfNeeded()
+    const status = card.locator('.dinkster-canvas-list-status')
+    await status.locator('.dinkster-canvas-list-status-text').evaluate((element) => {
+      element.textContent = 'Could not refresh options for the selected model. The previous answer is still available.'
+    })
+    const retry = status.getByRole('button', { name: 'Try again' })
+    await expect(retry).toBeEnabled()
+    const geometry = await status.evaluate((element) => {
+      const text = element.querySelector('.dinkster-canvas-list-status-text')!
+      const icon = element.querySelector('svg')!.getBoundingClientRect()
+      const button = element.querySelector('button')!.getBoundingClientRect()
+      const box = text.getBoundingClientRect()
+      const line = parseFloat(getComputedStyle(text).lineHeight)
+      const padding = parseFloat(getComputedStyle(text).paddingTop)
+      const firstLine = box.y + padding + line / 2
+      return {
+        width: button.width, height: button.height, lines: (box.height - padding * 2) / line,
+        iconOffset: icon.y + icon.height / 2 - firstLine,
+        buttonOffset: button.y + button.height / 2 - firstLine,
+        buttonTop: button.y - element.getBoundingClientRect().y,
+      }
+    })
+    expect(geometry.lines).toBeGreaterThan(1)
+    expect(geometry.width).toBe(24)
+    expect(geometry.height).toBe(24)
+    expect(Math.abs(geometry.iconOffset)).toBeLessThan(1)
+    expect(Math.abs(geometry.buttonOffset)).toBeLessThan(1)
+    expect(geometry.buttonTop).toBeGreaterThanOrEqual(0)
+  }
+})
+
 test('video editors draw and seek the browser rendition when the original cannot play', async ({ page }) => {
   const bundle = await build({
     configFile: false,

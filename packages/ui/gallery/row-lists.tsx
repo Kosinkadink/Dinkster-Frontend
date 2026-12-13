@@ -771,7 +771,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
                       text: list()!.status!.text,
                       ...(list()!.status!.action === undefined
                         ? {}
-                        : { action: { id: list()!.status!.action!, label: list()!.status!.action!, icon: listActionIcons[list()!.status!.action!] ?? RotateCcw, onClick: () => undefined } }),
+                        : { action: { id: list()!.status!.action!, label: list()!.status!.action!, retry: list()!.status!.action === 'Try again', icon: listActionIcons[list()!.status!.action!] ?? RotateCcw, onClick: () => undefined } }),
                     },
                   })}
               {...(list()!.empty === undefined ? {} : { empty: list()!.empty! })}
