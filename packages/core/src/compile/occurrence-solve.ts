@@ -260,7 +260,8 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       return {
         isWidgetTapConnected: (port: string) => base.isWidgetTapConnected?.(port) ?? false,
         isInputConnected: (port: string) => projectedInputKeys.get(nodeId)?.has(port) || base.isInputConnected(port),
-        isOutputConnected: (port: string) => projectedOutputKeys.get(nodeId)?.has(port) || base.isOutputConnected(port),
+        isOutputConnected: (port: string, kind?: 'port' | 'tap') =>
+          (kind !== 'tap' && projectedOutputKeys.get(nodeId)?.has(port)) || base.isOutputConnected(port, kind),
         inputPorts: () => [...new Set([...(base.inputPorts?.() ?? []), ...(projectedInputKeys.get(nodeId) ?? [])])],
         outputPorts: () => [...new Set([...(base.outputPorts?.() ?? []), ...(projectedOutputKeys.get(nodeId) ?? [])])],
       }
@@ -328,6 +329,11 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     /** No file facts, held estimates or last-run counts: its answers follow from the document and resolver alone. */
     fromDocumentAlone: options.fileFacts === undefined && options.estimateOf === undefined && options.fallbackCounts === undefined,
     constraintsOf, boundaryTypesOf, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf, types, solve: solveProjectionGraph, incomingCardinalityOf, parentTypesOf,
+    /**
+     * Drops every solve made so far. What a solve kept still asks this solver, so until then it holds the solve of every
+     * graph and of every graph seen through a subgraph node; a later question is answered by solving again.
+     */
+    forget: () => { cache.clear() },
   }
 }
 

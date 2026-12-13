@@ -444,6 +444,37 @@ it.each([false, true])('paints and hits overlapping frames and nodes in sibling 
         ? { ...node, x: badgeX - 30, y: badgeY - 10 } : node) }
       expect(hitTestBadge(badgeScene, badges, badgeX, badgeY, layout)?.node.id).toBe(last ? undefined : 'frame')
       expect(hitTestPin(original, frame.x, frame.y + pin.y)?.node.id).toBe('frame')
+      const inner = scene.nodes.find((node) => node.source?.frameId === frame.id)!
+      for (const held of [outer, frame, inner]) {
+        const moving = held === frame ? [frame, inner] : [held]
+        renderer.setOverlay({ selection: new Set([held.id]),
+          dragOffsets: new Map(moving.map((node) => [node.id, { dx: 37, dy: 19 }])) })
+        calls.length = 0
+        renderer.renderNow()
+        const bodyAt = (id: string) => {
+          const node = renderer.nodeForPaint(scene.nodes.find((node) => node.id === id)!)
+          const index = calls.findIndex((call) => call.method === 'roundRect' &&
+            call.args[0] === node.x && call.args[1] === node.y &&
+            call.args[2] === node.layout.width && call.args[3] === node.layout.height)
+          expect(index).toBeGreaterThanOrEqual(0)
+          return index
+        }
+        if (held === outer) expect(bodyAt(outer.id)).toBeGreaterThan(bodyAt(inner.id))
+        else if (held === frame) {
+          expect(bodyAt(frame.id)).toBeGreaterThan(bodyAt(outer.id))
+          expect(bodyAt(inner.id)).toBeGreaterThan(bodyAt(frame.id))
+        } else {
+          expect(bodyAt(inner.id)).toBeGreaterThan(bodyAt(outer.id))
+          expect(bodyAt(inner.id)).toBeGreaterThan(bodyAt(frame.id))
+        }
+      }
+      renderer.setOverlay({ selection: new Set([selected]) })
+      calls.length = 0
+      renderer.renderNow()
+      const restoredLabel = calls.findIndex((call) => call.method === 'fillText' && call.args[0] === 'Entering')
+      const restoredOuter = calls.findIndex((call) => call.method === 'roundRect' &&
+        call.args[0] === placed.x && call.args[1] === placed.y && call.args[2] === placed.layout.width)
+      expect(restoredOuter > restoredLabel).toBe(last)
     } finally { renderer.dispose() }
   }
 })
@@ -868,6 +899,57 @@ it('replaces a node type without painting the previous type during disclosure mo
       renderer.setScene(known, true)
       renderer.renderNow()
       expect(renderer.nodeForPaint(renderer.getScene().nodes[0]!).layout).toEqual(known.nodes[0]!.layout)
+    }
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
+it('replaces choice rows without painting the old mode over the new one', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  const schema: NodeSchema = {
+    type: 'CropModes', displayName: 'Crop', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'choice', id: 'mode', required: true, shared: [], options: [
+      { key: 'rectangle', label: 'Rectangle', rows: [{ kind: 'row', rows: [
+        { kind: 'input', id: 'width', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 12 } },
+        { kind: 'input', id: 'height', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 8 } },
+      ] }] },
+      { key: 'edges', label: 'Edges', rows: [{ kind: 'row', rows: [
+        { kind: 'input', id: 'left', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 3 } },
+        { kind: 'input', id: 'top', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 2 } },
+      ] }] },
+    ] }],
+  }
+  const scene = (selected: string) => {
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'crop-modes', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Crop modes', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+        nodes: { n: { id: 'n', type: schema.type, values: {}, dynamic: { mode: { selected } } } } } },
+      view: { graphs: { g0: { nodes: { n: { position: { x: 40, y: 40 } } } } } },
+    }).document!
+    return buildScene({ document, graphId: 'g0', resolve: documentResolver(document, () => schema),
+      tokens: defaultTokens, measure, widgetMeasure })
+  }
+  try {
+    for (const [from, to, oldLabel, newLabel] of [
+      ['rectangle', 'edges', 'width', 'left'], ['edges', 'rectangle', 'left', 'width'],
+    ] as const) {
+      renderer.setScene(scene(from))
+      renderer.setScene(scene(to), true)
+      now += 75
+      calls.length = 0
+      renderer.renderNow()
+      const text = calls.filter(call => call.method === 'fillText').map(call => String(call.args[0]))
+      expect(text).toContain(newLabel)
+      expect(text).not.toContain(oldLabel)
     }
   } finally {
     renderer.dispose()
@@ -3107,7 +3189,8 @@ describe('node chrome paint on the live renderer', () => {
     expect(caption('')).toEqual([])
     const empty = paintWith(scene, (renderer) => renderer.setNodeOutputTexts({ [node.id]: { text: '' } }))
       .filter((call) => call.method === 'fillText').map((call) => call.args[0])
-    expect(empty).toEqual(expect.arrayContaining(['=', 'nothing yet']))
+    expect(empty).toContain('Preview')
+    expect(empty.some((text) => fitted(text, 'nothing yet'))).toBe(true)
     const summary = paintWith(scene, (renderer) => renderer.setNodeOutputTexts({
       [node.id]: { text: '1 latent', summary: true },
     })).filter((call) => call.method === 'fillText').map((call) => call.args[0])
@@ -3125,6 +3208,25 @@ describe('node chrome paint on the live renderer', () => {
     const labels = calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
     expect(labels).toContain('no value yet')
     expect(labels).not.toContain('empty')
+    renderer.dispose()
+  })
+
+  it('shows a text result when its pending preview is cleared', () => {
+    const scene = fixtureScene('withMismatch')
+    const node = nodeOf(scene, 'img')
+    const { ctx, calls } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    renderer.setScene({ ...scene, nodes: scene.nodes.map((item) => item.id === node.id
+      ? { ...item, previewCapable: true, textPreview: true } : item) })
+    renderer.setNodePreviews({ [node.id]: { statusMessage: 'nothing yet' } })
+    renderer.setNodeOutputTexts({ [node.id]: { text: 'first line\nsecond line' } })
+    expect(nodeOf(renderer.getScene(), node.id).layout.textOutput).toBeUndefined()
+    renderer.setNodePreviews({})
+    expect(nodeOf(renderer.getScene(), node.id).layout.textOutput).toBeDefined()
+    renderer.renderNow()
+    const labels = calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+    expect(labels).toContain('first line')
+    expect(labels).toContain('second line')
     renderer.dispose()
   })
 
@@ -3223,18 +3325,79 @@ describe('node chrome paint on the live renderer', () => {
       renderer.renderNow()
       const layout = nodeOf(renderer.getScene(), node.id).layout
       renderer.dispose()
-      return { layout, texts: calls.filter((call) => call.method === 'fillText').map((call) => String(call.args[0])) }
+      return { layout, calls, texts: calls.filter((call) => call.method === 'fillText').map((call) => String(call.args[0])) }
     }
     const before = regionOf(source)
     expect(before.layout.preview).toMatchObject({ compact: true, height: defaultTokens.previewCaptionHeight })
-    expect(before.texts).toEqual(expect.arrayContaining(['Preview', 'nothing yet']))
+    expect(before.texts).toEqual(expect.arrayContaining(['Preview', 'no picture yet']))
+    expect(before.calls.find((call) => call.method === 'fillText' && call.args[0] === 'no picture yet')?.fillStyle).toBe(defaultTokens.colors.label)
+    const emptyVideo = regionOf({ ...source, videoPreview: true }, { kind: 'video', state: 'estimate' })
+    expect(emptyVideo.layout.preview).toMatchObject({ compact: true })
+    expect(emptyVideo.texts).toEqual(expect.arrayContaining(['Preview', 'no picture yet']))
+    expect(emptyVideo.calls.find((call) => call.method === 'fillText' && call.args[0] === 'no picture yet')?.fillStyle).toBe(defaultTokens.colors.label)
+    const emptyAudio = regionOf({ ...source, audioPreview: true }, { kind: 'audio' })
+    expect(emptyAudio.texts).toEqual(expect.arrayContaining(['Preview', 'no sound yet']))
     const open = regionOf(source, { image, width: 320, height: 240 })
     expect(open.layout.preview?.compact).toBeUndefined()
     expect(open.texts).toEqual(expect.arrayContaining(['Preview', '320 x 240']))
+    expect(open.calls.find((call) => call.method === 'fillText' && call.args[0] === '320 x 240')?.fillStyle).not.toBe(defaultTokens.colors.label)
     const folded = regionOf({ ...source, previewFolded: true }, { image, width: 320, height: 240 })
     expect(folded.layout.preview).toMatchObject({ compact: true, folded: true, height: defaultTokens.previewCaptionHeight })
     expect(folded.layout.height).toBe(before.layout.height)
     expect(folded.texts).toEqual(expect.arrayContaining(['Preview', '320 x 240']))
+  })
+
+  it('loads empty media captions while the scene is pending without changing geometry or known results', () => {
+    const scene = fixtureScene('withMismatch')
+    const source = { ...nodeOf(scene, 'img'), previewCapable: true as const }
+    const { ctx, calls } = recordingCtx()
+    const offscreen = globalThis.OffscreenCanvas
+    vi.stubGlobal('OffscreenCanvas', class {
+      width = 0
+      height = 0
+      private readonly context = recordingCtx(calls).ctx
+      constructor(width = 0, height = 0) { this.width = width; this.height = height }
+      getContext() { Reflect.set(this.context, 'canvas', this); return this.context }
+      transferToImageBitmap() { return { close() {} } }
+    })
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    try {
+      renderer.setScene({ ...scene, nodes: [source], links: [] })
+      const layout = renderer.getScene().nodes[0]!.layout
+      const words = () => {
+        calls.length = 0
+        renderer.renderNow()
+        return calls.filter((call) => call.method === 'fillText').map((call) => String(call.args[0]))
+      }
+      expect(words()).toContain('no picture yet')
+      const replaced: Scene[] = []
+      renderer.onSceneReplaced((scene) => replaced.push(scene))
+      renderer.setNodePreviews({ [source.id]: { status: 'loading' } })
+      expect(words()).toContain('loading...')
+      renderer.setNodePreviews({})
+      expect(words()).toContain('no picture yet')
+      expect(replaced).toEqual([])
+      renderer.setScenePending(true)
+      expect(words()).toContain('loading...')
+      expect(renderer.getScene().nodes[0]!.layout).toEqual(layout)
+      renderer.setScenePending(false)
+      expect(words()).toContain('no picture yet')
+      renderer.setNodePreviews({ [source.id]: { kind: 'image', state: 'estimate' } })
+      expect(words()).toContain('no picture yet')
+      renderer.setScenePending(true)
+      expect(words()).toContain('loading...')
+      renderer.setNodePreviews({ [source.id]: { statusMessage: 'nothing yet' } })
+      renderer.setScenePending(true)
+      expect(words()).toContain('loading...')
+      renderer.setNodePreviews({ [source.id]: { image: {} as CanvasImageSource, width: 320, height: 192 } })
+      expect(words()).toContain('320 x 192')
+      expect(replaced.at(-1)).toBe(renderer.getScene())
+      renderer.setNodePreviews({ [source.id]: { status: 'unavailable', statusMessage: 'Not kept' } })
+      expect(words()).toContain('Not kept')
+    } finally {
+      renderer.dispose()
+      vi.stubGlobal('OffscreenCanvas', offscreen)
+    }
   })
 
   it('keeps the Preview heading at the top while its bottom folds and unfolds', () => {
@@ -3412,12 +3575,30 @@ describe('node chrome paint on the live renderer', () => {
     const node = nodeOf(scene, 'img')
     for (const [status, word] of [['loading', 'loading...'], ['failed', 'failed'], ['unavailable', 'unavailable']] as const) {
       const calls = paintWith(scene, (renderer) => renderer.setNodePreviews({ [node.id]: { status } }))
+      expect(calls.some((call) => call.method === 'fillText' && call.args[0] === 'Preview')).toBe(true)
       expect(calls.some((call) => call.method === 'fillText' && fitted(call.args[0], word))).toBe(true)
       // A page of a list output keeps its panel, so its paging controls stay.
       const page = paintWith(scene, (renderer) => renderer.setNodePreviews({ [node.id]: { status, count: 3, index: 1 } }))
       expect(page.some((call) => call.method === 'fillText' && fitted(call.args[0], '2/3'))).toBe(true)
       expect(page.some((call) => call.method === 'fillText' && fitted(call.args[0], word))).toBe(status !== 'loading')
     }
+    const refusal = 'The preview cannot play this video.'
+    const refused = paintWith(scene, (renderer) => renderer.setNodePreviews({
+      [node.id]: { kind: 'video', typeId: 'VIDEO', status: 'unavailable', statusMessage: refusal },
+    }))
+    expect(refused.find((call) => call.method === 'fillText' && fitted(call.args[0], refusal))?.fillStyle)
+      .toBe(defaultTokens.colors.label)
+    const refusedPage = paintWith(scene, (renderer) => renderer.setNodePreviews({
+      [node.id]: { kind: 'video', typeId: 'VIDEO', status: 'unavailable', statusMessage: refusal, count: 3, index: 1 },
+    }))
+    expect(refusedPage.find((call) => call.method === 'fillText' && call.args[0] === '2/3')?.fillStyle)
+      .toBe(typeColor(defaultTokens, 'VIDEO'))
+    const picture = paintWith({ ...scene, nodes: scene.nodes.map((item) => item.id === node.id
+      ? { ...item, layout: { ...item.layout, width: 400 } } : item) }, (renderer) => renderer.setNodePreviews({
+      [node.id]: { kind: 'video', typeId: 'VIDEO', image: {} as CanvasImageSource, width: 320, height: 240 },
+    }))
+    expect(picture.find((call) => call.method === 'fillText' && String(call.args[0]).includes('320'))?.fillStyle)
+      .toBe(typeColor(defaultTokens, 'VIDEO'))
     // A single executed output loading its picture keeps its panel too, so
     // its pager and an open output viewer stay; a bare loading preview folds.
     const projected = (preview: NodePreview) => {
@@ -3593,8 +3774,9 @@ describe('node chrome paint on the live renderer', () => {
   it('keeps separate outputs and dims a wired alternative-list field without hiding its stored text', () => {
     const integer = { kind: 'concrete', types: ['INT'] }
     const list = { kind: 'list', element: integer }
-    const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'out', type: list }] }).schema!
+    for (const sourceType of [list, { kind: 'concrete', types: ['STRING'] }])
     for (const ownRow of [true, false]) for (const schemaSource of ['v3', 'subgraph'] as const) {
+      const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'out', type: sourceType }] }).schema!
       const parsed = parseDinksterSchema('Edit', { body: [
         { kind: 'input', id: 'mask', label: 'Mask', type: { kind: 'concrete', types: ['MASK'] } },
         { kind: 'output', id: 'dropped', label: 'Dropped', type: { kind: 'concrete', types: ['IMAGE'] }, ownRow },
@@ -3628,9 +3810,16 @@ describe('node chrome paint on the live renderer', () => {
         expect(literal).toBeDefined()
         expect(literal.globalAlpha).toBe(wired ? canvasPaintTokens.widget.connectedOpacity : 1)
         expect(document.graphs['g0']!.nodes['edit']!.values['indexes']).toBe('1,3')
+        const node = nodeOf(scene, 'edit')
+        const pin = node.layout.pins.find((pin) => pin.portId === 'indexes' && pin.direction === 'in')!
+        if (wired) {
+          const diamond = calls.findIndex((call) => call.method === 'moveTo' &&
+            call.args[0] === node.x + PIN_INSET &&
+            call.args[1] === node.y + pin.y + PIN_DROP - defaultTokens.pinRadius * canvasPaintTokens.pin.eitherDiamond)
+          expect(diamond).toBeGreaterThanOrEqual(0)
+          expect(paintedAfter(calls, diamond, 'fill')!.fillStyle).toBe(typeColor(defaultTokens, sourceType === list ? 'INT' : 'STRING'))
+        }
         if (!wired) {
-          const node = nodeOf(scene, 'edit')
-          const pin = node.layout.pins.find((pin) => pin.portId === 'indexes' && pin.direction === 'in')!
           const wedges = calls.flatMap((call, index) => call.method === 'arc' &&
             call.args[0] === node.x + PIN_INSET && call.args[1] === node.y + pin.y + PIN_DROP &&
             call.args[2] === defaultTokens.pinRadius * canvasPaintTokens.pin.eitherDiamond * 2

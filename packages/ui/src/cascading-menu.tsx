@@ -5,16 +5,17 @@
  */
 
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show } from 'solid-js'
-import { semanticDesignTokens, type MenuActionItem, type MenuItem, type MenuSubmenuItem } from '@dinkster/core'
-import { ArrowLeftRight, Ban, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
-import { SUBGRAPH_ICON } from '@dinkster/canvas'
-import { BlueprintIcon, createProductMenuPresence, ProductScrollbar } from '@dinkster/ui'
+import { Dynamic } from 'solid-js/web'
+import { cardinalityOf, semanticDesignTokens, type MenuActionItem, type MenuItem, type MenuSubmenuItem } from '@dinkster/core'
+import { ArrowLeftRight, Ban, Check, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
+import { defaultTokens, presentedType, SUBGRAPH_ICON } from '@dinkster/canvas'
+import { BlueprintIcon, ProductSearchTypeLabel } from './search.js'
+import { createProductMenuPresence } from './motion.js'
+import { ProductScrollbar } from './scroll.js'
 import { placeFloatingSurface, type FloatingSurfacePlacement } from '@dinkster/core/floating-surface'
-import { Icon } from './Icon.js'
-import { ProductShortcut } from '@dinkster/ui'
-import { menuFlat, type MenuAnchor } from './menu-target.js'
+import { ProductShortcut } from './shortcut.js'
 
-type MenuEntries = ReturnType<typeof menuFlat>
+type MenuEntries = readonly { readonly item: MenuItem; readonly sep: boolean }[]
 
 interface PanelPosition {
   readonly x: number
@@ -138,20 +139,21 @@ export function submenuPanelPosition(
   return { x: position.left, y: position.top }
 }
 
-export function ContextMenu(props: {
-  /** The host's keyed Show remounts this component per open; root groups may relabel reactively. */
-  menu: MenuAnchor
+export function ProductCascadingMenu(props: {
+  /** The host's keyed Show remounts this component per open; entries may relabel reactively. */
+  entries: MenuEntries
+  anchor: { readonly x: number; readonly y: number }
   /** Invoke a terminal item; the host closes and routes its command/action. */
   onInvoke: (item: MenuActionItem) => void
   onClose: (reason?: 'escape' | 'focusout') => void
   closing?: boolean
 }) {
-  const rootEntries = createMemo(() => menuFlat(props.menu.groups))
+  const rootEntries = createMemo(() => props.entries)
   const [openPath, setOpenPath] = createSignal<readonly MenuSubmenuItem[]>([])
   const [indices, setIndices] = createSignal<readonly number[]>([firstEnabled(rootEntries())])
   const [activeDepth, setActiveDepth] = createSignal(0)
   const [positions, setPositions] = createSignal<readonly PanelPosition[]>([
-    { x: props.menu.x, y: props.menu.y, maxWidth: 180, maxHeight: Number.POSITIVE_INFINITY },
+    { x: props.anchor.x, y: props.anchor.y, maxWidth: 180, maxHeight: Number.POSITIVE_INFINITY },
   ])
   let focusRoot!: HTMLDivElement
   const panelElements = new Map<number, HTMLDivElement>()
@@ -217,7 +219,7 @@ export function ContextMenu(props: {
   })
 
   const panelPosition = (depth: number): PanelPosition =>
-    positions()[depth] ?? { x: props.menu.x, y: props.menu.y, maxWidth: 180, maxHeight: Number.POSITIVE_INFINITY }
+    positions()[depth] ?? { x: props.anchor.x, y: props.anchor.y, maxWidth: 180, maxHeight: Number.POSITIVE_INFINITY }
 
   const setIndex = (depth: number, index: number): void => {
     setIndices((current) => {
@@ -258,7 +260,7 @@ export function ContextMenu(props: {
     const next: PanelPosition[] = []
     const rootPosition = placeRootPanel(
       { width: rootElement.offsetWidth, height: intrinsicPanelHeight(rootElement) },
-      props.menu,
+      props.anchor,
       bounds,
     )
     next.push({ x: rootPosition.left, y: rootPosition.top, maxWidth: rootPosition.maxWidth, maxHeight: rootPosition.maxHeight })
@@ -382,13 +384,20 @@ export function ContextMenu(props: {
           const checkColumn = panel.entries.some((entry) => entry.item.checked !== undefined)
           const iconColumn = panel.entries.some((entry) => menuIcon(entry.item) !== undefined)
           let panelElement: HTMLDivElement | undefined
+          createEffect(() => {
+            const point = position()
+            if (!panelElement) return
+            panelElement.style.left = `${point.x}px`
+            panelElement.style.top = `${point.y}px`
+            panelElement.style.maxWidth = `${point.maxWidth}px`
+            panelElement.style.maxHeight = Number.isFinite(point.maxHeight) ? `${point.maxHeight}px` : ''
+          })
           onCleanup(() => {
             if (panelElement && panelElements.get(depth) === panelElement) panelElements.delete(depth)
           })
           return (
             <div
-              class="context-menu floating-surface"
-              classList={{ 'context-submenu': depth > 0 }}
+              class={depth > 0 ? 'context-menu floating-surface context-submenu' : 'context-menu floating-surface'}
               data-closing={presence.closing() ? '' : undefined}
               inert={presence.closing()}
               aria-hidden={presence.closing() || undefined}
@@ -401,12 +410,6 @@ export function ContextMenu(props: {
                 panelElement = element
                 panelElements.set(depth, element)
                 schedulePosition()
-              }}
-              style={{
-                left: `${position().x}px`,
-                top: `${position().y}px`,
-                'max-width': `${position().maxWidth}px`,
-                'max-height': Number.isFinite(position().maxHeight) ? `${position().maxHeight}px` : undefined,
               }}
               onScroll={schedulePosition}
             >
@@ -424,12 +427,10 @@ export function ContextMenu(props: {
                         <div class="menu-separator" role="separator" />
                       </Show>
                       <div
-                        classList={{
-                          'menu-item': true,
-                          active: index === indices()[depth],
-                          checked: entry().item.checked === true,
-                          disabled: entry().item.disabled === true,
-                        }}
+                        class="menu-item"
+                        data-active={index === indices()[depth] ? '' : undefined}
+                        data-checked={entry().item.checked === true ? '' : undefined}
+                        data-disabled={entry().item.disabled === true ? '' : undefined}
                         data-testid="context-menu-item"
                         data-item-id={entry().item.id}
                         id={`context-menu-item-${depth}-${index}`}
@@ -455,14 +456,25 @@ export function ContextMenu(props: {
                         }}
                       >
                         <Show when={checkColumn}>
-                          <span class="menu-check" />
+                          <span class="menu-check" aria-hidden="true">
+                            <Show when={entry().item.checked === true}><Check aria-hidden="true" size="1em" stroke-width={2} /></Show>
+                          </span>
                         </Show>
                         <Show when={iconColumn}>
                           <span class="menu-icon" data-testid={menuIcon(entry().item) ? 'menu-icon' : undefined}>
-                            <Show when={menuIcon(entry().item)}>{(icon) => <Icon icon={icon()} />}</Show>
+                            <Show when={menuIcon(entry().item)}>{(icon) => <Dynamic component={icon()} aria-hidden="true" size="1em" stroke-width={2} />}</Show>
                           </span>
                         </Show>
-                        <span class="menu-label">{entry().item.label}</span>
+                        <span class="menu-label">
+                          <Show when={entry().item.socketType} fallback={entry().item.label}>{(type) =>
+                            <ProductSearchTypeLabel label={entry().item.label} direction="takes"
+                              color={presentedType(defaultTokens, type()).color}
+                              shape={cardinalityOf(type()) === 'list' ? 'diamond' : 'circle'} />
+                          }</Show>
+                          <Show when={entry().item.description}>
+                            <span class="menu-description">{entry().item.description}</span>
+                          </Show>
+                        </span>
                         <Show when={entry().item.shortcut}>
                           <span class="menu-shortcut" data-testid="menu-shortcut"><ProductShortcut keys={entry().item.shortcut!} /></span>
                         </Show>

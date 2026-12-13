@@ -189,6 +189,13 @@ function planChain(
       status = 'cycle'
       break
     }
+    // The next hop is planned against this hop's result. With no rule for its type there is no next hop to plan.
+    if (!sameTypeMigration && registry.rulesFor(hop.plan.to).length === 0) {
+      hops.push(hop)
+      diagnostics.push(...hop.diagnostics)
+      currentType = hop.plan.to
+      break
+    }
     const linksBefore = new Set(Object.keys(scratch.graphs[graphId]!.links))
     const tx = createTransactionBuilder(scratch)
     const applyDiags = nodeReplaceCommand.run(

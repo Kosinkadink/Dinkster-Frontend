@@ -13,6 +13,7 @@ const installations: Record<string, InstallationFrontend> = {
   '/broken': { wire: here, selected: null, available: true },
   '/older': { wire: here + 1, selected: null, available: true },
   '/developed': { wire: here, selected: 'folder', available: true },
+  '/other-developed': { wire: here, selected: 'folder', available: true },
   '/none': { wire: here + 1, selected: null, available: false },
 }
 const mountedShells: (() => void)[] = []
@@ -71,7 +72,8 @@ function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: Rea
         <span data-testid="library-error">{props.shell.recovery?.libraryError() ?? ''}</span>
       </div>
     }}
-    mountEditor={async (projectId, host) => {
+    mountEditor={async (projectId, host, navigation) => {
+      shell = navigation
       editors.push(projectId)
       const name = unnamed.has(projectId) ? '' : `<span class="dinkster-project-name">${projectId}</span>`
       host.innerHTML = `<header class="dinkster-window-toolbar-host" id="bar">${name}</header>` +
@@ -105,6 +107,28 @@ describe('the one app shell', () => {
     for (const dispose of mountedShells.splice(0)) dispose()
     vi.unstubAllGlobals()
     document.body.replaceChildren()
+  })
+
+  it('returns to the editor when a replacement installation becomes compatible', async () => {
+    let replacementReady = false
+    const reads = new Map([
+      ['/supervisor/installations', async () => Response.json({ installations: [
+        { root: '/same', frontend: { wire: here, selected: null, available: false } },
+        { root: '/replacement', frontend: { wire: replacementReady ? here : null, selected: null, available: false } },
+      ] })],
+    ])
+    const view = mount({ role: 'home', state: 'ready', open: { root: '/same', engine: 'main' } }, reads, 403)
+    view.shell.openProject('film', { root: '/same', engine: 'main' })
+    await vi.waitFor(() => expect(view.shell.view().kind).toBe('editor'))
+    expect(view.editors).toEqual(['film'])
+
+    replacementReady = true
+    view.become({ state: 'ready', open: { root: '/replacement', engine: 'main' } })
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(view.editors).toEqual(['film', 'film']))
+    await vi.waitFor(() => expect(view.shell.opening()).toBeUndefined())
+    expect(view.shell.view()).toEqual({ kind: 'editor', projectId: 'film' })
+    expect(view.text('failed')).toBe('')
   })
 
   it.each([403, 404])('watches status after registration is denied with %s without posting again', async (status) => {
@@ -157,18 +181,23 @@ describe('the one app shell', () => {
     initializeProjectScope(undefined)
   })
 
-  it('reads frontend facts while the project binding is pending without showing an editor early', async () => {
+  it.each([undefined, 401, 403, 502, 503, 504])('distinguishes an unanswered binding from a refusal while composing (%s)', async (status) => {
     vi.useFakeTimers()
     history.replaceState(null, '', '/?dinksterProject=film')
     let releaseBinding!: () => void
     let releaseFacts!: () => void
     let factsStarted = false
     let composing = true
+    let bindingReads = 0
     const binding = new Promise<void>((resolve) => { releaseBinding = resolve })
     const facts = new Promise<void>((resolve) => { releaseFacts = resolve })
     const view = mount({ role: 'home', state: 'ready', progress: { done: 21, total: 37 }, open: { root: '/same', engine: 'main' } }, new Map<string, () => Promise<void | Response>>([
       ['/supervisor/projects/film/installation', async () => {
-        if (composing) return Response.json({ error: 'engine-not-ready' }, { status: 503 })
+        bindingReads += 1
+        if (composing) {
+          if (status === undefined) throw new TypeError('Connection closed')
+          return Response.json({ error: 'engine-not-ready' }, { status })
+        }
         await binding
       }],
       ['/supervisor/installations', () => { factsStarted = true; return facts }],
@@ -180,7 +209,14 @@ describe('the one app shell', () => {
       await facts
       expect(view.text('app-shell-editor')).toBe('')
       await vi.advanceTimersByTimeAsync(1000)
+      expect(bindingReads).toBe(1)
+      if (status === 401 || status === 403) {
+        expect(view.text('failed')).not.toBe('')
+        expect(view.editors).toEqual([])
+        return
+      }
       expect(view.text('failed')).toBe('')
+      expect(location.search).toBe('?dinksterProject=film')
       composing = false
       view.become({ progress: undefined })
       releaseBinding()
@@ -335,9 +371,9 @@ describe('the one app shell', () => {
     view.gates.set('bookshop', failing)
     view.shell.openProject('bookshop')
     await vi.waitFor(() => expect(view.page()).not.toBeNull())
-    expect(view.text('failed')).toBe('The editor did not open')
+    expect(view.text('failed')).toBe('The editor did not open.')
     expect(view.root.querySelector('[data-testid="line"]')?.getAttribute('title')).toBe('')
-    expect(held().childElementCount).toBe(0)
+    await vi.waitFor(() => expect(held().childElementCount).toBe(0))
     await vi.waitFor(() => expect(view.root.querySelector('[data-testid="app-shell-cover"]')?.classList.contains('app-shell-covered')).toBe(false))
     expect(location.search).toBe('')
   })
@@ -377,7 +413,7 @@ describe('the one app shell', () => {
     await vi.waitFor(() => expect(view.text('line')).toBe("Opening in developed's own editor"))
     expect(view.root.querySelector('[data-testid="line"]')?.getAttribute('title')).toBe('This installation uses a development editor.')
     view.become({ state: 'failed', detail: 'port 3639 is taken' })
-    await vi.waitFor(() => expect(view.text('failed')).toBe('developed did not start'))
+    await vi.waitFor(() => expect(view.text('failed')).toBe('developed did not start.'))
     expect(view.root.querySelector('[data-testid="line"]')?.getAttribute('title')).toBe('port 3639 is taken')
     expect(view.navigated).toEqual([])
   })
@@ -385,7 +421,7 @@ describe('the one app shell', () => {
   it('names the installation whose engine did not start, with the engine detail as the reason', async () => {
     const view = mount()
     view.shell.openProject('diner', { root: '/broken', engine: 'main', name: 'Nightly' })
-    await vi.waitFor(() => expect(view.text('failed')).toBe('Nightly did not start'))
+    await vi.waitFor(() => expect(view.text('failed')).toBe('Nightly did not start.'))
     expect(view.text('line')).toBe('Starting Nightly')
     expect(view.root.querySelector('[data-testid="line"]')?.getAttribute('title')).toBe('port 3639 is taken')
     expect(view.editors).toEqual([])
@@ -394,12 +430,35 @@ describe('the one app shell', () => {
     expect(view.recorded).toEqual([])
   })
 
-  it('says so when an installation has no editor this build can open', async () => {
-    const view = mount()
+  it('confirms a missing editor and checks fresh installation facts after an external update', async () => {
+    const reads = new Map<string, () => Promise<Response>>()
+    const view = mount(undefined, reads)
     view.shell.openProject('old', { root: '/none', engine: 'main' })
     await vi.waitFor(() => expect(view.text('failed')).toContain('no editor this Dinkster can open'))
+    expect(view.shell.opening()?.requiresEditorUpdate).toBe(true)
+    expect(view.shell.selectedProjectId()).toBe('old')
     expect(view.opened).toEqual([])
     expect(view.navigated).toEqual([])
+    reads.set('/supervisor/installations', async () => Response.json({ installations: [
+      { root: '/none', frontend: { wire: here, selected: null, available: true } },
+    ] }))
+    view.become({ state: 'ready', open: { root: '/none', engine: 'main' } })
+    view.shell.openProject('old', { root: '/none', engine: 'main' })
+    await vi.waitFor(() => expect(view.editors).toEqual(['old']))
+    expect(view.shell.opening()?.requiresEditorUpdate).toBeUndefined()
+  })
+
+  it.each([null, 403, 500])('does not claim a missing editor from an absent or refused project binding (%s)', async (status) => {
+    const reads = new Map<string, () => Promise<Response>>([
+      ['/supervisor/projects/film/installation', async () => status === null
+        ? Response.json({ root: null }) : new Response('{}', { status })],
+    ])
+    const view = mount(undefined, reads)
+    view.shell.openProject('film')
+    await vi.waitFor(() => expect(view.text('failed')).toBe('The editor did not open.'))
+    expect(view.shell.opening()?.requiresEditorUpdate).toBeUndefined()
+    expect(view.shell.selectedProjectId()).toBe('film')
+    expect(view.opened).toEqual([])
   })
 
   it('lands a reload of an editor whose installation needs its own frontend on the page, opening', async () => {
@@ -408,6 +467,25 @@ describe('the one app shell', () => {
     await vi.waitFor(() => expect(view.navigated).toEqual(['http://127.0.0.1:3637/?dinksterProject=bookshop']))
     expect(view.editors).toEqual([])
     expect(view.opened).toEqual([])
+  })
+
+  it('opens in the selected frontend after arriving at its own address', async () => {
+    history.replaceState(null, '', '/?dinksterProject=bookshop')
+    const reads = new Map<string, () => Promise<Response>>([
+      [`${location.origin}/`, async () => new Response('')],
+    ])
+    const view = mount({ role: 'home', state: 'ready', open: { root: '/developed', engine: 'main' }, installationFrontend: location.origin }, reads)
+    await vi.waitFor(() => expect(view.editors).toEqual(['bookshop']))
+    expect(view.navigated).toEqual([])
+    expect(view.opened).toEqual([])
+    view.shell.openProject('film', { root: '/developed', engine: 'main' })
+    await vi.waitFor(() => expect(view.editors).toEqual(['bookshop', 'film']))
+    expect(view.navigated).toEqual([])
+    view.shell.openProject('audio', { root: '/other-developed', engine: 'main' })
+    await vi.waitFor(() => expect(view.text('line')).toBe("Opening in other-developed's own editor"))
+    view.become({ state: 'ready' })
+    await vi.waitFor(() => expect(view.navigated).toEqual([`${location.origin}/?dinksterProject=audio`]))
+    expect(view.editors).toEqual(['bookshop', 'film'])
   })
 
   it('waits behind library updates and moves without duplicate opens, follows moved installations, and retains library errors', async () => {
@@ -502,7 +580,7 @@ describe('the one app shell', () => {
       await vi.waitFor(() =>
         expect(shell.recovery?.libraryError()).toBe('Library update did not start: it is still in use. Nothing was changed.'),
       )
-      expect(root.querySelector('[data-testid="failed"]')?.textContent).toBe('Could not open')
+      expect(root.querySelector('[data-testid="failed"]')?.textContent).toBe('Could not open.')
       expect(editors).toEqual(['film', 'cut'])
       shell.recovery?.dismissLibraryError()
       expect(shell.recovery?.libraryError()).toBeUndefined()

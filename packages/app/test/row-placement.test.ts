@@ -1,92 +1,95 @@
-/**
- * Where an open field's side part goes: it stays whole and on the visible
- * canvas, which never moves for it.
- */
 import { describe, expect, it } from 'vitest'
+import { canvasColorLayout, canvasListLayout } from '@dinkster/ui'
 import { rowPlacement, type RowBox } from '../src/editors/row-placement.js'
 
-// A 100 x 20 field at world 50, 400 on a node from y 300 to 460.
-const row: RowBox = { rect: { x: 50, y: 400, width: 100, height: 20 }, look: 'original', nodeTop: 300, nodeBottom: 460 }
+const row: RowBox = {
+  rect: { x: 150, y: 400, width: 100, height: 20 }, look: 'original',
+  nodeTop: 300, nodeBottom: 460, nodeLeft: 100, nodeRight: 350,
+}
 const canvas = (width: number, height: number) => ({ x: 0, y: 0, width, height })
 const at = (scale: number) => ({ x: 0, y: 0, scale })
 
 describe('rowPlacement', () => {
-  it('joins only exposed ends of a shared line and detaches its middle cell', () => {
-    const side = { width: 90, height: 120 }
-    for (const scale of [1, 1.3, 2]) {
-      const viewport = { x: 17, y: 11, scale }
-      const shared = { ...row, rect: { ...row.rect, x: 150 }, look: 'flat-title' as const }
-      expect(rowPlacement({ ...shared, sideEdges: { left: true, right: false } }, viewport, canvas(2000, 1800), side).place)
-        .toBe('left')
-      expect(rowPlacement({ ...shared, sideEdges: { left: false, right: true } }, viewport, canvas(2000, 1800), side).place)
-        .toBe('right')
-      expect(rowPlacement({ ...shared, sideEdges: { left: false, right: false } }, viewport, canvas(2000, 1800), side).place)
-        .toBe('below-node')
+  it('puts facts outside the whole node, including fields on shared lines', () => {
+    for (const edges of [{ left: true, right: false }, { left: false, right: false }, { left: false, right: true }]) {
+      expect(rowPlacement({ ...row, sideEdges: edges }, at(1), canvas(800, 700), { width: 200, height: 120 }))
+        .toMatchObject({ place: 'right', sideLeft: 206, sideTop: 0 })
     }
-    // A first cell without space on its left must not join through its right neighbor.
-    expect(rowPlacement({ ...row, sideEdges: { left: true, right: false } }, at(1), canvas(800, 700), side).place)
-      .toBe('below-node')
+    expect(rowPlacement(row, { x: 200, y: 0, scale: 1 }, canvas(700, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'left', sideLeft: -256, sideTop: 0 })
   })
 
-  it('opens beside the row at its top when there is room', () => {
-    const placed = rowPlacement(row, at(1), canvas(800, 600), { width: 200, height: 120 })
-    expect(placed).toMatchObject({ place: 'right', sideTop: 0 })
-    expect(placed.sideMaxHeight).toBe(200)
+  it('uses full-sized facts above the field when neither side fits, sliding sideways only as needed', () => {
+    expect(rowPlacement(row, at(1), canvas(500, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'above-field', sideLeft: 0, sideTop: -126 })
+    expect(rowPlacement(row, at(1), canvas(300, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'above-field', sideLeft: -50, sideTop: -126 })
+    expect(rowPlacement(row, { x: 106, y: 0, scale: 1 }, canvas(500, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'left', sideLeft: -256, sideTop: 0 })
+    expect(rowPlacement(row, { x: 105, y: 0, scale: 1 }, canvas(500, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'above-field', sideLeft: 0, sideTop: -126 })
   })
 
-  it('slides up beside the row just far enough to end at the bottom edge', () => {
-    // 120 tall from 400 would end at 520; the canvas ends at 490.
-    const placed = rowPlacement(row, at(1), canvas(800, 490), { width: 200, height: 120 })
-    expect(placed).toMatchObject({ place: 'right', sideTop: -30 })
+  it('uses the space below its field when the full facts box does not fit above', () => {
+    expect(rowPlacement(row, { x: 0, y: -274, scale: 1 }, canvas(300, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'above-field', sideLeft: -50, sideTop: -126 })
+    expect(rowPlacement(row, { x: 0, y: -275, scale: 1 }, canvas(300, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'below-field', sideLeft: -50, sideTop: 26 })
+    expect(rowPlacement(row, { x: 0, y: -275, scale: 1 }, { x: 0, y: 0.25, width: 300, height: 230 }, { width: 200, height: 120 }))
+      .toMatchObject({ place: 'below-field', sideTop: 26, sideMaxHeight: 79.25 })
   })
 
-  it('keeps an open field and its side part inside the top edge', () => {
+  it('slides facts up at the bottom without flipping them above the field or moving the viewport', () => {
+    const viewport = at(1)
+    expect(rowPlacement(row, viewport, canvas(800, 490), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'right', sideTop: -30 })
+    expect(rowPlacement(row, viewport, canvas(800, 490), { width: 200, height: 136 }))
+      .toMatchObject({ place: 'right', sideTop: -46 })
+    expect(viewport).toEqual({ x: 0, y: 0, scale: 1 })
+  })
+
+  it('scrolls facts taller than the canvas beside the node', () => {
+    expect(rowPlacement(row, at(1), { x: 0, y: 380, width: 800, height: 90 }, { width: 200, height: 300 }))
+      .toMatchObject({ place: 'right', sideTop: -20, sideMaxHeight: 90 })
+  })
+
+  it('keeps facts screen-sized at both zooms and locates them from the node edge', () => {
+    expect(rowPlacement(row, at(2), canvas(1500, 2000), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'right', sideLeft: 406, sideTop: 0, rowScale: 2, screen: { width: 200, height: 40 } })
+    expect(rowPlacement(row, at(0.5), canvas(800, 300), { width: 100, height: 120 }))
+      .toMatchObject({ place: 'right', sideLeft: 106, sideTop: -20, rowScale: 1, screen: { width: 100, height: 20 } })
+  })
+
+  it('keeps the editable field inside the visible canvas', () => {
     expect(rowPlacement(row, at(1), { x: 0, y: 410, width: 800, height: 400 }, { width: 200, height: 120 }))
       .toMatchObject({ place: 'right', sideTop: 0, screen: { y: 410 } })
     expect(rowPlacement(row, at(1), { x: 0, y: 470, width: 800, height: 400 }, { width: 200, height: 120 }))
       .toMatchObject({ place: 'right', sideTop: 0, screen: { y: 470 } })
   })
 
-  it('goes under or over the field and scrolls when it is taller than the canvas', () => {
-    // The canvas runs from 20 above the field's top to 70 below it: 50 under
-    // the 20 px field, 20 over it. Beside the node there is room in width.
-    const placed = rowPlacement(row, at(1), { x: 0, y: 380, width: 800, height: 90 }, { width: 200, height: 300 })
-    expect(placed).toMatchObject({ place: 'below-field', sideTop: 20, sideMaxHeight: 50 })
+  it('puts facts under the whole open picker or list, not over its controls', () => {
+    const field = { x: 20, y: 40, width: 240, height: 26 }
+    const facts = { width: 200, height: 84 }
+    const color = canvasColorLayout(field, canvas(300, 500), 210, facts, 0.5)
+    const list = canvasListLayout(field, canvas(300, 500), 210, facts, 0.5)
+    for (const layout of [color, list]) {
+      expect(layout).toMatchObject({ place: 'below-field', rowTop: 40, sideTop: 236, sideHidden: false })
+      expect(layout.sideLeft).toBeUndefined()
+    }
+    expect(canvasColorLayout(field, canvas(300, 330), 210, facts, 0.5))
+      .toMatchObject({ rowTop: 10, sideTop: 236, sideHidden: false })
+    expect(canvasColorLayout(field, canvas(300, 319), 210, facts, 0.5))
+      .toMatchObject({ sideHidden: true })
   })
 
-  it('goes under the node, or above it when there is no room below', () => {
-    const narrow = canvas(200, 700)
-    expect(rowPlacement(row, at(1), narrow, { width: 200, height: 120 }))
-      .toMatchObject({ place: 'below-node', sideTop: 60 })
-    expect(rowPlacement(row, at(1), canvas(200, 520), { width: 200, height: 120 }))
-      .toMatchObject({ place: 'above-node', sideTop: -220 })
-  })
-
-  it('fills the row while keeping the side part screen-sized when zoomed in', () => {
-    expect(rowPlacement(row, at(2), canvas(300, 2000), { width: 200, height: 120 }))
-      .toMatchObject({ place: 'below-node', sideTop: 120, rowScale: 2, screen: { width: 200, height: 40 } })
-  })
-
-  it('goes over the field when zoomed out and there is no room under it', () => {
-    // At 0.5 the field is at screen 200, still 20 tall; the canvas ends at 300.
-    expect(rowPlacement(row, at(0.5), canvas(800, 400), { width: 100, height: 120 }))
-      .toMatchObject({ place: 'below-field', sideTop: 20 })
-    expect(rowPlacement(row, at(0.5), canvas(800, 300), { width: 100, height: 120 }))
-      .toMatchObject({ place: 'above-field', sideTop: -120 })
-  })
-
-  it('goes under the field, over the node, when no place beside, under or over the node holds it', () => {
-    // No room beside on a 200 px wide canvas; under the node it would end
-    // at 610, over it it would start at 150; the canvas runs from 280 to 600.
-    expect(rowPlacement(row, at(1), { x: 0, y: 280, width: 200, height: 320 }, { width: 200, height: 150 }))
-      .toMatchObject({ place: 'below-field', sideTop: 20 })
-    expect(rowPlacement(row, at(1), { x: 0, y: 260, width: 200, height: 270 }, { width: 200, height: 120 }))
-      .toMatchObject({ place: 'above-field', sideTop: -120 })
-  })
-
-  it('scrolls on the side with more room when it fits neither under nor over', () => {
-    // Field at screen 200 to 220 on a 260 tall canvas: 40 below, 200 above.
-    expect(rowPlacement(row, at(0.5), canvas(800, 260), { width: 100, height: 240 }))
-      .toMatchObject({ place: 'above-field', sideTop: -200, sideMaxHeight: 200 })
+  it('holds the opened block and its facts while the picker help or list changes', () => {
+    const field = { x: 20, y: 40, width: 240, height: 26 }
+    const facts = { width: 200, height: 84 }
+    const color = canvasColorLayout(field, canvas(300, 330), 210, facts, 0.5)
+    expect(canvasColorLayout(field, canvas(300, 330), 210, { ...facts, height: 50 }, 0.5, undefined, color))
+      .toMatchObject({ rowTop: 10, sideTop: 236, place: 'below-field', sideHidden: false })
+    const list = canvasListLayout(field, canvas(300, 330), 210, facts, 0.5)
+    expect(canvasListLayout(field, canvas(300, 330), 90, facts, 0.5, undefined, list))
+      .toMatchObject({ rowTop: 10, sideTop: 236, place: 'below-field', sideHidden: false })
   })
 })

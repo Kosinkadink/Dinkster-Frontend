@@ -16,7 +16,7 @@
  * frame in.
  */
 import { createSignal, onCleanup, onMount, Show, type Accessor, type JSX } from 'solid-js'
-import { asConnectionId } from '@dinkster/core'
+import { asConnectionId, DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
 import { DinksterConnection, RequestFailure, requestFetch, requestFailure, requestFailureReason } from '@dinkster/client'
 import { activeProjectId, clearProjectBrowserState } from './projects.js'
 import { ProductToast } from '@dinkster/ui'
@@ -53,6 +53,8 @@ export interface ProjectOpening {
   readonly reason?: string
   /** The failed row's text, such as "Nightly did not start". */
   readonly failed?: string
+  /** Confirmed installation facts require an editor update before another check. */
+  readonly requiresEditorUpdate?: boolean
   readonly showLog?: boolean
 }
 
@@ -112,6 +114,8 @@ export function Shell(props: {
   readonly navigate?: (url: string) => void
 }): JSX.Element {
   const message = useAppMessage()
+  const loadedInstallation = props.home.installationFrontend !== undefined &&
+    new URL(props.home.installationFrontend).origin === location.origin ? props.home.open : undefined
   let alive = true
   let registrationDenied = false
   onCleanup(() => { alive = false })
@@ -440,7 +444,10 @@ export function Shell(props: {
 
   const open = async (projectId: string, installation?: ShellInstallation, projectName?: string): Promise<void> => {
     const run = ++attempt
-    if (run !== 1) home = undefined
+    if (run !== 1) {
+      home = undefined
+      facts = undefined
+    }
     if (projectId === editorProject() && openInstallation !== undefined &&
         sameInstallation(editorInstallation, openInstallation) &&
         (installation === undefined || sameInstallation(editorInstallation, installation))) {
@@ -473,21 +480,27 @@ export function Shell(props: {
           projectId,
           line: message('shell.opening.here'),
           reason: detail,
-          failed: isLibraryPauseErrorText(detail) ? message('shell.library.couldNotOpen') : message('shell.opening.unavailable'),
+          failed: isLibraryPauseErrorText(detail) ? message('shell.library.couldNotOpen') : message('shell.opening.editorFailed'),
           ...(isLibraryPauseErrorText(detail) ? { showLog: false } : {}),
         })
         if (!pageShown() || !pageOpaque()) await fadePage(true)
         return
       }
     }
-    const path = installation === undefined ? { kind: 'unavailable' as const } : openPath((await installationFacts).get(installation.root))
+    const frontend = installation === undefined ? undefined : (await installationFacts).get(installation.root)
+    const path = installation === undefined ? { kind: 'unavailable' as const }
+      : sameInstallation(loadedInstallation, installation) && frontend?.available && frontend.wire === DINKSTER_SCHEMA_WIRE_VERSION
+        ? { kind: 'here' as const } : openPath(frontend)
     if (run !== attempt) return
     const target = installation
     if (path.kind === 'own' && target !== undefined) return openElsewhere(projectId, { ...target, ...installation }, path.reason, run)
     if (path.kind === 'unavailable') {
       push({ kind: 'projects', newProject: false })
       if (!pageShown() || !pageOpaque()) await fadePage(true)
-      setOpening({ projectId, line: message('shell.opening.here'), failed: message('shell.opening.unavailable') })
+      setOpening({ projectId, line: message('shell.opening.here'),
+        failed: message(installation === undefined ? 'shell.opening.editorFailed' : 'shell.opening.unavailable'),
+        ...(installation === undefined ? {} : { requiresEditorUpdate: true }),
+      })
       return
     }
     return openHere(projectId, installation, run, projectName)
@@ -557,6 +570,7 @@ export function Shell(props: {
       const installation = await readProjectInstallation(current.projectId)
       if (run !== attempt || view() !== current) return
       if (installation === undefined || !sameInstallation(openInstallation, installation)) {
+        facts = undefined
         void open(current.projectId, installation)
       }
     } catch {

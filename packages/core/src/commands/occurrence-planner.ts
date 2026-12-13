@@ -124,7 +124,7 @@ export function planClearUnusedSlots(
       isPortEndpoint(link.from.endpoint) && link.from.endpoint.node === nodeId)
       .flatMap((link) => isPortEndpoint(link.from.endpoint) ? [link.from.endpoint.port] : [])
     const elaborated = elaborateInterface(schema, node, { ...base,
-      isOutputConnected: (port) => base.isOutputConnected(port) || outputs.includes(port),
+      isOutputConnected: (port, kind) => base.isOutputConnected(port, kind) || (kind !== 'tap' && outputs.includes(port)),
       outputPorts: () => [...new Set([...(base.outputPorts?.() ?? []), ...outputs])],
     }, { ...(counts.has(nodeId) ? { listCountValues: counts.get(nodeId)! } : {}),
       ...(options.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }) })

@@ -284,7 +284,7 @@ test('remote failure is visible and never corrupts the stored value', async ({ p
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
   const dropdown = page.locator('[data-editor-surface="in-row-list"]')
   await expect(dropdown).toHaveAttribute('data-lookup', 'unavailable')
-  await expect(dropdown.getByText('Could not load options', { exact: true })).toBeVisible()
+  await expect(dropdown.getByText('Could not load options.', { exact: true })).toBeVisible()
 
   await page.keyboard.press('Escape')
   const value = await page.evaluate(
@@ -400,7 +400,7 @@ test('a malformed (non-array) remote payload is a visible failure that preserves
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
   const dropdown = page.locator('[data-editor-surface="in-row-list"]')
   await expect(dropdown).toHaveAttribute('data-lookup', 'unavailable')
-  await expect(dropdown.getByText('Could not load options', { exact: true })).toBeVisible()
+  await expect(dropdown.getByText('Could not load options.', { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   const value = await page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['r0']!.values['model'],

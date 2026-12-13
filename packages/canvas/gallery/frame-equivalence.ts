@@ -3,7 +3,7 @@ import english from '../../app/src/locales/en.json'
 import {
   CanvasRenderer,
   buildScene,
-  updateSceneNodeValues,
+  buildSceneKept,
   canvasColorsForTheme,
   canvasTypePaintForTheme,
   canvasPaintTokens,
@@ -478,24 +478,19 @@ export async function compareCanvasFrames(
         tokens,
         measure,
         widgetMeasure,
+        keepToken: 'frame-equivalence',
       }
       viewport = { x: 0, y: 0, scale: 1 }
       candidate.renderer.setViewport(viewport)
       overlay = {}
       candidate.renderer.setOverlay(overlay)
-      scene = buildScene({ ...numericInput, document: previous })
+      const kept = buildSceneKept({ ...numericInput, document: previous }, undefined, true, false)
+      scene = kept.scene
       candidate.renderer.setScene(scene)
       compare('numeric before')
-      const numericEdit = updateSceneNodeValues(
-        scene,
-        previous,
-        current,
-        'numeric',
-        numericInput.resolve,
-      )
-      if (!numericEdit)
+      if (kept.keep === undefined)
         throw new Error('Numeric frame must exercise incremental scene updates')
-      candidate.renderer.setScene(numericEdit)
+      candidate.renderer.setScene(buildSceneKept({ ...numericInput, document: current }, kept.keep, true, false).scene)
       scene = buildScene({ ...numericInput, document: current })
       compare('numeric edit')
     }

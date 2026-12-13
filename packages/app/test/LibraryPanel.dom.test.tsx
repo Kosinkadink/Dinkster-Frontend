@@ -182,7 +182,7 @@ describe('LibraryPanel', () => {
     const detail = root.querySelector<HTMLElement>('[data-testid="library-detail-rail"]')!
     const deleteAction = root.querySelector<HTMLButtonElement>('[data-testid="library-detail-action"]')!
     deleteAction.click()
-    expect(root.querySelector('.library-backend-context')?.textContent).toContain('BackendStudio backend')
+    expect(root.querySelector('.library-backend-context')?.textContent).toContain('MachineStudio backend')
     expect(root.querySelector('.library-source-tabs [role="radiogroup"]')?.getAttribute('aria-label')).toBe('Library collection')
     expect(detail.getAttribute('aria-label')).toBe('Selected library item')
     expect(deleteAction.textContent).toBe('Confirm delete')

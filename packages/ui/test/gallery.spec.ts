@@ -160,6 +160,48 @@ for (const control of [
   })
 }
 
+test('pressed buttons stay cyan while on and keep their labels and widths', async ({ page }) => {
+  await page.goto('/#controls')
+  for (const label of ['Loop media', 'Loop outlined media', 'Loop quiet media']) {
+    const button = page.getByRole('button', { name: label, exact: true })
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    const width = (await button.boundingBox())!.width
+    await button.click()
+    await page.mouse.move(0, 0)
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await expect(button).toHaveCSS('color', 'rgb(50, 230, 197)')
+    await expect(button).toHaveAccessibleName(label)
+    expect((await button.boundingBox())!.width).toBe(width)
+    await button.hover()
+    await expect(button).toHaveCSS('color', 'rgb(50, 230, 197)')
+    await button.focus()
+    await page.keyboard.press('Space')
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    await expect(button).not.toHaveCSS('color', 'rgb(50, 230, 197)')
+  }
+  for (const label of ['Loop unavailable media', 'Loop pending media']) {
+    const button = page.getByRole('button', { name: label, exact: true })
+    await expect(button).toBeDisabled()
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await expect(button).toHaveCSS('color', 'rgb(50, 230, 197)')
+  }
+  await page.goto('/#segmented-states')
+  const desktop = page.getByRole('button', { name: 'Desktop', exact: true })
+  const mobile = page.getByRole('button', { name: 'Mobile', exact: true })
+  const widths = await Promise.all([desktop, mobile].map(async (button) => (await button.boundingBox())!.width))
+  for (const [selected, other] of [[desktop, mobile], [mobile, desktop], [desktop, mobile]] as const) {
+    await selected.click()
+    await page.mouse.move(0, 0)
+    await expect(selected).toHaveAttribute('aria-pressed', 'true')
+    await expect(selected).toHaveCSS('color', 'rgb(50, 230, 197)')
+    await expect(other).toHaveAttribute('aria-pressed', 'false')
+    await expect(other).not.toHaveCSS('color', 'rgb(50, 230, 197)')
+    for (const [index, button] of [desktop, mobile].entries()) {
+      expect((await button.boundingBox())!.width).toBe(widths[index])
+    }
+  }
+})
+
 test('resource history stays named for assistive technology without browser tooltip titles', async ({ page }) => {
   await page.goto('/#resource-usage')
   const card = page.getByRole('region', { name: 'Compact card memory', exact: true })
@@ -292,6 +334,19 @@ test('list rows expand independently of their sibling menu and navigation does n
   await expect(navigate).not.toHaveAttribute('aria-pressed')
   await navigate.click()
   await expect(page.getByRole('status').filter({ hasText: 'Renders opened' }).first()).toBeVisible()
+  const places = page.getByRole('list', { name: 'Storage places', exact: true })
+  await expect(places.getByRole('listitem')).toHaveCount(2)
+  const outputPath = places.getByRole('button', { name: '/home/sam/Dinkster/Outputs', exact: true })
+  await outputPath.click()
+  const fullPath = page.getByRole('dialog', { name: '/home/sam/Dinkster/Outputs', exact: true })
+  await expect(fullPath).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Renders opened' }).first()).toBeVisible()
+  await expect(fullPath.getByRole('button', { name: 'Copy', exact: true })).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await expect(fullPath).toHaveCount(0)
+  await expect(outputPath).toBeFocused()
+  await places.getByRole('button', { name: 'Outputs 24 files', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Outputs opened' }).first()).toBeVisible()
   const downloads = page.getByRole('list', { name: 'Model downloads' })
   const downloadToggle = downloads.getByRole('button', { name: 'Studio checkpoint Checkpoint 42%', exact: true })
   const progress = downloads.getByRole('progressbar', { name: 'Downloading Studio checkpoint', exact: true })
@@ -519,6 +574,10 @@ test('scrolling dropdown candidates follows the pointer without revealing pointe
     await trigger.press('End')
     await expect(list.getByRole('option').last()).toBeInViewport()
     await expect(trigger).toHaveAttribute('aria-activedescendant', (await list.getByRole('option').last().getAttribute('id'))!)
+    const rail = list.locator('..').locator(':scope > .dinkster-scrollbar[data-axis="y"]')
+    await expect(rail).toBeVisible()
+    const last = (await list.getByRole('option').last().boundingBox())!
+    expect(last.x + last.width).toBeLessThanOrEqual((await rail.boundingBox())!.x)
   }
 })
 
@@ -567,6 +626,10 @@ test('the drawn scrollbar replaces the browser bar, follows scrolling, drags and
   const listBox = (await list.boundingBox())!
   expect(track.x + track.width).toBeCloseTo(listBox.x + listBox.width - 1, 0)
   expect(track.width).toBe(8)
+  const row = list.locator('li').first()
+  await row.hover()
+  const rowBox = (await row.boundingBox())!
+  expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(track.x)
 
   await list.evaluate((element) => { element.scrollTop = (element.scrollHeight - element.clientHeight) / 2 })
   await expect.poll(async () => (await thumb.boundingBox())!.y - track.y).toBeCloseTo((track.height - (await thumb.boundingBox())!.height) / 2, 0)
@@ -595,6 +658,29 @@ test('the drawn scrollbar replaces the browser bar, follows scrolling, drags and
   const stripThumb = (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!
   const stripBox = (await strip.boundingBox())!
   await expect.poll(async () => (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!.x + stripThumb.width).toBeCloseTo(stripBox.x + stripBox.width - 1, 0)
+
+  const table = page.locator('[data-example="both"]')
+  const tableY = page.locator('[data-example="both"] + .dinkster-scrollbar[data-axis="y"]')
+  const tableX = page.locator('[data-example="both"] ~ .dinkster-scrollbar[data-axis="x"]')
+  await expect(tableY).toBeVisible()
+  await expect(tableX).toBeVisible()
+  for (const position of [0, 0.37, 1]) {
+    await table.evaluate((element, fraction) => {
+      element.scrollLeft = (element.scrollWidth - element.clientWidth) * fraction
+      element.scrollTop = (element.scrollHeight - element.clientHeight) * fraction
+    }, position)
+    const viewport = (await table.boundingBox())!
+    expect(viewport.x + viewport.width).toBeLessThanOrEqual((await tableY.boundingBox())!.x)
+    expect(viewport.y + viewport.height).toBeLessThanOrEqual((await tableX.boundingBox())!.y)
+  }
+  await expect.poll(async () => {
+    const thumb = (await tableY.locator('.dinkster-scrollbar-thumb').boundingBox())!
+    return thumb.y + thumb.height
+  }).toBeCloseTo((await table.boundingBox())!.y + (await table.boundingBox())!.height, 0)
+  await expect.poll(async () => {
+    const thumb = (await tableX.locator('.dinkster-scrollbar-thumb').boundingBox())!
+    return thumb.x + thumb.width
+  }).toBeCloseTo((await table.boundingBox())!.x + (await table.boundingBox())!.width, 0)
 })
 
 test('wheel input over drawn bars scrolls their own surface', async ({ page }) => {
@@ -856,6 +942,35 @@ for (const width of [1280, 390]) {
         await expect(page.getByRole('button', { name: 'Keep the key', exact: true })).toBeFocused()
       }
       if (section === 'lists') {
+        const cards = page.getByRole('list', { name: 'Storage places', exact: true }).getByRole('listitem')
+        const first = await cards.nth(0).boundingBox()
+        const second = await cards.nth(1).boundingBox()
+        expect(second!.y - (first!.y + first!.height)).toBe(8)
+        for (const card of await cards.all()) {
+          const paint = await card.evaluate((element) => {
+            const style = getComputedStyle(element)
+            return { background: style.backgroundColor, radius: style.borderRadius, border: style.borderTopWidth }
+          })
+          expect(paint.background).not.toBe('rgba(0, 0, 0, 0)')
+          expect(paint.radius).toBe('8px')
+          expect(paint.border).toBe('1px')
+          await expect(card).toHaveCSS('padding', '12px')
+          const path = card.getByRole('button', { name: /^\// })
+          await expect(path).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+          await expect(path).toHaveCSS('border-width', '0px')
+          await path.click()
+          await page.mouse.move(0, 0)
+          await expect(path).toHaveAttribute('aria-expanded', 'true')
+          await expect(path).toHaveCSS('color', 'rgb(50, 230, 197)')
+          await expect(path.locator('.dinkster-icon')).toHaveCSS('color', 'rgb(50, 230, 197)')
+          await expect(path).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+          await expect(path).toHaveCSS('border-width', '0px')
+          await page.keyboard.press('Escape')
+          await expect(path).toHaveAttribute('aria-expanded', 'false')
+          await expect(path).not.toHaveCSS('color', 'rgb(50, 230, 197)')
+          await path.evaluate((element) => element.blur())
+        }
+        await page.evaluate(() => window.scrollTo(0, 0))
         const heading = page.getByRole('list', { name: 'Places', exact: true }).locator('.dinkster-row-heading').first()
         const name = await heading.locator('strong').boundingBox()
         const actions = await heading.getByRole('button', { name: 'Folder actions' }).boundingBox()
@@ -986,10 +1101,21 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
     await trigger.click()
     await page.getByRole('heading', { name: 'Menu filter', exact: true }).click()
     await expect(menu).toHaveCount(0)
+
+    await page.setViewportSize({ width, height: 180 })
+    await trigger.click()
+    const rail = page.locator('.dinkster-menu-popover > .dinkster-scrollbar[data-axis="y"]')
+    await expect(rail).toBeVisible()
+    const audio = menu.getByRole('menuitem', { name: 'Audio', exact: true })
+    await audio.hover()
+    const row = (await audio.boundingBox())!
+    expect(row.x + row.width).toBeLessThanOrEqual((await rail.boundingBox())!.x)
+    await page.screenshot({ path: testInfo.outputPath(`menu-filter-scrolling-dark-${width}.png`) })
+    await input.press('Escape')
   }
 })
 
-test('a filtered menu retains its keyboard choice when catalog facts arrive', async ({ page }) => {
+test('a filtered menu retains its keyboard choice and manual scroll when catalog facts arrive', async ({ page }) => {
   await page.goto('/?theme=dark#menu-filter')
   const result = await build({
     configFile: false,
@@ -1019,6 +1145,15 @@ test('a filtered menu retains its keyboard choice when catalog facts arrive', as
   await expect(active).toHaveAccessibleName('Audio')
   await page.evaluate(() => (window as typeof window & { refreshMenu: () => void }).refreshMenu())
   await expect(page.getByRole('menuitem', { name: 'Audio', exact: true })).toHaveAccessibleDescription('Catalog ready')
+  await expect(active).toHaveAccessibleName('Audio')
+  await expect(input).toBeFocused()
+  const menu = page.getByRole('group', { name: 'Choose a source', exact: true })
+  const last = page.getByRole('menuitem', { name: 'Source 40', exact: true })
+  await menu.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await expect(last).toBeInViewport({ ratio: 1 })
+  await page.evaluate(() => (window as typeof window & { refreshMenu: () => void }).refreshMenu())
+  await expect(last).toHaveAccessibleDescription('Catalog updated')
+  await expect(last).toBeInViewport({ ratio: 1 })
   await expect(active).toHaveAccessibleName('Audio')
   await expect(input).toBeFocused()
   await input.fill('Image')
@@ -1152,8 +1287,12 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
   await page.goto('/#account-data')
   const value = page.getByRole('region', { name: 'Example API key', exact: true })
   const before = await value.boundingBox()
-  await value.getByRole('button', { name: 'Copy', exact: true }).click()
-  await expect(value.getByRole('button', { name: 'Copy failed', exact: true })).toBeVisible()
+  const copy = value.getByRole('button', { name: 'Copy', exact: true })
+  const copyBounds = await copy.boundingBox()
+  await copy.click()
+  await expect(copy).toHaveAttribute('data-tooltip-label', 'Could not copy')
+  await expect(copy).toHaveText('Copy')
+  expect(await copy.boundingBox()).toEqual(copyBounds)
   await expect(page.getByRole('alert')).toHaveCount(0)
   expect(await value.boundingBox()).toEqual(before)
   await expect(
@@ -1184,18 +1323,20 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
   const bounds = await feedback.boundingBox()
   await feedback.getByRole('button', { name: 'Copy path', exact: true }).click()
   await feedback.getByRole('button', { name: 'Copy image', exact: true }).click()
+  await expect(feedback.getByRole('button', { name: 'Copy path', exact: true })).toHaveAttribute('data-tooltip-label', 'Could not copy')
   await page.mouse.move(0, 0)
-  await expect(feedback.getByRole('button', { name: 'Copy failed', exact: true })).toHaveCount(2)
-  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toBeVisible()
+  await feedback.getByRole('button', { name: 'Copy image', exact: true }).hover()
+  await page.clock.runFor(500)
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Could not copy' })).toBeVisible()
   await feedback.getByRole('button', { name: 'Copy value', exact: true }).click()
-  await expect(feedback.getByRole('button', { name: 'Copied', exact: true })).toBeVisible()
+  await expect(feedback.getByRole('button', { name: 'Copy value', exact: true })).toBeVisible()
   expect(await feedback.boundingBox()).toEqual(bounds)
   await expect(page).toHaveScreenshot('copy-feedback-390.png', { fullPage: true })
   await page.clock.runFor(2000)
   await expect(feedback.getByRole('button', { name: 'Copy path', exact: true })).toBeVisible()
   await expect(feedback.getByRole('button', { name: 'Copy image', exact: true })).toBeVisible()
   await expect(feedback.getByRole('button', { name: 'Copy value', exact: true })).toBeVisible()
-  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toHaveCount(0)
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Could not copy' })).toHaveCount(0)
   const menus = page.getByRole('region', { name: 'Copy menus', exact: true })
   const menu = menus.getByRole('button', { name: 'Copy menu', exact: true })
   await menu.click()
@@ -1556,6 +1697,25 @@ test('an unavailable segmented choice keeps its place and name, carries its reas
     await expect(page.getByRole('region', { name: 'Unavailable choices', exact: true })).toHaveScreenshot(`segmented-states-${theme}.png`)
   }
   await expectNoAxeViolations(page)
+})
+
+test('empty panel answers are plain secondary words while notices retain their surface and actions', async ({ page }) => {
+  await page.goto('/#lists')
+  const empty = page.getByRole('status').filter({ hasText: 'No API keys yet.' })
+  await expect(empty).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(empty).toHaveCSS('border-top-width', '0px')
+  await expect(empty).toHaveCSS('border-radius', '0px')
+  await expect(empty).toHaveCSS('padding', '0px')
+  await expect(empty).toHaveCSS('color', await token(page, '--dinkster-text-secondary'))
+  await expect(empty.locator(':scope > svg')).toHaveCount(0)
+  await empty.getByRole('button', { name: 'Create key', exact: true }).click()
+  await expect(page.locator('.dinkster-toast')).toContainText('Create key chosen')
+  const notices = page.getByRole('heading', { name: 'Panel messages', exact: true }).locator('..')
+  const warning = notices.getByRole('status').filter({ hasText: 'Engine not connected' })
+  await expect(warning).toHaveCSS('background-color', await token(page, '--dinkster-surface-raised'))
+  await expect(warning.locator(':scope > svg')).toHaveCount(1)
+  await warning.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.locator('.dinkster-toast')).toContainText('Connection retry chosen')
 })
 
 test('menus support pointer dismissal, keyboard navigation and immediate sign out', async ({
@@ -2054,6 +2214,8 @@ test('dialog contains focus, Escape restores its opener and removal requires con
   await page.setViewportSize({ width: 390, height: 900 })
   await opener.click()
   await expect(dialog).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
   await expect(page).toHaveScreenshot('dialog-open-390.png')
 })
 
@@ -2305,6 +2467,33 @@ test('context menus keep 12 px sides, one label column and a check column only w
   ).toHaveScreenshot('context-menus.png')
 })
 
+test('an animated context menu keeps its scrollbar usable and its rows clear in a short pane', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/#context-menus')
+  const panel = page.getByTestId('context-menu-example-mixed').getByTestId('context-menu')
+  await panel.evaluate(async (element) => {
+    await Promise.all(element.getAnimations().map((animation) => animation.finished))
+    element.parentElement!.style.height = '160px'
+  })
+  await page.setViewportSize({ width: 1000, height: 900 })
+  await panel.scrollIntoViewIfNeeded()
+  const rail = panel.locator('.dinkster-scrollbar[data-axis="y"]')
+  await expect(rail).toBeVisible()
+  const thumb = rail.locator('.dinkster-scrollbar-thumb')
+  const start = (await thumb.boundingBox())!
+  const track = (await rail.boundingBox())!
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(start.x + start.width / 2, track.y + track.height, { steps: 5 })
+  await page.mouse.up()
+  const last = panel.locator('[data-item-id="delete"]')
+  await expect(last).toBeVisible()
+  const end = (await last.boundingBox())!
+  const viewport = (await panel.boundingBox())!
+  expect(end.y + end.height).toBeLessThanOrEqual(viewport.y + viewport.height)
+  expect(end.x + end.width).toBeLessThanOrEqual((await rail.boundingBox())!.x)
+})
+
 test('the canvas corner bar keeps one width right-justified under the minimap, its menus open straight above it, and Run sits on its teal fill beside a neutral runs list', async ({
   page,
 }) => {
@@ -2388,6 +2577,14 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   await expect(page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes')).toBeInViewport()
   await page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes').click()
   await expect(page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes')).toHaveAttribute('aria-checked', 'false')
+
+  await page.setViewportSize({ width: 390, height: 900 })
+  const figure = page.getByTestId('canvas-chrome-run-off')
+  await figure.scrollIntoViewIfNeeded()
+  const rail = page.locator('[data-testid="canvas-chrome-run-off"] ~ .dinkster-scrollbar[data-axis="x"]').first()
+  await expect(rail).toBeVisible()
+  const caption = (await figure.locator('figcaption').boundingBox())!
+  expect(caption.y + caption.height).toBeLessThanOrEqual((await rail.boundingBox())!.y)
 })
 
 test('product resize handles retain content, axes and CSS limits with pointer and keyboard', async ({ page }) => {
@@ -2448,4 +2645,27 @@ test('names in messages show what they name by look: a bold node, an input dot b
   await expect(dots.nth(3)).toHaveAttribute('fill', 'currentColor')
   await expect(names).toHaveScreenshot('message-names-dark.png')
   await expectNoAxeViolations(page)
+})
+
+test('a cancelled number save cannot replace the reverted value when it finishes', async ({ page }) => {
+  await page.goto('/#controls')
+  const section = page.getByRole('region', { name: 'Number fields', exact: true })
+  const field = section.getByRole('spinbutton', { name: 'Amount to save', exact: true })
+  const finish = section.getByRole('button', { name: 'Finish save', exact: true })
+  await expect(field).toHaveValue('4')
+  await field.fill('9')
+  await field.press('Enter')
+  await expect(field).toHaveAttribute('aria-busy', 'true')
+  await field.press('Escape')
+  await expect(field).toHaveValue('4')
+  await expect(field).toHaveAttribute('aria-busy', 'false')
+  await finish.click()
+  await expect(finish).toBeDisabled()
+  await expect(field).toHaveValue('4')
+  await field.fill('13')
+  await field.press('Enter')
+  await expect(field).toHaveAttribute('aria-busy', 'true')
+  await finish.click()
+  await expect(finish).toBeDisabled()
+  await expect(field).toHaveValue('13')
 })

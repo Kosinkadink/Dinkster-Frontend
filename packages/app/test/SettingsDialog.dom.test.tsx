@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../src/locale.js'
 import { SettingsDialog } from '../src/SettingsDialog.js'
 import { LibraryStorageSettings } from '../src/LibraryStorageSettings.js'
-import type { Backend } from '../src/app-state.js'
+import { AppState, type Backend } from '../src/app-state.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY } from '../src/settings.js'
 import { registerAutomaticFixSettings } from '../src/automatic-fixes.js'
 
@@ -111,6 +111,19 @@ afterEach(() => {
 })
 
 describe('SettingsDialog search', () => {
+  it('finds the Machines shortcut when searching for backend', () => {
+    const app = new AppState()
+    const root = document.createElement('div')
+    document.body.append(root)
+    const unmount = render(() => <SettingsDialog settings={app.settings} commands={app.commands} keybindings={app.keybindings} />, root)
+    try {
+      searchFor(root, 'backend')
+      const row = root.querySelector('[data-command-id="backend.open"]')
+      expect(row?.textContent).toContain('Open machines')
+      expect(row?.closest('.dinkster-search-row')).not.toBeNull()
+    } finally { unmount(); app.dispose() }
+  })
+
   it('omits unavailable pages and leaves a page when its engine disappears', async () => {
     const settings = isolatedSettings()
     settings.register({ id: 'dinkster.locale', name: 'Language', type: 'string', defaultValue: 'en' })
@@ -330,7 +343,7 @@ describe('SettingsDialog search', () => {
     await vi.waitFor(() => expect(limit).toBeNull())
     await vi.waitFor(() => expect(root.querySelector('#library-storage-limit')).toBeNull())
     expect(clear()).toBeUndefined()
-    expect(root.textContent).toContain('The backend cannot confirm which files are in use.')
+    expect(root.textContent).toContain('The engine cannot confirm which files are in use.')
     expect(root.querySelector('dialog')).toBeNull()
     expect(root.textContent).not.toContain('Apply limit')
     unmount()
@@ -389,7 +402,7 @@ describe('SettingsDialog search', () => {
       const mounted = reading()
       storageRead = Promise.reject(new RequestFailure('GET', '/api/library/storage', 503, 'Accounting unavailable'))
       button('Refresh').click()
-      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Could not load storage sizes Retry'))
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Could not load storage sizes. Retry'))
       expect(reading()).toBe(mounted)
       expect(reading()?.getAttribute('aria-checked')).toBe('true')
       expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
@@ -478,7 +491,7 @@ describe('SettingsDialog search', () => {
     enabled = false
     clear().click()
     confirm().click()
-    await vi.waitFor(() => expect(root.textContent).toContain('The backend cannot confirm which files are in use.'))
+    await vi.waitFor(() => expect(root.textContent).toContain('The engine cannot confirm which files are in use.'))
     expect(clear()).toBeUndefined()
     expect(root.querySelector('dialog')).toBeNull()
     expect(root.textContent).not.toContain('owner_completeness_unknown')

@@ -76,10 +76,10 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
   const value = source?.kind === 'literal' ? parseTypedLiteralWire(source.value)?.value ?? source.value : undefined
   if (isAssetRefValue(value)) return read(value.digest)
   const chosen = mediaBeforeRun(graph, resolve, { nodeId, inputId })
-  const editFacts = (facts: ReturnType<typeof read>, edits: readonly MediaEdit[]): ReturnType<typeof read> => {
+  const editFacts = (facts: ReturnType<typeof read>, edits: readonly MediaEdit[], video?: boolean): ReturnType<typeof read> => {
     if (!facts?.width || !facts.height) return undefined
     const edited = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
-      ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits)
+      ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits, video)
     if (typeof edited === 'string') return undefined
     const frames = edited.frames?.length ?? facts.frames
     return { width: edited.width, height: edited.height,
@@ -87,7 +87,7 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
       ...(edited.fps === undefined ? {} : { fps: edited.fps }),
       ...(frames !== undefined && edited.fps ? { duration: frames / edited.fps } : {}) }
   }
-  if (chosen) return editFacts(read(chosen.asset.digest), chosen.edits)
+  if (chosen) return editFacts(read(chosen.asset.digest), chosen.edits, chosen.rendition === 'video')
   if (source?.kind !== 'producer') return undefined
   const producer = graph.nodes[source.node], schema = producer && resolve(producer.type)
   if (!producer || !schema) return undefined

@@ -29,7 +29,7 @@ async function queueAndComplete(page: Page, expectedRows: number): Promise<void>
 /** Add the second origin through the panel UI and wait for schemas. */
 async function addSecondBackend(page: Page): Promise<void> {
   await page.getByTestId('status-connection').click()
-  await page.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await page.getByRole('button', { name: 'Add machine', exact: true }).click()
   await page.getByTestId('backend-url-input').fill(secondBackend!)
   await page.getByTestId('backend-add').click()
   const rows = page.getByTestId('backend-row')
@@ -66,7 +66,7 @@ test('adding a backend connects it and reveals per-tab targeting', async ({ page
   await expect(page.getByTestId('tab-target')).toBeVisible()
   await expect(page.getByTestId('status-connection').locator('.status-connection-name')).toHaveText('Local')
   // Duplicate registration is rejected (still 2 rows).
-  await page.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await page.getByRole('button', { name: 'Add machine', exact: true }).click()
   await page.getByTestId('backend-url-input').fill(`${secondBackend}/`)
   await page.getByTestId('backend-add').click()
   await expect(rows).toHaveCount(2)
@@ -127,12 +127,12 @@ test('frozen views route outputs through the run backend, surviving removal', as
   // Removing the second origin keeps the history row and frozen image route.
   if (!await page.getByTestId('backends-panel').isVisible()) await page.getByTestId('status-connection').click()
   await page.getByTestId('backend-row').filter({ hasText: secondBackendLabel }).getByRole('button', { name: `Actions for ${secondBackendLabel}` }).click()
-  await page.getByRole('menuitem', { name: 'Remove backend', exact: true }).click()
-  await page.getByRole('button', { name: 'Remove backend', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Remove machine', exact: true }).click()
+  await page.getByRole('button', { name: 'Remove machine', exact: true }).click()
   await expect(page.getByTestId('backend-row')).toHaveCount(1)
   await expect(page.getByTestId('tab-target')).toHaveCount(0) // single-backend again
   await expect(page.getByTestId('execution-row')).toHaveCount(1)
-  await expect(page.getByTestId('backend-group')).toHaveText(`${secondBackend} - backend removed or disconnected`)
+  await expect(page.getByTestId('backend-group')).toHaveText(`${secondBackend} - machine removed or disconnected`)
   await test.info().attach('Removed backend outputs', {
     body: await page.screenshot({ path: test.info().outputPath('removed-backend-outputs.png'), animations: 'disabled' }), contentType: 'image/png',
   })

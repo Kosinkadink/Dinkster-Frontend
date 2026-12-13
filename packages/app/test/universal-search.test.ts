@@ -60,14 +60,14 @@ describe('universal search model', () => {
     expect(app.layoutMenuRequests.get()).toBe(1)
     dispose.forEach((fn) => fn())
   })
-  it('commands provider opens the Backends panel for runtime settings discovery', () => {
+  it('commands provider opens the Machines panel for runtime settings discovery', () => {
     const app = prepareWorkflowApp(new AppState()); const dispose = registerCoreSearchProviders(app)
     const unregister = app.panels.register({
-      id: 'backends', title: 'Backends', placement: 'dock', allowedPlacements: ['dock'], order: 1,
+      id: 'backends', title: 'Machines', placement: 'dock', allowedPlacements: ['dock'], order: 1,
       component: () => undefined,
     })
     const provider = app.searchRegistry.list().find((item) => item.id === 'core.commands')!
-    const rows = provider.query('Open Backends', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]
+    const rows = provider.query('Open machines', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]
     const row = rows.find((item) => item.id === 'backend.open')!
     expect(runSearchAction(app, row.action)).toBe(true)
     expect(app.dock.effective().zones.left).toMatchObject({

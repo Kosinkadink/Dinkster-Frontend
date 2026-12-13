@@ -937,7 +937,7 @@ function planReplacementForCase(
   const target = resolve(matched.to, 'target')
   if (!target)
     return {
-      diagnostics: [diag('error', 'replace.target.unknown', `replace: target type '${matched.to}' has no schema on this backend`)],
+      diagnostics: [diag('error', 'replace.target.unknown', `replace: target type '${matched.to}' has no schema on this engine`)],
     }
 
   if (matched.joins !== undefined && matched.joins.length > 0) {
@@ -991,7 +991,7 @@ function planReplacementForCase(
     const schema = resolve(helper.type, 'target')
     if (!schema) {
       errors.push(
-        diag('error', 'replace.target.unknown', `replace: helper '${localId}' type '${helper.type}' has no schema on this backend`),
+        diag('error', 'replace.target.unknown', `replace: helper '${localId}' type '${helper.type}' has no schema on this engine`),
       )
       continue
     }
@@ -2449,9 +2449,11 @@ export function replacementInvocation(
   // Recomposition must not turn stale reviewed evidence into fresh authority.
   for (const item of items) {
     let reviewed = document
-    for (const hop of item.hops) {
+    for (const [index, hop] of item.hops.entries()) {
       const selected = planReplacement(reviewed, item.graphId, item.nodeId, hop.rule, resolve, available)
       if (selected.plan === undefined || canonicalJson(selected.plan as unknown as Json) !== canonicalJson(hop.plan as unknown as Json)) return undefined
+      // Only a later hop is planned against this hop's result; the composition below applies every hop.
+      if (index === item.hops.length - 1) break
       const tx = createTransactionBuilder(reviewed)
       const diagnostics = nodeReplaceCommand.run(reviewed, { plan: hop.plan } as unknown as Json, tx, {
         kind: 'initial', schemaResolverFor: () => Object.assign((type: string) => resolve(type, 'target'), resolve),

@@ -46,8 +46,8 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   // Typing and stepping start from the stored value, or from the value in use
   // while the field is automatic.
   const base = (): IntegerWidgetValue => (unfixed ? automatic!().value : ed.initial ?? effectiveWidgetDefault(spec)) as IntegerWidgetValue
-  // The field holds the full stored value, not the row's formatted text.
-  const initialText = unfixed || ed.initial === undefined || ed.initial === null ? '' : String(ed.initial)
+  const initialText = unfixed || ed.initial === undefined || ed.initial === null ? ''
+    : String(ed.initial)
   const [draft, setDraft] = createSignal(initialText)
   // Emptied by the user: a fixed text field that stores '' is not emptied until it is edited.
   const emptied = (): boolean => (automatic !== undefined || optionalNumber) && draft().trim() === '' && (unfixed || draft() !== initialText)
@@ -376,16 +376,14 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           ),
         })}
         messages={noteLine === undefined ? undefined : automatic?.().kept === 'stale'
-          ? <CanvasSidePart problem={noteLine} />
+          ? <CanvasSidePart problem={<>
+              {noteLine}
+              {inRow.retryAutomatic !== undefined && automatic()?.call !== undefined
+                ? <ProductRetryButton pending={retryValue() !== undefined} onClick={retryAutomatic} />
+                : null}
+            </>} />
           : <p class="dinkster-canvas-side-note">{noteLine}</p>}
-        facts={[
-          ...facts,
-          ...(inRow.retryAutomatic === undefined ? [] : [{
-            key: '',
-            hidden: !emptied() || automatic?.().kept !== 'stale' || automatic()?.call === undefined,
-            value: <ProductRetryButton iconOnly pending={retryValue() !== undefined} onClick={retryAutomatic} />,
-          }]),
-        ]}
+        facts={facts}
         {...(result === undefined ? {} : { result })}
         {...(line === undefined ? {} : { problem: line, problemId })}
         {...(keptNote === undefined ? {} : { note: keptNote })}
@@ -473,6 +471,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         zoomed={placement().rowScale > 1}
         place={placement().place}
         sideTop={placement().sideTop}
+        sideFullWidth={automatic !== undefined && inRow.retryAutomatic !== undefined}
         {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
         {...(placement().sideMaxWidth === undefined ? {} : { sideMaxWidth: placement().sideMaxWidth! })}
         {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}

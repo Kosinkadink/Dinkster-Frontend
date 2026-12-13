@@ -661,7 +661,7 @@ export function ProjectsGallery() {
         <Show
           when={project().workflows.length > 0}
           fallback={
-            <ProductPanelMessage message="No workflows yet" />
+            <ProductPanelMessage tone="empty" message="No workflows yet" />
           }
         >
           <ProductTileGrid size="wide">
@@ -714,7 +714,7 @@ export function ProjectsGallery() {
       >
         <Show
           when={project().outputs.length > 0}
-          fallback={<ProductPanelMessage message="No outputs yet" />}
+          fallback={<ProductPanelMessage tone="empty" message="No outputs yet" />}
         >
           <Show when={!outputsHidden()}>
             <ProductTileGrid size="narrow">

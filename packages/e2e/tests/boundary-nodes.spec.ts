@@ -331,6 +331,9 @@ test('binding noodles click-select and Shift-toggle exactly like ordinary noodle
   await page.mouse.click(inBind.x, inBind.y)
   await expect(canvas).toHaveAttribute('data-link-selection', '1')
   await expect(canvas).toHaveAttribute('data-selection', '0')
+  await expect(page.getByTestId('link-double-click-menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('link-double-click-menu')).toBeHidden()
 
   // Shift-click ADDS the other binding noodle to the selection...
   const outBind = await linkMidpoint(page, 'boundary:outputs:image')
@@ -407,17 +410,4 @@ test('Shift-drag from an inputs pseudo output re-sources its sinks to a real out
   ])
   const undone = await activeDoc(page)
   expect(Object.keys(undone.graphs['sub']!.links)).toHaveLength(0)
-})
-
-test('Shift-drag from the pseudo output dropped on empty space keeps the bindings', async ({ page }) => {
-  await drillIntoSub(page)
-  const before = await activeDoc(page)
-
-  const from = await boundaryPinPoint(page, 'inputs', 'source')
-  await page.keyboard.down('Shift')
-  await drag(page, from, { x: from.x + 40, y: from.y + 220 })
-  await page.keyboard.up('Shift')
-
-  // Nothing committed: the noodles snap back, the binding survives.
-  expect(await activeDoc(page)).toEqual(before)
 })

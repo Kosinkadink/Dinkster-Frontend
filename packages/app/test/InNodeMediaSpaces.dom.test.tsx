@@ -1,7 +1,10 @@
+import { CanvasRegions } from '@dinkster/ui'
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CropSpace, TrimSpace, type MediaPictureSource } from '../src/InNodeMediaSpaces.js'
+import { ShapeSpace } from '../src/InNodeShapeSpace.js'
+import { fileVideoInspection } from '../src/video-preview.js'
 
 let dispose: (() => void) | undefined
 afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks() })
@@ -19,27 +22,32 @@ const drag = (element: Element, handle: string, from: [number, number], to: [num
   svg.dispatchEvent(new PointerEvent(cancelled ? 'pointercancel' : 'pointerup', { bubbles: true, pointerId: 1 }))
 }
 
-it('does not attach stored dimensions to an unknown crop footer', () => {
+it('shows only the empty picture message when a crop has no source, even with stored dimensions', () => {
   for (const stored of [{}, { last_width: 320 }, { last_height: 192 }, { last_width: 320, last_height: 192 }]) {
     const element = root()
     const values: Record<string, number> = { left: 17, top: 23, right: 202, bottom: 91, multiple_of: 1, ...stored }
     const stop = render(() => <CropSpace source={undefined} field={(part) => values[part]}
       choice={() => 'edges'} fixed={() => false} commit={() => {}} />, element)
-    expect(element.textContent).toContain('Not known before a run')
+    expect(element.textContent).toContain('No picture chosen yet')
+    expect(element.textContent).not.toContain('Not known before a run')
     expect(element.textContent).not.toMatch(/\d+ x \d+/)
     stop()
   }
 })
 
-it('previews crop numbers during a drag and writes them only on drop, clearing a cancelled preview', () => {
-  const values = { left: 10, top: 20, right: 30, bottom: 10, multiple_of: 1, unit: 'percent' }
+it('previews crop numbers during a drag and holds the released box until acceptance', async () => {
+  const [values, setValues] = createSignal<Record<string, number | string>>({ left: 10, top: 20, right: 30, bottom: 10, multiple_of: 1, unit: 'percent' })
   let written: unknown
   let preview: unknown
   let commits = 0
+  let accept!: () => void
   const element = root()
-  dispose = render(() => <CropSpace source={source} field={(part) => values[part as keyof typeof values]}
+  dispose = render(() => <CropSpace source={source} field={(part) => values()[part]}
     choice={() => 'edges'} fixed={() => false} preview={(value) => { preview = value }}
-    commit={(value) => { written = value; commits++ }} />, element)
+    commit={(value) => new Promise<void>((resolve) => {
+      written = value; commits++
+      accept = () => { setValues({ ...values(), ...value }); resolve() }
+    })} />, element)
   expect(written).toBeUndefined()
   expect(element.textContent).toContain('keeps 480 x 280')
   const held = () => {
@@ -53,20 +61,33 @@ it('previews crop numbers during a drag and writes them only on drop, clearing a
   expect(commits).toBe(0)
   drag(element, '[data-edge="se"]', [700, 450], [853, 351], held)
   expect(written).toEqual({ left: 10, top: 20, right: 14.7, bottom: 29.8 })
-  expect(preview).toBeUndefined()
+  expect(element.textContent).toContain('keeps 602 x 201')
   expect(commits).toBe(1)
+  accept()
+  await Promise.resolve()
+  expect(preview).toBeUndefined()
+  expect(element.textContent).toContain('keeps 602 x 201')
 })
 
 it('writes a trim duration, not its end time, and zero when the end reaches the source end', () => {
   const values = { start_time: 0.5, duration: 2 }
+  const video = { ...source, sourceFps: 100, media: { ...source.media, fps: 100 } }
   let written: unknown
+  let preview: unknown
   const element = root()
-  dispose = render(() => <TrimSpace source={source} field={(part) => part === 'last_duration' ? 6 : values[part as keyof typeof values]}
-    choice={() => 'time'} fixed={() => false} commit={(value) => { written = value }} />, element)
-  drag(element, '[data-handle="end"]', [417, 10], [750, 10])
+  dispose = render(() => <TrimSpace source={video} field={(part) => part === 'last_duration' ? 6 : values[part as keyof typeof values]}
+    choice={() => 'time'} fixed={() => false} preview={(value) => { preview = value }} commit={(value) => { written = value }} />, element)
+  drag(element, '[data-handle="end"]', [417, 10], [750, 10], () => {
+    expect(preview).toEqual({ start_time: 0.5, duration: 4 })
+    expect(written).toBeUndefined()
+  })
   expect(written).toEqual({ start_time: 0.5, duration: 4 })
   drag(element, '[data-handle="end"]', [417, 10], [1000, 10])
   expect(written).toEqual({ start_time: 0.5, duration: 0 })
+  drag(element, '[data-handle="start"]', [83, 10], [58.3333333333, 10], () => {
+    expect(preview).toEqual({ start_time: 0.35, duration: 0 })
+  })
+  expect(written).toEqual({ start_time: 0.35, duration: 0 })
 })
 
 it('keeps the released trim range until acceptance, including a cancelled following drag, then follows Undo', async () => {
@@ -81,11 +102,9 @@ it('keeps the released trim range until acceptance, including a cancelled follow
   const start = () => Number(element.querySelector('[data-handle="start"]')!.getAttribute('aria-valuenow'))
   drag(element, '[data-handle="start"]', [0, 10], [225, 10], () => {
     expect(start()).toBe(2)
-    expect(element.textContent).toContain('28 frames')
   })
   expect(values().start_time).toBe(0)
   expect(start()).toBe(2)
-  expect(element.textContent).toContain('28 frames')
   drag(element, '[data-handle="start"]', [225, 10], [335, 10], () => expect(start()).toBe(3), true)
   expect(start()).toBe(2)
   accept()
@@ -93,5 +112,119 @@ it('keeps the released trim range until acceptance, including a cancelled follow
   expect(start()).toBe(2)
   setValues({ start_time: 0, duration: 0 })
   expect(start()).toBe(0)
-  expect(element.textContent).toContain('36 frames')
+})
+
+it('counts decoded kept frames at both trim edges instead of multiplying seconds by average fps', async () => {
+  const times = [0, 0.04, 0.19, 0.23, 0.51, 0.60, 0.94, 1.01, 1.30, 1.34, 1.80, 2]
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (!this.getAttribute('src')) return
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: 2.1 }, readyState: { configurable: true, value: 2 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  const inspection = fileVideoInspection({ fps: 12 / 2.1, frames: 12, duration: 2.1 }, {
+    url: '/source/video', fetch: async (url) => {
+      const selector = new URL(url, 'http://engine').searchParams.get('frame')!
+      const index = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
+      return new Response(new Uint8Array([index]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(times[index]),
+      } })
+    },
+  })!
+  const [video, setVideo] = createSignal<MediaPictureSource>({ ...source, video: true, src: '/source.mp4', duration: 2.1, count: 12, inspection,
+    sourceFps: 12 / 2.1, media: { ...source.media, fps: 12 / 2.1 } })
+  const [values, setValues] = createSignal<Record<string, number>>({ start_time: 0.19, duration: 0.90 })
+  const [unit, setUnit] = createSignal('time')
+  const element = root()
+  dispose = render(() => <TrimSpace source={video()} field={(part) => values()[part]}
+    choice={() => unit()} fixed={() => false} commit={() => {}} />, element)
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.09 s, 6 frames'))
+  setValues({ start_time: 0.20, duration: 0.81 })
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.20 s to 1.01 s, 4 frames'))
+  setValues({ start_time: 0.19, duration: 0.82 })
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.01 s, 5 frames'))
+  setValues({ start_time: 0.19, duration: 0 })
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to the end, 10 frames'))
+  setValues({ start_time: 0.65, duration: 0.18 })
+  await vi.waitFor(() => expect(element.textContent).toContain('Picture unavailable'))
+  setValues({ start_time: 0.19, duration: 0.90 })
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.09 s, 6 frames'))
+  await vi.waitFor(() => expect(element.textContent).not.toContain('Picture unavailable'))
+  setValues({ start_time: 0.19, duration: 0 })
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to the end, 10 frames'))
+  setVideo({ ...video(), inspection: { ...inspection, canSelectFrame: false } })
+  expect(element.textContent).toContain('keeps 0.19 s to the end')
+  expect(element.textContent).not.toContain('Not known before a run')
+  expect(element.textContent).not.toContain('frames')
+  setValues({ start_time: 0.35, duration: 0.74 })
+  expect(element.textContent).toContain('keeps 0.35 s to 1.09 s')
+  expect(element.textContent).not.toContain('Not known before a run')
+  expect(element.textContent).not.toContain('frames')
+  setValues({ start_frame: 2, frame_count: 0 })
+  setUnit('frames')
+  expect(element.textContent).toContain('keeps 2 to the end, 10 frames')
+  setVideo({ ...video(), inspection: { ...inspection, canSelectFrame: false, frameCountKind: 'estimated' } })
+  expect(element.textContent).toContain('Not known before a run')
+  expect(element.textContent).not.toContain('frames')
+})
+
+it('fits pasted editor ranges to shorter media without writing until dragged', () => {
+  const crop = root(), trim = root()
+  let cropWritten: unknown, trimWritten: unknown
+  const cropValues = { x: 900, y: 450, width: 200, height: 100, multiple_of: 1 }
+  const trimValues = { start_time: 30, duration: 2 }
+  const stopCrop = render(() => <CropSpace source={source} field={(part) => cropValues[part as keyof typeof cropValues]}
+    choice={() => 'rectangle'} fixed={() => false} commit={(value) => { cropWritten = value }} />, crop)
+  const stopTrim = render(() => <TrimSpace source={source} field={(part) => trimValues[part as keyof typeof trimValues]}
+    choice={() => 'time'} fixed={() => false} commit={(value) => { trimWritten = value }} />, trim)
+  dispose = () => { stopCrop(); stopTrim() }
+  expect(cropWritten).toBeUndefined()
+  expect(trimWritten).toBeUndefined()
+  expect(crop.textContent).toContain('keeps 200 x 100')
+  expect(trim.querySelector('[data-handle="start"]')!.getAttribute('aria-valuenow')).toBe('4')
+  expect(trim.querySelector('[data-handle="end"]')!.getAttribute('aria-valuenow')).toBe('6')
+  drag(crop, '[data-edge="move"]', [800, 800], [700, 700])
+  expect(cropWritten).toEqual({ x: 520, y: 220, width: 200, height: 100 })
+  drag(trim, '[data-handle="move"]', [700, 10], [200, 10])
+  expect(trimWritten).toEqual({ start_time: 1, duration: 2 })
+  expect(cropValues.x).toBe(900)
+  expect(trimValues.start_time).toBe(30)
+  const partial = root()
+  let partialWritten: unknown
+  const partialValues = { x: 700, y: 350, width: 200, height: 100, multiple_of: 1 }
+  const stopPartial = render(() => <CropSpace source={source} field={(part) => partialValues[part as keyof typeof partialValues]}
+    choice={() => 'rectangle'} fixed={() => false} commit={(value) => { partialWritten = value }} />, partial)
+  expect(partialWritten).toBeUndefined()
+  drag(partial, '[data-edge="move"]', [800, 400], [700, 300])
+  expect(partialWritten).toEqual({ x: 520, y: 220, width: 200, height: 100 })
+  expect(partialValues).toEqual({ x: 700, y: 350, width: 200, height: 100, multiple_of: 1 })
+  stopPartial()
+  for (const kind of ['rectangle', 'ellipse', 'gradient']) {
+    const element = root()
+    let written: unknown
+    const values = { x: 900, y: 450, shape_width: 200, shape_height: 100, origin: 'top left', start_x: 900, start_y: 450, end_x: 1100, end_y: 550 }
+    const stop = render(() => <ShapeSpace source={source} color="green" field={(part) => values[part as keyof typeof values]}
+      choice={(id) => id === 'shape' ? kind : 'image'} fixed={() => false} commit={(value) => { written = value }} />, element)
+    expect(written).toBeUndefined()
+    drag(element, kind === 'gradient' ? 'circle:last-child' : '[data-edge="move"]',
+      kind === 'gradient' ? [1000, 500] : [800, 400], [700, 300])
+    expect(written).toEqual(kind === 'gradient'
+      ? { start_x: 600, start_y: 300, end_x: 560, end_y: 240 }
+      : { x: 520, y: 220, shape_width: 200, shape_height: 100 })
+    expect(values.x).toBe(900)
+    stop()
+  }
+  const region = root()
+  let regionWritten: unknown
+  const stopRegions = render(() => <CanvasRegions frame={{ width: 800, height: 400 }} boxes={[{ x: 900, y: 450, width: 200, height: 100 }]}
+    color="green" selected={0} label="Regions" empty="Empty" bringToFront="Front" sendToBack="Back" removeLabel="Remove" resetLabel="Reset"
+    onSelect={() => {}} onAdd={() => {}} onRemove={() => {}} onOrder={() => {}} onChange={(_index, box) => { regionWritten = box }} />, region)
+  const svg = region.querySelector('svg')!
+  svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
+  expect(regionWritten).toBeUndefined()
+  drag(region, '[data-edge="move"]', [800, 400], [700, 300])
+  expect(regionWritten).toEqual({ x: 520, y: 220, width: 200, height: 100 })
+  stopRegions()
 })

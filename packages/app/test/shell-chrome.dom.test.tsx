@@ -20,12 +20,12 @@ import {
 import { ActivityBarButton, DockZoneHost, FloatingPanelHost, IconBar, ShellResizeHandle } from '../src/ShellChrome.js'
 import { CanvasCornerControls, CanvasViewControls, type CanvasCornerMenu } from '../src/CanvasChrome.js'
 import { createCoreLensRegistry } from '../src/lenses.js'
-import { ContextMenu } from '../src/ContextMenu.js'
+import { ProductCascadingMenu } from '@dinkster/ui'
 import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from '../src/editors.js'
 import { AppState, workflowExportFilename } from '../src/app-state.js'
 import type { PanelDescriptor } from '../src/panels.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry } from '../src/settings.js'
-import { canvasMenuContext, resolveNodeMenuGroups } from '../src/menu-target.js'
+import { canvasMenuContext, menuFlat, resolveNodeMenuGroups } from '../src/menu-target.js'
 import { attachDomTooltips, DOM_TOOLTIP_SESSION_GRACE_MS, TooltipController } from '../src/tooltips.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 
@@ -639,8 +639,8 @@ describe('canvas context menu availability', () => {
     ])
     const root = document.createElement('div')
     document.body.append(root)
-    const dispose = render(() => <ContextMenu
-      menu={{ x: 10, y: 20, worldX: 10, worldY: 20, get groups() { return groups() } }}
+    const dispose = render(() => <ProductCascadingMenu
+      anchor={{ x: 10, y: 20 }} entries={menuFlat(groups())}
       onInvoke={() => undefined} onClose={() => undefined}
     />, root)
     expect([...root.querySelectorAll('[data-item-id]')].map((item) => item.getAttribute('data-item-id'))).toEqual(['first', 'parent'])
@@ -675,8 +675,8 @@ describe('canvas context menu availability', () => {
       }), false)
       const root = document.createElement('div')
       document.body.append(root)
-      const dispose = render(() => <ContextMenu
-        menu={{ x: 10, y: 20, worldX: 10, worldY: 20, groups }}
+      const dispose = render(() => <ProductCascadingMenu
+        anchor={{ x: 10, y: 20 }} entries={menuFlat(groups)}
         onInvoke={() => undefined} onClose={() => undefined}
       />, root)
       try {
@@ -711,8 +711,8 @@ describe('canvas context menu availability', () => {
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => (
-      <ContextMenu
-        menu={{ x: 10, y: 20, worldX: 10, worldY: 20, groups }}
+      <ProductCascadingMenu
+        anchor={{ x: 10, y: 20 }} entries={menuFlat(groups)}
         onInvoke={onInvoke}
         onClose={() => undefined}
       />
@@ -756,8 +756,8 @@ describe('cascading context menus', () => {
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => (
-      <ContextMenu
-        menu={{ x: 10, y: 20, worldX: 10, worldY: 20, groups: menuGroups }}
+      <ProductCascadingMenu
+        anchor={{ x: 10, y: 20 }} entries={menuFlat(menuGroups)}
         onInvoke={onInvoke}
         onClose={onClose}
       />

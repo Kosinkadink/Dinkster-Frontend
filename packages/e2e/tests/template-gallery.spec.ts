@@ -13,6 +13,7 @@ test('reviews template models without opening or submitting a workflow and revok
   let jobId = 'template-job'
   let modelsPresent = false
   let notifyMountsChanged = (): void => { throw new Error('Events socket not connected') }
+  let notifyDownloadsChanged = (): void => { throw new Error('Events socket not connected') }
   const selection = {
     name: 'missing.safetensors', kind: 'model/vae', project: 'default', provider: 'huggingface',
     source: 'https://huggingface.co/example/models/resolve/main/missing.safetensors', repo: 'example/models',
@@ -26,6 +27,7 @@ test('reviews template models without opening or submitting a workflow and revok
   })
   await page.routeWebSocket('**/api/events*', (socket) => {
     notifyMountsChanged = () => socket.send(JSON.stringify({ type: 'mounts_changed' }))
+    notifyDownloadsChanged = () => socket.send(JSON.stringify({ type: 'model_downloads_changed' }))
   })
   await page.route('/api/settings', (route) => route.fulfill({ json: {
     features: { templates: { enabled: true } }, categories: { granted: [], available: [] }, settings: {},
@@ -140,12 +142,14 @@ test('reviews template models without opening or submitting a workflow and revok
   await captureProof(page, 'template-download-cancelled.png')
   jobId = 'external-retry'
   phase = 'downloading'
+  notifyDownloadsChanged()
   await expect(modelState).toHaveText('Downloading')
   phase = 'failed'
   await expect(modelState).toHaveText('Missing')
   await captureProof(page, 'template-download-failed.png')
   jobId = 'external-completion'
   phase = 'downloading'
+  notifyDownloadsChanged()
   await expect(modelState).toHaveText('Downloading')
   phase = 'completed'
   await expect(modelState).toHaveText('Here')
@@ -182,9 +186,9 @@ test('reviews template models without opening or submitting a workflow and revok
   await gallery.getByRole('button', { name: 'Use template', exact: true }).click()
   await expect(gallery).toBeHidden()
   await expect(page.getByTestId('import-asset-resolution-dialog')).toHaveCount(0)
-  const banner = page.getByTestId('missing-models-banner')
+  const banner = page.getByTestId('run-missing-assets')
   await expect(banner).toContainText('1 model missing')
-  await expect(banner).toContainText('1000 B')
+  await expect(page.getByTestId('missing-models-banner')).toHaveCount(0)
   await captureProof(page, 'template-canvas-missing.png')
   await page.setViewportSize({ width: 900, height: 900 })
   await expect(banner).toBeVisible()
@@ -192,7 +196,9 @@ test('reviews template models without opening or submitting a workflow and revok
   await page.setViewportSize({ width: 1440, height: 900 })
   const plansBeforeCanvasReview = plans.length
   await waitForWorkspaceReady(page)
-  await banner.getByRole('button', { name: 'Download models', exact: true }).click()
+  await banner.getByRole('button', { name: '1 model missing', exact: true }).click()
+  const problems = page.getByTestId('problems-panel')
+  await problems.getByRole('button', { name: 'Download', exact: true }).click()
   await expect(dialog).toBeVisible()
   await expect(dialog).toContainText('missing.safetensors')
   await expect(dialog).toContainText('1000 B')
@@ -221,15 +227,18 @@ test('reviews template models without opening or submitting a workflow and revok
   modelsPresent = false
   notifyMountsChanged()
   await expect(banner).toBeVisible()
-  await banner.getByRole('button', { name: 'Download models', exact: true }).click()
+  await banner.getByRole('button', { name: '1 model missing', exact: true }).click()
+  await problems.getByRole('button', { name: 'Download', exact: true }).click()
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Download 1 model', exact: true })).toBeVisible()
   await page.evaluate(() => {
     const backend = window.__dinksterTest!.app.backends.get().find((item) => item.protocol === 'dinkster')!
     ;(backend as unknown as { templatesEnabled: { set(enabled: boolean): void } }).templatesEnabled.set(false)
   })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click()
   await expect(dialog).toBeHidden()
-  await expect(banner).toBeHidden()
+  await expect(banner).toBeVisible()
   await captureProof(page, 'template-canvas-feature-off.png')
 })
 

@@ -179,7 +179,7 @@ function Library() {
               <Show
                 when={installations.value()?.length}
                 fallback={
-                  <ProductPanelMessage message="No installations yet" />
+                  <ProductPanelMessage tone="empty" message="No installations yet" />
                 }
               >
                 <ProductList label="Local installations">
@@ -412,7 +412,7 @@ function SoftwareHistory(props: {
               </For>
               <Show
                 when={value().entries.length}
-                fallback={<ProductPanelMessage message="No snapshots yet" />}
+                fallback={<ProductPanelMessage tone="empty" message="No snapshots yet" />}
               >
                 <ProductList label="Environment software history">
                   <For each={value().entries}>
@@ -706,7 +706,7 @@ function Entries(props: {
         <div class="dinkster-stack">
           <Show
             when={page.value()?.items.length}
-            fallback={<ProductPanelMessage message={props.empty} />}
+            fallback={<ProductPanelMessage tone="empty" message={props.empty} />}
           >
             <ProductList label={props.title}>
               <For each={page.value()?.items}>

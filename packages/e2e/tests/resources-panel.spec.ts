@@ -47,7 +47,7 @@ test('Resources isolates card residency, preserves refresh focus and releases un
   await page.routeWebSocket(/ws:\/\/127\.0\.0\.1:\d+\/api\/events/, () => {})
   await page.goto('/')
   await page.getByTestId('backends-sidebar-toggle').click()
-  await page.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await page.getByRole('button', { name: 'Add machine', exact: true }).click()
   await page.getByTestId('backend-url-input').fill(BACKEND)
   await page.getByTestId('backend-add').click()
   const backendRow = page.getByTestId('backend-row').filter({ has: page.getByRole('button', { name: /resources\.test/ }) })
