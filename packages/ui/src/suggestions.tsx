@@ -1,7 +1,9 @@
 import { semanticDesignTokens } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { createEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { ProductIcon } from './controls.js'
 import { ProductLoading } from './layout.js'
 import { ProductScrollbar } from './scroll.js'
 
@@ -197,7 +199,7 @@ export function ProductSuggestions<T extends ProductSuggestionItem>(props: {
   const status = (): string => {
     if (props.state.status === 'loading') return 'Loading suggestions...'
     if (props.state.status === 'empty') return 'No suggestions.'
-    if (props.state.status === 'error') return `Suggestions unavailable: ${props.state.message}`
+    if (props.state.status === 'error') return props.state.message
     const count = props.state.items.length
     const summary = `${count} ${count === 1 ? 'suggestion' : 'suggestions'} available.`
     const item = props.state.items[props.interaction.activeIndex()]
@@ -252,12 +254,16 @@ export function ProductSuggestions<T extends ProductSuggestionItem>(props: {
         <div
           id={props.interaction.statusId}
           class="suggestion-surface-status"
+          data-state={props.state.status}
           role="status"
           aria-live="polite"
           aria-atomic="true"
         >
           <span class="suggestion-surface-announcement">{status()}</span>
-          <Show when={props.state.status === 'loading'} fallback={<span aria-hidden="true">{visibleStatus()}</span>}>
+          <Show when={props.state.status === 'loading'} fallback={<span aria-hidden="true">
+            <Show when={props.state.status === 'error'}><ProductIcon icon={TriangleAlert} /></Show>
+            {visibleStatus()}
+          </span>}>
             <div aria-hidden="true"><ProductLoading label={status()} /></div>
           </Show>
         </div>
