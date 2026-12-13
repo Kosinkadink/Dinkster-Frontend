@@ -6,6 +6,26 @@ test.beforeEach(async ({ page }) => {
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
 })
 
+test('a pressed action keeps its label and place, replaces its icon and refuses a second submission', async ({ page }) => {
+  const region = page.getByRole('region', { name: 'One loading look', exact: true })
+  const action = region.getByRole('button', { name: 'Check again', exact: true })
+  await action.scrollIntoViewIfNeeded()
+  const bounds = await action.boundingBox()
+  await action.click()
+  await action.dispatchEvent('click')
+  await expect(action).toHaveAttribute('aria-busy', 'true')
+  await expect(action).toHaveAttribute('aria-disabled', 'true')
+  await expect(action).toHaveText('Check again')
+  await expect(action.locator('.dinkster-spinner')).toBeVisible()
+  await expect(action.locator('svg')).toHaveCount(0)
+  expect(await action.boundingBox()).toEqual(bounds)
+  await expect(region.getByText('Checks: 1', { exact: true })).toBeVisible()
+  await page.clock.runFor(1000)
+  await expect(action).not.toHaveAttribute('aria-busy', 'true')
+  await expect(action.locator('svg')).toBeVisible()
+  expect(await action.boundingBox()).toEqual(bounds)
+})
+
 test('retry retains its message and position, blocks a second press and clears only on success', async ({ page }) => {
   const region = page.getByRole('region', { name: 'Retry a failed read', exact: true })
   await region.getByRole('button', { name: 'Fail read', exact: true }).click()
@@ -110,7 +130,7 @@ test('a slow page waits 200ms to show loading and holds it until 500ms', async (
   await page.clock.runFor(199)
   await expect(section.getByRole('status')).toHaveCount(0)
   await page.clock.runFor(1)
-  await expect(section.getByRole('status')).toHaveText('Loading account')
+  await expect(section.getByRole('status')).toHaveText('Loading account...')
   await expect(summary.getByRole('status')).toHaveCount(0)
   await expect(
     summary.getByText('Alex Morgan uses alex@example.test.'),

@@ -6,6 +6,66 @@ const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, {
 
 const catalogTest = test.extend({ widgetDocument: false })
 
+catalogTest('file rows follow two wired file rows and live source changes without replacing dormant files', async ({ page }) => {
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await mockProjectPacks(page)
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'file-row-chain', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.goto('/?dinksterTheme=dark')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'FileRow', displayName: 'File row', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+          widget: { widgetType: 'ASSET', options: { kind: 'media/image' } } },
+        { kind: 'output', id: 'pixels', type: { kind: 'concrete', name: 'ASSET' } },
+      ],
+    }])
+    const file = (name: string, hex: string) => ({ digest: `blake3:${hex.repeat(64)}`, name,
+      size: 42, mediaType: 'image/png', virtualPath: `mounts/pictures/${name}` })
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'file-row-chain', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Files', nodes: {
+        source: { id: 'source', type: 'FileRow', values: { file: file('chosen.png', 'a') } },
+        middle: { id: 'middle', type: 'FileRow', values: { file: file('middle.png', 'b') } },
+        target: { id: 'target', type: 'FileRow', values: { file: file('target.png', 'c') } },
+        ordinary: { id: 'ordinary', type: 'FileRow', values: { file: file('ordinary.png', 'd') } },
+      }, links: {
+        first: { id: 'first', from: { node: 'source', tap: 'file' }, to: { node: 'middle', port: 'file' } },
+        second: { id: 'second', from: { node: 'middle', tap: 'file' }, to: { node: 'target', port: 'file' } },
+        pixels: { id: 'pixels', from: { node: 'source', port: 'pixels' }, to: { node: 'ordinary', port: 'file' } },
+      }, nets: {}, reroutes: {}, nextOrdinal: 4 } },
+      view: { graphs: { g0: { nodes: Object.fromEntries(['source', 'middle', 'target', 'ordinary']
+        .map((id, index) => [id, { position: { x: 40 + index * 320, y: 100 } }])) } } },
+    }, 'Wired files')
+  })
+  const fields = () => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    return ['middle', 'target', 'ordinary'].map((id) => {
+      const node = renderer.getScene().nodes.find((node) => node.id === id)
+      const row = node?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'file')
+      if (!node || !row || row.kind !== 'widget') return null
+      const state = (renderer as any).widgetPaintState(node, row)
+      return { stored: state.value, arriving: state.companion?.value, connected: state.connected }
+    })
+  })
+  const file = (name: string, hex: string) => ({ digest: `blake3:${hex.repeat(64)}`, name,
+    size: 42, mediaType: 'image/png', virtualPath: `mounts/pictures/${name}` })
+  const expected = (arriving: ReturnType<typeof file>) => [
+    { stored: file('middle.png', 'b'), arriving, connected: true },
+    { stored: file('target.png', 'c'), arriving, connected: true },
+    { stored: file('ordinary.png', 'd'), arriving: undefined, connected: true },
+  ]
+  await expect.poll(fields).toEqual(expected(file('chosen.png', 'a')))
+  await page.evaluate((value) => window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'node.setValue',
+    params: { graphId: 'g0', nodeId: 'source', inputId: 'file', value },
+  }), file('changed.png', 'e'))
+  await expect.poll(fields).toEqual(expected(file('changed.png', 'e')))
+})
+
 catalogTest('a value preview follows every drag and resize frame, including release', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))

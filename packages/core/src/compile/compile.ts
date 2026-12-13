@@ -263,6 +263,8 @@ export function documentPrimitiveResolver(
         ...(base.typeDisplayNames === undefined ? {} : { typeDisplayNames: base.typeDisplayNames }),
         ...(base.typeAcceptance === undefined ? {} : { typeAcceptance: base.typeAcceptance }),
       })
+      // A resolver already made for this document answers for its subgraph types itself; the wrapper must not take that over.
+      if (resolverDocuments.get(base) === doc) resolverDocuments.set(recording, doc)
       const consumers = query(recording, typeSolver)
       if (kept.length >= 4) kept.shift()
       kept.push({ root: doc.root, occurrenceTopologies: doc.occurrenceTopologies, occurrenceListCounts: doc.occurrenceListCounts, locale, types,
@@ -270,7 +272,7 @@ export function documentPrimitiveResolver(
       return consumers
     }
     if (comparingFedFields && uncounted(() => JSON.stringify(query(base))) !== JSON.stringify(entry.consumers)) {
-      throw new Error('Kept fed fields differ from a fresh walk')
+      throw new Error('The kept fields primitives feed differ from a fresh walk: a graph was edited in place, or the walk read something its keep does not name')
     }
     return entry.consumers
   }
