@@ -55,7 +55,7 @@ test('canvas list retries stay compact and warnings align with the first text li
       return {
         width: button.width, height: button.height, lines: (box.height - padding * 2) / line,
         iconOffset: icon.y + icon.height / 2 - firstLine,
-        buttonOffset: button.y + button.height / 2 - firstLine,
+        buttonOffset: button.y + button.height / 2 - (box.y + box.height / 2),
         buttonTop: button.y - element.getBoundingClientRect().y,
       }
     })
@@ -68,7 +68,7 @@ test('canvas list retries stay compact and warnings align with the first text li
   }
 })
 
-test('project header failures align the icon and retry with the first line at narrow and wide widths', async ({ page }) => {
+test('project header failures align the icon with the first line and center retry on all lines', async ({ page }) => {
   const result = await build({
     configFile: false, logLevel: 'error', plugins: [solid()],
     build: { write: false, lib: {
@@ -102,7 +102,7 @@ test('project header failures align the icon and retry with the first line at na
       const retry = element.querySelector('button')!.getBoundingClientRect()
       const next = element.closest('header')!.nextElementSibling!.getBoundingClientRect()
       return { lines: lines.length, iconOffset: icon.y + icon.height / 2 - center,
-        retryOffset: retry.y + retry.height / 2 - center,
+        retryOffset: retry.y + retry.height / 2 - (first.y + lines.at(-1)!.bottom) / 2,
         bottom: Math.max(retry.bottom, lines.at(-1)!.bottom), next: next.top }
     })
     expect(measured.lines).toBe(width === 256 ? 2 : 1)

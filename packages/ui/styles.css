@@ -681,7 +681,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-inline-problem[data-empty] { visibility: hidden; min-height: var(--dinkster-type-body-line); }
 .dinkster-inline-problem > .dinkster-icon { flex: none; width: 1em; height: 1em; }
 .dinkster-inline-problem > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dinkster-inline-problem > .dinkster-button { flex: none; }
+.dinkster-inline-problem > .dinkster-button { flex: none; align-self: center; }
 .dinkster-inline-problem > .dinkster-button[data-retry] > :is(.dinkster-icon, .dinkster-spinner) { width: 12px; height: 12px; }
 .dinkster-folder-choice-slot { display: inline-flex; align-items: center; min-height: var(--dinkster-control-compact-height); min-width: 0; }
 .dinkster-field-slot { display: flex; align-items: center; min-height: var(--dinkster-input-primary-height); min-width: 0; }
@@ -1672,7 +1672,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-repeat-choice-mark { flex: none; }
 .dinkster-canvas-list-status { display: flex; align-items: start; gap: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); margin: 0; padding: var(--dinkster-space-4) calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2 + var(--dinkster-border-width)); color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 .dinkster-canvas-list-status > :is(.dinkster-canvas-list-glyph, .dinkster-canvas-list-spinner) { margin-top: calc((var(--dinkster-input-canvas-height) - var(--dinkster-space-12)) / 2); }
-.dinkster-canvas-list-status > .dinkster-button[data-retry] { width: var(--dinkster-input-canvas-height); height: var(--dinkster-input-canvas-height); min-height: 0; }
+.dinkster-canvas-list-status > .dinkster-button[data-retry] { align-self: center; width: var(--dinkster-input-canvas-height); height: var(--dinkster-input-canvas-height); min-height: 0; }
 .dinkster-canvas-list-status > .dinkster-button[data-retry] > :is(.dinkster-icon, .dinkster-spinner) { width: 14px; height: 14px; }
 .dinkster-canvas-list > .dinkster-canvas-list-status { box-sizing: border-box; width: max-content; min-width: 100%; max-width: 100%; white-space: normal; }
 .dinkster-canvas-list-status[data-tone='warning'] .dinkster-canvas-list-glyph { color: var(--dinkster-warning-foreground); }
