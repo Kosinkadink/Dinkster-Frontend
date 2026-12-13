@@ -376,16 +376,14 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           ),
         })}
         messages={noteLine === undefined ? undefined : automatic?.().kept === 'stale'
-          ? <CanvasSidePart problem={noteLine} />
+          ? <CanvasSidePart problem={<>
+              {noteLine}
+              {inRow.retryAutomatic !== undefined && automatic()?.call !== undefined
+                ? <ProductRetryButton pending={retryValue() !== undefined} onClick={retryAutomatic} />
+                : null}
+            </>} />
           : <p class="dinkster-canvas-side-note">{noteLine}</p>}
-        facts={[
-          ...facts,
-          ...(inRow.retryAutomatic === undefined ? [] : [{
-            key: '',
-            hidden: !emptied() || automatic?.().kept !== 'stale' || automatic()?.call === undefined,
-            value: <ProductRetryButton iconOnly pending={retryValue() !== undefined} onClick={retryAutomatic} />,
-          }]),
-        ]}
+        facts={facts}
         {...(result === undefined ? {} : { result })}
         {...(line === undefined ? {} : { problem: line, problemId })}
         {...(keptNote === undefined ? {} : { note: keptNote })}
@@ -473,6 +471,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         zoomed={placement().rowScale > 1}
         place={placement().place}
         sideTop={placement().sideTop}
+        sideFullWidth={automatic !== undefined && inRow.retryAutomatic !== undefined}
         {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
         {...(placement().sideMaxWidth === undefined ? {} : { sideMaxWidth: placement().sideMaxWidth! })}
         {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}

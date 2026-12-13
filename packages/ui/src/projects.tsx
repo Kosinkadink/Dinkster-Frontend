@@ -487,7 +487,7 @@ export function ProductPath(props: { value: string; tooltip?: string; copy?: () 
         <ProductPointerChoice id={id} anchor={anchor} aria-label={props.value} data-path=""
           onDismiss={() => { setOpen(false); anchor.focus({ preventScroll: true }) }}
           message={<ProductFullPath value={props.value} />}
-          action={<ProductCopyButton fill="outline" checkOnSuccess disabled={props.disabled} copy={() => props.copy ? props.copy() : copyText(props.value)} />} />
+          action={<ProductCopyButton fill="outline" disabled={props.disabled} copy={() => props.copy ? props.copy() : copyText(props.value)} />} />
       </Show>
     </span>
   </Show>
