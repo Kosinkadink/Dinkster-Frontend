@@ -375,7 +375,7 @@ test('node color menu tints the selected nodes and Default clears in one undo st
   const before = await revision(page)
   await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
   await openSubmenu(page, 'core.node.color')
-  await expect(menuItem(page, 'core.node.color.default')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.node.color.default')).toHaveAttribute('data-checked', '')
   await menuItem(page, 'core.node.color.blue').click()
   await expect.poll(() => revision(page)).toBe(before + 1)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
@@ -384,7 +384,7 @@ test('node color menu tints the selected nodes and Default clears in one undo st
 
   await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
   await openSubmenu(page, 'core.node.color')
-  await expect(menuItem(page, 'core.node.color.blue')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.node.color.blue')).toHaveAttribute('data-checked', '')
   await menuItem(page, 'core.node.color.default').click()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.id === 'n0' || node.id === 'n1')

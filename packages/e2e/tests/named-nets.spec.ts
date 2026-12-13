@@ -948,7 +948,7 @@ test('per-net wires are shown or hidden and display changes are undoable', async
   // A fresh net shows wires; there are exactly two choices.
   await page.mouse.click(...xy(await netLinkPoint(page, 'net100:0')), { button: 'right' })
   await menuItem(page, 'core.net.display').hover()
-  await expect(menuItem(page, 'core.net.display.noodle')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.net.display.noodle')).toHaveAttribute('data-checked', '')
   await expect(menuItem(page, 'core.net.display.noodle')).toHaveText('Show wires')
   await expect(menuItem(page, 'core.net.display.tags')).toHaveText('Hide wires')
   await expect(menuItem(page, 'core.net.display.guide')).toHaveCount(0)
@@ -966,8 +966,8 @@ test('per-net wires are shown or hidden and display changes are undoable', async
   // The hidden choice stays checked when opened from an end.
   await page.mouse.click(...xy(await stubPoint(page, 'p0')), { button: 'right' })
   await menuItem(page, 'core.net.display').hover()
-  await expect(menuItem(page, 'core.net.display.tags')).toHaveClass(/checked/)
-  await expect(menuItem(page, 'core.net.display.noodle')).not.toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.net.display.tags')).toHaveAttribute('data-checked', '')
+  await expect(menuItem(page, 'core.net.display.noodle')).not.toHaveAttribute('data-checked', '')
   await page.keyboard.press('Escape')
   await expect(menu(page)).not.toBeVisible()
 
