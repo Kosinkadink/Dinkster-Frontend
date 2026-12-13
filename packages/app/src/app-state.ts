@@ -108,6 +108,7 @@ import {
   stampEnvironment,
   t,
   importLitegraphAsync,
+  INCOMPLETE_IMPORT_EXT_KEY,
   type ImportLitegraphResult,
   type ComfyTranslation,
   isExecutionEvent,
@@ -314,7 +315,7 @@ import { PanelRegistry, type PanelDescriptor } from './panels.js'
 import { isObsoleteLayoutDiagnostic, isRepeatOutputTypeProblem, resolveNodeOccurrence } from './problem-display.js'
 import { problemWireRemoval } from './problem-box.js'
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from './list-input-repairs.js'
-import { extractInvocation, layoutImportedRepeat, layoutImportedRepeatHelpers, repeatExtractInvocation } from './subgraph-lifecycle.js'
+import { extractInvocation, importedRepeatGeometry, repeatExtractInvocation } from './subgraph-lifecycle.js'
 import { ShellLayout } from './shell-layout.js'
 import { pollSupervisor } from './supervisor-poll.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from './settings.js'
@@ -4627,6 +4628,7 @@ export class AppState {
         if (kept !== undefined) this.keptNumberFixes.set(session, new Map(kept))
         const deferred = this.deferredImportedRecoveries.get(tab.store)
         if (deferred !== undefined) this.deferredImportedRecoveries.set(session, deferred)
+        if (this.incompleteImportSessions.has(tab.store)) this.incompleteImportSessions.add(session)
       }
       const current = live
       const backend = this.backendForTab(current)
@@ -7186,6 +7188,7 @@ export class AppState {
   }
 
   readonly pendingImports = createSignal<ReadonlySet<DocumentSession>>(new Set())
+  private readonly incompleteImportSessions = new WeakSet<DocumentSession>()
 
   /** Tabs awaiting diagnostics from their target backend's first registry. */
   private readonly schemaDiagnosticsPending = new Set<string>()
@@ -7308,6 +7311,13 @@ export class AppState {
     const unconverted: Diagnostic[] = []
     const converted = new Set<string>()
     const unambiguous = new Set<string>()
+    const importSources = new Set(this.importTranslations(registry, this.backendForTab(tab).comfyTranslations.get())
+      .flatMap((record) => [record.source ?? record.rule.from,
+        ...(isImportRule(record.rule) && record.rule.kind === 'repeat' ? [record.rule.open] : [])]))
+    for (const problem of this.problems.get()) if (problem.owner === tab.id) for (const ref of problem.refs ?? []) {
+      if (ref.graphId !== undefined && ref.nodeId !== undefined && tab.store.doc.graphs[ref.graphId]?.nodes[ref.nodeId] === undefined)
+        converted.add(JSON.stringify([ref.graphId, ref.nodeId]))
+    }
     for (const graph of Object.values(tab.store.doc.graphs)) for (const node of Object.values(graph.nodes)) {
       const metadata = node.ext?.['importer.inputs']
       const imported = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata as JsonObject : undefined
@@ -7347,7 +7357,7 @@ export class AppState {
             nodeType: node.type, nodeName: node.title ?? imported['name'] ?? node.type,
             conversionDecline: unmarked ? { kind: 'unmarkedWidgets' }
               : available > 0 ? { kind: available > 1 ? 'ambiguous' : 'review' }
-              : decline === undefined ? { kind: rules.length === 0
+              : decline === undefined ? { kind: rules.length === 0 && !importSources.has(node.type)
               ? this.backendForTab(tab).comfyTranslationsUnavailable.get() ? 'registryUnavailable' : 'noRule'
               : 'unavailable' }
               : { ...decline, input: typeof label === 'string' ? label : decline.input },
@@ -8538,7 +8548,7 @@ export class AppState {
       }
     }).then((result) => { evaluated = result; if (result.analysis !== undefined) analysis = result.analysis; return result })
     // Capture replay authority in the worker before the shared session stages it.
-    const planned = invocation.command === 'node.drop' || origin === 'input' && store.allocationActor !== undefined
+    const planned = invocation.command === 'node.drop' || invocation.command === 'import.complete' || origin === 'input' && store.allocationActor !== undefined
       ? await evaluate(document, { ...invocation,
         ...(store.allocationActor === undefined ? {} : { actor: store.allocationActor }) }, origin === 'edit').catch((error) => {
         if (!current()) return stale()
@@ -9741,6 +9751,7 @@ export class AppState {
       // Session-keyed caches (sourceDocCache etc.) die with the replaced Tab.
       if (target !== undefined) this.tabTargets.update((targets) => new Map(targets).set(tab.id, target.id))
       if (legacy) this.pendingImports.update((pending) => new Set([...pending, tab.store]))
+      if (legacy && Array.isArray(document.ext?.[INCOMPLETE_IMPORT_EXT_KEY])) this.incompleteImportSessions.add(tab.store)
       batch(() => {
         if (replaceFrozen) {
           const ids = this.pages.tabs().map((candidate) => candidate.id)
@@ -11252,14 +11263,7 @@ export class AppState {
   )
   private nextImportGeometry = 0
 
-  private async importLegacy(json: unknown, registry: SchemaRegistry | undefined, translations: readonly ComfyTranslation[] = [], unavailable = false): Promise<ImportLitegraphResult> {
-    if (!registry) {
-      return {
-        diagnostics: [
-          diag('error', 'import', 'import.registryMissing', 'cannot translate a legacy litegraph workflow before node schemas are loaded'),
-        ],
-      }
-    }
+  private importTranslations(registry: SchemaRegistry, translations: readonly ComfyTranslation[]): readonly ComfyTranslation[] {
     const installed = [...registry.schemas.values()].flatMap((schema): ComfyTranslation[] => {
       const version = schema.pack === undefined ? undefined : registry.packs?.get(schema.pack)?.version
       return [...(schema.replacements ?? []).filter((rule) => !isSameTypeMigration(rule)),
@@ -11270,6 +11274,17 @@ export class AppState {
       }))
     })
     const installedSources = new Set(installed.map((record) => record.rule.from))
+    return [...translations.filter((record) => !installedSources.has(record.source ?? record.rule.from)), ...installed]
+  }
+
+  private async importLegacy(json: unknown, registry: SchemaRegistry | undefined, translations: readonly ComfyTranslation[] = [], unavailable = false): Promise<ImportLitegraphResult> {
+    if (!registry) {
+      return {
+        diagnostics: [
+          diag('error', 'import', 'import.registryMissing', 'cannot translate a legacy litegraph workflow before node schemas are loaded'),
+        ],
+      }
+    }
     const widgets = this.widgetRegistryForTab(undefined)
     const measures = canvasMeasures(() => widgets)
     const seedControllerEnabled = this.settings.get<boolean>('features.seedController.enabled')
@@ -11289,33 +11304,17 @@ export class AppState {
       })) : {}
       return CanvasRenderer.sceneWithBodyRegions(scene, canvas ??= globalThis.document.createElement('canvas'), defaultTokens, {}, outputTexts)
     }
-    const repeatHelpers: { bodyId: string; helpers: string[]; selection: ReturnType<typeof sceneOf>['nodes'] }[] = []
+    const repeatGeometry = importedRepeatGeometry(sceneOf)
     let deadline = performance.now() + 8
     const result = await importLitegraphAsync(async () => {
       if (performance.now() < deadline) return
       await new Promise<void>((resolve) => setTimeout(resolve, 0))
       deadline = performance.now() + 8
-    }, json as JsonObject, registry.resolve, undefined, [
-      ...translations.filter((record) => !installedSources.has(record.source ?? record.rule.from)),
-      ...installed,
-    ], registry.schemas.values(), (before, after, graphId, pair) => {
-      const original = sceneOf(before, graphId).nodes.filter((node) => node.source === undefined)
-      const body = original.filter((node) => pair.nodes.includes(node.id))
-      repeatHelpers.push({ bodyId: after.graphs[graphId]!.nodes[pair.close]!.type.slice(1),
-        selection: body.length > 0 ? body : original.filter((node) => node.id === pair.open),
-        helpers: Object.keys(after.graphs[graphId]!.nodes).filter((id) => id !== pair.close && before.graphs[graphId]!.nodes[id] === undefined) })
-      return layoutImportedRepeat(before, after, graphId, pair, sceneOf)
-    })
+    }, json as JsonObject, registry.resolve, undefined, this.importTranslations(registry, translations), registry.schemas.values(), repeatGeometry.layout)
     let importedDocument = result.document
     if (importedDocument !== undefined) {
       await new Promise<void>((resolve) => setTimeout(resolve, 0))
-      for (const { bodyId, helpers, selection } of repeatHelpers) {
-        // An enclosing loop may move this frame, or refuse the entire nested conversion.
-        for (const [graphId, graph] of Object.entries(importedDocument.graphs)) {
-          const frame = Object.values(graph.nodes).find((node) => node.type === `#${bodyId}`)
-          if (frame !== undefined) importedDocument = layoutImportedRepeatHelpers(importedDocument, graphId, frame.id, helpers, sceneOf, selection)
-        }
-      }
+      importedDocument = repeatGeometry.finish(importedDocument)
       const { boundaryPositionsFor } = this.geometryResolvers(registry.resolve)
       const schemas = new Map([...registry.schemas,
         ...[...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema] as const)])
@@ -11357,6 +11356,14 @@ export class AppState {
       } finally {
         this.importGeometryWorker.release(key)
       }
+    }
+    if (unavailable && importedDocument !== undefined) {
+      const nodes = Object.values(importedDocument.graphs).flatMap((graph) => Object.values(graph.nodes)
+        .filter((node) => !node.virtual && !node.type.startsWith('#') && registry.resolve(node.type)?.type !== node.type &&
+          node.ext?.['importer.comfyTranslation'] === undefined)
+        .map((node) => [graph.id, node.id, node.type]))
+      if (nodes.length > 0) importedDocument = { ...importedDocument,
+        ext: { ...importedDocument.ext, [INCOMPLETE_IMPORT_EXT_KEY]: nodes } }
     }
     const imported = { ...result, ...(importedDocument === undefined ? {} : { document: importedDocument }),
       diagnostics: result.diagnostics.filter((entry) => entry.code !== 'replace.case.warning') }
@@ -11744,6 +11751,33 @@ export class AppState {
       if (!current()) return
       backend.comfyTranslations.set(translations)
       backend.comfyTranslationsUnavailable.set(false)
+      for (const tab of this.tabs.get()) {
+        if (this.backendForTab(tab) !== backend || isReadOnlyTab(tab)) continue
+        await this.pendingSchemaProcessing.get(tab.id)
+        while (current() && this.tabs.get().includes(tab) && this.incompleteImportSessions.has(tab.store)) {
+          const registry = this.registryForTab(tab)
+          if (registry === undefined || this.workflowCatalogPending(tab)) break
+          const store = tab.store
+          const before = store.doc
+          const invocation: CommandInvocation = { command: 'import.complete', params: JSON.parse(JSON.stringify({
+            translations: this.importTranslations(registry, translations), schemas: [...registry.schemas.values()],
+            typeAcceptance: registry.resolve.typeAcceptance?.(),
+          })) as Json }
+          const prepared = await this.prepareEditInBackground(tab, invocation, 'automatic')
+          if (!current()) return
+          const outcome = prepared.ok ? prepared.commit() : prepared
+          if (!outcome.ok && outcome.diagnostics.length > 0 && outcome.diagnostics.every((entry) => entry.code === 'command.candidate.stale')) continue
+          if (outcome.ok) {
+            this.incompleteImportSessions.delete(store)
+            const adjustments = Object.values(before.graphs).flatMap((graph) => Object.values(graph.nodes)
+              .filter((node) => outcome.doc.graphs[graph.id]?.nodes[node.id]?.type !== node.type)
+              .map((node): Adjustment => ({ kind: 'replaced', graphId: graph.id, nodeId: node.id,
+                node: node.title ?? node.type, count: 1, details: [] })))
+            this.reportAdjustments(tab, outcome, adjustments)
+          } else this.reportProblems(tab.id, outcome.diagnostics)
+          break
+        }
+      }
       for (const tab of this.tabs.get()) {
         if (this.backendForTab(tab) !== backend || isReadOnlyTab(tab)) continue
         const deferred = this.deferredImportedRecoveries.get(tab.store)
