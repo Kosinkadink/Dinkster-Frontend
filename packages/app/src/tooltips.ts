@@ -1,5 +1,5 @@
 import { defaultTokens, presentedType, type PinLayout } from '@dinkster/canvas'
-import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
+import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, formatWidgetDisplayValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
 import { wireDescription } from './wire-description.js'
 import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, RegionOutputMetadata, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
@@ -305,7 +305,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const incomingValue = t.companion?.value ?? value
     const readout = (value: Json): readonly string[] =>
       isNumberWidget(row.spec)
-        ? [formatReadOnlyWidgetValue(value, row.spec)]
+        ? [formatWidgetDisplayValue(value, row.spec)]
         : context.widgetReadout?.(row, value) ?? [formatReadOnlyWidgetValue(value, row.spec)]
     const incomingReadout = absence === undefined
       ? saveTarget && !t.connected && t.destination !== undefined ? [t.destination] : readout(incomingValue) : [absence]
