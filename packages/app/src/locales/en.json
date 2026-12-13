@@ -1598,7 +1598,7 @@
   "collection.group.expand": "Expand {count} grouped runs",
   "collection.group.runsIn": "Runs in {title}",
   "collection.date.today": "today, {time}",
-  "runs.openedFrom": "Run from {date}",
+  "runs.openedFrom": "Run, {date}",
   "collection.mode.grid": "Grid view",
   "collection.mode.list": "List view",
   "collection.result.ariaLabel": "{source} results",
