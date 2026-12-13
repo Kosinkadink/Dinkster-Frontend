@@ -65,6 +65,12 @@ export function mount() {
             Sign-in timed out. Sign in again.
           </ProductNotice>
         </section>
+        <section id="detail-dismiss">
+          <h2>Warning with a separate detail</h2>
+          <ProductNotice tone="warning" detail="Choose another folder." onDismiss={() => {}}>
+            Folder unavailable.
+          </ProductNotice>
+        </section>
         <section id="panel">
           <h2>Shared panel warning</h2>
           <ProductPanelMessage tone="warning" message={copy} />

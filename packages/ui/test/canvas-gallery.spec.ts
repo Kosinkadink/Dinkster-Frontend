@@ -103,7 +103,7 @@ test('warning messages keep their icons beside the first line with and without a
     }
     throw new Error(`No warning text in ${section.id}`)
   }))
-  expect(offsets).toHaveLength(11)
+  expect(offsets).toHaveLength(12)
   for (const { id, offset } of offsets) expect(Math.abs(offset), id).toBeLessThan(1)
 })
 
