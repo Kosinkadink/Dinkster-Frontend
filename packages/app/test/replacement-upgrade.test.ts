@@ -141,6 +141,57 @@ describe('native open-time replacement', () => {
     expect(ambiguous.store.doc.graphs.g0!.nodes.n1!.type).toBe('AmbiguousSource')
   })
 
+  it('retries conversion rules in place without reopening the workflow or resetting personal edits', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+      Current: { body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] } }] },
+    } }))
+    backend.comfyTranslationsUnavailable.set(true)
+    expect(await app.openDocument({ nodes: [
+      { id: 1, type: 'OldAmount', title: 'First amount', pos: [100, 120], widgets_values: { oldAmount: 17 } },
+      { id: 2, type: 'OldAmount', title: 'Second amount', pos: [400, 120], widgets_values: { oldAmount: 29 } },
+      { id: 3, type: 'NoRule', title: 'Keep this', pos: [700, 120], widgets_values: { other: 41 } },
+      { id: 4, type: 'OldAmount', title: 'Keep undecoded values', pos: [1000, 120], widgets_values: [61] },
+    ], links: [] }, 'Retry rules')).toEqual([])
+    const tab = app.activeTab()!
+    expect(tab.store.dispatch({ command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'n1', inputId: 'oldAmount', value: 53,
+    } }).ok).toBe(true)
+    const before = tab.store.doc
+    const fetch = vi.spyOn(backend.connection, 'fetchComfyTranslations').mockRejectedValueOnce(new Error('offline'))
+    await app.retryComfyTranslations(backend)
+    expect(tab.store.doc).toBe(before)
+    expect(backend.comfyTranslationsUnavailable.get()).toBe(true)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    fetch.mockImplementationOnce(async () => { await gate; return [{ schema: backend.registry.get()!.resolve('Current')!,
+      rule: { from: 'OldAmount', cases: [{ to: 'Current', inputs: { amount: { kind: 'copy', input: 'oldAmount' } } }] },
+    }] })
+    const pending = app.retryComfyTranslations(backend)
+    expect(backend.comfyTranslationsLoading.get()).toBe(true)
+    await app.retryComfyTranslations(backend)
+    expect(tab.store.dispatch({ command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'n1', inputId: 'oldAmount', value: 67,
+    } }).ok).toBe(true)
+    const edited = tab.store.doc
+    release()
+    await pending
+    await app.settleWorkflow(tab)
+    expect(app.activeTab()).toBe(tab)
+    expect(tab.store.doc.graphs.g0!.nodes.n1).toMatchObject({ type: 'Current', title: 'First amount', values: { amount: 67 } })
+    expect(tab.store.doc.graphs.g0!.nodes.n2).toMatchObject({ type: 'Current', title: 'Second amount', values: { amount: 29 } })
+    expect(tab.store.doc.graphs.g0!.nodes.n3).toEqual(before.graphs.g0!.nodes.n3)
+    expect(tab.store.doc.graphs.g0!.nodes.n4).toEqual(before.graphs.g0!.nodes.n4)
+    expect(tab.store.doc.view).toEqual(before.view)
+    expect(app.problems.get().filter((entry) => entry.owner === tab.id && entry.code === 'schema.unresolvedType')
+      .map((entry) => entry.refs?.[0]?.nodeId)).toEqual(['n3', 'n4'])
+    expect(backend.comfyTranslationsLoading.get()).toBe(false)
+    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes).toEqual(edited.graphs.g0!.nodes)
+    await app.settleWorkflow(tab)
+    expect(tab.store.doc.graphs.g0!.nodes).toEqual(edited.graphs.g0!.nodes)
+  })
+
   it.each([false, true, 'pending', 'preparation'] as const)('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {
     const backend = app.backends.get()[0]!
     const catalog = { ...payload, packs: {
