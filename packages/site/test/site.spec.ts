@@ -722,6 +722,28 @@ test('Cancel leaves a form without committing and Enter submits the main action 
     page.evaluate(() => (window as unknown as { actions: string[] }).actions),
   ).toEqual(['Create key'])
   await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
+
+  const providerOnly = structuredClone(model)
+  providerOnly.screen.blocks = [
+    { t: 'h1', text: 'Confirm your identity' },
+    { t: 'p', text: 'Continue with a provider to confirm your identity.' },
+    {
+      t: 'provider', provider: 'google', text: 'Continue with Google',
+      href: '/auth/google',
+    },
+    { t: 'link', text: 'Cancel', href: '/account/api-keys' },
+  ]
+  await open(page, providerOnly)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect(
+    await page.evaluate(() => (window as unknown as { actions: string[] }).actions),
+  ).toEqual(['Cancel'])
+  await open(page, providerOnly)
+  await page.getByRole('button', { name: 'Continue with Google' }).click()
+  expect(
+    await page.evaluate(() => (window as unknown as { actions: string[] }).actions),
+  ).toEqual(['Continue with Google'])
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
 })
 
 test('nested fields keep their baseline and focus; submitting ignores a hidden parent group', async ({
