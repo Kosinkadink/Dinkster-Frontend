@@ -249,7 +249,7 @@ it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop
   const [download, setDownload] = createSignal<NonNullable<VideoNodePreview['download']>>()
   const dispose = render(() => <>
     <VideoPreview media={media} preferences={{ autoplay: false, muted: true, loop: true }} onDownload={setDownload} />
-    {download() && <PreviewDownload class="heading-download" download={download()!} label="Download" />}
+    {download() && <PreviewDownload testId="heading-download" download={download()!} label="Download" />}
   </>, root)
   disposers.push(dispose)
   try {
@@ -257,7 +257,7 @@ it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop
       root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
       await vi.waitFor(() => expect(root.querySelector('.video-preview-frame')).not.toBeNull())
     }
-    const link = root.querySelector<HTMLAnchorElement>('.heading-download')!
+    const link = root.querySelector<HTMLAnchorElement>('[data-testid="heading-download"]')!
     expect(link.href).toBe(kind === 'frame' ? 'blob:indexed-frame' : 'blob:video')
     expect(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(false)
     await vi.waitFor(() => expect(saveFile).toHaveBeenCalledOnce())
