@@ -261,6 +261,11 @@ test('two cached runs collapse into one expandable no-op history row', async ({ 
   expect(cleared.ok).toBe(true)
   await expect.poll(async () =>
     (await durableRecords()).filter((record) => record.sourceDocument === sourceDocument).length).toBe(0)
+  // Grouping requires the same submitted document revision. The first
+  // decoded preview persists its size, so finish that edit before both runs.
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0?.nodes.grad?.size !== undefined,
+  )).toBe(true)
   const firstJob = await queueAndComplete(page)
   const secondJob = await queueAndComplete(page)
   await expect.poll(async () => {
