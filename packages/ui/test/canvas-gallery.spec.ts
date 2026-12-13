@@ -269,12 +269,17 @@ test('Field names use the unused room before their drawn values', async ({ page 
       await expect(input).toHaveValue(value)
       const geometry = await input.evaluate((element) => {
         const row = element.closest('.dinkster-canvas-field-row')!.getBoundingClientRect()
-        const name = element.parentElement!.querySelector('.dinkster-canvas-field-label')!.getBoundingClientRect()
+        const label = element.parentElement!.querySelector('.dinkster-canvas-field-label')!
+        const name = label.getBoundingClientRect()
+        const text = document.createRange()
+        text.selectNodeContents(label)
         const value = element.getBoundingClientRect()
         return { nameLeft: name.left - row.left, gap: value.left - name.right, right: row.right - value.right,
+          nameRoom: name.right - parseFloat(getComputedStyle(label).paddingRight) - text.getBoundingClientRect().right,
           scrolls: element.scrollWidth > element.clientWidth }
       })
       expect(geometry.nameLeft).toBeGreaterThanOrEqual(0)
+      expect(geometry.nameRoom).toBeGreaterThanOrEqual(0)
       expect(geometry.gap).toBeGreaterThanOrEqual(0)
       expect(geometry.right).toBeGreaterThanOrEqual(0)
       expect(geometry.scrolls).toBe(value.length > 1)
