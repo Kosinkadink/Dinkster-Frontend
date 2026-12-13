@@ -139,6 +139,7 @@ test('one undo reverts a selector switch atomically', async ({ page }) => {
   await page.keyboard.press('Control+z')
   // Selection AND the derived rows revert together in a single step.
   expect(await selectedOf(page)).not.toBe('crop')
+  await expect.poll(async () => (await rowIds(page)).some((id) => id.includes('width'))).toBe(true)
   const ids = await rowIds(page)
   expect(ids.some((id) => id.includes('width'))).toBe(true)
   expect(ids.some((id) => id.includes('ratio'))).toBe(false)

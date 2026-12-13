@@ -16,11 +16,14 @@ import {
   type JSX,
 } from 'solid-js'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import Copy from 'lucide-solid/icons/copy'
 import Info from 'lucide-solid/icons/info'
 import Plus from 'lucide-solid/icons/plus'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { ProductButton, ProductIcon, ProductTextInput } from './controls.js'
-import { ProductProgress } from './messages.js'
+import { ProductPointerChoice, ProductProgress } from './messages.js'
+import { ProductCopyButton } from './account.js'
+import { copyText } from './clipboard.js'
 import { ProductScrollbar } from './scroll.js'
 
 /** One project in the projects page's list. */
@@ -460,8 +463,30 @@ export interface ProductProjectFact {
 let pathTextContext: CanvasRenderingContext2D | null | undefined
 let pathFontsReady: Promise<FontFaceSet> | undefined
 
-/** A selectable path keeps its final folder visible and reveals the full value when clipped. */
+/** A read-only path opens its full value without replacing the shortened label. */
 export function ProductPath(props: { value: string; tooltip?: string }) {
+  const [open, setOpen] = createSignal(false)
+  const id = createUniqueId()
+  let anchor!: HTMLButtonElement
+  return <Show when={props.tooltip === undefined} fallback={<ProductPathText {...props} />}>
+    <span class="dinkster-path-field">
+      <ProductButton ref={anchor} aria-haspopup="dialog" aria-expanded={open()} aria-controls={open() ? id : undefined}
+        onClick={() => setOpen(!open())}>
+        <ProductPathText value={props.value} passive />
+        <ProductIcon icon={Copy} />
+      </ProductButton>
+      <Show when={open()}>
+        <ProductPointerChoice id={id} anchor={anchor} aria-label={props.value} data-path=""
+          onDismiss={() => { setOpen(false); anchor.focus({ preventScroll: true }) }}
+          message={<code class="dinkster-path-full"><For each={props.value.match(/[^/\\]*[/\\]|[^/\\]+$/g)}>{(part) => <><span class="dinkster-path-component">{part}</span><wbr /></>}</For></code>}
+          action={<ProductCopyButton checkOnSuccess copy={() => copyText(props.value)} />} />
+      </Show>
+    </span>
+  </Show>
+}
+
+/** Editable overlays and filename-only labels keep their existing selectable text presentation. */
+function ProductPathText(props: { value: string; tooltip?: string; passive?: boolean }) {
   let path!: HTMLElement
   let available = 0
   const [displayed, setDisplayed] = createSignal(props.value)
@@ -541,8 +566,8 @@ export function ProductPath(props: { value: string; tooltip?: string }) {
     <code
       ref={path}
       class="dinkster-path"
-      tabIndex={shortened() || props.tooltip !== undefined ? 0 : undefined}
-      data-tooltip-label={props.tooltip ?? (shortened() ? props.value : undefined)}
+      tabIndex={!props.passive && (shortened() || props.tooltip !== undefined) ? 0 : undefined}
+      data-tooltip-label={props.passive ? undefined : props.tooltip ?? (shortened() ? props.value : undefined)}
       data-tooltip-path=""
       onCopy={(event) => {
         if (!event.clipboardData) return
@@ -563,7 +588,7 @@ export function ProductPathInput(props: Omit<ComponentProps<typeof ProductTextIn
     <span class="dinkster-path-input" data-filled={local.value ? '' : undefined}>
       <ProductTextInput {...input} value={local.value} data-tooltip-label={local.value || undefined} data-tooltip-path="" />
       <span class="dinkster-path-input-display" aria-hidden="true" inert>
-        <ProductPath value={local.value} />
+        <ProductPathText value={local.value} />
       </span>
     </span>
   )

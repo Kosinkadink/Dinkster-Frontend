@@ -2,6 +2,7 @@ import {
   For,
   Show,
   batch,
+  children,
   createEffect,
   createMemo,
   createSelector,
@@ -299,6 +300,8 @@ export function ProductSearch(props: {
   inputRef?: (element: HTMLInputElement) => void
   testId?: string
 }) {
+  // Resolve JSX under the component owner before keyboard handlers read it.
+  const noticeContent = children(() => props.notice)
   const [groups, setGroups] = createStore<ProductSearchGroup[]>([])
   // Provider completions must not detach a result between pointer down and click.
   createEffect(() => setGroups(reconcile([...props.groups], { key: 'key' })))
@@ -330,7 +333,7 @@ export function ProductSearch(props: {
     const row = currentRow()
     const count = rows().filter((item) => (item.kind ?? 'result') === 'result').length
     return row === undefined
-      ? props.notice === undefined ? props.empty?.title ?? '' : ''
+      ? noticeContent() === undefined ? props.empty?.title ?? '' : ''
       : `${count} results. ${row.title}.`
   }
   const stepKind = (step: 1 | -1): boolean => {
@@ -355,7 +358,7 @@ export function ProductSearch(props: {
       const key = current()
       if (key !== undefined) props.onActivate(key)
     } else if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      if (props.notice === undefined && stepKind(event.shiftKey ? -1 : 1)) event.preventDefault()
+      if (noticeContent() === undefined && stepKind(event.shiftKey ? -1 : 1)) event.preventDefault()
     } else if (event.key === 'Escape' && props.onClose !== undefined) {
       event.preventDefault()
       event.stopPropagation()
@@ -691,7 +694,7 @@ export function ProductSearch(props: {
         </Show>
         <div class="dinkster-search-body">
           <div ref={resultsPanel} class="dinkster-search-results">
-          <Show when={props.notice}>{(notice) => <div class="dinkster-search-notice">{notice()}</div>}</Show>
+          <Show when={noticeContent()}>{(notice) => <div class="dinkster-search-notice">{notice()}</div>}</Show>
           <div
             ref={list}
             id={listId}
@@ -742,7 +745,7 @@ export function ProductSearch(props: {
             </For>
           </div>
           <ProductScrollbar target={() => list} />
-          <Show when={keys().length === 0 && props.notice === undefined && props.empty}>
+          <Show when={keys().length === 0 && noticeContent() === undefined && props.empty}>
             {(empty) => (
               <div class="dinkster-search-empty">
                 <p class="dinkster-search-empty-title">{empty().title}</p>

@@ -131,13 +131,6 @@
   cursor: pointer;
 }
 
-.lens-button[aria-pressed='true'],
-.view-toggle-button[aria-pressed='true'] {
-  background: var(--dinkster-interaction-selected);
-  color: var(--dinkster-text-primary);
-  border-color: var(--dinkster-border-strong);
-}
-
 .lens-button:disabled,
 .view-toggle-button:disabled {
   opacity: var(--dinkster-interaction-disabled-opacity);

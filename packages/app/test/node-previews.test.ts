@@ -53,6 +53,24 @@ const outputImage = (name: string) => ({
   meta: { digest: `blake3:${'d'.repeat(64)}`, mediaType: 'image/png', name },
 })
 
+it('leaves an uncomputable before-run trim empty instead of marking its source unavailable', async () => {
+  const l = createPreviewLoader({
+    assetUrlForExecution: () => '/asset',
+    assetUrlForInput: () => '/asset',
+    inputFileFacts: async () => ({ width: 320, height: 180, frames: 12, fps: 40 / 7, duration: 2.1, unevenFrames: 11 }),
+    onDecoded: () => {},
+  })
+  try {
+    const source = l.inputAssetSource!('video', 'video/mp4', 'video', [
+      { kind: 'trim', unit: 'time', start: 0.35, length: 0.74 },
+    ])!
+    l.resolve(source)
+    await flush()
+    expect(l.resolve(source)).toEqual({ kind: 'video' })
+    expect(l.unavailable!(source)).toBe(false)
+  } finally { l.dispose() }
+})
+
 describe('sourceFor', () => {
 
   it('latest frame wins among matching occurrences; non-binary payloads are skipped', () => {

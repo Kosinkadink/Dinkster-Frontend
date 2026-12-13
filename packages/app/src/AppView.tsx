@@ -2555,6 +2555,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         </div>
         <div class="app-view-actions">
           <SharedProductButton
+            data-toggle=""
             data-testid="app-view-arrange-toggle"
             aria-pressed={arrange()}
             disabled={frozen() || !activeTab()}
@@ -2588,6 +2589,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           <div class="app-layout-breakpoint-toggle" role="group" aria-label={message('appView.breakpoint.label')}>
             <ProductButton size="compact"
               type="button"
+              data-toggle=""
               data-testid="app-layout-breakpoint-desktop"
               aria-pressed={arrangeBreakpoint() === 'desktop'}
               onPointerDown={preservePortalDraftFocus}
@@ -2595,6 +2597,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             >{message('appView.breakpoint.desktop')}</ProductButton>
             <ProductButton size="compact"
               type="button"
+              data-toggle=""
               data-testid="app-layout-breakpoint-mobile"
               aria-pressed={arrangeBreakpoint() === 'mobile'}
               onPointerDown={preservePortalDraftFocus}
