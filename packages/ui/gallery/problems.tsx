@@ -1,10 +1,12 @@
 import { For, Show, createSignal } from 'solid-js'
 import { ProductButton, ProductProblems, type ProductProblemBlock, ProductScrollbar } from '../src/index.js'
 import Check from 'lucide-solid/icons/check'
+import Play from 'lucide-solid/icons/play'
 
-function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'mixed' | 'empty' | 'many' | 'checking' | 'shared' | 'unknown' | 'storage' | 'restored' | 'missing' }) {
+function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'mixed' | 'empty' | 'many' | 'checking' | 'shared' | 'unknown' | 'storage' | 'restored' | 'missing' | 'partner' }) {
   const [fixed, setFixed] = createSignal<ReadonlySet<string>>(new Set())
   const [lastAction, setLastAction] = createSignal('')
+  const [runRequests, setRunRequests] = createSignal(0)
   const examples = (): readonly ProductProblemBlock[] => [
     {
       key: 'item', title: 'Get item', lines: [{
@@ -34,7 +36,19 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
   }))
   const installing = () => props.state === 'shared' || props.state === 'unknown'
   const recovery = () => props.state === 'storage' || props.state === 'restored' || props.state === 'missing'
-  const blocks = () => recovery() ? [{
+  const blocks = (): readonly ProductProblemBlock[] => props.state === 'partner' ? [{
+    key: 'paid-loop', group: 'stops', title: 'Nano Banana', lines: [{
+      key: 'paid-count', kind: 'error', wrap: true,
+      message: "This loop's length is only known during the run, so the number of paid calls has no limit.",
+      actions: [{ id: 'run-anyway', label: 'Run anyway', icon: Play }],
+    }],
+  }, {
+    key: 'paid-model', group: 'stops', title: 'Seedream 4', lines: [{
+      key: 'paid-selector', kind: 'error', wrap: true,
+      message: "Its model comes from another node's result, so what it would pay for is not known before the run.",
+      actions: [],
+    }],
+  }] : recovery() ? [{
     key: 'recovery', group: 'dinkster', title: '', notice: true, lines: [{
       key: 'recovery', kind: 'warning' as const,
       message: props.state === 'storage'
@@ -72,21 +86,29 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
       </div></Show>}
       onActivate={(block) => setLastAction(`Showing ${block.title}`)}
       onCopyDetails={(block) => { void navigator.clipboard.writeText(JSON.stringify(block)); setLastAction(`Copied ${block.title}`) }}
-      onAction={(_block, line) => { setFixed((current) => new Set([...current, line.key])); if (props.state === 'storage') setLastAction('Saved') }} />
+      onAction={(_block, line, action) => {
+        if (action === 'run-anyway') {
+          setLastAction(`Run requested ${setRunRequests((count) => count + 1)}`)
+          return
+        }
+        setFixed((current) => new Set([...current, line.key]))
+        if (props.state === 'storage') setLastAction('Saved')
+      }} />
     <figcaption class="dinkster-metadata">{props.width === 'compact' ? '300' : '520'} px. {props.state === 'fixable'
       ? 'All problems have a fix.'
       : props.state === 'mixed' ? 'An error without a fix comes first; Fix all is absent.'
         : props.state === 'many' ? '86 problem lines. Scroll inside the group to reach later problems.'
         : props.state === 'checking' ? 'A working line keeps its place without offering another action.'
+        : props.state === 'partner' ? 'A paid-call exception requests one run without changing either problem. This gallery does not start a run.'
         : recovery() ? 'A recovery notice stays readable in full without a node menu.'
         : installing() ? 'The install choice stays below the pack line.' : 'No problems in the workflow.'}
-      <Show when={lastAction()}>{(action) => <span role="status">{action()}</span>}</Show>
+      <Show when={lastAction()}>{(action) => <>{' '}<span role="status">{action()}</span></>}</Show>
     </figcaption>
   </figure><ProductScrollbar /></>
 }
 
 export function ProblemsGallery() {
-  return <For each={['compact', 'wide'] as const}>{(width) => <For each={['fixable', 'mixed', 'empty', 'many', 'checking', 'shared', 'unknown', 'storage', 'restored', 'missing'] as const}>
+  return <For each={['compact', 'wide'] as const}>{(width) => <For each={['fixable', 'mixed', 'empty', 'many', 'checking', 'shared', 'unknown', 'storage', 'restored', 'missing', 'partner'] as const}>
     {(state) => <ProblemsExample width={width} state={state} />}
   </For>}</For>
 }

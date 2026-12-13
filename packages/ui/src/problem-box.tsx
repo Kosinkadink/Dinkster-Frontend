@@ -39,6 +39,7 @@ export interface ProblemBoxViewLine {
   readonly rowName?: string | MessageName
   /** The sentence; its marked names are drawn as names. */
   readonly message: string | MessageParts
+  readonly wrap?: boolean
   readonly accessibleDescription?: string
   readonly actions: readonly ProblemBoxViewAction[]
 }
@@ -191,6 +192,7 @@ export function ProblemLines(props: {
             data-key={key}
             tabIndex={-1}
             data-kind={line().kind}
+            data-wrap={line().wrap ? 'true' : undefined}
             data-working={line().working ? 'true' : undefined}
             aria-description={line().accessibleDescription}
             data-run={line().actions.some((action) => action.id === 'show-log') ? 'true' : undefined}

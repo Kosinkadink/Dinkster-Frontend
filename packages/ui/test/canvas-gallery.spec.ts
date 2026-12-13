@@ -1414,6 +1414,27 @@ test('Problems blocks keep repairs separate from canvas navigation and expose de
   await expect(sample.getByRole('group', { name: 'Get item', exact: true })).toHaveCount(0)
   await expect(sample.getByRole('group', { name: 'Sampler', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('problems-mixed-compact').getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
+
+  for (const width of ['compact', 'wide']) {
+    const paid = page.getByTestId(`problems-partner-${width}`)
+    await paid.scrollIntoViewIfNeeded()
+    const loop = paid.getByRole('group', { name: 'Nano Banana', exact: true })
+    const model = paid.getByRole('group', { name: 'Seedream 4', exact: true })
+    await model.click({ position: { x: 25, y: 15 } })
+    await expect(paid.getByRole('status')).toHaveText('Showing Seedream 4')
+    const run = loop.getByRole('button', { name: 'Run anyway', exact: true })
+    await run.click()
+    await expect(paid.getByRole('status')).toHaveText('Run requested 1')
+    await expect(model.getByRole('button')).toHaveCount(0)
+    await expect(paid.getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
+    await run.click()
+    await expect(paid.getByRole('status')).toHaveText('Run requested 2')
+    await expect(loop).toBeVisible()
+    await expect(model).toBeVisible()
+    for (const paragraph of await paid.locator('.problem-box-text').all()) {
+      expect(await paragraph.evaluate((element) => element.scrollHeight <= element.clientHeight && element.scrollWidth <= element.clientWidth)).toBe(true)
+    }
+  }
 })
 
 test('Problems keeps later repairs reachable inside a folding group while mounting only visible lines', async ({ page }) => {

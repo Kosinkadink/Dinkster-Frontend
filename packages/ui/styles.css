@@ -2149,6 +2149,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-block .problem-box-line .problem-box-message { color: var(--dinkster-text-secondary); }
 .dinkster-problem-block .problem-box-text, .dinkster-problem-block .problem-box-line[data-actions-below='true'] .problem-box-text { flex: 1; min-width: 0; padding-block: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-problem-block .problem-box-actions, .dinkster-problem-block .problem-box-line[data-action-wraps='true'] .problem-box-actions { flex: none; width: auto; }
+.dinkster-problem-block .problem-box-line[data-wrap='true'] .problem-box-text { padding-block: var(--dinkster-space-8); white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.dinkster-problem-block .problem-box-line[data-wrap='true'] .problem-box-text > strong { display: block; }
 .dinkster-problem-block[data-notice] { cursor: default; }
 .dinkster-problem-block[data-notice] .problem-box-line { align-items: flex-start; padding-block: var(--dinkster-space-8); }
 .dinkster-problem-block[data-notice] .problem-box-line > .problem-box-icon { display: inline-flex; }
