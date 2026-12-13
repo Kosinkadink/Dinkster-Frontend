@@ -275,6 +275,7 @@ import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
 import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowReplacements } from './workflow-replacements.js'
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
+import { isAvailabilityProblem } from './availability-problems.js'
 import { comparisonCompile, fullScopeClosure, selectionExecutionScopes, type ComparisonCompileInput, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
 export type { SelectionExecutionScopes } from './selection-execution-scopes.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
@@ -12143,9 +12144,7 @@ export class AppState {
     }
     const result = this.previewComparisonCompile(tab)
     if (result === undefined) return undefined
-    const diagnostics = result.ok ? [] : result.diagnostics.filter((diagnostic) =>
-      diagnostic.code === 'dinksterGraph.residentProcessBoundary' || diagnostic.code === 'dinksterGraph.nodeUnavailable' ||
-      isRepeatOutputTypeProblem(diagnostic))
+    const diagnostics = result.ok ? [] : result.diagnostics.filter(isAvailabilityProblem)
     this.availabilityPreviews.set(tab, { document, registry, connection, extensions, facts, execution, diagnostics })
     return diagnostics
   }

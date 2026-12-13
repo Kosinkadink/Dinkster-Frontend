@@ -1,13 +1,18 @@
 import {
-  analyzeSelectionExecution, asNodeId, boundaryItems, companionSourcesOf, compile, defaultValuesOf, documentResolver,
+  analyzeSelectionExecution, asNodeId, boundaryItems, canonicalJson, changedWorkflowParts, companionSourcesOf, compile, compilePart, defaultValuesOf,
+  documentOfParts, documentResolver, uncounted, workflowPartsWith,
   occurrencesForView, parseOccurrenceKey, schemaForEditorRole, scopeClosure, setLocale, subgraphDefIdOf, t,
   type CompileArtifact, type CompileInput, type CompileResult, type ExecutionScope, type Json, type NodeId, type NodeSchema, type Occurrence,
   type SchemaResolver, type SelectionExecutionAnalysis, type WorkflowDocument,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
+import { isAvailabilityProblem } from './availability-problems.js'
 import { liveExactnessFor } from './companion-display.js'
 import { pictureDescriptorFacts, videoInputFacts } from './video-frames.js'
 import { videoTiming } from './video-preview.js'
+
+declare const __DINKSTER_COMPARE_INTERFACES__: boolean
+const comparing = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
 
 export interface SelectionExecutionScopes {
   readonly analysis: SelectionExecutionAnalysis
@@ -116,6 +121,59 @@ export function comparisonCompile(input: ComparisonCompileInput, read?: (query: 
     inputFacts,
     pickCandidate: () => 0,
   })
+}
+
+/**
+ * Whether the problems {@link isAvailabilityProblem} names are the same for `input.document` as for `before`, found by
+ * compiling only the wired parts that differ between the two. The compile of a whole workflow reads a part through how
+ * far the part's compile gets, whether it holds an output node and its problems, and tells a part only whether another
+ * part holds an output node; so while the parts that differ say the same in both documents, with and without an output
+ * node elsewhere, the whole says the same. False means not known to be the same: compile the whole workflow.
+ */
+export function availabilityStands(input: ComparisonCompileInput, before: WorkflowDocument, read?: (query: ViewRead) => unknown): boolean {
+  const after = input.document
+  // The last run is compared through a second compile of the whole workflow.
+  if (input.execution !== undefined) return false
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof WorkflowDocument>
+  for (const key of keys) if (key !== 'graphs' && key !== 'view' && before[key] !== after[key]) return false
+  if (before.graphs === after.graphs) return true
+  const forward = changedWorkflowParts(before.graphs, after.graphs)
+  const backward = changedWorkflowParts(after.graphs, before.graphs)
+  const differs = (def: { readonly id: string }, node: { readonly id: string }): boolean => forward.has(def.id, node.id) || backward.has(def.id, node.id)
+  const sides = [before, after].map((document) => {
+    const parts = workflowPartsWith(document, differs)
+    const held = parts.reduce((count, part) => count + part.graphs.reduce((nodes, graph) => nodes + graph.nodes.length, 0), 0)
+    const all = Object.values(document.graphs).reduce((count, graph) => count + Object.keys(graph.nodes).length, 0)
+    return { document, parts, held, all }
+  })
+  const [was, now] = sides as [typeof sides[number], typeof sides[number]]
+  // The parts that differ must leave the same rest on both sides, and a rest at all.
+  if (now.held === now.all || was.held === was.all || now.all - now.held !== was.all - was.held) return false
+  const summaryOf = (side: typeof was, outputsElsewhere: boolean) => {
+    const { compileInput, inputFacts } = workerCompileContext({ ...input, document: documentOfParts(side.document, side.parts) }, read)
+    const summary = compilePart({ ...compileInput, scope: { kind: 'full' }, inputFacts, pickCandidate: () => 0 }, outputsElsewhere)
+    return { stage: summary.stage, hasOutputs: summary.hasOutputs, problems: summary.diagnostics.filter(isAvailabilityProblem) }
+  }
+  // The whole compile lists problems in the order of its nodes, so a part with problems must keep its nodes in order.
+  const sameNodeOrder = (): boolean => Object.values(after.graphs).every((graph) => {
+    const old = before.graphs[graph.id]
+    return old === undefined || old.nodes === graph.nodes || Object.keys(old.nodes).join('\u0000') === Object.keys(graph.nodes).join('\u0000')
+  }) && Object.keys(before.graphs).join('\u0000') === Object.keys(after.graphs).join('\u0000')
+  for (const outputsElsewhere of [false, true]) {
+    const old = summaryOf(was, outputsElsewhere), fresh = summaryOf(now, outputsElsewhere)
+    if (old.stage !== fresh.stage || old.hasOutputs !== fresh.hasOutputs || canonicalJson(old.problems) !== canonicalJson(fresh.problems)) return false
+    if (fresh.problems.length > 0 && !sameNodeOrder()) return false
+    // Parts with an output node of their own compile the same whatever the rest holds.
+    if (fresh.hasOutputs && (fresh.stage === 'checked' || fresh.stage === 'graph' || fresh.stage === 'done')) break
+  }
+  if (comparing) {
+    const answer = (document: WorkflowDocument): string => {
+      const result = uncounted(() => comparisonCompile({ ...input, document }, read))
+      return canonicalJson(result.ok ? [] : result.diagnostics.filter(isAvailabilityProblem))
+    }
+    if (answer(before) !== answer(after)) throw new Error('The problems of nodes that cannot run differ where the parts an edit changed compiled the same')
+  }
+  return true
 }
 
 /** Full would-run projection without compiling on the page's rendering path. */

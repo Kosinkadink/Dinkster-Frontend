@@ -46,11 +46,7 @@ export interface NodeProblemLine {
 /** Problem lines per node, strongest first; the host orders rows top to bottom. */
 export type NodeProblemMap = Readonly<Record<string, readonly NodeProblemLine[]>>
 
-/** Occurrence compilation resolves these again as the output's source changes. */
-export function isRepeatOutputTypeProblem(diagnostic: Diagnostic): boolean {
-  return diagnostic.code === 'dinksterGraph.gatherNonConcrete' ||
-    diagnostic.code === 'dinksterGraph.flattenNonConcrete' || diagnostic.code === 'dinksterGraph.lastNonConcrete'
-}
+export { isRepeatOutputTypeProblem } from './availability-problems.js'
 
 /** An outer wire and its bound inner input can report the same mismatch. */
 function hasOuterInputProblem(diagnostic: Diagnostic, diagnostics: readonly Diagnostic[], document: WorkflowDocument): boolean {
