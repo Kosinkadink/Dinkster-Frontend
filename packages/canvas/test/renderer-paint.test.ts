@@ -3275,19 +3275,22 @@ describe('node chrome paint on the live renderer', () => {
       renderer.renderNow()
       const layout = nodeOf(renderer.getScene(), node.id).layout
       renderer.dispose()
-      return { layout, texts: calls.filter((call) => call.method === 'fillText').map((call) => String(call.args[0])) }
+      return { layout, calls, texts: calls.filter((call) => call.method === 'fillText').map((call) => String(call.args[0])) }
     }
     const before = regionOf(source)
     expect(before.layout.preview).toMatchObject({ compact: true, height: defaultTokens.previewCaptionHeight })
     expect(before.texts).toEqual(expect.arrayContaining(['Preview', 'no picture yet']))
+    expect(before.calls.find((call) => call.method === 'fillText' && call.args[0] === 'no picture yet')?.fillStyle).toBe(defaultTokens.colors.label)
     const emptyVideo = regionOf({ ...source, videoPreview: true }, { kind: 'video', state: 'estimate' })
     expect(emptyVideo.layout.preview).toMatchObject({ compact: true })
     expect(emptyVideo.texts).toEqual(expect.arrayContaining(['Preview', 'no picture yet']))
+    expect(emptyVideo.calls.find((call) => call.method === 'fillText' && call.args[0] === 'no picture yet')?.fillStyle).toBe(defaultTokens.colors.label)
     const emptyAudio = regionOf({ ...source, audioPreview: true }, { kind: 'audio' })
     expect(emptyAudio.texts).toEqual(expect.arrayContaining(['Preview', 'no sound yet']))
     const open = regionOf(source, { image, width: 320, height: 240 })
     expect(open.layout.preview?.compact).toBeUndefined()
     expect(open.texts).toEqual(expect.arrayContaining(['Preview', '320 x 240']))
+    expect(open.calls.find((call) => call.method === 'fillText' && call.args[0] === '320 x 240')?.fillStyle).not.toBe(defaultTokens.colors.label)
     const folded = regionOf({ ...source, previewFolded: true }, { image, width: 320, height: 240 })
     expect(folded.layout.preview).toMatchObject({ compact: true, folded: true, height: defaultTokens.previewCaptionHeight })
     expect(folded.layout.height).toBe(before.layout.height)

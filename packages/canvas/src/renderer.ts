@@ -6037,7 +6037,9 @@ export class CanvasRenderer {
             : panel !== undefined || folded
             ? detailParts!.join(' ') || statusLabel
             : rowText ?? statusLabel,
-          detailColor: panel === undefined && !folded && preview.kind === 'video' && preview.status === 'unavailable' && preview.image === undefined && preview.statusMessage !== undefined && preview.statusCaption === undefined
+          detailColor: panel === undefined && !folded && preview.statusCaption === undefined && (
+            (rowText === undefined && preview.status === undefined) ||
+            (preview.kind === 'video' && preview.status === 'unavailable' && preview.image === undefined && preview.statusMessage !== undefined))
             ? t.colors.label
             : preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : previewKind?.color ?? t.colors.valueMark,
           detailParts: detailParts?.length ? detailParts : undefined,
@@ -6164,7 +6166,7 @@ export class CanvasRenderer {
         y: node.y + l.preview.y,
         width: l.preview.width,
         height: l.preview.height,
-      }, { label: 'Preview', detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : emptyMediaLabel, detailColor: previewKind?.color ?? t.colors.valueMark, detailFont: smallFont, hovered: false })
+      }, { label: 'Preview', detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : emptyMediaLabel, detailColor: t.colors.label, detailFont: smallFont, hovered: false })
     }
     if (previewEdgeShown(node) && contentDetail) {
       // The text box's bar, inside the node just above its bottom edge: it
