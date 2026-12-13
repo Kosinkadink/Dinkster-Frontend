@@ -112,7 +112,6 @@ test.beforeEach(async ({ page }, testInfo) => {
     protocol: 1,
     state: 'ready',
     detail: 'Engine healthy',
-    progress: { done: 8, total: 8, phase: 'Engine healthy' },
   } }))
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => {

@@ -32,12 +32,15 @@ import googleMark from '../../../branding/providers/google-mark.svg?url'
 export function ProductActionLabel(props: {
   readonly labels?: readonly string[] | undefined
   readonly icon?: LucideIcon | undefined
+  readonly pending?: boolean | undefined
   readonly children: JSX.Element
 }) {
-  const content = () => <><Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>{props.children}</>
+  const content = () => <><Show when={props.pending} fallback={
+    <Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
+  }><span class="dinkster-spinner" aria-hidden="true" /></Show>{props.children}</>
   return (
     <Show when={props.labels?.length} fallback={content()}>
-      <span class="dinkster-action-label" data-icon={props.icon ? '' : undefined}>
+      <span class="dinkster-action-label" data-icon={props.icon || props.pending ? '' : undefined}>
         <For each={props.labels}>{(label) => <span class="dinkster-action-label-reserve" data-label={label} aria-hidden="true" />}</For>
         <span>{content()}</span>
       </span>
@@ -180,10 +183,7 @@ function Button(
         else if (handler) handler[0](handler[1], event)
       }}
     >
-      <Show when={local.pending && !local.icon}>
-        <span class="dinkster-spinner" aria-hidden="true" />
-      </Show>
-      <ProductActionLabel labels={local.labels} icon={local.icon}>
+      <ProductActionLabel labels={local.labels} icon={local.icon} pending={local.pending}>
         {local.children}
       </ProductActionLabel>
     </button>

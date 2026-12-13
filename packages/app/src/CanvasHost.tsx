@@ -2469,6 +2469,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly node: EditorWorldRect
     readonly preview: EditorWorldRect
     readonly media: NodePreview
+    readonly sourceKey: string | undefined
     readonly loading: boolean
   }[]>([])
   const [valuePreviews, setValuePreviews] = createSolidSignal<readonly {
@@ -4760,7 +4761,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const active = exposed.has(exposedKey(home))
       return {
         id: 'core.widget.expose.toggle',
-        label: active ? 'Remove from app view' : 'Expose in app view',
+        label: active ? 'Remove from app view' : 'Add to app view',
         checked: active,
         action: { kind: 'command', invocation: {
           command: active ? 'params.unexpose' : 'params.expose',
@@ -4778,7 +4779,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const active = exposed.has(exposedPreviewKey(home))
       return {
         id: 'core.node.preview.expose.toggle',
-        label: active ? 'Remove from app view' : 'Promote to app view',
+        label: active ? 'Remove from app view' : 'Add to app view',
         checked: active,
         action: { kind: 'command', invocation: {
           command: active ? 'previews.unexpose' : 'previews.expose',
@@ -8361,6 +8362,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }]
       }))
       const owner = JSON.stringify([tab.id, tab.store.doc.lineage, gid, viewedPath, lens.id, props.app.backendForTab(tab).id])
+      const previewSources = { ...model.previewSources }
       if (previewOwner !== owner || exec === undefined) executedPreviews.clear()
       const previewNodes = new Set(scene.nodes.map((node) => node.id))
       for (const id of executedPreviews.keys()) if (!previewNodes.has(id)) executedPreviews.delete(id)
@@ -8388,6 +8390,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (decoded === undefined || decoded.status !== undefined) continue
         const { animation: _animation, captionControls: _controls, savedCaptionHeight: _caption, ...content } = last.preview
         previews[node.id] = { ...content, ...decoded, state: 'cached', dimmed: true }
+        previewSources[node.id] = last.source
       }
       previewOwner = owner
       const regions = buttonBodyRegions.get(tab) ?? new Map<string, (scene: Scene) => Scene>()
@@ -8517,6 +8520,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
               preview: mediaRect,
               media,
+              sourceKey: previewSources[node.id]?.key,
               loading,
             }]
           : []
@@ -9574,17 +9578,26 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       mediaType.startsWith('video/') ? 'media/video' : mediaType.startsWith('audio/') ? 'media/audio'
         : mediaType === 'application/x-comfy-latent' ? 'data/latent' : 'media/image'
 
-    // A node field a dragged file would fill: the topmost node under the
-    // pointer with exactly one open file field taking the file's type.
-    const fileDropFieldAt = (clientX: number, clientY: number, mediaType: string, name: string) => {
+    const fileDropNodeAt = (event: DragEvent) => {
+      const element = event.target instanceof Element ? event.target : undefined
+      const target = element?.closest('[data-editor-target]') ? editor()?.target : undefined
+      const ownerId = element?.closest<HTMLElement>('[data-node-id]')?.dataset['nodeId'] ??
+        (target?.kind === 'input' ? target.nodeId : undefined)
+      if (ownerId !== undefined) return paintedNodeFor(ownerId)
+      const rect = canvasEl.getBoundingClientRect()
+      const world = renderer.toWorld(event.clientX - rect.left, event.clientY - rect.top)
+      return [...renderer.getScene().nodes].reverse().map((node) => paintedNodeFor(node.id) ?? node).find((item) => item.frame === undefined &&
+        world.x >= item.x && world.x <= item.x + item.layout.width &&
+        world.y >= item.y && world.y <= item.y + item.layout.height)
+    }
+
+    // DOM editors and players belong to their node even when another node
+    // overlaps them. Canvas drops use the topmost painted node instead.
+    const fileDropFieldAt = (event: DragEvent, mediaType: string, name: string) => {
       const tab = activeTab()
       if (tab === undefined || isReadOnlyTab(tab) || mediaType === '') return undefined
-      const rect = canvasEl.getBoundingClientRect()
-      const world = renderer.toWorld(clientX - rect.left, clientY - rect.top)
-      const node = [...renderer.getScene().nodes].reverse().find((item) => item.source === undefined && item.frame === undefined &&
-        !item.layout.minimized && world.x >= item.x && world.x <= item.x + item.layout.width &&
-        world.y >= item.y && world.y <= item.y + item.layout.height)
-      if (node === undefined) return undefined
+      const node = fileDropNodeAt(event)
+      if (node === undefined || node.source !== undefined || node.layout.minimized) return undefined
       const rows = node.layout.rows.flatMap((row) => {
         if (row.kind !== 'widget' || row.readOnly || row.disabled || row.ghost === true || row.spec === undefined ||
           !assetQuickListAllowed(row.spec, fileRowLiteralType(row), props.app.registryForTab(tab)?.mergeableTypes) || rowIsDriven(node.id, row)) return []
@@ -9610,7 +9623,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (!acceptedFileTransfer(event.dataTransfer)) return
       event.preventDefault()
       event.dataTransfer.dropEffect = 'copy'
-      const field = fileDropFieldAt(event.clientX, event.clientY, draggedFileType(event.dataTransfer), '')
+      const field = fileDropFieldAt(event, draggedFileType(event.dataTransfer), '')
       controller.setFileDropTarget(field === undefined ? undefined : { nodeId: field.node.id, valueKey: field.row.valueKey })
     }
 
@@ -9904,6 +9917,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const transfer = event.dataTransfer
       if (!acceptedFileTransfer(transfer)) return
       event.preventDefault()
+      event.stopPropagation()
       fileDragDepth = 0
       controller.setFileDropTarget(undefined)
       if (transfer.types.includes(ASSET_DRAG_TYPE)) {
@@ -9918,7 +9932,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return
           }
           const asset = data.asset as unknown as Json
-          const field = fileDropFieldAt(event.clientX, event.clientY, data.asset.mediaType, data.asset.name)
+          const field = fileDropFieldAt(event, data.asset.mediaType, data.asset.name)
           if (field !== undefined) {
             const row = field.row
             void props.app.dispatchEditTo(tab, widgetInputValueCommand(currentGraphId(tab), {
@@ -9929,6 +9943,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             }, asset))
             return
           }
+          if (fileDropNodeAt(event) !== undefined) return
           const loader = dropLoader([...(props.app.registryForTab(tab)?.schemas.values() ?? [])], data.asset.mediaType, data.asset.name)
           if (!loader) { dropRefused(data.asset.name, message('fileDrop.noLoader')); return }
           const rect = canvasEl.getBoundingClientRect()
@@ -9943,7 +9958,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (files.length === 0) return
       // A file dropped onto a node's matching field fills that field; the
       // field changes only once the file is added, so a refusal loses nothing.
-      const field = files.length === 1 ? fileDropFieldAt(event.clientX, event.clientY, files[0]!.type, files[0]!.name) : undefined
+      const field = files.length === 1 ? fileDropFieldAt(event, files[0]!.type, files[0]!.name) : undefined
       if (field !== undefined && fileDropDisabledReason() === undefined) {
         const problem = tooLarge(files[0]!, fileKind(files[0]!.type), field.tab)
         if (problem !== undefined) { dropRefused(files[0]!.name, problem); return }
@@ -9965,14 +9980,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }, files[0]!, { remember: false }, (reason) => dropRefused(files[0]!.name, reason))
         return
       }
+      if (fileDropNodeAt(event) !== undefined) return
       const rect = canvasEl.getBoundingClientRect()
       const world = renderer.toWorld(event.clientX - rect.left, event.clientY - rect.top)
       ingestCanvasFiles(files, { x: Math.round(world.x), y: Math.round(world.y) }, { x: event.clientX, y: event.clientY })
     }
-    canvasEl.addEventListener('dragenter', onFileDragEnter)
-    canvasEl.addEventListener('dragover', onFileDragOver)
-    canvasEl.addEventListener('dragleave', onFileDragLeave)
-    canvasEl.addEventListener('drop', onFileDrop)
+    // Preview players and in-node editors are siblings of the canvas. Capture
+    // their file drops before a native control can insert or open the file.
+    const fileDropSurface = canvasEl.parentElement!
+    fileDropSurface.addEventListener('dragenter', onFileDragEnter, true)
+    fileDropSurface.addEventListener('dragover', onFileDragOver, true)
+    fileDropSurface.addEventListener('dragleave', onFileDragLeave, true)
+    fileDropSurface.addEventListener('drop', onFileDrop, true)
 
     // -- presence ingress: remote cursors/selection into the renderer ------
     // Rebinds on tab switch, membership change, and graph navigation;
@@ -10521,10 +10540,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       window.removeEventListener('pointermove', rememberWindowPointer, { capture: true })
       window.removeEventListener('pointerdown', rememberWindowPointer, { capture: true })
       window.removeEventListener('pointerout', forgetPreviewPointer)
-      canvasEl.removeEventListener('dragenter', onFileDragEnter)
-      canvasEl.removeEventListener('dragover', onFileDragOver)
-      canvasEl.removeEventListener('dragleave', onFileDragLeave)
-      canvasEl.removeEventListener('drop', onFileDrop)
+      fileDropSurface.removeEventListener('dragenter', onFileDragEnter, true)
+      fileDropSurface.removeEventListener('dragover', onFileDragOver, true)
+      fileDropSurface.removeEventListener('dragleave', onFileDragLeave, true)
+      fileDropSurface.removeEventListener('drop', onFileDrop, true)
       for (const finish of [...activeFileDrops]) finish()
       if (savePressTimer !== undefined) clearTimeout(savePressTimer)
       camera.dispose()
@@ -10893,7 +10912,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 opacity={currentItem().opacity}
                 canvas={canvasEl}
                 covers={covers()}
-                videoPlayback={props.app.videoPlayback.for(JSON.stringify(['node', activeTabId(), activeTab() && currentGraphId(activeTab()!), id, currentItem().media.src]))}
+                videoPlayback={props.app.videoPlayback.for(JSON.stringify(['node', activeTabId(), activeTab() && currentGraphId(activeTab()!), id, currentItem().sourceKey]))}
                 videoPreferences={(() => {
                   docTick()
                   const tab = activeTab()

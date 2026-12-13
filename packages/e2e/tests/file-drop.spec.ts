@@ -13,6 +13,10 @@ const STARTUP_CATALOG = {
   dinkster: { version: 'latent-file-drop-proof', schemaWire: 2 },
   packs: {},
   nodes: {
+    'proof.text': {
+      schemaVersion: 2, nodeType: 'proof.text', displayName: 'Text', category: 'text',
+      body: [{ kind: 'input', id: 'text', required: true, type: { kind: 'concrete', types: ['STRING'] }, default: '', widget: { type: 'STRING', multiline: false } }],
+    },
     'dinkster.image.load_image': {
       schemaVersion: 2, nodeType: 'dinkster.image.load_image', displayName: 'Load Image', category: 'image',
       body: [
@@ -131,7 +135,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'none' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: STARTUP_CATALOG }))
   await page.goto('/')
-  await waitForWorkspaceReady(page, 3)
+  await waitForWorkspaceReady(page, 4)
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const registry = (app as unknown as {
@@ -173,7 +177,7 @@ test('closing the last workflow releases its editor and a workflow drop restores
   await expect(page.getByTestId('runs-panel')).toContainText('No runs for this workflow')
 })
 
-test('stored asset drops beat browser thumbnail files and fill a matching field without adding a node', async ({ page }) => {
+test('stored asset drops beat browser thumbnail files and fill a matching field without adding a node', async ({ page }, testInfo) => {
   await installImageDropBackend(page, `blake3:${'a'.repeat(64)}`)
   const drop = async (digit: string, at: { x: number; y: number }) => page.getByTestId('graph-canvas').evaluate((canvas, { digit, at }) => {
     const app = window.__dinksterTest!.app
@@ -200,6 +204,59 @@ test('stored asset drops beat browser thumbnail files and fill a matching field 
   await expect.poll(values).toContain('original-c.png')
   expect(await values()).not.toContain('original-b.png')
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
+
+  await page.evaluate(async () => {
+    await window.__dinksterTest!.app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'overlapping-file-drop', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        text: { id: 'text', type: 'proof.text', values: { text: 'Keep this exact editor text while a file node overlaps' } },
+        image: { id: 'image', type: 'dinkster.image.load_image', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: {
+        text: { position: { x: 100, y: 180 }, size: { width: 500, height: 160 } },
+        image: { position: { x: 400, y: 180 }, size: { width: 300, height: 160 } },
+      } } } },
+    } as never, 'Overlapping file drop')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'text' && node.layout.rows.some((row) => row.kind === 'widget')))).toBe(true)
+  const textRow = await page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'text')!
+    const row = node.layout.rows.find((row) => row.kind === 'widget')!
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: canvas.left + node.x + 150, y: canvas.top + node.y + row.y + row.height / 2 }
+  })
+  await page.mouse.click(textRow.x, textRow.y)
+  const input = page.locator('[data-testid="widget-editor"] input')
+  await expect(input).toBeVisible()
+  const before = await values()
+  const prevented = await input.evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    const viewport = window.__dinksterTest!.renderer!.getViewport()
+    const world = { x: (rect.right - 5 - canvas.left - viewport.x) / viewport.scale,
+      y: (rect.y + rect.height / 2 - canvas.top - viewport.y) / viewport.scale }
+    const image = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'image')!
+    if (world.x < image.x || world.x > image.x + image.layout.width || world.y < image.y || world.y > image.y + image.layout.height) throw new Error('The editor drop must overlap the image node')
+    if (document.elementFromPoint(rect.right - 5, rect.y + rect.height / 2) !== element) throw new Error('The real pointer must reach the editor input')
+    const transfer = new DataTransfer()
+    transfer.setData('application/x-dinkster-media-asset+json', JSON.stringify({
+      project: 'default', baseUrl: window.__dinksterTest!.app.backends.get()[0]!.baseUrl,
+      asset: { digest: `blake3:${'d'.repeat(64)}`, name: 'ignored.png', mediaType: 'image/png', size: 456, virtualPath: 'mounts/imports/ignored.png' },
+    }))
+    const file = new DataTransfer()
+    file.items.add(new File(['image'], 'ignored.png', { type: 'image/png' }))
+    return [transfer, file].map((dataTransfer) => {
+      const event = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer,
+        clientX: rect.right - 5, clientY: rect.y + rect.height / 2 })
+      element.dispatchEvent(event)
+      return event.defaultPrevented
+    })
+  })
+  expect(prevented).toEqual([true, true])
+  await page.screenshot({ path: testInfo.outputPath('overlapping-editor-drop.png') })
+  await page.keyboard.press('Escape')
+  expect(await values()).toBe(before)
 })
 
 test('a file that cannot be added, dropped onto a node, leaves its field and history unchanged', async ({ page }) => {
