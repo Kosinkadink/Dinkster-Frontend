@@ -2510,7 +2510,7 @@ export class CanvasRenderer {
     this.invalidateNodeTiles(new Set(this.scene.nodes.filter((node) => {
       const preview = this.previews[node.id]
       return node.layout.preview !== undefined && this.outputTexts[node.id] === undefined &&
-        (preview?.statusMessage === 'nothing yet' || preview === undefined && node.textPreview !== true && node.audioPreview !== true)
+        (preview?.statusMessage === 'nothing yet' || preview?.image === undefined && preview?.status === undefined && node.textPreview !== true && node.audioPreview !== true)
     }).map((node) => node.id)))
     this.requestRender()
   }

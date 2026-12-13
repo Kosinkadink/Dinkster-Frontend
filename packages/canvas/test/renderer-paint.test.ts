@@ -3301,32 +3301,45 @@ describe('node chrome paint on the live renderer', () => {
     const scene = fixtureScene('withMismatch')
     const source = { ...nodeOf(scene, 'img'), previewCapable: true as const }
     const { ctx, calls } = recordingCtx()
+    const offscreen = globalThis.OffscreenCanvas
+    vi.stubGlobal('OffscreenCanvas', class {
+      width = 0
+      height = 0
+      private readonly context = recordingCtx(calls).ctx
+      constructor(width = 0, height = 0) { this.width = width; this.height = height }
+      getContext() { Reflect.set(this.context, 'canvas', this); return this.context }
+      transferToImageBitmap() { return { close() {} } }
+    })
     const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
-    renderer.setScene({ ...scene, nodes: [source], links: [] })
-    const layout = renderer.getScene().nodes[0]!.layout
-    const words = () => {
-      calls.length = 0
-      renderer.renderNow()
-      return calls.filter((call) => call.method === 'fillText').map((call) => String(call.args[0]))
+    try {
+      renderer.setScene({ ...scene, nodes: [source], links: [] })
+      const layout = renderer.getScene().nodes[0]!.layout
+      const words = () => {
+        calls.length = 0
+        renderer.renderNow()
+        return calls.filter((call) => call.method === 'fillText').map((call) => String(call.args[0]))
+      }
+      expect(words()).toContain('no picture yet')
+      renderer.setScenePending(true)
+      expect(words()).toContain('loading...')
+      expect(renderer.getScene().nodes[0]!.layout).toEqual(layout)
+      renderer.setScenePending(false)
+      expect(words()).toContain('no picture yet')
+      renderer.setNodePreviews({ [source.id]: { kind: 'image', state: 'estimate' } })
+      expect(words()).toContain('no picture yet')
+      renderer.setScenePending(true)
+      expect(words()).toContain('loading...')
+      renderer.setNodePreviews({ [source.id]: { statusMessage: 'nothing yet' } })
+      renderer.setScenePending(true)
+      expect(words()).toContain('loading...')
+      renderer.setNodePreviews({ [source.id]: { image: {} as CanvasImageSource, width: 320, height: 192 } })
+      expect(words()).toContain('320 x 192')
+      renderer.setNodePreviews({ [source.id]: { status: 'unavailable', statusMessage: 'Not kept' } })
+      expect(words()).toContain('Not kept')
+    } finally {
+      renderer.dispose()
+      vi.stubGlobal('OffscreenCanvas', offscreen)
     }
-    expect(words()).toContain('no picture yet')
-    renderer.setScenePending(true)
-    expect(words()).toContain('loading...')
-    expect(renderer.getScene().nodes[0]!.layout).toEqual(layout)
-    renderer.setScenePending(false)
-    expect(words()).toContain('no picture yet')
-    renderer.setNodePreviews({ [source.id]: { kind: 'image', state: 'estimate' } })
-    expect(words()).toContain('no picture yet')
-    renderer.setScenePending(true)
-    expect(words()).toContain('loading...')
-    renderer.setNodePreviews({ [source.id]: { statusMessage: 'nothing yet' } })
-    renderer.setScenePending(true)
-    expect(words()).toContain('loading...')
-    renderer.setNodePreviews({ [source.id]: { image: {} as CanvasImageSource, width: 320, height: 192 } })
-    expect(words()).toContain('320 x 192')
-    renderer.setNodePreviews({ [source.id]: { status: 'unavailable', statusMessage: 'Not kept' } })
-    expect(words()).toContain('Not kept')
-    renderer.dispose()
   })
 
   it('keeps the Preview heading at the top while its bottom folds and unfolds', () => {
