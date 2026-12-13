@@ -584,16 +584,16 @@ export async function localMountScanAdapter(...args) {
         refuseEntries = true;
         await editor.getByTestId("logical-model-refresh").click();
         await expect(editor.getByRole("alert")).toHaveText(
-          "Could not load files Try again",
+          "Could not load files Retry",
         );
         await expect(editor).not.toContainText("No models yet");
         await capture("model-all-failed");
         refuseEntries = "left";
         await editor
-          .getByRole("button", { name: "Try again", exact: true })
+          .getByRole("button", { name: "Retry", exact: true })
           .click();
         await expect(editor.getByRole("alert")).toHaveText(
-          "Could not load models from left Try again",
+          "Could not load models from left Retry",
         );
         await expect(
           editor.locator(".dinkster-models button[aria-pressed]"),
@@ -601,7 +601,7 @@ export async function localMountScanAdapter(...args) {
         await capture("model-partial-failed");
         refuseEntries = false;
         await editor
-          .getByRole("button", { name: "Try again", exact: true })
+          .getByRole("button", { name: "Retry", exact: true })
           .click();
         await expect(editor.getByRole("alert")).toHaveCount(0);
         await search.fill("shared");
@@ -710,15 +710,15 @@ export async function localMountScanAdapter(...args) {
           .getByRole("button", { name: "Refresh", exact: true })
           .click();
         await expect(list.getByRole("alert")).toHaveText(
-          "Could not read models Try again",
+          "Could not read models Retry",
         );
         await capture("library-all-failed");
         refuseEntries = "left";
         await list
-          .getByRole("button", { name: "Try again", exact: true })
+          .getByRole("button", { name: "Retry", exact: true })
           .click();
         await expect(list.getByRole("alert")).toHaveText(
-          "Could not load models from left Try again",
+          "Could not load models from left Retry",
         );
         await expect(
           list.locator(".dinkster-models .dinkster-row-main"),
@@ -726,7 +726,7 @@ export async function localMountScanAdapter(...args) {
         await capture("library-partial-failed");
         refuseEntries = false;
         await list
-          .getByRole("button", { name: "Try again", exact: true })
+          .getByRole("button", { name: "Retry", exact: true })
           .click();
         await expect(list.getByRole("alert")).toHaveCount(0);
         singleVersion = true;

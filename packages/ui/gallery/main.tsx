@@ -1487,15 +1487,15 @@ function Gallery() {
               </Section>
               <Section title="Panel messages" components="ProductPanelMessage, ProductButton">
                 <ProductPanelMessage tone="info" message="Restart the engine to use these folder changes" action={<ProductButton density="panel" icon={RefreshCw} onClick={() => complete('Engine restart chosen')}>Restart engine</ProductButton>} />
-                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Connection retry chosen')}>Try again</ProductButton>} />
-                <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Try again</ProductButton>} />
+                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Connection retry chosen')}>Retry</ProductButton>} />
+                <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Retry</ProductButton>} />
                 <ProductPanelMessage message="No packs installed" />
               </Section>
               <Section title="Message actions" components="ProductPanelMessage, ProductNotice, ProductButton">
                 <p class="dinkster-description">{rules.messages.layout.placement} {rules.messages.layout.width}</p>
-                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" onClick={() => complete('Connection retry chosen')}>Try again</ProductButton>} />
+                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" onClick={() => complete('Connection retry chosen')}>Retry</ProductButton>} />
                 <div class="dinkster-gallery-message-host">
-                  <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" onClick={() => complete('Read retry chosen')}>Try again</ProductButton>} />
+                  <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" onClick={() => complete('Read retry chosen')}>Retry</ProductButton>} />
                 </div>
                 <div class="dinkster-gallery-message-host">
                   <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton density="panel" onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>} onDismiss={() => complete('Notice dismissed')}>
