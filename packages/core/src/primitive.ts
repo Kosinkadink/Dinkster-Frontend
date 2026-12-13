@@ -157,6 +157,22 @@ export function primitiveForField(schemas: Iterable<NodeSchema>, field: InputSpe
  */
 export function withPrimitiveValue(schema: NodeSchema, shape: PrimitiveShape, effective: EffectivePrimitiveSpec): NodeSchema {
   if (effective.spec === undefined && effective.label === undefined && effective.derived.size === 0) return schema
+  // The same value field gives the same object, so whatever is kept by declaration stands while the fed fields do.
+  const key = JSON.stringify([shape.value.id, effective.spec, effective.label, [...effective.derived]])
+  let known = valuedSchemas.get(schema)
+  if (known === undefined) valuedSchemas.set(schema, known = new Map())
+  let valued = known.get(key)
+  if (valued === undefined) {
+    if (known.size >= VALUED_SCHEMAS_PER_DECLARATION) known.delete(known.keys().next().value!)
+    known.set(key, valued = primitiveWithValue(schema, shape, effective))
+  }
+  return valued
+}
+
+const valuedSchemas = new WeakMap<NodeSchema, Map<string, NodeSchema>>()
+const VALUED_SCHEMAS_PER_DECLARATION = 256
+
+function primitiveWithValue(schema: NodeSchema, shape: PrimitiveShape, effective: EffectivePrimitiveSpec): NodeSchema {
   // An empty limit field shows the limit worked out from the fed fields.
   const automatic = new Map<string, unknown>()
   for (const limit of effective.derived) {

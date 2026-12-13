@@ -3436,7 +3436,10 @@ function batchCommand(registry: ReadonlyMap<string, CommandDefinition>, navigati
       if (!isObj(params) || !Array.isArray(params.invocations)) return undefined
       const tx = createTransactionBuilder(doc, actor)
       const invocations: Json[] = []
-      for (const invocation of params.invocations) {
+      // An inner command runs here only so that a later one's preparation sees its writes; the batch itself runs at dispatch.
+      const lastPrepared = params.invocations.reduce<number>((last, invocation, index) => isObj(invocation) &&
+        typeof invocation.command === 'string' && registry.get(invocation.command)?.prepareForSharedReplay !== undefined ? index : last, -1)
+      for (const [index, invocation] of params.invocations.entries()) {
         if (!isObj(invocation) || typeof invocation.command !== 'string') {
           return {
             ok: false,
@@ -3467,6 +3470,7 @@ function batchCommand(registry: ReadonlyMap<string, CommandDefinition>, navigati
         if (prepared !== undefined && !prepared.ok) return prepared
         const effective = prepared === undefined ? invocation : { ...invocation, params: prepared.params }
         invocations.push(effective)
+        if (index >= lastPrepared) continue
         const diagnostics = executeCommand(
           definition,
           tx.current,
