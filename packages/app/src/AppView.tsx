@@ -2563,7 +2563,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           <ProductIcon icon={SlidersHorizontal} /> {message('appView.arrange')}
         </SharedProductButton>
         <Show when={!documentLayout()?.desktop.items.some((item) => item.kind === 'queue')}>
-          <SharedProductButton fill="solid"
+          <SharedProductButton intent="add"
             data-testid="app-view-queue"
             disabled={frozen() || !activeTab()}
             onClick={() => {

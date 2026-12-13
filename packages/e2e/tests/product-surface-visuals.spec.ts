@@ -1604,8 +1604,14 @@ test('Templates page presents loading error retry and empty search states', asyn
       await screenshot(page, `gallery-${state}-${width}`)
       await page.screenshot({ path: testInfo.outputPath(`gallery-${state}-${width}.png`), animations: 'disabled' })
       if (state !== 'loading') {
-        const message = gallery.locator('.dinkster-templates-main .dinkster-panel-message')
+        const message = state === 'empty'
+          ? gallery.getByRole('status')
+          : gallery.locator('.dinkster-templates-main .dinkster-panel-message')
         await expect(message).toBeVisible()
+        if (state === 'empty') {
+          await expect(gallery.locator('.dinkster-templates-main .dinkster-panel-message')).toHaveCount(0)
+          expect(await message.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+        }
         expect(Math.abs((await message.boundingBox())!.x - (await gallery.locator('input[type="search"]').boundingBox())!.x)).toBeLessThanOrEqual(1)
       }
     }
