@@ -989,7 +989,7 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
   }
 })
 
-test('a filtered menu retains its keyboard choice when catalog facts arrive', async ({ page }) => {
+test('a filtered menu retains its keyboard choice and manual scroll when catalog facts arrive', async ({ page }) => {
   await page.goto('/?theme=dark#menu-filter')
   const result = await build({
     configFile: false,
@@ -1019,6 +1019,15 @@ test('a filtered menu retains its keyboard choice when catalog facts arrive', as
   await expect(active).toHaveAccessibleName('Audio')
   await page.evaluate(() => (window as typeof window & { refreshMenu: () => void }).refreshMenu())
   await expect(page.getByRole('menuitem', { name: 'Audio', exact: true })).toHaveAccessibleDescription('Catalog ready')
+  await expect(active).toHaveAccessibleName('Audio')
+  await expect(input).toBeFocused()
+  const menu = page.getByRole('group', { name: 'Choose a source', exact: true })
+  const last = page.getByRole('menuitem', { name: 'Source 40', exact: true })
+  await menu.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await expect(last).toBeInViewport({ ratio: 1 })
+  await page.evaluate(() => (window as typeof window & { refreshMenu: () => void }).refreshMenu())
+  await expect(last).toHaveAccessibleDescription('Catalog updated')
+  await expect(last).toBeInViewport({ ratio: 1 })
   await expect(active).toHaveAccessibleName('Audio')
   await expect(input).toBeFocused()
   await input.fill('Image')
