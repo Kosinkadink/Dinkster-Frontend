@@ -1246,17 +1246,30 @@ const interfaceOptions: Record<keyof ElaborateOptions, true> = {
   listCountOf: true, incomingCardinality: true, hypotheticalChoices: true, upstream: true,
 }
 
+interface LineageGraphMemory {
+  readonly def: WorkflowDocument['graphs'][string]
+  readonly byId: ReadonlyMap<string, { readonly node: WorkflowDocument['graphs'][string]['nodes'][string]; readonly key: string }>
+}
+
+interface LineageMemory {
+  readonly entries: Map<string, RememberedNode>
+  lastGraphs: WorkflowDocument['graphs'] | undefined
+  readonly perGraph: Map<string, LineageGraphMemory>
+  valuesOwners: WeakMap<object, readonly string[]>
+  readonly idOwners: Map<string, readonly string[]>
+}
+
 /** Workers retain current-document answers; other callers share only the current task. */
 export class ElaborationMemory {
-  private readonly documents = new Map<string, Map<string, RememberedNode>>()
+  private readonly documents = new Map<string, LineageMemory>()
   // Derived schemas are immutable but may be rebuilt by several resolvers.
   private equalSchemas = new WeakMap<NodeSchema, WeakSet<NodeSchema>>()
   private readonly reading = new Set<string>()
-  private nodes = new WeakMap<object, string | undefined>()
+  private lastSchemasRef: ReadonlyMap<string, NodeSchema> | undefined
   private declarations = new WeakSet<NodeSchema>()
   private unowned = new WeakMap<object, { readonly key: string; readonly questions: Map<string, RememberedInterface> }>()
   private nextUnowned = 0
-  private readonly identities = new Map<string, string | undefined>()
+  private activeState: LineageMemory | undefined
   private current: Map<string, RememberedNode> | undefined
   readonly counts = { hits: 0, evaluated: 0, compared: 0, unowned: 0, reentrant: 0, inherited: 0 }
 
@@ -1264,34 +1277,150 @@ export class ElaborationMemory {
 
   activate(document: WorkflowDocument | undefined, schemas?: ReadonlyMap<string, NodeSchema>): void {
     interfaceMemory = this
-    this.nodes = new WeakMap()
-    this.declarations = new WeakSet(schemas?.values() ?? [])
     this.unowned = new WeakMap()
-    this.identities.clear()
-    if (document === undefined) { this.current = undefined; return }
-    let current = this.documents.get(document.lineage)
-    if (current === undefined) this.documents.set(document.lineage, current = new Map())
-    this.current = current
-    const live = new Set<string>()
-    for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
-      const key = JSON.stringify([graph.id, node.id])
-      live.add(key)
-      this.nodes.set(node.values, this.nodes.has(node.values) ? undefined : key)
-      this.identities.set(node.id, this.identities.has(node.id) ? undefined : key)
-      const source = interfaceStateOf(node)
-      const retained = current.get(key)
-      if (retained === undefined || !sameInterfaceInput(retained.source, source)) current.set(key, { source, questions: new Map() })
+    if (schemas === undefined) {
+      this.lastSchemasRef = undefined
+      this.declarations = new WeakSet()
+    } else if (schemas !== this.lastSchemasRef) {
+      this.lastSchemasRef = schemas
+      this.declarations = new WeakSet(schemas.values())
     }
-    for (const key of current.keys()) if (!live.has(key)) current.delete(key)
+    if (document === undefined) {
+      this.activeState = undefined
+      this.current = undefined
+      return
+    }
+    let state = this.documents.get(document.lineage)
+    if (state === undefined) {
+      state = {
+        entries: new Map(),
+        lastGraphs: undefined,
+        perGraph: new Map(),
+        valuesOwners: new WeakMap(),
+        idOwners: new Map(),
+      }
+      this.documents.set(document.lineage, state)
+    }
+    this.activeState = state
+    this.current = state.entries
+
+    if (state.lastGraphs !== document.graphs) {
+      const addValuesOwner = (values: object, key: string): void => {
+        const prev = state!.valuesOwners.get(values)
+        state!.valuesOwners.set(values, prev === undefined ? [key] : [...prev, key])
+      }
+      const removeValuesOwner = (values: object, key: string): void => {
+        const prev = state!.valuesOwners.get(values)
+        if (prev === undefined) return
+        const next = prev.filter((item) => item !== key)
+        if (next.length === 0) state!.valuesOwners.delete(values)
+        else state!.valuesOwners.set(values, next)
+      }
+      const addIdOwner = (id: string, key: string): void => {
+        const prev = state!.idOwners.get(id)
+        state!.idOwners.set(id, prev === undefined ? [key] : [...prev, key])
+      }
+      const removeIdOwner = (id: string, key: string): void => {
+        const prev = state!.idOwners.get(id)
+        if (prev === undefined) return
+        const next = prev.filter((item) => item !== key)
+        if (next.length === 0) state!.idOwners.delete(id)
+        else state!.idOwners.set(id, next)
+      }
+
+      for (const [graphId, prevGraph] of state.perGraph) {
+        if (!Object.hasOwn(document.graphs, graphId)) {
+          for (const [nodeId, prevEntry] of prevGraph.byId) {
+            state.entries.delete(prevEntry.key)
+            removeValuesOwner(prevEntry.node.values, prevEntry.key)
+            removeIdOwner(nodeId, prevEntry.key)
+          }
+          state.perGraph.delete(graphId)
+        }
+      }
+
+      for (const graph of Object.values(document.graphs)) {
+        const prevGraph = state.perGraph.get(graph.id)
+        if (prevGraph?.def === graph) continue
+        const nextById = new Map<string, { readonly node: typeof graph.nodes[string]; readonly key: string }>()
+        if (prevGraph !== undefined) {
+          for (const [nodeId, prevEntry] of prevGraph.byId) {
+            if (!Object.hasOwn(graph.nodes, nodeId)) {
+              state.entries.delete(prevEntry.key)
+              removeValuesOwner(prevEntry.node.values, prevEntry.key)
+              removeIdOwner(nodeId, prevEntry.key)
+            }
+          }
+        }
+        for (const node of Object.values(graph.nodes)) {
+          const prevEntry = prevGraph?.byId.get(node.id)
+          if (prevEntry !== undefined && prevEntry.node === node) {
+            nextById.set(node.id, prevEntry)
+            continue
+          }
+          const key = prevEntry?.key ?? JSON.stringify([graph.id, node.id])
+          if (prevEntry === undefined) {
+            addValuesOwner(node.values, key)
+            addIdOwner(node.id, key)
+          } else if (prevEntry.node.values !== node.values) {
+            removeValuesOwner(prevEntry.node.values, key)
+            addValuesOwner(node.values, key)
+          }
+          const source = interfaceStateOf(node)
+          const retained = state.entries.get(key)
+          if (retained === undefined || !sameInterfaceInput(retained.source, source)) {
+            state.entries.set(key, { source, questions: new Map() })
+          }
+          nextById.set(node.id, { node, key })
+        }
+        state.perGraph.set(graph.id, { def: graph, byId: nextById })
+      }
+      state.lastGraphs = document.graphs
+    }
+
+    if (this.compare) {
+      const freshValues = new WeakMap<object, string | undefined>()
+      const freshIds = new Map<string, string | undefined>()
+      const freshLive = new Set<string>()
+      for (const graph of Object.values(document.graphs)) {
+        for (const node of Object.values(graph.nodes)) {
+          const key = JSON.stringify([graph.id, node.id])
+          freshLive.add(key)
+          freshValues.set(node.values, freshValues.has(node.values) ? undefined : key)
+          freshIds.set(node.id, freshIds.has(node.id) ? undefined : key)
+          const retained = state.entries.get(key)
+          if (retained === undefined || !sameInterfaceInput(retained.source, interfaceStateOf(node))) {
+            throw new Error(`Incremental ElaborationMemory state differs for ${key}`)
+          }
+        }
+      }
+      if (state.entries.size !== freshLive.size) {
+        throw new Error(`Incremental ElaborationMemory size ${state.entries.size} differs from ${freshLive.size}`)
+      }
+      for (const graph of Object.values(document.graphs)) {
+        for (const node of Object.values(graph.nodes)) {
+          const vOwners = state.valuesOwners.get(node.values)
+          const actualV = vOwners?.length === 1 ? vOwners[0] : undefined
+          if (actualV !== freshValues.get(node.values)) {
+            throw new Error(`Incremental ElaborationMemory values owner differs for ${graph.id}/${node.id}`)
+          }
+          const iOwners = state.idOwners.get(node.id)
+          const actualI = iOwners?.length === 1 ? iOwners[0] : undefined
+          if (actualI !== freshIds.get(node.id)) {
+            throw new Error(`Incremental ElaborationMemory id owner differs for ${graph.id}/${node.id}`)
+          }
+        }
+      }
+    }
   }
 
   release(lineage: string): void {
-    if (this.current === this.documents.get(lineage)) {
+    if (this.activeState === this.documents.get(lineage)) {
+      this.activeState = undefined
       this.current = undefined
-      this.nodes = new WeakMap()
+      this.lastSchemasRef = undefined
       this.declarations = new WeakSet()
       this.unowned = new WeakMap()
-      this.identities.clear()
     }
     this.documents.delete(lineage)
   }
@@ -1299,11 +1428,11 @@ export class ElaborationMemory {
   dispose(): void {
     this.documents.clear()
     this.equalSchemas = new WeakMap()
+    this.activeState = undefined
     this.current = undefined
-    this.nodes = new WeakMap()
+    this.lastSchemasRef = undefined
     this.declarations = new WeakSet()
     this.unowned = new WeakMap()
-    this.identities.clear()
     if (interfaceMemory === this) interfaceMemory = undefined
   }
 
@@ -1313,7 +1442,9 @@ export class ElaborationMemory {
       this.counts.inherited++
       return elaborateUnremembered(schema, node, connectivity, options)
     }
-    let owner = this.nodes.get(node.values) ?? (node.id === undefined ? undefined : this.identities.get(node.id))
+    const vOwners = this.activeState?.valuesOwners.get(node.values)
+    const iOwners = node.id === undefined ? undefined : this.activeState?.idOwners.get(node.id)
+    let owner = (vOwners?.length === 1 ? vOwners[0] : undefined) ?? (iOwners?.length === 1 ? iOwners[0] : undefined)
     let questions = owner === undefined ? undefined : this.current?.get(owner)?.questions
     if (questions === undefined) {
       let transient = this.unowned.get(node.values)
