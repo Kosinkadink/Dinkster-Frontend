@@ -666,7 +666,9 @@ test('sound and video play in place, and media can move, resize and undo removal
     })
     await expect(progress).toHaveAttribute('aria-valuenow', String(elapsed))
     await expect(item.locator('.dinkster-board-media-control')).toContainText(
-      `0:${Math.floor(elapsed).toString().padStart(2, '0')} / 0:04`,
+      id === 'sound-1'
+        ? `0:${(Math.floor(elapsed * 10) / 10).toFixed(1).padStart(4, '0')} / 0:03.9`
+        : `0:${Math.floor(elapsed).toString().padStart(2, '0')} / 0:04`,
     )
     await page.waitForTimeout(300)
     await expect(progress).toHaveAttribute('aria-valuenow', String(elapsed))
