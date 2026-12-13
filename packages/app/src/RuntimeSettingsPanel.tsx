@@ -10,7 +10,7 @@ import {
   type RuntimeSettings,
 } from '@dinkster/client'
 import { ProductTextInput } from './ProductControls.js'
-import { ProductNumberInput } from './ProductNumberInput.js'
+import { ProductNumberInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureReason, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'

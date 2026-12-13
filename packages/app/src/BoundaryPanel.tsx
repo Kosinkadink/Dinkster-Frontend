@@ -101,7 +101,7 @@ import {
   type Tab,
 } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
-import { ProductNumberInput } from './ProductNumberInput.js'
+import { ProductNumberInput } from '@dinkster/ui'
 import { showUnusedPinNotices } from './unused-pin-notices.js'
 
 type Side = 'inputs' | 'outputs'
