@@ -112,7 +112,8 @@ export function createVideoTransport(options: {
       const { start, end } = bounds()
       return Math.max(start, Math.min(Math.max(start, end - 1), Math.floor(value)))
     }
-    const time = (at: number) => (playable === undefined ? source.frames?.[at] ?? at : at) / rate()
+    // A rounded-down boundary can decode the previous frame; seek inside its span.
+    const time = (at: number) => ((playable === undefined ? source.frames?.[at] ?? at : at) + 0.5) / rate()
     remember = () => {
       if (playback !== undefined) playback.current = { index: saved?.index ?? 0, position: frame() / source.fps,
         playing: wanted, level, preferences: { ...preferences } }
