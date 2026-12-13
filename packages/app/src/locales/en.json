@@ -86,6 +86,8 @@
   "inNodeTrim.incoming": "{value} in",
   "inNodeTrim.kept": "keeps {start} to {end}, {count} frames",
   "inNodeTrim.keptToEnd": "keeps {start} to the end, {count} frames",
+  "inNodeTrim.keptRange": "keeps {start} to {end}",
+  "inNodeTrim.keptRangeToEnd": "keeps {start} to the end",
   "canvas.path.unnamed": "New Subgraph",
   "canvas.opening": "Opening {name}...",
   "collab.guest": "Guest",

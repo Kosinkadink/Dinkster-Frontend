@@ -86,6 +86,8 @@
   "inNodeTrim.incoming": "输入 {value}",
   "inNodeTrim.kept": "保留 {start} 至 {end}，{count} 帧",
   "inNodeTrim.keptToEnd": "保留 {start} 至末尾，{count} 帧",
+  "inNodeTrim.keptRange": "保留 {start} 至 {end}",
+  "inNodeTrim.keptRangeToEnd": "保留 {start} 至末尾",
   "canvas.path.unnamed": "新子图",
   "canvas.opening": "正在打开 {name}...",
   "collab.guest": "访客",

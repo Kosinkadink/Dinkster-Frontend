@@ -217,10 +217,15 @@ export function TrimSpace(props: MediaSpaceProps) {
   createEffect(() => { props.source; unit(); setDraft(undefined); setReleased(undefined); setFailed(false); setThumbnails([]) })
   const keptCount = () => video.source()?.inspection?.canSelectFrame ? video.transport.rangeFrameCount()
     : frames() && props.source?.inspection?.frameCountKind === 'exact' ? Math.round(to() - from()) : undefined
-  const note = () => total() === undefined || start() === undefined || end() === undefined || !fps() || keptCount() === undefined
-    ? message('inNodeMedia.notKnown') : message(to() >= total()! ? 'inNodeTrim.keptToEnd' : 'inNodeTrim.kept', {
-      start: frames() ? Math.round(from()) : format(from()), end: frames() ? Math.round(to()) : format(to()),
-      count: keptCount()! })
+  const note = () => {
+    const count = keptCount()
+    if (total() === undefined || start() === undefined || end() === undefined || !fps() || frames() && count === undefined) return message('inNodeMedia.notKnown')
+    const toEnd = to() >= total()!
+    const key = count === undefined ? toEnd ? 'inNodeTrim.keptRangeToEnd' : 'inNodeTrim.keptRange'
+      : toEnd ? 'inNodeTrim.keptToEnd' : 'inNodeTrim.kept'
+    return message(key, { start: frames() ? Math.round(from()) : format(from()),
+      end: frames() ? Math.round(to()) : format(to()), ...(count === undefined ? {} : { count }) })
+  }
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
