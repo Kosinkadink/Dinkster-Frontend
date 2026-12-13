@@ -5,16 +5,18 @@ import { promisify } from 'node:util'
 import { expect, test } from '../visual.js'
 
 const root = resolve(import.meta.dirname, '../../..')
+let output: string
 
-test('production app does not expose mutable test handles', async ({
-  page,
-}, testInfo) => {
-  const output = testInfo.outputPath('production')
+test.beforeAll(async ({}, testInfo) => {
+  output = testInfo.outputPath('production')
   await promisify(execFile)(
     'pnpm',
     ['--filter', '@dinkster/app', 'exec', 'vite', 'build', '--outDir', output],
     { cwd: root },
   )
+})
+
+test('production app does not expose mutable test handles', async ({ page }) => {
   await page.route('http://production.test/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path.startsWith('/api/') || path.startsWith('/supervisor/')) {
