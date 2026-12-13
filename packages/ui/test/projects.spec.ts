@@ -121,6 +121,55 @@ test('a long path disclosure stays inside a short viewport and Escape keeps its 
   await expect(parent).toHaveCount(0)
 })
 
+test('folder choices keep names closed, show whole paths open and copy through a separate plain path', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const unix = '/studio/client-projects/retained-source-footage/portrait-session/archive/checkpoints'
+  const windows = 'C:\\Users\\sam\\workspaces\\shared-installations\\dinkster\\models'
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 1000 })
+    await page.goto('about:blank')
+    await page.goto('/#tooltips')
+    const chooser = page.getByRole('combobox', { name: 'Folder choices', exact: true })
+    const path = page.locator('.dinkster-path-field[data-plain] > button')
+    await expect(chooser).toHaveText('Portraits')
+    await chooser.click()
+    const options = page.getByRole('listbox').getByRole('option')
+    await expect(options.nth(0)).toHaveText(`Portraits${unix}`)
+    await expect(options.nth(1)).toHaveText(`Models${windows}`)
+    await expect(options.nth(2)).toHaveText('Ask each time')
+    await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true')
+    await expect(options.locator('button')).toHaveCount(0)
+    for (const option of await options.all()) {
+      expect(await option.evaluate((row) => {
+        const bounds = row.getBoundingClientRect()
+        return [...row.querySelectorAll('.dinkster-canvas-list-label, .dinkster-select-path')].every((text) => {
+          const content = text.getBoundingClientRect()
+          return content.top >= bounds.top && content.bottom <= bounds.bottom && text.scrollWidth <= text.clientWidth
+        })
+      })).toBe(true)
+    }
+    await options.nth(1).click()
+    await expect(chooser).toHaveText('Models')
+    await expect(page.getByRole('listbox')).toHaveCount(0)
+    await expect(path).toHaveCSS('border-width', '0px')
+    await expect(path).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await path.click()
+    await page.mouse.move(width - 1, 999)
+    await expect(path).toHaveCSS('color', 'rgb(50, 230, 197)')
+    const popup = page.getByRole('dialog', { name: windows, exact: true })
+    await popup.getByRole('button', { name: 'Copy', exact: true }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(windows)
+    await page.keyboard.press('Escape')
+    await expect(path).toBeFocused()
+    await chooser.focus()
+    await chooser.press('ArrowDown')
+    await chooser.press('End')
+    await chooser.press('Enter')
+    await expect(chooser).toHaveText('Ask each time')
+    await expect(path).toHaveCount(0)
+  }
+})
+
 test('path fitting keeps whole folders in destination, root, tail, head order', async ({ page }) => {
   await page.goto('/#tooltips')
   await page.evaluate(() => document.fonts.ready)

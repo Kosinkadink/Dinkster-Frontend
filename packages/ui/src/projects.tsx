@@ -464,12 +464,12 @@ let pathTextContext: CanvasRenderingContext2D | null | undefined
 let pathFontsReady: Promise<FontFaceSet> | undefined
 
 /** A read-only path opens its full value without replacing the shortened label. */
-export function ProductPath(props: { value: string; tooltip?: string; copy?: () => Promise<void>; disabled?: boolean }) {
+export function ProductPath(props: { value: string; tooltip?: string; copy?: () => Promise<void>; disabled?: boolean; plain?: boolean }) {
   const [open, setOpen] = createSignal(false)
   const id = createUniqueId()
   let anchor!: HTMLButtonElement
   return <Show when={props.tooltip === undefined} fallback={<ProductPathText {...props} />}>
-    <span class="dinkster-path-field">
+    <span class="dinkster-path-field" data-plain={props.plain ? '' : undefined}>
       <ProductButton ref={anchor} aria-haspopup="dialog" aria-expanded={open()} aria-controls={open() ? id : undefined}
         disabled={props.disabled}
         onClick={() => setOpen(!open())}>

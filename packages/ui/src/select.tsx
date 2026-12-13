@@ -33,6 +33,7 @@ export interface ProductSelectOption {
   readonly label: string
   readonly labelContent?: JSX.Element
   readonly detail?: string
+  readonly path?: string
   readonly disabled?: boolean
 }
 
@@ -635,6 +636,7 @@ export function ProductSelect(
                       data-option-id={optionValue}
                       role="option"
                       class="dinkster-canvas-list-option"
+                      data-path={option().path ? '' : undefined}
                       aria-selected={isSelected(optionValue)}
                       aria-disabled={
                         option().disabled === true || choicesPending()
@@ -650,6 +652,11 @@ export function ProductSelect(
                         <span class="dinkster-canvas-list-label">
                           {option().labelContent ?? option().label}
                         </span>
+                        <Show when={option().path}>{(path) =>
+                          <code class="dinkster-select-path dinkster-path-full" dir="ltr">
+                            <For each={path().match(/[^/\\]*[/\\]|[^/\\]+$/g)}>{(part) => <><span class="dinkster-path-component">{part}</span><wbr /></>}</For>
+                          </code>
+                        }</Show>
                       </span>
                       <Show when={option().detail}>
                         {(detail) => (

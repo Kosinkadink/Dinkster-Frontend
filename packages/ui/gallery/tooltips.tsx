@@ -10,6 +10,7 @@ import {
   ProductProjectFacts,
   ProductProjectsView,
   ProductSection,
+  ProductSelect,
   ProductTooltip,
   TooltipController,
   type DomTooltipTarget,
@@ -19,6 +20,7 @@ export function TooltipsGallery() {
   let root!: HTMLDivElement
   const [dialog, setDialog] = createSignal(false)
   const [folder, setFolder] = createSignal('/home/sam/workspaces/generation-projects/shared-installations/dinkster/nightly')
+  const [destination, setDestination] = createSignal('/studio/client-projects/retained-source-footage/portrait-session/archive/checkpoints')
   const controller = new TooltipController()
   const [tip, setTip] = createSignal(controller.visible)
   controller.register({
@@ -78,6 +80,14 @@ export function TooltipsGallery() {
         <ProductField label="Editable folder">{(attributes) =>
           <ProductPathInput {...attributes} value={folder()} onInput={(event) => setFolder(event.currentTarget.value)} />
         }</ProductField>
+        <ProductField label="Folder choices">{(attributes) => <>
+          <ProductSelect {...attributes} value={destination()} onChange={setDestination} options={[
+            { value: '/studio/client-projects/retained-source-footage/portrait-session/archive/checkpoints', label: 'Portraits', path: '/studio/client-projects/retained-source-footage/portrait-session/archive/checkpoints' },
+            { value: 'C:\\Users\\sam\\workspaces\\shared-installations\\dinkster\\models', label: 'Models', path: 'C:\\Users\\sam\\workspaces\\shared-installations\\dinkster\\models' },
+            { value: '', label: 'Ask each time' },
+          ]} />
+          <Show when={destination()}><ProductPath plain value={destination()} /></Show>
+        </>}</ProductField>
         <ProductButton onClick={() => setDialog(true)}>Path in a dialog</ProductButton>
         <Show when={dialog()}><ProductDialog title="Path in a dialog" onDismiss={() => setDialog(false)}>
           <ProductPath value={folder()} />

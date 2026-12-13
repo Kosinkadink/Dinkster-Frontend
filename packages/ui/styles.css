@@ -1265,6 +1265,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-select-refresh-status { flex: 1; min-width: 0; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); }
 .dinkster-select-refresh-status[data-error] { color: var(--dinkster-warning-foreground); }
 .dinkster-select-detail { margin-left: auto; white-space: nowrap; }
+.dinkster-select-path { color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
+.dinkster-select-list > [role='listbox'] > .dinkster-canvas-list-option[data-path] { height: auto; align-items: start; padding-block: var(--dinkster-space-8); }
+.dinkster-select-list .dinkster-canvas-list-option[data-path] > .dinkster-canvas-list-check { margin-top: calc((var(--dinkster-type-body-line) - var(--dinkster-space-12)) / 2); }
 [data-density='site'] .dinkster-select-trigger { padding-right: var(--dinkster-space-12); }
 .dinkster-select-list[data-density='site'] > [role='listbox'] > .dinkster-canvas-list-option { padding-inline: var(--dinkster-space-12); }
 [data-density='site'] .dinkster-editable-select > .dinkster-icon { right: calc(var(--dinkster-space-12) + var(--dinkster-border-width)); }
@@ -1399,8 +1402,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-path-field > .dinkster-button { justify-content: space-between; width: 100%; min-width: 0; min-height: var(--dinkster-space-24); padding: 0 var(--dinkster-space-8); border-color: var(--dinkster-border-subtle); background: var(--dinkster-surface-field); color: var(--dinkster-text-secondary); }
 .dinkster-path-field > .dinkster-button[aria-expanded='true'] { border-color: var(--dinkster-accent-border); color: var(--dinkster-text-primary); }
 .dinkster-path-field > .dinkster-button > .dinkster-path { flex: 1; text-align: start; }
-.dinkster-list[data-variant='cards'] .dinkster-path-field > .dinkster-button { padding-inline: 0; border: 0; background: transparent; }
-.dinkster-list[data-variant='cards'] .dinkster-path-field > .dinkster-button[aria-expanded='true'] { color: var(--dinkster-accent-foreground); }
+:is(.dinkster-list[data-variant='cards'] .dinkster-path-field, .dinkster-path-field[data-plain]) > .dinkster-button { padding-inline: 0; border: 0; background: transparent; }
+:is(.dinkster-list[data-variant='cards'] .dinkster-path-field, .dinkster-path-field[data-plain]) > .dinkster-button[aria-expanded='true'] { color: var(--dinkster-accent-foreground); }
 .dinkster-path-input { display: grid; min-width: 0; }
 .dinkster-path-input > .dinkster-input { grid-area: 1 / 1; font-family: var(--dinkster-font-mono); }
 .dinkster-path-input-display { grid-area: 1 / 1; align-self: center; min-width: 0; margin-inline: calc(var(--dinkster-field-value-padding-start) + var(--dinkster-border-width)) calc(var(--dinkster-space-12) + var(--dinkster-border-width)); pointer-events: none; }
