@@ -1810,7 +1810,29 @@ const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
   'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'acceptsEdits', 'sourceFilename', 'fileReader', 'seed',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'automaticFallbackSafe', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret', 'listCountOf',
+  'preservePrecision', 'allowRoundingWhen',
 ]
+
+/** Precision requirements govern engine storage, not frontend port elaboration. */
+function wirePrecisionRequirements(entry: Record<string, unknown>, where: string): void {
+  const preservePrecision = wireBoolean(entry['preservePrecision'], `${where}.preservePrecision`, true)
+  if (entry['allowRoundingWhen'] === undefined) return
+  const conditions = wireObject(entry['allowRoundingWhen'], `${where}.allowRoundingWhen`)
+  if (!preservePrecision && Object.keys(conditions).length > 0) {
+    throw new Error(`${where}: conditional rounding requires preservePrecision`)
+  }
+  for (const [setting, raw] of Object.entries(conditions)) {
+    if (setting === '' || setting === entry['id']) {
+      throw new Error(`${where}.allowRoundingWhen must name a sibling setting`)
+    }
+    const values = wireList(raw, `${where}.allowRoundingWhen.${setting}`)
+    if (values.length === 0 || !values.every(value => value === null
+      || typeof value === 'string' || typeof value === 'boolean'
+      || (typeof value === 'number' && Number.isFinite(value)))) {
+      throw new Error(`${where}.allowRoundingWhen.${setting} must contain finite JSON scalars`)
+    }
+  }
+}
 
 /** A port's label, literal or worked out by formula, and whether it shows. */
 function wirePortCommon(entry: Record<string, unknown>, where: string): Pick<InputSpec, 'displayName' | 'labelFormula' | 'visible'> {
@@ -1823,6 +1845,7 @@ function wirePortCommon(entry: Record<string, unknown>, where: string): Pick<Inp
 
 function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[], historicalInputIds = false): InputSpec {
   rejectUnknownFields(entry, INPUT_FIELDS, where)
+  wirePrecisionRequirements(entry, where)
   // Saved source names can be model-key prefixes such as "input_blocks.0.".
   // They are copied during import, never used as native formula identifiers.
   const id = historicalInputIds ? wireString(entry['id'], `${where}.id`) : wireRowId(entry['id'], `${where}.id`)
@@ -1937,11 +1960,12 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
 
 const OUTPUT_FIELDS = [
   'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'mediaFacts', 'listCount',
-  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'typeFromFirst', 'ownRow',
+  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'preservePrecision', 'visible', 'typeFromFirst', 'ownRow',
 ]
 
 function decodeBodyOutput(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[]): OutputSpec {
   rejectUnknownFields(entry, OUTPUT_FIELDS, where)
+  wirePrecisionRequirements(entry, where)
   const id = wireRowId(entry['id'], `${where}.id`)
   const tooltip = wireOptionalString(entry['tooltip'], `${where}.tooltip`)
   return {
@@ -2217,7 +2241,8 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       }
     }
     case 'typeChoice': {
-      rejectUnknownFields(entry, ['kind', 'id', 'variants', 'type', 'rows', 'required', 'typeVariable', 'default', 'acceptsEdits', ...COMMON_FIELDS], where)
+      rejectUnknownFields(entry, ['kind', 'id', 'variants', 'type', 'rows', 'required', 'typeVariable', 'default', 'acceptsEdits', 'preservePrecision', 'allowRoundingWhen', ...COMMON_FIELDS], where)
+      wirePrecisionRequirements(entry, where)
       const id = wireRowId(entry['id'], `${where}.id`)
       if ((entry['variants'] === undefined) === (entry['type'] === undefined)) {
         throw new Error(`${where}: type choice ${id} declares exactly one of variants and type`)
