@@ -437,6 +437,8 @@ export interface SceneNode {
   readonly previewCapable?: true
   /** Resolved output kind, including a Preview node's connected type. */
   readonly previewType?: TypeExpr
+  /** The declared preview output can take more than one kind. */
+  readonly previewKindInTitle?: true
   /** A declared body editor is the open node's preview. */
   readonly previewInBody?: true
   /** False forbids a separate Preview region, including minimized result strips. */
@@ -1934,6 +1936,9 @@ function buildSceneWithPrimitives(
         ? { previewCapable: true as const }
         : {}),
       ...(previewType === undefined ? {} : { previewType }),
+      ...(previewOutput !== undefined && canonicalTypeIdOf(previewOutput.type) === undefined
+        ? { previewKindInTitle: true as const }
+        : {}),
       ...(schema?.previewSection === false ? { previewSection: false as const } : {}),
       ...(elaborated?.items.some((item) => item.kind === 'editor' && item.widget.options['preview'] === true)
         ? { previewInBody: true as const }
