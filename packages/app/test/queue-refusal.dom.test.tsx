@@ -225,7 +225,7 @@ it('queues a clean graph and shows only reported node counts in its finished run
   app.store.apply({ kind: 'nodeStates', execution, timestamp: 32000, nodes: {
     n0: { state: 'done' }, n1: { state: 'cached' }, n2: { state: 'cached' },
   } })
-  await vi.waitFor(() => expect(facts().textContent).toContain('1 nodes ran, 2 from cache'))
+  await vi.waitFor(() => expect(facts().textContent).toContain('1 node ran, 2 from cache'))
 })
 
 it('keeps repeated operation feedback in the shared stack without inserting it into the status row', async () => {
