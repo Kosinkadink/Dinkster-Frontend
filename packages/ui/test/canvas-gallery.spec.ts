@@ -85,7 +85,7 @@ test('multiline warning messages keep their icons beside the first line', async 
     (window as typeof window & { warningFixture: typeof import('./fixtures/warning-alignment.js') }).warningFixture.mount()
   })
   await page.addStyleTag({ content: await readFile(new URL('../../app/src/styles/activity.css', import.meta.url), 'utf8') })
-  await page.addStyleTag({ content: 'main > section { width: 320px; } .problem-box, .button-box { position: static; }' })
+  await page.addStyleTag({ content: 'main > section { width: 320px; } .problem-box, .button-box { position: static; } .dinkster-toast { position: static; width: 320px; }' })
   await page.evaluate(() => document.fonts.ready)
   const offsets = await page.locator('main > section').evaluateAll((sections) => sections.map((section) => {
     const icon = section.querySelector('svg')!.getBoundingClientRect()
@@ -100,7 +100,7 @@ test('multiline warning messages keep their icons beside the first line', async 
     }
     throw new Error(`No warning text in ${section.id}`)
   }))
-  expect(offsets).toHaveLength(9)
+  expect(offsets).toHaveLength(10)
   for (const { id, offset } of offsets) expect(Math.abs(offset), id).toBeLessThan(1)
 })
 

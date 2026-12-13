@@ -4,7 +4,11 @@ import { ChosenRun } from '../../../app/src/RunControls.js'
 import { ButtonBoxView } from '../../../app/src/ButtonOverlays.js'
 import { CanvasEditorNote } from '../../src/canvas-editor.js'
 import { ProductFieldError, ProductIcon } from '../../src/controls.js'
-import { ProductNotice, ProductPanelMessage } from '../../src/messages.js'
+import {
+  ProductNotice,
+  ProductPanelMessage,
+  ProductToast,
+} from '../../src/messages.js'
 import { ProblemLines } from '../../src/problem-box.js'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 
@@ -79,6 +83,13 @@ export function mount() {
             box={{ tone: 'warn', message: copy }}
             under={{ x: 0, y: 0, width: 320, height: 0 }}
             onCancel={() => {}}
+          />
+        </section>
+        <section id="toast">
+          <h2>Error toast</h2>
+          <ProductToast
+            notification={{ tone: 'error', message: copy, persistent: true }}
+            onDismiss={() => {}}
           />
         </section>
       </>
