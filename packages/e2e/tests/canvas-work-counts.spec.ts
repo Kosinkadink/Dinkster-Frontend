@@ -122,11 +122,11 @@ test('select, context menu and drag release do not compile availability before t
     renderer.setNodePreviews({ n1: { kind: 'image', image, width: 19, height: 13 } })
     renderer.setEditorSummaries({ n1: { file: { text: 'frame.png', thumbnails: [thumbnail] } } })
     renderer.setOverlay({ selection: new Set() })
-    const prototype = OffscreenCanvasRenderingContext2D.prototype
-    const drawImage = prototype.drawImage
+    const prototypes = [OffscreenCanvasRenderingContext2D.prototype, CanvasRenderingContext2D.prototype]
+    const drawImages = prototypes.map((prototype) => prototype.drawImage)
     let paints = 0
     let thumbnails = 0
-    prototype.drawImage = new Proxy(drawImage, { apply(target, context, args) {
+    for (const prototype of prototypes) prototype.drawImage = new Proxy(prototype.drawImage, { apply(target, context, args) {
       if (args[0] === image || args[0] === thumbnail) paints++
       if (args[0] === thumbnail) thumbnails++
       return Reflect.apply(target, context, args)
@@ -164,9 +164,31 @@ test('select, context menu and drag release do not compile availability before t
         renderer.setInactiveNodes(inactive)
         renderer.renderNow()
       }
-      return { initial, initialThumbnails, initialListThumbnails, unrelated: singleUnrelated + paints, picture, inactivePicture, pictureList }
+      const listUnrelated = paints
+      const neighborImage = await createImageBitmap(image)
+      renderer.setNodePreviews({
+        n0: { kind: 'image', image: neighborImage, width: 19, height: 13 },
+        n1: { kind: 'image', image, width: 19, height: 13 },
+      })
+      renderer.renderNow()
+      renderer.setReducedMotion(false)
+      renderer.renderNow()
+      paints = 0
+      for (const previewFolded of [true, false]) {
+        await new Promise<void>((resolve) => {
+          const unsubscribe = renderer.onFrame((frame) => {
+            if (frame.continuing) return
+            unsubscribe()
+            resolve()
+          })
+          const scene = renderer.getScene()
+          renderer.setScene({ ...scene, nodes: scene.nodes.map((node) =>
+            node.id === 'n0' ? { ...node, previewFolded } : node) }, true)
+        })
+      }
+      return { initial, initialThumbnails, initialListThumbnails, unrelated: singleUnrelated + listUnrelated + paints, picture, inactivePicture, pictureList }
     } finally {
-      prototype.drawImage = drawImage
+      for (const [index, prototype] of prototypes.entries()) prototype.drawImage = drawImages[index]!
       renderer.setOverlay({ selection: new Set() })
       renderer.renderNow()
     }

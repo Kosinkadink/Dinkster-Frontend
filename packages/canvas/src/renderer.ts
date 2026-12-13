@@ -2754,6 +2754,7 @@ export class CanvasRenderer {
 
   private dynamicOverlayIds(overlay: OverlayState = this.overlay): Set<string> {
     const ids = new Set<string>()
+    for (const id of this.folds.keys()) ids.add(id)
     if (overlay.dragOffsets !== undefined) {
       for (const id of overlay.dragOffsets.keys()) ids.add(id)
     }
@@ -3333,7 +3334,7 @@ export class CanvasRenderer {
       !scaleChanging && !dynamicFrameActive &&
       typeof OffscreenCanvas !== 'undefined' &&
       typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function' &&
-      !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size
+      !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size
     ) {
       const dynamicIds = this.dynamicOverlayIds()
       ctx.save()
