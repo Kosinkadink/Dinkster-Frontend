@@ -35,8 +35,8 @@ export interface CanvasBox {
 }
 
 /**
- * Facts open right of the node, then left, then above their own field.
- * A field too close to the window's top uses the space below instead.
+ * Facts join the field's right end when the L fits on the canvas.
+ * Constrained windows can place the facts left, above or below instead.
  */
 export type CanvasSidePlace =
   | 'right'
@@ -68,9 +68,9 @@ export interface CanvasSideSize {
 }
 
 /**
- * Facts sit outside the node, right first, then left. With neither side
- * free they sit above their field, or below when the top has no room.
- * Detached boxes slide sideways to fit without moving any node or row.
+ * Facts join the field's right end, level with its top, when the whole L
+ * fits. The field and its facts use screen pixels even below normal zoom.
+ * The existing constrained-window placements do not move any node or row.
  * Boxes and node edges are screen pixels; the returned offsets are local
  * to the field. A caller without a node uses the field's edges.
  */
@@ -82,6 +82,10 @@ export function canvasSideLayout(
   node: { readonly left: number; readonly right: number } = { left: row.x, right: row.x + row.width },
 ): CanvasSideLayout {
   const zoom = Math.max(1, scale)
+  if (row.x + row.width + side.width * zoom <= bounds.x + bounds.width &&
+    row.y + side.height * zoom <= bounds.y + bounds.height) {
+    return { place: 'right', sideTop: 0, sideMaxHeight: (bounds.y + bounds.height - row.y) / zoom }
+  }
   const gap = canvasPaintTokens.node.editorSpace.pad
   const right = Math.max(node.right, row.x + row.width) + gap
   const left = Math.min(node.left, row.x) - gap - side.width * zoom
