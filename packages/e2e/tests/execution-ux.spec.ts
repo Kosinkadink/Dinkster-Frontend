@@ -143,7 +143,7 @@ test('execution row opens a frozen view pinned to that execution', async ({ page
   // A third, frozen tab opened and became active.
   const tabs = page.getByTestId('tab-bar').locator('.tab')
   await expect(tabs).toHaveCount(3)
-  await expect(page.getByTestId('tab-bar').locator('.tab.frozen.active')).toHaveCount(1)
+  await expect(page.getByTestId('tab-bar').locator('.tab[data-frozen="true"].active')).toHaveCount(1)
 
   const banner = page.getByTestId('frozen-banner')
   await expect(banner).toBeVisible()
@@ -161,7 +161,7 @@ test('execution row opens a frozen view pinned to that execution', async ({ page
 
   // Reopening the same execution reuses the tab instead of stacking another.
   await page.getByTestId('frozen-go-live').click()
-  await expect(page.getByTestId('tab-bar').locator('.tab.frozen.active')).toHaveCount(0)
+  await expect(page.getByTestId('tab-bar').locator('.tab[data-frozen="true"].active')).toHaveCount(0)
   await page.getByTestId('execution-row').first().locator('.execution-open').click()
   await expect(tabs).toHaveCount(3)
 })
@@ -169,7 +169,7 @@ test('execution row opens a frozen view pinned to that execution', async ({ page
 test('frozen snapshot survives live edits and reports the divergence', async ({ page }) => {
   await queueAndComplete(page)
   await page.getByTestId('execution-row').first().locator('.execution-open').click()
-  await expect(page.getByTestId('tab-bar').locator('.tab.frozen.active')).toHaveCount(1)
+  await expect(page.getByTestId('tab-bar').locator('.tab[data-frozen="true"].active')).toHaveCount(1)
   await expect(page.getByTestId('frozen-banner')).toHaveAttribute('data-sync', 'in-sync')
   const frozenTabId = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)
   // The frozen view draws what the run did; the engine may serve it from cache.
@@ -181,7 +181,7 @@ test('frozen snapshot survives live edits and reports the divergence', async ({ 
   // The live editor carries no execution chip once the run has finished,
   // and leaves what ran, came from cache or was skipped to the frozen view.
   await page.getByTestId('frozen-go-live').click()
-  await expect(page.getByTestId('tab-bar').locator('.tab.frozen.active')).toHaveCount(0)
+  await expect(page.getByTestId('tab-bar').locator('.tab[data-frozen="true"].active')).toHaveCount(0)
   await expect(page.getByTestId('sync-chip')).toHaveCount(0)
   await settlePaint(page)
   expect(Object.values(await drawnStates(page)).filter((state) => state !== 'error')).toEqual([])
@@ -204,7 +204,7 @@ test('frozen snapshot survives live edits and reports the divergence', async ({ 
   await expect(page.getByTestId('frozen-banner')).toHaveAttribute('data-sync', 'diverged')
 
   // Closing the frozen tab lands back on a live tab.
-  const frozenTab = page.getByTestId('tab-bar').locator('.tab.frozen')
+  const frozenTab = page.getByTestId('tab-bar').locator('.tab[data-frozen="true"]')
   await frozenTab.hover()
   await frozenTab.getByTestId('tab-close').click()
   await expect(page.getByTestId('tab-bar').locator('.tab')).toHaveCount(2)
@@ -441,7 +441,23 @@ test('queue-selection menu action submits a real partial prompt', async ({ page 
     .getByTestId('context-menu')
     .locator('[data-item-id="core.node.queueSelection"]')
   await expect.poll(() => page.evaluate(() => (window as typeof window & { selectionScopesWaiting: () => number }).selectionScopesWaiting())).toBeGreaterThan(0)
-  await expect(item).not.toBeVisible()
+  await expect(item).toBeVisible()
+  await expect(item).toHaveText('Run up to selection')
+  await expect(item).toHaveAttribute('aria-disabled', 'true')
+  await expect(item).toHaveAttribute('data-tooltip-label', 'Checking executable selection...')
+  const menuLayout = () => page.getByTestId('context-menu').evaluate((menu) =>
+    Array.from(menu.querySelectorAll<HTMLElement>('[data-item-id]')).map((row) => ({
+      id: row.dataset['itemId'], x: row.offsetLeft, y: row.offsetTop, width: row.offsetWidth, height: row.offsetHeight,
+    })))
+  const pendingLayout = await menuLayout()
+  await item.hover()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowRight')
+  const activeMode = page.getByRole('menuitem', { name: 'Active', exact: true })
+  await expect(activeMode).toBeVisible()
+  const cascade = page.locator('.context-menu-cascade')
+  const activeModeId = await activeMode.getAttribute('id')
+  await expect(cascade).toHaveAttribute('aria-activedescendant', activeModeId!)
   expect(await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     return (await app.dispatchTo(app.activeTab()!, { command: 'view.setNodeSize', params: {
@@ -449,8 +465,14 @@ test('queue-selection menu action submits a real partial prompt', async ({ page 
     } })).ok
   })).toBe(true)
   await page.evaluate(() => (window as typeof window & { releaseSelectionScopes: () => void }).releaseSelectionScopes())
-  await expect(item).toBeVisible()
-  await item.click()
+  await expect(item).toHaveAttribute('aria-disabled', 'false')
+  expect(await menuLayout()).toEqual(pendingLayout)
+  await expect(activeMode).toBeVisible()
+  await expect(cascade).toHaveAttribute('aria-activedescendant', activeModeId!)
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('Home')
+  await expect(cascade).toHaveAttribute('aria-activedescendant', (await item.getAttribute('id'))!)
+  await page.keyboard.press('Enter')
 
   const row = page.getByTestId('execution-row').first()
   await expect(row).toBeVisible({ timeout: 10_000 })

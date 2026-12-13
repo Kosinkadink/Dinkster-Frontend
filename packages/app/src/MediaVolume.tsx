@@ -11,7 +11,7 @@ import { useAppMessage } from './locale.js'
  * restores the level before muting or dragging to zero; outside presses
  * and Escape close it.
  */
-export function MediaVolume(props: { readonly value: number; readonly onInput: (value: number) => void; readonly disabled?: boolean }) {
+export function MediaVolume(props: { readonly value: number; readonly unmutedValue?: number; readonly onInput: (value: number) => void; readonly disabled?: boolean }) {
   const message = useAppMessage()
   const [open, setOpen] = createSignal(false)
   let previousVolume = props.value > 0 ? props.value : 1
@@ -43,7 +43,7 @@ export function MediaVolume(props: { readonly value: number; readonly onInput: (
             disabled={props.disabled} icon={props.value <= 0 ? VolumeX : Volume2}
             onClick={() => {
               if (props.value > 0) previousVolume = props.value
-              props.onInput(props.value <= 0 ? previousVolume : 0)
+              props.onInput(props.value <= 0 ? props.unmutedValue ?? previousVolume : 0)
             }} />
           <ProductSlider ariaLabel={message('mediaPlayer.volume')} disabled={props.disabled === true} min={0} max={1} step={0.01} value={props.value} onInput={props.onInput}
             onCommit={(value, previous) => {

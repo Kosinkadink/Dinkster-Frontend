@@ -28,7 +28,7 @@ import { AssetOptionsMenu, AssetViewSwitch, assetPlaceLabel, type AssetSort } fr
 import { createModelInventory } from '../asset-browser/model-inventory.js'
 import { PreviewDownload } from '../PreviewDownload.js'
 import { VideoPreview } from '../VideoPreview.js'
-import { fileVideoInspection, type VideoNodePreview } from '../video-preview.js'
+import { VideoPlaybackMemory, fileVideoInspection, type VideoNodePreview, type VideoPlaybackState } from '../video-preview.js'
 import { AudioRecorder } from '../AudioRecorder.js'
 import { AudioTransport } from '../AudioTransport.js'
 import { ProductActionFooter, ProductNotice } from '../ProductForm.js'
@@ -50,7 +50,7 @@ import { AssetQuickList, assetQuickListAllowed, assetSelectionHoldsFile, type As
 import type { Backend } from '../app-state.js'
 import type { WidgetEditorState } from '../WidgetEditorController.js'
 import { rowPlacement, visibleCanvas } from './row-placement.js'
-import { AssetChooserColumns, ChooserPlaces, PickedFile, PickedList, PickedModel, typeWord, type ChooserPlace } from './asset-chooser.js'
+import { AssetChooserColumns, AssetChooserPicture, AssetChooserResetSpacing, ChooserPlaces, PickedFile, PickedList, PickedModel, typeWord, type ChooserPlace } from './asset-chooser.js'
 
 interface AssetRef extends JsonObject {
   readonly digest: string
@@ -72,6 +72,7 @@ interface AssetPreview {
 
 function AssetVideoPreview(props: {
   readonly preview: AssetPreview
+  readonly playback: VideoPlaybackState
   readonly onDimensions: (dimensions: { width: number; height: number }) => void
 }) {
   const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: false, loop: false })
@@ -83,7 +84,7 @@ function AssetVideoPreview(props: {
     }
   }
   return <div class="asset-video-preview" data-testid="asset-video-preview">
-    <VideoPreview media={media()} fallbackSrc={props.preview.fallbackSrc}
+    <VideoPreview media={media()} playback={props.playback} fallbackSrc={props.preview.fallbackSrc}
       preferences={preferences()} onPreferences={setPreferences}
       onDimensions={(dimensions) => {
         if (dimensions.width > 0 && dimensions.height > 0) props.onDimensions(dimensions)
@@ -125,6 +126,7 @@ function assetPickerState(state: CollectionPanelState, noun: AssetPickerNoun) {
 
 export interface AssetFilePickerProps {
   readonly state: Pick<WidgetEditorState, 'spec' | 'declaredType' | 'mergeableTypes' | 'sourceFilename' | 'initial' | 'missingAssetDigest' | 'stagedFile'>
+  readonly videoPlayback?: VideoPlaybackMemory | undefined
   readonly backend: () => Backend
   readonly uploadLimits?: Readonly<Record<string, number>> | null
   /** The model downloads of this backend and project, so a version that is not downloaded is listed. */
@@ -156,6 +158,7 @@ interface BrowseControls {
 
 export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const message = useAppMessage()
+  const videoPlayback = props.videoPlayback ?? new VideoPlaybackMemory()
   const ed = props.state
   const close = props.close
   const commitEditorValue = props.commitValue
@@ -856,9 +859,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       <Show when={!usesLogicalModelSource()} fallback={
         <Show when={shownModel()} fallback={
           <Show when={assetSelection()[0]} keyed fallback={
-            <Show when={assetPreview()} fallback={<h3 class="asset-chooser-name asset-chooser-nothing">{message('assets.selection.empty.title')}</h3>}>
+            <Show when={assetPreview()} fallback={<h3 class="asset-chooser-name">{message('assets.selection.empty.title')}</h3>}>
               {(preview) => <div class="asset-chooser-picked-file">
-                <div class="asset-chooser-picture"><PickedPicture /></div>
+                <AssetChooserPicture resizable={preview().kind !== 'audio'}><PickedPicture /></AssetChooserPicture>
                 <h3 class="asset-chooser-name">{preview().name}</h3>
               </div>}
             </Show>
@@ -881,11 +884,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         }>
           <Show when={assetSelection()[0]} keyed fallback={
             <Show when={assetPreview()} fallback={<>
-              <h3 class="asset-chooser-name asset-chooser-nothing">{message('assets.selection.empty.title')}</h3>
+              <h3 class="asset-chooser-name">{message('assets.selection.empty.title')}</h3>
               <Show when={unresolvedAsset !== undefined}><p class="asset-chooser-fact">{message('assets.selection.missingFile', { name: unresolvedAssetBasename(unresolvedAsset!) })}</p></Show>
             </>}>
               {(preview) => <div class="asset-chooser-picked-file">
-                <div class="asset-chooser-picture"><PickedPicture /></div>
+                <AssetChooserPicture resizable={preview().kind !== 'audio'}><PickedPicture /></AssetChooserPicture>
                 <h3 class="asset-chooser-name">{preview().name}</h3>
               </div>}
             </Show>
@@ -920,7 +923,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               }} />
           </Show>
         }>
-          <AssetVideoPreview preview={preview()} onDimensions={setAssetPreviewDims} />
+          <AssetVideoPreview preview={preview()} playback={videoPlayback.for(JSON.stringify(['asset', preview().fallbackSrc ?? preview().src]))} onDimensions={setAssetPreviewDims} />
         </Show>
         }>
           {(audio) => <Show when={props.visible !== false}><AudioTransport media={{ kind: 'audio', src: audio.src }} decodeWaveform /></Show>}
@@ -1211,6 +1214,8 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
     <ModalSurface title={title()} ariaLabel={title()} modalId="widget-asset" testId="widget-modal-surface"
       closeLabel={message('assets.chooser.close', { title: title() })} dismissBlocked={dismissBlocked()}
       onRequestClose={() => requestClose(props.close)}
+      headerActions={<Show when={browseFiles()}><AssetChooserResetSpacing models={kind()?.startsWith('model/') === true}
+        disabled={dismissBlocked() || props.commitPending()} /></Show>}
       {...(props.onBackdropPointerDown === undefined ? {} : { onBackdropPointerDown: props.onBackdropPointerDown })}>
       <Show when={props.commitError()}>{(error) => <ProductNotice tone="error" testId="widget-commit-error">{error()}</ProductNotice>}</Show>
       <div class="widget-commit-content" inert={props.commitPending()} aria-busy={props.commitPending()}>
@@ -1290,7 +1295,7 @@ export const AssetWidgetEditor: Component<WidgetEditorProps> = (props) => {
           close={implementation.close} commit={(value) => { void implementation.commitValue(value) }} />
       </ModalSurface>
     }
-    return <AssetPicker state={ed} backend={sourceBackend} current={current} unchanged={unchanged}
+    return <AssetPicker state={ed} backend={sourceBackend} current={current} unchanged={unchanged} videoPlayback={props.app.videoPlayback}
       {...(registry?.uploadLimits === undefined ? {} : { uploadLimits: registry.uploadLimits })}
       {...(quickList === undefined ? {} : { quickList })}
       sourceAuthority={() => { backendTick(); return sourceBackend().scopedClient.remoteChoiceAuthority() }}

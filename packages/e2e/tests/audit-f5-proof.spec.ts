@@ -16,6 +16,10 @@ async function prepare(page: Page): Promise<void> {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { records: [], cursor: null } })
   })
+  await page.route('/api/library?scope=local&label=workflow&project=default&limit=24', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { records: [], cursor: null } })
+  })
   await page.route('/api/models/settings?project=default', (route) => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: {
@@ -48,7 +52,7 @@ async function prepare(page: Page): Promise<void> {
   })
 }
 
-test('checkboxes preserve keyboard, disabled, focus, and mutation boundaries', async ({ page }) => {
+test('settings keep keyboard and focus behavior while extension policy prevents changes', async ({ page }) => {
   await prepare(page)
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
 
@@ -78,9 +82,8 @@ test('checkboxes preserve keyboard, disabled, focus, and mutation boundaries', a
   })
   await page.getByTestId('extensions-toggle').click()
   const pack = page.locator('[data-pack="proof.blocked"]')
-  await expect(pack.getByTestId('extension-pack-toggle')).toBeDisabled()
-  await expect(pack.getByTestId('extension-contribution-toggle')).toBeDisabled()
-  await expect(pack.getByTestId('extension-pack-toggle')).toBeChecked()
+  await expect(pack).toContainText('Turned off for this installation')
+  await expect(pack.getByRole('switch')).toHaveCount(0)
 
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
 })

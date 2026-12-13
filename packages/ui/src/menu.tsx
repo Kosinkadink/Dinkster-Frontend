@@ -198,11 +198,17 @@ function Menu(props: {
       '[role^="menuitem"]:not(:disabled)',
     ),
   ]
+  let previousQuery: string | undefined
   createEffect(() => {
     entries()
-    if (open() && props.filter) queueMicrotask(() => {
+    const activeQuery = open() && props.filter ? query() : undefined
+    const preserve = activeQuery !== undefined && activeQuery === previousQuery
+    previousQuery = activeQuery
+    if (activeQuery !== undefined) queueMicrotask(() => {
       if (!open()) return
-      const item = enabledItems()[0]
+      const items = enabledItems()
+      const active = preserve ? untrack(activeItem) : undefined
+      const item = active !== undefined && items.includes(active) ? active : items[0]
       setActiveItem(item)
       if (item) revealItem(item)
     })

@@ -31,16 +31,18 @@ async function widgetPoint(page: Page, inputId: string): Promise<{ x: number; y:
 }
 
 async function exposureAffordancePoint(page: Page, inputId: string): Promise<{ x: number; y: number }> {
-  return page.evaluate((inputId) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
+  const point = await page.waitForFunction((inputId) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')
+    const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)
+    if (node === undefined || row === undefined) return undefined
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const viewport = window.__dinksterTest!.renderer!.getViewport()
     return {
       x: rect.left + (node.x + node.layout.width - (row.inset ?? 0) - 13) * viewport.scale + viewport.x,
       y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
     }
-  }, inputId)
+  }, inputId, { timeout: 5000 })
+  return (await point.jsonValue())!
 }
 
 const menuItem = (page: Page, id: string) => page.locator(`[data-item-id="${id}"]`)
@@ -58,7 +60,7 @@ async function enterArrange(page: Page): Promise<void> {
 async function exposeViaMenu(page: Page, inputId: string): Promise<void> {
   const point = await widgetPoint(page, inputId)
   await page.mouse.click(point.x, point.y, { button: 'right' })
-  await expect(menuItem(page, 'core.widget.expose.toggle')).toContainText('Expose in app view')
+  await expect(menuItem(page, 'core.widget.expose.toggle')).toContainText('Add to app view')
   await menuItem(page, 'core.widget.expose.toggle').click()
 }
 
@@ -175,7 +177,8 @@ test('use mode is the default clean form; arrange mode reveals the row tools per
   await expect(page.getByTestId('app-view-remove')).toHaveCount(0)
   await page.getByTestId('app-view-number').fill('42')
   await page.getByTestId('app-view-number').blur()
-  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.count).toBe(42)
+  // Apply corrects the off-step input to the declared five-unit grid.
+  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.count).toBe(40)
 
   // Arrange mode reveals the tools.
   await enterArrange(page)
@@ -282,7 +285,7 @@ test('control coverage: string/boolean/combo edit inline', async ({ page }) => {
   const combo = page.getByTestId('app-view-combo')
   await expect(combo).toHaveRole('combobox')
   await expect(combo).toHaveText(/alpha/)
-  await expect(combo).toHaveAttribute('data-selected-id', '0')
+  await expect(combo).toHaveAttribute('data-selected-id', 'value:"alpha"')
   expect(await combo.evaluate((element) => element.tagName)).toBe('BUTTON')
 
   await expect(page.getByTestId('app-view-text')).toHaveAttribute('placeholder', 'Title hint')

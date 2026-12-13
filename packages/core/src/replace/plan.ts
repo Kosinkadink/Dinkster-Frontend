@@ -42,7 +42,7 @@ import {
   type ElaboratedInput,
   type ElaboratedInterface,
 } from '../schema/elaborate.js'
-import { applyUse, initialValuesOf, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf } from '../schema/body.js'
+import { applyUse, constructsOf, initialValuesOf, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf } from '../schema/body.js'
 import {
   canonicalTypeIdOf,
   inputsOf,
@@ -159,6 +159,8 @@ export interface NodeReplacePlan {
   readonly viewRewires?: ReadonlyArray<{ readonly from: string; readonly to: string; readonly node?: string }>
   /** Connections no mapping consumes - removed explicitly (review-visible). */
   readonly dropLinks: readonly string[]
+  /** Source inputs whose lost wires the case warning already explains. */
+  readonly describedDiscards?: readonly string[]
   /** Net source rewires, including output-family member identity. */
   readonly netSourceRewires: ReadonlyArray<{
     readonly net: string
@@ -286,7 +288,7 @@ const memberOutputAddress = (key: string): { family: string; suffix: string } =>
   return { family, suffix }
 }
 
-export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
+export const sourceStateOf = (def: GraphDef, node: NodeData, mappedOutputs?: ReadonlySet<string>): SourceState => {
   const boundaryInputs = new Set((boundaryItems(def.boundary, 'inputs') ?? [])
     .flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])])
     .flatMap((binding) => binding.kind === 'port' && binding.node === node.id ? [binding.port] : []))
@@ -316,7 +318,7 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
     }
     if (isPortEndpoint(link.from) && link.from.node === node.id) {
       connectedOutputs.add(link.from.port)
-      const flat = flatMemberOutput(link.from.port)
+      const flat = mappedOutputs?.has(link.from.port) ? undefined : flatMemberOutput(link.from.port)
       if (flat !== undefined) {
         memberLinks.push(link.id)
         if (flat !== 'nested') push(memberLinksOut, memberOutputKey(flat.family, flat.suffix), link.id)
@@ -330,7 +332,7 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   for (const net of Object.values(def.nets)) {
     if (net.source.node === node.id) {
       if (net.sinks.length > 0) connectedOutputs.add(net.source.port)
-      const flat = flatMemberOutput(net.source.port)
+      const flat = mappedOutputs?.has(net.source.port) ? undefined : flatMemberOutput(net.source.port)
       if (flat !== undefined) {
         memberNets.push(net.id)
         if (flat !== 'nested') push(memberNetsOut, memberOutputKey(flat.family, flat.suffix), net.id)
@@ -692,7 +694,7 @@ function planReplacementForCase(
     return { diagnostics: [] }
   }
 
-  const state = sourceStateOf(def, node)
+  let state = sourceStateOf(def, node)
   const sourceSchema = rule.migration === undefined ? resolve(node.type, 'source') : undefined
   const migrationHistoricalInputs = new Set(rule.migration?.historicalInputs ?? [])
   const migrationHistoricalFamilies = new Set<string>()
@@ -820,6 +822,25 @@ function planReplacementForCase(
     }
   }
   if (!matched) return { diagnostics: [] }
+
+  const sourceOutputSchema = rule.sourceBody === undefined
+    ? sourceSchema ?? resolve(node.type, 'source')
+    : parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema
+  const sourceOutputFamilies = [
+    ...(sourceOutputSchema === undefined ? [] : [...constructsOf(sourceOutputSchema, node.dynamic)]
+      .flatMap(([path, row]) => row.kind === 'group' && row.value?.kind === 'output' ? [path] : [])),
+    ...Object.values(matched.outputFamilies ?? {}).flatMap((mapping) =>
+      mapping.kind === 'copy' ? [mapping.sourceFamily] : []),
+  ]
+  const mappedOutputs = new Set(Object.values(matched.outputs ?? {}))
+  for (const output of mappedOutputs) {
+    if (sourceOutputFamilies.some((family) => output.startsWith(`${family}.`))) {
+      return { diagnostics: [diag('error', 'replace.source.dynamicPath',
+        `replace: source output '${output}' is a family member; use an output family mapping`)] }
+    }
+  }
+  // Only the selected case can establish ordinary conditional output addresses.
+  state = sourceStateOf(def, node, mappedOutputs)
 
   if (matched.indexedInputs !== undefined) {
     const chain = matched.indexedInputs
@@ -1687,9 +1708,10 @@ function planReplacementForCase(
   const dropLinks: string[] = []
   if (rule.migration !== undefined) dropLinks.push(...migrationInvalidTapLinks)
   const droppedSinkPorts = new Set<string>()
+  const describedDiscards = new Set(matched.warningInputs ?? [])
   for (const [input, linkIds] of state.linksIn) {
     if (consumedConnections.has(input)) continue
-    if (!migrationHistoricalInputs.has(input))
+    if (!migrationHistoricalInputs.has(input) && !describedDiscards.has(input))
       warnings.push(
         diag('warning', 'replace.link.dropped', `replace: connection into '${input}' has no mapping and will be removed`),
       )
@@ -1697,7 +1719,7 @@ function planReplacementForCase(
   }
   for (const [input] of state.netsIn) {
     if (consumedConnections.has(input)) continue
-    if (!migrationHistoricalInputs.has(input))
+    if (!migrationHistoricalInputs.has(input) && !describedDiscards.has(input))
       warnings.push(
         diag('warning', 'replace.net.sinkDropped', `replace: net sink on '${input}' has no mapping and will be removed`),
       )
@@ -2344,6 +2366,7 @@ function planReplacementForCase(
       ...(tapGuards.length > 0 ? { tapGuards } : {}),
       ...(viewRewires.length > 0 ? { viewRewires } : {}),
       dropLinks,
+      ...(describedDiscards.size > 0 ? { describedDiscards: [...describedDiscards] } : {}),
       netSourceRewires,
       netSinks,
       ...(netSinkEdits.length > 0 ? { netSinkEdits } : {}),

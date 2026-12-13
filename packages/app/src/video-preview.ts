@@ -6,6 +6,30 @@ import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
 export type VideoPreferences = NonNullable<NodeViewState['video']>
 export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: true, autoplay: true }
 
+export interface VideoPlaybackState {
+  current?: {
+    readonly index: number
+    readonly position: number
+    readonly playing: boolean
+    readonly level: number
+    readonly preferences: VideoPreferences
+  }
+}
+
+/** Playback belongs to the view and source, not a temporarily mounted player. */
+export class VideoPlaybackMemory {
+  private readonly states = new Map<string, VideoPlaybackState>()
+
+  for(source: string): VideoPlaybackState {
+    let state = this.states.get(source)
+    if (state === undefined) {
+      state = {}
+      this.states.set(source, state)
+    }
+    return state
+  }
+}
+
 type PeekMedia = Awaited<ReturnType<typeof fetchPeekRendition>>
 export interface VideoInspection {
   readonly duration?: number

@@ -15,7 +15,7 @@ import { useSignal } from './solid-adapter.js'
 export type ModelProviderConnection = Pick<DinksterConnection, 'fetchModelProvider' | 'saveModelProviderToken' |
   'forgetModelProvider' | 'startModelProviderSignIn' | 'pollModelProviderSignIn' | 'cancelModelProviderSignIn'> & Partial<Pick<DinksterConnection, 'principalGeneration'>>
 
-export function ModelProvider(props: { readonly connection: ModelProviderConnection; readonly backendUrl?: string; readonly onChanged?: () => void }) {
+export function ModelProvider(props: { readonly connection: ModelProviderConnection; readonly backendUrl?: string; readonly onChanged?: () => void; readonly onPendingChange?: (pending: boolean) => void }) {
   const message = useAppMessage()
   const strings = useProductStrings()
   const page = createPageLoad<ModelProviderStatus | undefined>()
@@ -80,9 +80,12 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     const backend = props.backendUrl
     void backend
     generation++
+    const owner = generation
     connection = next
     setToken(''); setFlow(undefined); setBusy(false); setError(false); setFallback(false); setForgetting(false)
-    untrack(() => { void page.load(() => readStatus(true), { retainValue: false, cache: engineRead(next, 'fetchModelProvider').retained }) })
+    untrack(() => { props.onPendingChange?.(true); void page.load(() => readStatus(true), { retainValue: false, cache: engineRead(next, 'fetchModelProvider').retained }).then(() => {
+      if (owner === generation) props.onPendingChange?.(false)
+    }) })
     onCleanup(() => { generation++; stop(); setToken('') })
   })
   const perform = async (action: () => Promise<ModelProviderStatus>) => {

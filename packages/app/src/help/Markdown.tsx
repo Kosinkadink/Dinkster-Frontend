@@ -2,11 +2,13 @@ import { For, Match, Show, Switch, createEffect, createSignal, type JSX } from '
 import { ProductCommandBlock, ProductScrollbar } from '@dinkster/ui'
 import { t } from '@dinkster/core'
 import { VideoPreview } from '../VideoPreview.js'
+import type { VideoPlaybackState } from '../video-preview.js'
 import type { MarkdownBlock, MarkdownInline } from './markdownParser.js'
 
 export interface MarkdownAssets {
   readonly [source: string]: {
     readonly url?: string
+    readonly digest?: string
     readonly mediaType: string
     readonly pending?: boolean
     readonly width?: number
@@ -77,7 +79,7 @@ const Inlines = (props: { readonly values: readonly MarkdownInline[]; readonly a
   </Show>}</For>
 )
 
-const Block = (props: { readonly value: MarkdownBlock; readonly assets: MarkdownAssets }): JSX.Element => (
+const Block = (props: { readonly value: MarkdownBlock; readonly assets: MarkdownAssets; readonly playback?: ((source: string) => VideoPlaybackState) | undefined }): JSX.Element => (
   <Switch>
     <Match when={props.value.kind === 'heading' ? props.value : undefined}>{(value) => {
       const children = () => {
@@ -93,16 +95,16 @@ const Block = (props: { readonly value: MarkdownBlock; readonly assets: Markdown
       </Switch>
     }}</Match>
     <Match when={props.value.kind === 'paragraph' ? props.value : undefined}>{(value) => <p><Inlines values={value().children} assets={props.assets} /></p>}</Match>
-    <Match when={props.value.kind === 'code' ? props.value : undefined}>{(value) => <Switch fallback={<><pre><code class={value().language ? `language-${value().language}` : undefined}>{value().text}</code></pre><ProductScrollbar /></>}>
+    <Match when={props.value.kind === 'code' ? props.value : undefined}>{(value) => <Switch fallback={<><pre><code data-language={value().language || undefined}>{value().text}</code></pre><ProductScrollbar /></>}>
       <Match when={['sh', 'shell', 'bash', 'zsh', 'console', 'powershell', 'pwsh', 'cmd', 'bat'].includes(value().language?.toLowerCase() ?? '')}>
         <ProductCommandBlock value={value().text} />
       </Match>
     </Switch>}</Match>
-    <Match when={props.value.kind === 'quote' ? props.value : undefined}>{(value) => <blockquote><Blocks values={value().children} assets={props.assets} /></blockquote>}</Match>
+    <Match when={props.value.kind === 'quote' ? props.value : undefined}>{(value) => <blockquote><Blocks values={value().children} assets={props.assets} playback={props.playback} /></blockquote>}</Match>
     <Match when={props.value.kind === 'list' ? props.value : undefined}>{(value) => (
       <Switch>
-        <Match when={value().ordered}><ol start={value().start}><For each={value().items}>{(item, index) => <Show when={value().items.slice(0, index()).every((previous) => previous.children.every((child) => blockSettled(child, props.assets)))}><li><Blocks values={item.children} assets={props.assets} /></li></Show>}</For></ol></Match>
-        <Match when={!value().ordered}><ul><For each={value().items}>{(item, index) => <Show when={value().items.slice(0, index()).every((previous) => previous.children.every((child) => blockSettled(child, props.assets)))}><li><Blocks values={item.children} assets={props.assets} /></li></Show>}</For></ul></Match>
+        <Match when={value().ordered}><ol start={value().start}><For each={value().items}>{(item, index) => <Show when={value().items.slice(0, index()).every((previous) => previous.children.every((child) => blockSettled(child, props.assets)))}><li><Blocks values={item.children} assets={props.assets} playback={props.playback} /></li></Show>}</For></ol></Match>
+        <Match when={!value().ordered}><ul><For each={value().items}>{(item, index) => <Show when={value().items.slice(0, index()).every((previous) => previous.children.every((child) => blockSettled(child, props.assets)))}><li><Blocks values={item.children} assets={props.assets} playback={props.playback} /></li></Show>}</For></ul></Match>
       </Switch>
     )}</Match>
     {/* Table rows share column widths, so an unknown image holds the table as one layout. */}
@@ -119,7 +121,7 @@ const Block = (props: { readonly value: MarkdownBlock; readonly assets: Markdown
         <figure><div class="dinkster-markdown-video" aria-busy={asset()?.pending === true}
           ref={(element) => applyMediaDimensions(element, asset)}>
           <Switch fallback={<span>{t(asset()?.pending ? 'nodeHelp.state.loadingMedia' : 'nodeHelp.state.mediaError')}</span>}>
-            <Match when={video()}>{(resolved) => <VideoPreview media={{ kind: 'video', src: resolved().url!, mime: resolved().mediaType }} poster={poster()} preferences={preferences()} onPreferences={setPreferences} />}</Match>
+            <Match when={video()}>{(resolved) => <VideoPreview media={{ kind: 'video', src: resolved().url!, mime: resolved().mediaType }} playback={props.playback?.(resolved().digest ?? resolved().url!)} poster={poster()} preferences={preferences()} onPreferences={setPreferences} />}</Match>
           </Switch>
         </div><Show when={mediaSettled(value().asset, props.assets)}><Switch><Match when={value().caption}>{(caption) => <figcaption>{caption()}</figcaption>}</Match></Switch></Show></figure>
       </Match></Switch>
@@ -127,12 +129,12 @@ const Block = (props: { readonly value: MarkdownBlock; readonly assets: Markdown
   </Switch>
 )
 
-const Blocks = (props: { readonly values: readonly MarkdownBlock[]; readonly assets: MarkdownAssets }): JSX.Element => (
+const Blocks = (props: { readonly values: readonly MarkdownBlock[]; readonly assets: MarkdownAssets; readonly playback?: ((source: string) => VideoPlaybackState) | undefined }): JSX.Element => (
   <For each={props.values}>{(value, index) => <Show when={props.values.slice(0, index()).every((previous) => blockSettled(previous, props.assets))}>
-    <Block value={value} assets={props.assets} />
+    <Block value={value} assets={props.assets} playback={props.playback} />
   </Show>}</For>
 )
 
-export const Markdown = (props: { readonly blocks: readonly MarkdownBlock[]; readonly assets?: MarkdownAssets }): JSX.Element => (
-  <div class="dinkster-markdown"><Blocks values={props.blocks} assets={props.assets ?? {}} /></div>
+export const Markdown = (props: { readonly blocks: readonly MarkdownBlock[]; readonly assets?: MarkdownAssets; readonly playback?: ((source: string) => VideoPlaybackState) | undefined }): JSX.Element => (
+  <div class="dinkster-markdown"><Blocks values={props.blocks} assets={props.assets ?? {}} playback={props.playback} /></div>
 )

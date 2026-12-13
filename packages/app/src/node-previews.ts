@@ -30,7 +30,7 @@ import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type Recor
 import { isModel3dMime } from './model3d-mime.js'
 import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedError, listStartsOf, mediaKindOfType, MEDIA_VALIDATION_BUDGET_MS, peekCandidatesFor, type PeekCandidate, type PeekImageBatch } from './peek-preview.js'
 import { executedImageInventory, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
-import { videoInspectionFor } from './video-preview.js'
+import { fileVideoInspection, videoInspectionFor } from './video-preview.js'
 import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
@@ -48,6 +48,7 @@ const PREVIEW_CACHE_MAX = 160
 const PREVIEW_CACHE_WEIGHT_MAX = 256
 const PEEK_MISS_MAX = 512
 const IMAGE_MISS_MAX = 512
+const PREVIEW_PREPARATION_BUDGET_MS = 60_000
 const framePayloadIds = new WeakMap<Blob | ArrayBuffer, number>()
 let nextFramePayloadId = 1
 
@@ -737,6 +738,7 @@ export function createPreviewLoader(deps: {
   fetchRecordedOutput?: (url: string, options?: RequestInit) => Promise<Response>
 }): PreviewLoader & { dispose(): void } {
   const cache = new Map<string, NodePreview>()
+  const retryableFailures = new Map<string, NodePreview>()
   const pending = new Map<string, symbol>()
   const textCache = new Map<string, string>()
   const textMisses = new Set<string>()
@@ -1154,7 +1156,7 @@ export function createPreviewLoader(deps: {
       if (url === undefined) return undefined
       if (edits?.length) return {
         key: `asset:${digest}:url:${url}:edits:${JSON.stringify(edits)}`,
-        mediaKind: 'image',
+        mediaKind: mediaKind === 'video' ? 'video' : 'image',
         load: async (signal) => {
           const facts = await deps.inputFileFacts?.(digest)
           signal?.throwIfAborted()
@@ -1162,10 +1164,21 @@ export function createPreviewLoader(deps: {
           const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
             ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits)
           if (typeof media === 'string') throw new Error(media)
-          const frame = media.frames?.[0] ?? 0
-          const response = await (deps.fetchRecordedOutput ?? fetch)(mediaKind === 'video' ? `${url}/video?frame=${frame}` : url,
+          const renditionUrl = mediaKind === 'video'
+            ? `${url}/video?edits=${encodeURIComponent(JSON.stringify(media.videoEdits))}` : url
+          const response = await (deps.fetchRecordedOutput ?? fetch)(renditionUrl,
             signal === undefined ? undefined : { signal })
           if (!response.ok) throw new Error(`Input picture request failed (${response.status})`)
+          if (mediaKind === 'video') {
+            const src = URL.createObjectURL(await response.blob())
+            try {
+              const preview = await decodeVideo(src, 'video/mp4', signal)
+              return { ...preview, videoInspection: fileVideoInspection({ width: media.width, height: media.height,
+                ...(media.fps === undefined ? {} : { fps: media.fps }),
+                ...(media.frames === undefined ? (facts.frames === undefined ? {} : { frames: facts.frames }) : { frames: media.frames.length }) }) }
+            }
+            catch (error) { URL.revokeObjectURL(src); throw error }
+          }
           const image = await createImageBitmap(await response.blob())
           try {
             signal?.throwIfAborted()
@@ -1460,22 +1473,39 @@ export function createPreviewLoader(deps: {
       if (decoded) return decoded
       if (peekMisses.has(source.key)) return undefined
       if (imageMisses.has(source.failureKey ?? source.key)) return undefined
-      if (pending.has(source.key)) return undefined
+      const failed = retryableFailures.get(source.key)
+      if (pending.has(source.key)) return failed
       const claim = Symbol(source.key)
       pending.set(source.key, claim)
       const controller = new AbortController()
       requests.set(cancellationKey, { key: source.key, controller })
-      source.load(controller.signal)
+      let timedOut = false
+      let abort: (() => void) | undefined
+      const cancelled = new Promise<never>((_resolve, reject) => {
+        abort = () => reject(controller.signal.reason)
+        controller.signal.addEventListener('abort', abort, { once: true })
+      })
+      // Include unanswered requests and decoders, not just responding peeks.
+      const timer = setTimeout(() => {
+        timedOut = true
+        controller.abort(Object.assign(new Error('Preview preparation timed out'), { transient: true }))
+      }, PREVIEW_PREPARATION_BUDGET_MS)
+      const loaded = source.load(controller.signal).then((preview) => {
+        if (controller.signal.aborted) { release(preview); throw controller.signal.reason }
+        return preview
+      })
+      Promise.race([loaded, cancelled])
         .then((p) => {
           if (disposed || controller.signal.aborted) {
             release(p)
             return
           }
+          retryableFailures.delete(source.key)
           put(source.key, p)
           deps.onDecoded()
         })
         .catch((e: unknown) => {
-          if (disposed || controller.signal.aborted) return
+          if (disposed || controller.signal.aborted && !timedOut) return
           // Undecodable frame: drop, never break the loop.
           const negativeCache = (e as { negativeCache?: boolean } | null)?.negativeCache === true
           // A miss notification can synchronously re-derive the same digest
@@ -1487,6 +1517,16 @@ export function createPreviewLoader(deps: {
             peekMisses.add(source.key)
             deps.onDecoded()
           }
+          if ((source.key.startsWith('peek:') || timedOut) && !negativeCache && !retryableFailures.has(source.key)) {
+            if (retryableFailures.size >= PREVIEW_CACHE_MAX) retryableFailures.delete(retryableFailures.keys().next().value!)
+            // Keep a settled failure visible while a later refresh retries;
+            // repeated failures must not trigger a refresh/retry loop.
+            retryableFailures.set(source.key, { status: 'failed',
+              ...(source.mediaKind === undefined ? {} : { kind: source.mediaKind }),
+              ...(source.typeId === undefined ? {} : { typeId: source.typeId }),
+            })
+            deps.onDecoded()
+          }
           if (isUrlBackedSourceKey(source.key) && (e as { transient?: boolean } | null)?.transient !== true) {
             if (imageMisses.size >= IMAGE_MISS_MAX) imageMisses.clear()
             imageMisses.add(source.failureKey ?? source.key)
@@ -1494,10 +1534,12 @@ export function createPreviewLoader(deps: {
           }
         })
         .finally(() => {
+          clearTimeout(timer)
+          if (abort !== undefined) controller.signal.removeEventListener('abort', abort)
           if (pending.get(source.key) === claim) pending.delete(source.key)
           if (requests.get(cancellationKey)?.controller === controller) requests.delete(cancellationKey)
         })
-      return undefined
+      return failed
     },
     unavailable(source) {
       return source.refusal !== undefined || ((source.declaredIntent === true || source.imageBatch !== undefined) && peekMisses.has(source.key)) || imageMisses.has(source.failureKey ?? source.key)
@@ -1516,6 +1558,7 @@ export function createPreviewLoader(deps: {
       peekTypes.clear()
       for (const old of cache.values()) release(old)
       cache.clear()
+      retryableFailures.clear()
       cacheWeight = 0
       animatedLatest.clear()
       pending.clear()

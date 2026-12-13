@@ -128,21 +128,20 @@ test.describe('single-line STRING device-pixel layout', () => {
       [448, 1],
       [720, 1.5],
     ] as const) {
+      await page.evaluate((width) => {
+        const test = window.__dinksterTest!
+        const tab = test.app.activeTab()!
+        const node = test.renderer!.getScene().nodes.find((item) => item.id === 'clip')!
+        tab.store.dispatch({
+          command: 'view.setNodeSize',
+          params: { graphId: tab.store.doc.root, nodeId: 'clip', size: { width, height: node.layout.height } },
+        })
+      }, width)
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene()
+        .nodes.find((node) => node.id === 'clip')?.layout.width)).toBe(width)
       const proof = await page.evaluate(
-        ({ width, scale }) => {
+        (scale) => {
           const test = window.__dinksterTest!
-          const tab = test.app.activeTab()!
-          const node = test
-            .renderer!.getScene()
-            .nodes.find((item) => item.id === 'clip')!
-          tab.store.dispatch({
-            command: 'view.setNodeSize',
-            params: {
-              graphId: tab.store.doc.root,
-              nodeId: 'clip',
-              size: { width, height: node.layout.height },
-            },
-          })
           test.renderer!.setViewport({ x: 0, y: 0, scale })
 
           const calls: Array<{
@@ -191,7 +190,7 @@ test.describe('single-line STRING device-pixel layout', () => {
             },
           }
         },
-        { width, scale },
+        scale,
       )
 
       expect(proof.devicePixelRatio).toBe(2)
@@ -258,6 +257,8 @@ test.describe('single-line STRING device-pixel layout', () => {
     })
     expect(after).toEqual(before)
 
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene()
+      .nodes.some((node) => node.id === 'clip'))).toBe(true)
     const rowPoint = await page.evaluate(() => {
       const test = window.__dinksterTest!
       const node = test

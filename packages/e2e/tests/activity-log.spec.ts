@@ -176,7 +176,7 @@ test('semantic rows and immediate Clear preserve activity facts', async ({ page 
   const rows = log.locator('.dinkster-log-row')
   await expect(rows).toHaveCount(3)
   await expect(rows.nth(2).locator('time')).toHaveAttribute('datetime', '2026-08-16T12:30:02.000Z')
-  await expect(rows.nth(2).locator('.activity-log-time')).toHaveText(/\d{2}:\d{2}:\d{2}/)
+  await expect(rows.nth(2).locator('time')).toHaveText(/\d{2}:\d{2}:\d{2}/)
   await expect(rows.nth(2).locator('.dinkster-log-severity')).toHaveText('Error')
   const source = rows.nth(2).locator('.dinkster-log-source')
   await expect(source).toHaveText(seeded[2]!.source)

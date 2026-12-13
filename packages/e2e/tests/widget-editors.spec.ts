@@ -6,6 +6,66 @@ const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, {
 
 const catalogTest = test.extend({ widgetDocument: false })
 
+catalogTest('file rows follow two wired file rows and live source changes without replacing dormant files', async ({ page }) => {
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await mockProjectPacks(page)
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'file-row-chain', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.goto('/?dinksterTheme=dark')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'FileRow', displayName: 'File row', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+          widget: { widgetType: 'ASSET', options: { kind: 'media/image' } } },
+        { kind: 'output', id: 'pixels', type: { kind: 'concrete', name: 'ASSET' } },
+      ],
+    }])
+    const file = (name: string, hex: string) => ({ digest: `blake3:${hex.repeat(64)}`, name,
+      size: 42, mediaType: 'image/png', virtualPath: `mounts/pictures/${name}` })
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'file-row-chain', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Files', nodes: {
+        source: { id: 'source', type: 'FileRow', values: { file: file('chosen.png', 'a') } },
+        middle: { id: 'middle', type: 'FileRow', values: { file: file('middle.png', 'b') } },
+        target: { id: 'target', type: 'FileRow', values: { file: file('target.png', 'c') } },
+        ordinary: { id: 'ordinary', type: 'FileRow', values: { file: file('ordinary.png', 'd') } },
+      }, links: {
+        first: { id: 'first', from: { node: 'source', tap: 'file' }, to: { node: 'middle', port: 'file' } },
+        second: { id: 'second', from: { node: 'middle', tap: 'file' }, to: { node: 'target', port: 'file' } },
+        pixels: { id: 'pixels', from: { node: 'source', port: 'pixels' }, to: { node: 'ordinary', port: 'file' } },
+      }, nets: {}, reroutes: {}, nextOrdinal: 4 } },
+      view: { graphs: { g0: { nodes: Object.fromEntries(['source', 'middle', 'target', 'ordinary']
+        .map((id, index) => [id, { position: { x: 40 + index * 320, y: 100 } }])) } } },
+    }, 'Wired files')
+  })
+  const fields = () => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    return ['middle', 'target', 'ordinary'].map((id) => {
+      const node = renderer.getScene().nodes.find((node) => node.id === id)
+      const row = node?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'file')
+      if (!node || !row || row.kind !== 'widget') return null
+      const state = (renderer as any).widgetPaintState(node, row)
+      return { stored: state.value, arriving: state.companion?.value, connected: state.connected }
+    })
+  })
+  const file = (name: string, hex: string) => ({ digest: `blake3:${hex.repeat(64)}`, name,
+    size: 42, mediaType: 'image/png', virtualPath: `mounts/pictures/${name}` })
+  const expected = (arriving: ReturnType<typeof file>) => [
+    { stored: file('middle.png', 'b'), arriving, connected: true },
+    { stored: file('target.png', 'c'), arriving, connected: true },
+    { stored: file('ordinary.png', 'd'), arriving: undefined, connected: true },
+  ]
+  await expect.poll(fields).toEqual(expected(file('chosen.png', 'a')))
+  await page.evaluate((value) => window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'node.setValue',
+    params: { graphId: 'g0', nodeId: 'source', inputId: 'file', value },
+  }), file('changed.png', 'e'))
+  await expect.poll(fields).toEqual(expected(file('changed.png', 'e')))
+})
+
 catalogTest('a value preview follows every drag and resize frame, including release', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
@@ -149,7 +209,11 @@ catalogTest('empty Crop and Trim picture spaces keep their height across populat
     await expect(page.locator('.dinkster-canvas-editor')).toHaveCount(2)
     await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['Not known before a run', ''])
     if (index === 0) {
-      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      await expect.poll(() => page.locator('.dinkster-canvas-editor').evaluateAll((elements) => elements.map((element) => {
+        const controls = element.querySelector('.dinkster-canvas-editor-controls')!
+        return controls.getBoundingClientRect().bottom + parseFloat(getComputedStyle(element).paddingBottom)
+          === element.getBoundingClientRect().bottom
+      }))).toEqual([true, true])
       first = await heights()
     } else await expect.poll(heights).toEqual(first)
   }
@@ -245,21 +309,33 @@ catalogTest('secret rows save and remove through the selected connection without
   expect(writes).toEqual(['save'])
   expect((await activeDoc(page)).graphs).toEqual(graph)
   await page.screenshot({ path: testInfo.outputPath('secret-set-editor.png') })
-  const rejectSecret = async () => page.evaluate(() => {
-    const app = window.__dinksterTest!.app
-    const tab = app.activeTab()!
-    type Artifact = Parameters<typeof app.store.register>[1]
-    const compiled = (app as typeof app & {
-      compileTabCached(candidate: typeof tab): { ok: true; artifact: Artifact } | { ok: false } | undefined
-    }).compileTabCached(tab)
-    if (compiled === undefined || !compiled.ok) throw new Error('Secret fixture did not compile')
-    const execution = { connection: app.backends.get()[0]!.id, prompt: `rejected-secret-${Date.now()}` }
-    app.store.register(execution, compiled.artifact)
-    app.store.apply({ kind: 'error', execution, runtimeNodeId: 'caption', timestamp: Date.now(),
-      detail: { exceptionType: 'execution', exceptionMessage: 'The service refused this secret.', traceback: [],
-        hints: [{ code: 'secret-rejected', message: 'The service refused this secret.', inputId: 'credential' }] },
-    } as never)
-  })
+  const rejectSecret = async () => {
+    await expect.poll(() => page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      const tab = app.activeTab()!
+      return (app as typeof app & {
+        compileTabCached(candidate: typeof tab): { ok: boolean } | undefined
+      }).compileTabCached(tab)?.ok
+    })).toBe(true)
+    await page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      const tab = app.activeTab()!
+      type Artifact = Parameters<typeof app.store.register>[1]
+      const compiled = (app as typeof app & {
+        compileTabCached(candidate: typeof tab): { ok: true; artifact: Artifact } | { ok: false } | undefined
+      }).compileTabCached(tab)
+      if (compiled === undefined || !compiled.ok) throw new Error('Secret fixture did not compile')
+      const execution = { connection: app.backends.get()[0]!.id, prompt: `rejected-secret-${Date.now()}` }
+      app.store.register(execution, compiled.artifact)
+      app.store.apply({ kind: 'error', execution, runtimeNodeId: 'caption', timestamp: Date.now(),
+        detail: { exceptionType: 'execution', exceptionMessage: 'The service refused this secret.', traceback: [],
+          hints: [{ code: 'secret-rejected', message: 'The service refused this secret.', inputId: 'credential' }] },
+      } as never)
+    })
+    const group = page.getByTestId('problems-panel').locator('[data-group="run"] details')
+    await expect(group).toBeVisible()
+    if (await group.getAttribute('open') === null) await group.locator('summary').click()
+  }
   await rejectSecret()
   const rejected = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'The service refused the secret "caption-service".' })
   await expect(rejected).toBeVisible()
@@ -377,8 +453,8 @@ catalogTest('secret rows save and remove through the selected connection without
   const unnamedMissing = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'No secret is chosen.' })
   await expect(unnamedMissing).toContainText('No secret is chosen.')
   await unnamedMissing.locator('.problem-box-text').click()
-  await expect(box.locator('.problem-box-row')).toHaveText('Caption service')
-  await expect(box.locator('.problem-box-message')).toHaveText('No secret is chosen.')
+  await expect(box.getByTestId('problem-box-line').locator('.problem-box-row')).toHaveText('Caption service')
+  await expect(box.getByTestId('problem-box-line').locator('.problem-box-message')).toHaveText('No secret is chosen.')
   await page.screenshot({ path: testInfo.outputPath('unnamed-secret-required.png') })
   await expect.poll(() => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
@@ -962,6 +1038,10 @@ catalogTest('native integer RGB color edits retain numeric values without catalo
     await page.getByRole('option', { name: next, exact: true }).click()
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n1!.views?.color)).toBe(next.toLowerCase())
     await expect(field).toHaveCount(0)
+    await page.waitForFunction((next) => {
+      const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n1')
+      return node?.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'color' && row.viewId === (next === 'Number' ? 'core.number' : 'core.integerColor'))
+    }, next)
   }
   await expect(page.getByRole('button', { name: 'Display Color', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Display Color', exact: true }).click()
@@ -2286,7 +2366,7 @@ test('tap companions keep INT and STRING defaults, edits, and dormant sink value
   } })
   await proxy.focus()
   await expect(page.getByTestId('app-tooltip').getByText('Arriving: 1.3', { exact: true })).toBeVisible()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8. Used again when the wire is removed.')
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8.0. Used again when the wire is removed.')
   const clip = await page.evaluate(() => {
     const nodes = window.__dinksterTest!.renderer!.getScene().nodes.filter((node) => node.id === 'source' || node.id === 'sink')
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
@@ -2310,7 +2390,7 @@ test('tap companions keep INT and STRING defaults, edits, and dormant sink value
   await expect(proxy).not.toBeFocused()
   await expect(page.getByTestId('app-tooltip')).toHaveCount(0)
   await proxy.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8. Used again when the wire is removed.')
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8.0. Used again when the wire is removed.')
   expect(pageErrors).toEqual([])
 })
 
