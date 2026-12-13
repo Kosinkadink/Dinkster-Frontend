@@ -7508,7 +7508,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (workflowScenes.length > 1) {
           workflowSceneGeneration += 1
           workflowScenes = [workflowSceneCurrent]
-          if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab)
+          if (!refreshSceneDiagnostics(tab)) refreshOverlaysForOtherScenes(tab)
         }
       } else if (!sameNonCurrent) {
         const state = { sources: nonCurrentSources, nonCurrentViews, ready: false }
@@ -7529,7 +7529,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const current = workflowSceneCurrent ?? { scene: built, path }
           workflowScenes = [current, ...snapshot.result.filter((entry) =>
             entry.scene.graphId !== current.scene.graphId || JSON.stringify(entry.path) !== JSON.stringify(current.path))]
-          if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab)
+          if (!refreshSceneDiagnostics(tab)) refreshOverlaysForOtherScenes(tab)
         }
       }
       const graphView = doc.view.graphs[graphId]
@@ -8001,6 +8001,26 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       () => new Worker(new URL('./display-companion-worker-entry.ts', import.meta.url), { type: 'module' }), displayCompanionSources,
       () => untrack(() => refreshSceneOverlays(activeTab())), { executionOnly: true })
     onCleanup(() => displayCompanionWorker.dispose())
+    /** The fields of every picture that the last run could not work out and gave their default. */
+    const lastRunAutomaticNow = (tab: Tab): { readonly lastRun: readonly Diagnostic[]; readonly lastRunKey: string } => {
+      const execution = props.app.executionForTab(tab)
+      const lastRun = isReadOnlyTab(tab) ? [] : workflowScenes.flatMap(({ scene, path }) =>
+        lastRunAutomaticDiagnostics({ scene, execution, instancePath: path }).map((diagnostic) => {
+          const port = diagnostic.anchor?.port
+          return port === undefined ? diagnostic : { ...diagnostic, anchor: { ...diagnostic.anchor,
+            occurrence: { instancePath: path.map(asNodeId), node: port.node } },
+          refs: [{ graphId: scene.graphId, nodeId: port.node, portId: port.port }] }
+        }))
+      return { lastRun, lastRunKey: canonicalJson(lastRun) }
+    }
+    /**
+     * After the pictures of the graphs not on screen are replaced: the overlays read those pictures only for what the
+     * last run could not work out, so while that is the same and the overlays stand for this tab, they stand.
+     */
+    const refreshOverlaysForOtherScenes = (tab: Tab): void => {
+      if (compileReadsTab === tab && closureRead !== NOT_READ && lastRunAutomaticNow(tab).lastRunKey === lastRunAutomaticKey) return
+      refreshSceneOverlays(tab)
+    }
     function refreshSceneOverlays(tab: Tab | undefined): void {
       closureRead = liveRead = NOT_READ
       compileReadsTab = tab
@@ -8035,15 +8055,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const boundExec = props.app.executionForTab(tab)
       const gid = currentGraphId(tab)
-      const frozenView = isReadOnlyTab(tab)
-      const lastRun = frozenView ? [] : workflowScenes.flatMap(({ scene, path }) =>
-        lastRunAutomaticDiagnostics({ scene, execution: boundExec, instancePath: path }).map((diagnostic) => {
-          const port = diagnostic.anchor?.port
-          return port === undefined ? diagnostic : { ...diagnostic, anchor: { ...diagnostic.anchor,
-            occurrence: { instancePath: path.map(asNodeId), node: port.node } },
-          refs: [{ graphId: scene.graphId, nodeId: port.node, portId: port.port }] }
-        }))
-      const lastRunKey = canonicalJson(lastRun)
+      const { lastRun, lastRunKey } = lastRunAutomaticNow(tab)
       if (lastRunKey !== lastRunAutomaticKey) {
         lastRunAutomatic = lastRun
         lastRunAutomaticKey = lastRunKey
