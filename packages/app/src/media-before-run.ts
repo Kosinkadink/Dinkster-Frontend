@@ -319,6 +319,7 @@ const zero: Ratio = [0n, 1n]
 /**
  * Applies the edits to a file of the given size, length and frame rate, the
  * way a run applies them. A string says which edit keeps nothing.
+ * A known media kind takes precedence over timing facts: stills have frames too.
  *
  * Trims follow the run step by step: Trim Video turns frames into seconds
  * over the frames that reach it (round(duration * fps)), and a trim at
@@ -330,10 +331,9 @@ const zero: Ratio = [0n, 1n]
  * frames sit off even spacing, a trim gives only a run knows.
  */
 export function applyMediaEdits(facts: { readonly width: number; readonly height: number; readonly duration?: number; readonly fps?: number; readonly frameCount?: number; readonly tickRate?: number; readonly startTime?: number; readonly unevenFrames?: number },
-  edits: readonly MediaEdit[]): EditedMedia | string {
+  edits: readonly MediaEdit[], video = facts.fps !== undefined || facts.duration !== undefined || facts.frameCount !== undefined): EditedMedia | string {
   let box = { x: 0, y: 0, width: facts.width, height: facts.height }
   let size = { width: facts.width, height: facts.height }
-  const video = facts.fps !== undefined || facts.duration !== undefined || facts.frameCount !== undefined
   const videoEdits: Json[] = []
   let fps = facts.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
   const sourceCount = facts.frameCount ?? (fps !== undefined && facts.duration !== undefined ? Math.round(facts.duration * fps) : undefined)
