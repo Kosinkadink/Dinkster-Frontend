@@ -5794,6 +5794,10 @@ export class AppState {
         keepSchemas: (payload) => void keepSchemas(baseUrl, project, payload),
       })
       const fileFacts = new FileFacts((digest, signal) => connection.fetchAssetMetadata(digest, { scope: LIBRARY_SCOPE, signal }))
+      const availableFileDigests = async (digests: readonly string[], signal: AbortSignal): Promise<readonly string[]> => {
+        const assets = await connection.checkAssetAvailability(digests, { scope: LIBRARY_SCOPE, signal })
+        return assets.filter((asset) => asset.status === 'available').map((asset) => asset.digest)
+      }
       let previousFileFacts: ElaborateOptions['fileFacts'] = () => undefined
       const disposeFileFacts = fileFacts.generation.subscribe(() => queueMicrotask(() => {
         if (this.disposed || !this.backends.get().includes(nativeBackend)) return
@@ -6027,6 +6031,7 @@ export class AppState {
         this.assetConnectionGenerations.set(connection, (this.assetConnectionGenerations.get(connection) ?? 0) + 1)
         if (status === 'connected') {
           refreshOnConnect()
+          void fileFacts.retryAvailable(availableFileDigests)
         } else {
           if (status !== 'connecting') this.startingBackends.delete(nativeBackend)
           staleGen += 1
@@ -6077,8 +6082,8 @@ export class AppState {
       const disposeMountHealth = connection.mountError.subscribe(() => this.backendsTick.update((v) => v + 1))
       const disposeLookupChanges = connection.onLookupsChanged((functions) => lookups.invalidate(functions))
       const invalidateFiles = (additionsOnly = false): void => {
-        if (additionsOnly) fileFacts.retryUnknown()
-        else fileFacts.reset(undefined, true)
+        if (additionsOnly) void fileFacts.retryAvailable(availableFileDigests)
+        else void fileFacts.recheckAvailability(availableFileDigests)
         if (!additionsOnly) this.problemFixes.invalidateMounts(nativeBackend)
         lookups.filesChanged()
         for (const tab of this.tabs.get()) {
@@ -6093,10 +6098,7 @@ export class AppState {
           for (const check of this.workflowAssetChecks.values()) {
             if (check.backend === nativeBackend) check.retryMissing?.()
           }
-          void fileFacts.retryAvailable(async (digests, signal) => {
-            const assets = await connection.checkAssetAvailability(digests, { scope: LIBRARY_SCOPE, signal })
-            return assets.filter((asset) => asset.status === 'available').map((asset) => asset.digest)
-          })
+          void fileFacts.retryAvailable(availableFileDigests)
           return
         }
         invalidatePageReads(connection, true)
@@ -6105,6 +6107,7 @@ export class AppState {
       const disposeLibraryChanges = connection.onLibraryChanged((kinds) => {
         invalidatePageReads(connection, true)
         if (classifyLibraryChange(kinds) === 'additions') invalidateFiles(true)
+        else if (classifyLibraryChange(kinds) === 'authority') fileFacts.reset(undefined, true)
       })
       let catalogPrefix = this.settings.get<string>('search.registryUrl')
       const disposeCatalogSetting = this.settings.changed.subscribe(() => {

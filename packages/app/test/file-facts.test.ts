@@ -3,6 +3,39 @@ import { FileFacts } from '../src/file-facts.js'
 
 const digest = `blake3:${'a'.repeat(64)}`
 
+it('keeps display facts through unanswered checks without restoring superseded execution permission', async () => {
+  let reads = 0
+  const provider = new FileFacts(async (digest) => {
+    reads += 1
+    return { digest, metadata: { facts: { width: 37 } } }
+  })
+  provider.setActive(true)
+  await provider.ensure(digest)
+  let finish!: (digests: readonly string[]) => void
+  const old = provider.recheckAvailability(() => new Promise((resolve) => { finish = resolve }))
+  expect(provider.read(digest)).toBeUndefined()
+  expect(provider.snapshot()(digest)).toBeUndefined()
+  expect(provider.displayRead(digest)?.width).toBe(37)
+  await provider.recheckAvailability(async () => [])
+  finish([digest])
+  await old
+  expect(provider.read(digest)).toBeUndefined()
+  await provider.retryAvailable(async () => { throw new Error('Engine is starting') })
+  expect(provider.read(digest)).toBeUndefined()
+  expect(provider.displayRead(digest)?.width).toBe(37)
+  await provider.ensure(digest)
+  expect(reads).toBe(1)
+  await provider.retryAvailable(async () => [digest])
+  expect(provider.read(digest)?.width).toBe(37)
+  expect(reads).toBe(1)
+  const revoked = provider.recheckAvailability(() => new Promise((resolve) => { finish = resolve }))
+  provider.reset(false)
+  finish([digest])
+  await revoked
+  expect(provider.read(digest)).toBeUndefined()
+  expect(provider.displayRead(digest)).toBeUndefined()
+})
+
 it.each(['connection', 'authority'])('shares held answers and discards pending reads after a %s change', async (change) => {
   let complete!: (answer: unknown) => void
   let started!: () => void
