@@ -52,6 +52,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   const ed = host.ed
   const list = ed.spec?.widgetType === 'LIST'
   const text = ed.spec?.widgetType === 'STRING'
+  const numeric = ed.spec !== undefined && Object.hasOwn(scalarStrategies, ed.spec.widgetType)
   const spellingEnabled = useProductSpellcheck()
   const spellcheck = (): boolean => {
     if (!text || !spellingEnabled()) return false
@@ -278,7 +279,6 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     </div>
   }
 
-  const numeric = ed.spec !== undefined && Object.hasOwn(scalarStrategies, ed.spec.widgetType)
   return <div ref={(el) => { popover = el; props.bindPopover(el) }} class="widget-editor floating-surface widget-editor-popover" data-testid="widget-editor" data-editor-target={ed.target.kind} data-editor-mode={ed.spec?.widgetType ?? 'raw'} data-editor-surface="popover" role="dialog" aria-label={`Edit ${ed.label} ${ed.spec?.widgetType ?? 'JSON'}`} style={props.popoverStyle}>
     <props.header type={ed.spec?.widgetType ?? 'JSON'} />
     <Show when={slider}>
