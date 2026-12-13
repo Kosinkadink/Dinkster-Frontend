@@ -3361,7 +3361,7 @@ export class CanvasRenderer {
     const assignToGrid = <T>(
       grid: Map<string, T>,
       bounds: ReturnType<typeof linkBounds>,
-      append: (bin: T) => void,
+      append: (bin: T, bounds: ReturnType<typeof linkBounds>) => void,
     ): void => {
       const left = Math.max(firstColumn, Math.floor((bounds.minX * densityX * scale - bleed) / size) - 1)
       const right = Math.min(lastColumn, Math.floor((bounds.maxX * densityX * scale + bleed) / size) + 1)
@@ -3376,7 +3376,7 @@ export class CanvasRenderer {
           const tw = (size + bleed * 2) / (densityX * scale)
           const th = (size + bleed * 2) / (densityY * scale)
           if (bounds.maxX < tx || bounds.minX > tx + tw || bounds.maxY < ty || bounds.minY > ty + th) continue
-          append(bin)
+          append(bin, bounds)
         }
       }
     }
@@ -3511,13 +3511,13 @@ export class CanvasRenderer {
     }
 
     // Bin dynamic moving items onto the visible tile grid without creating ImageBitmaps.
-    type DynBin = { nodes: SceneNode[]; links: Scene['links'][number][]; active: boolean }
+    type DynBin = { nodes: SceneNode[]; links: Scene['links'][number][]; bounds: ReturnType<typeof linkBounds>[] }
     let dynBins: Map<string, DynBin> | undefined
     if (dynamicIds.size > 0 || (this.overlay.receivingGroups?.size ?? 0) > 0) {
       dynBins = new Map()
       for (let r = firstRow; r <= lastRow; r++) {
         for (let c = firstColumn; c <= lastColumn; c++) {
-          dynBins.set(`${c}/${r}`, { nodes: [], links: [], active: false })
+          dynBins.set(`${c}/${r}`, { nodes: [], links: [], bounds: [] })
         }
       }
       const off = (id: string) => this.overlay.dragOffsets?.get(id) ?? ZERO_OFFSET
@@ -3526,9 +3526,9 @@ export class CanvasRenderer {
         const bounds = this.dynamicNodePaintBounds(entry)
         const original = retainDrag ? this.staticNodePaintBounds(entry) : bounds
         assignToGrid(dynBins, { minX: Math.min(bounds.minX, original.minX), maxX: Math.max(bounds.maxX, original.maxX),
-          minY: Math.min(bounds.minY, original.minY), maxY: Math.max(bounds.maxY, original.maxY) }, (bin) => {
+          minY: Math.min(bounds.minY, original.minY), maxY: Math.max(bounds.maxY, original.maxY) }, (bin, area) => {
           bin.nodes.push(entry)
-          bin.active = true
+          bin.bounds.push(area)
         })
       }
       for (const link of this.scene.links) {
@@ -3537,9 +3537,9 @@ export class CanvasRenderer {
         const bounds = this.dynamicLinkPaintBounds(link)
         const original = retainDrag ? this.staticLinkPaintBounds(link) : bounds
         assignToGrid(dynBins, { minX: Math.min(bounds.minX, original.minX), maxX: Math.max(bounds.maxX, original.maxX),
-          minY: Math.min(bounds.minY, original.minY), maxY: Math.max(bounds.maxY, original.maxY) }, (bin) => {
+          minY: Math.min(bounds.minY, original.minY), maxY: Math.max(bounds.maxY, original.maxY) }, (bin, area) => {
           bin.links.push(link)
-          bin.active = true
+          bin.bounds.push(area)
         })
       }
       for (const group of this.scene.groups) {
@@ -3552,14 +3552,14 @@ export class CanvasRenderer {
         const dy = sOff.dy + (gOff?.groupId === group.id ? gOff.dy : 0)
         const base = this.staticGroupPaintBounds(group)
         assignToGrid(dynBins, { minX: base.minX + dx, maxX: base.maxX + dx, minY: base.minY + dy, maxY: base.maxY + dy },
-          (bin) => { bin.active = true })
+          (bin, area) => { bin.bounds.push(area) })
       }
       for (const reroute of this.scene.reroutes) {
         if (!dynamicIds.has(reroute.id)) continue
         const o = off(reroute.id)
         const base = this.staticReroutePaintBounds(reroute)
         assignToGrid(dynBins, { minX: base.minX + o.dx, maxX: base.maxX + o.dx, minY: base.minY + o.dy, maxY: base.maxY + o.dy },
-          (bin) => { bin.active = true })
+          (bin, area) => { bin.bounds.push(area) })
       }
       for (const stub of this.scene.netStubs) {
         const bodyOff = this.overlay.netViewSelection?.has(stub.id) ? off(stub.id) : stub.authoredAbsolute === true ? ZERO_OFFSET : off(stub.nodeId)
@@ -3576,7 +3576,7 @@ export class CanvasRenderer {
         const original = retainDrag ? this.staticStubPaintBounds(stub) : bounds
         const combined = { minX: Math.min(bounds.minX, original.minX), minY: Math.min(bounds.minY, original.minY),
           maxX: Math.max(bounds.maxX, original.maxX), maxY: Math.max(bounds.maxY, original.maxY) }
-        assignToGrid(dynBins, combined, (bin) => { bin.active = true })
+        assignToGrid(dynBins, combined, (bin, area) => { bin.bounds.push(area) })
       }
       for (const bnode of this.scene.boundaryNodes) {
         const bId = boundarySceneId(bnode.side)
@@ -3584,7 +3584,7 @@ export class CanvasRenderer {
         const o = off(bId)
         const base = this.staticBoundaryNodePaintBounds(bnode)
         assignToGrid(dynBins, { minX: base.minX + o.dx, maxX: base.maxX + o.dx, minY: base.minY + o.dy, maxY: base.maxY + o.dy },
-          (bin) => { bin.active = true })
+          (bin, area) => { bin.bounds.push(area) })
       }
     }
 
@@ -3593,7 +3593,7 @@ export class CanvasRenderer {
         const key = `${column}/${row}`
         const tile = this.graphTiles.get(key) ?? null
         const dynBin = dynBins?.get(key)
-        if (!dynBin?.active) {
+        if (!dynBin || dynBin.bounds.length === 0) {
           if (tile !== null) ctx.drawImage(tile, bleed, bleed, size, size, column * size + pixelX, row * size + pixelY, size, size)
           continue
         }
@@ -3615,6 +3615,7 @@ export class CanvasRenderer {
           h: fullTileSize / (densityY * scale),
         }
         const staticBin = this.graphTileBins.get(key)
+        let composed: OffscreenCanvas = dynSurface
         if (tile === null || !staticBin) {
           target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
           this.drawGraph(target, tileView, scale, { ...this.scene, nodes: dynBin.nodes, links: dynBin.links }, 'dynamic', dynamicIds)
@@ -3624,15 +3625,34 @@ export class CanvasRenderer {
           const linkSet = new Set([...staticBin.links, ...dynBin.links.map(link => link.id)])
           const mergedNodes = this.scene.nodes.filter((node) => nodeSet.has(node.id))
           const mergedLinks = this.scene.links.filter((link) => linkSet.has(link.id))
+          const areas = retainDrag ? dynBin.bounds.map(bounds => ({
+            left: Math.max(0, Math.floor(bounds.minX * densityX * scale + originX) - 1),
+            top: Math.max(0, Math.floor(bounds.minY * densityY * scale + originY) - 1),
+            right: Math.min(fullTileSize, Math.ceil(bounds.maxX * densityX * scale + originX) + 1),
+            bottom: Math.min(fullTileSize, Math.ceil(bounds.maxY * densityY * scale + originY) + 1),
+          })).filter(area => area.right > area.left && area.bottom > area.top) : undefined
           target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
           this.replayNodePaint = retainDrag
+          this.partialTilePaint = areas
           try {
             this.drawGraph(target, tileView, scale, { ...this.scene, nodes: mergedNodes, links: mergedLinks }, 'tile-merged')
           } finally {
             this.replayNodePaint = false
+            this.partialTilePaint = undefined
+          }
+          if (areas !== undefined) {
+            composed = this.graphPatchSurface ??= new OffscreenCanvas(fullTileSize, fullTileSize)
+            composed.width = composed.height = fullTileSize
+            const paint = composed.getContext('2d')!
+            paint.drawImage(tile, 0, 0)
+            for (const area of areas) {
+              const width = area.right - area.left, height = area.bottom - area.top
+              paint.clearRect(area.left, area.top, width, height)
+              paint.drawImage(dynSurface, area.left, area.top, width, height, area.left, area.top, width, height)
+            }
           }
         }
-        ctx.drawImage(dynSurface, bleed, bleed, size, size, column * size + pixelX, row * size + pixelY, size, size)
+        ctx.drawImage(composed, bleed, bleed, size, size, column * size + pixelX, row * size + pixelY, size, size)
       }
     }
 
@@ -4175,7 +4195,9 @@ export class CanvasRenderer {
       const size = this.nodePresentationForPaint(node.id).scale
       if (size === 1) {
         const draw = (target: CanvasRenderingContext2D): void => this.drawNode(target, node, detailLevel, view, 0, 0)
-        if (this.replayNodePaint && !this.overlay.dragOffsets?.has(node.id)) {
+        // A partial paint can omit a picture; its program is not valid for a later dirty area.
+        if (this.replayNodePaint && !this.overlay.dragOffsets?.has(node.id) &&
+            (this.partialTilePaint === undefined || this.previews[node.id] === undefined)) {
           this.nodePaintCache.paint(ctx, node.id, ctx.getTransform(), draw)
         } else draw(ctx)
         continue
