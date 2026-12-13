@@ -348,7 +348,7 @@ test('backend and runtime management remains truthful and usable across wide, na
   await expect(saved.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
   await expect(farm.getByRole('status')).toContainText('Engine not connected')
   await expect(farm.getByRole('button', { name: 'Restart engine', exact: true })).toBeVisible()
-  await expect(page.locator('.backend-address').filter({ hasText: '/a/very/long/backend/path' })).toBeVisible()
+  await expect(page.locator('.dinkster-facts code').filter({ hasText: '/a/very/long/backend/path' })).toBeVisible()
   await expect(panel.getByTestId('model-settings')).toHaveCount(0)
   await expect(panel.getByTestId('output-mount-settings')).toHaveCount(0)
   expect(await auditLayout(page, BACKENDS_SURFACE)).toEqual([])

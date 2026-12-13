@@ -2014,7 +2014,7 @@ test('Saved connection rows retain actions, credential editing and connection fa
         expect(bounds!.x).toBeGreaterThanOrEqual(area!.x)
         expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(area!.x + area!.width)
       }
-      const selectedAddress = await row.locator('code.backend-address').evaluate((address) => {
+      const selectedAddress = await row.locator('.dinkster-facts code').evaluate((address) => {
         const selection = window.getSelection()!
         const range = document.createRange()
         range.selectNodeContents(address)
