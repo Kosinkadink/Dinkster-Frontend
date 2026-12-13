@@ -659,11 +659,18 @@ describe('submission-owned extension world lifetime', () => {
   it.each(['source upload', 'submit response'])('retains compile-time world across a held %s and transfers it to the frozen run', async (phase) => {
     const upload = deferred<string>()
     const response = deferred<DinksterSubmitResult>()
-    if (phase === 'source upload') vi.spyOn(backend.connection, 'uploadAsset').mockReturnValue(upload.promise)
+    const uploadStarted = deferred<void>()
+    if (phase === 'source upload') vi.spyOn(backend.connection, 'uploadAsset').mockImplementation(() => {
+      uploadStarted.resolve()
+      return upload.promise
+    })
     const submit = vi.spyOn(backend.connection, 'submit').mockReturnValue(response.promise)
     const queued = app.queue(tab)
     if (phase === 'submit response') await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
-    else expect(submit).not.toHaveBeenCalled()
+    else {
+      await uploadStarted.promise
+      expect(submit).not.toHaveBeenCalled()
+    }
     await refresh('b')
     expect(disposed).not.toHaveBeenCalled()
     expect(app.widgetRegistryForTab(tab)).not.toBe(oldWidgets)

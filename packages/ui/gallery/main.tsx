@@ -37,6 +37,7 @@ import {
   TriangleAlert,
   User,
   Users,
+  Wrench,
 } from 'lucide-solid'
 import {
   ProductAbout,
@@ -1548,7 +1549,7 @@ function Gallery() {
                   <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Retry</ProductButton>} />
                 </div>
                 <div class="dinkster-gallery-message-host">
-                  <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton density="panel" onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>} onDismiss={() => complete('Notice dismissed')}>
+                  <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton density="panel" icon={Wrench} onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>} onDismiss={() => complete('Notice dismissed')}>
                     The engine is not ready
                   </ProductNotice>
                 </div>
@@ -1558,7 +1559,7 @@ function Gallery() {
                 <ProductPanel fill="quiet" fit="message">
                   <div class="dinkster-stack">
                     <p class="dinkster-description">This explanation wraps within the message panel instead of stretching its background across the page.</p>
-                    <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>}>
+                    <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton icon={Wrench} onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>}>
                       The engine is not ready
                     </ProductNotice>
                   </div>

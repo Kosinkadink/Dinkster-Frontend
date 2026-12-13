@@ -13,10 +13,8 @@ import {
   CanvasSideAlternatives,
   CanvasSideLink,
   CanvasSidePart,
-  canvasSideLayout,
+  canvasPanelLayout,
   type CanvasBox,
-  type CanvasPanelPlace,
-  type CanvasSideLayout,
   type CanvasSideRepresentationProps,
   type CanvasSideSize,
 } from './canvas-field.js'
@@ -480,32 +478,59 @@ export function CanvasColorArriving(props: { arriving: string; used: string }) {
 }
 
 /** What the keyboard does on the picker control it is on, for the side part. */
-export function CanvasColorKeys(props: { control?: CanvasColorControl; point: CanvasColorPoint }) {
+export function CanvasColorKeys(props: {
+  control?: CanvasColorControl
+  point: CanvasColorPoint
+  onSize?: (size: { height: number; maximum: number }) => void
+}) {
   const strings = useProductStrings()
   const percent = (value: number) => Math.round(value * 100)
-  return (
+  let root!: HTMLDivElement
+  onMount(() => {
+    if (props.onSize === undefined) return
+    const measure = () => props.onSize?.({
+      height: root.offsetHeight,
+      maximum: Math.max(0, ...Array.from(root.querySelectorAll<HTMLElement>('[data-color-help-measure]'), (part) => part.offsetHeight)),
+    })
+    const observer = new ResizeObserver(measure)
+    observer.observe(root)
+    for (const part of root.querySelectorAll('[data-color-help-measure]')) observer.observe(part)
+    measure()
+    onCleanup(() => observer.disconnect())
+  })
+  const lines = (control: CanvasColorControl | undefined, point: CanvasColorPoint) => (
     <Switch>
-      <Match when={props.control === 'square'}>
+      <Match when={control === 'square'}>
         <CanvasColorLine>
-          {strings.fieldSaturationValue.replace('{saturation}', String(percent(props.point.s))).replace('{value}', String(percent(props.point.v)))}
+          {strings.fieldSaturationValue.replace('{saturation}', String(percent(point.s))).replace('{value}', String(percent(point.v)))}
         </CanvasColorLine>
         <CanvasColorLine>{strings.fieldSquareKeys}</CanvasColorLine>
       </Match>
-      <Match when={props.control === 'hue'}>
-        <CanvasColorLine>{strings.fieldHue.replace('{hue}', String(Math.round(props.point.h)))}</CanvasColorLine>
+      <Match when={control === 'hue'}>
+        <CanvasColorLine>{strings.fieldHue.replace('{hue}', String(Math.round(point.h)))}</CanvasColorLine>
         <CanvasColorLine>{strings.fieldHueKeys}</CanvasColorLine>
       </Match>
-      <Match when={props.control === 'opacity'}>
-        <CanvasColorLine>{strings.fieldOpacity.replace('{opacity}', String(percent(props.point.a / 255)))}</CanvasColorLine>
+      <Match when={control === 'opacity'}>
+        <CanvasColorLine>{strings.fieldOpacity.replace('{opacity}', String(percent(point.a / 255)))}</CanvasColorLine>
         <CanvasColorLine>{strings.fieldOpacityKeys}</CanvasColorLine>
       </Match>
-      <Match when={props.control === 'swatches'}>
+      <Match when={control === 'swatches'}>
         <CanvasColorLine>
           {strings.fieldSwatchKeys}
         </CanvasColorLine>
       </Match>
     </Switch>
   )
+  return <div ref={root} class="dinkster-canvas-color-keys">
+    {lines(props.control, props.point)}
+    <Show when={props.onSize !== undefined}>
+      <For each={['square', 'hue', 'opacity', 'swatches'] as const}>{(control) =>
+        <div data-color-help-measure aria-hidden="true" inert>
+          {lines(control, { h: 360, s: 1, v: 1, a: 255 })}
+        </div>
+      }</For>
+    </Show>
+  </div>
 }
 
 /**
@@ -594,10 +619,8 @@ export function CanvasColorSide(props: {
 /**
  * Where an open color field's picker and side part go. The picker hangs
  * under the field, or over it when only there is room, at the field's
- * normal size; when neither holds it whole it takes the larger room and
- * scrolls. The field and picker are one column, and the side part sits
- * beside the column, or under or over it, as `canvasSideLayout` places
- * it; never over or under the node, where the picker already hangs.
+ * normal size. Facts never cover the field or picker. Their shared block
+ * chooses its opening position once; facts that cannot fit are left out.
  * `row` and `bounds` are screen boxes; `panelHeight` and `side` are at
  * normal size.
  */
@@ -607,28 +630,8 @@ export function canvasColorLayout(
   panelHeight: number,
   side: CanvasSideSize,
   scale: number,
-  edges?: { readonly left: boolean; readonly right: boolean },
-): CanvasSideLayout & {
-  readonly panelPlace: CanvasPanelPlace
-  readonly panelMaxHeight?: number
-} {
-  const zoom = Math.max(1, scale)
-  const panel = panelHeight * zoom
-  const below = bounds.y + bounds.height - (row.y + row.height)
-  const above = row.y - bounds.y
-  const panelPlace: CanvasPanelPlace =
-    below >= panel || (above < panel && below >= above) ? 'below' : 'above'
-  const room = panelPlace === 'below' ? below : above
-  const shown = Math.min(panel, Math.max(0, room))
-  const column = {
-    x: row.x,
-    y: panelPlace === 'below' ? row.y : row.y - shown,
-    width: row.width,
-    height: row.height + shown,
-  }
-  return {
-    panelPlace,
-    ...(shown < panel ? { panelMaxHeight: shown / zoom } : {}),
-    ...canvasSideLayout(column, bounds, side, scale, Infinity, Infinity, edges),
-  }
+  node?: { readonly left: number; readonly right: number },
+  opening?: ReturnType<typeof canvasPanelLayout>,
+): ReturnType<typeof canvasPanelLayout> {
+  return canvasPanelLayout(row, bounds, panelHeight, side, scale, node, opening)
 }

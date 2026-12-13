@@ -24,7 +24,6 @@ import {
   canvasTypePaintForTheme,
   createRegistryPainter,
   defaultTokens,
-  rowSideEdges,
   widgetValueText,
   type DesignTokens,
   type LayoutRow,
@@ -219,7 +218,7 @@ const groups: readonly {
       ),
       zoomedOut(
         'number-zoomed',
-        'At 50 percent the field keeps its normal size and the side part goes under it.',
+        'At 50 percent the field and facts keep their normal size. The canvas does not pan.',
         'steps',
       ),
     ],
@@ -239,7 +238,7 @@ const groups: readonly {
       ),
       zoomedOut(
         'text-zoomed',
-        'At 50 percent: the field at normal size, the help under it.',
+        'At 50 percent the field and help keep their normal size. The canvas does not pan.',
         'filename_prefix',
       ),
     ],
@@ -284,7 +283,7 @@ const groups: readonly {
       ),
       zoomedOut(
         'seed-zoomed',
-        'At 50 percent: the field at normal size, the side part under it.',
+        'At 50 percent the field and facts keep their normal size. The canvas does not pan.',
         'seed',
       ),
     ],
@@ -336,7 +335,7 @@ const groups: readonly {
       {
         ...besideRight(
           'number-bottom-edge',
-          'Clicked denoise with the canvas ending just under the node: the side part slides up until it ends at the bottom edge, still touching the row. The canvas does not move.',
+          'Clicked denoise with the canvas ending just under the node: the facts slide up until they end at the bottom edge, outside the node. The canvas does not move.',
           'denoise',
         ),
         edge: true,
@@ -665,9 +664,7 @@ export function RowEditingExample(props: {
       bounds,
       sideSize(),
       scale,
-      ((node.y + node.layout.height) * scale - screen.y) / zoom + MARGIN / 2,
-      (screen.y - node.y * scale) / zoom + MARGIN / 2,
-      rowSideEdges(node.layout.rows, row),
+      { left: node.x * scale, right: (node.x + node.layout.width) * scale },
     )
     const value = node.node.values[row.valueKey]
     return { row, numeric, screen, width, value, help, facts, ...layout }
@@ -701,6 +698,7 @@ export function RowEditingExample(props: {
               rowWidth={current().width}
               place={current().place}
               sideTop={current().sideTop}
+              {...(current().sideLeft === undefined ? {} : { sideLeft: current().sideLeft! })}
               {...(current().sideMaxHeight !== undefined
                 ? { sideMaxHeight: current().sideMaxHeight! }
                 : {})}
@@ -740,6 +738,7 @@ export function RowEditingExample(props: {
                 : {})}
               place={current().place}
               sideTop={current().sideTop}
+              {...(current().sideLeft === undefined ? {} : { sideLeft: current().sideLeft! })}
               {...(current().sideMaxHeight !== undefined
                 ? { sideMaxHeight: current().sideMaxHeight! }
                 : {})}
