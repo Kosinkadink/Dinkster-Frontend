@@ -27,6 +27,7 @@ import { lifecycleCanonicalHash, lifecycleFlattenFingerprint, lifecycleSelection
 import { planFlattenOccurrenceTopology } from '../src/compile/effective-topology.js'
 import { occurrenceDynamicView } from '../src/compile/occurrence-view.js'
 import { buildGraphConnectivity } from '../src/schema/elaborate.js'
+import { countWork } from '../src/work-counts.js'
 
 /** Build a GraphDef from a plain literal (branded ids make literals noisy). */
 const asDef = (d: unknown): GraphDef => d as GraphDef
@@ -1426,6 +1427,13 @@ describe('Boundary sample acceptance compilation', () => {
   }
   const storeFor = (doc: WorkflowDocument) => new DocumentStore(doc, coreCommandRegistry(), 200, undefined,
     () => ({ kind: 'initial', schemaResolverFor: (current) => documentResolver(current, resolveBoundarySample) }))
+  it('bounds interface work while compiling independent nested construct instances', () => {
+    const { result, counts } = countWork(() => prompt(boundarySample(2)))
+    expect(result['first.detail.sample']!.inputs).toMatchObject({ strength: 0.2, count: 3 })
+    expect(result['second.detail.sample']!.inputs).toMatchObject({ strength: 0.8, count: 2, 'mode.text': 'second text' })
+    // Six promoted constructs share each node's final state; they need no separate interface walks.
+    expect(counts.interfaceRequests).toBeLessThanOrEqual(30)
+  })
   it('keeps a broken middle binding inert without blocking or changing unrelated rows', () => {
     const doc = boundarySample(2)
     const store = storeFor({ ...doc, graphs: { ...doc.graphs, detail: { ...doc.graphs.detail!, keepUnusedPins: true } } })
