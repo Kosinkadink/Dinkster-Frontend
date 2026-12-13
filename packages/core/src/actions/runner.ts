@@ -63,7 +63,7 @@ import {
 } from '../schema/elaborate.js'
 import type { ButtonSpec, DescribedSpec, GroupSpec, InputSpec, NodeSchema, OptionRow } from '../schema/model.js'
 import { canonicalTypeIdOf, isUpstreamSpec, typeExprFromTypeId } from '../schema/model.js'
-import { correctNumericValue, integerWidgetValue, isIntegerWidgetValue, numericStepConstraints, type IntegerWidgetValue } from '../schema/numeric-step.js'
+import { correctNumericValue, integerWidgetValue, isIntegerWidgetValue, numericStepConstraints, stepNumericValue, type IntegerWidgetValue } from '../schema/numeric-step.js'
 import { solveGraphTypes } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
 import { effectiveWidgetDefault, readWhenUnset } from '../schema/widget-defaults.js'
@@ -627,8 +627,16 @@ export function defaultNumberProblems(doc: WorkflowDocument, target: StepPlace, 
     const after = correctNumericValue(before, limits)
     if (after === undefined || after === before) return []
     const value = limits.integer && (typeof before === 'string' || Number.isInteger(before)) ? BigInt(before) : Number(before)
+    const corrected = limits.integer ? BigInt(after) : Number(after)
+    const other = stepNumericValue(after, corrected < value ? 1 : -1, limits)
+    const neighbours = [after, other].filter((candidate, index, all) => all.indexOf(candidate) === index &&
+      correctNumericValue(candidate, limits) === candidate).sort((a, b) => {
+      const left = limits.integer ? BigInt(a) : Number(a)
+      const right = limits.integer ? BigInt(b) : Number(b)
+      return left < right ? -1 : left > right ? 1 : 0
+    })
     const correction = limits.min !== undefined && value < limits.min ? `Use ${limits.min} or more.`
-      : limits.max !== undefined && value > limits.max ? `Use ${limits.max} or less.` : `Use ${after}.`
+      : limits.max !== undefined && value > limits.max ? `Use ${limits.max} or less.` : `Use ${neighbours.join(' or ')}.`
     const label = field.ownLabel ?? field.spec.displayName ?? field.spec.id
     const detail = ` is ${before}. ${correction}`
     const nodeMessage = `${label}${detail}`
