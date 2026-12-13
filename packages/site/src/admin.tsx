@@ -7,7 +7,7 @@ import {
   untrack,
 } from 'solid-js'
 import { render } from 'solid-js/web'
-import { History, Mail, Plus, Search, Settings, Users } from 'lucide-solid'
+import { History, Mail, Plus, Settings, Users } from 'lucide-solid'
 import {
   ProductButton,
   ProductCheckbox,
@@ -482,7 +482,6 @@ export function adminView(options: AdminOptions) {
                           }}
                         >
                           <span class="dinkster-templates-search">
-                            <ProductIcon icon={Search} />
                             <ProductSearchInput
                               clearLabel="Clear account search"
                               aria-label="Search accounts"

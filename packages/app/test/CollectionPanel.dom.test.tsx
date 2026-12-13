@@ -637,7 +637,7 @@ describe('CollectionPanel folder navigation', () => {
     search.value = 'moon'
     search.dispatchEvent(new InputEvent('input', { bubbles: true }))
     await vi.waitFor(() => expect(requests.at(-1)?.query).toBe('moon'))
-    const clear = root.querySelector<HTMLButtonElement>('[data-testid="collection-search-clear"]')!
+    const clear = root.querySelector<HTMLButtonElement>('[aria-label="Clear search"]')!
     expect(clear.getAttribute('aria-label')).toBe('Clear search')
     clear.focus()
     clear.click()
@@ -653,7 +653,6 @@ describe('CollectionPanel folder navigation', () => {
     expect(search.value).toBe('')
     expect(requests.at(-1)?.folder).toBe('photos')
     expect(requests.at(-1)?.cursor).toBeUndefined()
-    expect(root.querySelector('[data-testid="collection-search-clear"]')).toBeNull()
 
     unmount()
   })

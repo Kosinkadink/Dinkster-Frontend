@@ -471,7 +471,7 @@ test('a panel floated and docked back finishes loading and keeps reacting', asyn
   await page.getByTestId('library-toggle').click()
   await page.getByTestId('assets-toggle').click()
   await search.fill('amber')
-  await expect(docked.getByTestId('collection-search-clear')).toBeVisible()
+  await expect(docked.getByRole('button', { name: 'Clear search', exact: true })).toBeVisible()
   await expect(docked.getByRole('option', { name: /amber\.png/ })).toBeVisible()
 })
 
