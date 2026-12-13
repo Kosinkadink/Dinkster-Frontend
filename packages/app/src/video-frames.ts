@@ -26,11 +26,15 @@ export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNulla
     if (height === 0 || width === 0) return undefined
     const description = (meta as Record<string, unknown>)['description']
     let frameSizes: number[] | undefined
+    let clipCount: number | undefined
     if (typeof description === 'object' && description !== null &&
         (description as Record<string, unknown>)['kind'] === 'video') {
       const temporal = (description as Record<string, unknown>)['temporal']
       if (typeof temporal === 'object' && temporal !== null) {
         const packing = temporal as Record<string, unknown>, axis = packing['axis']
+        if (typeof axis === 'number' && Number.isSafeInteger(axis) && axis >= 0 && axis < shape.length) {
+          clipCount = axis === 0 ? Number(shape[0]! > 0) : shape[0]
+        }
         if (typeof axis === 'number' && Number.isSafeInteger(axis) && axis >= 0 && axis < shape.length &&
             shape[axis]! <= MAX_FORMULA_LIST_LENGTH) {
           const count = shape[axis]!, sizes = packing['sizes']
@@ -49,6 +53,7 @@ export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNulla
     }
     const frames = frameSizes?.reduce((total, size) => total + size, 0)
     return { kind: 'latent', width, height, sizes: [`${width} x ${height}`],
+      ...(clipCount === undefined ? {} : { clipCount }),
       ...(frameSizes !== undefined && frames !== undefined && Number.isSafeInteger(frames) ? { frames, frameSizes } : {}) }
   }
   const [frames, height, width] = shape as [number, number, number]
