@@ -1,5 +1,5 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
-import { assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
+import { activeLocale, assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
 import { ProductFullPath, ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductPath, ProductProgress, ProductSelect, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
@@ -1118,7 +1118,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 </Show>
                 <Show when={discovery.probeFailures().length > 0}>
                   <ProductInlineProblem
-                    message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => placeLabel(f.mountId)).join(', ') })}
+                    message={message('assets.place.probeFailed', { places: new Intl.ListFormat(activeLocale.get().tag, { type: 'conjunction' }).format(discovery.probeFailures().map((f) => placeLabel(f.mountId))) })}
                     retryPresentation="text"
                     onRetry={() => discovery.retryProbes()}
                     retryPending={discovery.probing()} />
