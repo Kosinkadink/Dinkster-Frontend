@@ -2552,6 +2552,7 @@ interface BackendBase {
   readonly keptRegistry: Signal<SchemaRegistry | undefined>
   readonly comfyTranslations: Signal<readonly ComfyTranslation[]>
   readonly comfyTranslationsUnavailable: Signal<boolean>
+  readonly comfyTranslationsLoading: Signal<boolean>
   /** Execution locations advertised by the current native server life. */
   readonly workerCatalog: Signal<WorkerCatalogState>
   readonly templatesEnabled: Signal<boolean>
@@ -5633,6 +5634,7 @@ export class AppState {
       keptRegistry: createSignal<SchemaRegistry | undefined>(undefined),
       comfyTranslations: createSignal<readonly ComfyTranslation[]>([]),
       comfyTranslationsUnavailable: createSignal(true),
+      comfyTranslationsLoading: createSignal(false),
       workerCatalog,
       templatesEnabled: createSignal(false),
       schemaState: createSignal<
@@ -6468,7 +6470,12 @@ export class AppState {
 
   private readonly extraRules: { layer: 'pack' | 'core'; rule: ReplacementRule }[] = []
   private extraRulesVersion = 0
-  private readonly replacementRegistries = new WeakMap<SchemaRegistry, { registry: ReplacementRegistry; version: number }>()
+  private readonly replacementRegistries = new WeakMap<SchemaRegistry, {
+    registry: ReplacementRegistry
+    version: number
+    translations: readonly ComfyTranslation[]
+    extraRules: readonly { readonly layer: 'pack' | 'core'; readonly rule: ReplacementRule }[]
+  }>()
 
   registerReplacementRule(layer: 'pack' | 'core', rule: ReplacementRule): readonly Diagnostic[] {
     const diagnostics = createReplacementRegistry().register(layer, rule)
@@ -6481,21 +6488,28 @@ export class AppState {
     return []
   }
 
-  private replacementRegistryFor(reg: SchemaRegistry): ReplacementRegistry {
+  private replacementRegistryFor(reg: SchemaRegistry, tab: Tab) {
+    const translations = this.backendForTab(tab).comfyTranslations.get()
     const cached = this.replacementRegistries.get(reg)
-    if (cached?.version === this.extraRulesVersion) return cached.registry
+    if (cached?.version === this.extraRulesVersion && cached.translations === translations) return cached
     const registry = createReplacementRegistry()
     const diagnostics = [...registerSchemaRules(registry, reg.schemas.values())]
-    for (const { layer, rule } of this.extraRules) diagnostics.push(...registry.register(layer, rule))
+    const installed = new Set([...reg.schemas.values()].flatMap((schema) =>
+      [...(schema.replacements ?? []), ...(schema.importRules ?? [])].map((rule) => rule.from)))
+    const extraRules = [...this.extraRules, ...translations.flatMap((record) =>
+      isImportRule(record.rule) || installed.has(record.source ?? record.rule.from) ? []
+        : [{ layer: 'pack' as const, rule: { ...record.rule, from: record.source ?? record.rule.from } }])]
+    for (const { layer, rule } of extraRules) diagnostics.push(...registry.register(layer, rule))
     this.reportProblems(GLOBAL_PROBLEMS_OWNER, diagnostics)
-    this.replacementRegistries.set(reg, { registry, version: this.extraRulesVersion })
-    return registry
+    const result = { registry, version: this.extraRulesVersion, translations, extraRules }
+    this.replacementRegistries.set(reg, result)
+    return result
   }
 
   scanTabReplacements(tab: Tab): readonly ReplacementScanItem[] {
     const registry = this.registryForTab(tab)
     return isReadOnlyTab(tab) || registry === undefined ? []
-      : scanReplacements(tab.store.doc, this.replacementRegistryFor(registry), registry.resolve, registry.schemas.values())
+      : scanReplacements(tab.store.doc, this.replacementRegistryFor(registry, tab).registry, registry.resolve, registry.schemas.values())
   }
 
   async applyReplacements(tab: Tab, items: readonly ReplacementScanItem[]): Promise<boolean> {
@@ -7047,6 +7061,7 @@ export class AppState {
     const store = tab.store
     const document = store.doc
     const rulesVersion = this.extraRulesVersion
+    const translations = this.backendForTab(tab).comfyTranslations.get()
     let deferred = this.deferredImportedRecoveries.get(store)
     if (deferred === undefined) {
       deferred = { registry, nodes: new Set(Object.values(document.graphs).flatMap((graph) =>
@@ -7071,7 +7086,7 @@ export class AppState {
     }))
     const input: WorkflowReplacementsInput = { document, schemas,
       ...(onlyNodes === undefined ? {} : { onlyNodes: new Set([...onlyNodes].filter((key) => deferred.nodes.has(key))) }),
-      extraRules: [...this.extraRules], actor: store.allocationActor,
+      extraRules: this.replacementRegistryFor(registry, tab).extraRules, actor: store.allocationActor,
       typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.() }
     const key = `replacement-${++this.nextReplacementScan}`
     const pending = this.replacementWorker.snapshot(key, input, '')
@@ -7093,13 +7108,14 @@ export class AppState {
       const dispatch = async (): Promise<CommandOutcome | undefined> => {
         if (this.disposed || !this.tabs.get().includes(tab) || tab.store !== store) return
         if (this.workflowCatalogPending(tab)) return
-        if (store.doc !== document || this.registryForTab(tab) !== registry || this.extraRulesVersion !== rulesVersion) return { ok: false,
+        if (store.doc !== document || this.registryForTab(tab) !== registry || this.extraRulesVersion !== rulesVersion ||
+          this.backendForTab(tab).comfyTranslations.get() !== translations) return { ok: false,
           diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
         this.reportProblems(GLOBAL_PROBLEMS_OWNER, result.diagnostics)
         if (invocation === undefined) return
         const prepared = await this.prepareEditInBackground(tab, invocation, 'automatic')
         if (this.settings.get<boolean>('execution.reviewUpgrades') || this.workflowCatalogPending(tab)) return
-        if (this.extraRulesVersion !== rulesVersion) return { ok: false,
+        if (this.extraRulesVersion !== rulesVersion || this.backendForTab(tab).comfyTranslations.get() !== translations) return { ok: false,
           diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
         const outcome = prepared.ok ? prepared.commit() : prepared
         return this.acceptPendingRedoBranch(tab, invocation, outcome)
@@ -7316,7 +7332,7 @@ export class AppState {
       )
         continue
       if (imported !== undefined) {
-        const rules = this.replacementRegistryFor(registry).rulesFor(node.type)
+        const rules = this.replacementRegistryFor(registry, tab).registry.rulesFor(node.type)
         const results = rules.map((rule) => planReplacement(tab.store.doc, graph.id, node.id, rule, registry.resolve, registry.schemas.values()))
         const available = results.filter((result) => result.plan !== undefined).length
         if (available < 2)
@@ -7325,11 +7341,13 @@ export class AppState {
         const labels = imported['labels']
         const label = decline === undefined || labels === null || typeof labels !== 'object' || Array.isArray(labels)
           ? undefined : (labels as JsonObject)[decline.input]
+        const raw = node.ext?.['importer.rawWidgetValues']
+        const unmarked = node.ext?.['importer.unmarkedWidgets'] === true || rules.length > 0 && Array.isArray(raw) && raw.length > 0
         unconverted.push(diag('warning', 'schema', 'schema.unresolvedType', 'The imported node was not converted.', {
           blocksExecution: true,
           refs: [{ graphId: graph.id, nodeId: node.id }], data: {
             nodeType: node.type, nodeName: node.title ?? imported['name'] ?? node.type,
-            conversionDecline: node.ext?.['importer.unmarkedWidgets'] === true ? { kind: 'unmarkedWidgets' }
+            conversionDecline: unmarked ? { kind: 'unmarkedWidgets' }
               : available > 0 ? { kind: available > 1 ? 'ambiguous' : 'review' }
               : decline === undefined ? { kind: rules.length === 0
               ? this.backendForTab(tab).comfyTranslationsUnavailable.get() ? 'registryUnavailable' : 'noRule'
@@ -11707,26 +11725,40 @@ export class AppState {
 
   private readonly comfyTranslationRequests = new WeakMap<Backend, object>()
 
-  private loadComfyTranslations(backend: Backend, generationCurrent: () => boolean): void {
+  async retryComfyTranslations(backend: Backend): Promise<void> {
+    if (!this.backends.get().includes(backend) || backend.comfyTranslationsLoading.get()) return
+    await this.loadComfyTranslations(backend, () => true)
+  }
+
+  private async loadComfyTranslations(backend: Backend, generationCurrent: () => boolean): Promise<void> {
     const request = {}
     const prefix = this.settings.get<string>('search.registryUrl')
     this.comfyTranslationRequests.set(backend, request)
     backend.comfyTranslations.set([])
     backend.comfyTranslationsUnavailable.set(true)
+    backend.comfyTranslationsLoading.set(true)
     const current = (): boolean =>
       !this.disposed && this.backends.get().includes(backend) && generationCurrent() &&
       this.comfyTranslationRequests.get(backend) === request &&
       this.settings.get<string>('search.registryUrl') === prefix
-    void backend.connection.fetchComfyTranslations().then(
-      (translations) => {
-        if (!current()) return
-        backend.comfyTranslations.set(translations)
-        backend.comfyTranslationsUnavailable.set(false)
-      },
-      (error: unknown) => {
-        if (current()) this.log('warn', backend.label, `ComfyUI translation index unavailable: ${String(error)}`)
-      },
-    )
+    try {
+      const translations = await backend.connection.fetchComfyTranslations()
+      if (!current()) return
+      backend.comfyTranslations.set(translations)
+      backend.comfyTranslationsUnavailable.set(false)
+      for (const tab of this.tabs.get()) {
+        if (this.backendForTab(tab) !== backend || isReadOnlyTab(tab)) continue
+        const deferred = this.deferredImportedRecoveries.get(tab.store)
+        if (deferred !== undefined) deferred.registry = undefined
+      }
+      await this.drainSchemaDiagnostics()
+      if (!current()) return
+      for (const tab of this.tabs.get()) if (this.backendForTab(tab) === backend) this.reportUnresolvedTypes(tab)
+    } catch (error: unknown) {
+      if (current()) this.log('warn', backend.label, `ComfyUI translation index unavailable: ${String(error)}`)
+    } finally {
+      if (this.comfyTranslationRequests.get(backend) === request) backend.comfyTranslationsLoading.set(false)
+    }
   }
 
   /** Latest worker request per backend; reconnects and schema refreshes retire older catalogs. */
@@ -11777,7 +11809,7 @@ export class AppState {
       !this.disposed && this.backends.get().includes(backend) && this.schemaRequests.get(backend) === request &&
       this.settings.get<string>('search.registryUrl') === catalogPrefix
     try {
-      this.loadComfyTranslations(backend, current)
+      void this.loadComfyTranslations(backend, current)
       await migrateBrowserProjects(backend.connection, globalThis.localStorage, undefined, current)
       if (!current()) return
       const registry = await backend.connection.fetchSchemas()
