@@ -1056,6 +1056,12 @@ export class CanvasRenderer {
   private readonly foldPaint = new Map<string, FoldPaint>()
   private previewChecker: CanvasPattern | null | undefined
   private readonly graphTiles = new Map<string, ImageBitmap | null>()
+  /**
+   * Tiles whose picture is right except inside `dirty` (graph units). The next
+   * paint of such a tile starts from this picture and paints only that area,
+   * so content elsewhere in the tile is not painted again.
+   */
+  private readonly staleGraphTiles = new Map<string, { readonly tile: ImageBitmap; readonly dirty: ReturnType<typeof linkBounds> }>()
   private readonly graphTileBins = new Map<string, { readonly nodes: readonly string[]; readonly links: readonly string[]; readonly hasStaticNodesOrBoundaries: boolean }>()
   private graphTileTransform = ''
   private graphTileSurface: OffscreenCanvas | undefined
@@ -2665,10 +2671,16 @@ export class CanvasRenderer {
     this.clearDragPaint()
     for (const tile of this.graphTiles.values()) tile?.close()
     this.graphTiles.clear()
+    this.clearStaleGraphTiles()
     this.graphTileBins.clear()
     this.graphTileTransform = ''
     this.paintedTileScene = undefined
     this.paintedTileDynamicIds = new Set()
+  }
+
+  private clearStaleGraphTiles(): void {
+    for (const stale of this.staleGraphTiles.values()) stale.tile.close()
+    this.staleGraphTiles.clear()
   }
 
   private clearDragPaint(): void {
@@ -2679,7 +2691,7 @@ export class CanvasRenderer {
     const prevScene = this.paintedTileScene
     const prevDynamicIds = this.paintedTileDynamicIds
     const nextScene = this.scene
-    if (this.graphTiles.size === 0 || prevScene === undefined) return
+    if (this.graphTiles.size === 0 && this.staleGraphTiles.size === 0 || prevScene === undefined) return
     const sameDynamic = prevDynamicIds.size === nextDynamicIds.size &&
       [...prevDynamicIds].every((id) => nextDynamicIds.has(id))
     if (prevScene === nextScene && sameDynamic) return
@@ -2769,17 +2781,26 @@ export class CanvasRenderer {
 
   private invalidateGraphBounds(bounds: ReturnType<typeof linkBounds>): void {
     this.clearDragPaint()
-    if (this.graphTiles.size === 0) return
+    if (this.graphTiles.size === 0 && this.staleGraphTiles.size === 0) return
     const [scale, densityX, densityY] = this.graphTileTransform.split('/').map(Number) as [number, number, number]
     const { tilePixels: size, bleedPixels: bleed } = canvasPaintTokens.graphCache
-    for (const [key, tile] of this.graphTiles) {
+    const reaches = (key: string): boolean => {
       const [column, row] = key.split('/').map(Number) as [number, number]
       const x = (column * size - bleed) / (densityX * scale)
       const y = (row * size - bleed) / (densityY * scale)
       const width = (size + bleed * 2) / (densityX * scale)
       const height = (size + bleed * 2) / (densityY * scale)
-      if (bounds.maxX < x || bounds.minX > x + width || bounds.maxY < y || bounds.minY > y + height) continue
-      tile?.close()
+      return !(bounds.maxX < x || bounds.minX > x + width || bounds.maxY < y || bounds.minY > y + height)
+    }
+    for (const [key, stale] of this.staleGraphTiles) {
+      if (reaches(key)) this.staleGraphTiles.set(key, { tile: stale.tile, dirty: {
+        minX: Math.min(stale.dirty.minX, bounds.minX), minY: Math.min(stale.dirty.minY, bounds.minY),
+        maxX: Math.max(stale.dirty.maxX, bounds.maxX), maxY: Math.max(stale.dirty.maxY, bounds.maxY) } })
+    }
+    for (const [key, tile] of this.graphTiles) {
+      if (!reaches(key)) continue
+      // An empty tile has no picture to start from; it is painted whole.
+      if (tile !== null) this.staleGraphTiles.set(key, { tile, dirty: bounds })
       this.graphTiles.delete(key)
     }
   }
@@ -2862,7 +2883,7 @@ export class CanvasRenderer {
   }
 
   private invalidateNodeTiles(ids: ReadonlySet<string>): void {
-    if (ids.size === 0 || this.graphTiles.size === 0) return
+    if (ids.size === 0 || this.graphTiles.size === 0 && this.staleGraphTiles.size === 0) return
     const matched = new Set<string>()
     for (const node of this.scene.nodes) {
       if (!ids.has(node.id)) continue
@@ -3399,7 +3420,10 @@ export class CanvasRenderer {
             links: tileScene.links.map(link => link.id),
             hasStaticNodesOrBoundaries: tileScene.hasStaticNodesOrBoundaries,
           })
+          const stale = this.staleGraphTiles.get(key)
+          this.staleGraphTiles.delete(key)
           if (tileScene.nodes.length === 0 && tileScene.links.length === 0 && !tileScene.hasOtherContent) {
+            stale?.tile.close()
             this.graphTiles.set(key, null)
             continue
           }
@@ -3409,13 +3433,33 @@ export class CanvasRenderer {
           const target = surface.getContext('2d')! as unknown as CanvasRenderingContext2D
           const originX = -column * size + bleed
           const originY = -row * size + bleed
+          let painted: TileScene = tileScene
+          if (stale !== undefined) {
+            // Whole pixels, one beyond the changed area, so edges inside the area are painted as in a whole tile.
+            const left = Math.max(0, Math.floor(stale.dirty.minX * densityX * scale + originX) - 1)
+            const top = Math.max(0, Math.floor(stale.dirty.minY * densityY * scale + originY) - 1)
+            const right = Math.min(fullTileSize, Math.ceil(stale.dirty.maxX * densityX * scale + originX) + 1)
+            const bottom = Math.min(fullTileSize, Math.ceil(stale.dirty.maxY * densityY * scale + originY) + 1)
+            target.drawImage(stale.tile, 0, 0)
+            stale.tile.close()
+            target.beginPath()
+            target.rect(left, top, right - left, bottom - top)
+            target.clip()
+            target.clearRect(left, top, right - left, bottom - top)
+            const area = { minX: (left - originX) / (densityX * scale), minY: (top - originY) / (densityY * scale),
+              maxX: (right - originX) / (densityX * scale), maxY: (bottom - originY) / (densityY * scale) }
+            const inArea = (bounds: ReturnType<typeof linkBounds>): boolean =>
+              !(bounds.maxX < area.minX || bounds.minX > area.maxX || bounds.maxY < area.minY || bounds.minY > area.maxY)
+            painted = { ...tileScene, nodes: tileScene.nodes.filter(node => inArea(this.staticNodePaintBounds(node))),
+              links: tileScene.links.filter(link => inArea(this.staticLinkPaintBounds(link))) }
+          }
           target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
           this.drawGraph(target, {
             x: -originX / (densityX * scale),
             y: -originY / (densityY * scale),
             w: (size + bleed * 2) / (densityX * scale),
             h: (size + bleed * 2) / (densityY * scale),
-          }, scale, { ...this.scene, nodes: tileScene.nodes, links: tileScene.links }, 'static', staticIds)
+          }, scale, { ...this.scene, nodes: painted.nodes, links: painted.links }, 'static', staticIds)
           tile = surface.transferToImageBitmap()
           this.graphTiles.set(key, tile)
         }
@@ -3555,6 +3599,7 @@ export class CanvasRenderer {
       this.graphTiles.delete(key)
       this.graphTileBins.delete(key)
     }
+    this.clearStaleGraphTiles()
     this.paintedTileScene = this.scene
     this.paintedTileDynamicIds = dynamicIds
   }
