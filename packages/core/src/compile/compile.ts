@@ -1142,7 +1142,7 @@ function compileImpl(
     return {
       isWidgetTapConnected: (port) => base.isWidgetTapConnected?.(port) ?? false,
       isInputConnected: (p) => inKeys.has(portAddressKey(p)) || base.isInputConnected(p),
-      isOutputConnected: (p) => outs?.has(p) === true || base.isOutputConnected(p),
+      isOutputConnected: (p, kind) => (kind !== 'tap' && outs?.has(p) === true) || base.isOutputConnected(p, kind),
       inputPorts: () => [
         ...(base.inputPorts?.() ?? []),
         ...(ins ?? []).map(({ address }) => address.port),

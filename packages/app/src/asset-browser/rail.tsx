@@ -13,7 +13,7 @@ import EyeOff from 'lucide-solid/icons/eye-off'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import { formatByteSize, type CollectionEntry } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
-import { ProductDisclosure, ProductErrorBanner, ProductToast, type ProductToastNotification } from '@dinkster/ui'
+import { ProductDisclosure, ProductErrorBanner, ProductPath, ProductToast, type ProductToastNotification } from '@dinkster/ui'
 import { AssetFileLocation } from '../AssetFileLocation.js'
 import { CollectionImage } from '../CollectionImage.js'
 import { FileName } from '../FileName.js'
@@ -88,7 +88,7 @@ function AssetFacts(props: {
         <dt>{message('assets.fact.source')}</dt><dd>{props.item.source.id === 'all-assets' ? message('assets.source.all') : props.item.source.label}</dd>
         <Show when={props.item.source.id.startsWith('mount:')}><dt>{message('assets.fact.mount')}</dt><dd>{props.item.source.id.slice('mount:'.length)}</dd></Show>
         </Show>
-        <Show when={props.item.virtualPath}>{(path) => <><dt>{message('assets.fact.virtualPath')}</dt><dd>{path()}</dd></>}</Show>
+        <Show when={props.item.virtualPath}>{(path) => <><dt>{message('assets.fact.virtualPath')}</dt><dd><ProductPath value={path()} /></dd></>}</Show>
         <Show when={props.item.digest}>{(digest) => <><dt>{message('assets.fact.digest')}</dt><dd class="asset-digest"><DigestValue digest={digest()} /></dd></>}</Show>
         <For each={props.additionalFacts}>{(fact) => <><dt>{fact.label}</dt><dd>{fact.text}</dd></>}</For>
       </dl>
@@ -136,7 +136,7 @@ function AssetEntrySelectionContent(props: {
         <Show when={dimensions()}>{(value) => <><dt>{message('assets.selection.picture')}</dt><dd data-testid="asset-preview-caption">{message('assets.selection.dimensions', { width: value().width, height: value().height })}</dd></>}</Show>
         <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
         <Show when={props.item.modifiedAt !== undefined}><dt>{message('assets.selection.made')}</dt><dd><AssetModifiedTime value={props.item.modifiedAt!} /></dd></Show>
-        <dt>{message('assets.selection.folder')}</dt><dd class="asset-selection-folder">{props.item.virtualPath?.replace(/^mounts\//, '').split('/').slice(0, -1).join('/')}</dd>
+        <dt>{message('assets.selection.folder')}</dt><dd class="asset-selection-folder"><Show when={props.item.virtualPath}>{(path) => <ProductPath value={path().replace(/^mounts\//, '').split('/').slice(0, -1).join('/')} />}</Show></dd>
       </dl>
       <div class="asset-selection-quiet-facts">
         <Show when={dimensions()}>{(value) => <span>{message('assets.selection.dimensions', { width: value().width, height: value().height })}, </span>}</Show>

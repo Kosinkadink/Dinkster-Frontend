@@ -205,7 +205,6 @@ test('walking with Tab and Shift+Tab through an open list never changes the choi
   await expect.poll(() => openLabel(page)).toBe('style')
   await page.keyboard.press('End')
   await page.keyboard.press('Shift+Tab')
-  // From the first stop Shift+Tab wraps to the last row, then the sampler.
   await expect.poll(() => openLabel(page)).toBe('caption')
   await page.keyboard.press('Shift+Tab')
   await expect.poll(() => openLabel(page)).toBe('sampler')

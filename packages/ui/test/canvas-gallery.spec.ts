@@ -1567,6 +1567,7 @@ test('Problems keeps later repairs reachable inside a folding group while mounti
   await sample.locator('summary').click()
   await expect(sample.getByRole('group', { name: 'Sampler 85', exact: true })).not.toBeVisible()
   await sample.locator('summary').click()
+  await sample.locator('.dinkster-problem-card').last().scrollIntoViewIfNeeded()
   await expect(sample.getByRole('group', { name: 'Sampler 85', exact: true })).toBeVisible()
 })
 

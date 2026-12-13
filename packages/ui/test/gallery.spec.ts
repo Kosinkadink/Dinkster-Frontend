@@ -160,6 +160,48 @@ for (const control of [
   })
 }
 
+test('pressed buttons stay cyan while on and keep their labels and widths', async ({ page }) => {
+  await page.goto('/#controls')
+  for (const label of ['Loop media', 'Loop outlined media', 'Loop quiet media']) {
+    const button = page.getByRole('button', { name: label, exact: true })
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    const width = (await button.boundingBox())!.width
+    await button.click()
+    await page.mouse.move(0, 0)
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await expect(button).toHaveCSS('color', 'rgb(50, 230, 197)')
+    await expect(button).toHaveAccessibleName(label)
+    expect((await button.boundingBox())!.width).toBe(width)
+    await button.hover()
+    await expect(button).toHaveCSS('color', 'rgb(50, 230, 197)')
+    await button.focus()
+    await page.keyboard.press('Space')
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    await expect(button).not.toHaveCSS('color', 'rgb(50, 230, 197)')
+  }
+  for (const label of ['Loop unavailable media', 'Loop pending media']) {
+    const button = page.getByRole('button', { name: label, exact: true })
+    await expect(button).toBeDisabled()
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await expect(button).toHaveCSS('color', 'rgb(50, 230, 197)')
+  }
+  await page.goto('/#segmented-states')
+  const desktop = page.getByRole('button', { name: 'Desktop', exact: true })
+  const mobile = page.getByRole('button', { name: 'Mobile', exact: true })
+  const widths = await Promise.all([desktop, mobile].map(async (button) => (await button.boundingBox())!.width))
+  for (const [selected, other] of [[desktop, mobile], [mobile, desktop], [desktop, mobile]] as const) {
+    await selected.click()
+    await page.mouse.move(0, 0)
+    await expect(selected).toHaveAttribute('aria-pressed', 'true')
+    await expect(selected).toHaveCSS('color', 'rgb(50, 230, 197)')
+    await expect(other).toHaveAttribute('aria-pressed', 'false')
+    await expect(other).not.toHaveCSS('color', 'rgb(50, 230, 197)')
+    for (const [index, button] of [desktop, mobile].entries()) {
+      expect((await button.boundingBox())!.width).toBe(widths[index])
+    }
+  }
+})
+
 test('resource history stays named for assistive technology without browser tooltip titles', async ({ page }) => {
   await page.goto('/#resource-usage')
   const card = page.getByRole('region', { name: 'Compact card memory', exact: true })
@@ -292,6 +334,19 @@ test('list rows expand independently of their sibling menu and navigation does n
   await expect(navigate).not.toHaveAttribute('aria-pressed')
   await navigate.click()
   await expect(page.getByRole('status').filter({ hasText: 'Renders opened' }).first()).toBeVisible()
+  const places = page.getByRole('list', { name: 'Storage places', exact: true })
+  await expect(places.getByRole('listitem')).toHaveCount(2)
+  const outputPath = places.getByRole('button', { name: '/home/sam/Dinkster/Outputs', exact: true })
+  await outputPath.click()
+  const fullPath = page.getByRole('dialog', { name: '/home/sam/Dinkster/Outputs', exact: true })
+  await expect(fullPath).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Renders opened' }).first()).toBeVisible()
+  await expect(fullPath.getByRole('button', { name: 'Copy', exact: true })).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await expect(fullPath).toHaveCount(0)
+  await expect(outputPath).toBeFocused()
+  await places.getByRole('button', { name: 'Outputs 24 files', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Outputs opened' }).first()).toBeVisible()
   const downloads = page.getByRole('list', { name: 'Model downloads' })
   const downloadToggle = downloads.getByRole('button', { name: 'Studio checkpoint Checkpoint 42%', exact: true })
   const progress = downloads.getByRole('progressbar', { name: 'Downloading Studio checkpoint', exact: true })
@@ -856,6 +911,35 @@ for (const width of [1280, 390]) {
         await expect(page.getByRole('button', { name: 'Keep the key', exact: true })).toBeFocused()
       }
       if (section === 'lists') {
+        const cards = page.getByRole('list', { name: 'Storage places', exact: true }).getByRole('listitem')
+        const first = await cards.nth(0).boundingBox()
+        const second = await cards.nth(1).boundingBox()
+        expect(second!.y - (first!.y + first!.height)).toBe(8)
+        for (const card of await cards.all()) {
+          const paint = await card.evaluate((element) => {
+            const style = getComputedStyle(element)
+            return { background: style.backgroundColor, radius: style.borderRadius, border: style.borderTopWidth }
+          })
+          expect(paint.background).not.toBe('rgba(0, 0, 0, 0)')
+          expect(paint.radius).toBe('8px')
+          expect(paint.border).toBe('1px')
+          await expect(card).toHaveCSS('padding', '12px')
+          const path = card.getByRole('button', { name: /^\// })
+          await expect(path).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+          await expect(path).toHaveCSS('border-width', '0px')
+          await path.click()
+          await page.mouse.move(0, 0)
+          await expect(path).toHaveAttribute('aria-expanded', 'true')
+          await expect(path).toHaveCSS('color', 'rgb(50, 230, 197)')
+          await expect(path.locator('.dinkster-icon')).toHaveCSS('color', 'rgb(50, 230, 197)')
+          await expect(path).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+          await expect(path).toHaveCSS('border-width', '0px')
+          await page.keyboard.press('Escape')
+          await expect(path).toHaveAttribute('aria-expanded', 'false')
+          await expect(path).not.toHaveCSS('color', 'rgb(50, 230, 197)')
+          await path.evaluate((element) => element.blur())
+        }
+        await page.evaluate(() => window.scrollTo(0, 0))
         const heading = page.getByRole('list', { name: 'Places', exact: true }).locator('.dinkster-row-heading').first()
         const name = await heading.locator('strong').boundingBox()
         const actions = await heading.getByRole('button', { name: 'Folder actions' }).boundingBox()
@@ -2054,6 +2138,8 @@ test('dialog contains focus, Escape restores its opener and removal requires con
   await page.setViewportSize({ width: 390, height: 900 })
   await opener.click()
   await expect(dialog).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
   await expect(page).toHaveScreenshot('dialog-open-390.png')
 })
 
@@ -2168,7 +2254,7 @@ test('a refused save and an open dialog have no accessibility violations', async
   await page.goto('/#confirmations')
   await page.getByRole('button', { name: 'Keep the key' }).click()
   await expect(page.getByText('Key kept').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(1)
+  await expect(page.locator('.dinkster-confirmation[data-surface="filled"]').getByRole('button', { name: 'Cancel' })).toHaveCount(1)
   await page.getByRole('button', { name: 'Review removal' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await expectNoAxeViolations(page)

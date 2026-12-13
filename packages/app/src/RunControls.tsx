@@ -264,7 +264,7 @@ export function RunDetails(props: {
     <Show when={props.onCopyDetails || props.onPin}>
       <div class="run-details-actions">
         <Show when={props.onCopyDetails}>{(copy) => <ProductCopyButton data-density="panel" fill="outline" label={message('library.detail.copy')} copy={async () => { await copy()() }} />}</Show>
-        <Show when={props.onPin}>{(pin) => <ProductButton icon={Pin} size="compact" data-testid="execution-pin" aria-pressed={props.pinned === true} onClick={() => pin()()}>{message('runs.pin')}</ProductButton>}</Show>
+        <Show when={props.onPin}>{(pin) => <ProductButton data-toggle="" icon={Pin} size="compact" data-testid="execution-pin" aria-pressed={props.pinned === true} onClick={() => pin()()}>{message('runs.pin')}</ProductButton>}</Show>
       </div>
     </Show>
   </div>

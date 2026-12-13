@@ -2060,7 +2060,6 @@ function importLitegraphGraph(
   }
   const wiredSources = new Set<number>()
   for (const w of wires.values()) wiredSources.add(w.fromNode)
-  let convertedPrimitives = 0
   let droppedPrimitives = 0
 
   for (const n of byId.values()) {
@@ -2091,7 +2090,6 @@ function importLitegraphGraph(
       }
       viewNodes[id] = { position: posOf(n), ...(n.flags?.collapsed === true ? { collapsed: true } : {}) }
       importedOutputEndpoints.set(n.id, new Map([[0, { node: id, port: shape.output.id }]]))
-      convertedPrimitives++
       continue
     }
     if (NOTE_TYPES.has(n.type)) {
@@ -2426,9 +2424,6 @@ function importLitegraphGraph(
     diags.push(imp('warning', 'import.reroute.absorbed', `${absorbedReroutes.size} Reroute node(s) feeding only SetNodes absorbed into their nets (nets deliver straight from the producing output)`))
   }
 
-  if (convertedPrimitives > 0) {
-    diags.push(imp('info', 'import.primitive.converted', `${convertedPrimitives} PrimitiveNode(s) imported as primitive nodes`))
-  }
   if (droppedPrimitives > 0) {
     diags.push(imp('warning', 'import.primitive.dropped', `${droppedPrimitives} PrimitiveNode(s) had no value to keep or no installed primitive to become; dropped`))
   }

@@ -3,6 +3,7 @@ import { canvasPaintTokens, defaultTokens, drawMinimapGraph } from '@dinkster/ca
 import {
   attachDomTooltips,
   ProductButton,
+  ProductDialog,
   ProductField,
   ProductPath,
   ProductPathInput,
@@ -16,6 +17,7 @@ import {
 
 export function TooltipsGallery() {
   let root!: HTMLDivElement
+  const [dialog, setDialog] = createSignal(false)
   const [folder, setFolder] = createSignal('/home/sam/workspaces/generation-projects/shared-installations/dinkster/nightly')
   const controller = new TooltipController()
   const [tip, setTip] = createSignal(controller.visible)
@@ -63,13 +65,23 @@ export function TooltipsGallery() {
       <ProductSection title="Folder paths">
         <ProductProjectsView>
         <ProductProjectFacts label="Folder paths" columns={[
-          [{ label: 'Long path', value: <ProductPath value="/home/sam/workspaces/generation-projects/shared-installations/dinkster/nightly" /> }],
-          [{ label: 'Short path', value: <ProductPath value="/dk" /> }],
+          [
+            { label: 'Long path', value: <ProductPath value="/home/sam/workspaces/generation-projects/shared-installations/dinkster/nightly" /> },
+            { label: 'Windows', value: <ProductPath value={'C:\\Users\\sam\\workspaces\\shared-installations\\dinkster\\models'} /> },
+          ],
+          [
+            { label: 'Short path', value: <ProductPath value="/dk" /> },
+            { label: 'Long folder', value: <ProductPath value="/models/this-destination-folder-name-is-longer-than-the-disclosure-on-small-screens-and-still-needs-to-be-copied-in-full" /> },
+          ],
         ]} />
         </ProductProjectsView>
         <ProductField label="Editable folder">{(attributes) =>
           <ProductPathInput {...attributes} value={folder()} onInput={(event) => setFolder(event.currentTarget.value)} />
         }</ProductField>
+        <ProductButton onClick={() => setDialog(true)}>Path in a dialog</ProductButton>
+        <Show when={dialog()}><ProductDialog title="Path in a dialog" onDismiss={() => setDialog(false)}>
+          <ProductPath value={folder()} />
+        </ProductDialog></Show>
       </ProductSection>
       <Show when={tip()}>{(visible) => <ProductTooltip tip={visible()} label="Context help" />}</Show>
     </div>
