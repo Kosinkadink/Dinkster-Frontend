@@ -288,7 +288,7 @@ describe('ExecutedImageViewer', () => {
           url: '/original', name: 'misleading.mp4', kind: 'artifact', mediaType, ...(media === undefined ? {} : { media }) }])
         expect(viewer.facts()).toBe(`${expected}${media === undefined ? '' : '6 fps'}`)
         viewer.button('Details')!.click()
-        expect(viewer.root.querySelector('.output-facts div:nth-child(2) dd')?.textContent).toBe(`${expected} video`.trim())
+        expect(viewer.root.querySelector('.output-facts div:nth-child(2) dd')?.textContent).toBe(expected ? `${expected} video` : 'Video')
         viewer.dispose()
       }
     }
@@ -314,7 +314,7 @@ describe('ExecutedImageViewer', () => {
       listed.button('Next video')!.click()
       await vi.waitFor(() => expect(listed.root.querySelector('.video-preview-position')?.textContent).toBe(position))
       expect(listed.facts()).toBe(expected)
-      expect(listed.root.querySelector('.output-facts div:nth-child(2) dd')?.textContent).toBe(`${expected} video`.trim())
+      expect(listed.root.querySelector('.output-facts div:nth-child(2) dd')?.textContent).toBe(expected ? `${expected} video` : 'Video')
     }
     listed.dispose()
   })

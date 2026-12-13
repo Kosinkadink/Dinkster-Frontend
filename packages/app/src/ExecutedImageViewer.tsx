@@ -934,7 +934,9 @@ export function ViewerBody(props: ViewerResults & {
           <aside class="viewer-details" aria-label={message('viewer.details')}>
             <dl class="output-facts">
               <div><dt>{message('viewer.fact.name')}</dt><dd>{title(image())}</dd></div>
-              <div><dt>{message('viewer.fact.kind')}</dt><dd>{message(`viewer.kind.${kindOf(image().mediaType)}`, { format: format(image(), inspections().get(image().key)) }).trim()}</dd></div>
+              <div><dt>{message('viewer.fact.kind')}</dt><dd>{kindOf(image().mediaType) === 'video' && format(image(), inspections().get(image().key)) === ''
+                ? message('assets.kind.video')
+                : message(`viewer.kind.${kindOf(image().mediaType)}`, { format: format(image(), inspections().get(image().key)) }).trim()}</dd></div>
               <Show when={kindOf(image().mediaType) === 'sound' ? undefined : sizes().get(image().key)}>{(size) => <div><dt>{message('assets.fact.size')}</dt><dd>{size().width} x {size().height}</dd></div>}</Show>
               <Show when={kindOf(image().mediaType) !== 'picture' && (lengths().get(image().key) ?? 0) > 0}><div><dt>{message('outputs.media.length')}</dt><dd>{clock(lengths().get(image().key)!)}</dd></div></Show>
               <Show when={image().virtualPath ? savedIn(image().virtualPath!, message) : ''}>{(place) => <div><dt>{message('viewer.fact.savedIn')}</dt><dd>{place()}</dd></div>}</Show>
