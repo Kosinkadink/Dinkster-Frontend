@@ -36,6 +36,8 @@ type GroupPart = 'header' | 'nw' | 'se' | 'body'
 
 /** Page coordinates of a feature of a scene group (assumes identity viewport). */
 async function groupPoint(page: Page, groupId: string, part: GroupPart): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((groupId) => window.__dinksterTest!.renderer!.getScene().groups.some((group) => group.id === groupId),
+    groupId, { timeout: 5000 })
   return page.evaluate(
     ({ groupId, part }) => {
       const r = window.__dinksterTest!.renderer!
