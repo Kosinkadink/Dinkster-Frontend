@@ -197,6 +197,8 @@ for (const terminalEvent of ['pointercancel', 'lostpointercapture'] as const) {
     // synthetic terminal event exercises controller policy; physical Mac
     // validation must still prove the browser emits the expected sequence.
     await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length))
+      .toBe(0)
     const from = await pinPoint(page, 'n0', 'out', 'IMAGE')
     const to = await pinPoint(page, 'n1', 'in', 'input')
     await page.mouse.move(from.x, from.y)
