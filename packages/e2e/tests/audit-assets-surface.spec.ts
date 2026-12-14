@@ -175,7 +175,7 @@ test('collection thumbnails retain appended rows and cancel previews outside the
   expect((await host.getAttribute('data-cancelled'))!.split(',').filter((id) => id === '0')).toHaveLength(2)
 })
 
-test('asset folder paths omit whole folders at desktop and phone widths', async ({ page, request }) => {
+test('asset folder paths keep trailing whole folders and disclose the full path at desktop and phone widths', async ({ page, request }, testInfo) => {
   await page.goto('/')
   const mainModule = await (await request.get('/src/main.tsx')).text()
   const renderModule = mainModule.match(/from "([^"]*solid-js_web[^"]*)"/)?.[1]
@@ -197,17 +197,27 @@ test('asset folder paths omit whole folders at desktop and phone widths', async 
   }, { renderModule: new URL(renderModule!, page.url()).href, paths })
   await page.evaluate(() => document.fonts.ready)
   const codes = page.locator('#asset-path-proof code')
-  const check = expect.configure({ soft: true })
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 })
-    for (const [index, pattern] of [
-      /^\/mnt(?:\/renders(?:\/campaigns)?\/\.\.\.|\/\.\.\.(?:\/campaigns)?)(?:\/evening-portraits-from-the-mountain-cabin)?\/portrait\.png$/,
-      /^C:\\renders(?:\\campaigns)?\\\.\.\.(?:\\evening-portraits-from-the-mountain-cabin)?\\portrait\.png$/,
-    ].entries()) {
+    const expected = width === 1280 ? [
+      '.../campaigns/evening-portraits-from-the-mountain-cabin/portrait.png',
+      '...\\campaigns\\evening-portraits-from-the-mountain-cabin\\portrait.png',
+    ] : [
+      '/mnt/renders/campaigns/.../portrait.png',
+      'C:\\renders\\campaigns\\...\\portrait.png',
+    ]
+    for (const [index, label] of expected.entries()) {
       const code = codes.nth(index)
-      await check.poll(() => code.evaluate((element) => element.lastElementChild?.textContent ?? element.textContent), { message: `${paths[index]} at ${width}px` })
-        .toMatch(pattern)
-      await expect(code).toHaveAttribute('data-tooltip-label', paths[index]!)
+      await expect(code.locator(':scope > span').last(), `${paths[index]} at ${width}px`).toHaveText(label)
+      const trigger = page.locator('#asset-path-proof button[aria-haspopup="dialog"]').nth(index)
+      await trigger.click()
+      const dialog = page.getByRole('dialog', { name: paths[index]!, exact: true })
+      await expect(dialog.locator('code')).toHaveText(paths[index]!)
+      await expect(dialog.getByRole('button', { name: 'Copy', exact: true })).toBeVisible()
+      await dialog.screenshot({ path: testInfo.outputPath(`path-disclosure-${width}-${index}-dark.png`) })
+      await page.keyboard.press('Escape')
+      await expect(dialog).not.toBeVisible()
+      await expect(trigger).toBeFocused()
     }
   }
 })
