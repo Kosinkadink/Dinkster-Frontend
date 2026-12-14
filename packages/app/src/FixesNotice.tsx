@@ -106,7 +106,7 @@ export function FixesNotice(props: { app: AppState; tab: Tab }) {
   })
   const [tick, setTick] = createSignal(0)
   const worker = new WorkflowViewWorker(
-    () => { throw new Error('Adjustment notices run on the workflow thread') },
+    undefined,
     adjustmentNoticeStatus, () => setTick((tick) => tick + 1), {
       ...(props.app.workflowThreads === undefined ? {} : {
         thread: { pool: props.app.workflowThreads, kind: 'adjustmentNotice', priority: WORKFLOW_PRIORITY_READERS, keepAllProvidedSchemas: true },

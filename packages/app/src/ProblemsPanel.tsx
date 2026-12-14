@@ -333,7 +333,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     return group === undefined || line === undefined ? undefined : { key: group.key, lineKey: problemBoxLineKey(line) }
   })
   const [fieldTick, setFieldTick] = createSignal(0)
-  const fieldWorker = new WorkflowViewWorker(() => { throw new Error('Problem fields run on the workflow thread') },
+  const fieldWorker = new WorkflowViewWorker(undefined,
     problemFields, () => setFieldTick((tick) => tick + 1), {
       executionOnly: true,
       ...(props.app.workflowThreads === undefined ? {} : {

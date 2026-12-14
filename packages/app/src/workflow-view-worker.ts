@@ -75,7 +75,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   private nextAsk = 0
   private readonly asks = new Map<number, (answer: unknown) => void>()
 
-  constructor(private readonly spawn: () => Worker, private readonly evaluate: (input: Input, read?: (query: ViewRead) => unknown) => Result,
+  constructor(private readonly spawn: (() => Worker) | undefined, private readonly evaluate: (input: Input, read?: (query: ViewRead) => unknown) => Result,
     private readonly changed: () => void, private readonly options?: { readonly executionOnly?: boolean; readonly immediate?: boolean;
       readonly receiveResult?: (previous: Result | undefined, value: unknown) => Result;
       readonly thread?: WorkflowViewThreadBinding }) {
@@ -102,7 +102,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       this.release(key)
       return { result: undefined, pending: true, completion: Promise.resolve() }
     }
-    if (typeof Worker === 'undefined' || (this.threadBinding !== undefined && input.document === undefined)) {
+    if (typeof Worker === 'undefined' || (this.threadBinding === undefined && this.spawn === undefined) || (this.threadBinding !== undefined && input.document === undefined)) {
       return { result: this.evaluate(input, read), resultInput: input, pending: false, completion: Promise.resolve() }
     }
     if (this.threadBinding !== undefined && this.unsubscribePoolRelease === undefined) {
@@ -296,7 +296,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       this.timers.delete(id)
       if (!this.pending.has(id)) return
       if (this.worker === undefined) {
-        const worker = this.spawn()
+        const worker = this.spawn!()
         this.worker = worker
         worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string; reads?: readonly ViewRead[];
           dependencies?: readonly ViewRead[]; reset?: boolean; ready?: boolean; ask?: number; answer?: unknown }>) => {
