@@ -150,7 +150,7 @@ test.beforeEach(async ({ context, page }, testInfo) => {
         private readonly requests = new Set<number>()
         constructor(url: string | URL, options?: WorkerOptions) {
           super(url, options)
-          if (!String(url).includes('workflow-scenes-worker-entry')) return
+          if (!String(url).includes('workflow-scenes-thread-worker-entry')) return
           this.scenes = true
           super.onmessage = (event) => {
             const deliver = () => this.receiver?.(event)
@@ -158,8 +158,8 @@ test.beforeEach(async ({ context, page }, testInfo) => {
             else deliver()
           }
         }
-        override postMessage(message: { id?: number; lineage?: string }, options?: Transferable[] | StructuredSerializeOptions) {
-          if (this.scenes && message.id !== undefined && message.lineage === 'minimized-nodes-proof') this.requests.add(message.id)
+        override postMessage(message: { id?: number; kind?: string; lineage?: string }, options?: Transferable[] | StructuredSerializeOptions) {
+          if (this.scenes && message.kind === 'scenes' && message.id !== undefined && message.lineage === 'minimized-nodes-proof') this.requests.add(message.id)
           if (Array.isArray(options)) super.postMessage(message, options)
           else super.postMessage(message, options)
         }
