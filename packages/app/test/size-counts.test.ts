@@ -1083,6 +1083,9 @@ function createInProcessWorkflowPool() {
     onerror: ((event: Event) => void) | null = null;
     private readonly channel = new MessageChannel();
     private readonly server: WorkflowThreadServer;
+    private readonly inbound: WorkflowThreadInboundMessage[] = [];
+    private draining = false;
+    private terminated = false;
 
     constructor() {
       this.server = new WorkflowThreadServer((reply) => {
@@ -1093,8 +1096,24 @@ function createInProcessWorkflowPool() {
         this.onmessage?.(event as unknown as MessageEvent);
       };
       this.channel.port2.onmessage = (event) => {
-        this.server.handleMessage(event.data as WorkflowThreadInboundMessage);
+        this.inbound.push(event.data as WorkflowThreadInboundMessage);
+        if (!this.draining) void this.drain();
       };
+    }
+
+    private async drain(): Promise<void> {
+      this.draining = true;
+      try {
+        while (!this.terminated && this.inbound.length > 0) {
+          // Let the test worker deliver pending reports between complete measurements.
+          await setImmediate();
+          if (this.terminated) break;
+          const next = this.inbound.shift();
+          if (next !== undefined) this.server.handleMessage(next);
+        }
+      } finally {
+        this.draining = false;
+      }
     }
 
     postMessage(message: WorkflowThreadInboundMessage): void {
@@ -1112,6 +1131,8 @@ function createInProcessWorkflowPool() {
     }
 
     terminate(): void {
+      this.terminated = true;
+      this.inbound.length = 0;
       this.server.dispose();
       this.channel.port1.close();
       this.channel.port2.close();
