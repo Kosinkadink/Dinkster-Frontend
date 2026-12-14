@@ -641,6 +641,12 @@ test('rewire dropped on empty still disconnects (no palette); a free input then 
 })
 
 test('dropped noodle stays visible while the palette is browsed; clears on Escape and commit', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n0')?.node.type))
+    .toBe((await activeDoc(page)).graphs.g0!.nodes.n0!.type)
   const from = await pinPoint(page, 'n0', 'out', 'IMAGE')
   await drag(page, from, EMPTY)
   await expect(page.getByTestId('node-palette')).toBeVisible()
