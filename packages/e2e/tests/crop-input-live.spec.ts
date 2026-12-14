@@ -132,7 +132,9 @@ test('Crop shows the incoming run picture and region size without reviving a cha
     const editor = page.locator('.node-editor-space-overlay[data-node-id="crop"]')
     await expect(editor).toContainText('No picture chosen yet')
     await expect(editor.locator('.dinkster-canvas-editor-controls')).toHaveText('')
-    const before = (await editor.boundingBox())!
+    await expect.poll(async () => (await editor.locator('.dinkster-canvas-editor-controls').boundingBox())!.height).toBeLessThan(0.1)
+    const picture = editor.locator('.dinkster-canvas-editor-picture')
+    const before = (await picture.boundingBox())!
     await page.evaluate(async () => {
       const app = window.__dinksterTest!.app
       await app.queueSelection(app.activeTab()!, ['crop'])
@@ -141,8 +143,8 @@ test('Crop shows the incoming run picture and region size without reviving a cha
     await expect(editor).toContainText('320 x 192 in')
     await expect(editor).toContainText('Last run: keeps 280 x 156')
     await expect.poll(async () => {
-      const after = (await editor.boundingBox())!
-      return Math.abs(after.y + after.height - before.y - before.height)
+      const after = (await picture.boundingBox())!
+      return Math.max(...(['x', 'y', 'width', 'height'] as const).map((key) => Math.abs(after[key] - before[key])))
     }).toBeLessThan(0.1)
     await expect.poll(() => editor.locator('.dinkster-media-picture canvas').evaluate((element) => {
       const canvas = element as HTMLCanvasElement
