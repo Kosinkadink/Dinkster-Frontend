@@ -303,7 +303,7 @@ describe('separate replacement table: fetched only when a document needs it', ()
     const { schemas, diagnostics } = parseDinksterNodes(payload)
     expect(diagnostics).toEqual([])
     const header = replacementsHeaderFromDinksterWire(payload)!
-    expect(header).toEqual({ hash, sources: ['fixture.legacy'] })
+    expect(header).toEqual({ hash, sources: ['fixture.indexed-legacy', 'fixture.legacy'] })
     const replacementMeta = { hash: header.hash, sources: new Set(header.sources) }
 
     const requestedHashes: string[] = []
