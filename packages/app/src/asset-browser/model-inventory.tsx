@@ -27,7 +27,6 @@ import {
 import {
   createPageLoad,
   retainedPageRead,
-  subscribeStoreKey,
   PageLoadError,
   type ProductModel,
 } from "@dinkster/ui";
@@ -46,7 +45,15 @@ import type { AssetBrowserItem, AssetSourceAdapter } from "./types.js";
 import { FolderPath } from "../FolderPath.js";
 import { useSignal } from "../solid-adapter.js";
 import { pageLoadFailure } from "../request-failure.js";
-import { engineMountsListRead } from "../engine-reads.js";
+import {
+  invalidateModelSettingsStore,
+  invalidateMountsStore,
+  watchStoreTargetKey,
+} from "../data-invalidation.js";
+import {
+  engineModelSettingsRead,
+  engineMountsListRead,
+} from "../engine-reads.js";
 
 export interface ModelInventoryOptions {
   readonly connection: () => DinksterConnection;
@@ -283,7 +290,7 @@ export async function firstModelFile(
   kind: string,
 ) {
   const [settings, mounts] = await Promise.all([
-    connection.fetchModelSettings(),
+    engineModelSettingsRead(connection)(),
     engineMountsListRead(connection)(),
   ]);
   const { items, models } = await loadModelFiles(
@@ -353,7 +360,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
     );
     try {
       const [nextSettings, discovered] = await Promise.all([
-        connection.fetchModelSettings(),
+        engineModelSettingsRead(connection)(),
         engineMountsListRead(connection)(),
       ]);
       abort.signal.throwIfAborted();
@@ -436,13 +443,9 @@ export function createModelInventory(options: ModelInventoryOptions) {
     untrack(() => options.onReset?.());
     const mountsRead = engineMountsListRead(connection);
     onCleanup(
-      subscribeStoreKey(
-        mountsRead.retained.owner,
-        mountsRead.retained.key,
-        () => {
-          void load(connection);
-        },
-      ),
+      watchStoreTargetKey(connection, mountsRead.retained, () => {
+        void load(connection);
+      }),
     );
     onCleanup(
       connection.onLibraryChanged((kinds) => {
@@ -466,6 +469,8 @@ export function createModelInventory(options: ModelInventoryOptions) {
     const connection = options.connection();
     if (completed !== "[]")
       untrack(() => {
+        invalidateMountsStore(connection, { notify: false });
+        invalidateModelSettingsStore(connection, { notify: false });
         void load(connection);
       });
   });
@@ -876,7 +881,12 @@ export function createModelInventory(options: ModelInventoryOptions) {
     partialError,
     loadFailed,
     reading,
-    load: () => load(options.connection()),
+    load: () => {
+      const connection = options.connection();
+      invalidateMountsStore(connection, { notify: false });
+      invalidateModelSettingsStore(connection, { notify: false });
+      return load(connection);
+    },
     providersFor,
     localRef,
     jobFor,

@@ -28,7 +28,10 @@ import Wrench from "lucide-solid/icons/wrench";
 import type { MountSettings } from "@dinkster/client";
 import type { AppState, Backend, Tab } from "./app-state.js";
 import { isReadOnlyTab } from "./editors.js";
-import { invalidateMountsStore } from "./data-invalidation.js";
+import {
+  invalidateModelSettingsStore,
+  invalidateMountsStore,
+} from "./data-invalidation.js";
 import { resolveNodeOccurrence } from "./problem-display.js";
 import { fetchSavePlaces } from "./storage-places.js";
 import type { WorkflowProblems } from "./workflow-problem-scan.js";
@@ -220,6 +223,7 @@ export class ProblemFixes {
 
   invalidateMounts(backend: Backend): void {
     invalidateMountsStore(backend.connection, { notify: false });
+    invalidateModelSettingsStore(backend.connection, { notify: false });
     this.mounts.delete(backend);
     this.changed.update((value) => value + 1);
   }
@@ -228,8 +232,10 @@ export class ProblemFixes {
     backend: Backend,
     revalidate = false,
   ): Promise<MountSettings | undefined> {
-    if (revalidate)
+    if (revalidate) {
       invalidateMountsStore(backend.connection, { notify: false });
+      invalidateModelSettingsStore(backend.connection, { notify: false });
+    }
     let entry = this.mounts.get(backend);
     if (entry === undefined) {
       entry = {};

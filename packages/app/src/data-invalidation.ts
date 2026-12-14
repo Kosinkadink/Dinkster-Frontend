@@ -9,6 +9,8 @@ import {
 import {
   invalidatePageReads,
   invalidateStoreKeys,
+  subscribeStoreKey,
+  type PageReadKey,
   type StoreEntrySnapshot,
 } from "@dinkster/ui";
 import {
@@ -63,9 +65,27 @@ function currentScope(): OriginScope {
   return scope;
 }
 
+const SPIED_CONNECTION_METHODS = [
+  "fetchSchemas",
+  "fetchProvisionalNodes",
+  "listProjects",
+  "getProject",
+  "fetchMountSettings",
+  "fetchMountLocations",
+  "listMounts",
+  "fetchModelSettings",
+] as const;
+
 export function dataStoreOwner(target: StoreTarget | string = ""): object {
-  if (typeof target !== "string" && target.usesSharedTransport !== true) {
-    return target;
+  if (typeof target !== "string") {
+    if (
+      target.usesSharedTransport !== true ||
+      SPIED_CONNECTION_METHODS.some((method) =>
+        Object.prototype.hasOwnProperty.call(target, method),
+      )
+    ) {
+      return target;
+    }
   }
   const baseUrl = typeof target === "string" ? target : (target.baseUrl ?? "");
   const origin = canonicalStatusOrigin(baseUrl);
@@ -227,6 +247,13 @@ export function invalidateMountsStore(
   invalidateStoreDomains(target, ["mounts", "mount-locations"], options);
 }
 
+export function invalidateModelSettingsStore(
+  target: StoreTarget | string,
+  options?: { readonly notify?: boolean },
+): void {
+  invalidateStoreDomains(target, ["model-settings"], options);
+}
+
 /** Connect and reconnect: a new server lifetime clears epoch versions while keeping ETags for conditional 304s. */
 export function invalidateOnConnectionLifecycle(
   target: StoreTarget | string,
@@ -318,29 +345,89 @@ const ensuredTargets = new WeakMap<
   {
     mountMethod?: unknown;
     stopMounts?: () => void;
+    mountWriteMethod?: unknown;
+    stopMountWrites?: () => void;
     principalSignal?: unknown;
+    fetchMountMethod?: unknown;
+    fetchMountLocationsMethod?: unknown;
+    fetchModelMethod?: unknown;
+    watchers?: number;
   }
 >();
+
+type InvalidationTarget = StoreTarget & {
+  readonly fetchMountSettings?: unknown;
+  readonly fetchMountLocations?: unknown;
+  readonly fetchModelSettings?: unknown;
+  readonly onMountsChanged?:
+    | ((listener: (progressOnly?: boolean) => void) => () => void)
+    | undefined;
+  readonly onMountWriteInvalidated?:
+    | ((listener: () => void) => () => void)
+    | undefined;
+  readonly principalGeneration?:
+    | {
+        readonly get: () => number;
+        readonly subscribe: (
+          listener: (generation: number) => void,
+        ) => () => void;
+      }
+    | undefined;
+};
+
+function syncTargetState(target: InvalidationTarget) {
+  let state = ensuredTargets.get(target);
+  if (state === undefined) {
+    state = {
+      fetchMountMethod: target.fetchMountSettings,
+      fetchMountLocationsMethod: target.fetchMountLocations,
+      fetchModelMethod: target.fetchModelSettings,
+    };
+    ensuredTargets.set(target, state);
+    return state;
+  }
+  if (
+    target.fetchMountSettings !== undefined &&
+    state.fetchMountMethod !== undefined &&
+    state.fetchMountMethod !== target.fetchMountSettings
+  ) {
+    state.fetchMountMethod = target.fetchMountSettings;
+    invalidateStoreDomains(target, ["mounts"], { notify: false });
+  } else if (state.fetchMountMethod === undefined) {
+    state.fetchMountMethod = target.fetchMountSettings;
+  }
+  if (
+    target.fetchMountLocations !== undefined &&
+    state.fetchMountLocationsMethod !== undefined &&
+    state.fetchMountLocationsMethod !== target.fetchMountLocations
+  ) {
+    state.fetchMountLocationsMethod = target.fetchMountLocations;
+    invalidateStoreDomains(target, ["mount-locations"], { notify: false });
+  } else if (state.fetchMountLocationsMethod === undefined) {
+    state.fetchMountLocationsMethod = target.fetchMountLocations;
+  }
+  if (
+    target.fetchModelSettings !== undefined &&
+    state.fetchModelMethod !== undefined &&
+    state.fetchModelMethod !== target.fetchModelSettings
+  ) {
+    state.fetchModelMethod = target.fetchModelSettings;
+    invalidateStoreDomains(target, ["model-settings"], { notify: false });
+  } else if (state.fetchModelMethod === undefined) {
+    state.fetchModelMethod = target.fetchModelSettings;
+  }
+  return state;
+}
 
 /**
  * Ensure any connection or standalone test double has its `onMountsChanged` and
  * `principalGeneration` signals wired into the shared invalidation map once.
  */
 export function ensureStoreInvalidation(
-  target: StoreTarget & {
-    readonly onMountsChanged?:
-      | ((listener: (progressOnly?: boolean) => void) => () => void)
-      | undefined;
-    readonly principalGeneration?:
-      | {
-          readonly get: () => number;
-          readonly subscribe: (
-            listener: (generation: number) => void,
-          ) => () => void;
-        }
-      | undefined;
-  },
+  target: InvalidationTarget,
+  forceRemount = false,
 ): void {
+  const state = syncTargetState(target);
   const attached = attachedConnections.get(target as DinksterConnection);
   if (
     attached !== undefined &&
@@ -348,19 +435,29 @@ export function ensureStoreInvalidation(
   ) {
     return;
   }
-  let state = ensuredTargets.get(target);
-  if (state === undefined) {
-    state = {};
-    ensuredTargets.set(target, state);
-  }
   if (
     typeof target.onMountsChanged === "function" &&
-    state.mountMethod !== target.onMountsChanged
+    (forceRemount || state.mountMethod !== target.onMountsChanged)
   ) {
     state.stopMounts?.();
     state.mountMethod = target.onMountsChanged;
     state.stopMounts = target.onMountsChanged((progressOnly) => {
       invalidateOnMountsChanged(target, progressOnly === true);
+    });
+  }
+  if (
+    typeof target.onMountWriteInvalidated === "function" &&
+    attached === undefined &&
+    state.mountWriteMethod !== target.onMountWriteInvalidated
+  ) {
+    state.stopMountWrites?.();
+    state.mountWriteMethod = target.onMountWriteInvalidated;
+    state.stopMountWrites = target.onMountWriteInvalidated(() => {
+      invalidateStoreDomains(
+        target,
+        ["mounts", "mount-locations", "model-settings"],
+        { notify: false },
+      );
     });
   }
   if (
@@ -379,6 +476,38 @@ export function ensureStoreInvalidation(
       invalidatePageReads(target, false);
     });
   }
+}
+
+/** Retain invalidation wiring for a mounted view and subscribe to one store key. */
+export function retainStoreInvalidation(
+  target: InvalidationTarget,
+): () => void {
+  const state = syncTargetState(target);
+  const firstWatcher = (state.watchers ?? 0) === 0;
+  state.watchers = (state.watchers ?? 0) + 1;
+  ensureStoreInvalidation(target, firstWatcher);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const current = ensuredTargets.get(target);
+    if (current !== undefined && (current.watchers ?? 0) > 0) {
+      current.watchers = (current.watchers ?? 1) - 1;
+    }
+  };
+}
+
+export function watchStoreTargetKey(
+  target: InvalidationTarget,
+  key: PageReadKey,
+  listener: () => void,
+): () => void {
+  const release = retainStoreInvalidation(target);
+  const unsubscribe = subscribeStoreKey(key.owner, key.key, listener);
+  return () => {
+    unsubscribe();
+    release();
+  };
 }
 
 /** Wire one `DinksterConnection`'s events into the shared invalidation map. */
@@ -467,16 +596,22 @@ export function attachConnectionInvalidation(
       stopPrincipal();
       stopUploadPolicy();
       stopSupervisor();
+      invalidateStoreKeys(connection, undefined, {
+        dropValues: true,
+        notify: false,
+      });
       if (scope !== undefined) {
         const nextCount = (scope.connectionCounts.get(origin) ?? 1) - 1;
         if (nextCount <= 0) {
           scope.connectionCounts.delete(origin);
-          const owner = scope.owners.get(origin);
-          if (owner !== undefined) {
-            invalidateStoreKeys(owner, undefined, {
-              dropValues: true,
-              notify: false,
-            });
+          for (const candidateScope of new Set([scope, currentScope()])) {
+            const owner = candidateScope.owners.get(origin);
+            if (owner !== undefined) {
+              invalidateStoreKeys(owner, undefined, {
+                dropValues: true,
+                notify: false,
+              });
+            }
           }
         } else {
           scope.connectionCounts.set(origin, nextCount);
