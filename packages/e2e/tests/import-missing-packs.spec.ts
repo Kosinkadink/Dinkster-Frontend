@@ -94,11 +94,14 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   await waitForWorkspaceReady(page, 1)
   const open = () => page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    await app.openDocument({ nodes: [
+    const diagnostics = await app.openDocument({ nodes: [
       { id: 1, type: 'InstalledLegacy', pos: [30, 60], widgets_values: ['Installed value retained'] },
       { id: 2, type: 'MissingLegacy', pos: [360, 60], widgets_values: ['Missing value retained'] },
     ], links: [] }, 'Registry availability')
-    const document = app.activeTab()!.store.doc as unknown as import('@dinkster/core').WorkflowDocument
+    if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
+    const tab = await app.settleWorkflow(app.activeTab()!)
+    if (tab === undefined) throw new Error('Imported workflow closed before settling')
+    const document = tab.store.doc as unknown as import('@dinkster/core').WorkflowDocument
     return Object.values(document.graphs.g0!.nodes).map((node) => ({ type: node.type, values: node.values, ext: node.ext }))
   })
   const offline = await open()
@@ -117,7 +120,10 @@ test('keeps installed conversions and editable missing-pack placeholders during 
     const app = window.__dinksterTest!.app
     await app.refreshBackendSchemas(app.backends.get()[0]!)
   })
-  await page.waitForFunction(() => window.__dinksterTest?.app.backends.get()[0]?.comfyTranslations.get().length === 1)
+  await page.waitForFunction(() => {
+    const backend = window.__dinksterTest?.app.backends.get()[0]
+    return backend?.comfyTranslations.get().length === 1 && !backend.comfyTranslationsLoading.get()
+  })
   const online = await open()
   expect(online[0]).toMatchObject({ type: 'dinkster.text.installed', values: { text: 'Installed value retained' } })
   expect(online[1]).toMatchObject({ type: 'dinkster.missing.text', values: { text: 'Missing value retained' } })

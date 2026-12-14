@@ -560,6 +560,7 @@ interface DinksterTestBridge {
           get(): readonly import('@dinkster/core').ComfyTranslation[]
           set(records: readonly import('@dinkster/core').ComfyTranslation[]): void
         }
+        comfyTranslationsLoading: { get(): boolean }
         workerCatalog: {
           get():
             | { status: 'unsupported' | 'loading' }
