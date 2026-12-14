@@ -300,8 +300,10 @@ it('decodes and revalidates static registry import metadata without backend cred
   payload = { schemaVersion: 1, items: [indexRow('0.0.2')] }
   expect((await connection.fetchComfyTranslations())[0]!.version).toBe('0.0.2')
   payload = { schemaVersion: 1, items: [indexRow(), indexRow()] }
+  etag = '"invalid"'
   await expect(connection.fetchComfyTranslations()).rejects.toThrow('Ambiguous')
   status = 304
+  etag = '"second"'
   expect((await connection.fetchComfyTranslations())[0]!.version).toBe('0.0.2')
   expect(calls.map((call) => call.etag)).toEqual([null, '"first"', '"first"', '"second"', '"second"'])
   expect(calls.every((call) => call.url === 'https://mirror.example/static/replacements/index.json')).toBe(true)
@@ -311,12 +313,14 @@ it('decodes and revalidates static registry import metadata without backend cred
     { ...row, target: row.schema.nodeType }, { ...row, target: row.schema.nodeType },
   ] }] }
   status = 200
+  etag = '"third"'
   const ambiguous = importLitegraph({ nodes: [{ id: 1, type: 'DiscoveredAlias', widgets_values: ['raw ambiguous'] }], links: [] },
     () => undefined, undefined, await connection.fetchComfyTranslations())
   expect(ambiguous.document!.graphs.g0!.nodes.n1!.type).toBe('DiscoveredAlias')
   expect(ambiguous.document!.graphs.g0!.nodes.n1!.ext!['importer.rawWidgetValues']).toEqual(['raw ambiguous'])
   expect(ambiguous.diagnostics.some((entry) => entry.code === 'import.translation.ambiguous')).toBe(true)
   payload = { schemaVersion: 1, items: [{ from: 'DiscoveredAlias', candidates: [{ ...row, target: row.schema.nodeType }] }] }
+  etag = '"fourth"'
   const alias = importLitegraph({ nodes: [{ id: 1, type: 'DiscoveredAlias', widgets_values: ['alias value'] }], links: [] },
     () => undefined, undefined, await connection.fetchComfyTranslations())
   expect(alias.document!.graphs.g0!.nodes.n1).toMatchObject({ type: row.schema.nodeType, values: { string: 'alias value' } })
@@ -329,6 +333,7 @@ it('decodes and revalidates static registry import metadata without backend cred
     payload = { schemaVersion: 1, items: [{ from: 'SavedDebugAlias', candidates: [
       { pack: row.pack, version: row.version, target: row.schema.nodeType, rule },
     ] }] }
+    etag = `"debug-${apply}"`
     const imported = importLitegraph({ nodes: [{ id: 1, type: 'SavedDebugAlias', widgets_values: ['keep this tag'] }], links: [] },
       () => undefined, undefined, await connection.fetchComfyTranslations())
     if (apply === 'automatic') {

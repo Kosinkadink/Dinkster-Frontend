@@ -2299,6 +2299,8 @@ export class DinksterConnection {
   private schemaRequestGeneration = 0
   private newestSchemaFetch: { generation: number; promise: Promise<SchemaRegistry> } | undefined
   private localUploadSupported = false
+  private localUploadRefused = false
+  private localUploadWasConnected = false
   private localUploadSession: string | undefined
   private localUploadCapability: { readonly value: string; readonly expires: number } | undefined
   private localUploadAttempt: Promise<void> | undefined
@@ -2405,9 +2407,13 @@ export class DinksterConnection {
       onResumed: () => { for (const listener of [...this.resumedListeners]) listener() },
     })
     this.status = this.socket.status
-    this.status.subscribe(() => {
+    this.status.subscribe((status) => {
       this.valuesClient = undefined
       this.invalidateMountSettings()
+      if (status === 'connected') {
+        if (this.localUploadWasConnected) this.localUploadRefused = false
+        this.localUploadWasConnected = true
+      }
     })
   }
 
@@ -2562,10 +2568,11 @@ export class DinksterConnection {
     this.localUploadAttempt = undefined
     clearTimeout(this.localUploadTimer)
     this.localUploadCapability = undefined
+    this.localUploadRefused = false
   }
 
   private async proveLocalUpload(): Promise<void> {
-    if (!this.localUploadSupported || typeof window === 'undefined' || window.top !== window.self ||
+    if (!this.localUploadSupported || this.localUploadRefused || typeof window === 'undefined' || window.top !== window.self ||
         (this.localUploadCapability?.expires ?? 0) > Date.now() + 30000) return
     if (this.localUploadAttempt) return this.localUploadAttempt
     const principal = this.principalRequests.signal
@@ -2582,6 +2589,10 @@ export class DinksterConnection {
           method: 'POST', headers, body: JSON.stringify({ origin: window.location.origin }), signal,
           expectedStatuses: [400, 403],
         })
+        if (response.status === 400 || response.status === 403) {
+          if (!lifetime.aborted) this.localUploadRefused = true
+          return
+        }
         if (!response.ok) return
         const challenge = await response.json() as { challenge?: unknown; port?: unknown }
         if (typeof challenge.challenge !== 'string' || typeof challenge.port !== 'number' ||
@@ -4025,7 +4036,11 @@ export class DinksterConnection {
     return payload
   }
 
-  private comfyTranslationCache: { readonly url: string; readonly etag: string | null; readonly body: unknown } | undefined
+  private comfyTranslationCache: {
+    readonly url: string
+    readonly etag: string | null
+    readonly records: readonly ComfyTranslation[]
+  } | undefined
   private comfyTranslationRequestGeneration = 0
 
   /** Import-only metadata; never adds schemas to the executable registry. */
@@ -4040,7 +4055,11 @@ export class DinksterConnection {
         signal, credentials: 'omit', ...(cached?.etag ? { headers: { 'If-None-Match': cached.etag } } : {}),
       })
       if (response.status !== 304 && !response.ok) throw await requestFailure(response)
-      const raw: unknown = response.status === 304 && cached ? cached.body : await response.json()
+      const responseEtag = response.status === 304 ? cached?.etag ?? null : response.headers.get('ETag')
+      if (cached && (response.status === 304 || (cached.etag !== null && responseEtag === cached.etag))) {
+        return cached.records
+      }
+      const raw: unknown = await response.json()
       if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Malformed ComfyUI translation index')
       const index = raw as Record<string, unknown>
       if (index['schemaVersion'] !== 1 || !Array.isArray(index['items'])) throw new Error('Malformed ComfyUI translation index')
@@ -4085,7 +4104,9 @@ export class DinksterConnection {
         }))
       }))).flat()
       signal.throwIfAborted()
-      if (generation === this.comfyTranslationRequestGeneration) this.comfyTranslationCache = { url, etag: response.status === 304 ? cached?.etag ?? null : response.headers.get('ETag'), body: raw }
+      if (generation === this.comfyTranslationRequestGeneration) {
+        this.comfyTranslationCache = { url, etag: responseEtag, records }
+      }
       return records
     })
   }
@@ -5527,6 +5548,7 @@ export class DinksterConnection {
 
   disconnect(): void {
     this.valuesClient = undefined
+    this.localUploadWasConnected = false
     this.cancelLocalUpload()
     this.socket.disconnect()
   }
