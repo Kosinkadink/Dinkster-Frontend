@@ -66,6 +66,11 @@ export interface SchemaRegistry {
    * time: this registry is real but not final (expect more epochs).
    */
   readonly composing?: true
+  /** Separate replacement-rule table metadata from /api/nodes "dinkster.replacements". */
+  readonly replacements?: {
+    readonly hash: string
+    readonly sources: ReadonlySet<string>
+  }
 }
 
 export type FetchLike = (url: string, init?: RequestInit & { readonly expectedStatuses?: readonly number[] }) => Promise<Response>

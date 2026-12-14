@@ -2432,7 +2432,8 @@ function planReplacementForCase(
   const schemaHash = (schema: NodeSchema): string => {
     let hash = schemaHashes.get(schema)
     if (hash === undefined) {
-      hash = fnv1a64(canonicalJson(schema))
+      const { replacements: _replacements, importRules: _importRules, ...targetSurface } = schema
+      hash = fnv1a64(canonicalJson(targetSurface))
       schemaHashes.set(schema, hash)
     }
     return hash
