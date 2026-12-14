@@ -103,13 +103,11 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
   const pending = () => status()?.signIn === 'pending'
   createEffect(() => {
     if (!pending()) setAuthorizationUrl(undefined)
-    if (!status()?.available) return
+    if (!status()?.available || (!pending() && !status()?.signedIn)) return
     // Native expiry and sign-out in another window must retire this window's authority too.
     const timer = setInterval(refresh, pending() ? ACCOUNT_POLL_MS : 30_000)
-    window.addEventListener('focus', refresh)
     onCleanup(() => {
       clearInterval(timer)
-      window.removeEventListener('focus', refresh)
     })
   })
   const machineSignIn = createMemo((): MachineSignInState | undefined => {

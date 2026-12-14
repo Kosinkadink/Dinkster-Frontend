@@ -26,11 +26,29 @@
 import { createTransactionBuilder } from '../commands/contract.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import type { Diagnostic } from '../diagnostics.js'
-import type { Json, JsonObject, WorkflowDocument } from '../format/document.js'
-import { memberRowsOf } from '../schema/body.js'
-import { inputsOf, outputsOf, scopeRowsOf, type InputSpec, type NodeSchema } from '../schema/model.js'
+import type { GraphDef, Json, JsonObject, NodeData, WorkflowDocument } from '../format/document.js'
+import { isWidgetTapRef } from '../ids.js'
+import { applyUse, keyPosition, memberRowsOf } from '../schema/body.js'
+import { attachReplacementRules, type DecodedReplacementRules } from '../schema/dinkster-wire.js'
+import {
+  buildGraphConnectivity,
+  elabInputsOf,
+  elabOutputsOf,
+  elaborateInterface,
+  valueKeyOf,
+  type Connectivity,
+} from '../schema/elaborate.js'
+import {
+  inputsOf,
+  outputsOf,
+  scopeRowsOf,
+  type BodyRow,
+  type InputSpec,
+  type NodeSchema,
+  type OptionRow,
+} from '../schema/model.js'
 import { isSameTypeMigration, type InputFamilyMapping, type ReplacementRule } from './model.js'
-import { planReplacement, sourceStateOf, type NodeReplacePlan, type ReplacementSchemaResolver } from './plan.js'
+import { planReplacement, REPLACEMENT_SIGNATURE_EXT_KEY, sourceStateOf, type NodeReplacePlan, type ReplacementSchemaResolver } from './plan.js'
 import type { ReplacementRegistry } from './registry.js'
 
 export { replacementInvocation } from './plan.js'
@@ -61,6 +79,203 @@ export function registerSchemaRules(
     }
   }
   return diags
+}
+
+function isDeclaredValueKey(
+  rows: readonly OptionRow[],
+  values: Readonly<Record<string, Json>>,
+  key: string,
+  shared?: ReadonlyMap<string, BodyRow>,
+): boolean {
+  for (const raw of scopeRowsOf(rows)) {
+    const row = raw.kind === 'use' ? (shared?.get(raw.id) === undefined ? undefined : applyUse(shared.get(raw.id)!, raw)) : raw
+    if (row === undefined || row.kind === 'row') continue
+    if (row.kind === 'input' || row.kind === 'state') {
+      if (key === row.id) return true
+    } else if (row.kind === 'described') {
+      if (key === row.id) return true
+      const entries = values[row.id]
+      if (Array.isArray(entries) && entries.some((entry) => typeof entry === 'object' && entry !== null && (entry as { id?: unknown }).id === key)) {
+        return true
+      }
+    } else if (row.kind === 'choice') {
+      if (!key.startsWith(`${row.id}.`)) continue
+      const rest = key.slice(row.id.length + 1)
+      const choiceShared = new Map(
+        scopeRowsOf(row.shared).flatMap((item) => ('id' in item && item.kind !== 'use' ? [[item.id, item] as const] : [])),
+      )
+      if (isDeclaredValueKey(row.shared, values, rest, choiceShared)) return true
+      for (const option of row.options) {
+        if (isDeclaredValueKey(option.rows, values, rest, choiceShared)) return true
+      }
+    } else if (row.kind === 'typeChoice') {
+      if (!key.startsWith(`${row.id}.`)) continue
+      const rest = key.slice(row.id.length + 1)
+      if (isDeclaredValueKey(row.rows, values, rest, shared)) return true
+      for (const variant of row.variants ?? []) {
+        if (isDeclaredValueKey(variant.rows, values, rest, shared)) return true
+      }
+    } else if (row.kind === 'group') {
+      if (!key.startsWith(`${row.id}.`)) continue
+      const afterGroup = key.slice(row.id.length + 1)
+      if (row.value !== undefined) {
+        if (row.value.kind === 'input' && keyPosition(row.keys, afterGroup) !== undefined) return true
+      } else if (row.member !== undefined) {
+        const dot = afterGroup.indexOf('.')
+        if (dot > 0) {
+          const memberKey = afterGroup.slice(0, dot)
+          const rest = afterGroup.slice(dot + 1)
+          if (keyPosition(row.keys, memberKey) !== undefined && isDeclaredValueKey(row.member, values, rest, shared)) return true
+        }
+      }
+    }
+  }
+  return false
+}
+
+function nodeMatchesCurrentSchema(
+  graph: GraphDef,
+  node: NodeData,
+  schema: NodeSchema,
+  connectivity: Connectivity,
+): boolean {
+  const elaborated = elaborateInterface(schema, node, connectivity)
+  if (elaborated.diagnostics.length > 0) return false
+  for (const key of Object.keys(node.values)) {
+    if (!isDeclaredValueKey(schema.body, node.values, key)) return false
+  }
+  const state = sourceStateOf(graph, node)
+  const tappedInputs = new Set<string>()
+  for (const link of Object.values(graph.links)) {
+    if (isWidgetTapRef(link.to) && link.to.node === node.id) tappedInputs.add(link.to.tap)
+  }
+  for (const key of tappedInputs) {
+    if (!isDeclaredValueKey(schema.body, node.values, key)) return false
+  }
+  const activeInputPorts = new Set<string>()
+  for (const input of elabInputsOf(elaborated)) {
+    const port = input.address.port
+    activeInputPorts.add(port)
+    const valueKey = valueKeyOf(input)
+    if (
+      schema.source !== 'subgraph' &&
+      input.derivedValue === undefined &&
+      input.spec.hidden !== true &&
+      input.spec.automatic === undefined &&
+      input.spec.widget?.default !== undefined &&
+      !Object.hasOwn(node.values, valueKey) &&
+      !state.linksIn.has(port) &&
+      !state.netsIn.has(port) &&
+      !state.boundaryInputs.has(port) &&
+      !tappedInputs.has(valueKey)
+    ) {
+      return false
+    }
+  }
+  for (const port of [...state.linksIn.keys(), ...state.netsIn.keys(), ...state.boundaryInputs]) {
+    if (!activeInputPorts.has(port)) return false
+  }
+  const activeOutputPorts = new Set(elabOutputsOf(elaborated).map((output) => output.address.port))
+  for (const port of state.connectedOutputs) {
+    if (!activeOutputPorts.has(port)) return false
+  }
+  return true
+}
+
+/**
+ * True when `document` holds at least one node whose type is in `sources` and
+ * is not already conforming to the current installed, non-deprecated schema.
+ */
+export function documentNeedsReplacementRules(
+  document: WorkflowDocument,
+  sources: ReadonlySet<string>,
+  schemas?: ReadonlyMap<string, NodeSchema>,
+): boolean {
+  for (const graph of Object.values(document.graphs)) {
+    let connectivityOf: ReturnType<typeof buildGraphConnectivity> | undefined
+    for (const node of Object.values(graph.nodes)) {
+      if (node.type.startsWith('#')) continue
+      const schema = schemas?.get(node.type)
+      if (!sources.has(node.type)) {
+        if (schema === undefined) {
+          const metadata = node.ext?.['importer.comfyTranslation']
+          const translation = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata)
+            ? metadata as JsonObject : undefined
+          const inputs = node.ext?.['importer.inputs']
+          const snapshot = inputs !== null && typeof inputs === 'object' && !Array.isArray(inputs)
+            ? inputs as JsonObject : undefined
+          const sourceClass = translation?.['sourceClass'] ?? snapshot?.['type']
+          if (typeof sourceClass === 'string' && sources.has(sourceClass)) return true
+        }
+        continue
+      }
+      if (schema === undefined || schema.deprecated !== undefined || schema.signature === undefined) return true
+      const migrated = node.ext?.[REPLACEMENT_SIGNATURE_EXT_KEY]
+      const environmentSignature = document.environment?.nodes[node.type]?.signature
+      const signature =
+        typeof migrated === 'object' &&
+        migrated !== null &&
+        'type' in migrated &&
+        migrated.type === node.type &&
+        'signature' in migrated &&
+        'environmentSignature' in migrated &&
+        migrated['environmentSignature'] === (environmentSignature ?? null)
+          ? migrated['signature']
+          : environmentSignature
+      if (signature === schema.signature) continue
+      if (signature !== undefined) return true
+      connectivityOf ??= buildGraphConnectivity(graph)
+      if (!nodeMatchesCurrentSchema(graph, node, schema, connectivityOf(node.id))) return true
+    }
+  }
+  return false
+}
+
+/** True when a raw LiteGraph workflow or any of its subgraphs holds a node whose type is in `sources`. */
+export function litegraphNeedsReplacementRules(
+  workflow: unknown,
+  sources: ReadonlySet<string>,
+): boolean {
+  const seen = new Set<object>()
+  const visit = (candidate: unknown): boolean => {
+    if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate) || seen.has(candidate)) {
+      return false
+    }
+    seen.add(candidate)
+    const record = candidate as Record<string, unknown>
+    if (Array.isArray(record['nodes'])) {
+      for (const entry of record['nodes']) {
+        if (typeof entry === 'object' && entry !== null && !Array.isArray(entry)) {
+          const type = (entry as Record<string, unknown>)['type']
+          if (typeof type === 'string' && sources.has(type)) return true
+        }
+      }
+    }
+    const definitions = record['definitions']
+    if (typeof definitions === 'object' && definitions !== null && !Array.isArray(definitions)) {
+      const subgraphs = (definitions as Record<string, unknown>)['subgraphs']
+      if (Array.isArray(subgraphs) && subgraphs.some(visit)) return true
+    }
+    return false
+  }
+  return visit(workflow)
+}
+
+/**
+ * Fetch and attach external replacement rules only when `document` contains a
+ * node whose type can be migrated by `replacements.sources`.
+ */
+export async function resolveSchemasWithReplacementRules(
+  document: WorkflowDocument,
+  schemas: ReadonlyMap<string, NodeSchema>,
+  replacements: { readonly hash: string; readonly sources: ReadonlySet<string> } | undefined,
+  fetchRules: (hash: string) => Promise<DecodedReplacementRules>,
+): Promise<{ readonly schemas: ReadonlyMap<string, NodeSchema>; readonly diagnostics: readonly Diagnostic[] }> {
+  if (replacements === undefined || !documentNeedsReplacementRules(document, replacements.sources, schemas)) {
+    return { schemas, diagnostics: [] }
+  }
+  const decoded = await fetchRules(replacements.hash)
+  return { schemas: attachReplacementRules(schemas, decoded), diagnostics: decoded.diagnostics }
 }
 
 // ---------------------------------------------------------------------------

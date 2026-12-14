@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type MountSettings } from '@dinkster/client'
 import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams, type ReadonlySignal } from '@dinkster/core'
-import { createPageLoad, sharedPageRead, type PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
+import { createPageLoad, sharedPageRead, subscribeStoreKey, type PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Info from 'lucide-solid/icons/info'
@@ -22,6 +22,8 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { pageLoadFailure } from './request-failure.js'
 import { activeProjectId } from './projects.js'
 import { useSignal } from './solid-adapter.js'
+import { invalidateMountsStore } from './data-invalidation.js'
+import { engineMountSettingsRead } from './engine-reads.js'
 import { draggableMediaAsset, endAssetDrag, startAssetDrag, type AssetDrag } from './asset-browser/drag.js'
 import { ProductRetryButton } from '@dinkster/ui'
 import Search from 'lucide-solid/icons/search'
@@ -107,8 +109,9 @@ export function AssetsBody(props: {
       if (timer !== undefined) clearTimeout(timer)
       try {
         const hadMounts = untrack(() => discovery.value()) !== undefined
+        const baseSettings = engineMountSettingsRead(connection)
         await discovery.load(sharedPageRead(connection, JSON.stringify(['asset-mounts', principal]), async () => {
-          try { return await connection.fetchMountSettings() }
+          try { return await baseSettings() }
           catch (reason) {
             throw pageLoadFailure(
               reason,
@@ -123,7 +126,7 @@ export function AssetsBody(props: {
         }))
         if (!active || request !== generation) return
         if (scanning) {
-          timer = setTimeout(() => { void discover() }, 1000)
+          timer = setTimeout(() => { invalidateMountsStore(connection); void discover() }, 1000)
         }
       } finally {
         if (active && request === generation && !discovery.pending() && discovery.value() !== undefined) finishDiscovery()
@@ -132,7 +135,12 @@ export function AssetsBody(props: {
     const unsubscribe = connection.onEvent((event) => {
       if (event.kind === 'nodeOutput' || event.kind === 'completed') setRefreshTick((tick) => tick + 1)
     })
-    const unsubscribeMounts = connection.onMountsChanged(() => { void discover() })
+    const watchedMounts = engineMountSettingsRead(connection)
+    const unsubscribeMounts = subscribeStoreKey(
+      watchedMounts.retained.owner,
+      watchedMounts.retained.key,
+      () => { void discover() },
+    )
     const unsubscribeLibrary = connection.onLibraryChanged((kinds) => {
       if (classifyLibraryChange(kinds) !== 'authority') setRefreshTick((tick) => tick + 1)
     })

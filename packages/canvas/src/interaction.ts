@@ -1511,6 +1511,8 @@ export interface InteractionHost {
   resolveWidgetDefault?(spec: WidgetSpec): Json | undefined
   /** Read an accepted value while the displayed occurrence is rebuilding. */
   storedWidgetValue?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): { readonly value: Json | undefined } | undefined
+  /** Accepted number-chain state can be newer than the displayed row. */
+  numberChainClosed?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): boolean | undefined
   /** Which linked number the person edited last in this session. */
   lastEditedNumberField?(node: SceneNode, rows: readonly Extract<LayoutRow, { kind: 'widget' }>[]): string | undefined
   /** Last positive number typed before this field was set to auto. */
@@ -4600,7 +4602,7 @@ export class InteractionController {
     if (chain.behavior !== 'follow_picture') {
       const p = rowValueCommand(first, scene.graphId, node.id, 0).params as JsonObject
       const target = { graphId: p.graphId!, nodeId: p.nodeId!, inputId: p.inputId! }
-      if (first.shapeChain.closed) {
+      if (this.host.numberChainClosed?.(node, first) ?? first.shapeChain.closed) {
         this.host.dispatch({ command: 'node.setNumberChain', params: { ...target, state: null } })
         return
       }

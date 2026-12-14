@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show, untrack, type JSX } from 'solid-js'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Square from 'lucide-solid/icons/square'
 import ExternalLink from 'lucide-solid/icons/external-link'
@@ -29,7 +29,7 @@ import {
   useProductStrings,
 } from '@dinkster/ui'
 import { activeLocale, formatByteSize } from '@dinkster/core'
-import { requestFailure, requestFetch } from '@dinkster/client'
+import { fetchRequest, requestFailure } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
 import { useSignal } from '../solid-adapter.js'
 import { SetupForm, type SetupStatus } from '../SetupForm.js'
@@ -50,8 +50,6 @@ import ArchiveRestore from 'lucide-solid/icons/archive-restore'
 import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import X from 'lucide-solid/icons/x'
-
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
 interface InstallationFacts {
   readonly host: { readonly kind: 'local' | 'wsl'; readonly distribution?: string }
@@ -79,10 +77,6 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
   }))
   const refresh = () => { void usage.load(read()) }
   createEffect(() => { void props.revision; refresh() })
-  onMount(() => {
-    globalThis.addEventListener('focus', refresh)
-    onCleanup(() => globalThis.removeEventListener('focus', refresh))
-  })
   const detail = () => {
     if (usage.value() === undefined) return usage.error() ? undefined : strings.loading
     const count = usage.value()?.projects
@@ -121,10 +115,6 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   }))
   const refresh = () => { void page.load(read()) }
   createEffect(() => { void props.revision; refresh() })
-  onMount(() => {
-    globalThis.addEventListener('focus', refresh)
-    onCleanup(() => globalThis.removeEventListener('focus', refresh))
-  })
   const title = (entry: InstallationHistory['history'][number]) => {
     if (entry.buildKind === 'development') return message('installations.history.development')
     const reason = entry.kind === 'import' ? 'import' : entry.reason
@@ -194,20 +184,23 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
       throw pageLoadFailure(failure, message('installations.sizeFailed'), message('request.access.installationSize'))
     }
   }))
-  const refresh = () => { void page.load(read()); void space.load(readSpace()) }
-  createEffect(() => { void props.revision; refresh() })
-  createEffect(on(() => page.value(), (facts) => {
-    if (facts?.build?.source !== 'published') return
+  const loadUpdate = () => {
     void update.load(async () => {
       const response = await fetchRequest(`/supervisor/installations/update?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
       if (!response.ok) throw await requestFailure(response)
       return await response.json()
     })
+  }
+  const refresh = () => {
+    void page.load(read())
+    void space.load(readSpace())
+    if (untrack(() => page.value())?.build?.source === 'published') loadUpdate()
+  }
+  createEffect(() => { void props.revision; refresh() })
+  createEffect(on(() => page.value(), (facts) => {
+    if (facts?.build?.source !== 'published') return
+    loadUpdate()
   }))
-  onMount(() => {
-    globalThis.addEventListener('focus', refresh)
-    onCleanup(() => globalThis.removeEventListener('focus', refresh))
-  })
 
   const facts = page.value
   const FactProblem = () => <Show when={page.error()}>
@@ -370,11 +363,6 @@ export function InstallationsView(props: {
       notSetUp: found.all.length === 0,
     })
   })
-  onMount(() => {
-    const reread = () => { void refresh() }
-    globalThis.addEventListener('focus', reread)
-    onCleanup(() => globalThis.removeEventListener('focus', reread))
-  })
 
   const JobsReadFailure = () => <Show when={jobs.page.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
     action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
@@ -428,7 +416,7 @@ export function InstallationsView(props: {
           <Show when={developing()} keyed fallback={<Show when={selected()}>
             {(installation) => <div class="projects-page-detail installations-page-detail">
               <Show when={installation().root} keyed>{(root) => <>
-                <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
+                <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={(revisions().get(root) ?? 0) + readRevision()()}
                   actions={<Show when={actionsAvailable()}>
                     <ProductMenu label={message('installations.menu')} icon={Ellipsis} iconOnly items={[{
                       label: message('projects.menu.rename'),
@@ -451,14 +439,14 @@ export function InstallationsView(props: {
                       onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
                   </Show>} />
                 <JobsReadFailure />
-                <SelectedInstallationFacts root={root} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true}
+                <SelectedInstallationFacts root={root} revision={(revisions().get(root) ?? 0) + readRevision()()} openFolder={page.value()?.openFolder === true}
                   disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onUpdate={(planId) => { void jobs.start({ operation: 'update', planId }) }} />
                 <InstallationSandbox root={root} engine={installation().engine}
                   onSetupWsl={canSetupWsl() && actionsAvailable() ? () => { setSetupHost('wsl'); setSettingUp(true); setNarrowDetail(true) } : undefined}
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onRestart={canStop(installation()) ? () => changeEngine(installation(), 'restart') : undefined} />
-                <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={engineChanging() || jobs.blocked()}
+                <SelectedInstallationHistory root={root} revision={(revisions().get(root) ?? 0) + readRevision()()} disabled={engineChanging() || jobs.blocked()}
                   onRestore={(entry, time) => setRestoring({ root, name: installation().name, entry, time })} />
               </>}</Show>
             </div>}

@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { asNodeId, asPortId, asPromptId, buildGraphConnectivity, elaborateInterface, elabInputsOf, loadDocument, parseDinksterNodes, type GraphDef, type NodeSchema } from '@dinkster/core'
+import { asNodeId, asPortId, asPromptId, buildGraphConnectivity, countWork, elaborateInterface, elabInputsOf, loadDocument, parseDinksterNodes, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { applyMediaEdits, mediaBeforeRun, pickFrames, registerMediaPassThrough } from '../src/media-before-run.js'
 import { pictureDescriptorFacts, videoFramesEdit, videoInputFacts } from '../src/video-frames.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
-import { workflowScenes } from '../src/workflow-scenes.js'
+import { workflowScenes, type WorkflowSceneKeeps } from '../src/workflow-scenes.js'
 
 describe('media before a run', () => {
   it('shows chain auto numbers from the same chosen-file and recorded facts as previews', () => {
@@ -121,6 +121,25 @@ describe('media before a run', () => {
     expect(sceneValues(true)).toEqual([71, 16, 5, 24])
     imageValues['width'] = 37
     expect(sceneValues()).toEqual([37, 16, 5, 24])
+    // A kept reader asks for its facts again, so an edit upstream reaches it while an unrelated picture lays nothing out.
+    const keptDocument = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'media-facts', root: 'g0',
+      graphs: { g0: { ...graph, nodes: { ...graph.nodes, image: { ...graph.nodes['image']!, values: {} } },
+        links: Object.fromEntries(Object.entries(graph.links).map(([id, link]) => [`wire-${id}`, { ...link, id: `wire-${id}` }])) } },
+      view: { graphs: {} } }).document!
+    let prior: WorkflowSceneKeeps['prior'] = new Map()
+    const keptValues = (document: WorkflowDocument) => countWork(() => {
+      const keeps = { prior, next: new Map(prior) }
+      const scene = workflowScenes({ document, schemas, typeDisplayNames: undefined, typeAcceptance: undefined, locale: 'en',
+        seedControllerEnabled: false, schemasPending: false, live: true, onlyCurrent: true, current: { graphId: 'g0', path: [], presentation: {} } },
+      () => undefined, undefined, keeps)[0]!.scene
+      prior = keeps.next
+      return elabInputsOf(scene.nodes.find(node => node.id === 'read')!.elaborated!).filter(row => row.automatic).map(row => row.automatic?.value)
+    })
+    expect(keptValues(keptDocument).result).toEqual([24, 16, 5, 24])
+    expect(keptValues(keptDocument).counts.nodeLayouts).toBe(0)
+    const keptGraph = keptDocument.graphs['g0']!
+    expect(keptValues({ ...keptDocument, graphs: { g0: { ...keptGraph, nodes: { ...keptGraph.nodes,
+      image: { ...keptGraph.nodes['image']!, values: { width: 37 } } } } } }).result).toEqual([37, 16, 5, 24])
     imageValues['width'] = 0
     expect(read().diagnostics.filter(problem => problem.code === 'automatic.default')).toHaveLength(1)
     delete imageValues['width']

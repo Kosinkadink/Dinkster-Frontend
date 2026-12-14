@@ -14,6 +14,29 @@ test('typed chains close, edit and reopen with their saved ratio or shared numbe
   await page.route('**/api/nodes*', route => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'typed-chain-test', schemaWire: 2 }, nodes: schemas,
   } }))
+  await page.addInitScript(() => {
+    const state = window as typeof window & { holdChainScenes?: boolean; heldChainScenes?: number; releaseChainScenes?: () => void }
+    const pending: Array<() => void> = []
+    const NativeWorker = window.Worker
+    window.Worker = class extends NativeWorker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options)
+        if (String(url).includes('workflow-scenes-thread-worker-entry')) {
+          this.addEventListener('message', event => {
+            if (!state.holdChainScenes || !Array.isArray(event.data.result) ||
+              !event.data.result.some((entry: { fields?: unknown }) => entry.fields !== undefined)) return
+            event.stopImmediatePropagation()
+            pending.push(() => this.dispatchEvent(new MessageEvent('message', { data: event.data })))
+            state.heldChainScenes = pending.length
+          })
+        }
+      }
+    }
+    state.releaseChainScenes = () => {
+      state.holdChainScenes = false
+      for (const release of pending.splice(0)) release()
+    }
+  })
   await page.goto('/')
   await waitForWorkspaceReady(page, 2)
   await page.evaluate(async () => {
@@ -53,6 +76,38 @@ test('typed chains close, edit and reopen with their saved ratio or shared numbe
       return (await app.dispatchEditInBackground(app.activeTab()!, { command: 'node.setValue',
         params: { graphId: 'g0', nodeId: id, inputId, value } })).ok
     }, { id, inputId, value })).toBe(true)
+  }
+  for (const id of ['ratio-open', 'sides-open']) {
+    for (const closed of [false, true]) {
+      if (closed) await toggle(id)
+      await expect.poll(() => page.evaluate(id => {
+        const node = window.__dinksterTest!.renderer!.getScene().nodes.find(node => node.id === id)!
+        const row = node.layout.rows.find(row => row.kind === 'widget' && row.shapeChain !== undefined)
+        return row?.kind === 'widget' ? row.shapeChain?.closed : undefined
+      }, id)).toBe(closed)
+      await page.evaluate(() => {
+        const state = window as typeof window & { holdChainScenes?: boolean; heldChainScenes?: number }
+        state.holdChainScenes = true
+        state.heldChainScenes = 0
+      })
+      await toggle(id)
+      const key = id === 'ratio-open' ? 'wide' : 'left'
+      const chain = { [key]: id === 'ratio-open' ? { ratio: [1024, 576] } : {} }
+      await expect.poll(async () => (await node(id)).numberChains).toEqual(closed ? undefined : chain)
+      await expect.poll(() => page.evaluate(() =>
+        (window as typeof window & { heldChainScenes?: number }).heldChainScenes)).toBeGreaterThan(0)
+      await toggle(id)
+      await expect.poll(async () => (await node(id)).numberChains).toEqual(closed ? chain : undefined)
+      await page.evaluate(() => {
+        ;(window as typeof window & { releaseChainScenes?: () => void }).releaseChainScenes!()
+      })
+      await page.evaluate(() => {
+        const store = window.__dinksterTest!.app.activeTab()!.store
+        store.undo()
+        store.undo()
+      })
+      if (closed) await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
+    }
   }
   await toggle('ratio-closed')
   await expect.poll(async () => (await node('ratio-closed')).numberChains).toEqual({ wide: { ratio: [1024, 576] } })

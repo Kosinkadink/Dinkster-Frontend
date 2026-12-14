@@ -15,605 +15,934 @@
  * address, which starts on the same colour (index.html) and fades its first
  * frame in.
  */
-import { createSignal, onCleanup, onMount, Show, type Accessor, type JSX } from 'solid-js'
-import { asConnectionId, DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
-import { DinksterConnection, RequestFailure, requestFetch, requestFailure, requestFailureReason } from '@dinkster/client'
-import { activeProjectId, clearProjectBrowserState } from './projects.js'
-import { ProductToast } from '@dinkster/ui'
+import {
+  createEffect,
+  createSignal,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  type Accessor,
+  type JSX,
+} from "solid-js";
+import { asConnectionId, DINKSTER_SCHEMA_WIRE_VERSION } from "@dinkster/core";
+import {
+  DinksterConnection,
+  fetchRequest,
+  RequestFailure,
+  requestFailure,
+  requestFailureReason,
+} from "@dinkster/client";
+import { activeProjectId, clearProjectBrowserState } from "./projects.js";
+import { ProductToast } from "@dinkster/ui";
 import {
   openPath,
   readHomeStatus,
   readInstallationFrontends,
   readProjectInstallation,
+  sameInstallation,
   urlForView,
   viewFromUrl,
   type HomeStatus,
   type InstallationFrontend,
   type ProjectInstallation,
   type ShellView,
-} from './shell-route.js'
-import { useAppMessage } from './locale.js'
-import { ProjectsPage } from './projects-page/ProjectsPage.js'
-import { createHomeRecovery, isLibraryPauseErrorText, type HomeLibraryPause, type HomeRecovery } from './home-recovery.js'
+} from "./shell-route.js";
+import { useAppMessage } from "./locale.js";
+import { ProjectsPage } from "./projects-page/ProjectsPage.js";
+import {
+  createHomeRecovery,
+  isLibraryPauseErrorText,
+  type HomeLibraryPause,
+  type HomeRecovery,
+} from "./home-recovery.js";
+import { engineProjectRead } from "./engine-reads.js";
 
-export const SHELL_FADE_MS = 260
-const ENGINE_POLL_MS = 250
-const ENGINE_WATCH_MS = 60_000
+export const SHELL_FADE_MS = 260;
+const ENGINE_POLL_MS = 250;
+const ENGINE_WATCH_MS = 60_000;
+const INSTALLATION_VERSION_POLL_MS = 2_000;
+const INSTALLATION_VERSION_WAIT_MS = 120_000;
 
 export interface ShellInstallation extends ProjectInstallation {
   /** Shown in the opening line; the root's folder name when absent. */
-  readonly name?: string
+  readonly name?: string;
 }
 
 /** The page's opening state, as the shell drives it. */
 export interface ProjectOpening {
-  readonly projectId: string
-  readonly line: string
+  readonly projectId: string;
+  readonly line: string;
   /** The line's tooltip: why it opens elsewhere, or after a failure the engine's own detail. */
-  readonly reason?: string
+  readonly reason?: string;
   /** The failed row's text, such as "Nightly did not start". */
-  readonly failed?: string
+  readonly failed?: string;
   /** Confirmed installation facts require an editor update before another check. */
-  readonly requiresEditorUpdate?: boolean
-  readonly showLog?: boolean
+  readonly requiresEditorUpdate?: boolean;
+  readonly showLog?: boolean;
 }
 
 export interface ShellNavigation {
-  readonly recovery?: HomeRecovery
-  readonly view: Accessor<ShellView>
-  readonly opening: Accessor<ProjectOpening | undefined>
+  readonly recovery?: HomeRecovery;
+  readonly view: Accessor<ShellView>;
+  readonly opening: Accessor<ProjectOpening | undefined>;
   /** The project the page shows selected: the open or opening one. */
-  readonly selectedProjectId: Accessor<string | undefined>
-  readonly editorProjectName: Accessor<string | undefined>
-  setEditorProjectName(name: string | undefined): void
-  readonly unsavedBoards: (projectId: string) => number
-  setEditorUnsavedBoards(count: number): void
-  projectDeleted(projectId: string, notify?: boolean): Promise<void>
+  readonly selectedProjectId: Accessor<string | undefined>;
+  readonly editorProjectName: Accessor<string | undefined>;
+  setEditorProjectName(name: string | undefined): void;
+  readonly unsavedBoards: (projectId: string) => number;
+  setEditorUnsavedBoards(count: number): void;
+  projectDeleted(projectId: string, notify?: boolean): Promise<void>;
   /** Reuse the current editor; otherwise read its saved installation from Home when absent. */
-  openProject(projectId: string, installation?: ShellInstallation, projectName?: string): void
-  showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
-  returnToEditor(): void
-  cancelOpening(): void
+  openProject(
+    projectId: string,
+    installation?: ShellInstallation,
+    projectName?: string,
+  ): void;
+  showProjects(options?: {
+    readonly newProject?: boolean;
+    readonly installationRoot?: string;
+  }): void;
+  returnToEditor(): void;
+  cancelOpening(): void;
 }
 
-export type ProjectsPageComponent = (props: { readonly shell: ShellNavigation }) => JSX.Element
+export type ProjectsPageComponent = (props: {
+  readonly shell: ShellNavigation;
+}) => JSX.Element;
 
 /** The projects page this build shows under the always-on process; without one, every address opens the editor. */
-export const projectsPage: ProjectsPageComponent | undefined = ProjectsPage
+export const projectsPage: ProjectsPageComponent | undefined = ProjectsPage;
 
 /** Mounts one project's editor into ``host``; resolves once it has drawn, with its disposer. */
-export type MountEditor = (projectId: string, host: HTMLElement, shell: ShellNavigation, initialProjectName?: string, onFrame?: (dispose: () => void) => void, home?: HomeStatus) => Promise<() => void>
+export type MountEditor = (
+  projectId: string,
+  host: HTMLElement,
+  shell: ShellNavigation,
+  initialProjectName?: string,
+  onFrame?: (dispose: () => void) => void,
+  home?: HomeStatus,
+) => Promise<() => void>;
 
-const reducedMotion = (): boolean => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
-const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+const reducedMotion = (): boolean =>
+  globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+const wait = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 const nameOf = (installation: ShellInstallation): string =>
-  installation.name ?? installation.root.split(/[\\/]/).filter(Boolean).pop() ?? installation.root
-const sameInstallation = (a: ProjectInstallation | undefined, b: ProjectInstallation): boolean =>
-  a?.root === b.root && a.engine === b.engine
-const detailOf = (error: unknown): string => requestFailureReason(error) ?? ''
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
+  installation.name ??
+  installation.root.split(/[\\/]/).filter(Boolean).pop() ??
+  installation.root;
+const detailOf = (error: unknown): string => requestFailureReason(error) ?? "";
 /** Records that a project opened; a failure never touches the open. Survives leaving the page. */
 const recordOpened = (projectId: string): void => {
-  void fetch(`/api/projects/${encodeURIComponent(projectId)}/opened`, { method: 'POST', keepalive: true }).catch(() => undefined)
-}
+  // Keepalive beacon outlives page unload and must not report an engine failure.
+  void fetch(`/api/projects/${encodeURIComponent(projectId)}/opened`, {
+    method: "POST",
+    keepalive: true,
+  }).catch(() => undefined);
+};
 
-async function postJson(path: string, body: unknown): Promise<HomeStatus & { message?: string; error?: string }> {
-  const response = await fetchRequest(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-  if (!response.ok) throw await requestFailure(response)
-  return (await response.json()) as HomeStatus & { message?: string; error?: string }
+async function postJson(
+  path: string,
+  body: unknown,
+): Promise<HomeStatus & { message?: string; error?: string }> {
+  const response = await fetchRequest(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw await requestFailure(response);
+  return (await response.json()) as HomeStatus & {
+    message?: string;
+    error?: string;
+  };
 }
 
 export function Shell(props: {
-  readonly home: HomeStatus
-  readonly page: ProjectsPageComponent
-  readonly mountEditor: MountEditor
-  readonly initialProject?: { readonly projectId: string; readonly installation: ProjectInstallation | undefined }
-  readonly initialFrontends?: ReadonlyMap<string, InstallationFrontend>
-  readonly onContentReady?: () => void
+  readonly home: HomeStatus;
+  readonly page: ProjectsPageComponent;
+  readonly mountEditor: MountEditor;
+  readonly initialProject?: {
+    readonly projectId: string;
+    readonly installation: ProjectInstallation | undefined;
+  };
+  readonly initialFrontends?: ReadonlyMap<string, InstallationFrontend>;
+  readonly onContentReady?: () => void;
   /** Leaves this page for another address; a stand-in in tests. */
-  readonly navigate?: (url: string) => void
+  readonly navigate?: (url: string) => void;
 }): JSX.Element {
-  const message = useAppMessage()
-  const loadedInstallation = props.home.installationFrontend !== undefined &&
-    new URL(props.home.installationFrontend).origin === location.origin ? props.home.open : undefined
-  let alive = true
-  let registrationDenied = false
-  onCleanup(() => { alive = false })
-  const registerEngine = async (installation: ProjectInstallation, wanted = () => true): Promise<Awaited<ReturnType<typeof postJson>>> => {
+  const message = useAppMessage();
+  const loadedInstallation =
+    props.home.installationFrontend !== undefined &&
+    new URL(props.home.installationFrontend).origin === location.origin
+      ? props.home.open
+      : undefined;
+  let alive = true;
+  let registrationDenied = false;
+  onCleanup(() => {
+    alive = false;
+  });
+  const registerEngine = async (
+    installation: ProjectInstallation,
+    wanted = () => true,
+  ): Promise<Awaited<ReturnType<typeof postJson>>> => {
     if (!registrationDenied) {
-      try { return await postJson('/supervisor/engine', installation) } catch (error) {
-        if (!(error instanceof RequestFailure) || (error.status !== 403 && error.status !== 404)) throw error
-        registrationDenied = true
+      try {
+        return await postJson("/supervisor/engine", installation);
+      } catch (error) {
+        if (
+          !(error instanceof RequestFailure) ||
+          (error.status !== 403 && error.status !== 404)
+        )
+          throw error;
+        registrationDenied = true;
       }
     }
     // Home controls engine selection locally; a LAN tab can only watch it become ready.
-    const deadline = Date.now() + ENGINE_WATCH_MS
+    const deadline = Date.now() + ENGINE_WATCH_MS;
     while (alive && wanted() && Date.now() < deadline) {
-      const status = await readHomeStatus(AbortSignal.timeout(2000))
-      if (status?.state === 'ready' && sameInstallation(status.open, installation)) return status
-      await wait(ENGINE_POLL_MS)
+      const status = await readHomeStatus(AbortSignal.timeout(2000));
+      if (
+        status?.state === "ready" &&
+        sameInstallation(status.open, installation)
+      )
+        return status;
+      await wait(ENGINE_POLL_MS);
     }
-    if (alive && wanted()) throw new RequestFailure('GET', '/supervisor/status')
-    throw new DOMException('The project view was closed', 'AbortError')
-  }
-  const recovery = createHomeRecovery(props.home, async (installation) => { await registerEngine(installation) })
-  const [view, setView] = createSignal<ShellView>(viewFromUrl(new URL(location.href)))
-  const [pageShown, setPageShown] = createSignal(view().kind === 'projects')
-  const [pageOpaque, setPageOpaque] = createSignal(view().kind === 'projects')
-  const [covered, setCovered] = createSignal(false)
-  const [opening, setOpening] = createSignal<ProjectOpening>()
-  const [editorProject, setEditorProject] = createSignal<string>()
-  const [editorProjectName, setEditorProjectName] = createSignal<string>()
-  const [editorUnsavedBoards, setEditorUnsavedBoards] = createSignal(0)
-  const [notification, setNotification] = createSignal<{ readonly message: string; readonly tone: 'info' }>()
-  let editorHost!: HTMLDivElement
-  let heldHost!: HTMLDivElement
-  let coverElement!: HTMLDivElement
-  let disposeEditor: (() => void) | undefined
-  let openInstallation: ProjectInstallation | undefined = props.home.open
-  let home: HomeStatus | undefined = view().kind === 'editor' ? props.home : undefined
-  let editorInstallation: ProjectInstallation | undefined
-  let initialProject = props.initialProject
-  let facts = props.initialFrontends === undefined ? undefined : Promise.resolve(props.initialFrontends)
-  let attempt = 0
-  let pageFade = 0
-  let mounting: Promise<void> = Promise.resolve()
+    if (alive && wanted())
+      throw new RequestFailure("GET", "/supervisor/status");
+    throw new DOMException("The project view was closed", "AbortError");
+  };
+  const recovery = createHomeRecovery(props.home, async (installation) => {
+    const current = view();
+    const projectId =
+      editorProject() ??
+      (current.kind === "editor" ? current.projectId : undefined);
+    const resolved =
+      projectId !== undefined
+        ? ((await readProjectInstallation(projectId)) ?? installation)
+        : installation;
+    openInstallation = resolved;
+    if (editorInstallation !== undefined) editorInstallation = resolved;
+    await registerEngine({
+      root: resolved.root,
+      engine: resolved.engine,
+      ...(resolved.name === undefined ? {} : { name: resolved.name }),
+    });
+  });
+  const [view, setView] = createSignal<ShellView>(
+    viewFromUrl(new URL(location.href)),
+  );
+  const [pageShown, setPageShown] = createSignal(view().kind === "projects");
+  const [pageOpaque, setPageOpaque] = createSignal(view().kind === "projects");
+  const [covered, setCovered] = createSignal(false);
+  const [opening, setOpening] = createSignal<ProjectOpening>();
+  const [editorProject, setEditorProject] = createSignal<string>();
+  const [editorProjectName, setEditorProjectName] = createSignal<string>();
+  const [editorUnsavedBoards, setEditorUnsavedBoards] = createSignal(0);
+  const [notification, setNotification] = createSignal<{
+    readonly message: string;
+    readonly tone: "info";
+  }>();
+  let editorHost!: HTMLDivElement;
+  let heldHost!: HTMLDivElement;
+  let coverElement!: HTMLDivElement;
+  let disposeEditor: (() => void) | undefined;
+  let openInstallation: ProjectInstallation | undefined = props.home.open;
+  let home: HomeStatus | undefined =
+    view().kind === "editor" ? props.home : undefined;
+  let editorInstallation: ProjectInstallation | undefined;
+  let initialProject = props.initialProject;
+  let facts =
+    props.initialFrontends === undefined
+      ? undefined
+      : Promise.resolve(props.initialFrontends);
+  let attempt = 0;
+  let pageFade = 0;
+  let mounting: Promise<void> = Promise.resolve();
 
   const readFacts = (): Promise<ReadonlyMap<string, InstallationFrontend>> =>
-    facts ??= recovery.read(readInstallationFrontends).catch(() => new Map())
+    (facts ??= recovery.read(readInstallationFrontends).catch(() => new Map()));
 
   const push = (next: ShellView): void => {
-    setView(next)
-    const url = urlForView(new URL(location.href), next)
-    if (url.href !== location.href) history.pushState(null, '', url)
-  }
+    setView(next);
+    const url = urlForView(new URL(location.href), next);
+    if (url.href !== location.href) history.pushState(null, "", url);
+  };
 
   const fadePage = async (shown: boolean): Promise<void> => {
-    const fade = ++pageFade
+    const fade = ++pageFade;
     if (shown) {
-      setPageShown(true)
-      props.onContentReady?.()
-      await new Promise(requestAnimationFrame)
+      setPageShown(true);
+      props.onContentReady?.();
+      await new Promise(requestAnimationFrame);
     }
-    if (fade !== pageFade) return
-    setPageOpaque(shown)
-    await wait(reducedMotion() ? 0 : 200)
-    if (fade === pageFade && !shown) setPageShown(false)
-  }
+    if (fade !== pageFade) return;
+    setPageOpaque(shown);
+    await wait(reducedMotion() ? 0 : 200);
+    if (fade === pageFade && !shown) setPageShown(false);
+  };
 
   const cover = async (on: boolean): Promise<void> => {
-    const duration = coverElement.style.clipPath ? 200 : SHELL_FADE_MS
-    coverElement.style.setProperty('--app-shell-cover-fade', `${duration}ms`)
-    setCovered(on)
-    await wait(reducedMotion() ? 0 : duration)
-    if (!on && !covered()) coverElement.style.clipPath = ''
-  }
+    const duration = coverElement.style.clipPath ? 200 : SHELL_FADE_MS;
+    coverElement.style.setProperty("--app-shell-cover-fade", `${duration}ms`);
+    setCovered(on);
+    await wait(reducedMotion() ? 0 : duration);
+    if (!on && !covered()) coverElement.style.clipPath = "";
+  };
 
   /** On a switch the cover leaves the editor's top bar and icon bar out, so they stay on screen. */
   const shapeCoverAroundBars = (): void => {
-    const origin = editorHost.getBoundingClientRect()
-    const top = editorHost.querySelector('.dinkster-window-toolbar-host')?.getBoundingClientRect()
-    const icons = editorHost.querySelector('nav.left-sidebar:not([hidden])')?.getBoundingClientRect()
-    const below = top ? top.bottom - origin.top : 0
-    const right = icons ? icons.right - origin.left : 0
-    const bottom = icons ? icons.bottom - origin.top : below
-    coverElement.style.clipPath = `polygon(0 ${bottom}px, ${right}px ${bottom}px, ${right}px ${below}px, 100% ${below}px, 100% 100%, 0 100%)`
-  }
+    const origin = editorHost.getBoundingClientRect();
+    const top = editorHost
+      .querySelector(".dinkster-window-toolbar-host")
+      ?.getBoundingClientRect();
+    const icons = editorHost
+      .querySelector("nav.left-sidebar:not([hidden])")
+      ?.getBoundingClientRect();
+    const below = top ? top.bottom - origin.top : 0;
+    const right = icons ? icons.right - origin.left : 0;
+    const bottom = icons ? icons.bottom - origin.top : below;
+    coverElement.style.clipPath = `polygon(0 ${bottom}px, ${right}px ${bottom}px, ${right}px ${below}px, 100% ${below}px, 100% 100%, 0 100%)`;
+  };
 
   /**
    * A still copy of the old editor over the swap; with the centre covered only its bars show.
    * One project scope per window rules out keeping the old editor running beside the new one.
    */
   const holdOldEditor = (): (() => void) => {
-    const copy = editorHost.cloneNode(true) as HTMLElement
-    for (const node of copy.querySelectorAll('[id]')) node.removeAttribute('id')
-    copy.removeAttribute('data-testid')
-    copy.setAttribute('inert', '')
-    copy.setAttribute('aria-hidden', 'true')
-    heldHost.replaceChildren(copy)
-    return () => copy.remove()
-  }
+    const copy = editorHost.cloneNode(true) as HTMLElement;
+    for (const node of copy.querySelectorAll("[id]"))
+      node.removeAttribute("id");
+    copy.removeAttribute("data-testid");
+    copy.setAttribute("inert", "");
+    copy.setAttribute("aria-hidden", "true");
+    heldHost.replaceChildren(copy);
+    return () => copy.remove();
+  };
 
   /** Hides the new editor's arriving parts at once, before anything over it fades. */
-  const hideForArrival = (scope: 'all' | 'centre'): void => {
-    if (reducedMotion()) return
-    editorHost.dataset['stageScope'] = scope
-    editorHost.dataset['stage'] = 'hidden'
-  }
+  const hideForArrival = (scope: "all" | "centre"): void => {
+    if (reducedMotion()) return;
+    editorHost.dataset["stageScope"] = scope;
+    editorHost.dataset["stage"] = "hidden";
+  };
 
   /** Brings the hidden parts in, in the mock's order, the canvas ``start`` ms from now. */
   const arrive = async (start: number, run: number): Promise<void> => {
-    if (editorHost.dataset['stage'] !== 'hidden') return
-    editorHost.style.setProperty('--app-shell-stage-start', `${start}ms`)
+    if (editorHost.dataset["stage"] !== "hidden") return;
+    editorHost.style.setProperty("--app-shell-stage-start", `${start}ms`);
     // Commit the hidden state so the parts transition from it.
-    editorHost.getBoundingClientRect()
-    editorHost.dataset['stage'] = 'arrive'
+    editorHost.getBoundingClientRect();
+    editorHost.dataset["stage"] = "arrive";
     // The status bar is last: 160 ms after the canvas from the page, 200 ms on a switch.
-    await wait(start + (editorHost.dataset['stageScope'] === 'all' ? 160 : 200) + 240)
-    if (run !== attempt) return
-    delete editorHost.dataset['stage']
-    delete editorHost.dataset['stageScope']
-  }
+    await wait(
+      start + (editorHost.dataset["stageScope"] === "all" ? 160 : 200) + 240,
+    );
+    if (run !== attempt) return;
+    delete editorHost.dataset["stage"];
+    delete editorHost.dataset["stageScope"];
+  };
 
   /** Lifts the cover at once; the arriving parts take over the fade. */
   const uncoverAtOnce = (): void => {
-    coverElement.style.transition = 'none'
-    setCovered(false)
-    coverElement.getBoundingClientRect()
-    coverElement.style.transition = ''
-    coverElement.style.clipPath = ''
-  }
+    coverElement.style.transition = "none";
+    setCovered(false);
+    coverElement.getBoundingClientRect();
+    coverElement.style.transition = "";
+    coverElement.style.clipPath = "";
+  };
 
-  const mount = async (projectId: string, run: number, initialProjectName?: string): Promise<void> => {
+  const mount = async (
+    projectId: string,
+    run: number,
+    initialProjectName?: string,
+  ): Promise<void> => {
     // A project scope cannot overlap the editor still being built for an older open.
-    await mounting.catch(() => undefined)
-    if (run !== attempt) return
+    await mounting.catch(() => undefined);
+    if (run !== attempt) return;
     mounting = (async () => {
-      disposeEditor?.()
-      disposeEditor = undefined
-      setEditorProject(undefined)
-      setEditorProjectName(undefined)
+      disposeEditor?.();
+      disposeEditor = undefined;
+      setEditorProject(undefined);
+      setEditorProjectName(undefined);
       try {
-        const openingHome = home
-        home = undefined
-        const dispose = await props.mountEditor(projectId, editorHost, navigation, initialProjectName, (dispose) => {
-          if (run !== attempt) dispose()
-          else disposeEditor = dispose
-        }, openingHome)
-        if (run !== attempt) dispose()
+        const openingHome = home;
+        home = undefined;
+        const dispose = await props.mountEditor(
+          projectId,
+          editorHost,
+          navigation,
+          initialProjectName,
+          (dispose) => {
+            if (run !== attempt) dispose();
+            else disposeEditor = dispose;
+          },
+          openingHome,
+        );
+        if (run !== attempt) dispose();
         else {
-          disposeEditor = dispose
-          setEditorProject(projectId)
+          disposeEditor = dispose;
+          setEditorProject(projectId);
         }
       } catch (error) {
-        editorHost.replaceChildren()
-        throw error
+        editorHost.replaceChildren();
+        throw error;
       }
-    })()
-    await mounting
-  }
+    })();
+    await mounting;
+  };
 
-  const failedOpening = (opening: ProjectOpening, installation: ShellInstallation, error: unknown): ProjectOpening => {
-    const detail = detailOf(error)
+  const failedOpening = (
+    opening: ProjectOpening,
+    installation: ShellInstallation,
+    error: unknown,
+  ): ProjectOpening => {
+    const detail = detailOf(error);
     if (isLibraryPauseErrorText(detail)) {
-      recovery.reportLibraryError(detail)
-      return { ...opening, reason: detail, showLog: false, failed: message('shell.library.couldNotOpen') }
+      recovery.reportLibraryError(detail);
+      return {
+        ...opening,
+        reason: detail,
+        showLog: false,
+        failed: message("shell.library.couldNotOpen"),
+      };
     }
-    const unanswered = error instanceof RequestFailure && error.status === undefined
+    const unanswered =
+      error instanceof RequestFailure && error.status === undefined;
     return {
-      ...opening, ...(detail ? { reason: detail } : {}), showLog: !unanswered,
-      failed: unanswered ? message('shell.opening.notAnswering') : message('shell.opening.didNotStart', { installation: nameOf(installation) }),
-    }
-  }
+      ...opening,
+      ...(detail ? { reason: detail } : {}),
+      showLog: !unanswered,
+      failed: unanswered
+        ? message("shell.opening.notAnswering")
+        : message("shell.opening.didNotStart", {
+            installation: nameOf(installation),
+          }),
+    };
+  };
 
-  const waitLibraryPause = async (run: number): Promise<HomeLibraryPause | undefined> => {
-    let waited: HomeLibraryPause | undefined = recovery.libraryPause()
+  const waitLibraryPause = async (
+    run: number,
+  ): Promise<HomeLibraryPause | undefined> => {
+    let waited: HomeLibraryPause | undefined = recovery.libraryPause();
     while (run === attempt) {
       const status = await recovery.read(async () => {
-        const answer = await readHomeStatus()
-        if (answer === undefined) throw new RequestFailure('GET', '/supervisor/status')
-        return answer
-      })
-      recovery.observeStatus(status)
-      if (status.libraryPause === 'updating' || status.libraryPause === 'moving') {
-        waited = status.libraryPause
-        await wait(ENGINE_POLL_MS)
-        continue
+        const answer = await readHomeStatus();
+        if (answer === undefined)
+          throw new RequestFailure("GET", "/supervisor/status");
+        return answer;
+      });
+      recovery.observeStatus(status);
+      if (
+        status.libraryPause === "updating" ||
+        status.libraryPause === "moving"
+      ) {
+        waited = status.libraryPause;
+        await wait(ENGINE_POLL_MS);
+        continue;
       }
-      if (status.state === 'failed' && isLibraryPauseErrorText(status.detail)) {
-        throw new RequestFailure('GET', '/supervisor/status', 503, status.detail)
+      if (status.state === "failed" && isLibraryPauseErrorText(status.detail)) {
+        throw new RequestFailure(
+          "GET",
+          "/supervisor/status",
+          503,
+          status.detail,
+        );
       }
-      home = status
-      return waited
+      home = status;
+      return waited;
     }
-    return waited
-  }
+    return waited;
+  };
 
-  const openInstallationEngine = async (installation: ProjectInstallation, run: number): Promise<void> => {
-    if (sameInstallation(openInstallation, installation)) return
-    const answer = await recovery.read(async () => run === attempt ? registerEngine(installation, () => run === attempt) : undefined)
-    if (run !== attempt || answer === undefined) return
-    recovery.observeStatus(answer)
-    if (answer.error !== undefined) throw new RequestFailure('POST', '/supervisor/engine', 200, answer.message ?? answer.error)
-    openInstallation = installation
-    home = answer
-  }
+  const openInstallationEngine = async (
+    installation: ProjectInstallation,
+    run: number,
+  ): Promise<void> => {
+    if (sameInstallation(openInstallation, installation)) return;
+    const answer = await recovery.read(async () =>
+      run === attempt
+        ? registerEngine(installation, () => run === attempt)
+        : undefined,
+    );
+    if (run !== attempt || answer === undefined) return;
+    recovery.observeStatus(answer);
+    if (answer.error !== undefined)
+      throw new RequestFailure(
+        "POST",
+        "/supervisor/engine",
+        200,
+        answer.message ?? answer.error,
+      );
+    openInstallation = installation;
+    home = answer;
+  };
 
   /** The page-load path: wait for the engine and the address, then leave on the frame colour. */
-  const openElsewhere = async (projectId: string, installation: ShellInstallation, reason: 'older' | 'development', run: number): Promise<void> => {
-    const name = nameOf(installation)
+  const openElsewhere = async (
+    projectId: string,
+    installation: ShellInstallation,
+    reason: "older" | "development",
+    run: number,
+  ): Promise<void> => {
+    const name = nameOf(installation);
     const base = {
       projectId,
-      line: message('shell.opening.ownEditor', { installation: name }),
-      reason: message(reason === 'older' ? 'shell.opening.reason.older' : 'shell.opening.reason.development'),
-    }
-    setOpening(base)
-    push({ kind: 'projects', newProject: false })
-    if (!pageShown() || !pageOpaque()) await fadePage(true)
+      line: message("shell.opening.ownEditor", { installation: name }),
+      reason: message(
+        reason === "older"
+          ? "shell.opening.reason.older"
+          : "shell.opening.reason.development",
+      ),
+    };
+    setOpening(base);
+    push({ kind: "projects", newProject: false });
+    if (!pageShown() || !pageOpaque()) await fadePage(true);
     try {
-      await openInstallationEngine(installation, run)
-      let status: HomeStatus | undefined
+      await openInstallationEngine(installation, run);
+      let status: HomeStatus | undefined;
       while (run === attempt) {
         status = await recovery.read(async () => {
-          const answer = await readHomeStatus()
-          if (answer === undefined) throw new RequestFailure('GET', '/supervisor/status')
-          return answer
-        })
-        if (status?.state === 'failed') throw new RequestFailure('GET', '/supervisor/status', 200, status.detail)
-        if (status?.state === 'ready' && status.installationFrontend !== undefined) {
-          // Any answer will do; a page of another origin is opaque here.
-          const answered = await fetch(status.installationFrontend + '/', { mode: 'no-cors', cache: 'no-store' }).then(() => true, () => false)
-          if (answered) break
+          const answer = await readHomeStatus();
+          if (answer === undefined)
+            throw new RequestFailure("GET", "/supervisor/status");
+          return answer;
+        });
+        if (status?.state === "failed")
+          throw new RequestFailure(
+            "GET",
+            "/supervisor/status",
+            200,
+            status.detail,
+          );
+        if (
+          status?.state === "ready" &&
+          status.installationFrontend !== undefined
+        ) {
+          // Opaque no-cors probe answers with status 0, which fetchRequest treats as a failure.
+          const answered = await fetch(status.installationFrontend + "/", {
+            mode: "no-cors",
+            cache: "no-store",
+          }).then(
+            () => true,
+            () => false,
+          );
+          if (answered) break;
         }
-        await wait(ENGINE_POLL_MS)
+        await wait(ENGINE_POLL_MS);
       }
-      if (run !== attempt || status?.installationFrontend === undefined) return
-      await cover(true)
-      if (run !== attempt) return void cover(false)
-      const target = urlForView(new URL(status.installationFrontend + '/'), { kind: 'editor', projectId })
-      recordOpened(projectId)
-      ;(props.navigate ?? ((url) => location.assign(url)))(target.href)
+      if (run !== attempt || status?.installationFrontend === undefined) return;
+      await cover(true);
+      if (run !== attempt) return void cover(false);
+      const target = urlForView(new URL(status.installationFrontend + "/"), {
+        kind: "editor",
+        projectId,
+      });
+      recordOpened(projectId);
+      (props.navigate ?? ((url) => location.assign(url)))(target.href);
     } catch (error) {
-      if (run === attempt) setOpening(failedOpening(base, installation, error))
+      if (run === attempt) setOpening(failedOpening(base, installation, error));
     }
-  }
+  };
 
-  const openHere = async (projectId: string, installation: ShellInstallation | undefined, run: number, projectName?: string): Promise<void> => {
-    const replacing = editorProject() !== undefined && editorProject() !== projectId
-    const initialInstallation = installation
-    const starting = initialInstallation !== undefined && !sameInstallation(openInstallation, initialInstallation)
-    const line = starting ? message('shell.opening.starting', { installation: nameOf(initialInstallation) }) : message('shell.opening.here')
-    setOpening({ projectId, line })
-    let initialProjectName = projectName
+  const openHere = async (
+    projectId: string,
+    installation: ShellInstallation | undefined,
+    run: number,
+    projectName?: string,
+  ): Promise<void> => {
+    const replacing =
+      editorProject() !== undefined && editorProject() !== projectId;
+    const initialInstallation = installation;
+    const starting =
+      initialInstallation !== undefined &&
+      !sameInstallation(openInstallation, initialInstallation);
+    const line = starting
+      ? message("shell.opening.starting", {
+          installation: nameOf(initialInstallation),
+        })
+      : message("shell.opening.here");
+    setOpening({ projectId, line });
+    let initialProjectName = projectName;
     try {
-      const waitedBefore = await waitLibraryPause(run)
-      if (run !== attempt) return
-      if (waitedBefore === 'moving') {
-        facts = undefined
-        const moved = await recovery.read(() => readProjectInstallation(projectId))
-        if (run !== attempt) return
-        if (moved !== undefined) installation = moved
+      const waitedBefore = await waitLibraryPause(run);
+      if (run !== attempt) return;
+      if (waitedBefore === "moving") {
+        facts = undefined;
+        const moved = await recovery.read(() =>
+          readProjectInstallation(projectId),
+        );
+        if (run !== attempt) return;
+        if (moved !== undefined) installation = moved;
       }
       if (starting && initialProjectName === undefined) {
         // Home serves the library now; during engine startup it may refuse project reads.
-        const connection = new DinksterConnection({ id: asConnectionId('project-opening'), baseUrl: '', clientId: 'project-opening' })
-        initialProjectName = (await recovery.read(() => connection.getProject(projectId))).name
-        if (run !== attempt) return
+        const connection = new DinksterConnection({
+          id: asConnectionId("project-opening"),
+          baseUrl: "",
+          clientId: "project-opening",
+        });
+        initialProjectName = (
+          await recovery.read(() => engineProjectRead(connection, projectId)())
+        ).name;
+        if (run !== attempt) return;
       }
-      if (installation !== undefined) await openInstallationEngine(installation, run)
-      const waitedAfter = await waitLibraryPause(run)
-      if (run !== attempt) return
-      if (waitedAfter === 'moving') {
-        facts = undefined
-        const moved = await recovery.read(() => readProjectInstallation(projectId))
-        if (run !== attempt) return
+      if (installation !== undefined)
+        await openInstallationEngine(installation, run);
+      const waitedAfter = await waitLibraryPause(run);
+      if (run !== attempt) return;
+      if (waitedAfter === "moving") {
+        facts = undefined;
+        const moved = await recovery.read(() =>
+          readProjectInstallation(projectId),
+        );
+        if (run !== attempt) return;
         if (moved !== undefined && !sameInstallation(openInstallation, moved)) {
-          installation = moved
-          await openInstallationEngine(moved, run)
-          await waitLibraryPause(run)
+          installation = moved;
+          await openInstallationEngine(moved, run);
+          await waitLibraryPause(run);
         }
       }
     } catch (error) {
-      if (run === attempt && installation !== undefined) setOpening(failedOpening({ projectId, line }, installation, error))
-      return
+      if (run === attempt && installation !== undefined)
+        setOpening(failedOpening({ projectId, line }, installation, error));
+      return;
     }
-    if (run !== attempt) return
+    if (run !== attempt) return;
     // From one editor straight to another, the frame colour covers the swap below the bars.
-    const fromEditor = !pageShown()
-    const switching = fromEditor && replacing
-    let release: (() => void) | undefined
+    const fromEditor = !pageShown();
+    const switching = fromEditor && replacing;
+    let release: (() => void) | undefined;
     if (switching) {
-      shapeCoverAroundBars()
-      await cover(true)
-      if (run !== attempt) return
-      release = holdOldEditor()
+      shapeCoverAroundBars();
+      await cover(true);
+      if (run !== attempt) return;
+      release = holdOldEditor();
     }
     try {
-      await recovery.read(() => mount(projectId, run, initialProjectName))
-      if (run === attempt) editorInstallation = openInstallation
+      await recovery.read(() => mount(projectId, run, initialProjectName));
+      if (run === attempt) editorInstallation = openInstallation;
     } catch (error) {
-      if (run !== attempt) return
-      console.warn('Project editor could not open', error)
-      const detail = detailOf(error)
-      if (isLibraryPauseErrorText(detail)) recovery.reportLibraryError(detail)
-      push({ kind: 'projects', newProject: false })
-      setOpening({ projectId, line, reason: detail, failed: isLibraryPauseErrorText(detail) ? message('shell.library.couldNotOpen') : message('shell.opening.editorFailed') })
-      if (!pageShown() || !pageOpaque()) await fadePage(true)
-      await cover(false)
-      return
+      if (run !== attempt) return;
+      console.warn("Project editor could not open", error);
+      const detail = detailOf(error);
+      if (isLibraryPauseErrorText(detail)) recovery.reportLibraryError(detail);
+      push({ kind: "projects", newProject: false });
+      setOpening({
+        projectId,
+        line,
+        reason: detail,
+        failed: isLibraryPauseErrorText(detail)
+          ? message("shell.library.couldNotOpen")
+          : message("shell.opening.editorFailed"),
+      });
+      if (!pageShown() || !pageOpaque()) await fadePage(true);
+      await cover(false);
+      return;
     } finally {
-      release?.()
+      release?.();
     }
-    if (run !== attempt) return
-    props.onContentReady?.()
-    push({ kind: 'editor', projectId })
-    recordOpened(projectId)
-    setOpening(undefined)
+    if (run !== attempt) return;
+    props.onContentReady?.();
+    push({ kind: "editor", projectId });
+    recordOpened(projectId);
+    setOpening(undefined);
     if (switching) {
-      hideForArrival('centre')
-      uncoverAtOnce()
-      await arrive(0, run)
+      hideForArrival("centre");
+      uncoverAtOnce();
+      await arrive(0, run);
     } else if (fromEditor) {
-      await cover(false)
+      await cover(false);
     } else {
       // The page's panels fade out while the editor's parts come in behind them, the canvas first.
-      hideForArrival('all')
-      await Promise.all([fadePage(false), arrive(100, run)])
+      hideForArrival("all");
+      await Promise.all([fadePage(false), arrive(100, run)]);
     }
-  }
+  };
 
-  const open = async (projectId: string, installation?: ShellInstallation, projectName?: string): Promise<void> => {
-    const run = ++attempt
+  const open = async (
+    projectId: string,
+    installation?: ShellInstallation,
+    projectName?: string,
+  ): Promise<void> => {
+    const run = ++attempt;
     if (run !== 1) {
-      home = undefined
-      facts = undefined
+      home = undefined;
+      facts = undefined;
     }
-    if (projectId === editorProject() && openInstallation !== undefined &&
-        sameInstallation(editorInstallation, openInstallation) &&
-        (installation === undefined || sameInstallation(editorInstallation, installation))) {
-      setOpening(undefined)
-      push({ kind: 'editor', projectId })
-      delete editorHost.dataset['stage']
-      delete editorHost.dataset['stageScope']
-      void fadePage(false)
-      if (covered()) void cover(false)
-      return
+    if (
+      projectId === editorProject() &&
+      openInstallation !== undefined &&
+      sameInstallation(editorInstallation, openInstallation) &&
+      (installation === undefined ||
+        sameInstallation(editorInstallation, installation))
+    ) {
+      setOpening(undefined);
+      push({ kind: "editor", projectId });
+      delete editorHost.dataset["stage"];
+      delete editorHost.dataset["stageScope"];
+      void fadePage(false);
+      if (covered()) void cover(false);
+      return;
     }
-    setOpening({ projectId, line: message('shell.opening.here') })
-    const installationFacts = readFacts()
-    const initial = initialProject
-    initialProject = undefined
+    setOpening({ projectId, line: message("shell.opening.here") });
+    const installationFacts = readFacts();
+    const initial = initialProject;
+    initialProject = undefined;
     if (installation === undefined) {
       try {
-        const waited = await waitLibraryPause(run)
-        if (run !== attempt) return
-        if (waited === 'moving') facts = undefined
-        installation = initial?.projectId === projectId && waited === undefined
-          ? initial.installation
-          : await recovery.read(() => readProjectInstallation(projectId))
+        const waited = await waitLibraryPause(run);
+        if (run !== attempt) return;
+        if (waited === "moving") facts = undefined;
+        installation =
+          initial?.projectId === projectId && waited === undefined
+            ? initial.installation
+            : await recovery.read(() => readProjectInstallation(projectId));
       } catch (error) {
-        if (run !== attempt) return
-        const detail = detailOf(error)
-        if (isLibraryPauseErrorText(detail)) recovery.reportLibraryError(detail)
-        push({ kind: 'projects', newProject: false })
+        if (run !== attempt) return;
+        const detail = detailOf(error);
+        if (isLibraryPauseErrorText(detail))
+          recovery.reportLibraryError(detail);
+        push({ kind: "projects", newProject: false });
         setOpening({
           projectId,
-          line: message('shell.opening.here'),
+          line: message("shell.opening.here"),
           reason: detail,
-          failed: isLibraryPauseErrorText(detail) ? message('shell.library.couldNotOpen') : message('shell.opening.editorFailed'),
+          failed: isLibraryPauseErrorText(detail)
+            ? message("shell.library.couldNotOpen")
+            : message("shell.opening.editorFailed"),
           ...(isLibraryPauseErrorText(detail) ? { showLog: false } : {}),
-        })
-        if (!pageShown() || !pageOpaque()) await fadePage(true)
-        return
+        });
+        if (!pageShown() || !pageOpaque()) await fadePage(true);
+        return;
       }
     }
-    const frontend = installation === undefined ? undefined : (await installationFacts).get(installation.root)
-    const path = installation === undefined ? { kind: 'unavailable' as const }
-      : sameInstallation(loadedInstallation, installation) && frontend?.available && frontend.wire === DINKSTER_SCHEMA_WIRE_VERSION
-        ? { kind: 'here' as const } : openPath(frontend)
-    if (run !== attempt) return
-    const target = installation
-    if (path.kind === 'own' && target !== undefined) return openElsewhere(projectId, { ...target, ...installation }, path.reason, run)
-    if (path.kind === 'unavailable') {
-      push({ kind: 'projects', newProject: false })
-      if (!pageShown() || !pageOpaque()) await fadePage(true)
-      setOpening({ projectId, line: message('shell.opening.here'),
-        failed: message(installation === undefined ? 'shell.opening.editorFailed' : 'shell.opening.unavailable'),
-        ...(installation === undefined ? {} : { requiresEditorUpdate: true }),
-      })
-      return
+    let frontend =
+      installation === undefined
+        ? undefined
+        : (await installationFacts).get(installation.root);
+    if (
+      installation !== undefined &&
+      frontend?.wire === null &&
+      !frontend.available
+    ) {
+      const deadline = Date.now() + INSTALLATION_VERSION_WAIT_MS;
+      while (
+        alive &&
+        run === attempt &&
+        frontend?.wire === null &&
+        !frontend.available &&
+        Date.now() < deadline
+      ) {
+        await wait(INSTALLATION_VERSION_POLL_MS);
+        if (!alive || run !== attempt) return;
+        facts = undefined;
+        frontend = (await readFacts()).get(installation.root);
+      }
     }
-    return openHere(projectId, installation, run, projectName)
-  }
+    const path =
+      installation === undefined
+        ? { kind: "unavailable" as const }
+        : sameInstallation(loadedInstallation, installation) &&
+            frontend?.available &&
+            frontend.wire === DINKSTER_SCHEMA_WIRE_VERSION
+          ? { kind: "here" as const }
+          : openPath(frontend);
+    if (run !== attempt) return;
+    const target = installation;
+    if (path.kind === "own" && target !== undefined)
+      return openElsewhere(
+        projectId,
+        { ...target, ...installation },
+        path.reason,
+        run,
+      );
+    if (path.kind === "unavailable") {
+      push({ kind: "projects", newProject: false });
+      if (!pageShown() || !pageOpaque()) await fadePage(true);
+      setOpening({
+        projectId,
+        line: message("shell.opening.here"),
+        failed: message(
+          installation === undefined
+            ? "shell.opening.editorFailed"
+            : "shell.opening.unavailable",
+        ),
+        ...(installation === undefined ? {} : { requiresEditorUpdate: true }),
+      });
+      return;
+    }
+    return openHere(projectId, installation, run, projectName);
+  };
 
   const navigation: ShellNavigation = {
     recovery,
     view,
     opening,
-    selectedProjectId: () => opening()?.projectId ?? editorProject() ?? (view().kind === 'editor' ? activeProjectId() : undefined),
-    editorProjectName: () => editorProject() === undefined ? undefined : editorProjectName(),
+    selectedProjectId: () =>
+      opening()?.projectId ??
+      editorProject() ??
+      (view().kind === "editor" ? activeProjectId() : undefined),
+    editorProjectName: () =>
+      editorProject() === undefined ? undefined : editorProjectName(),
     setEditorProjectName,
-    unsavedBoards: (projectId) => editorProject() === projectId ? editorUnsavedBoards() : 0,
+    unsavedBoards: (projectId) =>
+      editorProject() === projectId ? editorUnsavedBoards() : 0,
     setEditorUnsavedBoards,
     projectDeleted: async (projectId, notify = false) => {
-      const current = view()
-      if (editorProject() === projectId || opening()?.projectId === projectId || current.kind === 'editor' && current.projectId === projectId) {
-        navigation.showProjects()
-        disposeEditor?.()
-        disposeEditor = undefined
-        setEditorProject(undefined)
-        setEditorProjectName(undefined)
-        await mounting.catch(() => undefined)
+      const current = view();
+      if (
+        editorProject() === projectId ||
+        opening()?.projectId === projectId ||
+        (current.kind === "editor" && current.projectId === projectId)
+      ) {
+        navigation.showProjects();
+        disposeEditor?.();
+        disposeEditor = undefined;
+        setEditorProject(undefined);
+        setEditorProjectName(undefined);
+        await mounting.catch(() => undefined);
       }
-      await clearProjectBrowserState(projectId)
-      if (notify) setNotification({ message: message('projects.delete.elsewhere'), tone: 'info' })
+      await clearProjectBrowserState(projectId);
+      if (notify)
+        setNotification({
+          message: message("projects.delete.elsewhere"),
+          tone: "info",
+        });
     },
-    openProject: (projectId, installation, projectName) => void open(projectId, installation, projectName),
+    openProject: (projectId, installation, projectName) =>
+      void open(projectId, installation, projectName),
     returnToEditor: () => {
-      const projectId = editorProject()
-      if (projectId !== undefined) void open(projectId)
+      const projectId = editorProject();
+      if (projectId !== undefined) void open(projectId);
     },
     showProjects: (options) => {
-      attempt += 1
-      setOpening(undefined)
-      push({ kind: 'projects', newProject: options?.newProject === true, ...(options?.installationRoot ? { installationRoot: options.installationRoot } : {}) })
-      if (!pageShown() || !pageOpaque()) void fadePage(true)
-      if (covered()) void cover(false)
+      attempt += 1;
+      setOpening(undefined);
+      push({
+        kind: "projects",
+        newProject: options?.newProject === true,
+        ...(options?.installationRoot
+          ? { installationRoot: options.installationRoot }
+          : {}),
+      });
+      if (!pageShown() || !pageOpaque()) void fadePage(true);
+      if (covered()) void cover(false);
     },
     cancelOpening: () => {
-      attempt += 1
-      setOpening(undefined)
-      void cover(false)
+      attempt += 1;
+      setOpening(undefined);
+      void cover(false);
     },
-  }
+  };
 
   const follow = (): void => {
-    const next = viewFromUrl(new URL(location.href))
-    if (next.kind === 'editor') {
-      const current = view()
-      if (current.kind === 'editor' && current.projectId === next.projectId && !pageShown()) void resumeEditor()
-      else void open(next.projectId)
+    const next = viewFromUrl(new URL(location.href));
+    if (next.kind === "editor") {
+      const current = view();
+      if (
+        current.kind === "editor" &&
+        current.projectId === next.projectId &&
+        !pageShown()
+      )
+        void resumeEditor();
+      else void open(next.projectId);
     } else {
-      attempt += 1
-      setOpening(undefined)
-      setView(next)
-      if (!pageShown() || !pageOpaque()) void fadePage(true)
-      if (covered()) void cover(false)
+      attempt += 1;
+      setOpening(undefined);
+      setView(next);
+      if (!pageShown() || !pageOpaque()) void fadePage(true);
+      if (covered()) void cover(false);
     }
-  }
+  };
 
   const resumeEditor = async (): Promise<void> => {
-    const current = view()
-    if (current.kind !== 'editor' || pageShown() || opening() || document.visibilityState === 'hidden') return
-    const run = attempt
+    const current = view();
+    if (
+      current.kind !== "editor" ||
+      pageShown() ||
+      opening() ||
+      document.visibilityState === "hidden"
+    )
+      return;
+    const run = attempt;
     try {
-      const installation = await readProjectInstallation(current.projectId)
-      if (run !== attempt || view() !== current) return
-      if (installation === undefined || !sameInstallation(openInstallation, installation)) {
-        facts = undefined
-        void open(current.projectId, installation)
+      const installation = await readProjectInstallation(current.projectId);
+      if (run !== attempt || view() !== current) return;
+      if (
+        installation === undefined ||
+        !sameInstallation(openInstallation, installation)
+      ) {
+        facts = undefined;
+        void open(current.projectId, installation);
+      } else {
+        openInstallation = installation;
+        if (editorInstallation !== undefined) editorInstallation = installation;
       }
     } catch {
       // An unreachable Home is not a changed project. Keep its mounted editor and drafts.
     }
-  }
+  };
+
+  createEffect(
+    on(
+      recovery.revision,
+      () => {
+        void resumeEditor();
+      },
+      { defer: true },
+    ),
+  );
 
   onMount(() => {
-    window.addEventListener('popstate', follow)
-    window.addEventListener('focus', resumeEditor)
-    document.addEventListener('visibilitychange', resumeEditor)
+    window.addEventListener("popstate", follow);
     // The page restored from the back-forward cache after leaving on the frame colour.
     const restored = (event: PageTransitionEvent) => {
-      if (!event.persisted) return
-      void cover(false)
-      follow()
-    }
-    window.addEventListener('pageshow', restored)
+      if (!event.persisted) return;
+      void cover(false);
+      follow();
+    };
+    window.addEventListener("pageshow", restored);
     onCleanup(() => {
-      attempt += 1
-      pageFade += 1
-      window.removeEventListener('popstate', follow)
-      window.removeEventListener('focus', resumeEditor)
-      document.removeEventListener('visibilitychange', resumeEditor)
-      window.removeEventListener('pageshow', restored)
-      disposeEditor?.()
-    })
-    const initial = view()
-    if (initial.kind === 'editor') void open(initial.projectId)
-    else props.onContentReady?.()
-  })
+      attempt += 1;
+      pageFade += 1;
+      window.removeEventListener("popstate", follow);
+      window.removeEventListener("pageshow", restored);
+      disposeEditor?.();
+    });
+    const initial = view();
+    if (initial.kind === "editor") void open(initial.projectId);
+    else props.onContentReady?.();
+  });
 
   return (
     <div class="app-shell" data-testid="app-shell" data-view={view().kind}>
-      <div class="app-shell-layer" ref={editorHost} data-testid="app-shell-editor" />
+      <div
+        class="app-shell-layer"
+        ref={editorHost}
+        data-testid="app-shell-editor"
+      />
       <div class="app-shell-held" ref={heldHost} data-testid="app-shell-held" />
       <Show when={pageShown()}>
-        <div class="app-shell-layer app-shell-page" classList={{ 'app-shell-faded': !pageOpaque() }} data-testid="app-shell-page">
+        <div
+          class="app-shell-layer app-shell-page"
+          classList={{ "app-shell-faded": !pageOpaque() }}
+          data-testid="app-shell-page"
+        >
           {props.page({ shell: navigation })}
         </div>
       </Show>
-      <div class="app-shell-cover" ref={coverElement} classList={{ 'app-shell-covered': covered() }} data-testid="app-shell-cover" />
-      <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
+      <div
+        class="app-shell-cover"
+        ref={coverElement}
+        classList={{ "app-shell-covered": covered() }}
+        data-testid="app-shell-cover"
+      />
+      <ProductToast
+        notification={notification()}
+        onDismiss={() => setNotification(undefined)}
+      />
     </div>
-  )
+  );
 }

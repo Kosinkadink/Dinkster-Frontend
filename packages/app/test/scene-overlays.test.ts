@@ -7,10 +7,13 @@ import { DinksterNormalizer, asPromptId } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { lastRunListCounts } from '../src/companion-display.js'
+import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from '../src/workflow-thread.js'
+import { WorkflowThreadServer, type WorkflowThreadInboundMessage } from '../src/workflow-thread-server.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
 import { canRetainCompanionDisplay, type DisplayCompanionInput } from '../src/display-companion-sources.js'
 import { receiveWorkflowScenes, WorkflowSceneSender } from '../src/workflow-scene-transfer.js'
-import type { WorkflowScenes } from '../src/workflow-scenes.js'
+import type { WorkflowDependencies, WorkflowDependenciesInput } from '../src/workflow-asset-locations.js'
+import type { WorkflowScenes, WorkflowScenesInput } from '../src/workflow-scenes.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import { executionAtIterations } from '../src/region-iteration.js'
@@ -2877,6 +2880,169 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       ;(globalThis as { Worker?: unknown }).Worker = previousWorker
       ;(globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = previousRaf
       ;(globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = previousCancelRaf
+    }
+  })
+
+  it('decodes WorkflowThread scene deltas across release and canceled replies while preserving kept schemas across placeholder reads', async () => {
+    const keptSchema: NodeSchema = {
+      type: 'visual.Gone',
+      displayName: 'Gone',
+      category: 'visual',
+      source: 'v3',
+      isOutputNode: false,
+      body: [],
+    }
+    const keptDoc = loadDocument({
+      format: 'dinkster-workflow',
+      formatVersion: 1,
+      lineage: 'thread-delta-and-schemas',
+      root: 'root',
+      graphs: {
+        root: {
+          id: 'root',
+          name: 'Root',
+          nets: {},
+          reroutes: {},
+          links: {},
+          nextOrdinal: 2,
+          nodes: {
+            gone: { id: 'gone', type: keptSchema.type, values: {} },
+          },
+        },
+      },
+      view: {
+        graphs: {
+          root: {
+            nodes: {
+              gone: { position: { x: 10, y: 20 } },
+            },
+          },
+        },
+      },
+    }).document!
+    let holdSceneReplies = false
+    const heldReplies: (() => void)[] = []
+    class LocalThreadWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: Event) => void) | null = null
+      private readonly server: WorkflowThreadServer
+      constructor() {
+        this.server = new WorkflowThreadServer((reply) => {
+          const deliver = (): void => {
+            this.onmessage?.({ data: structuredClone(reply) } as MessageEvent)
+          }
+          if (holdSceneReplies && typeof reply === 'object' && reply !== null && 'result' in reply) {
+            heldReplies.push(deliver)
+          } else {
+            queueMicrotask(deliver)
+          }
+        })
+      }
+      postMessage(message: WorkflowThreadInboundMessage): void {
+        queueMicrotask(() => this.server.handleMessage(structuredClone(message)))
+      }
+      terminate(): void {}
+    }
+    const previousWorker = globalThis.Worker
+    ;(globalThis as { Worker?: unknown }).Worker = LocalThreadWorker
+    const pool = new WorkflowThreadPool(() => new LocalThreadWorker() as unknown as Worker)
+    const scenes = new WorkflowViewWorker<WorkflowScenesInput, WorkflowScenes>(
+      () => { throw new Error('Scenes run on the workflow thread') },
+      () => [] as WorkflowScenes,
+      () => {},
+      {
+        immediate: true,
+        receiveResult: receiveWorkflowScenes,
+        thread: { pool, kind: 'scenes', priority: WORKFLOW_PRIORITY_DISPLAYED_SCENE },
+      },
+    )
+    const dependencies = new WorkflowViewWorker<WorkflowDependenciesInput, WorkflowDependencies>(
+      () => { throw new Error('Dependencies run on the workflow thread') },
+      () => ({ assets: [], models: [], unresolvedFiles: [], wiredOccurrences: new Set<string>() }),
+      () => {},
+      {
+        immediate: true,
+        thread: { pool, kind: 'dependencies', priority: WORKFLOW_PRIORITY_READERS },
+      },
+    )
+    const sceneInput = (doc: WorkflowDocument, schemas: ReadonlyMap<string, NodeSchema>, authoritativeSchemas = true) => ({
+      document: doc,
+      schemas,
+      authoritativeSchemas,
+      typeDisplayNames: undefined,
+      typeAcceptance: undefined,
+      locale: 'en',
+      seedControllerEnabled: false,
+      schemasPending: false,
+      current: { path: [] as readonly string[], graphId: doc.root, presentation: {} },
+      onlyCurrent: true,
+      live: false,
+      widgetMeasureKey: 'measure-1',
+    })
+    const waitSnapshot = async <T>(read: () => { pending: boolean; result: T | undefined; completion: Promise<void> }): Promise<T> => {
+      for (let step = 0; step < 20; step++) {
+        const snap = read()
+        if (!snap.pending && snap.result !== undefined) return snap.result
+        await snap.completion
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      }
+      throw new Error('Timed out waiting for WorkflowViewWorker snapshot')
+    }
+    try {
+      const keptSchemas = new Map<string, NodeSchema>([[keptSchema.type, keptSchema]])
+      const emptySchemas = new Map<string, NodeSchema>()
+      const first = await waitSnapshot(() => scenes.snapshot('displayed', sceneInput(keptDoc, keptSchemas), 'k1'))
+      expect(first[0]?.scene.nodes[0]?.missingSchema).toBeUndefined()
+      expect(first[0]?.scene.nodes[0]?.layout.title).toBe('Gone')
+
+      // Placeholder catalog reads while registryForTab is still unavailable must not evict kept schemas.
+      const emptyLookups: WorkflowDependenciesInput['lookupEntries'] = new Map()
+      await waitSnapshot(() => dependencies.snapshot('tab-1', {
+        document: keptDoc,
+        schemas: emptySchemas,
+        authoritativeSchemas: false,
+        typeDisplayNames: undefined,
+        typeAcceptance: undefined,
+        lookupEntries: emptyLookups,
+      }, 'dep-placeholder'))
+
+      // Releasing a view slot during catalogPending and canceling an in-flight scene whose reply was already queued
+      // must still advance WorkflowThread's stream decoder so subsequent delta updates never read undefined[0].
+      scenes.release('displayed')
+      const movedDoc: WorkflowDocument = {
+        ...keptDoc,
+        view: {
+          ...keptDoc.view,
+          graphs: {
+            root: {
+              ...keptDoc.view.graphs['root']!,
+              nodes: { gone: { position: { x: 40, y: 60 } } },
+            },
+          },
+        },
+      }
+      holdSceneReplies = true
+      const pendingMoved = scenes.snapshot('displayed', sceneInput(movedDoc, keptSchemas), 'k2')
+      expect(pendingMoved.pending).toBe(true)
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      expect(heldReplies.length).toBe(1)
+      scenes.release('displayed')
+      holdSceneReplies = false
+      for (const deliver of heldReplies.splice(0)) deliver()
+
+      const afterRelease = await waitSnapshot(() => scenes.snapshot('displayed', sceneInput(movedDoc, keptSchemas), 'k3'))
+      expect(afterRelease[0]?.scene.nodes[0]?.missingSchema).toBeUndefined()
+      expect(afterRelease[0]?.scene.nodes[0]?.layout.title).toBe('Gone')
+      expect(afterRelease[0]?.scene.nodes[0]?.x).toBe(40)
+
+      // When an authoritative catalog omits visual.Gone, removedSchemas drops the kept definition and marks it missing.
+      const afterRealCatalog = await waitSnapshot(() => scenes.snapshot('displayed', sceneInput(movedDoc, emptySchemas, true), 'k4'))
+      expect(afterRealCatalog[0]?.scene.nodes[0]?.missingSchema).toBe(true)
+    } finally {
+      scenes.dispose()
+      dependencies.dispose()
+      pool.dispose()
+      ;(globalThis as { Worker?: unknown }).Worker = previousWorker
     }
   })
 })

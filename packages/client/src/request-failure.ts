@@ -92,6 +92,9 @@ export function requestFetch(fetchFn: FetchLike): FetchLike {
   return observed
 }
 
+// Underlying browser transport wrapped once by the shared engine and Home request helper.
+export const fetchRequest: FetchLike = requestFetch((url, init) => fetch(url, init))
+
 export async function requestFailure(response: Response, readMessage: boolean | 'error' = true, options?: { readonly logDetail?: boolean }): Promise<RequestFailure> {
   const detail = failures.get(response)
   const method = detail?.method ?? 'GET'

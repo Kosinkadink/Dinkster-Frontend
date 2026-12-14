@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
+import { fetchRequest } from '@dinkster/client'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Pause from 'lucide-solid/icons/pause'
@@ -155,7 +156,7 @@ export function AudioTransport(props: {
       onCleanup(() => request.abort())
       const decode = async () => {
         if (!media.src) return
-        const response = await fetch(media.src, { signal: request.signal })
+        const response = await fetchRequest(media.src, { signal: request.signal })
         if (!response.ok) throw new Error(`${response.status} ${response.statusText}`)
         const context = new OfflineAudioContext(1, 1, 44100)
         const buffer = await context.decodeAudioData(await response.arrayBuffer())

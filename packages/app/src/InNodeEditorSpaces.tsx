@@ -1105,12 +1105,12 @@ function useAssetUrl(asset: () => StoredFrame | undefined, fetchBytes: (() => ((
   const [url, setUrl] = createSignal<string>()
   createEffect(on(() => asset()?.digest, () => {
     const shown = asset()
-    const fetch = fetchBytes()
+    const readBytes = fetchBytes()
     setUrl(undefined)
-    if (shown === undefined || fetch === undefined) return
+    if (shown === undefined || readBytes === undefined) return
     const abort = new AbortController()
     let owned: string | undefined
-    void fetch(shown, abort.signal).then((bytes) => {
+    void readBytes(shown, abort.signal).then((bytes) => {
       if (abort.signal.aborted || bytes === undefined) return
       owned = URL.createObjectURL(new Blob([bytes], { type: shown.mediaType }))
       setUrl(owned)

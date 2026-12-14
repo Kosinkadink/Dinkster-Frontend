@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SupervisorStatus } from '@dinkster/client'
-import { probeSupervisorStatus } from '@dinkster/client'
+import { parseSupervisorStatus } from '@dinkster/client'
 import { asLineageId } from '@dinkster/core'
 import { WorkflowQueueControl } from '../src/WorkflowQueueControl.js'
 import { EngineRunControl } from '../src/EngineRunControl.js'
@@ -40,12 +40,11 @@ describe('EngineRunControl', () => {
       [undefined, 'pack sandbox unavailable: unknown error', 'Pack sandbox unavailable: unknown error'],
       [undefined, undefined, 'The engine is not answering'],
     ] as const) {
-      vi.stubGlobal('fetch', async (url: string) => new Response(JSON.stringify(url.endsWith('/status')
-        ? { protocol: 1, state: 'failed', detail, reason }
-        : { available: true, text: 'Engine diagnostic log', truncated: false }), { status: 200 }))
-      const result = await probeSupervisorStatus('http://engine.test')
-      if (result.kind !== 'status') throw new Error('Supervisor did not answer')
-      setStatus(result.status)
+      vi.stubGlobal('fetch', async () => new Response(JSON.stringify(
+        { available: true, text: 'Engine diagnostic log', truncated: false }), { status: 200 }))
+      const parsed = parseSupervisorStatus({ protocol: 1, state: 'failed', detail, reason })
+      if (!parsed) throw new Error('Supervisor status rejected')
+      setStatus(parsed)
       button('Engine failed').click()
       expect(root.querySelector('[role="dialog"] strong')?.textContent).toBe(heading)
       if (reason?.code === 'sandbox-unavailable') {

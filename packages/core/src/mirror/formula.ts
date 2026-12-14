@@ -1306,7 +1306,11 @@ class Checker {
 // ---------------------------------------------------------------------------
 // A checked formula
 
+const validatedScopes = new WeakSet<FormulaScope>()
+
 export class Formula {
+  private cachedUses: { readonly names: ReadonlySet<string>; readonly calls: ReadonlySet<string> } | undefined
+
   private constructor(
     readonly text: string,
     private readonly scope: FormulaScope,
@@ -1328,10 +1332,13 @@ export class Formula {
     const source = trimWhitespace(text)
     if (source === '') refuse('a formula cannot be empty')
     if (textLength(text) > MAX_FORMULA_LENGTH) refuse(`formula exceeds ${MAX_FORMULA_LENGTH} characters`)
-    for (const name of [...scope.names.keys(), ...(scope.mirrorNames?.keys() ?? [])]) {
-      if (!name.split('.').every((part) => NAME_PART.test(part) && !PYTHON_KEYWORDS.has(part))) {
-        refuse(`row id ${name} cannot be named in a formula`)
+    if (!validatedScopes.has(scope)) {
+      for (const name of [...scope.names.keys(), ...(scope.mirrorNames?.keys() ?? [])]) {
+        if (!name.split('.').every((part) => NAME_PART.test(part) && !PYTHON_KEYWORDS.has(part))) {
+          refuse(`row id ${name} cannot be named in a formula`)
+        }
       }
+      validatedScopes.add(scope)
     }
     refuseCharacter(
       text,
@@ -1404,6 +1411,7 @@ export class Formula {
    * included. Comprehension names and table names are not rows.
    */
   uses(): { readonly names: ReadonlySet<string>; readonly calls: ReadonlySet<string> } {
+    if (this.cachedUses !== undefined) return this.cachedUses
     const names = new Set<string>()
     const calls = new Set<string>()
     const walk = (node: Node, locals: ReadonlySet<string>): void => {
@@ -1462,7 +1470,7 @@ export class Formula {
       for (const name of inner.names) names.add(name)
       for (const call of inner.calls) calls.add(call)
     }
-    return { names, calls }
+    return this.cachedUses = { names, calls }
   }
 
   /** @internal */

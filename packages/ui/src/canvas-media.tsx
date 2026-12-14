@@ -300,6 +300,7 @@ export function CanvasMediaPicture(props: {
     retry = () => {
       if (!fallback || requested) return false
       requested = true
+      // @dinkster/ui has no dependency on @dinkster/client and reads media fallback URLs directly.
       void fetch(fallback, { signal: controller.signal }).then(async (response) => {
         if (!response.ok) throw new Error('Video rendition unavailable')
         const blob = await response.blob()

@@ -67,7 +67,7 @@ import { jsonSameValue, type HistorySnapshotRecord } from '../commands/store.js'
 import { coreCommandRegistry } from '../commands/core-commands.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import { planReplacement } from '../replace/plan.js'
-import { isConcreteTypeId, isReplacementRule, SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY } from '../replace/model.js'
+import { expandInputFamilyMembers, isConcreteTypeId, isReplacementRule, SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY } from '../replace/model.js'
 import { isImportRule, isRepeatReplacementRule, type ImportRule } from '../replace/import-model.js'
 import { joinedNodeRemovalInvocation, planReplacementJoins } from '../replace/join-plan.js'
 import type { ReplacementPredicate, ReplacementRule } from '../replace/model.js'
@@ -1137,6 +1137,12 @@ function historicalSourcesOf(
           widget: { widgetType, options: {} },
         })
       }
+      else if (predicate?.kind === 'indexedInputUnconnected' && !fields.has(predicate.countInput)) {
+        fields.set(predicate.countInput, {
+          kind: 'input', id: predicate.countInput, optional: true, type: { kind: 'concrete', name: 'INT' },
+          widget: { widgetType: 'INT', options: {} },
+        })
+      }
     }
     for (const branch of rule.cases) {
       const target = resolve(branch.to) ?? (record.schema.type === branch.to ? record.schema : undefined)
@@ -1159,11 +1165,12 @@ function historicalSourcesOf(
         else fields.set(mapping.input, { ...spec, id: mapping.input })
       }
       predicateFields(branch.when)
+      for (const notice of branch.notices ?? []) predicateFields(notice.when)
       for (const [id, mapping] of Object.entries(branch.inputFamilies ?? {})) {
         const group = scopeRowsOf(target.body).find((row): row is GroupSpec => row.kind === 'group' && row.id === id)
-        if (mapping.kind === 'members' && group !== undefined) {
+        if ((mapping.kind === 'members' || mapping.kind === 'indexed') && group !== undefined) {
           const rows = group.value === undefined ? scopeRowsOf(group.member ?? []) : [group.value]
-          for (const member of mapping.members) for (const [field, source] of Object.entries(member.inputs)) {
+          for (const member of expandInputFamilyMembers(mapping)) for (const [field, source] of Object.entries(member.inputs)) {
             if (source.kind !== 'copy') continue
             const spec = rows.find((row): row is InputSpec => row.kind === 'input' && row.id === field)
             if (spec !== undefined) fields.set(source.input, { ...spec, id: source.input })
@@ -1178,7 +1185,7 @@ function historicalSourcesOf(
       }
     }
     if (rule.migration === undefined && groups.size === 0 && !rule.cases.some((branch) =>
-      Object.values(branch.inputFamilies ?? {}).some((mapping) => mapping.kind === 'members') ||
+      Object.values(branch.inputFamilies ?? {}).some((mapping) => mapping.kind === 'members' || mapping.kind === 'indexed') ||
       Object.entries(branch.inputs ?? {}).some(([id, mapping]) =>
         (mapping.kind === 'copy' || mapping.kind === 'value') && mapping.input !== id) ||
       Object.entries(branch.outputs ?? {}).some(([id, source]) => source !== id))) continue

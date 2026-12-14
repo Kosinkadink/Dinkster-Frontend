@@ -5,6 +5,7 @@ import { lookupArgsJson, type LookupEntry } from '@dinkster/client'
 export interface WorkflowDependenciesInput {
   readonly document: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly authoritativeSchemas?: boolean
   readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
   readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
   readonly lookupEntries: ReadonlyMap<string, LookupEntry>

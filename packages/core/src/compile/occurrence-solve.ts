@@ -281,6 +281,8 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       ...(keeping === undefined ? {} : { kept: {
         prior: before?.solve,
         touched: (node: NodeId) => touched === undefined || touched.all || touched.nodes.has(node),
+        ...(touched === undefined ? {} : { touchedNodes: touched }),
+        standardResolveNode: true,
         out: (solve: SolveKeep) => keeping.out(sourceGraphId, { wires: graphWiresOf(graph), solve }),
       } }),
       resolveNode: (node) => resolveDocumentNode(sourceGraphId, node),
