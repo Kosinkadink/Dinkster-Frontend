@@ -662,6 +662,11 @@ test.describe('multi-select on list-of-asset declarations', () => {
         })).ok
       }, [ref(1), ref(2)] as const)
       expect(seeded).toBe(true)
+      await expect.poll(() => page.evaluate(() => {
+        const row = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'asset')
+          ?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'image')
+        return row !== undefined && 'type' in row ? row.type : undefined
+      })).toEqual({ kind: 'concrete', name: 'comfy.IMAGE' })
     })
 
     test('a merger-member scalar T gets the multi-select UI and Apply commits the array', async ({ page }) => {
