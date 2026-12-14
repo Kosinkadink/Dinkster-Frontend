@@ -40,6 +40,9 @@ const loadImageWire31 = {
 }
 
 async function openImageEditor(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'loader')?.layout.rows
+      .some((row) => row.kind === 'widget' && row.inputId === 'image') ?? false)).toBe(true)
   const point = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((item) => item.id === 'loader')!
