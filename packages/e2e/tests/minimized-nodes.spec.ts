@@ -231,6 +231,8 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
     await testInfo.attach('toolbar mode selector', { path, contentType: 'image/png' })
   })
   await page.locator('[data-item-id="core.node.mode.muted"]').click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'target')?.node.mode)).toBe('muted')
   // The selection toolbar no longer offers minimize; the title bar's arrow does.
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons.map((entry) => entry.button.id)))
     .not.toContain('core.minimize')
