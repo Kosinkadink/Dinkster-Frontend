@@ -24157,6 +24157,15 @@ export class AppState {
         tab = current;
         continue;
       }
+      if (!this.workflowThreads.isSettled(tab.store.doc.lineage, WORKFLOW_PRIORITY_DISPLAYED_SCENE)) {
+        await this.workflowThreads.whenSettled(tab.store.doc.lineage, WORKFLOW_PRIORITY_DISPLAYED_SCENE);
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        if (this.disposed) return undefined;
+        const current = this.liveTabContinuing(tab.store);
+        if (current === undefined) return undefined;
+        tab = current;
+        continue;
+      }
       break;
     }
     return this.tabs.get().includes(tab) && !isReadOnlyTab(tab)

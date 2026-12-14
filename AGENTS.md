@@ -1,164 +1,27 @@
-# Dinkster-Frontend AGENTS
+# Dinkster-Frontend guidance
 
-# Docs discipline
+## Documentation and style
 
-Keep docs concise. No delegation ledgers, promise ledgers, handoff records,
-or coordination narratives in this repo: GitHub issues and PRs are the record
-of work, decisions, and deferred items.
+- Keep docs concise and current: edit existing facts in place when behavior changes; keep plans, handoffs, and progress tracking in GitHub issues and PRs.
+- Use plain 7-bit ASCII in code, comments, commits, PRs, and docs (locale resource files `en.json` and `zh.json` are the only locale catalogs; adding another locale requires a user ruling).
+- Comments explain non-obvious invariants and constraints without temporary planning jargon or history narratives.
 
-A change edits a document only when a fact a reader relies on changes, and it edits the existing sentence instead of adding a bullet.
+## Package performance and architectural invariants
 
-Update the active document that owns current behavior.
+Follow the scoped invariants in each package before modifying its core paths:
+- [Node interfaces and elaboration (`@dinkster/core`)](packages/core/AGENTS.md)
+- [Workflow worker pool, catalog startup, and overlays (`@dinkster/app`)](packages/app/AGENTS.md)
+- [Canvas frame budget, tile reuse, and interactive drags (`@dinkster/canvas`)](packages/canvas/AGENTS.md)
+- [Shared immutable fetches and batched reads (`@dinkster/client`)](packages/client/AGENTS.md)
+- [Virtualized lists and batched DOM measurement (`@dinkster/ui`)](packages/ui/AGENTS.md)
 
-# Performance guidance
+## UI primitives and visual verification
 
-Apply the scoped performance rules when editing [node interfaces](packages/core/AGENTS.md), [application loading and workers](packages/app/AGENTS.md), [canvas gestures and retained painting](packages/canvas/AGENTS.md), [shared backend reads](packages/client/AGENTS.md) or [Problems and scrollbar rendering](packages/ui/AGENTS.md). Each rule names its measured cost and existing regression check or diagnostic.
+- Host controls use shared `Product*` primitives and design tokens (`pnpm check:raw-controls` and `pnpm check:design-system` must pass).
+- Visually inspect every user-visible UI change in dark mode against a running browser stack and embed screenshots in the PR description.
 
-# Locale catalogs
+## Local dev servers and E2E testing
 
-The only application locale catalogs are `en.json` and `zh.json`; adding any other locale file requires an explicit user ruling.
-
-# Screenshot validation (user directive)
-
-Screenshots are part of the development cycle, not just PR paperwork.
-While developing any user-visible change, capture screenshots of the
-running UI and actually inspect them to validate BOTH correct behavior AND
-acceptable visual quality (layout, alignment, spacing, contrast, no
-clipped/overlapping elements) before considering the work done. Code that
-passes tests but renders badly is not done. Capture against a locally
-stood-up stack (Playwright screenshot, headless browser, or the dev
-server).
-
-Every PR that changes user-visible behavior MUST then include those
-screenshots in the PR description - before-and-after pairs when changing
-existing UI, a single shot for new UI. A frontend PR without screenshots
-of the visible change is incomplete.
-
-Every host control uses the documented `Product*` primitive or remains an
-allowlisted exception linked to an issue. `pnpm check:raw-controls` must pass.
-Compare a changed surface with a sibling in the same dock region and name the
-primitives used in the PR body.
-
-# Self-serve testing (user directive)
-
-Standing authorization: stand up whatever is needed to test - dev servers,
-backend processes, mock backends, fixture data - without asking permission.
-Ephemeral test instances on unused ports are always fine (leave standing
-user-facing services alone per Service safety below). "Blocked waiting for
-permission to test" is never an acceptable state; if the full stack is
-unavailable, test against the closest achievable approximation and state
-what was substituted.
-
-# Backend coordination
-
-The Dinkster backend is developed by a separate Amp thread with its own
-checkout; the repos synchronize only through origin. Find the current owner
-thread in the workspace root `CURRENT-PRIORITIES.md`; message it with
-`steer: false`, include this thread's ID so replies route back, and quote
-any user words verbatim. Message the backend only for contract-visible
-matters (wire versions, routes, joint contracts) - not frontend-internal
-progress.
-
-# Standing push authorization
-
-The user grants standing push permission: completed, validated work on this
-repo's main branch is pushed to origin as it lands, without per-change
-authorization, so local commits are never the only copy.
-This does not extend to force-pushes, history rewrites, or other repos.
-
-# Reset the dev server before E2E runs
-
-The Playwright config reuses an existing dev server on :5199
-(`reuseExistingServer: true`), so a long-lived Vite process serves a STALE
-module graph and produces uniform bogus E2E failures (e.g. a missing-export
-page error on every test). This is the cause almost every time E2E fails
-broadly. Resetting is cheap; debugging phantom failures is not. ALWAYS kill
-any listener on :5199 before starting an E2E run and let Playwright spawn a
-fresh server:
-
-```bash
-kill $(ss -tlnp 2>/dev/null | grep :5199 | grep -oP 'pid=\K[0-9]+' | sort -u) 2>/dev/null; true
-```
-
-# Service safety
-
-Never signal, kill, restart, or replace the :5199 dev server, the :3639
-backend, or any other standing process while a browser or E2E session is
-using it. Check for active sessions first. Read-only inspection (process
-identity, ports, logs, HTTP state) is always fine.
-
-# Backend selection
-
-Frontend work runs on the frontend host assigned by the workspace-root
-`DELEGATION.md`. The only supported frontend backend is the local
-`http://127.0.0.1:3639` process from that host's Dinkster checkout. Remote
-backends and fallback routes are forbidden; never restore a cross-machine
-backend dependency. The service runs real generation with a persistent
-library root and the host's ComfyUI checkout/interpreter. Run from the sibling
-`Dinkster` checkout (wrap in a systemd user unit once the stack is stood up):
-
-```bash
-.venv/bin/dinkster-serve --host 127.0.0.1 \
-  --library-root ~/.local/state/dinkster/frontend-backend/library \
-  --comfy-root ../ComfyUI --execution-python ../ComfyUI/venv/bin/python
-```
-
-# Restarting the local :5199 dev server
-
-Persistent user-facing test sessions MUST bind only the frontend to
-`0.0.0.0:5199` so the same listener is reachable through every active LAN
-and Tailscale interface. The LAN browser entry point is
-`http://<frontend-host-lan-ip>:5199` - verify this host's actual LAN address
-with `ip addr` and confirm an HTTP request through it succeeds before
-reporting it; when this host has a Tailscale address, use
-`http://<tailscale-ip-or-name>:5199`. Do not report a Tailscale URL unless
-that address or name exists and an HTTP request through it succeeds.
-
-Vite's same-origin proxy defaults to the Dinkster server on loopback port 3639.
-Set the environment variable explicitly when using another port. Never expose
-the backend directly. Canonical restart, from `packages/app`:
-
-```bash
-DINKSTER_NATIVE_BACKEND=http://127.0.0.1:3639 nohup pnpm dev --host 0.0.0.0 --strictPort > /tmp/dinkster-frontend-5199.log 2>&1 &
-```
-
-Verify the direct and proxied catalogs are byte-identical before reporting
-the stack ready:
-
-```bash
-curl -fsS "http://127.0.0.1:3639/api/nodes?wire=40" -o /tmp/dinkster-nodes-direct.json
-curl -fsS "http://127.0.0.1:5199/api/nodes?wire=40" -o /tmp/dinkster-nodes-proxy.json
-cmp /tmp/dinkster-nodes-direct.json /tmp/dinkster-nodes-proxy.json
-```
-
-The server currently serves schema wires 22 through 45. If the request returns
-406 wire-version-unsupported, use one from the error's `supported` list and
-update the example above.
-
-Also verify the frontend through the machine's actual LAN address and, when
-present, its actual Tailscale address. An all-interface bind is necessary
-but is not proof that Tailscale is installed or reachable. Isolated
-ephemeral CI/browser servers that are not kept running for the user may
-remain loopback-only.
-
-# Comment policy
-
-Comments explain genuinely difficult behavior, invariants, safety or
-compatibility constraints, or non-obvious reasons. They must not embed
-plans, task status, implementation history, delegation or review narratives,
-or promises of future work. Never use invented plan jargon anywhere a human
-reads - milestone tags, slice/commission codes,
-track or generation labels, or any code word that only means something with
-access to a transient plan. This ban covers comments, commit messages, PR
-titles/descriptions, issue text, and docs: name work by what it does, in
-plain words a reviewer can understand standalone. Durable real identifiers
-are fine (issue/PR numbers, version numbers, wire versions, commit SHAs, API
-names). Prefer clearer code and names over comments that narrate obvious
-code. Track legitimate future work in GitHub issues, not in comments.
-
-# Code review discipline
-
-Every slice or big change gets a code review (oracle or equivalent reviewer)
-after it ships, before the next slice starts. Review findings are fixed or
-explicitly deferred to a GitHub issue - never silently dropped. When a group
-of slices completes, review the affected area as a whole.
+- Ephemeral test servers on unused loopback ports are self-serve (`playwright.config.ts` sets `reuseExistingServer: false` and spawns fresh servers).
+- Never kill, restart, or disturb a standing user-facing `:5199` frontend or `:3639` backend process while an active session is using it.
+- Vite proxies `/api` to `DINKSTER_NATIVE_BACKEND` (default `http://127.0.0.1:3639`). Current schema wire version is `DINKSTER_SCHEMA_WIRE_VERSION = 2` (`packages/core/src/schema/dinkster-wire.ts`).

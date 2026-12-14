@@ -82,48 +82,6 @@ The Windows NSIS installer is currently unsigned. Windows may show an
 unknown-publisher or SmartScreen warning. electron-builder's normal certificate
 configuration remains available for signing a later release.
 
-## Library browser assets
-
-The frontend wheel includes `site/desktop-library.html` and its renderer for
-Desktop's no-engine library browser. It uses the shared Product components,
-stylesheet and bundled Noto fonts. Desktop supplies the `dinksterLibrary`
-preload bridge: saved local installations, project pages, saved-workflow pages
-and recorded-file pages. Each page contains display entries and an opaque
-continuation cursor. Workflows and files page independently within the selected
-project. The renderer has no engine URL, SQLite access or file-reading command.
-It displays only metadata, not file contents or model-folder inventory.
-
-When Desktop supplies its opening capability, the selected project's assets
-page offers Open project. It passes only the saved installation ID and library
-project ID to Desktop, which resolves and checks the environment before any
-switch. While opening, repeat activation and back navigation are disabled.
-Failure stays in a dismissible error banner and permits retry; success shows a
-corner notification. Older Desktop bridges without this capability keep the
-read-only browser and do not show Open project.
-
-When Desktop supplies its read-only history capability, the project page also
-shows Environment software history. These dated installation snapshots are
-separate from finished workflow runs. The page names the resolved installation
-and active snapshot, keeps history entry IDs distinct from snapshot numbers,
-and shows the recorded engine, base and whether substitutions were made. This
-record does not establish current recovery-input availability. Tools compatibility
-notices stay visible; a recorded exact snapshot does not establish that it can
-open a migrated library. Listing starts no engine. When Desktop also supplies
-restore review and Apply, the user chooses Every project on it or Only this
-project, reviews affected projects and software alternatives, then applies the
-retained approval. Changing scope or an expired or failed attempt requires a
-new review. A failed attempt may leave software or the project selection changed;
-it does not promise recovery of the prior state. Older bridges without restore
-keep read-only history, and bridges without history keep the existing library
-browser. A failed read is an error, not an empty history; selecting the project
-again retries it.
-
-The installation list, project list and project assets have loading and empty
-states. An unavailable bridge or unreadable library gets one plain by-the-way
-notice rather than an empty-library claim, raw storage diagnostics or an approval
-prompt. Back navigation takes effect without waiting for a query, and late
-responses from a page that was left cannot change the current page.
-
 ## Multiple windows
 
 Use the arrow-out action on a workflow tab to move that workflow into its own

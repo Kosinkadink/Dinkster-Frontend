@@ -41,6 +41,13 @@ export async function waitForWorkspaceReady(page: Page, expectedSchemaCount?: nu
       (expectedCount === undefined || registry.schemas.size === expectedCount) &&
       app.tabs.get().every((tab) => tab.execution !== undefined || 'status' in tab.store)
   }, expectedSchemaCount), { timeout: 30_000 }).toBe(true)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest?.app
+    const tab = app?.activeTab()
+    if (app && tab && !tab.execution && app.backendForTab(tab).registry.get() !== undefined) {
+      await app.settleWorkflow(tab)
+    }
+  })
 }
 
 export async function skipWithoutNativeCatalog(request: APIRequestContext, testInfo: TestInfo): Promise<void> {
