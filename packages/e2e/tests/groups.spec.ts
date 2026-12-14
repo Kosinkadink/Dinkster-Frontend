@@ -323,6 +323,8 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   }, 'Group surfaces'))
   expect(diagnostics).toEqual([])
   await waitForWorkspaceReady(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter(node => node.source?.nodeId === 'a').length)).toBe(2)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.6 }))
   const nodes = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map(node => ({
     id: node.id, nodeId: node.source?.nodeId ?? node.id, path: node.source?.instancePath ?? [],
