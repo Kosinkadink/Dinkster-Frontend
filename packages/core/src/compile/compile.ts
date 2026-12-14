@@ -358,10 +358,10 @@ export function documentPrimitiveResolver(
       part.graphs[0]?.links[0] ?? part.graphs[0]?.nets[0]
     const rememberKeptPart = (kept: KeptFedPart): void => {
       const first = kept.part.graphs[0]!.nodes[0]!
-      fedFieldsByFirstNode.set(first, [...(fedFieldsByFirstNode.get(first) ?? []).slice(-3), kept])
+      fedFieldsByFirstNode.set(first, [...(fedFieldsByFirstNode.get(first) ?? []).slice(-7), kept])
       const wire = firstWireOf(kept.part)
       if (wire !== undefined) {
-        fedFieldsByFirstWire.set(wire, [...(fedFieldsByFirstWire.get(wire) ?? []).slice(-3), kept])
+        fedFieldsByFirstWire.set(wire, [...(fedFieldsByFirstWire.get(wire) ?? []).slice(-7), kept])
       }
     }
     const sameCompileInputsForFedFields = (beforePart: WorkflowPart, afterPart: WorkflowPart): boolean => {

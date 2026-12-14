@@ -332,6 +332,10 @@ export interface WorkflowThreadSnapshot<Input extends WorkflowWorkerInput> {
   readonly input: Partial<Omit<Input, 'document' | 'schemas' | 'beforeEdit' | 'history'>>
   readonly beforeEdit?: readonly WirePatchOp[]
   readonly history?: { readonly value: HistorySnapshot } | { readonly patch: HistorySnapshotPatch }
+  readonly sharedTypeAcceptance?: { readonly value: unknown }
+  readonly sharedTypeDisplayNames?: { readonly value: unknown }
+  readonly hasTypeAcceptance?: boolean
+  readonly hasTypeDisplayNames?: boolean
   readonly removedInputKeys?: readonly string[]
   readonly lineage?: string
   readonly document: { readonly value: WorkflowDocument | undefined } | { readonly patch: readonly WirePatchOp[] }
@@ -412,6 +416,10 @@ function collectUsedTypes(document: WorkflowDocument | undefined, beforeEdit: Wo
 export class WorkflowThreadSender {
   private lastDocument: WorkflowDocument | undefined
   private lastHistory: HistorySnapshot | undefined
+  private lastTypeAcceptance: unknown = undefined
+  private hasSentTypeAcceptance = false
+  private lastTypeDisplayNames: unknown = undefined
+  private hasSentTypeDisplayNames = false
   private readonly retainedInputs = new Map<string, Map<string, unknown>>()
   private readonly sentSchemas = new Map<string, NodeSchema>()
   private initialized = false
@@ -426,7 +434,27 @@ export class WorkflowThreadSender {
     answers?: ReadonlyMap<string, unknown>,
     keepAllProvidedSchemas = false,
   ): void {
-    const { document, schemas, beforeEdit, history, ...rawInput } = source
+    const hasTypeAcceptance = Object.hasOwn(source, 'typeAcceptance')
+    const hasTypeDisplayNames = Object.hasOwn(source, 'typeDisplayNames')
+    const typeAcceptance = (source as { readonly typeAcceptance?: unknown }).typeAcceptance
+    const typeDisplayNames = (source as { readonly typeDisplayNames?: unknown }).typeDisplayNames
+    const {
+      document,
+      schemas,
+      beforeEdit,
+      history,
+      typeAcceptance: _ta,
+      typeDisplayNames: _tdn,
+      ...rawInput
+    } = source as Input & { typeAcceptance?: unknown; typeDisplayNames?: unknown }
+    let sharedTypeAcceptance: { readonly value: unknown } | undefined
+    if (hasTypeAcceptance && typeAcceptance !== undefined && (!this.hasSentTypeAcceptance || !Object.is(this.lastTypeAcceptance, typeAcceptance))) {
+      sharedTypeAcceptance = { value: typeAcceptance }
+    }
+    let sharedTypeDisplayNames: { readonly value: unknown } | undefined
+    if (hasTypeDisplayNames && typeDisplayNames !== undefined && (!this.hasSentTypeDisplayNames || !Object.is(this.lastTypeDisplayNames, typeDisplayNames))) {
+      sharedTypeDisplayNames = { value: typeDisplayNames }
+    }
     const lineage = document?.lineage
     const replace = !this.initialized || document === undefined || this.lastDocument === undefined ||
       this.lastDocument.lineage !== lineage
@@ -496,6 +524,10 @@ export class WorkflowThreadSender {
       input: input as Partial<Omit<Input, 'document' | 'schemas' | 'beforeEdit' | 'history'>>,
       ...(beforeEdit === undefined || document === undefined ? {} : { beforeEdit: documentPatch(document, beforeEdit) }),
       ...(sentHistory === undefined ? {} : { history: sentHistory }),
+      ...(sharedTypeAcceptance === undefined ? {} : { sharedTypeAcceptance }),
+      ...(sharedTypeDisplayNames === undefined ? {} : { sharedTypeDisplayNames }),
+      ...(hasTypeAcceptance ? { hasTypeAcceptance: typeAcceptance !== undefined } : {}),
+      ...(hasTypeDisplayNames ? { hasTypeDisplayNames: typeDisplayNames !== undefined } : {}),
       ...(removedInputKeys.length > 0 ? { removedInputKeys } : {}),
       ...(lineage !== undefined ? { lineage } : {}),
       document: replace || replaceRoot ? { value: document } : { patch: patch! },
@@ -508,6 +540,14 @@ export class WorkflowThreadSender {
       ...(answers === undefined ? {} : { answers }),
     })
     if (document !== undefined) this.lastDocument = document
+    if (sharedTypeAcceptance !== undefined) {
+      this.lastTypeAcceptance = typeAcceptance
+      this.hasSentTypeAcceptance = true
+    }
+    if (sharedTypeDisplayNames !== undefined) {
+      this.lastTypeDisplayNames = typeDisplayNames
+      this.hasSentTypeDisplayNames = true
+    }
     if (history !== undefined) {
       this.lastHistory = history
       slotRetained.set('__hasHistory', true)
@@ -527,6 +567,8 @@ export class WorkflowThreadSender {
 export class WorkflowThreadReceiver {
   private lastDocument: WorkflowDocument | undefined
   private lastHistory: HistorySnapshot | undefined
+  private sharedTypeAcceptance: unknown = undefined
+  private sharedTypeDisplayNames: unknown = undefined
   private readonly retainedInputs = new Map<string, Map<string, unknown>>()
   private schemas: ReadonlyMap<string, NodeSchema> = new Map()
   private readonly interfaces = new ElaborationMemory()
@@ -559,6 +601,18 @@ export class WorkflowThreadReceiver {
       slotRetained.set('__hasHistory', true)
     }
 
+    if (snapshot.sharedTypeAcceptance !== undefined) {
+      this.sharedTypeAcceptance = snapshot.sharedTypeAcceptance.value
+    }
+    if (snapshot.sharedTypeDisplayNames !== undefined) {
+      this.sharedTypeDisplayNames = snapshot.sharedTypeDisplayNames.value
+    }
+    if (snapshot.hasTypeAcceptance !== undefined) {
+      slotRetained.set('__hasTypeAcceptance', snapshot.hasTypeAcceptance)
+    }
+    if (snapshot.hasTypeDisplayNames !== undefined) {
+      slotRetained.set('__hasTypeDisplayNames', snapshot.hasTypeDisplayNames)
+    }
     if (snapshot.removedInputKeys !== undefined) {
       for (const key of snapshot.removedInputKeys) {
         if (key !== 'history') slotRetained.delete(key)
@@ -579,7 +633,15 @@ export class WorkflowThreadReceiver {
 
     const plainInput: Record<string, unknown> = {}
     for (const [key, value] of slotRetained) {
-      if (key !== '__hasHistory') plainInput[key] = value
+      if (key !== '__hasHistory' && key !== '__hasTypeAcceptance' && key !== '__hasTypeDisplayNames') {
+        plainInput[key] = value
+      }
+    }
+    if (slotRetained.get('__hasTypeAcceptance') !== undefined) {
+      plainInput['typeAcceptance'] = slotRetained.get('__hasTypeAcceptance') === true ? this.sharedTypeAcceptance : undefined
+    }
+    if (slotRetained.get('__hasTypeDisplayNames') !== undefined) {
+      plainInput['typeDisplayNames'] = slotRetained.get('__hasTypeDisplayNames') === true ? this.sharedTypeDisplayNames : undefined
     }
 
     return {

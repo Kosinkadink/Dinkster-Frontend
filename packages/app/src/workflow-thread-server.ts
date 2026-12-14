@@ -72,7 +72,7 @@ export class WorkflowThreadServer {
     string,
     { readonly id: number; readonly result: ReturnType<typeof workflowScenes> }
   >()
-  private keptScenes: WorkflowSceneKeeps['prior'] = new Map()
+  private readonly keptScenesBySlot = new Map<string, WorkflowSceneKeeps['prior']>()
   private readonly scanKeeps = new Map<boolean, ProblemScanKeep>()
   private keptLiveRecipe: KeptLiveRecipe | undefined
   private nextSeq = 0
@@ -140,7 +140,7 @@ export class WorkflowThreadServer {
       if (key.startsWith('["measure",')) {
         if (this.measureAnswers.size >= 16384) {
           this.measureAnswers.clear()
-          this.keptScenes = new Map()
+          this.keptScenesBySlot.clear()
         }
         this.measureAnswers.set(key, answer)
       } else if (
@@ -151,7 +151,7 @@ export class WorkflowThreadServer {
       ) {
         if (this.widgetMeasureAnswers.size >= 4096) {
           this.widgetMeasureAnswers.clear()
-          this.keptScenes = new Map()
+          this.keptScenesBySlot.clear()
         }
         this.widgetMeasureAnswers.set(key, answer)
       }
@@ -193,12 +193,13 @@ export class WorkflowThreadServer {
           const input = task.input as WorkflowScenesInput
           const missing = new Map<string, ViewRead>()
           const requested = new Map<string, ViewRead>()
+          const slotPrior = this.keptScenesBySlot.get(task.slot) ?? new Map()
           const keeps =
             input.widgetMeasureKey === undefined || input.widgetMeasureKey !== this.cachedWidgetMeasureKey
               ? undefined
               : {
-                  prior: this.keptScenes,
-                  next: new Map(this.keptScenes),
+                  prior: slotPrior,
+                  next: new Map(slotPrior),
                   answered: (key: string) => task.answers.has(key),
                 }
           const result = workflowScenes(
@@ -227,8 +228,9 @@ export class WorkflowThreadServer {
             this.removeTask(task.id)
             this.builtBySlot.set(task.slot, { id: task.id, result })
             if (keeps !== undefined) {
-              this.keptScenes = new Map(
-                [...keeps.next].filter(([graphId]) => Object.hasOwn(input.document.graphs, graphId)),
+              this.keptScenesBySlot.set(
+                task.slot,
+                new Map([...keeps.next].filter(([graphId]) => Object.hasOwn(input.document.graphs, graphId))),
               )
             }
             this.post({
@@ -369,7 +371,7 @@ export class WorkflowThreadServer {
     } catch (error) {
       if (task.kind === 'scenes') {
         this.sceneSenders.delete(task.slot)
-        this.keptScenes = new Map()
+        this.keptScenesBySlot.delete(task.slot)
       } else if (task.kind === 'problems') {
         this.scanKeeps.clear()
       } else if (task.kind === 'liveRecipe') {
@@ -426,7 +428,7 @@ export class WorkflowThreadServer {
             scenesInput.widgetMeasureKey !== undefined &&
             scenesInput.widgetMeasureKey !== this.cachedWidgetMeasureKey
           ) {
-            this.keptScenes = new Map()
+            this.keptScenesBySlot.clear()
             this.widgetMeasureAnswers.clear()
             this.cachedWidgetMeasureKey = scenesInput.widgetMeasureKey
           }
