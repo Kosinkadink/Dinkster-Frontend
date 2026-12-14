@@ -356,12 +356,18 @@ export function documentPrimitiveResolver(
     }
     const firstWireOf = (part: WorkflowPart): object | undefined =>
       part.graphs[0]?.links[0] ?? part.graphs[0]?.nets[0]
+    const appendKeptPart = (existing: readonly KeptFedPart[] | undefined, kept: KeptFedPart): readonly KeptFedPart[] => {
+      const list = existing ?? []
+      const sameRole = list.filter((item) => item.asked.hasRoles === kept.asked.hasRoles).slice(-3)
+      const otherRole = list.filter((item) => item.asked.hasRoles !== kept.asked.hasRoles).slice(-4)
+      return [...otherRole, ...sameRole, kept]
+    }
     const rememberKeptPart = (kept: KeptFedPart): void => {
       const first = kept.part.graphs[0]!.nodes[0]!
-      fedFieldsByFirstNode.set(first, [...(fedFieldsByFirstNode.get(first) ?? []).slice(-7), kept])
+      fedFieldsByFirstNode.set(first, appendKeptPart(fedFieldsByFirstNode.get(first), kept))
       const wire = firstWireOf(kept.part)
       if (wire !== undefined) {
-        fedFieldsByFirstWire.set(wire, [...(fedFieldsByFirstWire.get(wire) ?? []).slice(-7), kept])
+        fedFieldsByFirstWire.set(wire, appendKeptPart(fedFieldsByFirstWire.get(wire), kept))
       }
     }
     const sameCompileInputsForFedFields = (beforePart: WorkflowPart, afterPart: WorkflowPart): boolean => {
