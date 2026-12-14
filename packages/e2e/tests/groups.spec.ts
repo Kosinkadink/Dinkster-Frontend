@@ -140,6 +140,12 @@ test('canvas menu Add Group creates a view-only rectangle; undo removes it', asy
 })
 
 test('Group Node wraps the selection; header drag carries members in ONE undo step', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n0')?.node.type))
+    .toBe((await activeDoc(page)).graphs.g0!.nodes.n0!.type)
   const id = await groupAroundN0(page)
   // n0 is still selected, so its selection toolbox floats exactly over the
   // group's title band; clear the selection before grabbing the header.
