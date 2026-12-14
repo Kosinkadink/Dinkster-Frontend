@@ -270,7 +270,9 @@ import { beginRecoveryCheckpoint, completeRecoveryCheckpoint, incompleteRecovery
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowCommandResult, WorkflowEditAnalysis } from './workflow-command.js'
+import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WorkflowThreadPool } from './workflow-thread.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
+import { usedSchemasForDocument } from './workflow-worker-snapshot.js'
 import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowReplacements } from './workflow-replacements.js'
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
@@ -4137,6 +4139,7 @@ export class AppState {
     this.availabilityStandsWorker.dispose()
     this.scopeClosureWorker.dispose()
     this.importGeometryWorker.dispose()
+    this.workflowThreads.dispose()
     this.replacementWorker.dispose()
     this.selectionScopesWorker.dispose()
     this.unsubscribePackLocale()
@@ -5305,6 +5308,7 @@ export class AppState {
       const tab = live.get(notice.tab.id)
       return tab?.store.doc.lineage === notice.tab.store.doc.lineage ? [{ ...notice, tab }] : []
     }))
+    this.workflowThreads.retainLineages(new Set(this.tabs.get().map((tab) => tab.store.doc.lineage)))
     for (const [id, watcher] of this.persistWatchers) {
       if (live.get(id) === watcher.tab) continue // same session, still good
       watcher.unsubscribe()
@@ -11393,9 +11397,13 @@ export class AppState {
     })
   }
 
+  readonly workflowThreads = new WorkflowThreadPool()
   private readonly importGeometryWorker = new WorkflowViewWorker<WorkflowScenesInput, WorkflowScenes>(
-    () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
-    workflowScenes, () => {}, { receiveResult: receiveWorkflowScenes },
+    () => { throw new Error('Import geometry runs on the workflow thread') },
+    workflowScenes, () => {}, {
+      receiveResult: receiveWorkflowScenes,
+      thread: { pool: this.workflowThreads, kind: 'scenes', priority: WORKFLOW_PRIORITY_DISPLAYED_SCENE },
+    },
   )
   private nextImportGeometry = 0
 
@@ -11452,8 +11460,12 @@ export class AppState {
       await new Promise<void>((resolve) => setTimeout(resolve, 0))
       importedDocument = repeatGeometry.finish(importedDocument)
       const { boundaryPositionsFor } = this.geometryResolvers(registry.resolve)
-      const schemas = new Map([...registry.schemas,
-        ...[...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema] as const)])
+      const schemas = usedSchemasForDocument(
+        importedDocument,
+        (type) => this.virtualNodeSchema(type) ?? registry.schemas.get(type),
+      )
+      const importLineage = importedDocument.lineage
+      this.workflowThreads.pinLineage(importLineage)
       const key = `import:${++this.nextImportGeometry}`
       try {
         for (const graphId of Object.keys(importedDocument.graphs)) {
@@ -11491,6 +11503,12 @@ export class AppState {
         }
       } finally {
         this.importGeometryWorker.release(key)
+        const unpinTimer = setTimeout(() => {
+          if (!this.disposed) {
+            this.workflowThreads.unpinLineage(importLineage, new Set(this.tabs.get().map((tab) => tab.store.doc.lineage)))
+          }
+        }, 5000)
+        ;(unpinTimer as { unref?: () => void }).unref?.()
       }
     }
     if (unavailable && importedDocument !== undefined) {

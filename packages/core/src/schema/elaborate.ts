@@ -1131,7 +1131,7 @@ const interfaceStateOf = (node: InterfaceNode) => ({
 })
 interface RememberedNode {
   readonly source: ReturnType<typeof interfaceStateOf>
-  readonly questions: Map<string, RememberedInterface>
+  readonly questions: Map<string, RememberedInterface[]>
 }
 type InterfaceRead = { readonly source: 'connectivity' | 'options'; readonly name: string;
   readonly args: readonly unknown[]; readonly answer: unknown }
@@ -1142,6 +1142,7 @@ interface RememberedInterface {
   readonly reads: readonly InterfaceRead[]
   readonly frame: InterfaceFrame
   readonly branches: ReadonlyMap<object, readonly (string | number)[]>
+  readonly resultBranches: ReadonlyMap<object, readonly (string | number)[]>
   readonly deferred: Map<DeferredValues, Map<string, { readonly answer: unknown; readonly reads: readonly InterfaceRead[] }>>
 }
 
@@ -1267,7 +1268,7 @@ export class ElaborationMemory {
   private readonly reading = new Set<string>()
   private lastSchemasRef: ReadonlyMap<string, NodeSchema> | undefined
   private declarations = new WeakSet<NodeSchema>()
-  private unowned = new WeakMap<object, { readonly key: string; readonly questions: Map<string, RememberedInterface> }>()
+  private unowned = new WeakMap<object, { readonly key: string; readonly questions: Map<string, RememberedInterface[]> }>()
   private nextUnowned = 0
   private activeState: LineageMemory | undefined
   private current: Map<string, RememberedNode> | undefined
@@ -1456,17 +1457,24 @@ export class ElaborationMemory {
       owner = transient.key
       questions = transient.questions
     }
-    const plain: Record<string, unknown> = { locale: activeLocale.get().tag }
-    const kind: string[] = []
-    for (const [name, value] of Object.entries(options)) {
-      if (!Object.hasOwn(interfaceOptions, name) || name === 'formulaContexts' || value === undefined) continue
-      kind.push(name)
-      if (typeof value !== 'function') plain[name] = value
+    const problemKey = options.problemRows !== undefined && options.problemRows.size > 0 ? [...options.problemRows].sort() : null
+    const hypothetical = options.hypotheticalChoices !== undefined && Object.keys(options.hypotheticalChoices).length > 0
+      ? options.hypotheticalChoices : undefined
+    const plain: Record<string, unknown> = {
+      locale: activeLocale.get().tag,
+      ...(options.budget === undefined ? {} : { budget: options.budget }),
+      ...(hypothetical === undefined ? {} : { hypotheticalChoices: hypothetical }),
     }
-    for (const name of Object.keys(connectivity)) if (typeof connectivity[name as keyof Connectivity] === 'function') kind.push(`connectivity.${name}`)
+    for (const [name, value] of Object.entries(options)) {
+      if (!Object.hasOwn(interfaceOptions, name) || value === undefined || typeof value === 'function') continue
+      if (name === 'promoteGhosts' || name === 'includeDormant' || name === 'inputPort' || name === 'problemRows' ||
+          name === 'formulaContexts' || name === 'nodeId' || name === 'listCountValues' || name === 'budget' ||
+          name === 'hypotheticalChoices' || name === 'inputContext') continue
+      plain[name] = value
+    }
     // Declared and consumer-resolved schemas answer different questions for the same node.
-    const key = JSON.stringify([schema.type, this.declarations.has(schema), options.promoteGhosts ?? true, options.includeDormant ?? false,
-      options.inputPort, options.formulaContexts !== undefined, kind.sort()])
+    const key = JSON.stringify([schema.type, this.declarations.has(schema), plain['locale'], options.promoteGhosts ?? true,
+      options.includeDormant ?? false, options.inputPort ?? null, problemKey])
     const request = JSON.stringify([owner, key])
     if (this.reading.has(request)) {
       this.counts.evaluated++
@@ -1481,76 +1489,150 @@ export class ElaborationMemory {
     }
   }
 
-  private remember(entries: Map<string, RememberedInterface>, schema: NodeSchema,
+  private remember(entries: Map<string, RememberedInterface[]>, schema: NodeSchema,
     node: InterfaceNode, connectivity: Connectivity, options: ElaborateOptions, plain: Record<string, unknown>, key: string,
     request: string): ElaboratedInterface {
     const storedNode = interfaceStateOf(node)
-    const previous = entries.get(key)
-    const source = { connectivity, options }
-    const readsMatch = (reads: readonly InterfaceRead[]): boolean => reads.every((read) => {
-      const fn = source[read.source][read.name as never] as (...args: readonly unknown[]) => unknown
-      return sameInterfaceInput(read.answer, fn(...read.args))
-    })
-    const sameSchema = previous !== undefined && (previous.schema === schema || this.equalSchemas.get(previous.schema)?.has(schema) ||
-      sameInterfaceInput(previous.schema, schema))
-    if (sameSchema && previous.schema !== schema) {
-      let equivalents = this.equalSchemas.get(previous.schema)
-      if (equivalents === undefined) this.equalSchemas.set(previous.schema, equivalents = new WeakSet())
-      equivalents.add(schema)
-    }
-    const valid = previous !== undefined && sameSchema &&
-      sameInterfaceInput(previous.node, storedNode) && sameInterfaceInput(previous.options, plain) && readsMatch(previous.reads)
-    const reads: InterfaceRead[] = []
-    const record = <T extends object>(target: T, origin: InterfaceRead['source']): T => Object.fromEntries(Object.entries(target).map(([name, value]) => {
-      if (typeof value !== 'function') return [name, value]
-      // Callback reads are indexed by port, digest or lookup name. Repeated
-      // queries must not scan every dependency of a large generated node.
-      const byName = new Map<string | undefined, InterfaceRead[]>()
-      return [name, (...args: readonly unknown[]) => {
-        const answer: unknown = value(...args)
-        const first = typeof args[0] === 'string' ? args[0] : undefined
-        let matching = byName.get(first)
-        if (matching === undefined) byName.set(first, matching = [])
-        if (!matching.some((read) => sameInterfaceInput(read.args, args))) {
-          const read = { source: origin, name, args, answer }
-          reads.push(read)
-          matching.push(read)
+    const readCurrent = (origin: InterfaceRead['source'], name: string, args: readonly unknown[]): unknown => {
+      if (origin === 'connectivity') {
+        switch (name) {
+          case 'isInputConnected': return connectivity.isInputConnected(args[0] as string)
+          case 'isOutputConnected': return connectivity.isOutputConnected(args[0] as string, args[1] as 'port' | 'tap' | undefined)
+          case 'isWidgetTapConnected': return connectivity.isWidgetTapConnected?.(args[0] as string) ?? false
+          case 'isInputBound': return connectivity.isInputBound?.(args[0] as string) ?? false
+          case 'inputPorts': return connectivity.inputPorts?.() ?? []
+          case 'outputPorts': return connectivity.outputPorts?.() ?? []
+          default: return (connectivity[name as keyof Connectivity] as ((...a: readonly unknown[]) => unknown) | undefined)?.(...args)
         }
-        return answer
-      }]
-    })) as T
+      }
+      switch (name) {
+        case 'nodeId': return options.nodeId
+        case 'hasLookupAnswers': return options.lookupAnswers !== undefined
+        case 'listCountValue': return options.listCountValues?.[args[0] as string]
+        default: return (options[name as keyof ElaborateOptions] as ((...a: readonly unknown[]) => unknown) | undefined)?.(...args)
+      }
+    }
+    const readsMatch = (reads: readonly InterfaceRead[]): boolean =>
+      reads.every((read) => sameInterfaceInput(read.answer, readCurrent(read.source, read.name, read.args)))
+    const matchesSchema = (candidate: RememberedInterface): boolean => {
+      const ok = candidate.schema === schema || this.equalSchemas.get(candidate.schema)?.has(schema) === true ||
+        sameInterfaceInput(candidate.schema, schema)
+      if (ok && candidate.schema !== schema) {
+        let equivalents = this.equalSchemas.get(candidate.schema)
+        if (equivalents === undefined) this.equalSchemas.set(candidate.schema, equivalents = new WeakSet())
+        equivalents.add(schema)
+      }
+      return ok
+    }
+    const bucket = entries.get(key)
+    const previous = bucket?.find((candidate) => matchesSchema(candidate) &&
+      sameInterfaceInput(candidate.node, storedNode) && sameInterfaceInput(candidate.options, plain) && readsMatch(candidate.reads))
+    const reads: InterfaceRead[] = []
+    const byOriginAndName = new Map<string, Map<string | undefined, InterfaceRead[]>>()
+    const recordCall = (origin: InterfaceRead['source'], name: string, args: readonly unknown[]): unknown => {
+      const answer = readCurrent(origin, name, args)
+      const slotKey = `${origin}.${name}`
+      let byFirst = byOriginAndName.get(slotKey)
+      if (byFirst === undefined) byOriginAndName.set(slotKey, byFirst = new Map())
+      const first = typeof args[0] === 'string' ? args[0] : undefined
+      let matching = byFirst.get(first)
+      if (matching === undefined) byFirst.set(first, matching = [])
+      if (!matching.some((read) => sameInterfaceInput(read.args, args))) {
+        const read: InterfaceRead = { source: origin, name, args, answer }
+        reads.push(read)
+        matching.push(read)
+      }
+      return answer
+    }
+    const recordedConnectivity: Connectivity = {
+      isInputConnected: (port) => recordCall('connectivity', 'isInputConnected', [port]) as boolean,
+      isOutputConnected: (port, kind) => recordCall('connectivity', 'isOutputConnected', kind === undefined ? [port] : [port, kind]) as boolean,
+      isWidgetTapConnected: (port) => recordCall('connectivity', 'isWidgetTapConnected', [port]) as boolean,
+      isInputBound: (port) => recordCall('connectivity', 'isInputBound', [port]) as boolean,
+      inputPorts: () => recordCall('connectivity', 'inputPorts', []) as readonly string[],
+      outputPorts: () => recordCall('connectivity', 'outputPorts', []) as readonly string[],
+    }
+    const buildRecordedOptions = (contexts: Map<string, FormulaContext>): ElaborateOptions => {
+      const lookupWrapper = (...args: Parameters<NonNullable<ElaborateOptions['lookupAnswers']>>) =>
+        recordCall('options', 'lookupAnswers', args) as ReturnType<NonNullable<ElaborateOptions['lookupAnswers']>>
+      const listCountProxy = new Proxy(Object.create(null) as Record<string, number>, {
+        get: (_target, prop) => typeof prop === 'string'
+          ? recordCall('options', 'listCountValue', [prop]) as number | undefined
+          : undefined,
+      })
+      const recorded: Record<string, unknown> = {
+        ...(options.budget === undefined ? {} : { budget: options.budget }),
+        ...(options.promoteGhosts === undefined ? {} : { promoteGhosts: options.promoteGhosts }),
+        ...(options.includeDormant === undefined ? {} : { includeDormant: options.includeDormant }),
+        ...(options.inputPort === undefined ? {} : { inputPort: options.inputPort }),
+        ...(options.problemRows === undefined ? {} : { problemRows: options.problemRows }),
+        ...(options.hypotheticalChoices === undefined ? {} : { hypotheticalChoices: options.hypotheticalChoices }),
+        formulaContexts: contexts,
+        fileFacts: (digest: string) => recordCall('options', 'fileFacts', [digest]),
+        inputFacts: (path: string) => recordCall('options', 'inputFacts', [path]),
+        incomingValue: (path: string) => recordCall('options', 'incomingValue', [path]),
+        incomingType: (path: string) => recordCall('options', 'incomingType', [path]),
+        listCountOf: (path: string) => recordCall('options', 'listCountOf', [path]),
+        incomingCardinality: (...args: readonly unknown[]) => recordCall('options', 'incomingCardinality', args),
+        upstream: (...args: readonly unknown[]) => recordCall('options', 'upstream', args),
+      }
+      Object.defineProperties(recorded, {
+        nodeId: { enumerable: true, get: () => recordCall('options', 'nodeId', []) },
+        lookupAnswers: {
+          enumerable: true,
+          get: () => (recordCall('options', 'hasLookupAnswers', []) as boolean) ? lookupWrapper : undefined,
+        },
+        listCountValues: { enumerable: true, get: () => listCountProxy },
+      })
+      return recorded as ElaborateOptions
+    }
     let fresh: InterfaceFrame | undefined
     const freshValue = <T>(read: () => T): T => {
       // Reference calculations must not inherit cached answers from nested nodes.
-      const previous = comparingInterface
+      const wasComparing = comparingInterface
       comparingInterface ||= this.compare
-      try { return read() } finally { comparingInterface = previous }
+      try { return read() } finally { comparingInterface = wasComparing }
     }
     const fromNothing = (): InterfaceFrame => {
       if (fresh !== undefined) return fresh
       const contexts = new Map<string, FormulaContext>()
-      const result = freshValue(() => elaborateUnremembered(schema, node, record(connectivity, 'connectivity'), record({ ...options,
-        ...(options.formulaContexts === undefined ? {} : { formulaContexts: contexts }) }, 'options')))
+      const result = freshValue(() => elaborateUnremembered(schema, node, recordedConnectivity, buildRecordedOptions(contexts)))
       this.counts.evaluated++
       return fresh = { result, contexts }
     }
     let entry: RememberedInterface
-    if (valid) {
+    if (previous !== undefined) {
       entry = previous
       this.counts.hits++
       if (this.compare) {
         this.counts.compared++
-        if (!sameInterfaceInput(entry.frame, fromNothing())) throw new Error(`Remembered interface differs for ${schema.type}`)
+        const direct = freshValue(() => elaborateUnremembered(schema, node, connectivity, options))
+        if (!sameInterfaceInput(entry.frame.result, direct) || !sameInterfaceInput(entry.frame, fromNothing())) {
+          throw new Error(`Remembered interface differs for ${schema.type}`)
+        }
       }
     } else {
       const branches = new Map<object, readonly (string | number)[]>()
       const frame = retainInterface(fromNothing(), branches)
-      const shared = [...entries.values()].find((other) => sameInterfaceInput(frame, other.frame))
-      entry = { schema, node: structuredClone(storedNode), options: plain, reads: [...reads], frame: shared?.frame ?? frame,
-        branches: shared?.branches ?? branches, deferred: new Map() }
-      entries.set(key, entry)
+      let shared: RememberedInterface | undefined
+      for (const candidates of entries.values()) {
+        shared = candidates.find((other) => sameInterfaceInput(frame, other.frame))
+        if (shared !== undefined) break
+      }
+      const usedFrame = shared?.frame ?? frame
+      const usedBranches = shared?.branches ?? branches
+      const rootKeys = usedBranches.get(usedFrame)
+      const resultBranches: ReadonlyMap<object, readonly (string | number)[]> = shared?.resultBranches ??
+        (rootKeys?.includes('result') ? new Map([...usedBranches, [usedFrame, ['result']]]) : new Map())
+      entry = { schema, node: structuredClone(storedNode), options: plain, reads: [...reads], frame: usedFrame,
+        branches: usedBranches, resultBranches, deferred: new Map() }
+      const kept = (bucket ?? []).filter((candidate) => matchesSchema(candidate) && sameInterfaceInput(candidate.node, storedNode))
+      kept.unshift(entry)
+      if (kept.length > 4) kept.length = 4
+      entries.set(key, kept)
     }
-    const bound = mapInterfaceValues(entry.frame, (map) => {
+    const activeBranches = options.formulaContexts === undefined ? entry.resultBranches : entry.branches
+    const bound = activeBranches.size === 0 ? entry.frame : mapInterfaceValues(entry.frame, (map) => {
       const deferred = map as DeferredValues
       return new LazyValues<unknown>(deferred, { names: deferred.unread, read: (name) => {
         // Late reads use this call's host, never the host that populated the memory.
@@ -1562,7 +1644,7 @@ export class ElaborationMemory {
           if (reusable && !this.compare) return remembered.answer
           const answer = freshValue(() => {
             let current: unknown = fromNothing()
-            for (const key of deferred.path) current = current instanceof Map ? current.get(key) : (current as Record<string, unknown>)[key]
+            for (const step of deferred.path) current = current instanceof Map ? current.get(step) : (current as Record<string, unknown>)[step]
             return (current as ReadonlyMap<string, unknown>).get(name)
           })
           if (reusable && !sameInterfaceInput(remembered.answer, answer)) throw new Error(`Remembered formula value differs for ${schema.type}: ${name}`)
@@ -1574,8 +1656,10 @@ export class ElaborationMemory {
           if (!alreadyReading) this.reading.delete(request)
         }
       } })
-    }, entry.branches)
-    for (const [prefix, context] of bound.contexts) if (!options.formulaContexts?.has(prefix)) options.formulaContexts?.set(prefix, context)
+    }, activeBranches)
+    if (options.formulaContexts !== undefined) {
+      for (const [prefix, context] of bound.contexts) if (!options.formulaContexts.has(prefix)) options.formulaContexts.set(prefix, context)
+    }
     return bound.result
   }
 }

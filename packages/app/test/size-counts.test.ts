@@ -29,7 +29,7 @@ const typeAcceptance = typeAcceptanceFromDinksterWire(catalog)!
  * wires again. Types are solved for the group of wired nodes the edit is in,
  * which reads that group's wires alone; a wire edit can leave two such groups.
  */
-const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 1, wiringIndexes: 6, fedFieldWalks: 0, scenes: 1, nodeLayouts: 20 }
+const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 4, typeSolves: 1, wiringIndexes: 6, fedFieldWalks: 0, scenes: 1, nodeLayouts: 20 }
 
 /**
  * Kinds over their limit today. Each listed row must fail, so the change that fixes one removes it here.
@@ -187,7 +187,7 @@ describe.each([
  * The most the checks that follow one accepted edit may do, whatever the size of the workflow: the edit is applied again
  * with its corrections, and the workflow is scanned for number and list problems before and after it.
  */
-const CHECK_LIMITS: Partial<Readonly<WorkCounts>> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 7 }
+const CHECK_LIMITS: Partial<Readonly<WorkCounts>> = { interfaceRequests: 20, interfacesFromNothing: 2, typeSolves: 2, wiringIndexes: 7 }
 
 describe.each([
   ['generated, 100 nodes', () => generated(100)],
@@ -230,7 +230,7 @@ describe.each([
  * falls when the readers share one answer. A wiring table is built per group of wired nodes, so that count is per
  * node too. The rest is the same at every size.
  */
-const OPEN_LIMITS_PER_NODE: Partial<Readonly<WorkCounts>> = { interfaceRequests: 4, interfacesFromNothing: 3, nodeLayouts: 1, wiringIndexes: 0.2 }
+const OPEN_LIMITS_PER_NODE: Partial<Readonly<WorkCounts>> = { interfaceRequests: 4, interfacesFromNothing: 1, nodeLayouts: 1, wiringIndexes: 0.2 }
 const OPEN_LIMITS: Partial<Readonly<WorkCounts>> = { typeSolves: 1, fedFieldWalks: 0, scenes: 1 }
 
 describe.each([

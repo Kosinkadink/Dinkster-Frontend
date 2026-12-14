@@ -316,3 +316,272 @@ export class WorkflowWorkerReceiver {
     } as unknown as Input
   }
 }
+
+export interface WorkflowThreadSnapshot<Input extends WorkflowWorkerInput> {
+  readonly slot: string
+  readonly kind: string
+  readonly priority: number
+  readonly input: Partial<Omit<Input, 'document' | 'schemas' | 'beforeEdit' | 'history'>>
+  readonly beforeEdit?: readonly WirePatchOp[]
+  readonly history?: { readonly value: HistorySnapshot } | { readonly patch: HistorySnapshotPatch }
+  readonly removedInputKeys?: readonly string[]
+  readonly lineage?: string
+  readonly document: { readonly value: WorkflowDocument | undefined } | { readonly patch: readonly WirePatchOp[] }
+  readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly removedSchemas: readonly string[]
+}
+
+const usedSchemasCache = new WeakMap<WorkflowDocument['graphs'], WeakMap<(type: string) => NodeSchema | undefined, ReadonlyMap<string, NodeSchema>>>()
+
+/** Collect only the node declarations referenced by the workflow's graphs and any extra types. */
+export function usedSchemasForDocument(
+  document: WorkflowDocument | undefined,
+  resolveSchema: (type: string) => NodeSchema | undefined,
+  extraTypes?: Iterable<string>,
+  extraSchemas?: Iterable<NodeSchema>,
+): ReadonlyMap<string, NodeSchema> {
+  if (document === undefined) return new Map()
+  if (extraTypes === undefined && extraSchemas === undefined) {
+    let byResolver = usedSchemasCache.get(document.graphs)
+    const cached = byResolver?.get(resolveSchema)
+    if (cached !== undefined) return cached
+    const built = new Map<string, NodeSchema>()
+    for (const graph of Object.values(document.graphs)) {
+      for (const node of Object.values(graph.nodes)) {
+        if (node.type.startsWith('#') || built.has(node.type)) continue
+        const schema = resolveSchema(node.type)
+        if (schema !== undefined) built.set(node.type, schema)
+      }
+    }
+    if (byResolver === undefined) {
+      byResolver = new WeakMap()
+      usedSchemasCache.set(document.graphs, byResolver)
+    }
+    byResolver.set(resolveSchema, built)
+    return built
+  }
+  const built = new Map<string, NodeSchema>()
+  for (const graph of Object.values(document.graphs)) {
+    for (const node of Object.values(graph.nodes)) {
+      if (node.type.startsWith('#') || built.has(node.type)) continue
+      const schema = resolveSchema(node.type)
+      if (schema !== undefined) built.set(node.type, schema)
+    }
+  }
+  if (extraTypes !== undefined) {
+    for (const type of extraTypes) {
+      if (type.startsWith('#') || built.has(type)) continue
+      const schema = resolveSchema(type)
+      if (schema !== undefined) built.set(type, schema)
+    }
+  }
+  if (extraSchemas !== undefined) {
+    for (const schema of extraSchemas) {
+      if (!built.has(schema.type)) built.set(schema.type, schema)
+    }
+  }
+  return built
+}
+
+function collectUsedTypes(document: WorkflowDocument | undefined, beforeEdit: WorkflowDocument | undefined): Set<string> {
+  const used = new Set<string>()
+  for (const doc of [document, beforeEdit]) {
+    if (doc === undefined) continue
+    for (const graph of Object.values(doc.graphs)) {
+      for (const node of Object.values(graph.nodes)) {
+        if (!node.type.startsWith('#')) used.add(node.type)
+      }
+    }
+  }
+  return used
+}
+
+/**
+ * Persistent sender for one open workflow's dedicated worker.
+ * Document and history travel as incremental patches, declarations travel once
+ * per used node type, and per-question input fields are retained by slot.
+ */
+export class WorkflowThreadSender {
+  private lastDocument: WorkflowDocument | undefined
+  private lastHistory: HistorySnapshot | undefined
+  private readonly retainedInputs = new Map<string, Map<string, unknown>>()
+  private readonly sentSchemas = new Map<string, NodeSchema>()
+  private initialized = false
+
+  send<Input extends WorkflowWorkerInput>(
+    port: Pick<Worker, 'postMessage'>,
+    id: number,
+    slot: string,
+    kind: string,
+    priority: number,
+    source: Input,
+    answers?: ReadonlyMap<string, unknown>,
+    keepAllProvidedSchemas = false,
+  ): void {
+    const { document, schemas, beforeEdit, history, ...rawInput } = source
+    const lineage = document?.lineage
+    const replace = !this.initialized || document === undefined || this.lastDocument === undefined ||
+      this.lastDocument.lineage !== lineage
+    const patch = replace ? undefined : documentPatch(this.lastDocument!, document)
+    const replaceRoot = !replace && patch!.length === 1 && patch![0]!.op === 'replace' && patch![0]!.path.length === 0
+
+    const sentHistory: WorkflowThreadSnapshot<Input>['history'] = history === undefined
+      ? undefined
+      : !this.initialized || this.lastHistory === undefined
+        ? { value: history }
+        : { patch: historyPatch(this.lastHistory, history) }
+
+    let slotRetained = this.retainedInputs.get(slot)
+    const slotInitialized = slotRetained !== undefined
+    if (slotRetained === undefined) {
+      slotRetained = new Map()
+      this.retainedInputs.set(slot, slotRetained)
+    }
+    const input: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(rawInput)) {
+      if (!slotInitialized || !slotRetained.has(key) || !Object.is(slotRetained.get(key), value)) {
+        input[key] = value
+      }
+    }
+    const removedInputKeys: string[] = []
+    for (const key of slotRetained.keys()) {
+      if (!Object.hasOwn(rawInput, key)) removedInputKeys.push(key)
+    }
+    if (history === undefined && slotRetained.has('__hasHistory')) {
+      slotRetained.delete('__hasHistory')
+      removedInputKeys.push('history')
+    }
+
+    const changedSchemas = new Map<string, NodeSchema>()
+    if (keepAllProvidedSchemas) {
+      for (const [type, schema] of schemas) {
+        if (this.sentSchemas.get(type) !== schema) {
+          changedSchemas.set(type, schema)
+          this.sentSchemas.set(type, schema)
+        }
+      }
+    } else {
+      const usedTypes = collectUsedTypes(document, beforeEdit)
+      for (const type of usedTypes) {
+        const schema = schemas.get(type)
+        if (schema !== undefined && this.sentSchemas.get(type) !== schema) {
+          changedSchemas.set(type, schema)
+          this.sentSchemas.set(type, schema)
+        }
+      }
+      for (const [type, schema] of schemas) {
+        if (schema.editorRole !== undefined && this.sentSchemas.get(type) !== schema) {
+          changedSchemas.set(type, schema)
+          this.sentSchemas.set(type, schema)
+        }
+      }
+    }
+    const removedSchemas: string[] = []
+    for (const [type, sent] of [...this.sentSchemas]) {
+      const current = schemas.get(type)
+      if (current !== undefined && current !== sent) {
+        changedSchemas.set(type, current)
+        this.sentSchemas.set(type, current)
+      }
+    }
+
+    const snapshot: WorkflowThreadSnapshot<Input> = {
+      slot,
+      kind,
+      priority,
+      input: input as Partial<Omit<Input, 'document' | 'schemas' | 'beforeEdit' | 'history'>>,
+      ...(beforeEdit === undefined || document === undefined ? {} : { beforeEdit: documentPatch(document, beforeEdit) }),
+      ...(sentHistory === undefined ? {} : { history: sentHistory }),
+      ...(removedInputKeys.length > 0 ? { removedInputKeys } : {}),
+      ...(lineage !== undefined ? { lineage } : {}),
+      document: replace || replaceRoot ? { value: document } : { patch: patch! },
+      schemas: changedSchemas,
+      removedSchemas,
+    }
+    port.postMessage({ id, ...snapshot, ...(answers === undefined ? {} : { answers }) })
+    if (document !== undefined) this.lastDocument = document
+    if (history !== undefined) {
+      this.lastHistory = history
+      slotRetained.set('__hasHistory', true)
+    }
+    for (const key of [...slotRetained.keys()]) {
+      if (key !== '__hasHistory') slotRetained.delete(key)
+    }
+    for (const [key, value] of Object.entries(rawInput)) slotRetained.set(key, value)
+    this.initialized = true
+  }
+}
+
+/**
+ * Persistent receiver inside one open workflow's worker.
+ * Shares one document, one schema table, and one ElaborationMemory across all questions.
+ */
+export class WorkflowThreadReceiver {
+  private lastDocument: WorkflowDocument | undefined
+  private lastHistory: HistorySnapshot | undefined
+  private readonly retainedInputs = new Map<string, Map<string, unknown>>()
+  private schemas: ReadonlyMap<string, NodeSchema> = new Map()
+  private readonly interfaces = new ElaborationMemory()
+
+  activate(input: WorkflowWorkerInput): void {
+    this.interfaces.activate(input.document, input.schemas)
+  }
+
+  receive<Input extends WorkflowWorkerInput>(snapshot: WorkflowThreadSnapshot<Input>): Input {
+    const document = 'value' in snapshot.document
+      ? snapshot.document.value
+      : applyOpsToDocument(this.lastDocument!, snapshot.document.patch)
+    if (document !== undefined) this.lastDocument = document
+
+    let slotRetained = this.retainedInputs.get(snapshot.slot)
+    if (slotRetained === undefined) {
+      slotRetained = new Map()
+      this.retainedInputs.set(snapshot.slot, slotRetained)
+    }
+    let includeHistory = slotRetained.get('__hasHistory') === true
+    if (snapshot.removedInputKeys?.includes('history')) {
+      includeHistory = false
+      slotRetained.delete('__hasHistory')
+    }
+    if (snapshot.history !== undefined) {
+      this.lastHistory = 'value' in snapshot.history
+        ? snapshot.history.value
+        : applyHistoryPatch(this.lastHistory!, snapshot.history.patch)
+      includeHistory = true
+      slotRetained.set('__hasHistory', true)
+    }
+
+    if (snapshot.removedInputKeys !== undefined) {
+      for (const key of snapshot.removedInputKeys) {
+        if (key !== 'history') slotRetained.delete(key)
+      }
+    }
+    for (const [key, value] of Object.entries(snapshot.input)) {
+      slotRetained.set(key, value)
+    }
+
+    let schemas = this.schemas
+    if (snapshot.removedSchemas.length > 0 || snapshot.schemas.size > 0) {
+      const updated = new Map(schemas)
+      for (const type of snapshot.removedSchemas) updated.delete(type)
+      for (const [type, schema] of snapshot.schemas) updated.set(type, schema)
+      schemas = updated
+    }
+    this.schemas = schemas
+
+    const plainInput: Record<string, unknown> = {}
+    for (const [key, value] of slotRetained) {
+      if (key !== '__hasHistory') plainInput[key] = value
+    }
+
+    return {
+      ...plainInput,
+      document,
+      schemas,
+      ...(!includeHistory || this.lastHistory === undefined ? {} : { history: this.lastHistory }),
+      ...(snapshot.beforeEdit === undefined || document === undefined
+        ? {}
+        : { beforeEdit: applyOpsToDocument(document, snapshot.beforeEdit) }),
+    } as unknown as Input
+  }
+}

@@ -228,7 +228,9 @@ import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './e
 import type { RowBox } from './editors/row-placement.js'
 import type { ExecutedImagePreview, SceneOverlayModel } from './scene-overlays.js'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
+import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_OTHER_SCENES } from './workflow-thread.js'
 import { sameExecutionDocument, WorkflowViewWorker } from './workflow-view-worker.js'
+import { usedSchemasForDocument } from './workflow-worker-snapshot.js'
 import { workflowScenes as buildWorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
 import { canRetainCompanionDisplay, displayCompanionSources } from './display-companion-sources.js'
@@ -7303,20 +7305,28 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     let workflowSceneOwner: string | undefined
     let workflowSceneGeneration = 0
     let workflowSceneNonCurrent: { readonly sources: readonly unknown[]; readonly nonCurrentViews: ReadonlyMap<string, unknown>; readonly ready: boolean } | undefined
+    const nonCurrentRequestsByTab = new WeakMap<Tab, { readonly sources: readonly unknown[]; readonly nonCurrentViews: ReadonlyMap<string, unknown>; readonly input: WorkflowScenesInput; readonly signature: string }>()
     let workflowSceneCurrent: { readonly scene: Scene; readonly path: readonly string[] } | undefined
     let publishWorkflowScenes: (() => void) | undefined
     const workflowSceneWorker = new WorkflowViewWorker(
-      () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
-      buildWorkflowScenes, () => untrack(() => publishWorkflowScenes?.()), { receiveResult: receiveWorkflowScenes })
+      () => { throw new Error('Off-screen pictures run on the workflow thread') },
+      buildWorkflowScenes, () => untrack(() => publishWorkflowScenes?.()), {
+        receiveResult: receiveWorkflowScenes,
+        thread: { pool: props.app.workflowThreads, kind: 'scenes', priority: WORKFLOW_PRIORITY_OTHER_SCENES },
+      })
     const [displayedSceneTick, setDisplayedSceneTick] = createSolidSignal(0)
     const displayedSceneWorker = new WorkflowViewWorker(
-      () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
-      buildWorkflowScenes, () => setDisplayedSceneTick((tick) => tick + 1), { immediate: true, receiveResult: receiveWorkflowScenes })
-    let displayedRequest: { readonly sources: readonly unknown[]; readonly input: WorkflowScenesInput; readonly signature: string } | undefined
+      () => { throw new Error('Displayed pictures run on the workflow thread') },
+      buildWorkflowScenes, () => setDisplayedSceneTick((tick) => tick + 1), {
+        immediate: true,
+        receiveResult: receiveWorkflowScenes,
+        thread: { pool: props.app.workflowThreads, kind: 'scenes', priority: WORKFLOW_PRIORITY_DISPLAYED_SCENE },
+      })
+    const displayedRequestsByTab = new WeakMap<Tab, { readonly sources: readonly unknown[]; readonly input: WorkflowScenesInput; readonly signature: string }>()
     let recordedScene: { readonly source: Scene; readonly records: ExecutionState['automaticValues'];
       readonly artifact: ExecutionState['artifact']; readonly pathKey: string; readonly result: Scene } | undefined
     let displayedScenePending = false
-    displayedSceneTypes = (sockets) => displayedSceneWorker.ask('displayed', { sockets }) as ReturnType<NonNullable<typeof displayedSceneTypes>>
+    displayedSceneTypes = (sockets) => displayedSceneWorker.ask('displayed', { sockets }, activeTab()?.store.doc.lineage) as ReturnType<NonNullable<typeof displayedSceneTypes>>
     onCleanup(() => { workflowSceneWorker.dispose(); displayedSceneWorker.dispose() })
 
     // Scene: rebuilt when the tab, graph stack, document, or schemas change.
@@ -7433,12 +7443,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             storedValueProblems(values, id, row, value).some((d) => d.severity !== 'info')
         }
       }
-      const schemas = new Map<string, NodeSchema>()
-      for (const graph of Object.values(doc.graphs)) for (const node of Object.values(graph.nodes)) {
-        if (schemas.has(node.type)) continue
-        const schema = props.app.virtualNodeSchema(node.type) ?? shown?.schemas.get(node.type)
-        if (schema !== undefined) schemas.set(node.type, schema)
-      }
+      const schemas = usedSchemasForDocument(
+        doc,
+        (type) => props.app.virtualNodeSchema(type) ?? shown?.schemas.get(type),
+      )
       // What widget sizes depend on. While it is the same, a worker may keep pictures it built, which ask for no sizes.
       const widgetMeasureKey = `${extensionsGeneration}:${currentExtensionRevision}:${currentLocale}:${props.app.backendForTab(tab).protocol !== 'dinkster'}`
       const built = repositioned ?? (() => {
@@ -7481,12 +7489,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const sources = [tab.store, doc, key, pathKey, currentLocale, shown, extensionsGeneration, currentExtensionRevision,
           seedControllerEnabled, plannerAvailable, recordedAutomatic, countEstimates, countFallback, inputFactsExecution, lookups, lookupGeneration,
           keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined, widgetMeasureKey, waitingForCatalog]
+        let displayedRequest = displayedRequestsByTab.get(tab)
         // Session promotion can replace the store with an identical document.
         // Its pending picture remains valid only when every rendering input agrees.
         if (displayedRequest !== undefined && tab.store !== displayedRequest.sources[0] &&
           sources.every((source, index) => index < 2 || source === displayedRequest!.sources[index]) &&
           jsonSameValue(doc as unknown as Json, displayedRequest.input.document as unknown as Json)) {
           displayedRequest = { ...displayedRequest, sources }
+          displayedRequestsByTab.set(tab, displayedRequest)
         }
         if (displayedRequest === undefined || sources.some((source, index) => source !== displayedRequest!.sources[index])) {
           displayedRequest = { sources, signature: String(++workflowSceneGeneration), input: {
@@ -7506,6 +7516,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               ...(sceneBuildInput.occurrence === undefined ? {} : { occurrence: sceneBuildInput.occurrence }),
             } },
           } }
+          displayedRequestsByTab.set(tab, displayedRequest)
         }
         const snapshot = displayedSceneWorker.snapshot('displayed', displayedRequest.input, displayedRequest.signature, read)
         if (snapshot.pending) return undefined
@@ -7572,26 +7583,49 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       } else if (!sameNonCurrent) {
         const state = { sources: nonCurrentSources, nonCurrentViews, ready: false }
         workflowSceneNonCurrent = state
-        const input = { document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
-          typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
-          schemasPending: reg === undefined, catalogPending: waitingForCatalog,
-          recordedInputFacts: inputFactsExecution?.artifact !== undefined,
-          recordedOutputs: inputFactsExecution?.outputs, lookupGeneration, widgetMeasureKey,
-          current: { graphId, path }, live: lookupBackend !== undefined }
-        const signature = String(++workflowSceneGeneration)
-        workflowSceneWorker.snapshot('workflow', input, signature, read)
-        publishWorkflowScenes = () => {
-          if (workflowSceneNonCurrent !== state) return
-          const snapshot = workflowSceneWorker.snapshot('workflow', input, signature, read)
-          const currentTab = activeTab()
-          // Tab metadata can change while its store and scene inputs stay current.
-          if (snapshot.pending || snapshot.result === undefined || currentTab?.store !== tab.store ||
-              !sameExecutionDocument(currentTab.store.doc, doc)) return
+        let remembered = nonCurrentRequestsByTab.get(tab)
+        const matchesRemembered = remembered !== undefined &&
+          nonCurrentSources.every((source, index) => source === remembered!.sources[index]) &&
+          nonCurrentViews.size === remembered.nonCurrentViews.size &&
+          [...nonCurrentViews].every(([id, view]) => remembered!.nonCurrentViews.get(id) === view)
+        if (!matchesRemembered) {
+          remembered = {
+            sources: nonCurrentSources,
+            nonCurrentViews,
+            input: {
+              document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
+              typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
+              schemasPending: reg === undefined, catalogPending: waitingForCatalog,
+              recordedInputFacts: inputFactsExecution?.artifact !== undefined,
+              recordedOutputs: inputFactsExecution?.outputs, lookupGeneration, widgetMeasureKey,
+              current: { graphId, path }, live: lookupBackend !== undefined,
+            },
+            signature: String(++workflowSceneGeneration),
+          }
+          nonCurrentRequestsByTab.set(tab, remembered)
+        }
+        const { input, signature } = remembered!
+        const initial = workflowSceneWorker.snapshot('workflow', input, signature, read)
+        if (!initial.pending && initial.result !== undefined) {
           state.ready = true
-          const current = workflowSceneCurrent ?? { scene: built, path }
-          workflowScenes = [current, ...snapshot.result.filter((entry) =>
-            entry.scene.graphId !== current.scene.graphId || JSON.stringify(entry.path) !== JSON.stringify(current.path))]
-          if (!refreshSceneDiagnostics(currentTab)) refreshOverlaysForOtherScenes(currentTab)
+          publishWorkflowScenes = undefined
+          workflowScenes = [workflowSceneCurrent, ...initial.result.filter((entry) =>
+            entry.scene.graphId !== workflowSceneCurrent!.scene.graphId || JSON.stringify(entry.path) !== JSON.stringify(workflowSceneCurrent!.path))]
+          if (!refreshSceneDiagnostics(tab)) refreshOverlaysForOtherScenes(tab)
+        } else {
+          publishWorkflowScenes = () => {
+            if (workflowSceneNonCurrent !== state) return
+            const snapshot = workflowSceneWorker.snapshot('workflow', input, signature, read)
+            const currentTab = activeTab()
+            // Tab metadata can change while its store and scene inputs stay current.
+            if (snapshot.pending || snapshot.result === undefined || currentTab?.store !== tab.store ||
+                !sameExecutionDocument(currentTab.store.doc, doc)) return
+            state.ready = true
+            const current = workflowSceneCurrent ?? { scene: built, path }
+            workflowScenes = [current, ...snapshot.result.filter((entry) =>
+              entry.scene.graphId !== current.scene.graphId || JSON.stringify(entry.path) !== JSON.stringify(current.path))]
+            if (!refreshSceneDiagnostics(currentTab)) refreshOverlaysForOtherScenes(currentTab)
+          }
         }
       }
       const graphView = doc.view.graphs[graphId]
