@@ -22,7 +22,7 @@
  */
 import type { FetchLike } from './connection-contract.js'
 import { parseEngineNotReady, parseSupervisorStatus } from './supervisor.js'
-import { requestFetch, requestFailureReason } from './request-failure.js'
+import { fetchRequest, requestFetch, requestFailureReason } from './request-failure.js'
 
 export type BackendDiscovery =
   | { readonly kind: 'dinkster'; readonly supervised: boolean }
@@ -83,7 +83,7 @@ export async function discoverBackend(
   baseUrl: string,
   options: DiscoveryOptions = {},
 ): Promise<BackendDiscovery> {
-  const fetchFn = requestFetch(options.fetchFn ?? ((url: string, init?: RequestInit) => fetch(url, init)))
+  const fetchFn = options.fetchFn === undefined ? fetchRequest : requestFetch(options.fetchFn)
   const timeoutMs = options.timeoutMs ?? 4000
   const base = baseUrl.replace(/\/+$/, '')
   let sawServer = false

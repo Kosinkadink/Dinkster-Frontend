@@ -9,12 +9,11 @@ import {
   ProductSwitch,
   createPageLoad, retainedPageRead,
 } from '@dinkster/ui'
-import { requestFailure, requestFetch } from '@dinkster/client'
+import { fetchRequest, requestFailure } from '@dinkster/client'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
 import type { createInstallationJobs, DevelopmentSource, InstallationRefusal } from './InstallationRestore.js'
 
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
 interface SourceChoice { readonly location: string; readonly version: string; readonly live: boolean }
 const emptySource = (): SourceChoice => ({ location: '', version: '', live: false })
 const sourceKind = (location: string) => /^(?:[a-z][a-z0-9+.-]*:\/\/|[^\s/\\]+@[^\s/\\]+:)/iu.test(location.trim()) ? 'git' : 'folder'

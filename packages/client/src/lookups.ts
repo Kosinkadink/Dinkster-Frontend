@@ -11,6 +11,7 @@
  */
 
 import { valueFromWire } from './pack-functions.js'
+import { fetchRequest } from './request-failure.js'
 
 export const LOOKUPS_PATH = '/api/lookups'
 export const LOOKUP_ANSWER_MAX_BYTES = 1024 * 1024
@@ -181,7 +182,7 @@ export const isLookupOptions = (answer: unknown): answer is readonly unknown[] =
 const aborted = (): DOMException => new DOMException('lookup request aborted', 'AbortError')
 
 export function createLookupClient(config: LookupClientConfig): LookupClient {
-  const fetchFn = config.fetchFn ?? ((url: string, init?: RequestInit) => fetch(url, init))
+  const fetchFn = config.fetchFn ?? fetchRequest
   let partition: LookupPartition = { backend: config.baseUrl, epoch: undefined, principal: 0 }
   let kept = new Map<string, Kept>()
   const nodeQueues = new Map<string, Promise<unknown>>()

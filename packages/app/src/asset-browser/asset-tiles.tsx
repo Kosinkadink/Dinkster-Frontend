@@ -8,6 +8,7 @@
 
 import { children, createEffect, createSignal, Match, onCleanup, Show, Switch, type JSX } from 'solid-js'
 import { formatByteSize, type CollectionEntry } from '@dinkster/core'
+import { fetchRequest } from '@dinkster/client'
 import { LOADING_DELAY_MS, ProductImage } from '@dinkster/ui'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import Box from 'lucide-solid/icons/box'
@@ -127,7 +128,7 @@ async function loadPreview(entry: CollectionEntry, family: AssetFamily, assetUrl
   if (family === 'model3d' && entry.thumbRender !== undefined) return { picture: await entry.thumbRender(signal) }
   if (digest === undefined || (item?.availability !== undefined && item.availability !== 'available')) return {}
   if (family === 'image' || family === 'video' || family === 'audio') {
-    const response = await fetch(`${assetUrl(digest)}/thumbnail`, { signal })
+    const response = await fetchRequest(`${assetUrl(digest)}/thumbnail`, { signal })
     if (!response.ok) throw new Error(`Thumbnail request failed (${response.status})`)
     const duration = Number(response.headers.get('Duration') ?? Number.NaN)
     if (family === 'audio') {
@@ -145,7 +146,7 @@ async function loadPreview(entry: CollectionEntry, family: AssetFamily, assetUrl
   if (family === 'text') {
     // Streamed, so a large file is counted without holding it: only the
     // first lines are kept as text.
-    const response = await fetch(assetUrl(digest), { signal })
+    const response = await fetchRequest(assetUrl(digest), { signal })
     if (!response.ok || response.body === null) throw new Error(`Text request failed (${response.status})`)
     const reader = response.body.getReader()
     const decoder = new TextDecoder()

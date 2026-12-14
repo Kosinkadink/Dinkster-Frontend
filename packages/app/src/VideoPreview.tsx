@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import { containRect, type NodePreview } from '@dinkster/canvas'
+import { fetchRequest } from '@dinkster/client'
 import { CanvasItemStrip, formatMediaClock, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -138,7 +139,7 @@ export function VideoPreview(props: {
     setBusy(true)
     void (async () => {
       try {
-        const response = await fetch(fallback, { signal: controller.signal })
+        const response = await fetchRequest(fallback, { signal: controller.signal })
         if (!response.ok) throw new Error('Video rendition unavailable')
         const blob = await response.blob()
         if (controller.signal.aborted) return

@@ -188,15 +188,11 @@ export function StorageFolders(props: {
     JSON.stringify(['storage-models', principal()()]), () => readModels(), (answer) => answer !== undefined))
   const removalsRead = createMemo(() => retainedPageRead(props.connection,
     JSON.stringify(['storage-removals', principal()()]), () => readRemovals(), (answer) => answer !== undefined))
-  const [documentVisible, setDocumentVisible] = createSignal(document.visibilityState !== 'hidden')
-  const visibilityChanged = () => setDocumentVisible(document.visibilityState !== 'hidden')
-  document.addEventListener('visibilitychange', visibilityChanged)
   let disposed = false
   onCleanup(() => {
     disposed = true
-    document.removeEventListener('visibilitychange', visibilityChanged)
   })
-  const visible = () => !disposed && props.visible !== false && documentVisible()
+  const visible = () => !disposed && props.visible !== false
   let loading: Promise<void> | undefined
   let refreshPending = false
   const load = (): Promise<void> => {
@@ -241,7 +237,7 @@ export function StorageFolders(props: {
     onCleanup(() => { generation++; cancelReads(); clearDrawnOrder() })
     untrack(() => { void load() })
   })
-  createEffect(on(visible, (shown) => { if (shown) void load() }, { defer: true }))
+  createEffect(on(() => props.visible !== false, (shown) => { if (shown) void load() }, { defer: true }))
   createEffect(() => {
     const request = props.focus
     if (request === undefined) return

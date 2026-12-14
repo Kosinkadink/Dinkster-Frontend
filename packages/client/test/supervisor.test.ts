@@ -6,25 +6,21 @@
  */
 import { describe, expect, it } from 'vitest'
 import { asConnectionId } from '@dinkster/core'
-import { DinksterConnection, EngineNotReadyError, fetchSupervisorEngineLog, noEngineOpen, parseSupervisorStatus, probeSupervisorStatus, restartSupervisorEngine, type FetchLike } from '../src/index.js'
+import { classifySupervisorError, classifySupervisorResponse, DinksterConnection, EngineNotReadyError, fetchSupervisorEngineLog, noEngineOpen, parseSupervisorStatus, RequestFailure, restartSupervisorEngine, type FetchLike } from '../src/index.js'
 
 const jsonResponse = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-describe('probeSupervisorStatus', () => {
+describe('classifySupervisorResponse', () => {
 
   it('reports absent on 404 (standalone dinkster-serve)', async () => {
-    const probe = await probeSupervisorStatus('http://test', async () =>
-      jsonResponse(404, { error: 'not found' }),
-    )
+    const probe = await classifySupervisorResponse(jsonResponse(404, { error: 'not found' }))
     expect(probe).toEqual({ kind: 'absent' })
   })
 
   it('FR-1 a transient server failure is unreachable, never absent (the poll must not stop)', async () => {
     for (const status of [500, 503, 401]) {
-      const probe = await probeSupervisorStatus('http://test', async () =>
-        jsonResponse(status, { error: 'broken' }),
-      )
+      const probe = await classifySupervisorResponse(jsonResponse(status, { error: 'broken' }))
       expect(probe).toEqual({
         kind: 'unreachable',
         error: status === 401 ? 'You do not have access.' : 'The engine reported an error.',
@@ -32,10 +28,8 @@ describe('probeSupervisorStatus', () => {
     }
   })
 
-  it('reports unreachable on a network failure', async () => {
-    const probe = await probeSupervisorStatus('http://test', async () => {
-      throw new Error('ECONNREFUSED')
-    })
+  it('reports unreachable on a network failure', () => {
+    const probe = classifySupervisorError(new RequestFailure('GET', '/supervisor/status', undefined, undefined, { cause: new Error('ECONNREFUSED') }))
     expect(probe).toEqual({ kind: 'unreachable', error: 'The engine did not answer.' })
   })
 })
@@ -142,14 +136,14 @@ describe('project startup behind a pre-ready supervisor', () => {
   })
 
   it('parses additive libraryPause values and preserves coded library request failures', async () => {
-    const updating = await probeSupervisorStatus('http://test', async () =>
+    const updating = await classifySupervisorResponse(
       jsonResponse(200, { protocol: 1, role: 'home', state: 'starting', detail: 'Updating library...', libraryPause: 'updating' }),
     )
     expect(updating).toEqual({
       kind: 'status',
       status: { protocol: 1, role: 'home', state: 'starting', detail: 'Updating library...', libraryPause: 'updating' },
     })
-    const moving = await probeSupervisorStatus('http://test', async () =>
+    const moving = await classifySupervisorResponse(
       jsonResponse(200, { protocol: 1, role: 'home', state: 'stopped', libraryPause: 'moving' }),
     )
     expect(moving).toEqual({

@@ -9,7 +9,7 @@
  */
 
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Index, Switch, Match, untrack, type JSX } from 'solid-js'
-import { classifyLibraryChange, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from '@dinkster/client'
+import { classifyLibraryChange, fetchRequest, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from '@dinkster/client'
 import {
   autoSpecialization,
   frameCrossing,
@@ -11604,7 +11604,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     return () => { for (const stop of stops) stop() }
                   } }),
                 resolvePlayback: async (signal: AbortSignal) => {
-                  const response = await fetch(renditionUrl, { signal })
+                  const response = await fetchRequest(renditionUrl, { signal })
                   if (!response.ok) throw new Error(`Incoming video request failed (${response.status})`)
                   const blob = await response.blob()
                   signal.throwIfAborted()

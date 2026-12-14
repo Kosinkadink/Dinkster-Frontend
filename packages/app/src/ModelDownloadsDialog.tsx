@@ -96,14 +96,6 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
         untrack(() => { void props.request.reviewModel?.(index) })
     }
   })
-  const refreshAccess = () => {
-    for (const [index, row] of models().entries()) {
-      if (row.plan?.status === 'provider-grant-required' || row.plan?.status === 'civitai-access-required')
-        void props.request.reviewModel?.(index)
-    }
-  }
-  window.addEventListener('focus', refreshAccess)
-  onCleanup(() => window.removeEventListener('focus', refreshAccess))
   const details = (key: string): JSX.Element => {
     if (!panels.has(key)) panels.set(key, createRoot((dispose) => {
       disposePanels.push(dispose)

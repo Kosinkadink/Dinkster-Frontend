@@ -13,7 +13,7 @@ import { StatusBar } from './StatusBar.js'
 import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, diag, documentIdentityOf, documentResolver, executionKey, exposedParameters, exposedPreviews, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState, ExecutionStatus, LibraryProject } from '@dinkster/client'
-import { RequestFailure } from '@dinkster/client'
+import { fetchRequest, RequestFailure } from '@dinkster/client'
 import { ProjectImportDialog, readImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
@@ -3067,9 +3067,8 @@ export function App(props: {
     }
     const unsubscribe = app.connection.onLibraryChanged(check)
     const resumed = app.connection.status.subscribe((status) => { if (status === 'connected') check() })
-    window.addEventListener('focus', check)
     check()
-    onCleanup(() => { controller.abort(); unsubscribe(); resumed(); window.removeEventListener('focus', check) })
+    onCleanup(() => { controller.abort(); unsubscribe(); resumed() })
   })
   // The name is read again when a modal closes, since the Projects dialog renames projects.
   createEffect(() => {
@@ -4181,7 +4180,7 @@ async function openSavedFile(url: string, mediaType: string): Promise<void> {
   if (tab === null) return
   tab.opener = null
   try {
-    const response = await fetch(url)
+    const response = await fetchRequest(url)
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const blob = new Blob([await response.arrayBuffer()], { type: mediaType })
     const objectUrl = URL.createObjectURL(blob)

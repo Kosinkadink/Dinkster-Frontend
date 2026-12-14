@@ -28,7 +28,7 @@ import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } fr
 import {
   buildDinksterRegistry,
   DinksterConnection,
-  requestFetch,
+  fetchRequest,
   requestFailure,
   uuidv4,
   type AssetAvailability,
@@ -86,7 +86,7 @@ import { ActivityBarButton, IconBar, ShellTooltip, windowBarPlatform } from '../
 import { attachDomTooltips, TooltipController, type DomTooltipTarget } from '../tooltips.js'
 import { useSignal } from '../solid-adapter.js'
 import { clearProjectBrowserState, DEFAULT_PROJECT_ID } from '../projects.js'
-import { readProjectInstallation, urlForView } from '../shell-route.js'
+import { readProjectInstallation, readSupervisorStatusRecord, urlForView } from '../shell-route.js'
 import { desktopBridge } from '../desktop-bridge.js'
 import { ProjectAccountLink } from '../ProjectAccountLink.js'
 import { engineProjectsRead } from '../engine-reads.js'
@@ -109,8 +109,6 @@ import { isLibraryPauseErrorText, type HomeRecovery } from '../home-recovery.js'
 import Pencil from 'lucide-solid/icons/pencil'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import ScrollText from 'lucide-solid/icons/scroll-text'
-
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
 /** An installation a project can run on. */
 export interface PageInstallation {
@@ -307,9 +305,7 @@ export function processSource(connection: DinksterConnection = processConnection
     },
     async installations() {
       const [status, rows] = await Promise.all([
-        fetchRequest('/supervisor/status', { cache: 'no-store' })
-          .then((response) => (response.ok ? response.json() : {}))
-          .catch(() => ({})),
+        readSupervisorStatusRecord().catch(() => ({})),
         // A list the process cannot give fails the read, so the page never takes it for "no installations".
         fetchRequest('/supervisor/installations', { cache: 'no-store' }).then(async (response) => {
           if (!response.ok) throw await requestFailure(response)
@@ -654,16 +650,13 @@ export function ProjectsView(props: {
   createEffect(on(() => props.shell.recovery?.revision(), () => { void rereadPage() }, { defer: true }))
   const firstRun = () => installations()?.all.length === 0 || installations()?.settingUp === true
   onMount(() => {
-    const reread = () => {
-      void rereadPage()
-    }
     const storage = (event: StorageEvent) => {
-      if (event.key === null || /\.openTabs(?:Candidate\.|DocumentCandidate\.|$)/u.test(event.key)) reread()
+      if (event.key === null || /\.openTabs(?:Candidate\.|DocumentCandidate\.|$)/u.test(event.key)) {
+        void unsavedPage.load(unsavedRead(), { loading: false })
+      }
     }
-    globalThis.addEventListener('focus', reread)
     globalThis.addEventListener('storage', storage)
     onCleanup(() => {
-      globalThis.removeEventListener('focus', reread)
       globalThis.removeEventListener('storage', storage)
     })
   })
@@ -823,11 +816,9 @@ export function ProjectsView(props: {
     const definitionsPage = detailPage('definitions', (current, id) => current.definitions(id), 'projects.workflows.unreadable')
     const needsPage = detailPage('needs', (current, id) => current.needs(id), 'projects.facts.packsFailed')
     const bindingPage = detailPage('installation', (current, id) => current.projectInstallation(id), 'projects.facts.installationsReadFailed')
-    onMount(() => {
-      const refresh = () => { for (const work of refreshers) void work() }
-      globalThis.addEventListener('focus', refresh)
-      onCleanup(() => globalThis.removeEventListener('focus', refresh))
-    })
+    createEffect(on(() => props.shell.recovery?.revision(), () => {
+      for (const work of refreshers) void work()
+    }, { defer: true }))
     const workflows = () => workflowPage.value()
     const outputs = () => outputPage.value()
     const usage = () => usagePage.value()?.usage
@@ -1214,11 +1205,9 @@ export function ProjectsView(props: {
     return catalog
   }
   void refreshTemplates()
-  onMount(() => {
-    const refresh = () => { void refreshTemplates() }
-    window.addEventListener('focus', refresh)
-    onCleanup(() => window.removeEventListener('focus', refresh))
-  })
+  createEffect(on(() => [readIdentity()(), props.shell.recovery?.revision()], () => {
+    void refreshTemplates()
+  }, { defer: true }))
   let workflowInput!: HTMLInputElement
   const creationLocked = () => creating() || readingWorkflow() || choosingFolder() || creationAttempt() !== undefined
   const filesFolder = () => {

@@ -30,7 +30,11 @@ function installationFactsReply(input: unknown): Response | undefined {
     : undefined
 }
 
+const testRevision = createCoreSignal(0)
+const bumpRevision = () => testRevision.update((value) => value + 1)
+
 beforeEach(() => {
+  testRevision.set(0)
   vi.stubGlobal('fetch', vi.fn(async (url: string) => installationFactsReply(url) ?? (url.includes('/sandbox/readiness')
     ? Response.json({ sandboxPacks: false, available: true, detail: '' })
     : new Response(JSON.stringify(url.includes('/supervisor/folders/places')
@@ -113,6 +117,7 @@ it.each(['projects', 'installations'] as const)('shows saved installation names 
 function source(projects: readonly LibraryProject[]): ProjectsSource {
   const bindings = new Map<string, string>()
   return {
+    readRevision: testRevision,
     listProjects: async () => projects,
     unsavedWorkflows: async () => new Map(),
     registerProject: async (id, name) => project(id, name, new Date(NOW).toISOString()),
@@ -211,7 +216,7 @@ it('shows recorded history newest first and keeps current generations, imports a
     }
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   }))
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
   await settle()
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
@@ -247,19 +252,19 @@ it('shows recorded history newest first and keeps current generations, imports a
   expect(document.body.textContent).not.toContain('History')
   expect(document.body.textContent).not.toContain('Recorded history cannot be read')
   unavailable = true
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation history')
   expect(document.body.textContent).not.toContain('Recorded history cannot be read')
   expect(document.body.textContent).not.toContain('No recorded installation history')
   unavailable = false
   empty = false
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   const unchangedHistory = items().find((row) => row.textContent?.includes('Restored to 0.3.0'))
   expect(unchangedHistory).toBeDefined()
   nightlyHistory.history[1]!.reason = 'rollback'
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(history().textContent).toContain('Restored to 0.3.0')
   expect(history().textContent).toContain('Restored previous version 0.2.0')
@@ -284,12 +289,12 @@ it('opens only the selected installation folder when supported and keeps failure
     }
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   }))
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], openFolder: supported }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable, nightly], openFolder: supported }) }} />, document.body)
   const action = () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Show in folder')
   await settle()
   expect(action()).toBeUndefined()
   supported = true
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   action()!.click()
   expect(action()).toBeUndefined()
@@ -318,7 +323,7 @@ it('opens only the selected installation folder when supported and keeps failure
   document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
   expect(document.querySelector('[role="alert"]')).toBeNull()
   supported = false
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(action()).toBeUndefined()
   unsubscribe()
@@ -371,7 +376,7 @@ it('keeps recorded facts with their selected installation through late replies, 
     }
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   }))
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({
     all: [stable, nightly], open: stable, engine: 'ready',
   }) }} />, document.body)
   await settle()
@@ -400,7 +405,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   const retainedFacts = facts()
   let release!: () => void
   heldReads = new Promise<void>((resolve) => { release = resolve })
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(summary().textContent).toContain('used by 23 projects')
   expect(facts().textContent).toContain('3 GB')
@@ -429,7 +434,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('0 B')
   expect(summary().textContent).toContain('Runningused by 0 projects')
   heldReads = new Promise<void>((resolve) => { release = resolve })
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(summary().textContent).toContain('used by 0 projects')
   expect(facts().textContent).toContain('0 B')
@@ -451,17 +456,17 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('No selected build')
   expect(facts().textContent).not.toContain('0.3.7')
   noBuild = false
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(facts().textContent).toContain('0.3.7')
   size = null
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(facts().textContent).toContain('Not known')
   expect(facts().textContent).not.toContain('17 B')
   expect(facts().textContent).not.toContain('0 B')
   sizeUnavailable = true
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not measure')
   expect(facts().querySelector('[role="alert"]')?.textContent).toContain('Could not measure')
@@ -479,12 +484,12 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('2 GB')
   expect(document.body.textContent).not.toContain('Allocation cannot be measured')
   count = null
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(summary().querySelector('p')?.textContent).toBe('Stopped')
   expect(summary().textContent).not.toContain('used by 0 projects')
   usageUnavailable = true
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read usage')
   expect(document.querySelector('[role="alert"]')?.textContent).not.toContain('Project library cannot be read')
@@ -505,7 +510,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(summary().querySelector('[aria-label="Retry"]')).toBeNull()
   usageUnavailable = true
   usageDenied = true
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('No access to usage')
   expect(summary().querySelector('[role="alert"]')?.textContent).toContain('No access to usage')
@@ -513,7 +518,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(summary().textContent).toContain('used by 1 project')
   expect(facts().textContent).toContain('2 GB')
   sizeUnavailable = true
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(facts().textContent).toContain('2 GB')
   expect(facts().querySelector('[role="alert"]')?.textContent).toBe('No access')
@@ -559,7 +564,7 @@ it('does not invent stopped status when the installation list is readable but en
 
 it('offers setup only after a failed installations read recovers to a known empty list', async () => {
   let unavailable = true
-  const dispose = render(() => <InstallationsView source={{ installations: async () => {
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => {
     if (unavailable) throw new Error('Registry is unavailable')
     return { all: [] }
   } }} />, document.body)
@@ -574,7 +579,7 @@ it('offers setup only after a failed installations read recovers to a known empt
   expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('No installations yet')
   expect(document.querySelector('.dinkster-projects-detail')?.textContent).not.toContain('No installation yet')
   unavailable = true
-  window.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Registry is unavailable')
   expect(document.body.textContent).not.toContain('No installations yet')
@@ -677,7 +682,7 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
       ? { sandboxPacks: saved.get(root), available, detail }
       : { available: true, packs: [] })
   }))
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
   await settle()
   const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"]')!
   expect(toggle()).toBeNull()
@@ -774,7 +779,7 @@ it.each([
       ? { sandboxPacks, available, detail: 'Windows sandbox is missing; Repair Windows.', platform, mechanism, status }
       : { available: true, packs: [] })
   }))
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   await settle()
   expect(document.body.textContent?.includes('On Windows the sandbox limits files and internet.')).toBe(expected === 'limits')
   expect(document.body.textContent?.includes('This Windows cannot sandbox packs. An installation in WSL2 can.')).toBe(expected === 'wsl' || expected === 'unavailable')
@@ -830,7 +835,7 @@ it('shows pack requests and edits all internet addresses with provenance and fie
       { pack: 'Unreadable', graphicsCard: { requested: null, granted: null }, internetAddresses: null },
     ] })
   }))
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   await settle()
   const table = document.querySelector('table')!
   expect([...table.querySelectorAll('tbody tr')].map((row) => row.textContent)).toEqual([
@@ -924,7 +929,7 @@ it('does not turn unavailable pack metadata into an empty installed pack list', 
       ? Response.json({ error: 'pack-metadata-unavailable', message: 'Snapshot cannot report pack requests' }, { status: 503 })
       : Response.json({ available: true, packs: [] })
   }))
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read pack requests')
   expect(document.body.textContent).not.toContain('Snapshot cannot report pack requests')
@@ -1334,23 +1339,23 @@ it('offers the planned channel update beside its version and submits only that r
     }
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   try {
     await vi.advanceTimersByTimeAsync(0)
     expect(button('Update to 0.0.19')).toBeDefined()
     expect(posts).toBe(0)
     release = 'channel-release'
     baseId = 'channel-base'
-    window.dispatchEvent(new Event('focus'))
+    bumpRevision()
     await vi.advanceTimersByTimeAsync(0)
     expect(button('Update to 0.0.19')).toBeUndefined()
     baseId = 'installed-base'
     unavailable = true
-    window.dispatchEvent(new Event('focus'))
+    bumpRevision()
     await vi.advanceTimersByTimeAsync(0)
     expect(button('Update to 0.0.19')).toBeUndefined()
     unavailable = false
-    window.dispatchEvent(new Event('focus'))
+    bumpRevision()
     await vi.advanceTimersByTimeAsync(0)
     const update = button('Update to 0.0.19')!
     changedOffer = true
@@ -1423,7 +1428,7 @@ it('keeps the chosen installation, starting contents and one project identity ac
   expect(installation.textContent).toBe('Nightly - this computer')
   expect(document.querySelector<HTMLInputElement>('input[type="radio"][value="empty"]')!.disabled).toBe(true)
   installationsUnavailable = true
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(document.querySelector('#new-project-runs-on')!.textContent).toBe('Nightly - this computer')
   const copyLabel = [...document.querySelectorAll('label')].find((label) => label.htmlFor && label.textContent === 'Copy of a project')!
@@ -1443,7 +1448,7 @@ it('keeps the chosen installation, starting contents and one project identity ac
   expect(await data.projectInstallation(saved!.id)).toBe(nightly.root)
   expect(localStorage.getItem(`dinkster.p.${saved!.id}.projectsPage.runsOn`)).toBeNull()
   installationsUnavailable = false
-  globalThis.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!.click()
   expect(opened).toHaveBeenCalledWith(saved!.id, nightly, 'My revised film')
@@ -1786,12 +1791,12 @@ it('offers setup for each selected project and offers Open only after setup comp
   }
   found = [stable]
   settingUp = true
-  window.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(button('Set up Dinkster')).not.toBeUndefined()
   expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
   settingUp = false
-  window.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
   document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!.click()
@@ -1822,7 +1827,7 @@ it.each([
   expect(counted).not.toHaveBeenCalled()
   found = [stable]
   settingUp = false
-  window.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
   expect(counted).toHaveBeenLastCalledWith(0)
@@ -1965,7 +1970,7 @@ it('keeps failed, empty and deleted-only project lists distinct without a detail
   expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('No projects yet')
   expect(document.querySelector('.dinkster-projects-detail')?.textContent?.trim()).toBe('')
   records = [{ ...projects[0]!, deleted: true }]
-  window.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(document.body.textContent).not.toContain('Deleted projects')
   expect(document.body.textContent).toContain('No projects yet')
@@ -2007,7 +2012,7 @@ it('keeps selection working when the process cannot list workflows or outputs', 
   expect(document.body.textContent).toContain('No workflows yet')
   expect(document.body.textContent).toContain('No outputs yet')
   unavailable = true
-  window.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(document.body.textContent).toContain('Could not load workflows')
   expect(document.body.textContent).toContain('Could not load outputs')
@@ -2082,7 +2087,7 @@ it('draws a workflow tile from its saved document, and keeps the icon for one it
   expect(tile('Unreadable').querySelector('canvas')).toBeNull()
   expect(tile('Unreadable').querySelector('.dinkster-tile-empty svg')).not.toBeNull()
   failed = true
-  window.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   expect(tile('Readable').querySelector('canvas')).not.toBeNull()
   const section = tile('Readable').closest('.dinkster-project-section')!
@@ -2168,7 +2173,7 @@ it('revokes a pending template choice when the feature turns off without creatin
   button('Use template')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   expect(document.querySelector('[data-testid="project-template-picker"]')).not.toBeNull()
   enabled = false
-  window.dispatchEvent(new Event('focus'))
+  bumpRevision()
   await settle()
   complete(loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'revoked', root: 'g0',
     graphs: { g0: { id: 'g0', name: 'Root', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 0 } },
@@ -2314,7 +2319,7 @@ it.each(['found', 'unconfirmed'] as const)('restores only the shown replacement 
     if (url.pathname.endsWith('/facts') && root === stable.root) return Response.json({ host: { kind: 'local' }, build: { version: restored ? '1.7-restored' : '2.0', variant: 'linux-cpu', label: 'CPU only' } })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
   try {
     await vi.advanceTimersByTimeAsync(0)
     button('Restore')!.click()
@@ -2400,7 +2405,7 @@ it('names each changed piece and restores the replacement chosen where the repla
     ] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   const rows = () => [...document.querySelectorAll('dialog tbody tr')].map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent))
   try {
     await settle(); button('Restore')!.click(); await settle()
@@ -2444,7 +2449,7 @@ it('shows one message at a time: a failed or empty check, then what a restore do
     ] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   const dialog = () => document.querySelector('dialog')!
   const messages = () => [...dialog().querySelectorAll('[role="alert"], [role="status"]')].map((element) => element.textContent)
   const table = () => [...dialog().querySelectorAll('tbody td')].map((cell) => cell.textContent)
@@ -2540,7 +2545,7 @@ it.each([
   const selections = () => [...document.querySelectorAll<HTMLElement>('[data-project-selection]')]
   const menu = () => document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
   const item = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.textContent === name)!
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
   try {
     await vi.advanceTimersByTimeAsync(0)
     menu(); item(label).click()
@@ -2605,7 +2610,7 @@ it('checks Move destinations before starting and follows the original row throug
     if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({
     all: relocated ? [nightly, { ...stable, root: destination }] : [stable, nightly], engine: 'stopped',
   }) }} />, document.body)
   try {
@@ -2645,7 +2650,7 @@ it('checks Move destinations before starting and follows the original row throug
     expect(rows()[0]!.textContent).toContain('Cancelling move')
     rows()[0]!.click(); await vi.advanceTimersByTimeAsync(0)
     relocated = true
-    globalThis.dispatchEvent(new Event('focus'))
+    bumpRevision()
     await vi.advanceTimersByTimeAsync(0)
     job = { ...job, state: 'completed', installation: { root: destination, engine: 'main' } }
     await vi.advanceTimersByTimeAsync(750)
@@ -2775,7 +2780,7 @@ it('builds development sources from structured inputs and keeps plan and start r
     if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
   try {
     await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
@@ -2855,7 +2860,7 @@ it('ignores stale Git refs without losing typed commits or changing the released
     if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   try {
     await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
@@ -2887,7 +2892,7 @@ it('offers only the available native Move picker and appends the installation na
   const capabilities = new Promise<{ nativeFolderChoice: boolean }>((resolve) => { finishCapabilities = resolve })
   let parent: string | undefined
   vi.stubGlobal('dinksterDesktop', { fileCapabilities: () => capabilities, chooseDirectory: async () => parent })
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   try {
     await settle()
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
@@ -2916,7 +2921,7 @@ it('uses browser folder choices as Move parents and exact development sources wi
     if (url.pathname.endsWith('/folders')) return Response.json({ path: url.searchParams.get('path') || '/work', parent: '/', folders: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   const menu = async (label: string) => {
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === label)!.click()
@@ -2992,7 +2997,7 @@ it('reviews maintenance again after rejection but discovers a lost start without
     action.click()
     return action
   }
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ readRevision: testRevision, installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   try {
     await vi.advanceTimersByTimeAsync(0)
     check(); await vi.advanceTimersByTimeAsync(0)

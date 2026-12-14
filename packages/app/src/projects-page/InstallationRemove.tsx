@@ -3,15 +3,13 @@ import Trash2 from 'lucide-solid/icons/trash-2'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Eye from 'lucide-solid/icons/eye'
 import { formatByteSize } from '@dinkster/core'
-import { requestFailure, requestFetch } from '@dinkster/client'
+import { fetchRequest, requestFailure } from '@dinkster/client'
 import {
   createPageLoad, ProductButton, ProductDialog, ProductErrorBanner,
   ProductPageLoad, ProductPanel, ProductPath, ProductProjectSection,
 } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
 import type { createInstallationJobs, InstallationRefusal } from './InstallationRestore.js'
-
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
 interface RemovalPlan {
   readonly id: string

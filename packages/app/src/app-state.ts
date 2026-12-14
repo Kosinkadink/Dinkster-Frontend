@@ -219,7 +219,6 @@ import {
   discoverBackend,
   hydrateDinksterTerminalExecution,
   noEngineOpen,
-  probeSupervisorStatus,
   reconcileDinksterExecutions,
   restartSupervisorEngine,
   requestWithDeadline,
@@ -318,7 +317,8 @@ import { problemWireRemoval } from './problem-box.js'
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from './list-input-repairs.js'
 import { extractInvocation, importedRepeatGeometry, repeatExtractInvocation } from './subgraph-lifecycle.js'
 import { ShellLayout } from './shell-layout.js'
-import { pollSupervisor } from './supervisor-poll.js'
+import { setSupervisorSocketOpen, subscribeSupervisorStatus } from './shell-route.js'
+import { applySupervisorProbe } from './supervisor-poll.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from './settings.js'
 import { createActionHost, type ButtonPlace } from './button-presses.js'
 import { ProblemFixes, problemFixKey } from './problem-fixes.js'
@@ -11982,27 +11982,40 @@ export class AppState {
    */
   private superviseBackend(backend: Backend & { protocol: 'dinkster' }): void {
     this.supervisorPolls.get(backend.id)?.()
-    const cancel = pollSupervisor({
-      probe: () => probeSupervisorStatus(backend.baseUrl, globalThis.fetch),
-      connected: () => backend.connection.status.get() === 'connected',
-      get: () => backend.supervisor.get(),
-      set: (status) => backend.supervisor.set(status),
-      retryReady: () => {
-        const state = backend.schemaState.get()
-        return state.status === 'error' && state.reason === 'unanswered'
-      },
-      onReady: () => {
-        // The 503 gate or a library pause may have deferred schema loading;
-        // the engine answering healthy without a pause retries it.
-        if (backend.registry.get() === undefined || backend.schemaState.get().status !== 'ready') {
-          void this.schemaRefreshes.get(backend)?.()
-        }
-      },
+    const socketToken = {}
+    setSupervisorSocketOpen(backend.baseUrl, socketToken, backend.connection.status.get() === 'connected')
+    const stopSocket = backend.connection.status.subscribe((status) => {
+      setSupervisorSocketOpen(backend.baseUrl, socketToken, status === 'connected')
     })
-    this.supervisorPolls.set(backend.id, () => {
-      cancel()
-      this.supervisorPolls.delete(backend.id)
+    let stop: (() => void) | undefined
+    const stopStatus = subscribeSupervisorStatus(backend.baseUrl, (snapshot) => {
+      const next = applySupervisorProbe(snapshot.probe, {
+        connected: () => backend.connection.status.get() === 'connected',
+        get: () => backend.supervisor.get(),
+        set: (status) => backend.supervisor.set(status),
+        retryReady: () => {
+          const state = backend.schemaState.get()
+          return state.status === 'error' && state.reason === 'unanswered'
+        },
+        onReady: () => {
+          // The 503 gate or a library pause may have deferred schema loading;
+          // the engine answering healthy without a pause retries it.
+          if (backend.registry.get() === undefined || backend.schemaState.get().status !== 'ready') {
+            void this.schemaRefreshes.get(backend)?.()
+          }
+        },
+      })
+      if (next === undefined) stop?.()
     })
+    stop = () => {
+      stopStatus()
+      stopSocket()
+      setSupervisorSocketOpen(backend.baseUrl, socketToken, false)
+      if (this.supervisorPolls.get(backend.id) === stop) {
+        this.supervisorPolls.delete(backend.id)
+      }
+    }
+    this.supervisorPolls.set(backend.id, stop)
   }
 
   /**
@@ -12012,7 +12025,7 @@ export class AppState {
   async restartEngine(backend: Backend): Promise<boolean> {
     if (backend.protocol !== 'dinkster') return false
     this.log('info', backend.label, 'requesting engine restart')
-    const result = await restartSupervisorEngine(backend.baseUrl, globalThis.fetch)
+    const result = await restartSupervisorEngine(backend.baseUrl)
     // Removal and re-addition can reuse a ConnectionId. Exact object liveness
     // prevents the retired request from cancelling or polling the new backend.
     if (!this.backends.get().includes(backend)) return false

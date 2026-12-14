@@ -1,7 +1,7 @@
 import { createSignal, onCleanup, type Accessor } from 'solid-js'
 import { RequestFailure, subscribeRequestOutcomes } from '@dinkster/client'
 import { t } from '@dinkster/core'
-import { readHomeStatus, type HomeStatus, type ProjectInstallation } from './shell-route.js'
+import { readHomeStatus, subscribeSupervisorStatus, type HomeStatus, type ProjectInstallation } from './shell-route.js'
 
 export type HomeLibraryPause = 'updating' | 'moving'
 
@@ -138,8 +138,7 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
     }
     return false
   }
-  const probe = (): Promise<boolean> => probing ??= (async () => {
-    const status = await readHomeStatus(AbortSignal.timeout(2000))
+  const applyObservedStatus = async (status: HomeStatus | undefined): Promise<boolean> => {
     if (!alive) return false
     enginePending = status?.state === 'starting' || status?.progress !== undefined
     const hadPause = libraryPause() !== undefined
@@ -171,14 +170,22 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
       setRevision((value) => value + 1)
     }
     return true
+  }
+  const probe = (): Promise<boolean> => probing ??= (async () => {
+    const status = await readHomeStatus(AbortSignal.timeout(2000))
+    return applyObservedStatus(status)
   })().finally(() => { probing = undefined })
-  void (async () => {
-    while (alive) {
-      await pause()
-      if (alive) await probe()
-    }
-  })()
-  onCleanup(() => { alive = false })
+  const stopStatus = subscribeSupervisorStatus(
+    '',
+    (snapshot) => {
+      void applyObservedStatus(snapshot.home)
+    },
+    { seedHome: initial, watchAlways: true },
+  )
+  onCleanup(() => {
+    alive = false
+    stopStatus()
+  })
   return {
     state,
     libraryPause,

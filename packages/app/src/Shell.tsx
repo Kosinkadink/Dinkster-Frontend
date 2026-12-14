@@ -15,9 +15,9 @@
  * address, which starts on the same colour (index.html) and fades its first
  * frame in.
  */
-import { createSignal, onCleanup, onMount, Show, type Accessor, type JSX } from 'solid-js'
+import { createEffect, createSignal, on, onCleanup, onMount, Show, type Accessor, type JSX } from 'solid-js'
 import { asConnectionId, DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
-import { DinksterConnection, RequestFailure, requestFetch, requestFailure, requestFailureReason } from '@dinkster/client'
+import { DinksterConnection, fetchRequest, RequestFailure, requestFailure, requestFailureReason } from '@dinkster/client'
 import { activeProjectId, clearProjectBrowserState } from './projects.js'
 import { ProductToast } from '@dinkster/ui'
 import {
@@ -91,9 +91,9 @@ const nameOf = (installation: ShellInstallation): string =>
 const sameInstallation = (a: ProjectInstallation | undefined, b: ProjectInstallation): boolean =>
   a?.root === b.root && a.engine === b.engine
 const detailOf = (error: unknown): string => requestFailureReason(error) ?? ''
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
 /** Records that a project opened; a failure never touches the open. Survives leaving the page. */
 const recordOpened = (projectId: string): void => {
+  // Keepalive beacon outlives page unload and must not report an engine failure.
   void fetch(`/api/projects/${encodeURIComponent(projectId)}/opened`, { method: 'POST', keepalive: true }).catch(() => undefined)
 }
 
@@ -341,7 +341,7 @@ export function Shell(props: {
         })
         if (status?.state === 'failed') throw new RequestFailure('GET', '/supervisor/status', 200, status.detail)
         if (status?.state === 'ready' && status.installationFrontend !== undefined) {
-          // Any answer will do; a page of another origin is opaque here.
+          // Opaque no-cors probe answers with status 0, which fetchRequest treats as a failure.
           const answered = await fetch(status.installationFrontend + '/', { mode: 'no-cors', cache: 'no-store' }).then(() => true, () => false)
           if (answered) break
         }
@@ -578,10 +578,12 @@ export function Shell(props: {
     }
   }
 
+  createEffect(on(recovery.revision, () => {
+    void resumeEditor()
+  }, { defer: true }))
+
   onMount(() => {
     window.addEventListener('popstate', follow)
-    window.addEventListener('focus', resumeEditor)
-    document.addEventListener('visibilitychange', resumeEditor)
     // The page restored from the back-forward cache after leaving on the frame colour.
     const restored = (event: PageTransitionEvent) => {
       if (!event.persisted) return
@@ -593,8 +595,6 @@ export function Shell(props: {
       attempt += 1
       pageFade += 1
       window.removeEventListener('popstate', follow)
-      window.removeEventListener('focus', resumeEditor)
-      document.removeEventListener('visibilitychange', resumeEditor)
       window.removeEventListener('pageshow', restored)
       disposeEditor?.()
     })

@@ -11,10 +11,17 @@
  * address, Shell reuses it for that installation's compatible projects.
  */
 import { DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
-import { requestFetch, requestFailure, type SupervisorProgress } from '@dinkster/client'
+import {
+  classifySupervisorBody,
+  classifySupervisorError,
+  classifySupervisorResponse,
+  fetchRequest,
+  requestFailure,
+  type SupervisorProbe,
+  type SupervisorProgress,
+  type SupervisorStatus,
+} from '@dinkster/client'
 import { PROJECT_URL_PARAM, validProjectId } from './projects.js'
-
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
 export type ShellView =
   | { readonly kind: 'projects'; readonly newProject: boolean; readonly installationRoot?: string }
@@ -33,6 +40,7 @@ export interface ProjectInstallation {
   readonly root: string
   readonly engine: string
   readonly name?: string
+  readonly installationId?: string
 }
 
 /** The always-on process's status fields the shell reads. */
@@ -44,7 +52,17 @@ export interface HomeStatus {
   readonly progress?: SupervisorProgress | undefined
   readonly libraryPause?: 'updating' | 'moving'
   readonly installationFrontend?: string
+  readonly openFolder?: boolean
+  readonly projectsFolder?: string
+  readonly updating?: boolean
+  readonly frontendBuild?: string
   readonly open?: ProjectInstallation
+}
+
+export interface SupervisorStatusSnapshot {
+  readonly home: HomeStatus | undefined
+  readonly probe: SupervisorProbe
+  readonly raw: Readonly<Record<string, unknown>> | undefined
 }
 
 export type OpenPath =
@@ -54,6 +72,244 @@ export type OpenPath =
 
 const NEW_PROJECT_PARAM = 'newProject'
 const INSTALLATION_PARAM = 'installation'
+const OPEN_SOCKET_POLL_MS = 5_000
+const CLOSED_SOCKET_POLL_MS = 1_000
+
+export function canonicalStatusOrigin(baseUrl = ''): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '')
+  if (trimmed === '') return ''
+  if (typeof globalThis.location?.origin === 'string' && trimmed === globalThis.location.origin) return ''
+  return trimmed
+}
+
+interface StatusSubscriber {
+  readonly listener: (snapshot: SupervisorStatusSnapshot) => void
+  readonly watchAlways: boolean
+}
+
+interface StatusPoller {
+  readonly origin: string
+  readonly subscribers: Set<StatusSubscriber>
+  readonly openSockets: Set<object>
+  latest: SupervisorStatusSnapshot | undefined
+  inFlight: Promise<SupervisorStatusSnapshot> | undefined
+  timer: ReturnType<typeof setTimeout> | undefined
+  timerMs: number | undefined
+  focusInstalled: boolean
+  readonly onFocus: () => void
+}
+
+const pollers = new Map<string, StatusPoller>()
+
+function pollIntervalMs(poller: StatusPoller): number {
+  return poller.openSockets.size > 0 ? OPEN_SOCKET_POLL_MS : CLOSED_SOCKET_POLL_MS
+}
+
+function shouldKeepPolling(poller: StatusPoller): boolean {
+  if (poller.subscribers.size === 0) return false
+  for (const sub of poller.subscribers) {
+    if (sub.watchAlways) return true
+  }
+  return poller.latest?.probe.kind !== 'absent'
+}
+
+function schedulePoller(poller: StatusPoller, forceReschedule = false): void {
+  if (!shouldKeepPolling(poller)) {
+    if (poller.timer !== undefined) {
+      clearTimeout(poller.timer)
+      poller.timer = undefined
+      poller.timerMs = undefined
+    }
+    return
+  }
+  const ms = pollIntervalMs(poller)
+  if (poller.timer !== undefined && (!forceReschedule || poller.timerMs === ms)) return
+  if (poller.timer !== undefined) clearTimeout(poller.timer)
+  poller.timerMs = ms
+  poller.timer = setTimeout(() => {
+    poller.timer = undefined
+    poller.timerMs = undefined
+    if (!shouldKeepPolling(poller)) return
+    void requestSupervisorSnapshot(poller.origin, undefined, true).finally(() => {
+      if (pollers.get(poller.origin) === poller) schedulePoller(poller)
+    })
+  }, ms)
+}
+
+function getOrCreatePoller(origin: string): StatusPoller {
+  const existing = pollers.get(origin)
+  if (existing !== undefined) return existing
+  const created: StatusPoller = {
+    origin,
+    subscribers: new Set(),
+    openSockets: new Set(),
+    latest: undefined,
+    inFlight: undefined,
+    timer: undefined,
+    timerMs: undefined,
+    focusInstalled: false,
+    onFocus: () => {
+      if (pollers.get(origin) !== created || created.subscribers.size === 0) return
+      void requestSupervisorSnapshot(origin, undefined, true)
+    },
+  }
+  pollers.set(origin, created)
+  return created
+}
+
+function cleanupPollerIfUnused(poller: StatusPoller): void {
+  if (poller.subscribers.size > 0) return
+  if (poller.timer !== undefined) {
+    clearTimeout(poller.timer)
+    poller.timer = undefined
+    poller.timerMs = undefined
+  }
+  if (poller.focusInstalled) {
+    globalThis.window?.removeEventListener('focus', poller.onFocus)
+    poller.focusInstalled = false
+  }
+  if (poller.openSockets.size === 0 && pollers.get(poller.origin) === poller) {
+    pollers.delete(poller.origin)
+  }
+}
+
+async function fetchSupervisorSnapshot(origin: string, signal?: AbortSignal): Promise<SupervisorStatusSnapshot> {
+  let response: Response
+  try {
+    response = await fetchRequest(`${origin}/supervisor/status`, {
+      cache: 'no-store',
+      ...(signal ? { signal } : {}),
+    })
+  } catch (error) {
+    return { home: undefined, probe: classifySupervisorError(error), raw: undefined }
+  }
+  if (!response.ok) {
+    const probe = await classifySupervisorResponse(response)
+    return { home: undefined, probe, raw: undefined }
+  }
+  try {
+    const raw: unknown = await response.json()
+    const record = typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+      ? (raw as Readonly<Record<string, unknown>>)
+      : undefined
+    const home = record?.['role'] === 'home' ? (record as unknown as HomeStatus) : undefined
+    const probe = classifySupervisorBody(raw)
+    return { home, probe, raw: record }
+  } catch {
+    return { home: undefined, probe: { kind: 'absent' }, raw: undefined }
+  }
+}
+
+function recordSnapshot(origin: string, snapshot: SupervisorStatusSnapshot, notify: boolean): void {
+  const poller = pollers.get(origin)
+  if (poller === undefined) return
+  poller.latest = snapshot
+  if (notify) {
+    for (const sub of [...poller.subscribers]) {
+      sub.listener(snapshot)
+    }
+  }
+  schedulePoller(poller)
+}
+
+async function requestSupervisorSnapshot(
+  baseUrl = '',
+  signal?: AbortSignal,
+  notify = false,
+): Promise<SupervisorStatusSnapshot> {
+  const origin = canonicalStatusOrigin(baseUrl)
+  const poller = pollers.get(origin)
+  if (!signal && poller?.inFlight !== undefined) {
+    if (notify) {
+      return poller.inFlight.then((snapshot) => {
+        recordSnapshot(origin, snapshot, true)
+        return snapshot
+      })
+    }
+    return poller.inFlight
+  }
+  const task = fetchSupervisorSnapshot(origin, signal).then((snapshot) => {
+    recordSnapshot(origin, snapshot, notify)
+    return snapshot
+  })
+  if (!signal && poller !== undefined) {
+    const tracked = task.finally(() => {
+      if (poller.inFlight === tracked) poller.inFlight = undefined
+    })
+    poller.inFlight = tracked
+    return tracked
+  }
+  return task
+}
+
+export function setSupervisorSocketOpen(baseUrl: string, token: object, open: boolean): void {
+  const origin = canonicalStatusOrigin(baseUrl)
+  const existing = pollers.get(origin)
+  if (!open && existing === undefined) return
+  const poller = existing ?? getOrCreatePoller(origin)
+  const hadOpen = poller.openSockets.size > 0
+  if (open) poller.openSockets.add(token)
+  else poller.openSockets.delete(token)
+  const hasOpen = poller.openSockets.size > 0
+  if (hadOpen !== hasOpen) {
+    schedulePoller(poller, true)
+  }
+  cleanupPollerIfUnused(poller)
+}
+
+export function subscribeSupervisorStatus(
+  baseUrl: string,
+  listener: (snapshot: SupervisorStatusSnapshot) => void,
+  options?: { readonly seedHome?: HomeStatus; readonly watchAlways?: boolean },
+): () => void {
+  const origin = canonicalStatusOrigin(baseUrl)
+  const poller = getOrCreatePoller(origin)
+  if (options?.seedHome !== undefined && poller.latest === undefined) {
+    const seededStatus = { protocol: 1, ...options.seedHome } as unknown as SupervisorStatus
+    poller.latest = {
+      home: options.seedHome,
+      probe: { kind: 'status', status: seededStatus },
+      raw: options.seedHome as unknown as Readonly<Record<string, unknown>>,
+    }
+  }
+  const subscriber: StatusSubscriber = {
+    listener,
+    watchAlways: options?.watchAlways === true,
+  }
+  poller.subscribers.add(subscriber)
+  if (origin === '' && !poller.focusInstalled && globalThis.window !== undefined) {
+    // Only the shared status reader listens to window focus, checking status at most once per focus.
+    globalThis.window.addEventListener('focus', poller.onFocus)
+    poller.focusInstalled = true
+  }
+  if (poller.latest !== undefined) {
+    const current = poller.latest
+    if (!options?.seedHome) {
+      queueMicrotask(() => {
+        if (poller.subscribers.has(subscriber)) listener(current)
+      })
+    }
+    schedulePoller(poller)
+  } else {
+    void requestSupervisorSnapshot(origin, undefined, true).finally(() => {
+      if (pollers.get(origin) === poller) schedulePoller(poller)
+    })
+  }
+  return () => {
+    poller.subscribers.delete(subscriber)
+    cleanupPollerIfUnused(poller)
+  }
+}
+
+export async function readSupervisorStatusRecord(baseUrl = ''): Promise<Readonly<Record<string, unknown>>> {
+  const origin = canonicalStatusOrigin(baseUrl)
+  const poller = pollers.get(origin)
+  if (poller !== undefined && poller.subscribers.size > 0 && poller.latest?.raw !== undefined) {
+    return poller.latest.raw
+  }
+  const snapshot = await requestSupervisorSnapshot(origin)
+  return snapshot.raw ?? {}
+}
 
 export function viewFromUrl(url: URL): ShellView {
   const project = url.searchParams.get(PROJECT_URL_PARAM)
@@ -87,15 +343,9 @@ export function openPath(
 }
 
 /** The status of the always-on process serving this page, or undefined when none does. */
-export async function readHomeStatus(signal?: AbortSignal): Promise<HomeStatus | undefined> {
-  try {
-    const response = await fetchRequest('/supervisor/status', { cache: 'no-store', ...(signal ? { signal } : {}) })
-    if (!response.ok) return undefined
-    const status = (await response.json()) as { role?: unknown }
-    return status.role === 'home' ? (status as HomeStatus) : undefined
-  } catch {
-    return undefined
-  }
+export async function readHomeStatus(signal?: AbortSignal, baseUrl = ''): Promise<HomeStatus | undefined> {
+  const snapshot = await requestSupervisorSnapshot(baseUrl, signal)
+  return snapshot.home
 }
 
 export async function readInstallationFrontends(): Promise<ReadonlyMap<string, InstallationFrontend>> {

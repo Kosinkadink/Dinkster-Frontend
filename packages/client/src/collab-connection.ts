@@ -54,7 +54,7 @@ import type {
 } from '@dinkster/core'
 import type { FetchLike } from './connection-contract.js'
 import { credentialFetch, type CollabCredentials } from './credentials.js'
-import { RequestFailure, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
+import { fetchRequest, RequestFailure, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
 import {
   ReconnectingSocket,
   type CancelFn,
@@ -66,7 +66,7 @@ import {
 // Session management (HTTP-only helpers; no WS involved)
 // ---------------------------------------------------------------------------
 
-const defaultFetch: FetchLike = (url, init) => fetch(url, init)
+const defaultFetch: FetchLike = fetchRequest
 
 async function jsonOrThrow(res: Response): Promise<unknown> {
   if (!res.ok) throw await requestFailure(res, 'error')

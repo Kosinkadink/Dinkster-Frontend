@@ -26,7 +26,7 @@
 import { credentialFetch, mintDelegation, type CollabCredentials, type Delegation, type MintDelegation } from './credentials.js'
 import { requestWithDeadline } from './request-deadline.js'
 import { registryFetch } from './registry-fetch.js'
-import { RequestFailure, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
+import { fetchRequest, RequestFailure, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
 import { decodeModelLicenseDecision, decodeModelLicenseSettings, type ModelLicenseDecision, type ModelLicenseSettings } from './model-licenses.js'
 import { decodeModelProviderStatus, decodeModelProviderSignIn, decodeModelProviderPoll,
   type ModelProviderStatus, type ModelProviderSignIn, type ModelProviderPoll } from './model-provider.js'
@@ -2352,7 +2352,7 @@ export class DinksterConnection {
     this.clientId = config.clientId
     this.project = config.project
     this.keepSchemas = config.keepSchemas
-    const fetchFn = requestFetch(config.fetchFn ?? ((url: string, init?: RequestInit) => fetch(url, init)))
+    const fetchFn = config.fetchFn === undefined ? fetchRequest : requestFetch(config.fetchFn)
     this.registryFetchFn = requestFetch(registryFetch(config.fetchFn))
     this.registryStaticUrl = config.registryStaticUrl ?? (() => '')
     const authenticatedFetch = config.token !== undefined || config.actorKind !== undefined

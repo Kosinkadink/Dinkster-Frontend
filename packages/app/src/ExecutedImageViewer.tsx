@@ -1,5 +1,5 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
-import type { ConnectionStatus, ExecutionState, SchemaRegistry } from '@dinkster/client'
+import { fetchRequest, type ConnectionStatus, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
 import { documentIdentityOf, documentResolver } from '@dinkster/core'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
@@ -110,7 +110,7 @@ export function ViewerImage(props: {
     const load = async () => {
       if (controller.signal.aborted) return
       const result = image.load === undefined
-        ? await fetch(image.url, { signal: controller.signal }).then(async (response) => {
+        ? await fetchRequest(image.url, { signal: controller.signal }).then(async (response) => {
             if (!response.ok) throw new Error(`Image unavailable: ${response.status}`)
             return { available: true as const, bytes: await response.arrayBuffer(), mime: response.headers.get('content-type') ?? image.mediaType }
           })
@@ -178,7 +178,7 @@ function ViewerMedia(props: {
     const facts = kind() === 'video' && item.digest !== undefined && props.videoFacts !== undefined
       ? props.videoFacts(item.digest).catch(() => undefined)
       : Promise.resolve(undefined)
-    void fetch(item.url, { signal: controller.signal }).then(async (response) => {
+    void fetchRequest(item.url, { signal: controller.signal }).then(async (response) => {
       if (!response.ok) throw new Error(`Media unavailable: ${response.status}`)
       const blob = new Blob([await response.arrayBuffer()], { type: item.mediaType })
       const known = await facts
@@ -384,7 +384,7 @@ export async function restoreViewerTabs(host: ViewerTabHost, videoFactsFor: (bac
   await Promise.all(readSavedViewerTabs().map(async (saved) => {
     const shown = saved.results[saved.index]
     if (shown === undefined || host.descriptor(saved.pageId) !== undefined) return
-    const status = await fetch(shown.url, { method: 'HEAD' }).then((response) => response.status, () => undefined)
+    const status = await fetchRequest(shown.url, { method: 'HEAD', expectedStatuses: [404, 410] }).then((response) => response.status, () => undefined)
     if (status === 404 || status === 410) {
       writeSavedViewerTabs((tabs) => tabs.filter((tab) => tab.pageId !== saved.pageId))
       return
@@ -408,7 +408,7 @@ async function pictureBlob(image: ExecutedImage, signal?: AbortSignal): Promise<
     if (!result.available) throw new Error(result.error)
     return new Blob([result.bytes], { type: result.mime })
   }
-  const response = await fetch(image.url, signal === undefined ? {} : { signal })
+  const response = await fetchRequest(image.url, signal === undefined ? undefined : { signal })
   if (!response.ok) throw new Error(`Image unavailable: ${response.status}`)
   return new Blob([await response.arrayBuffer()], { type: image.mediaType })
 }

@@ -8,7 +8,7 @@ import {
   type JSX,
 } from 'solid-js'
 import Folder from 'lucide-solid/icons/folder'
-import { requestFailure, requestFetch } from '@dinkster/client'
+import { fetchRequest, requestFailure } from '@dinkster/client'
 import {
   createPageLoad,
   retainedPageRead,
@@ -26,8 +26,6 @@ import {
 import { desktopFileBridge } from './desktop-bridge.js'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
-
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
 interface FolderPlaces {
   readonly places: readonly {
