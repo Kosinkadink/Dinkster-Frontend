@@ -81,7 +81,9 @@ import {
   ProductMenu,
   createPageLoad,
   retainedPageRead,
+  versionedPageRead,
   invalidatePageReads,
+  invalidateStoreKeys,
   subscribeStoreKey,
   ProductPageLoad,
   ProductPanelMessage,
@@ -569,21 +571,6 @@ export function processSource(
             (opened.installationId &&
               row.installationId === opened.installationId),
         );
-      const installationIds = new Map<string, string>();
-      for (const row of rows.installations ?? []) {
-        if (
-          typeof row.installationId === "string" &&
-          row.installationId !== ""
-        ) {
-          installationIds.set(row.root, row.installationId);
-        }
-      }
-      if (opened?.installationId) {
-        installationIds.set(
-          current?.root ?? opened.root,
-          opened.installationId,
-        );
-      }
       const all = (rows.installations ?? []).map((row) =>
         named(row.root, "main", row.name),
       );
@@ -1563,8 +1550,8 @@ export function ProjectsView(props: {
       const current = source();
       const id = project().id;
       const key = installationDefinitionsKey();
+      if (key === undefined) return undefined;
       if (current.provisionalNodesRead !== undefined) {
-        if (key === undefined) return undefined;
         const baseRead = current.provisionalNodesRead(id, key);
         return {
           kind: "provisional" as const,
@@ -1584,14 +1571,25 @@ export function ProjectsView(props: {
         };
       }
       const identity = current.readIdentity?.() ?? { owner: current, key: "" };
+      const customKey = JSON.stringify([
+        "project-detail",
+        identity.key,
+        key,
+        "definitions",
+      ]);
       return {
         kind: "custom" as const,
-        read: retainedPageRead(
+        owner: identity.owner,
+        key: customKey,
+        read: versionedPageRead<SchemaResolver | undefined>(
           identity.owner,
-          JSON.stringify(["project-detail", identity.key, id, "definitions"]),
+          customKey,
           async () => {
             try {
-              return await read(() => current.definitions(id));
+              return {
+                kind: "fresh",
+                value: await read(() => current.definitions(id)),
+              };
             } catch (error) {
               throw pageLoadFailure(
                 error,
@@ -1602,20 +1600,27 @@ export function ProjectsView(props: {
         ),
       };
     });
-    const refreshDefinitions = () => {
+    const loadDefinitions = (force = false) => {
       const next = definitionsRequest();
       if (next === undefined) return Promise.resolve();
-      return next.kind === "provisional"
-        ? provisionalPage.load(next.read, { loading: false })
-        : customDefinitionsPage.load(next.read, { loading: false });
+      if (next.kind === "provisional") {
+        return provisionalPage.load(next.read, { loading: false });
+      }
+      if (force) {
+        invalidateStoreKeys(next.owner, (candidate) => candidate === next.key, {
+          notify: false,
+        });
+      }
+      return customDefinitionsPage.load(next.read, { loading: false });
     };
+    const refreshDefinitions = () => loadDefinitions(true);
     refreshers.push(refreshDefinitions);
     onCleanup(() => {
       refreshers.splice(refreshers.indexOf(refreshDefinitions), 1);
     });
     createEffect(
       on(definitionsRequest, (next) => {
-        if (next !== undefined) void refreshDefinitions();
+        if (next !== undefined) void loadDefinitions(false);
       }),
     );
     const definitionsPage = {

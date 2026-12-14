@@ -1016,6 +1016,25 @@ describe("the one app shell", () => {
 
       projectRoot = "/release-b";
       const beforeFocusReads = requests;
+      view.become({
+        state: "starting",
+        updating: true,
+        open: {
+          root: "/release-b",
+          engine: "main",
+          installationId: "/current/environment",
+        },
+      });
+      window.dispatchEvent(new Event("focus"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      view.become({
+        state: "ready",
+        open: {
+          root: "/release-b",
+          engine: "main",
+          installationId: "/current/environment",
+        },
+      });
       window.dispatchEvent(new Event("focus"));
       await vi.waitFor(() =>
         expect(requests).toBeGreaterThan(beforeFocusReads),
