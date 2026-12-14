@@ -288,6 +288,10 @@ test('incompatible node-body drop cancels without opening the palette', async ({
 })
 
 test('output noodle dropped on empty opens input-compatible search; Escape cancels clean', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   // EmptyImage's IMAGE output must seek IMAGE inputs.
   await drag(page, await pinPoint(page, 'n0', 'out', 'IMAGE'), EMPTY)
   const palette = page.getByTestId('node-palette')
@@ -675,6 +679,8 @@ test('subgraphs participate through their boundary-derived schema', async ({ pag
   // Free n1.input first (it is driven by the #g1 instance).
   await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
   await expect(page.getByTestId('node-palette')).not.toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length))
+    .toBe(0)
 
   // Fresh drag from the free IMAGE input: #g1 ("Image source") produces
   // an IMAGE through its boundary, so it must appear and auto-connect.
