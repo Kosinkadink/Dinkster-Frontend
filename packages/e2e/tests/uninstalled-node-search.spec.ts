@@ -220,7 +220,7 @@ for (const timing of ['before-copy', 'during-copy'] as const) {
       if (when === 'before-copy') change()
     }, timing)
     await prompt.getByRole('button', { name: 'Copy', exact: true }).click()
-    await expect(prompt).toContainText('The selected backend changed')
+    await expect(prompt).toContainText('The selected machine changed')
     await expect(prompt).not.toContainText('Clipboard unavailable')
     await expect(prompt.getByTestId('node-install-commands')).toHaveCount(0)
     await expect(prompt.locator('[data-copy-result="copied"]')).toHaveCount(0)
