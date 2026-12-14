@@ -99,7 +99,7 @@ describe('exact asset location actions', () => {
         expect(addMount).not.toHaveBeenCalled()
         return
       }
-      await vi.waitFor(() => expect(root.querySelector('.dinkster-folder-value .dinkster-visually-hidden')?.textContent).toBe('/data/models'))
+      await vi.waitFor(() => expect(root.querySelector('.dinkster-folder-value')?.textContent).toBe('/data/models'))
       root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
       await vi.waitFor(() => expect(addMount).toHaveBeenCalledWith('models', '/data/models', 'readwrite', expect.objectContaining({ shared: false })))
       expect(button('Add mount')!.getAttribute('aria-busy')).toBe('true')
