@@ -165,7 +165,9 @@ export function CropSpace(props: MediaSpaceProps) {
       <Show when={props.source?.video}><EditorVideoControls transport={video.transport}
         timingKnown={props.source?.inspection?.canSelectFrame ?? Boolean(props.source?.sourceFps && props.source?.media.fps)}
         duration={props.source?.duration ?? 0} scrub /></Show>
-      <CanvasMediaSummary incoming={props.source ? message('inNodeCrop.incoming', size()) : ''} kept={props.source ? note() : ''} />
+      <Show when={props.source}>
+        <CanvasMediaSummary incoming={message('inNodeCrop.incoming', size())} kept={note()} />
+      </Show>
     </CanvasEditorControls>
   </>
 }
