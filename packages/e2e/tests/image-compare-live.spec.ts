@@ -79,6 +79,9 @@ test('compares selected files without a run and clears only the side whose input
   await expect(editor.getByRole('button', { name: /^image [ab] frame/ })).toHaveCount(0)
   const nodeHeight = () => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'compare')!.layout.height)
   await expect.poll(() => editor.locator('.dinkster-canvas-editor-controls').evaluate((element) => (element as HTMLElement).offsetHeight)).toBeGreaterThan(0)
+  // The canvas allocates the controls' measured height in a later scene.
+  await expect.poll(() => editor.locator('.dinkster-canvas-editor-controls').evaluate((element) =>
+    element.getBoundingClientRect().bottom <= element.parentElement!.getBoundingClientRect().bottom)).toBe(true)
   const twoSideHeight = await nodeHeight()
   const pixel = (at: number) => picture.evaluate((element, at) => {
     const canvas = element as HTMLCanvasElement
@@ -224,7 +227,7 @@ test('compares real completed image batches in the node with independent keyboar
   expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((problem) => problem.message.includes('IMAGECOMPARE')))).toEqual([])
   await openDocument(true)
   await run()
-  editor = await unfoldNodeEditor(page, 'compare', 'comparison')
+  await expect(editor).toBeVisible()
   await expect(picture()).toHaveAttribute('data-images', '1')
   await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 255])
   await expect(editor.getByRole('button', { name: /^image b frame/ })).toHaveCount(0)
