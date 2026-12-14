@@ -100,7 +100,6 @@ export interface ProjectInstallation {
   readonly engine: string;
   readonly installationId?: string;
   readonly name?: string;
-  readonly installationId?: string;
 }
 
 /** The always-on process's status fields the shell reads. */
