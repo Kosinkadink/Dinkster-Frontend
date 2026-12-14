@@ -7798,7 +7798,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               if (!canvasEl.isConnected || activeTab() !== tab || tab.store.doc !== snapshot || currentGraphId(tab) !== graphId ||
                   props.app.diagnosticFocus.get() !== undefined) return
               if (row?.kind !== 'widget' || (!isAssetWidgetInput({ widget: row.spec }) && row.secret !== true) || isReadOnlyTab(tab) ||
-                  (row.selector === undefined && companionInputs.get(node.id)?.has(row.address.port))) {
+                  rowIsDriven(node.id, row)) {
                 reportGestureRefusal([diag('warning', 'validation', 'asset.replacement.unavailable',
                   message('problems.assetReplacementUnavailable'))])
                 return
