@@ -10201,7 +10201,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const instancePath = selection.frameId === undefined ? viewInstancePath(tab) : selection.instancePath
       const graphId = selection.graphId
       const scopeToken = `clipboard-${++clipboardScopeSeq}`
-      const membership = selection.groupMembership ?? initialGroupMembership(groupItemGeometry(selection.scene))
+      const membership = selection.groupMembership ?? (selection.scene.groups.length === 0 ? initialGroupMembership([]) : initialGroupMembership(groupItemGeometry(selection.scene)))
       const surfaces = selectionSurfaces(scene, {
         nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
       })
@@ -10224,7 +10224,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           groups: surface.groups.map((group) => group.source?.id ?? group.id),
           offset: { x: source?.offsetX ?? 0, y: source?.offsetY ?? 0 },
           membership: tab.store.doc.view.graphs[surfaceGraphId]?.groupMembership ?? remapGroupMembership(
-            initialGroupMembership(groupItemGeometry({ ...scene, nodes, reroutes, groups })), {
+            (groups.length === 0 ? initialGroupMembership([]) : initialGroupMembership(groupItemGeometry({ ...scene, nodes, reroutes, groups }))), {
               nodes: new Map(nodes.map((node) => [node.id, node.source?.nodeId ?? node.id])),
               reroutes: new Map(reroutes.map((point) => [point.id, point.source?.id ?? point.id])),
               groups: new Map(groups.map((group) => [group.id, group.source?.id ?? group.id])),

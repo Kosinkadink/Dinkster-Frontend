@@ -1,4 +1,4 @@
-import { boundaryPositions, buildScene, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, updateGroupGeometryPositions, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
+import { boundaryPositions, buildScene, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, measureGroupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, updateGroupGeometryPositions, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
 import { atomNamesOf, coreCommandRegistry, createTransactionBuilder, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type Diagnostic, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
 /** Imported replacements and their helpers clear the rendered bodies of fixed source nodes. */
@@ -348,9 +348,11 @@ export function commandGeometry(input: (document: WorkflowDocument, graphId: str
 } {
   return {
     boundaryPositionsFor: (document, graphId) => boundaryPositions(input(document, graphId)),
-    groupGeometryFor: (document, graphId) => (measured?.graphId === graphId
+    groupGeometryFor: (document, graphId, only) => (measured?.graphId === graphId
       ? updateGroupGeometryPositions(measured.items, measured.document, document, graphId) : undefined)
-      ?? groupItemGeometry(build(input(document, graphId))),
+      ?? (only === undefined
+        ? groupItemGeometry(build(input(document, graphId)))
+        : measureGroupItemGeometry(input(document, graphId), only, build)),
     boundaryFrameCommands: (document, definition) => Object.values(document.graphs).flatMap((graph) => {
       const frames = new Set(Object.values(graph.nodes).filter((node) => subgraphDefIdOf(node.type) === definition &&
         document.view.graphs[graph.id]?.nodes[node.id]?.frame?.open === true &&

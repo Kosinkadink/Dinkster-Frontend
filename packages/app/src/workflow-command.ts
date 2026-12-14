@@ -116,7 +116,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       // The page's answers to the measurements stay the same for one call, and its pictures are kept for that call only.
       keepToken: JSON.stringify(['command', input.locale]),
       renderVirtualNode: (node) => ask('virtual', [node]) as ReturnType<NonNullable<BuildSceneInput['renderVirtualNode']>>,
-      occurrenceView: occurrenceDynamicView(document, resolve, path, path.length === 0 ? graphId : document.root),
+      ...(path.length === 0 ? {} : { occurrenceView: occurrenceDynamicView(document, resolve, path, document.root) }),
       ...(path.length === 0 ? {} : { occurrence: {
         owner: { instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path[path.length - 1]!) },
         plannerAvailable: false,
@@ -144,7 +144,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     const store = new DocumentStore(document, commands, 0, undefined,
       () => ({ kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }),
       undefined, geometry.boundaryPositionsFor, geometry.nodeHeightFor,
-      (document, graphId) => measuredGeometry.groupGeometryFor(document, graphId))
+      (document, graphId, only) => measuredGeometry.groupGeometryFor(document, graphId, only))
     // The store owns a frozen copy; compare its immutable edits with that copy.
     const measuredGeometry = commandGeometry(sceneInput, input.groupGeometry === undefined ? undefined
       : { document: start, graphId: input.graphId, items: input.groupGeometry }, picture)

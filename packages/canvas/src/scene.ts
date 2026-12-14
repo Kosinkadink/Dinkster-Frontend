@@ -16,6 +16,7 @@ import {
   remapGroupMembership,
   type GroupMembership,
   type GroupItemGeometry,
+  type GroupGeometryRequest,
   boundaryBindingKey,
   buildBypassCandidates,
   buildGraphConnectivity,
@@ -777,7 +778,7 @@ export function groupItemGeometry(scene: Scene): GroupItemGeometry[] {
   ]
 }
 
-const membershipOf = (scene: Scene): GroupMembership => scene.groupMembership ?? initialGroupMembership(groupItemGeometry(scene))
+const membershipOf = (scene: Scene): GroupMembership => scene.groupMembership ?? (scene.groups.length === 0 ? initialGroupMembership([]) : initialGroupMembership(groupItemGeometry(scene)))
 
 /** Persisted descendants, not nodes a moving group happens to cover. */
 export function nodesInGroup(scene: Scene, group: SceneGroup): string[] {
@@ -1272,6 +1273,249 @@ export function buildSceneKept(input: BuildSceneInput, prior: SceneKeep | undefi
   if (compare && prior !== undefined && !structuralEqual(scene, uncounted(() => buildScene(input, projectFrames))))
     throw new Error(`Kept picture differs for graph ${input.graphId}`)
   return { scene, keep }
+}
+
+/**
+ * Measure rendered bounds only for the subset of items `only` requests when
+ * their geometry does not depend on full-graph frame projection. Test builds
+ * also measure via a full picture build and fail on any difference.
+ */
+export function measureGroupItemGeometry(
+  input: BuildSceneInput,
+  only: GroupGeometryRequest,
+  build: (input: BuildSceneInput) => Scene = buildScene,
+  compare = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__,
+): readonly GroupItemGeometry[] {
+  const onlyNodes = only.nodes
+  const nodeCount = onlyNodes?.size ?? 0
+  const rerouteCount = only.reroutes?.size ?? 0
+  const boundaryCount = only.boundary?.size ?? 0
+  if (nodeCount === 0 && rerouteCount === 0 && boundaryCount === 0) return []
+  const def: GraphDef | undefined = input.document.graphs[input.graphId]
+  if (!def) return []
+  const graphView = input.document.view.graphs[input.graphId]
+  const viewNodes = graphView?.nodes ?? {}
+  if (rerouteCount > 0 || boundaryCount > 0 || def.boundary !== undefined ||
+      input.occurrence !== undefined ||
+      input.fileFacts !== undefined || input.listCountEstimateOf !== undefined ||
+      input.listCountChoices !== undefined || input.listCountFallback !== undefined) {
+    return groupItemGeometry(build(input))
+  }
+  let needsFallbackPos = false
+  let hasSubgraphNode = false
+  for (const id of onlyNodes!) {
+    if (!Object.hasOwn(def.nodes, id)) continue
+    const node = def.nodes[id]!
+    const nv = viewNodes[id]
+    if ((nv?.frame?.open === true && nv.collapsed !== true) ||
+        node.region !== undefined || node.virtual === true ||
+        (node.dynamic?.slotTypes !== undefined && Object.keys(node.dynamic.slotTypes).length > 0)) {
+      return groupItemGeometry(build(input))
+    }
+    if (nv?.position === undefined) needsFallbackPos = true
+    if (subgraphDefIdOf(node.type) !== undefined) hasSubgraphNode = true
+  }
+
+  const fallbackPositions = new Map<string, { readonly x: number; readonly y: number }>()
+  if (needsFallbackPos) {
+    let fallbackY = 0
+    for (const id of Object.keys(def.nodes)) {
+      const pos = viewNodes[id]?.position ?? {
+        x: canvasPaintTokens.scene.nodeFallbackX,
+        y: (fallbackY += canvasPaintTokens.scene.nodeFallbackStepY),
+      }
+      if (onlyNodes!.has(id)) fallbackPositions.set(id, pos)
+    }
+  }
+
+  const sourcePath = input.graphId === input.document.root ? [] : undefined
+  const enclosingRuns = sourcePath !== undefined
+  const widths = new Map<string, number>()
+  const measure: TextMeasurer = (text, role) => {
+    const key = `${role}\u0000${text}`
+    let width = widths.get(key)
+    if (width === undefined) widths.set(key, (width = input.measure(text, role)))
+    return width
+  }
+
+  const connectedByNode = new Map<string, Set<string>>()
+  const markConnected = (nodeId: string, dir: 'in' | 'out', port: string): void => {
+    if (!onlyNodes!.has(nodeId)) return
+    let set = connectedByNode.get(nodeId)
+    if (set === undefined) connectedByNode.set(nodeId, (set = new Set()))
+    set.add(connectedPortKey(dir, port))
+  }
+  for (const link of Object.values(def.links)) {
+    if (isPortEndpoint(link.from)) markConnected(link.from.node, 'out', link.from.port)
+    else if (isWidgetTapRef(link.from)) markConnected(link.from.node, 'out', link.from.tap)
+    if (isPortEndpoint(link.to)) markConnected(link.to.node, 'in', link.to.port)
+  }
+  for (const net of Object.values(def.nets)) {
+    markConnected(net.source.node, 'out', net.source.port)
+    for (const sink of net.sinks) markConnected(sink.node, 'in', sink.port)
+  }
+
+  const occurrenceNodes = input.occurrenceView === undefined ||
+    (input.occurrenceView.dynamic.size === 0 && (input.occurrenceView.values?.size ?? 0) === 0) ? def.nodes
+    : Object.fromEntries(Object.entries(def.nodes).map(([id, node]) => {
+      const dynamic = input.occurrenceView?.dynamic.get(id)
+      const values = input.occurrenceView?.values?.get(id)
+      return [id, dynamic === undefined && values === undefined ? node : {
+        ...node, ...(values !== undefined ? { values } : {}), ...(dynamic !== undefined ? { dynamic } : {}),
+      }]
+    }))
+  const effectiveGraph: GraphDef = occurrenceNodes === def.nodes ? def : { ...def, nodes: occurrenceNodes }
+  const connectivityOf = buildGraphConnectivity(effectiveGraph)
+
+  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
+  const getTypeSolver = () => (typeSolver ??= input.solvers?.types ?? occurrenceTypeSolver(input.document, input.resolve))
+  let resolvePrimitiveRef: ReturnType<typeof documentPrimitiveResolver> | undefined
+  const resolvePrimitive: ReturnType<typeof documentPrimitiveResolver> = (graphId, node, path) =>
+    (resolvePrimitiveRef ??= documentPrimitiveResolver(input.document, input.resolve, getTypeSolver()))(graphId, node, path)
+  const resolveNode = documentNodeResolver(input.document, input.resolve, resolvePrimitive)
+
+  let solvedTypes: ReturnType<typeof solveGraphTypes> | undefined
+  const getSolved = (): ReturnType<typeof solveGraphTypes> => (solvedTypes ??= solveGraphTypes(effectiveGraph, input.resolve, {
+    resolveNode: (n: NodeData) => resolveNode(input.graphId, n, sourcePath),
+    connectivityOf,
+  }))
+
+  let countValues: ReadonlyMap<string, Readonly<Record<string, number>>> | undefined
+  const getCountValues = (nodeId: string, schema: NodeSchema | undefined): Readonly<Record<string, number>> | undefined => {
+    if (sourcePath === undefined || schema === undefined || !inputsOf(schema).some((f) => f.listCountOf !== undefined)) return undefined
+    countValues ??= estimatedListCountValues(input.document, input.resolve, input.graphId, sourcePath, {})
+    return countValues.get(nodeId)
+  }
+
+  const live: SceneLive = {
+    input,
+    get solved() { return getSolved() },
+    connectivityOf,
+    cardinalityFrom: (nodeId, path, source) =>
+      getTypeSolver().incomingCardinalityOf(input.graphId, sourcePath ?? [], asNodeId(nodeId), path, source),
+  }
+
+  const subgraphCounts = hasSubgraphNode ? subgraphOccurrenceCounts(input.document) : undefined
+  const items: GroupItemGeometry[] = []
+
+  for (const id of onlyNodes!) {
+    if (!Object.hasOwn(def.nodes, id)) continue
+    const node: NodeData = def.nodes[id]!
+    const view = viewNodes[id]
+    const pos = view?.position ?? fallbackPositions.get(id)!
+    const sectionOverrides = view?.sections
+      ? Object.fromEntries(Object.entries(view.sections).map(([secId, s]) => [secId, s.collapsed]))
+      : undefined
+    const lineFolds = view?.lines
+      ? Object.fromEntries(Object.entries(view.lines).map(([lineId, line]) => [lineId, line.folded]))
+      : undefined
+    const occurrenceDynamic = input.occurrenceView?.dynamic.get(node.id)
+    const occurrenceValues = input.occurrenceView?.values?.get(node.id)
+    const occurrenceControllers = input.occurrenceView?.controllers?.get(node.id)
+    const occurrenceNode: NodeData = occurrenceDynamic === undefined && occurrenceValues === undefined && occurrenceControllers === undefined
+      ? node
+      : {
+          ...node,
+          ...(occurrenceValues !== undefined ? { values: occurrenceValues } : {}),
+          ...(occurrenceDynamic !== undefined ? { dynamic: occurrenceDynamic } : {}),
+          ...(occurrenceControllers !== undefined ? { controllers: occurrenceControllers } : {}),
+        }
+    const schema = resolveNode.displayOf(input.graphId, occurrenceNode, sourcePath)
+    const definitionId = subgraphDefIdOf(node.type)
+    const definitionName = definitionId === undefined ? undefined : input.document.graphs[definitionId]?.name
+    const occurrences = definitionId === undefined ? 0 : subgraphCounts?.get(definitionId) ?? 0
+    const mark = canvasPaintTokens.badge.mark
+    const titleEndInset = definitionId === undefined ? undefined
+      : (input.tokens.headerHeight - mark.size) / 2 + canvasPaintTokens.node.titleBadgeGap
+        + titleBadgeWidth(occurrences >= 2 ? occurrences : undefined,
+          (text) => measure(text, 'title') * input.tokens.badgeTab.fontSize / input.tokens.titleFontSize)
+    const missingTitle = node.title ?? definitionName ?? input.missingNodeTitles?.get(node.type)
+
+    let elaborated: ElaboratedInterface | undefined
+    if (schema !== undefined) {
+      const problemRows = new Set<string>()
+      const { held, lookups } = nodeLookups(live, node.id, undefined, getCountValues(node.id, schema))
+      const first = elaborateInterface(schema, occurrenceNode, liveConnectivity(live, node.id), lookups)
+      const check = input.storedValueProblem
+      const runs = enclosingRuns && (node.mode ?? 'active') === 'active'
+      for (const item of elabInputsOf(first)) {
+        if (item.spec.hidden !== true) continue
+        const valueKey = valueKeyOf(item)
+        const stored = occurrenceNode.values[valueKey]
+        if (runs && item.hiddenByScope === true && missingInputValue(item, stored)) {
+          problemRows.add(item.address.port)
+          continue
+        }
+        const widget = item.spec.widget
+        if (check === undefined || widget === undefined) continue
+        const spec = resolveWidgetRepresentation(widget, view?.views?.[valueKey]).spec
+        if (held('problem', [{ nodeId: node.id, inputId: item.spec.id, valueKey, label: item.spec.displayName ?? item.spec.id, spec }, stored])) {
+          problemRows.add(item.address.port)
+        }
+      }
+      elaborated = problemRows.size > 0
+        ? elaborateInterface(schema, occurrenceNode, liveConnectivity(live, node.id), { problemRows, ...lookups })
+        : first
+    }
+
+    const baseLayout = schema !== undefined
+      ? layoutNode(schema, occurrenceNode, input.tokens, measure, input.widgetMeasure, {
+          ...(input.seedControllerEnabled !== undefined ? { seedControllerEnabled: input.seedControllerEnabled } : {}),
+          ...(titleEndInset === undefined ? {} : { titleEndInset }),
+          ...(view?.collapsed === true ? { minimized: true as const } : {}),
+          ...(view?.size ? { size: view.size } : {}),
+          ...(view?.previewHeight === undefined ? {} : { previewHeight: view.previewHeight }),
+          ...(sectionOverrides ? { sectionOverrides } : {}),
+          ...(lineFolds ? { lineFolds } : {}),
+          ...(view?.views ? { widgetRepresentations: view.views } : {}),
+          ...(view?.textLines ? { textBoxLines: view.textLines } : {}),
+          ...(view?.editors
+            ? { editorUnfolded: Object.fromEntries(Object.entries(view.editors).map(([key, e]) => [key, e.unfolded])) }
+            : {}),
+          ...(view?.pictureHeights ? { pictureHeights: view.pictureHeights } : {}),
+          ...(input.editorControls?.[node.id] === undefined ? {} : { editorControls: input.editorControls[node.id]! }),
+          ...(input.fieldStatus?.[node.id] === undefined ? {} : { fieldStatus: input.fieldStatus[node.id]! }),
+          ...(view?.histogramVisibility ? { histogramVisibility: view.histogramVisibility } : {}),
+          ...(input.buttonNoticeHeights?.[node.id] === undefined ? {} : { buttonNoticeHeights: input.buttonNoticeHeights[node.id] }),
+          ...(connectedByNode.has(node.id) ? { connectedPorts: connectedByNode.get(node.id)! } : {}),
+          ...(elaborated !== undefined ? { elaborated } : {}),
+        })
+      : missingLayout(
+          missingTitle === undefined ? node : { ...node, title: missingTitle },
+          input.tokens,
+          measure,
+          missingConnections(def, node.id),
+          view?.size,
+          view?.collapsed === true,
+          input.schemasPending === true,
+          input.document.environment?.nodes[node.type]?.inputLabels,
+        )
+
+    items.push({
+      kind: 'nodes',
+      id: node.id,
+      x: pos.x,
+      y: pos.y,
+      width: baseLayout.width,
+      height: baseLayout.height,
+    })
+  }
+
+  if (compare) {
+    const full = uncounted(() => groupItemGeometry(build(input)))
+    const fullNodes = new Map<string, GroupItemGeometry>()
+    for (const item of full) {
+      if (item.kind === 'nodes') fullNodes.set(item.id, item)
+    }
+    for (const item of items) {
+      const expected = fullNodes.get(item.id)
+      if (expected === undefined || expected.x !== item.x || expected.y !== item.y ||
+          expected.width !== item.width || expected.height !== item.height) {
+        throw new Error(`Measured group node geometry differs for '${item.id}' in graph '${input.graphId}'`)
+      }
+    }
+  }
+  return items
 }
 
 function buildSceneWithPrimitives(

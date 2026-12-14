@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { applyOps, coreCommandRegistry, documentResolver, DocumentStore, loadDocument, parseDinksterSchema, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { applyOps, coreCommandRegistry, countWorkUntilDone, documentResolver, DocumentStore, loadDocument, parseDinksterSchema, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { buildScene, commandForScene, defaultTokens, groupItemGeometry } from '@dinkster/canvas'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
@@ -286,4 +286,55 @@ it('gives the command worker the documents before and after an edit with their u
   // A document from anywhere else is still copied before a store holds it.
   const foreign = JSON.parse(JSON.stringify(before)) as WorkflowDocument
   expect(new DocumentStore(foreign, coreCommandRegistry()).doc).not.toBe(foreign)
+})
+
+it('measures only changed items that can fit inside a group when updating group membership', async () => {
+  const schema: NodeSchema = { type: 'plain', displayName: 'Plain', category: 'test', source: 'v3', isOutputNode: false, body: [] }
+  const nodes: Record<string, { id: string; type: string; values: Record<string, never> }> = {}
+  const viewNodes: Record<string, { position: { x: number; y: number } }> = {}
+  for (let i = 0; i < 40; i++) {
+    const id = `item_${i}`
+    nodes[id] = { id, type: schema.type, values: {} }
+    viewNodes[id] = { position: { x: 2000 + i * 220, y: 500 } }
+  }
+  const loaded = loadDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'incremental-group-membership', root: 'root',
+    graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes, links: {}, nets: {}, reroutes: {} } },
+    view: { graphs: { root: {
+      nodes: viewNodes,
+      groups: { grp0: { id: 'grp0', title: 'Region', bounds: { x: 0, y: 0, width: 500, height: 500 } } },
+      groupMembership: { nodes: {}, reroutes: {}, groups: {}, boundary: {} },
+    } } },
+  })
+  expect(loaded.diagnostics).toEqual([])
+  const document = loaded.document!
+  const read = (query: { method: string; args: readonly unknown[] }) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined
+  const baseInput: Omit<WorkflowCommandInput, 'invocation'> = {
+    document, schemas: new Map([[schema.type, schema]]),
+    typeDisplayNames: undefined, typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },
+    locale: 'en', seedControllerEnabled: false, graphId: 'root', path: [],
+  }
+
+  const { result: movedIn, counts: inCounts } = await countWorkUntilDone(() => workflowCommand({
+    ...baseInput,
+    invocation: { command: 'node.move', params: { graphId: 'root', positions: { item_0: { x: 40, y: 60 } } } },
+  }, read))
+  expect(movedIn.ok).toBe(true)
+  expect(inCounts.nodeLayouts).toBe(1)
+  expect(inCounts.scenes).toBe(0)
+  if (!movedIn.ok) return
+  const docAfterIn = applyOps(document as unknown as Json, movedIn.forward) as unknown as WorkflowDocument
+  expect(docAfterIn.view.graphs.root!.groupMembership!.nodes).toEqual({ item_0: 'grp0' })
+
+  const { result: movedOut, counts: outCounts } = await countWorkUntilDone(() => workflowCommand({
+    ...baseInput,
+    document: docAfterIn,
+    invocation: { command: 'node.move', params: { graphId: 'root', positions: { item_0: { x: 1800, y: 500 } } } },
+  }, read))
+  expect(movedOut.ok).toBe(true)
+  expect(outCounts.nodeLayouts).toBe(0)
+  expect(outCounts.scenes).toBe(0)
+  if (!movedOut.ok) return
+  const docAfterOut = applyOps(docAfterIn as unknown as Json, movedOut.forward) as unknown as WorkflowDocument
+  expect(docAfterOut.view.graphs.root!.groupMembership!.nodes).toEqual({})
 })
