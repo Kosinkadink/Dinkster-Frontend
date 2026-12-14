@@ -1060,6 +1060,8 @@ async function ready(page: Page, mockLegacyDiscovery = false): Promise<void> {
 }
 
 async function nodePoint(page: Page, index = 0): Promise<{ id: string; x: number; y: number }> {
+  await expect.poll(() => page.evaluate((index) =>
+    window.__dinksterTest!.renderer!.getScene().nodes[index] !== undefined, index)).toBe(true)
   const point = await page.evaluate((index) => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes[index]!
