@@ -367,6 +367,10 @@ test('multi-selection: right-click a selected node acts on the whole selection',
 })
 
 test('node color menu tints the selected nodes and Default clears in one undo step', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await page.mouse.click(...xy(await headerPoint(page, 'n0')))
   await page.keyboard.down('Shift')
   await page.mouse.click(...xy(await headerPoint(page, 'n1')))
