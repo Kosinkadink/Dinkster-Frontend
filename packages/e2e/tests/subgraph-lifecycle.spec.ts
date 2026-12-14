@@ -1755,7 +1755,7 @@ test('flatten is one undoable and redoable operation', async ({ page }) => {
   await selectNode(page)
   await extractSelected(page)
   await expect.poll(() => page.evaluate(() =>
-    window.__dinksterTest!.app.canvasBridge.get()?.canFlattenSubgraph?.())).toBe(true)
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.node.type.startsWith('#')))).toBe(true)
   const extracted = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
   await page.keyboard.press('Control+Shift+F')
   const flattened = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
