@@ -75,7 +75,7 @@ import type {
   UseSpec,
   WidgetSpec,
 } from './model.js'
-import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, isUpstreamSpec, scopeRowsOf } from './model.js'
+import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, isNumberWidget, isUpstreamSpec, scopeRowsOf } from './model.js'
 import { typeExprFromDinksterWire } from './dinkster-wire.js'
 import { recordFieldTypeFits } from './type-relations.js'
 import { recordTypeLabel } from './type-presentation.js'
@@ -89,14 +89,14 @@ import { isCanonicalUnsafeInteger, numericStepConstraints, OFFSET_UNKNOWN } from
 
 /**
  * Structural connection facts for ONE node: "does a link or net endpoint
- * attach to this producer/consumer address?". Memberless output queries are
- * producer-kind agnostic (ordinary output or widget tap). Link EXISTENCE
+ * attach to this producer/consumer address?". Output queries without a kind
+ * include ordinary outputs and widget taps. Link EXISTENCE
  * only - whether the chain is driven or type-compatible is irrelevant here
  * by design.
  */
 export interface Connectivity {
   isInputConnected(port: string): boolean
-  isOutputConnected(port: string): boolean
+  isOutputConnected(port: string, kind?: 'port' | 'tap'): boolean
   /** A wire from this input's value, distinct from a same-named output. */
   isWidgetTapConnected?(port: string): boolean
   /** A definition input binding occupies a growing member even before a use is wired. */
@@ -183,8 +183,9 @@ function connectivityOf({ inputs, boundInputs, outputs, inputPorts }: ConnectedP
     c = {
       isInputConnected: (port) => ins?.has(portAddressKey(port)) ?? false,
       isInputBound: (port) => bound?.has(port) ?? false,
-      isOutputConnected: (port) =>
-        outs?.has(producerKey('port', port)) === true || outs?.has(producerKey('tap', port)) === true,
+      isOutputConnected: (port, kind) => kind === undefined
+        ? outs?.has(producerKey('port', port)) === true || outs?.has(producerKey('tap', port)) === true
+        : outs?.has(producerKey(kind, port)) === true,
       isWidgetTapConnected: (port) => outs?.has(producerKey('tap', port)) === true,
       inputPorts: () => [...(inputPorts.get(node) ?? [])],
       outputPorts: () => [...(outs ?? [])].map((key) => (JSON.parse(key) as [string, string])[1]),
@@ -572,6 +573,10 @@ export function lookedAnswerValue(widget: Pick<WidgetSpec, 'widgetType' | 'optio
   if (field === 'options' || field === 'completions') {
     return Array.isArray(answer) && answer.every(isAnswerOption) ? answer : undefined
   }
+  if (field === 'precision') {
+    return typeof answer === 'number' && Number.isInteger(answer) && answer >= 0 && answer <= 100 ? answer : undefined
+  }
+  if (field === 'unit') return typeof answer === 'string' ? answer : undefined
   if (answer === null) return field === 'step' ? undefined : null
   const integer = numericStepConstraints(widget).integer
   const fits = typeof answer === 'number' && Number.isFinite(answer) && (!integer || Number.isSafeInteger(answer))
@@ -855,6 +860,9 @@ export interface ElaborateOptions {
   /** Held media facts. Sizes are width x height text for each ordered list item. */
   readonly inputFacts?: (path: string) => (Readonly<Partial<Record<FileFactName, number>>> & {
     readonly sizes?: readonly string[]
+    readonly clipCount?: number
+    /** Picture frames covered by each temporal latent cell, including zero-frame guides. */
+    readonly frameSizes?: readonly number[]
     readonly kind?: string
     /** Facts deferred to execution, rather than unavailable or invalid file facts. */
     readonly pending?: readonly FileFactName[]
@@ -1960,7 +1968,8 @@ function elaboratePass(
       connectivity: {
         isWidgetTapConnected: (port: string) => inner.isWidgetTapConnected?.(port) ?? false,
         isInputConnected: (port: string) => inner.isInputConnected(port) || connected(port, 'inputs'),
-        isOutputConnected: (port: string) => inner.isOutputConnected(port) || connected(port, 'outputs'),
+        isOutputConnected: (port: string, kind?: 'port' | 'tap') =>
+          inner.isOutputConnected(port, kind) || (kind !== 'tap' && connected(port, 'outputs')),
       },
     }
     sourceNodes.set(source, projected)
@@ -2077,7 +2086,7 @@ function elaboratePass(
       const value = valueOf(name)
       return isAssetRefValue(value) ? value.digest : undefined
     })
-    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
+    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes', 'clip_count', 'frame_sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
       const value = valueOf(name)
       const path = where.get(name)
       const reference = fixed.get(name)
@@ -2085,6 +2094,10 @@ function elaboratePass(
       const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
       if (path !== undefined && reference === undefined && !linked(path) && value == null && held === undefined) readEmpty = path
       if (fact === 'sizes') return held?.sizes
+      if (fact === 'clip_count') return held?.clipCount !== undefined && Number.isSafeInteger(held.clipCount) && held.clipCount >= 0
+        ? BigInt(held.clipCount) : undefined
+      if (fact === 'frame_sizes') return held?.frameSizes?.every(size => Number.isSafeInteger(size) && size >= 0)
+        ? held.frameSizes.map(size => BigInt(size)) : undefined
       if (fact === 'kind' && held?.kind !== undefined) return held.kind
       if (fact !== 'filename' && fact !== 'kind') {
         const numeric = (held ?? (isAssetRefValue(value) ? options.fileFacts?.(value.digest) : undefined))?.[fact]
@@ -2359,7 +2372,7 @@ function elaboratePass(
       const value = found === undefined ? undefined : lookedAnswerValue(widget, field, found)
       if (found !== undefined && value === undefined && states[field] !== undefined) states[field] = wrongShape(states[field])
       if (value === undefined) {
-        if (field !== 'options' && field !== 'completions') numericConstraintsPending = true
+        if (field !== 'options' && field !== 'completions' && field !== 'unit') numericConstraintsPending = true
         if (field === 'offset') fields[OFFSET_UNKNOWN] = true
         continue
       }
@@ -2467,10 +2480,20 @@ function elaboratePass(
   const hintedWidget = (widget: WidgetSpec, scope: Scope): WidgetSpec => {
     const auto = widget.autoValue === undefined ? undefined : evaluate(widget.autoValue.formula, scope)
     const autoValue = auto?.kind === 'value' ? jsonOf(auto.value) : undefined
+    const percent = isNumberWidget(widget) && widget.options['unit'] === '%'
+    const minimum = limitOf(widget.options['min']), maximum = limitOf(widget.options['max'])
+    const min = Math.min(100, Math.max(0, Number(minimum ?? 0)))
+    const max = Math.max(min, Math.min(100, Number(maximum ?? 100)))
     return {
       ...widget,
       options: {
         ...widget.options,
+        ...(percent ? { min, max,
+          ...(Array.isArray(widget.options['special']) ? { special: widget.options['special'].filter(item => {
+            const value = item !== null && typeof item === 'object' ? limitOf(item.value) : undefined
+            return value !== undefined && value >= min && value <= max
+          }) } : {}),
+        } : {}),
         // Empty suppresses the multiline view's ordinary label-as-hint default.
         ...(widget.placeholder === undefined ? {} : { placeholder: answer(widget.placeholder, scope, 'string') ?? '' }),
         ...(typeof autoValue === 'number' && Number.isFinite(autoValue) && autoValue > 0 ? { autoValue } : {}),
@@ -2568,7 +2591,7 @@ function elaboratePass(
       row = first === undefined ? resolved : { ...resolved, type: scopeType(row.type, `${typeFromFirst}.${first}`) }
     }
     if (scope.kept !== undefined &&
-      (emittedOutputs.has(path) || !connectivity.isOutputConnected(path))) return
+      (emittedOutputs.has(path) || !connectivity.isOutputConnected(path, 'port'))) return
     if (!claim(emittedOutputs, activeOutputs, path, scope)) {
       exhaust('elab.projectedNamespaceCollision', `projected output namespace collision at '${path}'`)
       return
@@ -3920,7 +3943,7 @@ function elaboratePass(
       let kept: string | undefined
       const type = project(item.spec.type, (message) => { if (message !== undefined) kept = message })
       items[index] = { ...item, spec: { ...item.spec, type,
-        ...(kept === undefined ? {} : { optional: true, ...(!connectivity.isOutputConnected(item.address.port) ? { hidden: true as const } : {}) }),
+        ...(kept === undefined ? {} : { optional: true, ...(!connectivity.isOutputConnected(item.address.port, 'port') ? { hidden: true as const } : {}) }),
       }, ...(kept === undefined ? {} : { kept }) }
     }
     else if (item.kind === 'input' && item.spec.type.kind === 'record_field') {

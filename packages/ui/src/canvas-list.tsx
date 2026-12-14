@@ -15,14 +15,14 @@ import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { canvasPaintTokens, paintRepeatChoice } from '@dinkster/canvas'
 import type { LucideIcon } from 'lucide-solid'
 import { createListPointer } from './list-pointer.js'
-import { ProductButton } from './controls.js'
+import { ProductButton, ProductRetryButton } from './controls.js'
 import { ProductScrollbar } from './scroll.js'
 import { ProductImage } from './image.js'
 import { ProductSearchTypeLabel } from './search.js'
 import {
   CanvasRowFrame,
   CanvasRowField,
-  canvasSideLayout,
+  canvasPanelLayout,
   canvasSideText,
   type CanvasBox,
   type CanvasSideLayout,
@@ -42,6 +42,7 @@ export function CanvasRowPopup(props: {
   readonly children: JSX.Element
 }) {
   let popup!: HTMLDivElement
+  let viewport!: HTMLDivElement
   const place = () => {
     const zoom = Math.max(1, props.scale)
     const row = props.row
@@ -49,7 +50,7 @@ export function CanvasRowPopup(props: {
     const width = Math.min(bounds.width, Math.max(340, props.width ?? row.width / zoom))
     popup.style.width = `${width}px`
     const placed = placeFloatingSurface({
-      surface: { width, height: popup.scrollHeight + popup.offsetHeight - popup.clientHeight },
+      surface: { width, height: viewport.scrollHeight + popup.offsetHeight - viewport.clientHeight },
       anchor: { left: row.x, top: row.y, right: row.x + row.width, bottom: row.y + row.height },
       bounds: { left: bounds.x, top: bounds.y, right: bounds.x + bounds.width, bottom: bounds.y + bounds.height },
       direction: 'block',
@@ -65,10 +66,13 @@ export function CanvasRowPopup(props: {
   onMount(() => {
     const observer = new ResizeObserver(place)
     observer.observe(popup)
-    if (popup.firstElementChild) observer.observe(popup.firstElementChild)
+    if (viewport.firstElementChild) observer.observe(viewport.firstElementChild)
     onCleanup(() => observer.disconnect())
   })
-  return <div ref={popup} class="dinkster-canvas-row-popup">{props.children}<ProductScrollbar target={() => popup} /></div>
+  return <div ref={popup} class="dinkster-canvas-row-popup dinkster-scroll-frame">
+    <div ref={viewport} class="dinkster-scroll-viewport">{props.children}</div>
+    <ProductScrollbar target={() => viewport} outside />
+  </div>
 }
 
 /** One entry of a list opened in a row. */
@@ -121,6 +125,8 @@ export interface CanvasListAction {
   readonly label: string
   readonly icon: LucideIcon
   readonly disabled?: boolean
+  readonly retry?: boolean
+  readonly pending?: boolean
   readonly onClick: () => void
 }
 
@@ -153,6 +159,7 @@ export function canvasListBox(row: CanvasBox, bounds: CanvasBox, heading: Canvas
 
 /** Where a list opened in a row goes and how it fits the visible canvas. */
 export interface CanvasListLayout extends CanvasSideLayout {
+  readonly rowTop: number
   /** The visible canvas width, at normal size. */
   readonly sideMaxWidth: number
   /** The rendered side height, used to keep its bottom fixed above the field. */
@@ -167,11 +174,8 @@ export interface CanvasListLayout extends CanvasSideLayout {
  * Lays out a list opened in a row and the row's side part on the visible
  * canvas, which never moves for them. The list goes under the row, or over
  * it when the room under it is too short and the room over it is larger,
- * and takes the room there is. The side part stays beside the row, touching
- * it, as `canvasSideLayout` places it. Without room beside the row it sits
- * against the field on the side away from the list, or past the list when
- * that side has no room, never over it, inside the outline of the row and
- * list; it is never detached under or over the node.
+ * and takes the room there is. Facts protect the whole field/list block
+ * and stay at their opening position as its contents change.
  * The side part's top is measured from the top of
  * the row and list together, as the row field's frame places it.
  *
@@ -183,68 +187,19 @@ export function canvasListLayout(
   list: number,
   side: CanvasSideSize,
   scale: number,
-  edges?: { readonly left: boolean; readonly right: boolean },
+  node?: { readonly left: number; readonly right: number },
   opening?: CanvasListLayout,
 ): CanvasListLayout {
   const zoom = Math.max(1, scale)
-  const fieldHeight = row.height / zoom
-  const roomBelow = Math.max(0, (bounds.y + bounds.height - row.y) / zoom - fieldHeight)
-  const roomAbove = Math.max(0, (row.y - bounds.y) / zoom)
-  if (opening !== undefined) {
-    // Hold the side against the row, not a list whose contents can grow or
-    // shrink. A list sharing its side uses only the gap left at opening.
-    const sideHeight = Math.min(side.height, opening.sideMaxHeight ?? Infinity)
-    const sideTop = opening.sideTop - (opening.listPlace === 'above' ? opening.listHeight : 0)
-      + (opening.place.startsWith('above') ? opening.sideHeight - sideHeight : 0)
-    const room = opening.listPlace === 'below' ? roomBelow : roomAbove
-    const limit = opening.listPlace === 'below' && opening.place.startsWith('below')
-      ? Math.min(room, Math.max(0, sideTop - fieldHeight))
-      : opening.listPlace === 'above' && opening.place.startsWith('above')
-        ? Math.min(room, Math.max(0, -sideTop - side.height)) : room
-    const listHeight = Math.min(list, limit)
-    return {
-      ...opening,
-      sideTop: sideTop + (opening.listPlace === 'above' ? listHeight : 0),
-      sideHeight,
-      listHeight,
-      listMaxHeight: limit,
-    }
-  }
-  const listPlace = list <= roomBelow || roomBelow >= roomAbove ? 'below' : 'above'
-  const room = listPlace === 'below' ? roomBelow : roomAbove
-  const listHeight = Math.min(list, room)
-  const fits = list <= room ? {} : { listMaxHeight: room }
-  // The side part's top is measured from the column of row and list.
-  const offset = listPlace === 'above' ? listHeight : 0
-  const beside = canvasSideLayout(row, bounds, side, scale, undefined, undefined, edges)
-  if (beside.place === 'right' || beside.place === 'left')
-    return { ...beside, sideTop: beside.sideTop + offset, sideHeight: Math.min(side.height, beside.sideMaxHeight ?? Infinity), sideMaxWidth: bounds.width / zoom, listPlace, listHeight, ...fits }
-  // Under or over: the side part sits against the field, away from the list,
-  // or past the list when that side has no room.
-  if (listPlace === 'below' && side.height <= roomAbove)
-    return { place: 'above-field', sideTop: -side.height, sideHeight: side.height, sideMaxHeight: roomAbove, sideMaxWidth: bounds.width / zoom, listPlace, listHeight, ...fits }
-  const box = {
-    x: row.x,
-    y: row.y - offset * zoom,
-    width: row.width,
-    height: row.height + listHeight * zoom,
-  }
-  const around = canvasSideLayout(
-    box,
-    bounds,
-    side,
-    scale,
-    undefined,
-    undefined,
-    edges,
-  )
+  const layout = canvasPanelLayout(row, bounds, list, side, scale, node,
+    opening === undefined ? undefined : { ...opening, panelPlace: opening.listPlace })
   return {
-    ...around,
-    sideHeight: Math.min(side.height, around.sideMaxHeight ?? Infinity),
+    ...layout,
+    sideHeight: side.height,
     sideMaxWidth: bounds.width / zoom,
-    listPlace,
-    listHeight,
-    ...fits,
+    listPlace: layout.panelPlace,
+    listHeight: layout.panelMaxHeight ?? list,
+    ...(layout.panelMaxHeight === undefined ? {} : { listMaxHeight: layout.panelMaxHeight }),
   }
 }
 
@@ -269,6 +224,7 @@ export function CanvasRowList(
     sideLeft?: number
     sideMaxWidth?: number
     sideFullWidth?: boolean
+    sideHidden?: boolean
     side?: JSX.Element
     onSideSize?: (size: CanvasSideSize) => void
     ref?: (element: HTMLDivElement) => void
@@ -280,7 +236,7 @@ export function CanvasRowList(
     query: string
     onQuery: (text: string) => void
     onKeyDown?: (event: KeyboardEvent) => void
-    inputRef?: (element: HTMLInputElement) => void
+    inputRef?: (element: HTMLElement) => void
     inputLabel: string
     listLabel?: string
     savedLabel?: string
@@ -327,7 +283,17 @@ export function CanvasRowList(
   const pointer = createListPointer((index) => { if (props.frozen !== true) props.onHighlight?.(index) })
   const measure = () => {
     if (!body) return
-    props.onHeadingSize?.({ width: Math.max(heading.offsetWidth, status?.scrollWidth ?? 0), height: ((root?.firstElementChild as HTMLElement | undefined)?.offsetHeight ?? 0) * (props.rowScale ?? 1) })
+    let width = Math.max(heading.offsetWidth, status?.scrollWidth ?? 0)
+    if (props.filter === false) {
+      for (const option of entries.querySelectorAll<HTMLElement>('[role="option"]')) {
+        const label = option.querySelector<HTMLElement>('.dinkster-canvas-list-label')!
+        const style = getComputedStyle(option)
+        // Reserve the saved check for either choice, so choosing one never changes the width.
+        width = Math.max(width, label.scrollWidth + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+          + parseFloat(style.getPropertyValue('--dinkster-space-12')) + parseFloat(style.gap))
+      }
+    }
+    props.onHeadingSize?.({ width, height: ((root?.firstElementChild as HTMLElement | undefined)?.offsetHeight ?? 0) * (props.rowScale ?? 1) })
     // Offsets and scrollHeight measure the contents without removing the
     // height limit, which would reset the keyboard's scroll position.
     const items = [...entries.children] as HTMLElement[]
@@ -390,6 +356,7 @@ export function CanvasRowList(
     else input.setAttribute('aria-activedescendant', optionId(index))
   })
   const action = (item: CanvasListAction) => (
+    <Show when={item.retry} fallback={
     <ProductButton
       density="panel"
       icon={item.icon}
@@ -402,6 +369,11 @@ export function CanvasRowList(
     >
       {item.label}
     </ProductButton>
+    }>
+      <ProductRetryButton iconOnly pending={item.pending} disabled={props.frozen === true || item.disabled === true}
+        data-action={item.id} data-focused={props.focusedAction === item.id} tabindex="-1"
+        onPointerDown={(event) => event.preventDefault()} onClick={item.onClick} />
+    </Show>
   )
   const page = (direction: -1 | 1, count: number) => (
     <button
@@ -437,12 +409,12 @@ export function CanvasRowList(
   // pauses; with none, it stands where the options would be.
   const statusBelow = (): boolean => props.status !== undefined && props.options.length > 0
   const listBody = (<>
-    <div ref={(element) => (body = element)} class="dinkster-canvas-list" data-frozen={props.frozen === true}
+    <div ref={(element) => (body = element)} class="dinkster-canvas-list" data-frozen={props.frozen === true} data-filter={props.filter !== false}
       on:wheel={{ handleEvent: pointer.wheel, capture: true }}
       onPointerLeave={pointer.leave}
       onPointerDown={pointer.wheel}
       onScroll={() => pointer.scroll(body)}>
-      <span ref={heading} class="dinkster-canvas-list-heading-measure" aria-hidden="true"><span>{props.label}</span><span>{props.placeholder ?? 'Filter options'}</span></span>
+      <span ref={heading} class="dinkster-canvas-list-heading-measure" aria-hidden="true"><span>{props.label}</span><Show when={props.filter !== false}><span>{props.placeholder ?? 'Filter options'}</span></Show></span>
       <Show when={!statusBelow() && props.status} keyed>{(current) => statusLine(current, true)}</Show>
       <div
         ref={(element) => (entries = element)}
@@ -505,10 +477,20 @@ export function CanvasRowList(
   </>) as JSX.Element
   if (props.filter === false) return <CanvasRowFrame
     rowWidth={props.rowWidth} place={props.place} panel={listBody}
+    {...(props.rowScale === undefined ? {} : { rowScale: props.rowScale })}
+    {...(props.look === undefined ? {} : { look: props.look })}
+    {...(props.zoomed === undefined ? {} : { zoomed: props.zoomed })}
+    {...(props.sideTop === undefined ? {} : { sideTop: props.sideTop })}
+    {...(props.sideMaxHeight === undefined ? {} : { sideMaxHeight: props.sideMaxHeight })}
+    {...(props.sideLeft === undefined ? {} : { sideLeft: props.sideLeft })}
+    {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
+    {...(props.sideHidden === undefined ? {} : { sideHidden: props.sideHidden })}
+    {...(props.side === undefined ? {} : { side: props.side })}
+    {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
     panelPlace={props.listPlace ?? 'below'}
     {...(props.listMaxHeight === undefined ? {} : { panelMaxHeight: props.listMaxHeight })}
     ref={(element) => { root = element; props.ref?.(element) }}>
-    <span ref={(element) => { input = element }} class="dinkster-canvas-field-label"
+    <span ref={(element) => { input = element; props.inputRef?.(element) }} class="dinkster-canvas-field-label"
       tabindex="0" role="combobox" aria-expanded="true" aria-controls={listboxId}
       aria-label={props.inputLabel} aria-readonly="true"
       onKeyDown={(event) => { pointer.keyboard(); props.onKeyDown?.(event) }}>{props.label}</span>
@@ -523,6 +505,7 @@ export function CanvasRowList(
       {...(props.sideLeft === undefined ? {} : { sideLeft: props.sideLeft })}
       {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
       {...(props.sideFullWidth === undefined ? {} : { sideFullWidth: props.sideFullWidth })}
+      {...(props.sideHidden === undefined ? {} : { sideHidden: props.sideHidden })}
       {...(props.side === undefined ? {} : { side: props.side })}
       {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
       ref={(element) => { root = element; props.ref?.(element) }}

@@ -4,7 +4,8 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import X from 'lucide-solid/icons/x'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import Settings from 'lucide-solid/icons/settings'
-import { ContextMenu } from './ContextMenu.js'
+import { ProductCascadingMenu } from '@dinkster/ui'
+import { menuFlat } from './menu-target.js'
 import { Icon } from './Icon.js'
 import {
   clampZoneSplit,
@@ -14,11 +15,10 @@ import {
   type DockZoneId,
 } from './dock-layout.js'
 import { aggregatePanelIndicators, type PanelDescriptor, type PanelIndicator } from './panels.js'
-import { ProductTabs, type ProductTab } from './ProductTabs.js'
 import type { ShellRegion } from './shell-layout.js'
 import type { PanelDragModel, PanelDragTabFit } from './panel-drag.js'
 import { useAppMessage } from './locale.js'
-import { createProductMenuPresence, ProductResizeHandle, ProductTooltip, scrollTabRow, type VisibleTooltip, ProductScrollbar } from '@dinkster/ui'
+import { createProductMenuPresence, ProductResizeHandle, ProductTabs, type ProductTab, ProductTooltip, scrollTabRow, type VisibleTooltip, ProductScrollbar } from '@dinkster/ui'
 
 export function ShellTooltip(props: { readonly tip: VisibleTooltip }) {
   const message = useAppMessage()
@@ -33,7 +33,7 @@ export function ShellRegionIcon(props: { readonly region: ShellRegion; readonly 
       : { x: 2, y: 13, width: 20, height: 5 }
   return (
     <svg class="shell-region-icon" viewBox="0 0 24 20" aria-hidden="true">
-      <rect class="shell-region-icon-frame" x="2" y="2" width="20" height="16" rx="1.5" />
+      <rect x="2" y="2" width="20" height="16" rx="1.5" />
       <rect
         class="shell-region-icon-panel"
         data-region={props.region}
@@ -737,8 +737,9 @@ export function DockZoneHost(props: {
         </Show>
       )}</Index>
       <Show when={menuPresence.value()} keyed>{(menu) => (
-        <ContextMenu
-          menu={{ x: menu.x, y: menu.y, worldX: 0, worldY: 0, get groups() { return placementMenuGroups(menu.panel) } }}
+        <ProductCascadingMenu
+          anchor={menu}
+          entries={menuFlat(placementMenuGroups(menu.panel))}
           closing={menuPresence.closing()}
           onInvoke={(item) => invokePlacementMenu(menu.panel, item)}
           onClose={(reason) => {
@@ -847,8 +848,9 @@ export function FloatingPanelHost(props: {
       <ProductScrollbar />
       <ProductResizeHandle target={() => panelElement} label={message('common.resize', { label: props.panel.title })} />
       <Show when={menuPresence.value()} keyed>{(menu) => (
-        <ContextMenu
-          menu={{ x: menu.x, y: menu.y, worldX: 0, worldY: 0, get groups() { return placementMenuGroups() } }}
+        <ProductCascadingMenu
+          anchor={menu}
+          entries={menuFlat(placementMenuGroups())}
           closing={menuPresence.closing()}
           onInvoke={invokePlacementMenu}
           onClose={(reason) => {

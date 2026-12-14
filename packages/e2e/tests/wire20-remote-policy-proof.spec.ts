@@ -2,12 +2,14 @@ import { mkdir } from 'node:fs/promises'
 import { expect, nativeAppViewTest as test, type Page } from './fixtures.js'
 
 async function rowPoint(page: Page, inputId: string) {
-  return page.evaluate((inputId) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n0')!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
+  const point = await page.waitForFunction((inputId) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n0')
+    const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)
+    if (node === undefined || row === undefined) return undefined
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
   }, inputId)
+  return await point.jsonValue() as { x: number; y: number }
 }
 
 async function openCombo(page: Page, inputId: string) {
@@ -140,8 +142,9 @@ test('proves wire20 manual control policy, CAS, TTL, and phase1 fallback through
   await page.waitForTimeout(1100)
   await page.getByTestId('app-view').click({ position: { x: 2, y: 2 } })
   await appCombo.focus()
-  await expect.poll(() => calls.get('ttl')).toBe(3)
+  expect(calls.get('ttl')).toBe(2)
   await appCombo.press('Enter')
+  await expect.poll(() => calls.get('ttl')).toBe(3)
   await expect(appOptions).toHaveText(['ttl-old', 'ttl-new-a', 'ttl-new-b'])
   await appCombo.dispatchEvent('pointerdown')
   await page.waitForTimeout(50)

@@ -20,12 +20,16 @@ test('live-tab backend target keeps keyboard, focus, per-tab, frozen, and remova
     contentType: 'application/json',
     body: JSON.stringify(catalog),
   }))
+  await page.route('http://second.test/api/library?scope=local&mediaType=application%2Fx-dinkster-workflow%2Bjson&project=default&limit=200', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { records: [], cursor: null } })
+  })
   await page.goto('/')
   await expect(page.getByTestId('settings-button')).toBeVisible()
   const firstTab = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)
   await page.evaluate(() => window.__dinksterTest!.app.addBackend('http://second.test', 'Second', true, 'dinkster'))
 
-  const target = page.getByRole('combobox', { name: 'Backend this tab queues to' })
+  const target = page.getByRole('combobox', { name: 'Machine this tab queues to' })
   await expect(target).toBeVisible()
   await target.focus()
   await target.press('Enter')
@@ -45,9 +49,17 @@ test('live-tab backend target keeps keyboard, focus, per-tab, frozen, and remova
 
   await page.getByTestId('new-tab').click()
   await page.getByRole('menuitem', { name: 'Blank workflow', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)).not.toBe(firstTab)
+  const newTab = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)
+  await expect(target).toHaveAttribute('data-selected-id', secondId)
+  await target.focus()
+  await target.press('Enter')
+  await target.press('Home')
+  await target.press('Enter')
   await expect(target).toHaveAttribute('data-selected-id', 'local')
   await page.locator(`.tab[data-tab-id="${firstTab}"] .tab-select`).click()
   await expect(target).toHaveAttribute('data-selected-id', secondId)
+  await page.locator(`.tab[data-tab-id="${newTab}"]`).getByTestId('tab-close').click()
 
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app as any

@@ -27,7 +27,7 @@ test.use({ seedWorkflows: false })
 /** Register the native server as a second backend (no tab targeting yet). */
 async function addNativeBackend(page: Page): Promise<void> {
   await page.getByTestId('status-connection').click()
-  await page.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await page.getByRole('button', { name: 'Add machine', exact: true }).click()
   await page.getByTestId('backend-url-input').fill(NATIVE_BACKEND)
   await page.getByTestId('backend-add').click()
 }
@@ -95,7 +95,7 @@ async function queueAndComplete(page: Page): Promise<string> {
     }
   })
   await page.mouse.click(p.x, p.y, { button: 'right' })
-  await page.getByTestId('context-menu-item').filter({ hasText: 'Execute up to selection' }).click()
+  await page.locator('[data-item-id="core.node.queueSelection"]').click()
   // Wait on the store, not on the first execution-row: an all-cached rerun
   // completes near-instantly, and with an older completed run in the rail
   // the first row matches 'completed' before the NEW execution registers.
@@ -261,6 +261,11 @@ test('two cached runs collapse into one expandable no-op history row', async ({ 
   expect(cleared.ok).toBe(true)
   await expect.poll(async () =>
     (await durableRecords()).filter((record) => record.sourceDocument === sourceDocument).length).toBe(0)
+  // Grouping requires the same submitted document revision. The first
+  // decoded preview persists its size, so finish that edit before both runs.
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0?.nodes.grad?.size !== undefined,
+  )).toBe(true)
   const firstJob = await queueAndComplete(page)
   const secondJob = await queueAndComplete(page)
   await expect.poll(async () => {
@@ -308,6 +313,9 @@ test('Delete record and Clear finished act immediately and preserve assets and p
   })
   expect(saved.ok).toBe(true)
   const savedFile = await saved.json() as { asset: { digest: string } }
+  // Automatic preview sizing is independent of deleting a run record.
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc
+    .view?.graphs?.g0?.nodes?.grad?.size)).toBeDefined()
   const workflow = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))
   const assetUrl = `${NATIVE_BACKEND}/api/assets/${encodeURIComponent(sourceDoc!)}`
   const before = await fetch(assetUrl)

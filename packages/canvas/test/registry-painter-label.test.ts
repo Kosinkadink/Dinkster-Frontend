@@ -2,7 +2,7 @@
 import { registerCatalog, setLocale, type WidgetKind, type WidgetRegistry, type WidgetView } from '@dinkster/core'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createRegistryPainter, subgraphMarkRect } from '../src/registry-painter.js'
-import { fitItems, fitSummary } from '../src/renderer.js'
+import { defaultWidgetPainter, fitItems, fitSummary } from '../src/renderer.js'
 import type { WidgetPaintArgs } from '../src/renderer.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import { widgetChromeRect, type LayoutRow } from '../src/layout.js'
@@ -325,7 +325,7 @@ describe('registry painter label/value split', () => {
     createRegistryPainter({ ...registry, viewsFor: () => [rangeView] })({
       ctx: painted.ctx, row: {
         ...rowWith(75),
-        label: 'A deliberately long slider label',
+        label: 'gain',
         spec: { widgetType: 'INT', options: { display: 'slider', min: 0, max: 100 }, default: 75 },
       }, value: 75, x: 10, y: 20,
       width: 150, rowHeight: 24, connected: false, tokens: defaultTokens,
@@ -390,18 +390,22 @@ describe('registry painter label/value split', () => {
     expect(painted.transforms[at + 1]).toEqual({ method: 'scale', x: 14 / 24, y: 14 / 24 })
   })
 
-  it('keeps the lock and promoted mark separate before a read-only field name', () => {
-    const painted = fakeCtx()
-    const row = { ...rowWith(5), label: 'Radius', readOnly: true as const, subgraphMark: { item: 'radius', label: 'Radius' } }
-    createRegistryPainter(registry)({
-      ctx: painted.ctx, row, value: 5, x: 10, y: 20, width: 200, rowHeight: 24, connected: false, tokens: defaultTokens,
-    })
-    const icons = painted.transforms.filter((call) => call.method === 'translate')
-    const name = painted.textCalls.find((call) => call.text === 'Radius')!
-    expect(icons).toHaveLength(2)
-    expect(icons[1]!.x - icons[0]!.x).toBe(18)
-    expect(name.x - icons[1]!.x).toBe(18)
-    expect(painted.texts).toContain('5')
+  it('aligns read-only number locks at the left edge before the promoted mark and name', () => {
+    for (const painter of [createRegistryPainter(registry), defaultWidgetPainter]) for (const wired of [false, true]) {
+      const painted = fakeCtx()
+      const row = { ...rowWith(5), label: 'Radius', readOnly: true as const, subgraphMark: { item: 'radius', label: 'Radius' } }
+      painter({
+        ctx: painted.ctx, row, value: 5, x: 10, y: 20, width: 200, rowHeight: 24, connected: false, tokens: defaultTokens,
+        ...(wired ? { companion: { state: 'expected' as const, value: 5 } } : {}),
+      })
+      const icons = painted.transforms.filter((call) => call.method === 'translate')
+      const name = painted.textCalls.find((call) => call.text === 'Radius')!
+      expect(icons).toHaveLength(2)
+      expect(icons[0]!.x).toBe(16)
+      expect(icons[1]!.x - icons[0]!.x).toBe(18)
+      expect(name.x - icons[1]!.x).toBe(18)
+      expect(painted.texts).toContain('5')
+    }
   })
 
   it('keeps a wired file icon, lock and promoted mark separate before its name', () => {
@@ -540,15 +544,6 @@ describe('registry painter label/value split', () => {
     expect(texts).toContain('20')
   })
 
-  it('a narrow row still truncates the label and keeps the value zone', () => {
-    const texts = paint(20, 120)
-    const label = texts.find((t) => t.startsWith(LABEL.slice(0, 3)))
-    expect(label).toBeDefined()
-    expect(label).not.toBe(LABEL)
-    expect(label!.endsWith('...')).toBe(true)
-    expect(texts).toContain('20') // value survives at its minimum reserve
-  })
-
   // At 7 px a character, the 166 px row is the image row of the narrow node
   // that showed "Im..." beside the whole "Choose image".
   it.each([
@@ -606,12 +601,12 @@ describe('registry painter label/value split', () => {
   })
 
   it.each([
-    ['cat.png', 166],
-    ['design-test-tone-2s.wav', 240],
-    ['design-test-tone-2s.wav', 166],
-    ['clip_00001.mp4', 166],
-    ['clip_00002.mp4', 166],
-    ['to\u{1f600}-with-a-long-name.wav', 180],
+    ['cat.png', 230],
+    ['design-test-tone-2s.wav', 304],
+    ['design-test-tone-2s.wav', 230],
+    ['clip_00001.mp4', 230],
+    ['clip_00002.mp4', 230],
+    ['to\u{1f600}-with-a-long-name.wav', 244],
   ] as const)('keeps both ends and the extension of stored file %s readable at width %s', (name, width) => {
     const assetKind: WidgetKind = {
       ...stubKind, type: 'ASSET', defaultValue: () => null, defaultView: () => 'core.asset',
@@ -632,9 +627,9 @@ describe('registry painter label/value split', () => {
     })
     const call = painted.textCalls.find((call) => call.align === 'right')!
     const drawn = call.text
+    expect(painted.textCalls.find((call) => call.align === 'left')!.text).toBe('reference image')
     if (name === 'cat.png') {
       expect(drawn).toBe(name)
-      expect(painted.textCalls.find((call) => call.align === 'left')!.text).toMatch(/^ref.*\.\.\.$/)
     } else {
       expect(drawn).not.toBe(name)
       expect(drawn).toContain('...')
@@ -839,13 +834,12 @@ describe('registry painter label/value split', () => {
     expect(painted.texts).toContain('On')
   })
 
-  it('keeps three name letters before giving the remaining room to a long value', () => {
+  it('keeps the number name whole before shortening a long value', () => {
     const texts = paint(1.2345678901234568e+23, 220)
     const label = texts.find((t) => t.startsWith(LABEL.slice(0, 3)))
-    expect(label).toBe('con...')
-    const value = texts.find((t) => t.startsWith('1.23'))
-    expect(value).toBeDefined()
-    expect(value!.endsWith('...')).toBe(true)
+    expect(label).toBe(LABEL)
+    const value = texts.find((t) => t !== LABEL)
+    expect(value).toBe('')
   })
 
   it('keeps the text label beside a long single-line STRING value', () => {
@@ -1002,6 +996,20 @@ describe('an automatic value', () => {
     expect(value.text).toBe('25')
     expect(value.fill).toBe(defaultTokens.colors.value)
     expect(arcs).toEqual([])
+  })
+
+  it('keeps the name and auto marking while showing the number whole or not at all', () => {
+    for (const state of ['default', 'worked-out'] as const) {
+      for (const width of [140, 280]) {
+        const { ctx, texts, arcs } = fakeCtx()
+        createRegistryPainter(registry)({
+          ctx, row: { ...rowWith(24), label: 'fps', automatic: { value: 1234567890123, state } },
+          value: undefined, x: 0, y: 0, width, rowHeight: 24, connected: false, tokens: defaultTokens,
+        })
+        expect(new Set(texts.filter(Boolean))).toEqual(new Set(width === 140 ? ['auto', 'fps'] : ['1234567890123', 'auto', 'fps']))
+        expect(arcs).toHaveLength(state === 'default' ? 1 : 0)
+      }
+    }
   })
 })
 

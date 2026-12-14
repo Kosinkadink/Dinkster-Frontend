@@ -11,7 +11,7 @@ import {
 } from 'solid-js'
 import { render } from 'solid-js/web'
 import { createStore, reconcile } from 'solid-js/store'
-import { CreditCard, KeyRound, Package, Shield, User } from 'lucide-solid'
+import { CreditCard, KeyRound, Package, Plus, Shield, User } from 'lucide-solid'
 import {
   ProductAccountMenu,
   ProductAuthCard,
@@ -45,6 +45,7 @@ import '@dinkster/ui/styles.css'
 
 export interface AccountControl {
   text: string
+  icon?: 'plus'
   role?: ProductRole
   press?: 'commits' | 'opens' | 'aside'
   go?: string
@@ -235,6 +236,7 @@ export function accountView(options: AccountViewOptions) {
       <ProductButton
         intent={control.role ?? 'neutral'}
         fill={control.press === 'commits' ? 'solid' : 'outline'}
+        icon={control.icon === 'plus' ? Plus : undefined}
         type={control.press === 'commits' ? 'submit' : 'button'}
         disabled={disabled(control) || (!!pending() && pending() !== control)}
         pending={pending() === control}
@@ -275,13 +277,33 @@ export function accountView(options: AccountViewOptions) {
       </Show>
     </Show>
   )
-  const rows = (items: () => AccountRow[], label: () => string) => (
-    <ProductList label={label()}>
+  const rows = (
+    items: () => AccountRow[],
+    label: () => string,
+    plain = false,
+  ) => (
+    <ProductList label={label()} variant={plain ? 'plain' : 'grouped'}>
       <For each={items()}>
         {(row) => (
           <ProductListRow
+            dataAttributes={{ 'data-account-row': '' }}
             title={row.label}
             description={row.detail}
+            status={
+              row.actions.some(
+                (control) => typeof control.disabled === 'string',
+              ) ? (
+                <For each={row.actions}>
+                  {(control) => (
+                    <Show when={typeof control.disabled === 'string'}>
+                      <span class="dinkster-description">
+                        {control.disabled}
+                      </span>
+                    </Show>
+                  )}
+                </For>
+              ) : undefined
+            }
             action={
               <div class="dinkster-actions">
                 <For each={row.actions}>
@@ -303,7 +325,11 @@ export function accountView(options: AccountViewOptions) {
       </For>
     </ProductList>
   )
-  const block = (item: AccountBlock): JSX.Element => {
+  const block = (
+    item: AccountBlock,
+    inPanel = false,
+    cancel?: AccountBlock,
+  ): JSX.Element => {
     const label = () => item.label ?? ''
     switch (item.t) {
       case 'h1':
@@ -321,7 +347,9 @@ export function accountView(options: AccountViewOptions) {
         )
       case 'panel':
         return (
-          <ProductPanel>{renderBlocks(() => item.blocks ?? [])}</ProductPanel>
+          <ProductPanel fill="quiet">
+            {renderBlocks(() => item.blocks ?? [], true)}
+          </ProductPanel>
         )
       case 'steps':
       case 'p':
@@ -341,29 +369,49 @@ export function accountView(options: AccountViewOptions) {
           <p class="dinkster-auth-separator">{item.text}</p>
         ) : null
       case 'link':
-        return action(item as AccountControl, true)
+        return item.text === 'Cancel' ? (
+          <div class="dinkster-actions">{action(item as AccountControl)}</div>
+        ) : (
+          action(item as AccountControl, true)
+        )
       case 'button':
         return (
-          <div class="dinkster-actions">{action(item as AccountControl)}</div>
-        )
-      case 'provider':
-        return options.config.providers.includes(item.provider ?? '') &&
-          (item.provider === 'github' || item.provider === 'google') ? (
-          <ProductProviderButton
-            provider={item.provider}
-            type="button"
-            disabled={
-              disabled(item as AccountControl) ||
-              (!!pending() && pending() !== item)
-            }
-            pending={pending() === item}
-            onClick={() => {
-              void activate(item as AccountControl)
-            }}
+          <div
+            class="dinkster-actions"
+            data-layout={cancel ? 'paired' : undefined}
           >
-            {item.text}
-          </ProductProviderButton>
-        ) : null
+            {cancel && action(cancel as AccountControl)}
+            {action(item as AccountControl)}
+          </div>
+        )
+      case 'provider': {
+        const provider =
+          options.config.providers.includes(item.provider ?? '') &&
+          (item.provider === 'github' || item.provider === 'google') ? (
+            <ProductProviderButton
+              provider={item.provider}
+              type="button"
+              disabled={
+                disabled(item as AccountControl) ||
+                (!!pending() && pending() !== item)
+              }
+              pending={pending() === item}
+              onClick={() => {
+                void activate(item as AccountControl)
+              }}
+            >
+              {item.text}
+            </ProductProviderButton>
+          ) : null
+        return cancel ? (
+          <div class="dinkster-actions" data-layout="paired">
+            {action(cancel as AccountControl)}
+            {provider}
+          </div>
+        ) : (
+          provider
+        )
+      }
       case 'buttons':
         return (
           <div class="dinkster-actions">
@@ -441,7 +489,8 @@ export function accountView(options: AccountViewOptions) {
         )
       case 'rows': {
         const items = () => (item.items as AccountRow[]).filter(visible)
-        if (!item.history_label) return rows(items, () => 'Account items')
+        if (!item.history_label)
+          return rows(items, () => 'Account items', inPanel)
         const active = () => items().filter((row) => !row.inactive)
         const inactive = () => items().filter((row) => row.inactive)
         return (
@@ -453,11 +502,17 @@ export function accountView(options: AccountViewOptions) {
               {rows(active, () => 'Active tokens')}
             </Show>
             <Show when={inactive().length}>
-              <ProductDisclosure
-                title={`${item.history_label} (${inactive().length})`}
-              >
-                {rows(inactive, () => item.history_label ?? 'Inactive tokens')}
-              </ProductDisclosure>
+              <ProductPanel fill="quiet">
+                <ProductDisclosure
+                  title={`${item.history_label} (${inactive().length})`}
+                >
+                  {rows(
+                    inactive,
+                    () => item.history_label ?? 'Inactive tokens',
+                    true,
+                  )}
+                </ProductDisclosure>
+              </ProductPanel>
             </Show>
           </div>
         )
@@ -490,17 +545,48 @@ export function accountView(options: AccountViewOptions) {
         )
     }
   }
-  const renderBlocks = (items: () => AccountBlock[]): JSX.Element => (
-    <For each={items()}>
-      {(item) => (
-        <Show when={visible(item)}>
-          <Show when={item.t} keyed>
-            {(_type) => block(item)}
+  const renderBlocks = (
+    items: () => AccountBlock[],
+    inPanel = false,
+  ): JSX.Element => {
+    const shown = createMemo(() =>
+      items().filter(
+        (item) =>
+          visible(item) &&
+          (item.t !== 'provider' ||
+            options.config.providers.includes(item.provider ?? '')),
+      ),
+    )
+    return (
+      <For each={shown()}>
+        {(item, index) => (
+          <Show
+            when={
+              !(
+                item.t === 'link' &&
+                item.text === 'Cancel' &&
+                (shown()[index() - 1]?.t === 'button' ||
+                  shown()[index() - 1]?.t === 'provider')
+              )
+            }
+          >
+            <Show when={item.t} keyed>
+              {(_type) =>
+                block(
+                  item,
+                  inPanel,
+                  shown()[index() + 1]?.t === 'link' &&
+                    shown()[index() + 1]?.text === 'Cancel'
+                    ? shown()[index() + 1]
+                    : undefined,
+                )
+              }
+            </Show>
           </Show>
-        </Show>
-      )}
-    </For>
-  )
+        )}
+      </For>
+    )
+  }
   const dispose = render(() => {
     const title = createMemo(
       () => controls().find((item) => item.t === 'h1')?.text ?? 'Account',
@@ -686,10 +772,16 @@ export function accountView(options: AccountViewOptions) {
         try {
           return await read()
         } catch (cause) {
-          const accessDenied = cause instanceof Error && 'status' in cause &&
+          const accessDenied =
+            cause instanceof Error &&
+            'status' in cause &&
             (cause.status === 401 || cause.status === 403)
-          throw new PageLoadError(accessDenied
-            ? 'Could not load account. You do not have access.' : 'Could not load account', !accessDenied)
+          throw new PageLoadError(
+            accessDenied
+              ? 'Could not load account. You do not have access.'
+              : 'Could not load account',
+            !accessDenied,
+          )
         }
       }
       return page()!.load(readPage)

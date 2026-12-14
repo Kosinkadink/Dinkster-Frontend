@@ -45,6 +45,24 @@ const doLayout = (items: NodeSchema['body'], displayName?: string) =>
   layoutNode(schemaOf(items, displayName), nodeData, defaultTokens, measure, widgetMeasure)
 
 describe('pairing', () => {
+  it('shows a picture chain with one wired side, but hides fully wired and typed chains', () => {
+    for (const behavior of ['follow_picture', 'keep_ratio', 'share_number'] as const) {
+      const fields = ['wide', 'tall'].map(id => widget(id, { widget: { widgetType: 'INT', default: 512,
+        options: { special: [{ value: 0, label: 'auto' }] }, chain: { members: ['wide', 'tall'], behavior } } }))
+      for (const wired of [['wide'], ['tall'], ['wide', 'tall']]) {
+        for (const value of [0, 333]) {
+          const unwired = wired[0] === 'wide' ? 'tall' : 'wide'
+          const layout = layoutNode(schemaOf(fields), { ...nodeData, values: { wide: 0, tall: 0, [unwired]: value } },
+            defaultTokens, measure, widgetMeasure, { connectedPorts: new Set(wired.map(id => `in:${id}`)) })
+          const chain = layout.rows.find(row => row.kind === 'widget' && row.shapeChain !== undefined)
+          if (behavior === 'follow_picture' && wired.length === 1) {
+            expect(chain?.kind === 'widget' && chain.shapeChain).toEqual({ peer: 'tall', unwired, closed: value === 0 })
+          } else expect(chain).toBeUndefined()
+        }
+      }
+    }
+  })
+
   it('reserves chain space only on the last field of wholly tied rows', () => {
     const ids = ['left', 'top', 'right', 'bottom']
     const fields = ids.map(id => widget(id, { widget: { widgetType: 'INT', options: {},
@@ -330,6 +348,28 @@ describe('pairing', () => {
       expect(changed.rows.map((row) => [row.y, row.height])).toEqual(known.rows.map((row) => [row.y, row.height]))
       expect(changed.pins).toEqual(known.pins)
       expect(changed.height).toBe(known.height)
+    }
+  })
+
+  it('replaces a failed note placeholder but keeps a stale answer above its retry line', () => {
+    const schema = schemaOf([
+      { kind: 'note', id: 'count', text: { lookup: 'pack.count', args: [] }, unknown: 'Counting...' },
+      widget('after'),
+    ])
+    for (const kept of [false, true]) {
+      const elaborated = elaborateInterface(schema, nodeData, EMPTY_CONNECTIVITY, {
+        lookupAnswers: () => kept
+          ? { state: 'stale', answer: '17 choices', reason: 'failed' }
+          : { state: 'unavailable', reason: 'failed' },
+      })
+      const layout = layoutNode(schema, nodeData, defaultTokens, measure, widgetMeasure, { elaborated })
+      const note = layout.rows.find(row => row.kind === 'note')!
+      expect(note.kind).toBe('note')
+      if (note.kind !== 'note') throw new Error('Expected the lookup note')
+      expect(note.lookup?.tone).toBe('warning')
+      expect(note.height).toBe(defaultTokens.rowHeight * (kept ? 2 : 1))
+      if (kept) expect(note.text).toBe('17 choices')
+      expect(layout.rows.find(row => row.kind === 'widget')!.y).toBe(note.y + note.height)
     }
   })
 

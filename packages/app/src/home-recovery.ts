@@ -196,7 +196,11 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
         if (state() === 'ready' && (!waitingForEngine || !enginePending)) {
           try { return await work() } catch (error) {
             // A healthy Home can still be waiting for its engine's library.
-            if (await probe() && !(enginePending && error instanceof RequestFailure && error.status === 503)) throw error
+            const homeReady = await probe()
+            const unanswered = error instanceof RequestFailure && (
+              error.status === undefined || error.status === 502 || error.status === 503 || error.status === 504
+            )
+            if (homeReady && !(enginePending && unanswered)) throw error
             waitingForEngine = enginePending
           }
         }

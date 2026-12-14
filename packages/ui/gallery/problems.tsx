@@ -3,7 +3,9 @@ import { ProductButton, ProductProblems, type ProductProblemBlock, ProductScroll
 import Check from 'lucide-solid/icons/check'
 import Play from 'lucide-solid/icons/play'
 
-function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'mixed' | 'empty' | 'many' | 'checking' | 'shared' | 'unknown' | 'storage' | 'restored' | 'missing' | 'partner' }) {
+function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'declared' | 'mixed' | 'empty' | 'many' | 'checking' | 'shared' | 'unknown' | 'storage' | 'restored' | 'missing'
+    | 'partner'
+}) {
   const [fixed, setFixed] = createSignal<ReadonlySet<string>>(new Set())
   const [lastAction, setLastAction] = createSignal('')
   const [runRequests, setRunRequests] = createSignal(0)
@@ -36,19 +38,43 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
   }))
   const installing = () => props.state === 'shared' || props.state === 'unknown'
   const recovery = () => props.state === 'storage' || props.state === 'restored' || props.state === 'missing'
-  const blocks = (): readonly ProductProblemBlock[] => props.state === 'partner' ? [{
-    key: 'paid-loop', group: 'stops', title: 'Nano Banana', lines: [{
-      key: 'paid-count', kind: 'error', wrap: true,
-      message: "This loop's length is only known during the run, so the number of paid calls has no limit.",
-      actions: [{ id: 'run-anyway', label: 'Run anyway', icon: Play }],
-    }],
-  }, {
-    key: 'paid-model', group: 'stops', title: 'Seedream 4', lines: [{
-      key: 'paid-selector', kind: 'error', wrap: true,
-      message: "Its model comes from another node's result, so what it would pay for is not known before the run.",
-      actions: [],
-    }],
-  }] : recovery() ? [{
+  const blocks = (): readonly ProductProblemBlock[] =>
+    props.state === 'partner'
+      ? [
+          {
+            key: 'paid-loop',
+            group: 'stops',
+            title: 'Nano Banana',
+            lines: [
+              {
+                key: 'paid-count',
+                kind: 'error',
+                wrap: true,
+                message:
+                  "This loop's length is only known during the run, so the number of paid calls has no limit.",
+                actions: [
+                  { id: 'run-anyway', label: 'Run anyway', icon: Play },
+                ],
+              },
+            ],
+          },
+          {
+            key: 'paid-model',
+            group: 'stops',
+            title: 'Seedream 4',
+            lines: [
+              {
+                key: 'paid-selector',
+                kind: 'error',
+                wrap: true,
+                message:
+                  "Its model comes from another node's result, so what it would pay for is not known before the run.",
+                actions: [],
+              },
+            ],
+          },
+        ]
+      : recovery() ? [{
     key: 'recovery', group: 'dinkster', title: '', notice: true, lines: [{
       key: 'recovery', kind: 'warning' as const,
       message: props.state === 'storage'
@@ -62,7 +88,15 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
   }] }] : props.state === 'checking' ? [{ key: 'project', group: 'dinkster', title: 'Project', lines: [{
     key: 'project-check', kind: 'warning' as const, working: true,
     message: 'Checking which node packs this project needs', actions: [],
-  }] }] : props.state === 'empty' ? [] : (props.state === 'many' ? many() : examples())
+  }] }] : props.state === 'empty' ? [] : (props.state === 'declared' ? [{
+    key: 'resize', title: 'Resize image', lines: [{
+      key: 'width', kind: 'warning' as const, rowName: 'width', message: 'Width exceeds the supported range.',
+      actions: [{ id: 'fix', label: 'Fix', description: 'Use the project defaults.\nKeeps the field inside its range.' }],
+    }, {
+      key: 'height', kind: 'warning' as const, rowName: 'height', message: 'Height exceeds the supported range.',
+      actions: [{ id: 'fix', label: 'Use 512', description: 'Keeps the height inside its range.' }],
+    }],
+  }] : props.state === 'many' ? many() : examples())
     .map((block) => ({ ...block, group: 'stops', lines: block.lines.filter((line) => !fixed().has(line.key)) }))
     .filter((block) => block.lines.length > 0)
     .sort((a, b) => Number(b.lines.some((line) => line.kind === 'error')) - Number(a.lines.some((line) => line.kind === 'error')))
@@ -87,28 +121,37 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
       onActivate={(block) => setLastAction(`Showing ${block.title}`)}
       onCopyDetails={(block) => { void navigator.clipboard.writeText(JSON.stringify(block)); setLastAction(`Copied ${block.title}`) }}
       onAction={(_block, line, action) => {
-        if (action === 'run-anyway') {
-          setLastAction(`Run requested ${setRunRequests((count) => count + 1)}`)
-          return
-        }
-        setFixed((current) => new Set([...current, line.key]))
-        if (props.state === 'storage') setLastAction('Saved')
-      }} />
+            if (action === 'run-anyway') {
+              setLastAction(
+                `Run requested ${setRunRequests((count) => count + 1)}`,
+              )
+              return
+            }
+            setFixed((current) => new Set([...current, line.key])); if (props.state === 'storage') setLastAction('Saved') }} />
     <figcaption class="dinkster-metadata">{props.width === 'compact' ? '300' : '520'} px. {props.state === 'fixable'
       ? 'All problems have a fix.'
+      : props.state === 'declared' ? 'Declared fixes keep short buttons; full labels and explanations open from the info icon.'
       : props.state === 'mixed' ? 'An error without a fix comes first; Fix all is absent.'
         : props.state === 'many' ? '86 problem lines. Scroll inside the group to reach later problems.'
         : props.state === 'checking' ? 'A working line keeps its place without offering another action.'
-        : props.state === 'partner' ? 'A paid-call exception requests one run without changing either problem. This gallery does not start a run.'
-        : recovery() ? 'A recovery notice stays readable in full without a node menu.'
+        : props.state === 'partner'
+                      ? 'A paid-call exception requests one run without changing either problem. This gallery does not start a run.'
+                      : recovery() ? 'A recovery notice stays readable in full without a node menu.'
         : installing() ? 'The install choice stays below the pack line.' : 'No problems in the workflow.'}
-      <Show when={lastAction()}>{(action) => <>{' '}<span role="status">{action()}</span></>}</Show>
+      <Show when={lastAction()}>{(action) => (
+              <>
+                {' '}
+                <span role="status">{action()}</span>
+              </>
+            )}</Show>
     </figcaption>
   </figure><ProductScrollbar /></>
 }
 
 export function ProblemsGallery() {
-  return <For each={['compact', 'wide'] as const}>{(width) => <For each={['fixable', 'mixed', 'empty', 'many', 'checking', 'shared', 'unknown', 'storage', 'restored', 'missing', 'partner'] as const}>
+  return <For each={['compact', 'wide'] as const}>{(width) => <For each={['fixable', 'declared', 'mixed', 'empty', 'many', 'checking', 'shared', 'unknown', 'storage', 'restored', 'missing',
+              'partner',
+            ] as const}>
     {(state) => <ProblemsExample width={width} state={state} />}
   </For>}</For>
 }

@@ -534,7 +534,7 @@ describe('Board workspace collaboration', () => {
     expect(await app.boards.placeMedia(reopened.id, source, point)).toEqual([])
     expect(reopened.session.doc.order).toEqual(['card'])
     expect(reopened.session.doc.runs?.['native-run']?.items).toEqual(ids)
-    await expect(app.boards.placeMedia(reopened.id, { ...source, baseUrl: 'http://other' }, point)).rejects.toThrow('project and backend')
+    await expect(app.boards.placeMedia(reopened.id, { ...source, baseUrl: 'http://other' }, point)).rejects.toThrow('project and machine')
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
     vi.mocked(connection.checkAssetAvailability).mockImplementation(async (digests) => {
@@ -564,8 +564,8 @@ describe('Board workspace collaboration', () => {
       width: 300, height: 600, origin: { kind: 'produced' } },
     { digest: `blake3:${'2'.repeat(64)}`, name: 'Sound', mediaType: 'audio/wav' }]
     const source = { project: activeProjectId(), baseUrl: entry.baseUrl, assets }
-    await expect(app.boards.placeMedia(entry.id, { ...source, project: 'other-project' }, { x: 17, y: 29 })).rejects.toThrow('project and backend')
-    await expect(app.boards.placeMedia(entry.id, { ...source, baseUrl: 'http://elsewhere' }, { x: 17, y: 29 })).rejects.toThrow('project and backend')
+    await expect(app.boards.placeMedia(entry.id, { ...source, project: 'other-project' }, { x: 17, y: 29 })).rejects.toThrow('project and machine')
+    await expect(app.boards.placeMedia(entry.id, { ...source, baseUrl: 'http://elsewhere' }, { x: 17, y: 29 })).rejects.toThrow('project and machine')
     const placing = app.boards.placeMedia(entry.id, source, { x: 17, y: 29 })
     assets[0]!.origin!.kind = 'changed by caller'
     release()
@@ -1841,15 +1841,21 @@ describe('lifecycle races', () => {
         ...graph, nodes: { ...graph.nodes, n0: { ...graph.nodes.n0!, title: 'Established in another window' } },
       } } }
       const peer = change === 'authority-different'
-        ? await connectSharedWorkerSession(original.id, different, coreCommandRegistry(), { actorId: 'other' }, documents)
+        ? await connectSharedWorkerSession(original.id, snapshot, coreCommandRegistry(), { actorId: 'other' }, documents)
         : undefined
+      if (peer) {
+        expect(peer.dispatch({ command: 'node.setTitle', params: {
+          graphId: 'g0', nodeId: 'n0', title: 'Established in another window',
+        } }).ok).toBe(true)
+        await peer.settle()
+      }
       await app.enableWorkspaceAuthority(documents, factory(new SharedWorkerTabAuthority()))
-      const promoted = activeTab(app)
+      const promoted = app.tabs.get().find((tab) => tab.id === original.id)!
       expect(promoted.store).not.toBe(original.store)
       expect((promoted.store as SharedDocumentSession).status.get()).toBe('live')
       if (change === 'authority-different') {
         expect(promoted.store.doc).toEqual(different)
-        expect(promoted.store.revision).toBe(original.store.revision)
+        expect(promoted.store.revision).toBe(1)
       } else if (change !== 'before-promotion') {
         expect(promoted.store.doc).toEqual(snapshot)
         expect(promoted.store.revision).toBe(original.store.revision)

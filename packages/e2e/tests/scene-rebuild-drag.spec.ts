@@ -46,8 +46,14 @@ test.beforeEach(async ({ page }) => {
         if (!String(url).includes('workflow-scenes-worker-entry')) return
         const pending = new Set<number>()
         const send = this.postMessage.bind(this)
-        this.postMessage = (data: { id: number; answers?: unknown; cancel?: boolean }) => {
-          if (!data.answers && !data.cancel && !pending.has(data.id)) { pending.add(data.id); progress.pending++ }
+        const terminate = this.terminate.bind(this)
+        this.terminate = () => {
+          progress.pending -= pending.size
+          pending.clear()
+          terminate()
+        }
+        this.postMessage = (data: { id: number; input?: unknown }) => {
+          if (data.input !== undefined && !pending.has(data.id)) { pending.add(data.id); progress.pending++ }
           send(data)
         }
         this.addEventListener('message', ({ data }) => {
@@ -112,6 +118,9 @@ test.beforeEach(async ({ page }) => {
 test('a link drag survives equal rebuilt contexts but cancels for changed context or layout', async ({ page }, info) => {
   const progress = () => page.evaluate(() =>
     (window as unknown as { sceneRebuildProgress: { completed: number; pending: number } }).sceneRebuildProgress)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort(),
+  )).toEqual(['inst', 'snk', 'src'])
   await expect.poll(async () => (await progress()).pending).toBe(0)
   const from = await pinPoint(page, 'src', 'out', 'out')
   const to = await pinPoint(page, 'snk', 'in', 'in')

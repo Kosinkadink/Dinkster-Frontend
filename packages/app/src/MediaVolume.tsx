@@ -3,20 +3,41 @@ import { ProductIconButton } from '@dinkster/ui'
 import Volume1 from 'lucide-solid/icons/volume-1'
 import Volume2 from 'lucide-solid/icons/volume-2'
 import VolumeX from 'lucide-solid/icons/volume-x'
-import { ProductSlider } from './ProductSlider.js'
+import { ProductSlider } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 
 /**
- * A preview's Volume button. Pressing it opens a slider above it; a press
- * anywhere else or Escape closes it. Zero is muted, and the icon says so.
+ * A preview's Volume button opens its slider and mute button. Unmuting
+ * restores the level before muting or dragging to zero; outside presses
+ * and Escape close it.
  */
-export function MediaVolume(props: { readonly value: number; readonly onInput: (value: number) => void; readonly disabled?: boolean }) {
+export function MediaVolume(props: { readonly value: number; readonly unmutedValue?: number; readonly onInput: (value: number) => void; readonly disabled?: boolean }) {
   const message = useAppMessage()
   const [open, setOpen] = createSignal(false)
+  let previousVolume = props.value > 0 ? props.value : 1
   let root: HTMLDivElement | undefined
   let button: HTMLButtonElement | undefined
+  let popup: HTMLDivElement | undefined
   createEffect(() => {
     if (!open()) return
+    if (root?.closest('.dinkster-canvas-editor-controls') && popup) {
+      const owner = root
+      const surface = popup
+      surface.setAttribute('popover', 'manual')
+      surface.showPopover()
+      const place = (): void => {
+        const anchor = owner.getBoundingClientRect()
+        const scale = anchor.width / owner.offsetWidth
+        const gap = parseFloat(getComputedStyle(surface).getPropertyValue('--dinkster-space-4')) * scale
+        surface.style.scale = String(scale)
+        surface.style.left = `${Math.max(gap, Math.min(anchor.right, window.innerWidth - gap) - surface.offsetWidth * scale)}px`
+        surface.style.top = `${anchor.bottom + gap}px`
+      }
+      let frame = 0
+      const follow = (): void => { place(); frame = requestAnimationFrame(follow) }
+      follow()
+      onCleanup(() => { cancelAnimationFrame(frame); surface.hidePopover() })
+    }
     const outside = (event: PointerEvent): void => {
       if (!root?.contains(event.target as Node | null)) setOpen(false)
     }
@@ -36,8 +57,18 @@ export function MediaVolume(props: { readonly value: number; readonly onInput: (
         icon={props.value <= 0 ? VolumeX : props.value < 0.5 ? Volume1 : Volume2}
         aria-expanded={open()} onClick={() => setOpen(!open())} />
       <Show when={open()}>
-        <div class="media-volume-popup">
-          <ProductSlider ariaLabel={message('mediaPlayer.volume')} min={0} max={1} step={0.01} value={props.value} onInput={props.onInput} />
+        <div ref={popup} class="media-volume-popup">
+          <ProductIconButton fill="outline" label={message(props.value <= 0 ? 'mediaPlayer.unmute' : 'mediaPlayer.mute')}
+            disabled={props.disabled} icon={props.value <= 0 ? VolumeX : Volume2}
+            onClick={() => {
+              if (props.value > 0) previousVolume = props.value
+              props.onInput(props.value <= 0 ? props.unmutedValue ?? previousVolume : 0)
+            }} />
+          <ProductSlider ariaLabel={message('mediaPlayer.volume')} disabled={props.disabled === true} min={0} max={1} step={0.01} value={props.value} onInput={props.onInput}
+            onCommit={(value, previous) => {
+              if (value > 0) previousVolume = value
+              else if (previous > 0) previousVolume = previous
+            }} />
         </div>
       </Show>
     </div>

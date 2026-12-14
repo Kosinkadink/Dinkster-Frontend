@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, type Component } from 'solid-js'
-import { assetMultiSelect, isAssetWidgetInput, type CollectionEntry, type WidgetSpec, type TypeExpr } from '@dinkster/core'
+import { activeLocale, assetMultiSelect, isAssetWidgetInput, type CollectionEntry, type WidgetSpec, type TypeExpr } from '@dinkster/core'
 import { CanvasRowField, CanvasRowPopup, ProductButton, ProductInlineProblem, type CanvasBox, ProductScrollbar } from '@dinkster/ui'
 import Check from 'lucide-solid/icons/check'
 import Folder from 'lucide-solid/icons/folder'
@@ -159,7 +159,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
         event.preventDefault(); props.close(); props.moveRow?.(event.shiftKey ? -1 : 1)
       }
     }}>
-    <CanvasRowField wholeLabel look={props.look} rowWidth={props.placement().rowWidth} rowScale={props.placement().rowScale} place={props.placement().place} zoomed={props.placement().rowScale > 1}
+    <CanvasRowField look={props.look} rowWidth={props.placement().rowWidth} rowScale={props.placement().rowScale} place={props.placement().place} zoomed={props.placement().rowScale > 1}
       label={props.labelAbove ? '' : ed.label} value={query()} onInput={setQuery} inputLabel={ed.label} placeholder={message('assets.quickList.placeholder')}
       inputRef={(element) => { setInput(element); queueMicrotask(() => element.focus()) }} />
     <CanvasRowPopup row={props.placement().screen} bounds={props.bounds()} scale={props.placement().rowScale} width={props.placement().panelWidth}>
@@ -173,17 +173,17 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
               <Show when={discovery.page.pending()}><p class="asset-quick-status" role="status">{message('assets.quickList.loading')}</p></Show>
             }>{(failure) =>
               <div class="asset-quick-status">
-                <ProductInlineProblem message={failure()} onRetry={() => void discovery.load()} retryDisabled={discovery.page.pending()} />
+                <ProductInlineProblem message={failure()} onRetry={() => discovery.load()} retryPending={discovery.page.pending()} />
               </div>
             }</Show>
           }>
             <Show when={sources().length > 0} fallback={
-              <Show when={discovery.probing()} fallback={
+              <Show when={discovery.probing() && discovery.probeFailures().length === 0} fallback={
                 <Show when={discovery.probeFailures().length > 0} fallback={<p class="asset-quick-status">{message('assets.quickList.empty')}</p>}>
                   <div class="asset-quick-status">
                     <ProductInlineProblem
-                      message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => assetPlaceLabel(f.mountId, message)).join(', ') })}
-                      onRetry={() => discovery.retryProbes()} retryDisabled={discovery.probing()} />
+                      message={message('assets.place.probeFailed', { places: new Intl.ListFormat(activeLocale.get().tag, { type: 'conjunction' }).format(discovery.probeFailures().map((f) => assetPlaceLabel(f.mountId, message))) })}
+                      onRetry={() => discovery.retryProbes()} retryPending={discovery.probing()} />
                   </div>
                 </Show>
               }>
@@ -226,8 +226,8 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
               <Show when={discovery.probeFailures().length > 0}>
                 <div class="asset-quick-status">
                   <ProductInlineProblem
-                    message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => assetPlaceLabel(f.mountId, message)).join(', ') })}
-                    onRetry={() => discovery.retryProbes()} retryDisabled={discovery.probing()} />
+                    message={message('assets.place.probeFailed', { places: new Intl.ListFormat(activeLocale.get().tag, { type: 'conjunction' }).format(discovery.probeFailures().map((f) => assetPlaceLabel(f.mountId, message))) })}
+                    onRetry={() => discovery.retryProbes()} retryPending={discovery.probing()} />
                 </div>
               </Show>
             </Show>

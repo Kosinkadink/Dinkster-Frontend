@@ -11,7 +11,8 @@ import Code from 'lucide-solid/icons/code'
 import File from 'lucide-solid/icons/file'
 import Plus from 'lucide-solid/icons/plus'
 import X from 'lucide-solid/icons/x'
-import { ContextMenu } from './ContextMenu.js'
+import { ProductCascadingMenu } from '@dinkster/ui'
+import { menuFlat } from './menu-target.js'
 import { Icon } from './Icon.js'
 import { ProductTextInput } from './ProductControls.js'
 import { useAppMessage } from './locale.js'
@@ -91,6 +92,8 @@ export interface WorkflowTabsProps<T extends WorkflowTabItem> {
   readonly previews?: ((tab: T) => PreviewMode | undefined) | undefined
   /** Set (or clear, with null) the workflow-wide live-preview override. */
   readonly onSetPreviews?: ((tab: T, mode: PreviewMode | null) => void) | undefined
+  readonly imageStorageFloat16?: ((tab: T) => boolean) | undefined
+  readonly onSetImageStorageFloat16?: ((tab: T, enabled: boolean) => void) | undefined
 }
 
 const WORKFLOW_PREVIEW_MODES: readonly (PreviewMode | null)[] = [null, 'off', 'cheap', 'quality', 'auto']
@@ -216,6 +219,18 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
               action: { kind: 'host', action: 'workflow.setPreviews', params: { mode } },
             } satisfies MenuActionItem)),
           } satisfies MenuSubmenuItem] : []),
+        ...(documentTab(tab) && props.imageStorageFloat16 !== undefined && props.onSetImageStorageFloat16 !== undefined ? [{
+          id: 'workflow.imageStorage',
+          label: message('shell.workflowTabs.imageStorage'),
+          disabled: props.isFrozen(tab),
+          children: [false, true].map((enabled) => ({
+            id: `workflow.imageStorage.${enabled ? 'float16' : 'full'}`,
+            label: message(`shell.workflowTabs.imageStorage.${enabled ? 'float16' : 'full'}`),
+            ...(enabled ? { description: message('shell.workflowTabs.imageStorage.notice') } : {}),
+            checked: props.imageStorageFloat16!(tab) === enabled,
+            action: { kind: 'host', action: 'workflow.setImageStorageFloat16', params: { enabled } },
+          } satisfies MenuActionItem)),
+        } satisfies MenuSubmenuItem] : []),
         ...(props.targets !== undefined && props.onSetTarget !== undefined ? [{
           id: 'workflow.target', label: message('shell.workflowTabs.queuesTo'), disabled: props.isFrozen(tab),
           children: props.targets.map((target) => ({
@@ -253,6 +268,9 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
     if (item.id.startsWith('workflow.previews.')) {
       const suffix = item.id.slice('workflow.previews.'.length)
       props.onSetPreviews?.(tab, suffix === 'inherit' ? null : suffix as PreviewMode)
+    }
+    if (item.id.startsWith('workflow.imageStorage.')) {
+      props.onSetImageStorageFloat16?.(tab, item.id === 'workflow.imageStorage.float16')
     }
     if (item.id === 'workflow.openWindow') props.onPopOut?.(tab)
     if (item.id === 'workflow.splitRight') props.onSplitRight?.(tab)
@@ -305,7 +323,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
   return (
     <nav
       ref={(root) => props.setRoot(root)}
-      classList={{ 'workflow-tabs': true, 'tab-dragging': props.draggedId !== undefined }}
+      class="workflow-tabs"
       data-testid="tab-bar"
       aria-label={props.label ?? message('shell.workflowTabs.documents')}
     >
@@ -321,10 +339,10 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
             classList={{
               tab: true,
               active: tab.id === props.activeId,
-              frozen: props.isFrozen(tab),
-              shared: props.isShared(tab),
               dragging: props.draggedId === tab.id,
             }}
+            data-frozen={props.isFrozen(tab) ? 'true' : undefined}
+            data-shared={props.isShared(tab) ? 'true' : undefined}
             data-tab-id={tab.id}
             data-drop-index={props.draggedId === tab.id ? props.insertionIndex : undefined}
             onPointerDown={(event) => props.onPointerDown(event, tab)}
@@ -346,7 +364,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
             }}
           >
             {props.renderLeading?.(tab)}
-            <Show when={renaming() !== tab.id} fallback={<span class="tab-select tab-rename-field">
+            <Show when={renaming() !== tab.id} fallback={<span class="tab-select">
               <ProductRunIcon
                 icon={workflowTabIcon(tab, props.isFrozen(tab))}
                 running={props.runState?.(tab) === 'running'}
@@ -432,10 +450,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
               <span class="tab-title" data-tooltip-visible-label onDblClick={() => startRename(tab)}>{tab.title}</span>
             </button>
             </Show>
-            <span classList={{
-              'tab-affordance': true,
-              dirty: props.isDirty(tab),
-            }}>
+            <span class="tab-affordance">
               <Show when={props.isDirty(tab)}><span class="tab-dirty" aria-hidden="true" /></Show>
               <button
                 class="tab-close"
@@ -472,8 +487,9 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
         </Show>
       </div>
       <Show when={menuPresence.value()} keyed>{(current) => (
-        <ContextMenu
-          menu={{ x: current.x, y: current.y, worldX: 0, worldY: 0, get groups() { return menuGroups(current.tab) } }}
+        <ProductCascadingMenu
+          anchor={current}
+          entries={menuFlat(menuGroups(current.tab))}
           closing={menuPresence.closing()}
           onInvoke={(item) => invokeMenu(current.tab, item)}
           onClose={(reason) => {

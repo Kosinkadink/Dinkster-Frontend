@@ -119,10 +119,12 @@ export function importedHelperGeometry(document: WorkflowDocument,
   return tx.current
 }
 
+let measuringCanvas: HTMLCanvasElement | undefined
+
 /** Frame navigation and boundary edits carry their complete geometry together. */
 export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocument,
   invocation: CommandInvocation, input: (document: WorkflowDocument, graphId: string) => BuildSceneInput,
-  moveNeighbours = false): CommandInvocation[] {
+  moveNeighbours = false, build: (input: BuildSceneInput) => Scene = buildScene): CommandInvocation[] {
   const room: CommandInvocation[] = []
   const requested = new Set<string>()
   const visit = (edit: CommandInvocation): void => {
@@ -152,7 +154,10 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
   const commands = coreCommandRegistry()
   const sceneOf = (document: WorkflowDocument, graphId: string) => {
     const sceneInput = input(document, graphId)
-    return CanvasRenderer.sceneWithBodyRegions(buildScene(sceneInput), undefined, sceneInput.tokens)
+    // Measure with text, as the painted scene does, so cleared neighbours stay clear of preview captions.
+    measuringCanvas ??= globalThis.document?.createElement('canvas') ??
+      (typeof OffscreenCanvas === 'undefined' ? undefined : new OffscreenCanvas(1, 1) as unknown as HTMLCanvasElement)
+    return CanvasRenderer.sceneWithBodyRegions(build(sceneInput), measuringCanvas, sceneInput.tokens)
   }
   let working = after
   const append = (command: CommandInvocation): void => {
@@ -317,7 +322,7 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
   const growth = new Map<string, CommandInvocation>()
   for (const [graphId, view] of Object.entries(before.view.graphs)) {
     if (!Object.values(view.nodes).some((node) => node.frame?.open === true)) continue
-    const scene = buildScene(input(before, graphId))
+    const scene = build(input(before, graphId))
     const frames = new Set(scene.nodes.filter((node) => {
       if (node.frame === undefined) return false
       const sourceGraph = node.source?.graphId ?? graphId
@@ -334,7 +339,8 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
 
 /** Live and background commands use the same natural and persisted geometry. */
 export function commandGeometry(input: (document: WorkflowDocument, graphId: string) => BuildSceneInput,
-  measured?: { readonly document: WorkflowDocument; readonly graphId: string; readonly items: ReturnType<GroupGeometryResolver> }): {
+  measured?: { readonly document: WorkflowDocument; readonly graphId: string; readonly items: ReturnType<GroupGeometryResolver> },
+  build: (input: BuildSceneInput) => Scene = buildScene): {
   boundaryPositionsFor: BoundaryPositionResolver
   nodeHeightFor: NodeHeightResolver
   groupGeometryFor: GroupGeometryResolver
@@ -344,13 +350,13 @@ export function commandGeometry(input: (document: WorkflowDocument, graphId: str
     boundaryPositionsFor: (document, graphId) => boundaryPositions(input(document, graphId)),
     groupGeometryFor: (document, graphId) => (measured?.graphId === graphId
       ? updateGroupGeometryPositions(measured.items, measured.document, document, graphId) : undefined)
-      ?? groupItemGeometry(buildScene(input(document, graphId))),
+      ?? groupItemGeometry(build(input(document, graphId))),
     boundaryFrameCommands: (document, definition) => Object.values(document.graphs).flatMap((graph) => {
       const frames = new Set(Object.values(graph.nodes).filter((node) => subgraphDefIdOf(node.type) === definition &&
         document.view.graphs[graph.id]?.nodes[node.id]?.frame?.open === true &&
         document.view.graphs[graph.id]?.nodes[node.id]?.collapsed !== true).map((node) => node.id as string))
       if (frames.size === 0) return []
-      const scene = buildScene(input(document, graph.id))
+      const scene = build(input(document, graph.id))
       // Keep the painted origin before shorter wall labels can reduce its fallback.
       return frameBoundaryGrowthCommands(scene, document, frames)
     }),
@@ -363,7 +369,7 @@ export function commandGeometry(input: (document: WorkflowDocument, graphId: str
           [graphId]: { ...graph!, nodes: { ...graph!.nodes, [nodeId]: { ...view, collapsed: false } } },
         } },
       } : document
-      return buildScene(input(expanded, graphId)).nodes.find((node) => node.id === nodeId)?.layout.minHeight
+      return build(input(expanded, graphId)).nodes.find((node) => node.id === nodeId)?.layout.minHeight
     },
   }
 }

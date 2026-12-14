@@ -2,7 +2,7 @@ import { createSignal, onCleanup, Show } from 'solid-js'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import { formatByteSize } from '@dinkster/core'
 import type { DinksterConnection, FolderDeletion, FolderRemovalPreview } from '@dinkster/client'
-import { createPageLoad, ProductConfirmationDialog, ProductPageLoad } from '@dinkster/ui'
+import { createPageLoad, ProductConfirmationDialog, ProductFullPath, ProductPageLoad } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 
@@ -51,7 +51,11 @@ export function DeleteFolderDialog(props: {
   }
   return <ProductConfirmationDialog title={message(props.trackingOnly ? 'storagePanel.forget.title' : 'storagePanel.delete.title', { folder: props.name })}
     consequence={<span class="dinkster-stack">
-      <Show when={folder().path}>{(path) => <span class="dinkster-list-row-detail dinkster-mono" dir="ltr">{path()}</span>}</Show>
+      <Show when={folder().path}>
+            {(path) => (
+              <span class="dinkster-list-row-detail dinkster-mono"><ProductFullPath value={path()} /></span>
+            )}
+          </Show>
       <span>{props.trackingOnly ? message('storagePanel.forget.consequence') : page.value() && !blocked() ? message('storagePanel.delete.consequence', {
         count: folder().files ?? 0, bytes: formatByteSize(folder().bytes ?? 0),
       }) : message('storagePanel.delete.checking')}</span>

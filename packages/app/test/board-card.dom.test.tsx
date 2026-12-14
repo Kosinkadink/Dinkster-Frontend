@@ -653,16 +653,17 @@ it.each(['board', 'app'])('refreshes single choices without losing retained opti
     await vi.waitFor(() => expect(value()).toBe('Glass'))
     await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).toBeNull())
     trigger().click()
-    await vi.waitFor(() => expect(refresh()?.disabled).toBe(false))
+    await vi.waitFor(() => expect(document.querySelector('.dinkster-select-refresh-status')?.textContent).toBe(''))
     let resolve!: (values: readonly string[]) => void
     choices.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
     refresh().click()
     expect(document.querySelector('.dinkster-select-refresh-status')?.textContent).toBe('Refreshing...')
     expect(document.querySelector('[role="option"]')?.getAttribute('aria-disabled')).toBe('true')
+    await vi.waitFor(() => expect(typeof resolve).toBe('function'))
     if (surface === 'app') await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { ...input, value: 'Metal' } })
     else board.session.dispatch({ command: 'board.card.inputs', params: { id, values: { [exposedKey(input)]: 'Metal' } } })
     resolve(['Wood', 'Glass', 'Metal'])
-    await vi.waitFor(() => expect(refresh()?.disabled).toBe(false))
+    await vi.waitFor(() => expect(document.querySelector('.dinkster-select-refresh-status')?.textContent).toBe(''))
     expect(value()).toBe('Metal')
     refresh().click()
     await vi.waitFor(() => expect(value()).toBe('Wood'))
@@ -748,10 +749,12 @@ it.each([false, true])('saves each multi-choice tick on cards and App View witho
       let resolve!: (values: readonly string[]) => void
       remoteChoices.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
       refresh().click()
-      await vi.waitFor(() => expect(document.querySelector('.dinkster-select-refresh-status')?.textContent).toBe('Refreshing...'))
+      expect(document.querySelector('.dinkster-select-refresh-status')?.textContent).toBe('Could not refresh')
+      expect(refresh().getAttribute('aria-busy')).toBe('true')
+      await vi.waitFor(() => expect(typeof resolve).toBe('function'))
       await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'materials', value: ['Glass', 'Metal'] } })
       resolve(['Wood', 'Glass', 'Metal'])
-      await vi.waitFor(() => expect(refresh().disabled).toBe(false))
+      await vi.waitFor(() => expect(document.querySelector('.dinkster-select-refresh-status')?.textContent).toBe(''))
       expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.values['materials']).toEqual(['Glass', 'Metal'])
       refresh().click()
       await vi.waitFor(() => expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.values['materials']).toEqual(['Wood']))
@@ -853,7 +856,7 @@ it('chooses an exposed picture through the canvas quick list without changing th
       .find((button) => button.textContent === 'Browse')!
     browse.click()
     await vi.waitFor(() => expect(document.querySelector<HTMLDialogElement>('[data-modal="widget-asset"]')?.open).toBe(true))
-    await vi.waitFor(() => expect(document.querySelector('[data-modal="widget-asset"]')?.textContent).toContain('The backend is not connected.'))
+    await vi.waitFor(() => expect(document.querySelector('[data-modal="widget-asset"]')?.textContent).toContain('The engine is not connected.'))
   } finally { dispose(); app.dispose() }
 })
 

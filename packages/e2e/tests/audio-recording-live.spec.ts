@@ -267,7 +267,8 @@ test(PHYSICAL_MICROPHONE
   await expect(transport).toBeVisible({ timeout: 15_000 })
   const displayedDuration = `${Math.floor(reportedDuration / 60)}:${String(Math.floor(reportedDuration) % 60).padStart(2, '0')}`
   await expect(preview.getByTestId('media-heading-facts')).toHaveText(displayedDuration)
-  await expect(transport.locator('.media-player-time')).toHaveText(`0:00 / ${displayedDuration}`)
+  const fractionalSecond = reportedDuration < 10 ? `.${Math.floor(reportedDuration * 10) % 10}` : ''
+  await expect(transport.locator('.media-player-time')).toHaveText(`0:00${reportedDuration < 10 ? '.0' : ''} / ${displayedDuration}${fractionalSecond}`)
   await expect(transport).not.toContainText(/NaN|Infinity/)
   await expect(transport.getByRole('button', { name: 'Play audio' })).toBeEnabled()
   const executed = await preview.screenshot({ animations: 'disabled' })

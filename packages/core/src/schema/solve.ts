@@ -57,8 +57,10 @@ import { messageName, messageParts, messagePlainText, names, type MessageName, t
 import { boundaryItems, type GraphDef, type LinkData, type NodeData } from '../format/document.js'
 import { asPortId, isPortEndpoint, portRefKey, type LinkId, type NodeId, type PortRef } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
-import { noteWork } from '../work-counts.js'
+import { noteWork, uncounted } from '../work-counts.js'
+import { activeLocale } from '../i18n/index.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
+import { wireGroupsOf } from '../wire-groups.js'
 import { Formula, FormulaRefused, UNKNOWN, type FormulaValue } from '../mirror/formula.js'
 import { admittedInputType, assetCoercible, atomNamesOf, catalogAdmittedTypeIds, catalogTypesCompatible, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
 import type { SchemaResolver } from './derive-boundary.js'
@@ -71,6 +73,7 @@ import {
   type Connectivity,
   type ElaborateOptions,
   type ElaboratedInput,
+  type ElaboratedInterface,
   type ElaboratedOutput,
   type FormulaContext,
 } from './elaborate.js'
@@ -347,7 +350,197 @@ export interface SolveOptions extends ElaborateOptions {
     /** Shared identity for multiple edges from one projected producer node. */
     readonly variableSource?: symbol
   }[]
+  /**
+   * Port tables kept from the last solve of this graph. The caller answers
+   * `touched` for every node whose `connectivityOf` answers may differ from
+   * that solve's, and hands `out`'s keep to the next solve.
+   */
+  readonly kept?: {
+    readonly prior: SolveKeep | undefined
+    readonly touched: (node: NodeId) => boolean
+    readonly out: (keep: SolveKeep) => void
+  }
 }
+
+/** The solve now running. A kept node's interface asks it, never the solve that first built the node. */
+interface SolveLive {
+  options: SolveOptions
+  connectivityOf: (nodeId: NodeId) => Connectivity
+  resolve: SchemaResolver
+}
+
+/** What is kept of one group of wired nodes: its nodes as prepared, and its solve. */
+interface KeptPartSolve {
+  readonly entries: readonly PreparedNode[]
+  /** Set when the solve asked a provider outside the graph, then or later. Such a group is solved again every time. */
+  readonly mark: { asked: boolean }
+  /** The declarations the solve asked the catalog for, by type. */
+  readonly resolved: ReadonlyMap<string, NodeSchema | undefined>
+  readonly result: SolveResult
+}
+
+/** One node's port tables, read from its worked-out interface. */
+interface PreparedNode {
+  readonly node: NodeData
+  readonly schema: NodeSchema
+  /** Set when the interface asked a provider outside the node, then or later. Such a node is prepared again every solve. */
+  readonly mark: { asked: boolean }
+  readonly elaborated: ElaboratedInterface
+  readonly inputs: ReadonlyMap<string, TypeExpr>
+  readonly outputs: ReadonlyMap<string, TypeExpr>
+  readonly slots: readonly ElaboratedInput[]
+  readonly inputLabels: Map<string, string>
+  readonly outputLabels: Map<string, string> | undefined
+  readonly fileRows: Map<string, InputSpec> | undefined
+  readonly wholeListInputs: Map<string, true | string> | undefined
+  readonly failInputs: Set<string> | undefined
+  readonly knownOutputs: Set<string> | undefined
+  readonly optionalOutputs: Set<string> | undefined
+  readonly inactiveOutputs: readonly string[]
+  readonly countInputs: ReadonlyMap<string, ElaboratedInput>
+  readonly countOutputs: ReadonlyMap<string, ElaboratedOutput>
+}
+
+/** What one solve of a graph remembers so the next can keep the port tables of nodes an edit cannot have changed. */
+export interface SolveKeep {
+  readonly live: SolveLive
+  readonly locale: string
+  /** Every option that is not a provider, by name. A kept table stands only while these are the same objects. */
+  readonly plain: ReadonlyMap<string, unknown>
+  readonly nodes: ReadonlyMap<NodeId, PreparedNode>
+  readonly displayNames: SchemaResolver['typeDisplayNames']
+  readonly acceptance: unknown
+  /** The solve of each group of wired nodes, by the group's first node. */
+  readonly parts?: ReadonlyMap<NodeId, KeptPartSolve>
+  /** The nodes of every group this solve solved again. */
+  readonly solvedAgain?: ReadonlySet<NodeId>
+}
+
+/**
+ * The nodes whose wiring may differ between two versions of a graph: both
+ * ends of every wire that was added, removed or replaced. `all` when a
+ * changed wire runs through a reroute point, or the nets, boundary or
+ * reroute points are not the same objects.
+ */
+export function wireTouchedNodes(before: GraphWires, after: GraphWires): WireTouched {
+  if (before.nets !== after.nets || before.boundary !== after.boundary || before.reroutes !== after.reroutes) return { all: true, nodes: new Set() }
+  if (before.links === after.links) return { all: false, nodes: new Set() }
+  // The picture, both solvers and the problem scan ask about the same two versions after one edit.
+  let known = wireChanges.get(before.links)
+  if (known === undefined) wireChanges.set(before.links, known = new WeakMap())
+  let found = known.get(after.links)
+  if (found === undefined) known.set(after.links, found = changedWireEnds(before.links, after.links))
+  return found
+}
+
+/** The parts of a graph that say what is wired to what. A keep holds these, not the graph, so a graph given a new member is seen to have changed. */
+export interface GraphWires {
+  readonly links: GraphDef['links']
+  readonly nets: GraphDef['nets']
+  readonly boundary?: GraphDef['boundary'] | undefined
+  readonly reroutes: GraphDef['reroutes']
+}
+export const graphWiresOf = (def: GraphDef): GraphWires => ({ links: def.links, nets: def.nets, boundary: def.boundary, reroutes: def.reroutes })
+type WireTouched = { readonly all: boolean; readonly nodes: ReadonlySet<string> }
+const wireChanges = new WeakMap<GraphDef['links'], WeakMap<GraphDef['links'], WireTouched>>()
+
+function changedWireEnds(before: GraphDef['links'], after: GraphDef['links']): WireTouched {
+  noteWork('wiringIndexes')
+  const nodes = new Set<string>()
+  let all = false
+  for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const was = before[id]
+    const is = after[id]
+    if (was === is) continue
+    for (const link of [was, is]) for (const end of link === undefined ? [] : [link.from, link.to]) {
+      if ('node' in end) nodes.add(end.node)
+      else all = true
+    }
+  }
+  return { all, nodes }
+}
+
+declare const __DINKSTER_COMPARE_INTERFACES__: boolean
+const comparingPrepared = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
+// These options steer the solve itself and never reach a node's interface.
+const SOLVE_ONLY_OPTIONS = new Set(['kept', 'projectedInputs', 'boundaryTypes'])
+
+const plainOptionsOf = (options: SolveOptions): Map<string, unknown> =>
+  new Map(Object.entries(options).filter(([key, value]) => !SOLVE_ONLY_OPTIONS.has(key)).map(([key, value]) => [key, typeof value === 'function' ? 'provider' : value]))
+
+/** The options as a node's interface gets them: each provider asks the solve then running and marks the node as having asked. */
+function optionsThrough(live: SolveLive, mark: { asked: boolean }): SolveOptions {
+  const through: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(live.options)) {
+    if (SOLVE_ONLY_OPTIONS.has(key)) continue
+    through[key] = typeof value !== 'function' ? value : (...args: unknown[]): unknown => {
+      mark.asked = true
+      return (live.options as unknown as Record<string, ((...all: unknown[]) => unknown) | undefined>)[key]?.(...args)
+    }
+  }
+  return through as SolveOptions
+}
+
+/** A node's wiring as the solve then running has it. */
+function connectivityThrough(live: SolveLive, nodeId: NodeId): Connectivity {
+  // Asked each time and never held: an answer belongs to the solve that gave it, and holding one would hold that solve.
+  const now = (): Connectivity => live.connectivityOf(nodeId)
+  const shape = now()
+  return {
+    isInputConnected: (port) => now().isInputConnected(port),
+    isOutputConnected: (port, kind) => now().isOutputConnected(port, kind),
+    ...(shape.isWidgetTapConnected === undefined ? {} : { isWidgetTapConnected: (port: string) => now().isWidgetTapConnected?.(port) ?? false }),
+    ...(shape.isInputBound === undefined ? {} : { isInputBound: (port: string) => now().isInputBound?.(port) ?? false }),
+    ...(shape.inputPorts === undefined ? {} : { inputPorts: () => now().inputPorts?.() ?? [] }),
+    ...(shape.outputPorts === undefined ? {} : { outputPorts: () => now().outputPorts?.() ?? [] }),
+  }
+}
+
+function prepareNode(schema: NodeSchema, node: NodeData, connectivity: Connectivity, options: SolveOptions, mark: { asked: boolean }, onWork: SolveOptions['onWork']): PreparedNode {
+  const e = elaborateInterface(schema, node, connectivity, options)
+  const inputs = new Map<string, TypeExpr>()
+  const outputs = new Map<string, TypeExpr>()
+  const slots: ElaboratedInput[] = []
+  const inputLabels = new Map<string, string>()
+  let outputLabels: Map<string, string> | undefined
+  let fileRows: Map<string, InputSpec> | undefined
+  let wholeListInputs: Map<string, true | string> | undefined
+  let failInputs: Set<string> | undefined
+  let knownOutputs: Set<string> | undefined
+  let optionalOutputs: Set<string> | undefined
+  const inactiveOutputs: string[] = []
+  for (const item of elabInputsOf(e)) {
+    onWork?.('port')
+    const key = item.address.port
+    inputs.set(key, item.spec.type)
+    if (item.spec.fileReader !== undefined) (fileRows ??= new Map()).set(key, item.spec)
+    inputLabels.set(key, item.spec.displayName ?? item.spec.id)
+    if (item.spec.acceptsList) (wholeListInputs ??= new Map()).set(key, item.spec.acceptsList)
+    if (item.origin.kind === 'slot' || item.spec.sharedKind !== undefined) slots.push(item)
+    if (effectiveAbsentPolicy(item.spec) === 'fail') (failInputs ??= new Set()).add(key)
+  }
+  for (const item of elabOutputsOf(e)) {
+    onWork?.('port')
+    const key = item.address.port
+    outputs.set(key, item.spec.type)
+    if (item.kept !== undefined) inactiveOutputs.push(JSON.stringify([node.id, key]))
+    ;(outputLabels ??= new Map()).set(key, item.spec.displayName ?? item.spec.id)
+    if (item.spec.knownValue !== undefined) (knownOutputs ??= new Set()).add(key)
+    if (item.spec.optional) (optionalOutputs ??= new Set()).add(key)
+  }
+  return { node, schema, mark, elaborated: e, inputs, outputs, slots, inputLabels, outputLabels, fileRows, wholeListInputs, failInputs,
+    knownOutputs, optionalOutputs, inactiveOutputs,
+    countInputs: new Map([...elabInputsOf(e)].filter(item => item.apiName !== undefined && item.kept === undefined).map(item => [item.address.port, item])),
+    countOutputs: new Map([...elabOutputsOf(e)].filter(item => item.wireable !== false && item.kept === undefined).map(item => [item.address.port, item])) }
+}
+
+/** The members of a prepared node a kept copy must match, as plain text. */
+const preparedText = (entry: PreparedNode): string => JSON.stringify([
+  [...entry.inputs], [...entry.outputs], entry.slots.map((item) => item.address.port), [...entry.inputLabels], [...entry.outputLabels ?? []],
+  [...entry.fileRows?.keys() ?? []], [...entry.wholeListInputs ?? []], [...entry.failInputs ?? []], [...entry.knownOutputs ?? []],
+  [...entry.optionalOutputs ?? []], entry.inactiveOutputs, [...entry.countInputs.keys()], [...entry.countOutputs.keys()],
+  Object.keys(entry.elaborated.countPathConditions ?? {}),
+])
 
 interface PortTypes {
   readonly inputs: ReadonlyMap<string, TypeExpr>
@@ -358,21 +551,228 @@ interface PortTypes {
  * Solve one graph definition's types. Pure and deterministic; elaboration
  * diagnostics produced internally are NOT re-reported (callers elaborate for
  * rendering anyway) - only solver diagnostics come back.
+ *
+ * A graph without a boundary and without anything projected into it is
+ * solved one group of wired nodes at a time, since a type passes only along
+ * a wire. With `kept`, a group none of whose nodes or wires changed keeps
+ * its solve.
  */
 export function solveGraphTypes(
   def: GraphDef,
   resolve: SchemaResolver,
   options: SolveOptions = {},
 ): SolveResult {
-  return solvePreparedGraphTypes(def, resolve, options, prepareGraphTypes(def, resolve, options))
+  const keeping = options.kept
+  // The result and the interfaces it holds keep their options. Those must not
+  // reach the last solve's keep, or each solve would hold the one before it.
+  const lasting = keeping === undefined ? options
+    : Object.fromEntries(Object.entries(options).filter(([key]) => key !== 'kept')) as SolveOptions
+  const prepared = prepareNodes(def, resolve, lasting, keeping)
+  const { live, prior, connectivityOf } = prepared
+  const displayNames = resolve.typeDisplayNames
+  const acceptance = resolve.typeAcceptance?.()
+  const keep = (parts?: ReadonlyMap<NodeId, KeptPartSolve>, solvedAgain?: ReadonlySet<NodeId>): void => {
+    keeping?.out({ live: live!, locale: prepared.locale, plain: prepared.plain!, nodes: prepared.keptNodes!, displayNames, acceptance,
+      ...(parts === undefined ? {} : { parts }), ...(solvedAgain === undefined ? {} : { solvedAgain }) })
+  }
+  if (def.boundary !== undefined || (lasting.projectedInputs?.length ?? 0) > 0 || (lasting.boundaryTypes?.length ?? 0) > 0) {
+    keep()
+    noteWork('typeSolves')
+    return solvePreparedGraphTypes(def, resolve, lasting, tablesOf(prepared.entries, connectivityOf, lasting))
+  }
+  // The groups of wired nodes, each with the nodes the graph holds of it, in the order of each group's first node.
+  const wired = wireGroupsOf(def)
+  const parts: { first: NodeId | undefined; group: number | undefined; nodes: NodeData[]; entries: PreparedNode[]; result?: SolveResult }[] = []
+  const partOfGroup = new Map<number, typeof parts[number]>()
+  const partOfLone = new Map<NodeId, typeof parts[number]>()
+  for (const node of Object.values(def.nodes) as NodeData[]) {
+    const group = wired.groupOf.get(node.id)
+    const entry = prepared.entryOf.get(node.id)
+    let part = group === undefined ? undefined : partOfGroup.get(group)
+    if (part === undefined) {
+      // A node no wire names and no declaration describes has nothing to solve.
+      if (group === undefined && entry === undefined) continue
+      parts.push(part = { first: node.id, group, nodes: [], entries: [] })
+      if (group === undefined) partOfLone.set(node.id, part)
+      else partOfGroup.set(group, part)
+    }
+    part.nodes.push(node)
+    if (entry !== undefined) part.entries.push(entry)
+  }
+  // Wires between nodes the graph does not hold are still wires to report on.
+  wired.groups.forEach((_group, index) => {
+    if (!partOfGroup.has(index)) {
+      const part = { first: undefined, group: index, nodes: [], entries: [] }
+      parts.push(part)
+      partOfGroup.set(index, part)
+    }
+  })
+  const priorParts = prior !== undefined && prior.displayNames === displayNames && prior.acceptance === acceptance ? prior.parts : undefined
+  const keptParts = keeping === undefined ? undefined : new Map<NodeId, KeptPartSolve>()
+  const solvedAgain = keeping === undefined ? undefined : new Set<NodeId>()
+  const partDef = (part: typeof parts[number]): GraphDef => {
+    const group = part.group === undefined ? undefined : wired.groups[part.group]!
+    const byId = <T extends { readonly id: string }>(list: readonly T[] | undefined): Record<string, T> => Object.fromEntries((list ?? []).map((item) => [item.id, item]))
+    return { ...def, nodes: byId(part.nodes), links: byId(group?.links), nets: byId(group?.nets), reroutes: byId(group?.reroutes) } as GraphDef
+  }
+  let solved = false
+  let reused = false
+  for (const part of parts) {
+    const before = part.first === undefined ? undefined : priorParts?.get(part.first)
+    if (before !== undefined && !before.mark.asked && before.entries.length === part.entries.length &&
+        before.entries.every((entry, index) => entry === part.entries[index]) &&
+        [...before.resolved].every(([type, schema]) => resolve(type) === schema)) {
+      part.result = before.result
+      reused = true
+      keptParts!.set(part.first!, before)
+      continue
+    }
+    solved = true
+    for (const node of part.nodes) solvedAgain?.add(node.id)
+    if (live === undefined || part.first === undefined) {
+      part.result = solvePreparedGraphTypes(partDef(part), resolve, lasting, tablesOf(part.entries, connectivityOf, lasting))
+      continue
+    }
+    const kept = solvePartThrough(partDef(part), part.entries, live)
+    part.result = kept.result
+    keptParts!.set(part.first, kept)
+  }
+  if (solved) noteWork('typeSolves')
+  keep(keptParts, solvedAgain)
+  let nothing: SolveResult | undefined
+  const none = (): SolveResult => nothing ??= uncounted(() => solvePreparedGraphTypes({ ...def, nodes: {}, links: {}, nets: {}, reroutes: {} }, resolve, lasting, tablesOf([], connectivityOf, lasting)))
+  const of = (node: NodeId): SolveResult => {
+    const group = wired.groupOf.get(node)
+    return (group === undefined ? partOfLone.get(node) : partOfGroup.get(group))?.result ?? none()
+  }
+  let linkVerdicts: Map<LinkId, EdgeVerdict> | undefined
+  let netSinkVerdicts: Map<string, EdgeVerdict> | undefined
+  let diagnostics: Diagnostic[] | undefined
+  const result: SolveResult = {
+    resolutionOf: (node, templateId) => of(node).resolutionOf(node, templateId),
+    replacementInputTypeOf: (node, port, removeProjectedBinding) => of(node).replacementInputTypeOf(node, port, removeProjectedBinding),
+    portTypeOf: (node, side, port, namespaceVariables) => of(node).portTypeOf(node, side, port, namespaceVariables),
+    incomingCardinalityOf: (node, port) => of(node).incomingCardinalityOf(node, port),
+    inputIsInactive: (node, port) => of(node).inputIsInactive(node, port),
+    itemCountOf: (node, side, port) => of(node).itemCountOf(node, side, port),
+    listCountOf: (node, side, port) => of(node).listCountOf(node, side, port),
+    listCountFactOf: (node, side, port) => of(node).listCountFactOf(node, side, port),
+    listCountFilesOf: (node, side, port) => of(node).listCountFilesOf(node, side, port),
+    listCountEstimateReadOf: (node, side, port) => of(node).listCountEstimateReadOf(node, side, port),
+    projectedInputTypeOf: () => undefined,
+    fanTypeOf: () => undefined,
+    get linkVerdicts() { return linkVerdicts ??= new Map(parts.flatMap((part) => [...part.result!.linkVerdicts])) },
+    get netSinkVerdicts() { return netSinkVerdicts ??= new Map(parts.flatMap((part) => [...part.result!.netSinkVerdicts])) },
+    get diagnostics() { return diagnostics ??= parts.flatMap((part) => part.result!.diagnostics) },
+  }
+  if (comparingPrepared && (parts.length > 1 || reused)) {
+    const whole = uncounted(() => solvePreparedGraphTypes(def, resolve, lasting, tablesOf(prepared.entries, connectivityOf, lasting)))
+    const text = (from: SolveResult): string => JSON.stringify([
+      prepared.entries.map((entry) => [entry.node.id,
+        [...entry.inputs.keys()].map((port) => [from.portTypeOf(entry.node.id, 'input', port), from.incomingCardinalityOf(entry.node.id, port), from.inputIsInactive(entry.node.id, port)]),
+        [...entry.outputs.keys()].map((port) => from.portTypeOf(entry.node.id, 'output', port))]),
+      [...from.linkVerdicts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0), [...from.netSinkVerdicts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+      from.diagnostics.map((diagnostic) => JSON.stringify(diagnostic)).sort(),
+    ])
+    if (text(whole) !== text(result)) throw new Error(`Graph '${def.id}' solved by its groups of wired nodes differs from the graph solved whole`)
+  }
+  return result
 }
 
-function prepareGraphTypes(def: GraphDef, resolve: SchemaResolver, options: SolveOptions) {
-  // -- 1. Elaborate every resolvable node once; index port types by flattened id.
-  // Absence metadata rides along: which outputs may deliberately emit no
-  // value, and which inputs declare on_absent='fail' - the edge walk below
-  // warns where they meet (legal, but worth surfacing: solve.maybeAbsent).
+/**
+ * Solve one group so that its solve can be kept: it asks whichever solve is
+ * then running and holds none. Nothing here may be made inside a solve, or
+ * the kept group would hold that solve and through it the one before.
+ */
+function solvePartThrough(def: GraphDef, entries: readonly PreparedNode[], live: SolveLive): KeptPartSolve {
+  const mark = { asked: false }
+  const resolved = new Map<string, NodeSchema | undefined>()
+  const through = solveOptionsThrough(live, mark)
+  const result = solvePreparedGraphTypes(def, resolverThrough(live, resolved), through,
+    tablesOf(entries, (nodeId) => connectivityThrough(live, nodeId), through))
+  return { entries, mark, resolved, result }
+}
+
+/** The options a kept solve of one group reads: each provider asks the solve then running and marks the group as having asked. */
+function solveOptionsThrough(live: SolveLive, mark: { asked: boolean }): SolveOptions {
+  const through: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(live.options)) {
+    if (SOLVE_ONLY_OPTIONS.has(key)) continue
+    // The wiring and the declarations of a group's own nodes are part of what makes it the same group.
+    through[key] = typeof value !== 'function' ? value : (...args: unknown[]): unknown => {
+      if (key !== 'connectivityOf' && key !== 'resolveNode' && key !== 'onWork') mark.asked = true
+      return (live.options as unknown as Record<string, ((...all: unknown[]) => unknown) | undefined>)[key]?.(...args)
+    }
+  }
+  return through as SolveOptions
+}
+
+/** The resolver a kept solve of one group reads: it asks the solve then running and records each declaration it was given. */
+function resolverThrough(live: SolveLive, resolved: Map<string, NodeSchema | undefined>): SchemaResolver {
+  return Object.assign((type: string) => {
+    const schema = live.resolve(type)
+    resolved.set(type, schema)
+    return schema
+  }, {
+    get typeDisplayNames() { return live.resolve.typeDisplayNames },
+    typeAcceptance: () => live.resolve.typeAcceptance?.(),
+    forEditorRole: (role: string) => live.resolve.forEditorRole?.(role),
+  }) as SchemaResolver
+}
+
+function prepareNodes(def: GraphDef, resolve: SchemaResolver, options: SolveOptions, keeping: SolveOptions['kept']) {
+  // Elaborate every resolvable node once; index port types by flattened id.
   const connectivityOf = options.connectivityOf ?? buildGraphConnectivity(def)
+  const locale = activeLocale.get().tag
+  const plain = keeping === undefined ? undefined : plainOptionsOf(options)
+  const candidate = keeping?.prior
+  const prior = candidate !== undefined && candidate.locale === locale && candidate.plain.size === plain!.size &&
+    [...candidate.plain].every(([key, value]) => plain!.has(key) && plain!.get(key) === value) ? candidate : undefined
+  const live: SolveLive | undefined = keeping === undefined ? undefined : prior?.live ?? { options: {}, connectivityOf, resolve }
+  if (live !== undefined) {
+    // Without the keep itself, or each solve would hold the one before it.
+    live.options = Object.fromEntries(Object.entries(options).filter(([key]) => !SOLVE_ONLY_OPTIONS.has(key))) as SolveOptions
+    live.connectivityOf = connectivityOf
+    live.resolve = resolve
+  }
+  const keptNodes = keeping === undefined ? undefined : new Map<NodeId, PreparedNode>()
+  const entries: PreparedNode[] = []
+  const entryOf = new Map<NodeId, PreparedNode>()
+  for (const node of Object.values(def.nodes) as NodeData[]) {
+    options.onWork?.('node')
+    const schema = options.resolveNode === undefined
+      ? resolve(node.type)
+      : options.resolveNode(node)
+    if (!schema) continue // structural validators own "unresolvable type"
+    const before = prior?.nodes.get(node.id)
+    let entry: PreparedNode
+    if (before !== undefined && before.node === node && before.schema === schema && !before.mark.asked && !keeping!.touched(node.id)) {
+      entry = before
+      if (comparingPrepared && uncounted(() => preparedText(prepareNode(schema, node, connectivityOf(node.id), options, { asked: false }, undefined))) !== preparedText(before)) {
+        throw new Error(`Kept port tables of node '${node.id}' differ from fresh ones`)
+      }
+    } else if (live === undefined) {
+      entry = prepareNode(schema, node, connectivityOf(node.id), options, { asked: false }, options.onWork)
+    } else {
+      const mark = { asked: false }
+      entry = prepareNode(schema, node, connectivityThrough(live, node.id), optionsThrough(live, mark), mark, options.onWork)
+      // A node that asks a provider is read again every solve; while it reads the same, its group's solve can stand.
+      if (before !== undefined && before.node === node && before.schema === schema && !keeping!.touched(node.id) && preparedText(entry) === preparedText(before)) entry = before
+    }
+    keptNodes?.set(node.id, entry)
+    entries.push(entry)
+    entryOf.set(node.id, entry)
+  }
+  return { connectivityOf, entries, entryOf, live, prior, locale, plain, keptNodes }
+}
+
+/**
+ * The port tables of some nodes, by node, as the solve reads them. Absence
+ * metadata rides along: which outputs may deliberately emit no value, and
+ * which inputs declare on_absent='fail' - the edge walk warns where they
+ * meet (legal, but worth surfacing: solve.maybeAbsent).
+ */
+function tablesOf(entries: readonly PreparedNode[], connectivityOf: (nodeId: NodeId) => Connectivity, options: SolveOptions) {
   const nodePorts: {
     readonly node: NodeId
     readonly inputs: ReadonlyMap<string, TypeExpr>
@@ -394,71 +794,29 @@ function prepareGraphTypes(def: GraphDef, resolve: SchemaResolver, options: Solv
   const nodeTitles = new Map<NodeId, string>()
   const knownOutputs = new Map<NodeId, Set<string>>()
   const selectors = new Map<NodeId, NodeSelectorSpec>()
-  for (const node of Object.values(def.nodes) as NodeData[]) {
-    options.onWork?.('node')
-    const schema = options.resolveNode === undefined
-      ? resolve(node.type)
-      : options.resolveNode(node)
-    if (!schema) continue // structural validators own "unresolvable type"
+  for (const entry of entries) {
+    const { node, schema } = entry
     schemas.set(node.id, schema)
     nodeTitles.set(node.id, node.title ?? schema.displayName)
-    const e = elaborateInterface(schema, node, connectivityOf(node.id), options)
+    const e = entry.elaborated
     if (e.countPathConditions !== undefined) countPaths.set(node.id, e.countPathConditions)
-    countInputs.set(node.id, new Map([...elabInputsOf(e)].filter(item => item.apiName !== undefined && item.kept === undefined).map(item => [item.address.port, item])))
-    countOutputs.set(node.id, new Map([...elabOutputsOf(e)].filter(item => item.wireable !== false && item.kept === undefined).map(item => [item.address.port, item])))
+    countInputs.set(node.id, entry.countInputs)
+    countOutputs.set(node.id, entry.countOutputs)
     dormantInputs.set(node.id, (port) => {
       if (elabInputsOf(e).some((item) => item.address.port === port && item.apiName !== undefined)) return false
       const census = elaborateInterface(schema, node, connectivityOf(node.id), { ...options, includeDormant: true, inputPort: port, inputContext: e })
       return elabInputsOf(census).some((item) => item.address.port === port && item.inactiveOption === true)
     })
-    const inputs = new Map<string, TypeExpr>()
-    const outputs = new Map<string, TypeExpr>()
-    const slots: ElaboratedInput[] = []
-    const labels = new Map<string, string>()
-    inputLabels.set(node.id, labels)
+    inputLabels.set(node.id, entry.inputLabels)
     if (schema.selector !== undefined) selectors.set(node.id, schema.selector)
-    for (const item of elabInputsOf(e)) {
-      options.onWork?.('port')
-      const key = item.address.port
-      inputs.set(key, item.spec.type)
-      if (item.spec.fileReader !== undefined) {
-        let rows = fileRows.get(node.id)
-        if (!rows) fileRows.set(node.id, (rows = new Map()))
-        rows.set(key, item.spec)
-      }
-      labels.set(key, item.spec.displayName ?? item.spec.id)
-      if (item.spec.acceptsList) {
-        let listInputs = wholeListInputs.get(node.id)
-        if (!listInputs) wholeListInputs.set(node.id, (listInputs = new Map()))
-        listInputs.set(key, item.spec.acceptsList)
-      }
-      if (item.origin.kind === 'slot' || item.spec.sharedKind !== undefined) slots.push(item)
-      if (effectiveAbsentPolicy(item.spec) === 'fail') {
-        let set = failInputs.get(node.id)
-        if (!set) failInputs.set(node.id, (set = new Set()))
-        set.add(key)
-      }
-    }
-    for (const item of elabOutputsOf(e)) {
-      options.onWork?.('port')
-      const key = item.address.port
-      outputs.set(key, item.spec.type)
-      if (item.kept !== undefined) inactiveOutputs.add(JSON.stringify([node.id, key]))
-      let labels = outputLabels.get(node.id)
-      if (!labels) outputLabels.set(node.id, (labels = new Map()))
-      labels.set(key, item.spec.displayName ?? item.spec.id)
-      if (item.spec.knownValue !== undefined) {
-        let set = knownOutputs.get(node.id)
-        if (!set) knownOutputs.set(node.id, (set = new Set()))
-        set.add(key)
-      }
-      if (item.spec.optional) {
-        let set = optionalOutputs.get(node.id)
-        if (!set) optionalOutputs.set(node.id, (set = new Set()))
-        set.add(key)
-      }
-    }
-    nodePorts.push({ node: node.id, inputs, outputs, slots })
+    if (entry.fileRows !== undefined) fileRows.set(node.id, entry.fileRows)
+    if (entry.wholeListInputs !== undefined) wholeListInputs.set(node.id, entry.wholeListInputs)
+    if (entry.failInputs !== undefined) failInputs.set(node.id, entry.failInputs)
+    if (entry.outputLabels !== undefined) outputLabels.set(node.id, entry.outputLabels)
+    if (entry.knownOutputs !== undefined) knownOutputs.set(node.id, entry.knownOutputs)
+    if (entry.optionalOutputs !== undefined) optionalOutputs.set(node.id, entry.optionalOutputs)
+    for (const key of entry.inactiveOutputs) inactiveOutputs.add(key)
+    nodePorts.push({ node: node.id, inputs: entry.inputs, outputs: entry.outputs, slots: entry.slots })
   }
   return { connectivityOf, nodePorts, inactiveOutputs, optionalOutputs, failInputs, wholeListInputs,
     inputLabels, fileRows, outputLabels, dormantInputs, schemas, countInputs, countOutputs, countPaths,
@@ -469,9 +827,8 @@ function solvePreparedGraphTypes(
   def: GraphDef,
   resolve: SchemaResolver,
   options: SolveOptions,
-  prepared: ReturnType<typeof prepareGraphTypes>,
+  prepared: ReturnType<typeof tablesOf>,
 ): SolveResult {
-  noteWork('typeSolves')
   const { connectivityOf, nodePorts, inactiveOutputs, optionalOutputs, failInputs, wholeListInputs,
     inputLabels, fileRows, outputLabels, dormantInputs, schemas, countInputs, countOutputs, countPaths,
     nodeTitles, knownOutputs, selectors } = prepared
@@ -1751,6 +2108,7 @@ function solvePreparedGraphTypes(
       }
       // Replacing a driver changes constraints, not the elaborated sockets.
       // Reuse this graph's declaration indexes, with independent solve state.
+      noteWork('typeSolves')
       const next = solvePreparedGraphTypes({ ...def,
         links: Object.fromEntries(Object.entries(def.links).filter(([, link]) => !displaced(link.to))),
         nets: Object.fromEntries(Object.entries(def.nets).map(([id, net]) => [id, { ...net, sinks: net.sinks.filter((sink) => !displaced(sink)) }])),

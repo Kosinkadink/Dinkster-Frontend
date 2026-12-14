@@ -69,6 +69,9 @@ async function installRoutes(page: Page): Promise<void> {
 }
 
 async function openWidget(page: Page, nodeId: string, inputId: string): Promise<void> {
+  await expect.poll(() => page.evaluate(({ nodeId, inputId }) => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((item) => item.id === nodeId)?.layout.rows.some((item) => item.kind === 'widget' && item.inputId === inputId),
+  { nodeId, inputId })).toBe(true)
   const point = await page.evaluate(({ nodeId, inputId }) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
     const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
@@ -83,7 +86,7 @@ test('groups model versions and stages exact assets before applying', async ({ p
   await page.goto('/')
   await page.waitForFunction(() => window.__dinksterTest !== undefined)
   await page.getByTestId('status-connection').click()
-  await page.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await page.getByRole('button', { name: 'Add machine', exact: true }).click()
   await page.getByTestId('backend-url-input').fill(MOCK)
   await page.getByTestId('backend-add').click()
   await selectProductOption(page, page.getByTestId('tab-target'), MOCK)

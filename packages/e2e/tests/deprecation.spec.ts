@@ -6,8 +6,8 @@ async function badgePoint(page: Page, nodeId: string): Promise<{ x: number; y: n
     const vp = r.getViewport()
     const node = r.getScene().nodes.find((n) => n.id === nodeId)
     if (!node) throw new Error(`no scene node '${nodeId}'`)
-    const tab = r.getNodeBadgeLayout(node).find((entry) => entry.badge.id === 'core.deprecated')
-    if (!tab) throw new Error(`no deprecated tab on '${nodeId}'`)
+    const tab = r.getNodeBadgeLayout(node).find((entry) => entry.badge.id === 'core.deprecated' || entry.badge.id === 'core.conversionReview')
+    if (!tab) throw new Error(`no retirement or review tab on '${nodeId}'`)
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     return {
       x: rect.left + (tab.x + tab.width / 2) * vp.scale + vp.x,
@@ -20,9 +20,9 @@ test('review-mode native deprecation badges show guidance without an executable 
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'deprecation-fixture', schemaWire: 2 },
     nodes: {
-      AuthoredNode: { deprecation: { message: 'Use CurrentNode for new workflows', since: '2.0', replacement: 'CurrentNode' }, body: [] },
-      CurrentNode: { body: [] },
-      NoSuccessor: { deprecation: { message: 'This node is deprecated' }, body: [] },
+      AuthoredNode: { displayName: 'Old blur', deprecation: { message: 'Use Current blur for new workflows', since: '2.0', replacement: 'CurrentNode' }, body: [] },
+      CurrentNode: { displayName: 'Current blur', body: [] },
+      NoSuccessor: { displayName: 'Old light', deprecation: { message: 'This node is deprecated' }, body: [] },
     },
   } }))
   await page.goto('/')
@@ -41,8 +41,8 @@ test('review-mode native deprecation badges show guidance without an executable 
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
   for (const [id, text, filename] of [
-    ['n1', "Successor: 'CurrentNode'", 'deprecation-successor.png'],
-    ['n2', 'No successor is declared.', 'deprecation-no-successor.png'],
+    ['n1', 'Replaced by Current blur. Dinkster cannot convert it for you.', 'deprecation-successor.png'],
+    ['n2', 'Nothing replaces it yet.', 'deprecation-no-successor.png'],
   ]) {
     await page.keyboard.press('Escape')
     const point = await badgePoint(page, id!)
@@ -50,6 +50,7 @@ test('review-mode native deprecation badges show guidance without an executable 
     const popover = page.getByTestId('badge-popover')
     await expect(popover).toBeVisible()
     await expect(popover).toContainText(text!)
+    await expect(popover).toContainText('This node is being retired.')
     await expect(popover.getByRole('button')).toHaveCount(0)
     await popover.screenshot({ path: testInfo.outputPath(filename!) })
   }
@@ -331,7 +332,7 @@ test('deprecated resize imports its authored size and undoes from the notice', a
   await page.screenshot({ path: testInfo.outputPath('resize-import-undone.png') })
 })
 
-test('only opt-in review holds a lossy migration for badge Apply', async ({ page }, testInfo) => {
+test('only opt-in review holds a lossy migration for badge Convert', async ({ page }, testInfo) => {
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503, json: {} }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await migrationCatalog(page)
@@ -344,14 +345,14 @@ test('only opt-in review holds a lossy migration for badge Apply', async ({ page
   const popover = page.getByTestId('badge-popover')
   await expect(popover).toBeVisible()
   await expect(popover).toContainText('will be removed')
-  const apply = popover.getByRole('button', { name: 'Apply replacement', exact: true })
+  const apply = popover.getByRole('button', { name: 'Convert', exact: true })
   await expect(apply).toBeEnabled()
   await page.screenshot({ path: testInfo.outputPath('migration-review.png') })
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app as any
-    const dispatch = app.dispatchTo.bind(app)
+    const dispatch = app.dispatchEditInBackground.bind(app)
     ;(window as any).__replacementCalls = 0
-    app.dispatchTo = (tab: any, invocation: any) => new Promise((resolve) => {
+    app.dispatchEditInBackground = (tab: any, invocation: any) => new Promise((resolve) => {
       ;(window as any).__replacementCalls++
       ;(window as any).__completeReplacement = (accepted: boolean) => resolve(accepted
         ? dispatch(tab, invocation) : { ok: false, diagnostics: [] })
@@ -389,7 +390,7 @@ test('only opt-in review holds a lossy migration for badge Apply', async ({ page
 
   const firstPoint = await badgePoint(page, 'first')
   await page.mouse.click(firstPoint.x, firstPoint.y)
-  await expect(popover).toContainText('Deprecated: Previous')
+  await expect(popover.locator('.badge-popover-title')).toHaveText('Previous')
   await apply.click()
   await page.keyboard.press('Escape')
   const secondPoint = await badgePoint(page, 'second')
@@ -402,4 +403,65 @@ test('only opt-in review holds a lossy migration for badge Apply', async ({ page
   expect(await page.evaluate(() => (window as any).__replacementCalls)).toBe(4)
   await page.evaluate(() => (window as any).__completeReplacement(false))
   await expect(popover).toBeVisible()
+})
+
+test('Problems reviews an imported conversion without editing it, then Convert and undo preserve its values and wire', async ({ page }, testInfo) => {
+  await page.route(/\/api\//, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'review-fixture', schemaWire: 2 },
+    nodes: {
+      Paste: { displayName: 'Paste', body: [
+        { kind: 'input', id: 'separate_mask', type: { kind: 'concrete', types: ['BOOLEAN'] } },
+        { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+      ], replacements: [{ from: 'BatchUncropAdvanced', note: 'Keeps the separate mask.', sourceBody: [
+        { kind: 'input', id: 'use_combined_mask', type: { kind: 'concrete', types: ['BOOLEAN'] }, default: false },
+        { kind: 'output', id: 'IMAGE', type: { kind: 'concrete', types: ['IMAGE'] } },
+      ], cases: [{ to: 'Paste', when: { kind: 'valueEquals', input: 'use_combined_mask', value: false },
+        inputs: { separate_mask: { kind: 'copy', input: 'use_combined_mask' } }, outputs: { image: 'IMAGE' },
+      }] }] },
+      Consumer: { body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } }] },
+    },
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page, 2)
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.reviewUpgrades', true))
+  expect(await page.evaluate(async () => window.__dinksterTest!.app.openDocument({ nodes: [
+    { id: 1, type: 'BatchUncropAdvanced', title: 'Batch Uncrop Advanced', pos: [1500, 1200],
+      widgets_values: { use_combined_mask: false }, outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [1] }] },
+    { id: 2, type: 'Consumer', pos: [1900, 1200], inputs: [{ name: 'image', type: 'IMAGE', link: 1 }] },
+  ], links: [[1, 1, 0, 2, 0, 'IMAGE']] }, 'Review imported conversion'))).toEqual([])
+  await waitForWorkspaceReady(page, 2)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(2)
+  const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+  await openRailPanel(page, 'Problems')
+  const problems = page.getByTestId('problems-panel')
+  await expect(problems).toContainText('Not converted: waiting for your review.')
+  await problems.getByRole('button', { name: 'Review', exact: true }).click()
+  const popover = page.getByTestId('badge-popover')
+  await expect(popover).toBeVisible()
+  await expect(popover.locator('.badge-popover-title')).toHaveText('Batch Uncrop Advanced')
+  await expect(popover).toContainText('Can be converted to Paste.')
+  await expect(popover).toContainText('Keeps the separate mask.')
+  await expect(popover).not.toContainText('Deprecated')
+  await expect(popover).not.toContainText('successor')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
+  const point = await badgePoint(page, 'n1')
+  const canvas = await page.getByTestId('graph-canvas').boundingBox()
+  expect(point.x).toBeGreaterThan(canvas!.x)
+  expect(point.x).toBeLessThan(canvas!.x + canvas!.width)
+  expect(point.y).toBeGreaterThan(canvas!.y)
+  expect(point.y).toBeLessThan(canvas!.y + canvas!.height)
+  await page.screenshot({ path: testInfo.outputPath('imported-conversion-review.png') })
+  await popover.getByRole('button', { name: 'Convert', exact: true }).click()
+  await expect(popover).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1))
+    .toMatchObject({ type: 'Paste', title: 'Batch Uncrop Advanced', values: { separate_mask: false } })
+  await expect(problems.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0)
+  expect(await page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links)))
+    .toMatchObject([{ from: { node: 'n1', port: 'image' }, to: { node: 'n2', port: 'image' } }])
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
+  await expect(problems.getByRole('button', { name: 'Review', exact: true })).toBeVisible()
 })

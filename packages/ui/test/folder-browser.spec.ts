@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from '../../e2e/shared-class-test.js'
 
 test('folder browser keeps keyboard navigation and place menus separate from choosing', async ({
   page,

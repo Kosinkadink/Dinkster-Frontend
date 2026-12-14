@@ -1552,6 +1552,7 @@ export interface ProjectNeeds {
 export interface AccountProjectLink {
   readonly issuer: string
   readonly id: string
+  readonly displayName?: string
 }
 
 export interface AccountProjectChoices {
@@ -1710,7 +1711,11 @@ function decodeLibraryProject(value: unknown): LibraryProject {
       typeof record['id'] !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(record['id'])) {
       throw new Error('Malformed library project account link')
     }
-    link = { issuer: record['issuer'], id: record['id'] }
+    const displayName = record['displayName']
+    if (displayName !== undefined && (typeof displayName !== 'string' || !displayName.trim() || displayName.length > 2048)) {
+      throw new Error('Malformed library project account link')
+    }
+    link = { issuer: record['issuer'], id: record['id'], ...(displayName !== undefined ? { displayName } : {}) }
   }
   const folder = row['folder']
   if (folder !== undefined && folder !== null && (typeof folder !== 'string' || folder.length === 0)) {
@@ -3206,7 +3211,7 @@ export class DinksterConnection {
             'submit.staleSchemas',
             registry === undefined
               ? 'schemas have not been fetched on this connection'
-              : `Compiled workflow: backend ${this.id} schemas have changed`,
+              : `Compiled workflow: engine ${this.id} schemas have changed`,
           ),
         ],
       }
@@ -3216,13 +3221,13 @@ export class DinksterConnection {
     if (placementNodeIds.length > 0 && !registry.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_PLACEMENT)) {
       return {
         ok: false,
-        diagnostics: [diag('error', 'compile', 'submit.placementUnsupported', 'this backend does not advertise manual worker placement support')],
+        diagnostics: [diag('error', 'compile', 'submit.placementUnsupported', 'this engine does not advertise manual worker placement support')],
       }
     }
     if (artifact.dinksterGraph !== undefined && !registry.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_REGIONS)) {
       return {
         ok: false,
-        diagnostics: [diag('error', 'compile', 'compile.region.backendUnsupported', 'this backend no longer advertises first-class region execution support')],
+        diagnostics: [diag('error', 'compile', 'compile.region.backendUnsupported', 'this engine no longer advertises first-class region execution support')],
       }
     }
     const converted = artifact.dinksterGraph === undefined
@@ -3271,6 +3276,7 @@ export class DinksterConnection {
       jobId,
       targets,
       graph: graph as unknown as Json,
+      imageStorageFloat16: artifact.snapshot.imageStorageFloat16 === true,
       ...(options?.sourceDocument !== undefined ? { sourceDocument: options.sourceDocument } : {}),
       ...(options?.workflowName !== undefined ? { workflowName: options.workflowName } : {}),
       ...(options?.exportSnapshot !== undefined ? { exportSnapshot: options.exportSnapshot } : {}),
@@ -3877,6 +3883,7 @@ export class DinksterConnection {
     const payload: unknown = await res.json()
     const asset = uploadedAssetRef(payload, undefined, 'POST /api/assets')
     if ((payload as Record<string, unknown>)['digest'] !== asset.digest) throw new Error('POST /api/assets: malformed response')
+    this.invalidateMountSettings()
     return asset
   }
 
@@ -3980,7 +3987,9 @@ export class DinksterConnection {
     if (options.expectedDigest !== undefined) headers.set('X-Dinkster-Digest', options.expectedDigest)
     const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets/media?${query}`, file, headers, options)
     if (!res.ok) throw await requestFailure(res)
-    return uploadedAssetRef(await res.json(), options.kind, 'POST /api/assets/media')
+    const asset = uploadedAssetRef(await res.json(), options.kind, 'POST /api/assets/media')
+    this.invalidateMountSettings()
+    return asset
   }
 
   /** Upload a validated safetensors latent and adopt the server-authored AssetRef. */
@@ -3999,6 +4008,18 @@ export class DinksterConnection {
       { 'Content-Type': 'application/x-comfy-latent' }, options)
     if (!res.ok) throw await requestFailure(res)
     return uploadedAssetRef(await res.json(), 'data/latent', 'POST /api/assets/latent')
+  }
+
+  async resolveAssetPath(path: string, scope: string): Promise<MediaAssetRef | undefined> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/resolve-path`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, scope, project: this.project ?? 'default' }),
+    })
+    if (!res.ok) throw await requestFailure(res)
+    const payload = await responsePayload(res)
+    if (payload?.['status'] === 'refused' && payload['reason'] === 'not-resolvable') return undefined
+    if (payload?.['status'] !== 'resolved') throw new Error('POST /api/mounts/resolve-path: malformed response')
+    return uploadedAssetRef(payload, undefined, 'POST /api/mounts/resolve-path')
   }
 
   /** Resolve legacy asset names without acquiring bytes or changing a document. */

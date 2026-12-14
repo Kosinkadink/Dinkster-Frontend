@@ -608,7 +608,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       }
       return
     case 'NUMBER':
-      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason', 'chain', 'autoValue'], where, diags)
+      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason', 'chain', 'autoValue', 'unit', 'unitSpace'], where, diags)
       if (descriptor['chain'] !== undefined) {
         const chain = descriptor['chain'] as Record<string, unknown>
         if (chain === null || typeof chain !== 'object' || Array.isArray(chain)
@@ -646,11 +646,21 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       ) {
         throw new Error(`${where}.step must be positive`)
       }
-      if (
+      if (isLookedWire(descriptor['precision'])) {
+        wireFormula(descriptor['precision'], `${where}.precision`)
+      } else if (
         descriptor['precision'] !== undefined &&
         (typeof descriptor['precision'] !== 'number' || !Number.isInteger(descriptor['precision']) || descriptor['precision'] < 0 || descriptor['precision'] > 100)
       ) {
         throw new Error(`${where}.precision must be a whole number from 0 to 100`)
+      }
+      if (isLookedWire(descriptor['unit'])) {
+        wireFormula(descriptor['unit'], `${where}.unit`)
+      } else if (descriptor['unit'] !== undefined && typeof descriptor['unit'] !== 'string') {
+        throw new Error(`${where}.unit must be text or a formula`)
+      }
+      if (descriptor['unitSpace'] !== undefined && typeof descriptor['unitSpace'] !== 'boolean') {
+        throw new Error(`${where}.unitSpace must be a boolean`)
       }
       if (
         descriptor['multiple'] !== undefined &&
@@ -675,7 +685,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       if (descriptor['reason'] !== undefined && (typeof descriptor['reason'] !== 'string' || descriptor['reason'] === '')) {
         throw new Error(`${where}.reason must be non-empty text`)
       }
-      if (['min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason'].every((key) => descriptor[key] === undefined)) {
+      if (['min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason', 'unit'].every((key) => descriptor[key] === undefined)) {
         throw new Error(`${where} requires a constraint`)
       }
       return
@@ -909,6 +919,8 @@ function widgetFor(
       step?: unknown
       display?: unknown
       precision?: unknown
+      unit?: unknown
+      unitSpace?: unknown
       multiple?: unknown
       multiline?: unknown
       placeholder?: unknown
@@ -1212,7 +1224,13 @@ function widgetFor(
             )
           }
         }
-        if (descriptor.precision !== undefined) options['precision'] = descriptor.precision
+        if (isLookedWire(descriptor.precision)) {
+          looked.precision = wireFormula(descriptor.precision, `${nodeType}.${id} widget.precision`)
+        } else if (descriptor.precision !== undefined) options['precision'] = descriptor.precision
+        if (isLookedWire(descriptor.unit)) {
+          looked.unit = wireFormula(descriptor.unit, `${nodeType}.${id} widget.unit`)
+        } else if (descriptor.unit !== undefined) options['unit'] = descriptor.unit
+        if (descriptor.unitSpace !== undefined) options['unitSpace'] = descriptor.unitSpace
         if (descriptor.multiple !== undefined) options['multiple'] = descriptor.multiple
         // Values allowed outside the limits and off the step, each with its label.
         const special = numberSpecialValues(descriptor.special, isInt)
@@ -1743,13 +1761,14 @@ function wireOnEdit(value: unknown, where: string): readonly StepSpec[] {
 
 function wireRule(value: unknown, where: string, diags: Diagnostic[]): RuleSpec {
   const data = wireObject(value, where)
-  const unknown = Object.keys(data).filter(key => !['check', 'message', 'fix', 'fixLabel', 'severity', 'automaticFix'].includes(key))
+  const unknown = Object.keys(data).filter(key => !['check', 'message', 'fix', 'fixLabel', 'fixDescription', 'severity', 'automaticFix'].includes(key))
   for (const key of unknown) {
     diags.push(diag('warning', 'schema', 'schema.rule.unknownField', `${where}: unknown field '${key}'; keeping the rule manual`))
   }
   const fix = wireSteps(data['fix'] ?? [], `${where}.fix`)
   const fixLabel = fix.length > 0 ? wireString(data['fixLabel'], `${where}.fixLabel`) : undefined
   if (fixLabel !== undefined && fixLabel.trim() === '') throw new Error(`${where}.fixLabel must label the fix`)
+  const fixDescription = data['fixDescription'] === undefined ? undefined : wireString(data['fixDescription'], `${where}.fixDescription`)
   const severity = data['severity']
   if (severity !== undefined && severity !== 'error' && severity !== 'warning') throw new Error(`${where}.severity must be error or warning`)
   const automatic = data['automaticFix']
@@ -1767,6 +1786,7 @@ function wireRule(value: unknown, where: string, diags: Diagnostic[]): RuleSpec 
     message: wireFormulated<string>(data['message'], `${where}.message`, 'string'),
     fix,
     ...(fixLabel === undefined ? {} : { fixLabel }),
+    ...(fixDescription === undefined ? {} : { fixDescription }),
     ...(severity === undefined ? {} : { severity }),
     ...(automaticFix === undefined ? {} : { automaticFix }),
   }
@@ -1790,7 +1810,29 @@ const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
   'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'acceptsEdits', 'sourceFilename', 'fileReader', 'seed',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'automaticFallbackSafe', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret', 'listCountOf',
+  'preservePrecision', 'allowRoundingWhen',
 ]
+
+/** Precision requirements govern engine storage, not frontend port elaboration. */
+function wirePrecisionRequirements(entry: Record<string, unknown>, where: string): void {
+  const preservePrecision = wireBoolean(entry['preservePrecision'], `${where}.preservePrecision`, true)
+  if (entry['allowRoundingWhen'] === undefined) return
+  const conditions = wireObject(entry['allowRoundingWhen'], `${where}.allowRoundingWhen`)
+  if (!preservePrecision && Object.keys(conditions).length > 0) {
+    throw new Error(`${where}: conditional rounding requires preservePrecision`)
+  }
+  for (const [setting, raw] of Object.entries(conditions)) {
+    if (setting === '' || setting === entry['id']) {
+      throw new Error(`${where}.allowRoundingWhen must name a sibling setting`)
+    }
+    const values = wireList(raw, `${where}.allowRoundingWhen.${setting}`)
+    if (values.length === 0 || !values.every(value => value === null
+      || typeof value === 'string' || typeof value === 'boolean'
+      || (typeof value === 'number' && Number.isFinite(value)))) {
+      throw new Error(`${where}.allowRoundingWhen.${setting} must contain finite JSON scalars`)
+    }
+  }
+}
 
 /** A port's label, literal or worked out by formula, and whether it shows. */
 function wirePortCommon(entry: Record<string, unknown>, where: string): Pick<InputSpec, 'displayName' | 'labelFormula' | 'visible'> {
@@ -1801,9 +1843,13 @@ function wirePortCommon(entry: Record<string, unknown>, where: string): Pick<Inp
   }
 }
 
-function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[]): InputSpec {
+function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[], historicalInputIds = false): InputSpec {
   rejectUnknownFields(entry, INPUT_FIELDS, where)
-  const id = wireRowId(entry['id'], `${where}.id`)
+  wirePrecisionRequirements(entry, where)
+  // Saved source names can be model-key prefixes such as "input_blocks.0.".
+  // They are copied during import, never used as native formula identifiers.
+  const id = historicalInputIds ? wireString(entry['id'], `${where}.id`) : wireRowId(entry['id'], `${where}.id`)
+  if (id.length === 0) throw new Error(`${where}.id must not be empty`)
   const required = wireBoolean(entry['required'], `${where}.required`, true)
   const pinFirst = wireBoolean(entry['pinFirst'], `${where}.pinFirst`, false)
   const pin = wireBoolean(entry['pin'], `${where}.pin`, true)
@@ -1914,11 +1960,12 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
 
 const OUTPUT_FIELDS = [
   'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'mediaFacts', 'listCount',
-  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'typeFromFirst', 'ownRow',
+  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'preservePrecision', 'visible', 'typeFromFirst', 'ownRow',
 ]
 
 function decodeBodyOutput(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[]): OutputSpec {
   rejectUnknownFields(entry, OUTPUT_FIELDS, where)
+  wirePrecisionRequirements(entry, where)
   const id = wireRowId(entry['id'], `${where}.id`)
   const tooltip = wireOptionalString(entry['tooltip'], `${where}.tooltip`)
   return {
@@ -2001,9 +2048,9 @@ function decodeUse(nodeType: string, entry: Record<string, unknown>, where: stri
   }
 }
 
-function decodeRows(nodeType: string, value: unknown, where: string, diags: Diagnostic[]): readonly BodyRow[] {
+function decodeRows(nodeType: string, value: unknown, where: string, diags: Diagnostic[], historicalInputIds = false): readonly BodyRow[] {
   return wireList(value, where).map((raw, index) => {
-    const row = decodeOptionRow(nodeType, raw, `${where}[${index}]`, diags, [])
+    const row = decodeOptionRow(nodeType, raw, `${where}[${index}]`, diags, [], historicalInputIds)
     if (row.kind === 'use') throw new Error(`${where}[${index}]: a Use belongs under a choice's option`)
     return row
   })
@@ -2014,13 +2061,13 @@ function decodeOptionRows(nodeType: string, value: unknown, where: string, diags
 }
 
 /** One body row (engine `body_row_from_wire`). */
-function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: Diagnostic[], scope: readonly OptionRow[]): OptionRow {
+function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: Diagnostic[], scope: readonly OptionRow[], historicalInputIds = false): OptionRow {
   const entry = wireObject(raw, where)
   switch (entry['kind']) {
     case 'use':
       return decodeUse(nodeType, entry, where, diags, scope)
     case 'input':
-      return decodeBodyInput(nodeType, entry, where, diags)
+      return decodeBodyInput(nodeType, entry, where, diags, historicalInputIds)
     case 'output':
       return decodeBodyOutput(nodeType, entry, where, diags)
     case 'state': {
@@ -2194,7 +2241,8 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       }
     }
     case 'typeChoice': {
-      rejectUnknownFields(entry, ['kind', 'id', 'variants', 'type', 'rows', 'required', 'typeVariable', 'default', 'acceptsEdits', ...COMMON_FIELDS], where)
+      rejectUnknownFields(entry, ['kind', 'id', 'variants', 'type', 'rows', 'required', 'typeVariable', 'default', 'acceptsEdits', 'preservePrecision', 'allowRoundingWhen', ...COMMON_FIELDS], where)
+      wirePrecisionRequirements(entry, where)
       const id = wireRowId(entry['id'], `${where}.id`)
       if ((entry['variants'] === undefined) === (entry['type'] === undefined)) {
         throw new Error(`${where}: type choice ${id} declares exactly one of variants and type`)
@@ -2300,8 +2348,8 @@ function decodeTable(value: unknown, where: string): unknown {
 }
 
 /** The body and the node-level formula fields of a version 2 schema, checked as the engine checks them. */
-function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Diagnostic[]): Pick<NodeSchema, 'body' | 'tables' | 'derived' | 'validate' | 'titleSuffix' | 'menu' | 'mirrorBindings'> {
-  const body = decodeRows(nodeType, wire.body, 'body', diags)
+function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Diagnostic[], historicalInputIds = false): Pick<NodeSchema, 'body' | 'tables' | 'derived' | 'validate' | 'titleSuffix' | 'menu' | 'mirrorBindings'> {
+  const body = decodeRows(nodeType, wire.body, 'body', diags, historicalInputIds)
   const tables = wire.tables === undefined ? {} : Object.fromEntries(
     Object.entries(wireObject(wire.tables, 'tables')).map(([name, value]) => [wireRowId(name, `tables.${name}`), decodeTable(value, `tables.${name}`)]),
   )
@@ -2330,7 +2378,7 @@ function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Dia
   }
 }
 
-export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema): DinksterParseResult {
+export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, options: { historicalInputIds?: boolean } = {}): DinksterParseResult {
   const diags: Diagnostic[] = []
   try {
     if (wire.schemaVersion !== undefined && wire.schemaVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
@@ -2339,7 +2387,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     if (wire.interface !== undefined && (!Array.isArray(wire.interface) || wire.interface.length > 0)) {
       throw new Error('schema wire version 2 carries the node body, not an interface list')
     }
-    const bodySchema = decodeBodySchema(nodeType, wire, diags)
+    const bodySchema = decodeBodySchema(nodeType, wire, diags, options.historicalInputIds)
     const idempotent = wire.idempotent !== false
     const additionalInputs = wire.additionalInputs === undefined ? undefined : wireType(wire.additionalInputs, 'additionalInputs')
     const deprecation = decodeDeprecation(nodeType, wire.deprecation, diags)
@@ -2825,7 +2873,7 @@ function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]
   const importRules: ImportRule[] = []
   for (const [i, rule] of wire.entries()) {
     if (isImportRule(rule)) {
-      const source = parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema
+      const source = parseDinksterSchema(rule.from, { body: rule.sourceBody }, { historicalInputIds: true }).schema
       const open = rule.kind === 'repeat' ? parseDinksterSchema(rule.open, { body: rule.openBody }).schema : undefined
       if (source !== undefined && (rule.kind !== 'repeat' || open !== undefined) &&
         (rule.kind !== 'join' || rule.joins.every((join) =>
@@ -2835,7 +2883,7 @@ function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]
       }
     }
     if (isReplacementRule(rule) && (rule.sourceBody === undefined ||
-      parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema !== undefined)) rules.push(rule)
+      parseDinksterSchema(rule.from, { body: rule.sourceBody }, { historicalInputIds: true }).schema !== undefined)) rules.push(rule)
     else diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${nodeType}: replacements[${i}] is malformed`))
   }
   return {

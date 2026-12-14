@@ -17,7 +17,6 @@ export async function checkRawControls(args) {
   const controls = new Set(['button', 'input', 'select', 'textarea'])
   const primitiveFiles = new Set([
     'packages/app/src/ProductControls.tsx',
-    'packages/app/src/ProductNumberInput.tsx',
     'packages/app/src/ProductSelect.tsx',
   ])
 
@@ -94,7 +93,10 @@ export async function checkRawControls(args) {
     )
   const tokenReferences = []
   let cssLiterals = 0
-  for (const path of (await files(sourceRoot)).sort()) {
+  const sharedAppStyles = resolve(root, 'packages/ui/app-styles')
+  const paths = await files(sourceRoot)
+  if (!args.includes('--source')) paths.push(...(await files(sharedAppStyles)))
+  for (const path of paths.sort()) {
     const relativePath = relative(root, path).replaceAll('\\', '/')
     const sourceText = await readFile(path, 'utf8')
     for (const match of sourceText.matchAll(/(--dinkster-[\w-]+)['"]?\s*:/gu))
@@ -104,7 +106,13 @@ export async function checkRawControls(args) {
     if (path.endsWith('.css')) {
       if (
         basename(path) === 'styles.css' ||
-        relative(sourceRoot, path).replaceAll('\\', '/').startsWith('styles/')
+        relative(sourceRoot, path)
+          .replaceAll('\\', '/')
+          .startsWith('styles/') ||
+        path === resolve(sharedAppStyles, 'app.css') ||
+        relative(sharedAppStyles, path)
+          .replaceAll('\\', '/')
+          .startsWith('styles/')
       )
         cssLiterals += countCss(sourceText)
       continue

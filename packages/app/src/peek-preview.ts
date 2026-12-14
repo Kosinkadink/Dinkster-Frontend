@@ -154,7 +154,7 @@ export function listStartsOf(items: readonly { readonly element: readonly number
 
 export class ImageBatchUnsupportedError extends Error {
   readonly negativeCache = true
-  constructor() { super('IMAGE batch preview unavailable: backend does not advertise the PNG batch parameter.') }
+  constructor() { super('IMAGE batch preview unavailable: engine does not advertise the PNG batch parameter.') }
 }
 
 /** A known empty media value has no picture rendition to request. */

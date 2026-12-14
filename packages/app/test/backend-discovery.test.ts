@@ -79,7 +79,7 @@ describe('addBackendByUrl', () => {
       }),
     ).toBeUndefined()
     expect(problem?.code).toBe('backend.discovery-failed')
-    expect(problem?.message).toBe('The backend could not be found.')
+    expect(problem?.message).toBe('The machine could not be found.')
     expect(app.backends.get()).toHaveLength(1)
   })
 

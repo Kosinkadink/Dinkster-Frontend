@@ -132,7 +132,7 @@ test('App and Run copy the shown records and Run opens on the newest without a p
       severity: index === 4 ? 'warn' : 'info', source: 'schema', message: `Catalog record ${index + 1}` })))
     document.querySelector<HTMLButtonElement>('.activity-log [data-testid="log-copy"]')!.click()
   })
-  await expect(page.getByTestId('log-copy').filter({ visible: true })).toHaveText('Copied')
+  await expect(page.getByTestId('log-copy').filter({ visible: true })).toHaveText('Copy')
   const copied = await page.evaluate(() => navigator.clipboard.readText())
   expect(copied.split('\n')).toHaveLength(10)
   expect(copied.split('\n')[0]).toMatch(/^\d\d:\d\d:\d\d \| schema \| Info \| Catalog record 1$/)
@@ -336,6 +336,8 @@ test('tail follow pauses on scroll-up and resumes from the jump button', async (
 
 /** Page coordinates inside a named badge, or the first below-lane badge. */
 async function bottomBadgePoint(page: Page, nodeId: string, badgeId?: string): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((nodeId) => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === nodeId),
+    nodeId, { timeout: 5000 })
   return page.evaluate(({ nodeId, badgeId }) => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()

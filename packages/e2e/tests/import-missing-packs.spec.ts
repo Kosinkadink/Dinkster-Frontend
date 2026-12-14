@@ -47,7 +47,8 @@ test('reviews the same import note for installed and registry replacements witho
     await page.screenshot({ path: info.outputPath(`${route}-problems.png`) })
     expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().map((entry) => entry.message)))
       .toEqual(expect.arrayContaining([expect.stringContaining('UnknownImportExample')]))
-    await expect(problems).not.toContainText('UnknownImportExample')
+    await expect(problems).toContainText('UnknownImportExample')
+    await expect(problems).toContainText('Not converted: Dinkster has no node for this.')
     await expect(problems).not.toContainText(note)
     if (!installed) await expect(problems.locator('[data-key="pack:dinkster-review-example"]')).toContainText('2 nodes')
     expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code === 'replace.case.warning'))).toEqual([])
@@ -93,18 +94,21 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   await waitForWorkspaceReady(page, 1)
   const open = () => page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    await app.openDocument({ nodes: [
+    const diagnostics = await app.openDocument({ nodes: [
       { id: 1, type: 'InstalledLegacy', pos: [30, 60], widgets_values: ['Installed value retained'] },
       { id: 2, type: 'MissingLegacy', pos: [360, 60], widgets_values: ['Missing value retained'] },
     ], links: [] }, 'Registry availability')
-    const document = app.activeTab()!.store.doc as unknown as import('@dinkster/core').WorkflowDocument
+    if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
+    const tab = await app.settleWorkflow(app.activeTab()!)
+    if (tab === undefined) throw new Error('Imported workflow closed before settling')
+    const document = tab.store.doc as unknown as import('@dinkster/core').WorkflowDocument
     return Object.values(document.graphs.g0!.nodes).map((node) => ({ type: node.type, values: node.values, ext: node.ext }))
   })
   const offline = await open()
   expect(offline[0]).toMatchObject({ type: 'dinkster.text.installed', values: { text: 'Installed value retained' } })
   expect(offline[1]).toMatchObject({ type: 'MissingLegacy', ext: { 'importer.rawWidgetValues': ['Missing value retained'] } })
   await openRailPanel(page, 'Problems')
-  await expect(page.getByTestId('problems-panel')).toContainText('registry could not be reached')
+  await expect(page.getByTestId('problems-panel')).toContainText('Not converted: conversion rules could not be loaded.')
   await expect(page.getByTestId('problems-panel')).toContainText('MissingLegacy')
   const evidence = process.env['DINKSTER_IMPORT_PACK_EVIDENCE']
   if (evidence) {
@@ -116,7 +120,10 @@ test('keeps installed conversions and editable missing-pack placeholders during 
     const app = window.__dinksterTest!.app
     await app.refreshBackendSchemas(app.backends.get()[0]!)
   })
-  await page.waitForFunction(() => window.__dinksterTest?.app.backends.get()[0]?.comfyTranslations.get().length === 1)
+  await page.waitForFunction(() => {
+    const backend = window.__dinksterTest?.app.backends.get()[0]
+    return backend?.comfyTranslations.get().length === 1 && !backend.comfyTranslationsLoading.get()
+  })
   const online = await open()
   expect(online[0]).toMatchObject({ type: 'dinkster.text.installed', values: { text: 'Installed value retained' } })
   expect(online[1]).toMatchObject({ type: 'dinkster.missing.text', values: { text: 'Missing value retained' } })
@@ -211,7 +218,8 @@ test('reports missing packs and preserves edits as the active registry gains the
   await expect(packs.getByTestId('problem-box-line')).toHaveCount(2)
   await expect(packs.locator('[data-key="pack:dinkster-image"]')).toContainText('2 nodes')
   await expect(page.getByTestId('problems-panel')).not.toContainText('g0/n2')
-  await expect(page.getByTestId('problems-panel')).not.toContainText('UnknownExample')
+  await expect(page.getByTestId('problems-panel')).toContainText('UnknownExample')
+  await expect(page.getByTestId('problems-panel')).toContainText('Not converted: Dinkster has no node for this.')
   const evidence = process.env['DINKSTER_IMPORT_PACK_EVIDENCE']
   if (evidence) mkdirSync(evidence, { recursive: true })
   const capture = async (name: string) => {
@@ -242,16 +250,18 @@ test('reports missing packs and preserves edits as the active registry gains the
   await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', {
     configurable: true, value: async () => { throw new Error('Clipboard denied') },
   }))
-  await report.getByRole('button', { name: 'Copy', exact: true }).first().click()
-  await expect(report).toContainText('Clipboard unavailable. Select and copy the commands above.')
+  const copy = report.getByRole('button', { name: 'Copy', exact: true }).first()
+  await copy.click()
+  await expect(copy).toHaveAttribute('data-copy-result', 'failed')
+  await expect(copy).toHaveAttribute('data-tooltip-label', 'Could not copy')
   await expect(report.getByTestId('pack-install-review')).toContainText(commands[0]!)
   await report.getByRole('button', { name: 'Cancel', exact: true }).scrollIntoViewIfNeeded()
   await expect(report.getByRole('button', { name: 'Cancel', exact: true })).toBeInViewport()
   if (evidence) await page.screenshot({ path: resolve(evidence, 'install-terminal-copy-failed.png') })
   await page.evaluate(() => Reflect.deleteProperty(navigator.clipboard, 'writeText'))
-  await report.getByRole('button', { name: 'Copy', exact: true }).first().click()
-  await expect(report.getByRole('button', { name: 'Copied', exact: true })).toBeVisible()
-  await expect(report).not.toContainText('Clipboard unavailable.')
+  await copy.click()
+  await expect(copy).toHaveAttribute('data-copy-result', 'copied')
+  await expect(copy).not.toHaveAttribute('data-tooltip-label', 'Could not copy')
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(commands[0])
   expect(applyCount).toBe(0)
   await capture('install-terminal')

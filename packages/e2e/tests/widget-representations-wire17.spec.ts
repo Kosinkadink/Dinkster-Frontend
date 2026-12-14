@@ -70,6 +70,10 @@ test.beforeEach(async ({ page, request }) => {
     }, 'Wire 17 Representations')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
+  await page.waitForFunction(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'clip')
+    return node?.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'value')
+  })
 })
 
 test('schema default and user switch persist as view state without changing the value', async ({ page }) => {
@@ -83,7 +87,7 @@ test('schema default and user switch persist as view state without changing the 
   const singleLine = page.locator('[data-item-id="core.widget.representation.single_line"]')
   const multiline = page.locator('[data-item-id="core.widget.representation.multiline"]')
   await expect(multiline).toBeVisible()
-  await expect(singleLine).toHaveClass(/checked/)
+  await expect(singleLine).toHaveAttribute('data-checked', '')
   await multiline.click()
 
   await expect.poll(() => textRow(page).then((row) => row.representationId)).toBe('multiline')
@@ -222,15 +226,26 @@ test('multiline preview expands with node height while representation, editor, a
       params: { graphId: tab.store.doc.root, nodeId: 'clip', inputId: 'value', value: text },
     })
   }, value)
+  await page.waitForFunction((value) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'clip')
+    return node?.node.values.value === value && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'value' && row.viewId === 'core.text')
+  }, value)
 
   const paintAt = async (width: number, height: number, attachment: string) => {
-    const proof = await page.evaluate(({ width, height }) => {
+    await page.evaluate(({ width, height }) => {
       const test = window.__dinksterTest!
       const tab = test.app.activeTab()!
       tab.store.dispatch({
         command: 'view.setNodeSize',
         params: { graphId: tab.store.doc.root, nodeId: 'clip', size: { width, height } },
       })
+    }, { width, height })
+    await page.waitForFunction(({ width, height }) => {
+      const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'clip')
+      return node?.layout.width === width && node.layout.height === height
+    }, { width, height })
+    const proof = await page.evaluate(() => {
+      const test = window.__dinksterTest!
       const calls: Array<{ text: string; x: number; y: number }> = []
       const restore = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
         const original = prototype.fillText
@@ -263,7 +278,7 @@ test('multiline preview expands with node height while representation, editor, a
           height: (node.layout.height + 16) * viewport.scale,
         },
       }
-    }, { width, height })
+    })
     await test.info().attach(attachment, {
       body: await page.screenshot({ clip: proof.clip, animations: 'disabled' }),
       contentType: 'image/png',
@@ -362,12 +377,24 @@ test('in-node multiline editor tracks camera and keeps commit, cancel, and blur 
       command: 'node.setValue',
       params: { graphId: tab.store.doc.root, nodeId: 'clip', inputId: 'value', value: text },
     })
+  }, value)
+  await page.waitForFunction((value) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'clip')
+    return node?.node.values.value === value && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'value' && row.viewId === 'core.text')
+  }, value)
+  await page.evaluate(() => {
+    const test = window.__dinksterTest!
+    const tab = test.app.activeTab()!
     const node = test.renderer!.getScene().nodes.find((candidate) => candidate.id === 'clip')!
     tab.store.dispatch({
       command: 'view.setNodeSize',
       params: { graphId: tab.store.doc.root, nodeId: 'clip', size: { width: 300, height: node.layout.minHeight + 96 } },
     })
-  }, value)
+  })
+  await page.waitForFunction(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'clip')
+    return node?.layout.width === 300 && node.layout.height === node.layout.minHeight + 96
+  })
 
   const point = await textRow(page)
   await page.mouse.click(point.x, point.y)

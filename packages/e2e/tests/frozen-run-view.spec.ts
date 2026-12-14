@@ -24,8 +24,8 @@ const pointOn = async (page: Page, nodeId: string, part: 'header' | 'section' | 
 const arrangement = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n0!)
 const graph = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0)
 const identityViewport = (page: Page) => page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
-const frozenTab = (page: Page) => page.getByTestId('tab-bar').locator('.tab.frozen')
-const liveTab = (page: Page) => page.getByTestId('tab-bar').locator('.tab:not(.frozen)').getByRole('tab', { name: /^Portrait,/ })
+const frozenTab = (page: Page) => page.getByTestId('tab-bar').locator('.tab[data-frozen="true"]')
+const liveTab = (page: Page) => page.getByTestId('tab-bar').locator('.tab:not([data-frozen="true"])').getByRole('tab', { name: /^Portrait,/ })
 const openRun = async (page: Page) => {
   await page.getByTestId('execution-row').first().locator('.execution-open').click()
   await expect(page.getByTestId('frozen-banner')).toBeVisible()
@@ -76,7 +76,43 @@ test('dimmed node bodies hide wires passing behind them', async ({ page }) => {
   expect(changedPixels).toEqual([0, 0])
 })
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, info) => {
+  if (info.title === 'frozen layout is temporary, edits are refused, and copies keep the arrangement') {
+    await page.addInitScript(() => {
+      let held = true
+      const pending: (() => void)[] = []
+      Object.assign(window, { releaseFrozenCopyScene: () => {
+        held = false
+        pending.splice(0).forEach((deliver) => deliver())
+      } })
+      const Original = window.Worker
+      window.Worker = class extends Original {
+        private receiver: ((event: MessageEvent) => void) | null = null
+        private scenes = false
+        private readonly copies = new Set<number>()
+        constructor(url: string | URL, options?: WorkerOptions) {
+          super(url, options)
+          if (!String(url).includes('workflow-scenes-worker-entry')) return
+          this.scenes = true
+          super.onmessage = (event) => {
+            const deliver = () => this.receiver?.(event)
+            if (held && this.copies.has(event.data.id) && event.data.result !== undefined) pending.push(deliver)
+            else deliver()
+          }
+        }
+        override postMessage(message: { id?: number; lineage?: string }, options?: Transferable[] | StructuredSerializeOptions) {
+          if (this.scenes && message.id !== undefined && message.lineage?.startsWith('frozen-portrait-copy-')) this.copies.add(message.id)
+          if (Array.isArray(options)) super.postMessage(message, options)
+          else super.postMessage(message, options)
+        }
+        override set onmessage(receiver: ((event: MessageEvent) => void) | null) {
+          this.receiver = receiver
+          if (!this.scenes) super.onmessage = receiver
+        }
+        override get onmessage() { return this.receiver }
+      }
+    })
+  }
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'frozen-view', schemaWire: 2 }, nodes: {},
@@ -219,6 +255,9 @@ test('frozen layout is temporary, edits are refused, and copies keep the arrange
     window.__dinksterTest!.controller!.setSelection(['n2'])
   })
   await page.getByTestId('tab-bar').getByRole('tab', { name: /^Portrait copy,/ }).click()
+  await page.evaluate(() => (window as unknown as { releaseFrozenCopyScene: () => void }).releaseFrozenCopyScene())
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n0')?.node.values.width)).toBe(768)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())).toEqual({ x: 0, y: 0, scale: 1 })
   expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).not.toContain('n2')
   await liveTab(page).click()
@@ -241,7 +280,11 @@ test('the frozen line sits centred on the row of the canvas controls and drops a
   const line = page.getByTestId('frozen-banner')
   for (const [width, row] of [[1440, 'top'], [640, 'below'], [1440, 'top']] as const) {
     await page.setViewportSize({ width, height: 900 })
-    await expect(line).toHaveAttribute('data-row', row)
+    await expect.poll(async () => {
+      const lineBox = (await line.boundingBox())!
+      const toolbarBox = (await page.locator('.canvas-stage-toolbar').boundingBox())!
+      return lineBox.y >= toolbarBox.y + toolbarBox.height ? 'below' : 'top'
+    }).toBe(row)
     const stage = (await page.locator('.canvas-stage').boundingBox())!
     const toolbar = (await page.locator('.canvas-stage-toolbar').boundingBox())!
     const box = (await line.boundingBox())!

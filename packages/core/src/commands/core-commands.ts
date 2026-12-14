@@ -21,6 +21,7 @@
 import { canonicalJson } from '../compile/hash.js'
 import { type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { PREVIEW_MODES, regionContractShapeProblems, type ControllerMode, type GraphDef, type LinkData, type NodeMode, type PreviewMode, type RegionContract, type WorkflowDocument } from '../format/document.js'
+import { importCompletionCommand } from '../format/import-litegraph.js'
 import { NET_VIEWS_EXT_KEY, removeNetViewPositions, updateNetViewPositions, type NetViewGeometry, type NetViewPosition } from '../format/net-views.js'
 import { allRowsOf, canonicalTypeIdOf, inputsOf, isImageAssetInput, type NodeSchema } from '../schema/model.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
@@ -1539,6 +1540,17 @@ const workflowSetPreviews: CommandDefinition = {
   },
 }
 
+const workflowSetImageStorageFloat16: CommandDefinition = {
+  id: 'workflow.setImageStorageFloat16',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.enabled !== 'boolean')
+      return [err('params.invalid', 'workflow.setImageStorageFloat16: enabled must be a boolean')]
+    if (params.enabled) tx.set(['imageStorageFloat16'], true)
+    else if (doc.imageStorageFloat16 !== undefined) tx.remove(['imageStorageFloat16'])
+    return []
+  },
+}
+
 // ---------------------------------------------------------------------------
 // link.connect {graphId, from: Endpoint, to: Endpoint}
 // ---------------------------------------------------------------------------
@@ -2221,10 +2233,15 @@ const viewSetNodeSize: CommandDefinition = {
       }
       if (viewNode && 'size' in viewNode)
         tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, 'size'])
+      if (viewNode?.previewHeight !== undefined)
+        tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, 'previewHeight'])
       return []
     }
     if (!isObj(params.size) || typeof params.size.width !== 'number' || typeof params.size.height !== 'number')
       return [err('params.invalid', 'view.setNodeSize: size must be {width,height} or null')]
+    if (params.previewHeight !== undefined && (typeof params.previewHeight !== 'number' ||
+        !Number.isFinite(params.previewHeight) || params.previewHeight <= 0))
+      return [err('params.invalid', 'view.setNodeSize: previewHeight must be positive and finite')]
     if (params.position !== undefined && !isVec2(params.position))
       return [err('params.invalid', 'view.setNodeSize: position must be {x,y}')]
     if (params.origin !== undefined && !isVec2(params.origin))
@@ -2246,6 +2263,7 @@ const viewSetNodeSize: CommandDefinition = {
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId], {
         position: params.position,
         size: { width: params.size.width, height: params.size.height },
+        ...(params.previewHeight === undefined ? {} : { previewHeight: params.previewHeight }),
       })
       return []
     }
@@ -2263,6 +2281,8 @@ const viewSetNodeSize: CommandDefinition = {
         width: params.size.width,
         height: params.size.height,
       })
+      if (params.previewHeight !== undefined)
+        tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'previewHeight'], params.previewHeight)
     }
     if (params.position !== undefined) {
       keepMovedNeighbour(tx, graphId, params.nodeId, params.position)
@@ -2276,8 +2296,10 @@ const viewInitializePreviewSize: CommandDefinition = {
   id: 'view.initializePreviewSize',
   history: 'omit',
   run(doc, params, tx, context) {
-    if (isObj(params) && typeof params.graphId === 'string' && typeof params.nodeId === 'string' &&
-        doc.view.graphs[params.graphId]?.nodes[params.nodeId]?.size !== undefined) return []
+    if (isObj(params) && typeof params.graphId === 'string' && typeof params.nodeId === 'string') {
+      const view = doc.view.graphs[params.graphId]?.nodes[params.nodeId]
+      if (params.previewHeight === undefined ? view?.size !== undefined : view?.previewHeight !== undefined) return []
+    }
     return viewSetNodeSize.run(doc, params, tx, context)
   },
 }
@@ -2504,16 +2526,16 @@ const viewSetPreviewFolded: CommandDefinition = {
     const viewNode = doc.view.graphs[graphId]?.nodes[params.nodeId]
     const key = viewNode?.collapsed === true ? 'minimizedPreviewOpen' : 'previewFolded'
     const stored = key === 'minimizedPreviewOpen' ? !params.folded : params.folded
-    if ((viewNode?.[key] === true) === stored) return []
-    if (!stored) {
+    if (viewNode?.[key] === stored) return []
+    if (!stored && key === 'minimizedPreviewOpen') {
       tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, key])
       return []
     }
     ensureViewGraph(tx, graphId)
     if (!viewNode) {
-      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId], { [key]: true })
+      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId], { [key]: stored })
     } else {
-      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, key], true)
+      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, key], stored)
     }
     return []
   },
@@ -3349,6 +3371,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   nodeSetPreviews,
   nodeSetTitle,
   workflowSetPreviews,
+  workflowSetImageStorageFloat16,
   linkConnect,
   linkRewire,
   linkRewireSource,
@@ -3397,6 +3420,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   ...SUBGRAPH_COMMANDS,
   ...REPLACE_COMMANDS,
   ...JOIN_COMMANDS,
+  importCompletionCommand(),
   ...CLIPBOARD_COMMANDS,
   ...EXPOSED_COMMANDS,
   ...EXPOSED_PREVIEW_COMMANDS,
@@ -3424,7 +3448,10 @@ function batchCommand(registry: ReadonlyMap<string, CommandDefinition>, navigati
       if (!isObj(params) || !Array.isArray(params.invocations)) return undefined
       const tx = createTransactionBuilder(doc, actor)
       const invocations: Json[] = []
-      for (const invocation of params.invocations) {
+      // An inner command runs here only so that a later one's preparation sees its writes; the batch itself runs at dispatch.
+      const lastPrepared = params.invocations.reduce<number>((last, invocation, index) => isObj(invocation) &&
+        typeof invocation.command === 'string' && registry.get(invocation.command)?.prepareForSharedReplay !== undefined ? index : last, -1)
+      for (const [index, invocation] of params.invocations.entries()) {
         if (!isObj(invocation) || typeof invocation.command !== 'string') {
           return {
             ok: false,
@@ -3455,6 +3482,7 @@ function batchCommand(registry: ReadonlyMap<string, CommandDefinition>, navigati
         if (prepared !== undefined && !prepared.ok) return prepared
         const effective = prepared === undefined ? invocation : { ...invocation, params: prepared.params }
         invocations.push(effective)
+        if (index >= lastPrepared) continue
         const diagnostics = executeCommand(
           definition,
           tx.current,

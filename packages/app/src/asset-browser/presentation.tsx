@@ -1,5 +1,4 @@
 import { createSignal, For, Show } from 'solid-js'
-import { copyText } from '@dinkster/ui'
 import { formatDate, formatRelativeTime, type CollectionEntry } from '@dinkster/core'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import Box from 'lucide-solid/icons/box'
@@ -13,8 +12,6 @@ import { FileName } from '../FileName.js'
 import { FolderPath } from '../FolderPath.js'
 import { formatCollectionDate } from '../collections.js'
 import { Icon } from '../Icon.js'
-import { useAppMessage } from '../locale.js'
-import { ProductButton } from '../ProductControls.js'
 import { assetEntryKindOf, assetItemOf } from './collection-adapter.js'
 import { logicalModelPickDetailOf } from './logical-model-collection-source.js'
 
@@ -63,20 +60,6 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry; read
     </div>
     <Show when={props.entry.folder !== undefined}><Icon icon={ChevronRight} /></Show>
   </>
-}
-
-const middleDigest = (digest: string): string => digest.length > 23
-  ? `${digest.slice(0, 12)}...${digest.slice(-8)}`
-  : digest
-
-export function DigestValue(props: { readonly digest: string }) {
-  const message = useAppMessage()
-  return (
-    <span class="asset-digest-value">
-      <code data-tooltip-label={props.digest} data-tooltip-visible-label>{middleDigest(props.digest)}</code>
-      <ProductButton size="compact" type="button" aria-label={message('assets.digest.copyLabel')} onClick={() => void copyText(props.digest)}>{message('assets.digest.copy')}</ProductButton>
-    </span>
-  )
 }
 
 export function AssetEntryFallback(props: { readonly entry: CollectionEntry }) {

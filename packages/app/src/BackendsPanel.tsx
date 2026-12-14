@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import { Database, FolderOpen, Plug, Server, Settings, Trash2, X } from 'lucide-solid'
 import type { Diagnostic } from '@dinkster/core'
-import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductFieldError, ProductList, ProductListRow, ProductMenu, ProductPanelMessage, ProductScrollbar } from '@dinkster/ui'
+import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductFieldError, ProductFullPath, ProductList, ProductListRow, ProductMenu, ProductPanelMessage, ProductScrollbar } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { backendConnectionStatus, canonicalBackendUrl } from './app-state.js'
 import { ConnectionCredentialControls, createConnectionProfiles } from './ConnectionProfiles.js'
@@ -15,7 +15,7 @@ import { failureMessage } from './request-failure.js'
 import { EngineRestartConfirmation, engineHasRunningOrQueuedWork } from './EngineRestartConfirmation.js'
 import KeyRound from 'lucide-solid/icons/key-round'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import { ProductRetryButton } from '@dinkster/ui'
 
 function ConnectionFailureMessage(props: { readonly diagnostic?: Diagnostic | undefined; readonly name?: string | undefined; readonly duplicateName?: string | undefined }) {
   const message = useAppMessage()
@@ -35,18 +35,6 @@ function ConnectionFailureMessage(props: { readonly diagnostic?: Diagnostic | un
     : message(props.name === undefined ? `backendsPanel.error.${kind()}`
     : `connectionProfiles.error.${kind() === 'addFailed' ? 'connect' : kind()}`, { name: props.name ?? '' })}
   </span>
-}
-
-function BackendAddress(props: { readonly value: string }) {
-  const address = createMemo(() => props.value.match(/^(https?:\/\/)(\[[^\]]+\]|[^/:]+)(:\d+)?(.*)$/i))
-  const path = () => (address()?.[4] ?? props.value).split(/(?=\/)/).filter(Boolean)
-  return <code class="backend-address">
-    <Show when={address()}>{(parts) => <>
-      <span class="backend-address-host"><For each={`${parts()[1]}${parts()[2]}`.split(/(?<=\.)/)}>{(part) => <span>{part}</span>}</For></span>
-      <Show when={parts()[3]}>{(port) => <span>{port()}</span>}</Show>
-    </>}</Show>
-    <For each={path()}>{(part) => <span>{part}</span>}</For>
-  </code>
 }
 
 function BackendRow(props: {
@@ -170,10 +158,10 @@ function BackendRow(props: {
     <Show when={props.removing} fallback={<>
           <Show when={connectionStatus() === 'connected' && schemaFailure()}><ProductPanelMessage tone="error" message={message(`backendsPanel.failure.${schemaFailure()?.reason ?? 'unreadable'}`, { name: props.name })} action={
             <><Show when={schemaFailure()?.reason === 'access' && validProfileUrl(props.url) && props.connections.custody()}><ProductButton density="panel" icon={KeyRound} disabled={props.connections.busy()} onClick={() => setEditingToken(true)}>{message('backendsPanel.action.changeToken')}</ProductButton></Show>
-              <ProductButton density="panel" icon={RotateCcw} disabled={busy()} onClick={() => { void perform(() => props.app.refreshBackendSchemas(props.backend!)) }} data-testid="backend-schema-retry">{message('common.tryAgain')}</ProductButton></>
+              <ProductRetryButton pending={busy()} onClick={() => perform(() => props.app.refreshBackendSchemas(props.backend!))} data-testid="backend-schema-retry" /></>
           } /></Show>
           <ProductFacts label={props.name} items={[
-            { label: message('backendsPanel.fact.address'), value: props.url ? <BackendAddress value={props.url} /> : message('backendsPanel.sameOrigin') },
+            { label: message('backendsPanel.fact.address'), value: props.url ? <ProductFullPath value={props.url} /> : message('backendsPanel.sameOrigin') },
             ...(supervisor() ? [{ label: message('backendsPanel.engine.label'), value: <span class="backend-engine-status"><span>{message(`backendsPanel.engine.${supervisor()!.state}`)}</span><Show when={engineDetail()}>{(detail) => <span class="dinkster-metadata">{detail()}</span>}</Show></span> }] : []),
           ]} />
           <div class="backend-row-actions">
@@ -181,7 +169,7 @@ function BackendRow(props: {
               <ProductPanelMessage tone={connectFailed() ? 'error' : 'warning'} message={connectFailed()
                 ? <ConnectionFailureMessage diagnostic={connectionFailure()} name={props.name} />
                 : message('panel.engineNotConnected')} action={
-                <ProductButton density="panel" icon={RotateCcw} data-testid="profile-connect" disabled={busy() || props.connections.busy()} onClick={() => { void perform(connect) }}>{message('common.tryAgain')}</ProductButton>
+                <ProductRetryButton data-testid="profile-connect" pending={busy()} disabled={props.connections.busy()} onClick={() => perform(connect)} />
               } />
             </Show>
             <Show when={props.backend} keyed>{(backend) => <>

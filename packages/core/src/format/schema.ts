@@ -213,6 +213,7 @@ export const WORKFLOW_SCHEMA = {
       additionalProperties: { $ref: '#/$defs/controlSurface' },
     },
     surfaceSeq: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+    imageStorageFloat16: { type: 'boolean' },
     view: { $ref: '#/$defs/viewState' },
     environment: { $ref: '#/$defs/environmentStamp' },
     meta: {
@@ -692,6 +693,7 @@ export const WORKFLOW_SCHEMA = {
         views: { type: 'object', additionalProperties: { type: 'string' } },
         textLines: { type: 'object', additionalProperties: { type: 'number' } },
         previewFolded: { type: 'boolean' },
+        previewHeight: { type: 'number', exclusiveMinimum: 0 },
         minimizedPreviewOpen: { type: 'boolean' },
         sections: {
           type: 'object',

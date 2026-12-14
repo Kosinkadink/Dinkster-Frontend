@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, untrack, type Component } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, untrack, type Component } from 'solid-js'
 import { documentResolver, effectiveWidgetDefault, jsonSameValue, scopeRowsOf, type Json } from '@dinkster/core'
 import {
   colorCode,
@@ -154,8 +154,8 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
     'square', 'hue',
     ...(withOpacity ? ['opacity' as const] : []),
     ...(swatches.length > 0 ? ['swatches' as const] : []),
-    ...(showsSaved() ? ['saved' as const] : []),
-    ...(defaultCode === undefined ? [] : ['default' as const]),
+    ...(showsSaved() && !placement().sideHidden ? ['saved' as const] : []),
+    ...(defaultCode === undefined || placement().sideHidden ? [] : ['default' as const]),
     'text',
   ]
   const [focused, setFocused] = createSignal<Stop>('text')
@@ -195,10 +195,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
       input?.focus()
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      const target = ed.target
-      void commit().then((closed) => {
-        if (closed && target.kind === 'input') host.focusRow?.({ nodeId: target.nodeId, valueKey: target.valueKey })
-      })
+      void commit()
     } else if (event.key === 'Escape') {
       event.preventDefault()
       props.close()
@@ -212,7 +209,11 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
   }
 
   const [sideSize, setSideSize] = createSignal({ width: 0, height: 0 })
+  const [helpSize, setHelpSize] = createSignal({ height: 0, maximum: 0 }, {
+    equals: (a, b) => a.height === b.height && a.maximum === b.maximum,
+  })
   const [panelHeight, setPanelHeight] = createSignal(0)
+  const [opening, setOpening] = createSignal<ReturnType<typeof canvasColorLayout>>()
   const placement = createMemo(() => {
     const row = rowPlacement(
       { ...inRow, rect: ed.rect },
@@ -220,7 +221,17 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
       bounds(),
       sideSize(),
     )
-    return { ...row, ...canvasColorLayout(row.screen, bounds(), panelHeight(), sideSize(), row.scale, row.sideEdges) }
+    // Possible help chooses the opening position, without drawing empty space.
+    const side = { ...sideSize(), height: sideSize().height + Math.max(0, helpSize().maximum - helpSize().height) }
+    const layout = canvasColorLayout(row.screen, bounds(), panelHeight(), side, row.scale, row.node, opening())
+    return { ...row, ...layout, screen: { ...row.screen, y: layout.rowTop }, layout }
+  })
+  createEffect(on(() => [ed.rect, host.viewport(), bounds()], () => {
+    setOpening(undefined)
+  }))
+  createEffect(() => {
+    if (opening() === undefined && panelHeight() > 0 && sideSize().width > 0 && helpSize().maximum > 0)
+      setOpening(untrack(placement).layout)
   })
   createEffect(() => placeRow(frame, placement()))
 
@@ -262,6 +273,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
         <CanvasColorKeys
           {...(focused() === 'text' || focused() === 'saved' || focused() === 'default' ? {} : { control: focused() as CanvasColorControl })}
           point={point()}
+          onSize={setHelpSize}
         />
       </CanvasColorSide>
     )
@@ -271,6 +283,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
     <div ref={(element) => {
       const observer = new ResizeObserver(() => setPanelHeight(element.offsetHeight))
       observer.observe(element)
+      onMount(() => setPanelHeight(element.offsetHeight))
       onCleanup(() => observer.disconnect())
     }}>
       <CanvasColorPicker
@@ -337,6 +350,8 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
         zoomed={placement().rowScale > 1}
         place={placement().place}
         sideTop={placement().sideTop}
+        sideHidden={placement().sideHidden === true}
+        {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
         {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
         onSideSize={setSideSize}
         side={side()}

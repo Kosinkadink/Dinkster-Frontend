@@ -141,6 +141,9 @@ import { boundaryItems } from '../format/document.js'
 import { fileRowLiteralType, isUpstreamSpec } from '../schema/model.js'
 import { findUpstreamSetting } from '../upstream-settings.js'
 import { fileTapOutput } from '../schema/type-relations.js'
+import { activeLocale } from '../i18n/index.js'
+import { noteWork, uncounted } from '../work-counts.js'
+import { documentOfParts, samePart, workflowPartsWith, type WorkflowPart } from './workflow-parts.js'
 
 // ---------------------------------------------------------------------------
 // Schema resolution over a document (backend types + '#<defId>' boundaries)
@@ -191,12 +194,164 @@ export type DocumentPrimitiveResolver = (
   instancePath?: readonly NodeId[],
 ) => EffectivePrimitiveSpec | undefined
 
+declare const __DINKSTER_COMPARE_INTERFACES__: boolean
+const comparingFedFields = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
+
+/**
+ * Everything outside its own part that a fed-fields walk reads: three other
+ * members of the document, the locale, and what the catalog answered. The
+ * answers are held instead of the resolver, which is made anew for each document.
+ */
+interface FedFieldsAsked {
+  readonly root: WorkflowDocument['root']
+  readonly occurrenceTopologies: WorkflowDocument['occurrenceTopologies']
+  readonly occurrenceListCounts: WorkflowDocument['occurrenceListCounts']
+  readonly locale: string
+  readonly types: ReadonlyMap<string, NodeSchema | undefined>
+  /** Whether the catalog names declarations by role, and the declaration it gave for each role asked. */
+  readonly hasRoles: boolean
+  readonly roles: ReadonlyMap<string, NodeSchema | undefined>
+  readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
+  readonly typeAcceptance: unknown
+}
+
+/** The fields the primitives of one part feed, and what the walk that found them read. */
+interface KeptFedPart {
+  readonly part: WorkflowPart
+  readonly asked: FedFieldsAsked
+  readonly consumers: readonly FedConsumer[]
+}
+
+/**
+ * The fields primitives feed, kept by part under the part's first node. A
+ * primitive's value reaches only the part it is wired into, so an edit
+ * elsewhere leaves a part's answer standing, and an edit inside one walks
+ * that part alone.
+ */
+const fedFieldsByFirstNode = new WeakMap<NodeData, KeptFedPart[]>()
+const fedConsumers = new WeakMap<ReturnType<typeof occurrenceTypeSolver>, WeakMap<SchemaResolver, readonly FedConsumer[]>>()
+const primitiveSchemas = new WeakMap<NodeSchema, boolean>()
+const isPrimitiveSchema = (schema: NodeSchema | undefined): boolean => {
+  if (schema === undefined) return false
+  let known = primitiveSchemas.get(schema)
+  if (known === undefined) primitiveSchemas.set(schema, known = primitiveOf(schema) !== undefined)
+  return known
+}
+
+/** The consumers each primitive feeds, in the order found, as text. */
+function fedByPrimitive(consumers: readonly FedConsumer[], primitives: ReadonlySet<string>): Map<string, string[]> {
+  const fed = new Map<string, string[]>()
+  for (const consumer of consumers) {
+    const text = JSON.stringify(consumer)
+    for (const key of new Set(consumer.sources.map((source) => JSON.stringify([source.graph, source.occurrence.node])))) {
+      if (!primitives.has(key)) continue
+      const all = fed.get(key)
+      if (all === undefined) fed.set(key, [text])
+      else all.push(text)
+    }
+  }
+  return fed
+}
+
 export function documentPrimitiveResolver(
   doc: WorkflowDocument,
   base: SchemaResolver,
   typeSolver = occurrenceTypeSolver(doc, base),
 ): DocumentPrimitiveResolver {
   const resolve = documentResolver(doc, base)
+  // The fields primitives feed are found by walking the parts of the workflow that hold a primitive.
+  const query = (within: WorkflowDocument, asking: SchemaResolver, solver?: typeof typeSolver): readonly FedConsumer[] => {
+    noteWork('fedFieldWalks')
+    return compileImpl({ query: 'fedFields', document: within, resolve: asking }, true, solver).consumers
+  }
+  const fedFields = (): readonly FedConsumer[] => {
+    // A solver given file facts or held counts may answer differently for the same graphs.
+    if (!typeSolver.fromDocumentAlone) {
+      let known = fedConsumers.get(typeSolver)
+      if (known === undefined) fedConsumers.set(typeSolver, known = new WeakMap())
+      let found = known.get(base)
+      if (found === undefined) known.set(base, found = query(doc, base, typeSolver))
+      return found
+    }
+    const locale = activeLocale.get().tag
+    const typeAcceptance = base.typeAcceptance?.()
+    const primitives = new Set<string>()
+    const parts = workflowPartsWith(doc, (def, node) => {
+      if (!isPrimitiveSchema(resolve(node.type))) return false
+      if (comparingFedFields) primitives.add(JSON.stringify([def.id, node.id]))
+      return true
+    })
+    const standing = new Map<FedFieldsAsked, boolean>()
+    const stands = (asked: FedFieldsAsked): boolean => {
+      let known = standing.get(asked)
+      if (known === undefined) {
+        standing.set(asked, known = asked.root === doc.root && asked.occurrenceTopologies === doc.occurrenceTopologies &&
+          asked.occurrenceListCounts === doc.occurrenceListCounts && asked.locale === locale &&
+          asked.hasRoles === (base.forEditorRole !== undefined) && asked.typeDisplayNames === base.typeDisplayNames &&
+          asked.typeAcceptance === typeAcceptance && [...asked.types].every(([type, schema]) => base(type) === schema) &&
+          [...asked.roles].every(([role, schema]) => base.forEditorRole?.(role) === schema))
+      }
+      return known
+    }
+    const found: (readonly FedConsumer[] | undefined)[] = parts.map((part) =>
+      fedFieldsByFirstNode.get(part.graphs[0]!.nodes[0]!)?.find((kept) => stands(kept.asked) && samePart(kept.part, part))?.consumers)
+    const changed = parts.filter((_part, index) => found[index] === undefined)
+    let walkedWhole = false
+    if (changed.length > 0) {
+      // Parts that hold every node are the workflow itself.
+      const held = changed.reduce((count, part) => count + part.graphs.reduce((nodes, graph) => nodes + graph.nodes.length, 0), 0)
+      const all = Object.values(doc.graphs).reduce((count, graph) => count + Object.keys(graph.nodes).length, 0)
+      const within = held === all ? doc : documentOfParts(doc, changed)
+      walkedWhole = within === doc
+      // The solver asks the catalog for every node's type; the walk may ask for more.
+      const types = new Map<string, NodeSchema | undefined>()
+      for (const graph of Object.values(within.graphs)) {
+        for (const node of Object.values(graph.nodes)) if (subgraphDefIdOf(node.type) === undefined) types.set(node.type, base(node.type))
+      }
+      const roles = new Map<string, NodeSchema | undefined>()
+      const recording: SchemaResolver = Object.assign((type: string) => {
+        const schema = base(type)
+        if (subgraphDefIdOf(type) === undefined) types.set(type, schema)
+        return schema
+      }, {
+        ...(base.forEditorRole === undefined ? {} : { forEditorRole: (role: string) => {
+          const schema = base.forEditorRole!(role)
+          roles.set(role, schema)
+          return schema
+        } }),
+        ...(base.typeDisplayNames === undefined ? {} : { typeDisplayNames: base.typeDisplayNames }),
+        ...(base.typeAcceptance === undefined ? {} : { typeAcceptance: base.typeAcceptance }),
+      })
+      // A resolver already made for this document answers for its subgraph types itself, and a part holds each graph it uses whole.
+      if (resolverDocuments.get(base) === doc) resolverDocuments.set(recording, within)
+      const walked = query(within, recording)
+      const asked: FedFieldsAsked = { root: doc.root, occurrenceTopologies: doc.occurrenceTopologies, occurrenceListCounts: doc.occurrenceListCounts,
+        locale, types, hasRoles: base.forEditorRole !== undefined, roles, typeDisplayNames: base.typeDisplayNames, typeAcceptance }
+      // Each consumer belongs to the part its node is in.
+      const partOf = new Map<string, number>()
+      changed.forEach((part, index) => {
+        for (const graph of part.graphs) for (const node of graph.nodes) partOf.set(JSON.stringify([graph.id, node.id]), index)
+      })
+      const split: FedConsumer[][] = changed.map(() => [])
+      for (const consumer of walked) split[partOf.get(JSON.stringify([consumer.terminal.graph, consumer.terminal.occurrence.node]))!]!.push(consumer)
+      changed.forEach((part, index) => {
+        const first = part.graphs[0]!.nodes[0]!
+        fedFieldsByFirstNode.set(first, [...(fedFieldsByFirstNode.get(first) ?? []).slice(-3), { part, asked, consumers: split[index]! }])
+        found[parts.indexOf(part)] = split[index]!
+      })
+    }
+    const consumers = found.flatMap((list) => list!)
+    if (comparingFedFields && !walkedWhole) {
+      const whole = uncounted(() => fedByPrimitive(query(doc, base), primitives))
+      const byPart = fedByPrimitive(consumers, primitives)
+      for (const key of primitives) {
+        if (JSON.stringify(whole.get(key)) !== JSON.stringify(byPart.get(key))) {
+          throw new Error(`The fields primitive ${key} feeds differ between a walk of its part and a walk of the workflow: a graph was edited in place, or something reaches a part without a wire`)
+        }
+      }
+    }
+    return consumers
+  }
   let consumers: readonly FedConsumer[] | undefined
   const cache = new Map<string, EffectivePrimitiveSpec | undefined>()
   // One trace of a graph's wires serves every primitive in it.
@@ -207,7 +362,7 @@ export function documentPrimitiveResolver(
     if (!shape) return undefined
     const key = JSON.stringify([graphId, node.id, instancePath ?? null])
     if (cache.has(key)) return cache.get(key)
-    consumers ??= compileImpl({ query: 'fedFields', document: doc, resolve: base }, true, typeSolver).consumers
+    consumers ??= fedFields()
     const samePath = (path: readonly NodeId[]): boolean =>
       instancePath === undefined || JSON.stringify(path) === JSON.stringify(instancePath)
     const fed = new Map<string, FedField>()
@@ -646,6 +801,54 @@ export function compile(input: CompileInput): CompileResult {
   return compileImpl(input, false).result
 }
 
+/** How far a compile got before it stopped: each stage ends at the first error found by then. */
+export type CompileStage = 'regions' | 'lowered' | 'checked' | 'graph' | 'done'
+
+interface PartCompile {
+  readonly outputsElsewhere: boolean
+  stage: CompileStage
+  hasOutputs: boolean
+  recipe?: PartRecipe
+}
+
+/**
+ * What a part puts in the compile of the whole workflow when that compile succeeds: its runtime nodes' recipes, where
+ * they came from, and its list counts, keyed as the whole compile keys them. The prompt shares values with the document.
+ */
+export interface PartRecipe {
+  readonly prompt: Prompt
+  readonly provenance: Provenance
+  readonly listCountChoices: NonNullable<CompileArtifact['listCountChoices']>
+  /** How many output nodes the part holds. */
+  readonly outputNodes: number
+}
+
+/** What one compile of some wired parts of a workflow says about the compile of the whole workflow. */
+export interface PartCompileSummary {
+  readonly stage: CompileStage
+  /** Whether the parts hold an output node. */
+  readonly hasOutputs: boolean
+  readonly diagnostics: readonly Diagnostic[]
+  /** Present when the part compiles through every stage. */
+  readonly recipe?: PartRecipe
+}
+
+/**
+ * Compile a document that holds only some wired parts of a workflow, for the whole run. Nothing is wired from one part
+ * to another, so the compile of the whole workflow reads a part only through how far its compile gets, whether it holds
+ * an output node, and its diagnostics; the rest of the workflow reaches a part only through `outputsElsewhere`.
+ */
+export function compilePart(input: CompileInput, outputsElsewhere: boolean): PartCompileSummary {
+  const part: PartCompile = { outputsElsewhere, stage: 'done', hasOutputs: false }
+  const { result } = compileImpl({ ...input, scope: { kind: 'full' } }, false, undefined, part)
+  return {
+    stage: part.stage,
+    hasOutputs: part.hasOutputs,
+    diagnostics: part.stage === 'done' || result.ok ? [] : result.diagnostics,
+    ...(part.recipe === undefined ? {} : { recipe: part.recipe }),
+  }
+}
+
 /** A field a primitive's value reaches, found by the fed-fields query. */
 interface FedConsumer {
   readonly sources: readonly ControllerInputSource[]
@@ -674,12 +877,13 @@ interface CompileTraversalResult {
  *
  * A would-run artifact must be DISCARDED and never submitted.
  */
-function compileImpl(input: CompileInput, wouldRun: boolean): CompileTraversalResult
+function compileImpl(input: CompileInput, wouldRun: boolean, typeSolver?: undefined, part?: PartCompile): CompileTraversalResult
 function compileImpl(input: FedFieldsQuery, wouldRun: boolean, typeSolver?: ReturnType<typeof occurrenceTypeSolver>): { consumers: readonly FedConsumer[] }
 function compileImpl(
   input: CompileInput | FedFieldsQuery,
   wouldRun: boolean,
   typeSolver?: ReturnType<typeof occurrenceTypeSolver>,
+  part?: PartCompile,
 ): CompileTraversalResult | { consumers: readonly FedConsumer[] } {
   const doc = input.document
   const queryingSources = 'query' in input
@@ -879,6 +1083,7 @@ function compileImpl(
   }
   scanRegions(doc.root, [], new Set())
   if (!queryingSources && diags.some((diagnostic) => diagnostic.severity === 'error')) {
+    if (part !== undefined) part.stage = 'regions'
     return { result: { ok: false, diagnostics: diags } }
   }
   // -- Occurrence contexts
@@ -1063,7 +1268,7 @@ function compileImpl(
     return {
       isWidgetTapConnected: (port) => base.isWidgetTapConnected?.(port) ?? false,
       isInputConnected: (p) => inKeys.has(portAddressKey(p)) || base.isInputConnected(p),
-      isOutputConnected: (p) => outs?.has(p) === true || base.isOutputConnected(p),
+      isOutputConnected: (p, kind) => (kind !== 'tap' && outs?.has(p) === true) || base.isOutputConnected(p, kind),
       inputPorts: () => [
         ...(base.inputPorts?.() ?? []),
         ...(ins ?? []).map(({ address }) => address.port),
@@ -2301,18 +2506,18 @@ function compileImpl(
     if (emitRegions && type.kind === 'union' && type.names.length === 2 &&
       type.names.includes('FLOAT') && type.names.includes('INT') && input.spec.widget !== undefined) {
       if (emitTypedLiterals) return typedLiteralWire('FLOAT', value) as Json
-      sink.push(diag('error', 'compile', 'compile.value.numericUnionUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the numeric widget type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
+      sink.push(diag('error', 'compile', 'compile.value.numericUnionUnsupported', `${fn.node.type}.${input.spec.id}: engine cannot preserve the numeric widget type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
       return undefined
     }
     if (canonicalTypeIdOf(input.spec.type) === 'INT' && isCanonicalUnsafeInteger(value)) {
       if (emitDecimalInts) return decimalIntegerWire(value)
-      sink.push(diag('error', 'compile', 'compile.value.decimalIntUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve this large integer`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
+      sink.push(diag('error', 'compile', 'compile.value.decimalIntUnsupported', `${fn.node.type}.${input.spec.id}: engine cannot preserve this large integer`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
       return undefined
     }
     const sourceType = assetSourceTypeOf(input, value) ?? boundLiteralTypeOf(fn, input, value)
     if (sourceType === undefined) return value
     if (emitTypedLiterals) return typedLiteralWire(sourceType, value) as Json
-    sink.push(diag('error', 'compile', 'compile.value.assetSourceUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the asset source type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
+    sink.push(diag('error', 'compile', 'compile.value.assetSourceUnsupported', `${fn.node.type}.${input.spec.id}: engine cannot preserve the asset source type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
     return undefined
   }
 
@@ -2420,7 +2625,7 @@ function compileImpl(
       const region = regionOfPath(sourcePath)
       if (input.input.spec.seed !== true || !region || queryingSources) return value
       if (!options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_SEED_FIELDS)) {
-        sink.push(diag('error', 'compile', 'compile.seedFields.unsupported', 'This backend cannot bind seed field taps inside a repeating frame.', { anchor: anchorOf(path, nodeId) }))
+        sink.push(diag('error', 'compile', 'compile.seedFields.unsupported', 'This engine cannot bind seed field taps inside a repeating frame.', { anchor: anchorOf(path, nodeId) }))
         return value
       }
       const key = JSON.stringify([input.runtimeId, input.inputId])
@@ -2837,7 +3042,7 @@ function compileImpl(
               recordSuccessfulDelivery(dst)
               continue
             }
-            diags.push(diag('error', 'compile', 'compile.tap.nonConcreteTarget', `${consumer.node.type}.${dst.input.spec.id}: literal type cannot be resolved on this backend`, { anchor: { occurrence: consumer.occ, port: { node: consumer.occ.node, port: dst.input.address.port } as PortRef } }))
+            diags.push(diag('error', 'compile', 'compile.tap.nonConcreteTarget', `${consumer.node.type}.${dst.input.spec.id}: literal type cannot be resolved on this engine`, { anchor: { occurrence: consumer.occ, port: { node: consumer.occ.node, port: dst.input.address.port } as PortRef } }))
             continue
           }
           consumer.inputs[dst.inputId] = baked.value
@@ -2945,6 +3150,7 @@ function compileImpl(
   }
   /** The nodes this run asks for: the output nodes, or the partial targets. */
   let requested: readonly string[] = []
+  let outputNodes = 0
   if (scope.kind === 'full') {
     // 'full' = all output nodes (artifact contract), i.e. their upstream
     // closure. Anything unreachable from an output node - a disconnected
@@ -2961,10 +3167,16 @@ function compileImpl(
       })
       .map((fn) => fn.runtimeId)
     requested = roots
-    const derived = liveness.derive(flat, roots.length > 0 ? roots : [...flat.keys()], wouldRunInputEdges)
+    // A part of a workflow compiled alone is told whether the rest has an output node: with one, a part without its own runs nothing.
+    const anyOutputs = roots.length > 0 || part?.outputsElsewhere === true
+    if (part !== undefined) {
+      part.hasOutputs = roots.length > 0
+      outputNodes = roots.length
+    }
+    const derived = liveness.derive(flat, anyOutputs ? roots : [...flat.keys()], wouldRunInputEdges)
     successfulDestinations = derived.successfulDestinations
-    included = roots.length > 0 ? derived.included : new Set(flat.keys())
-    if (roots.length === 0) demoteOutOfScopeUnknownSchema = false
+    included = anyOutputs ? derived.included : new Set(flat.keys())
+    if (!anyOutputs) demoteOutOfScopeUnknownSchema = false
     inactiveExclusive = derived.inactiveExclusive
     if (regions.size > 0) {
       dinksterTargets = roots.filter((runtimeId) => {
@@ -3104,7 +3316,7 @@ function compileImpl(
         'error',
         'compile',
         'compile.region.backendUnsupported',
-        'this backend does not advertise first-class region execution support',
+        'this engine does not advertise first-class region execution support',
         { anchor: { occurrence: region.occ } },
       ))
     }
@@ -3128,6 +3340,7 @@ function compileImpl(
     diags.push(...scoped)
   }
   if (diags.some((diagnostic) => diagnostic.severity === 'error')) {
+    if (part !== undefined) part.stage = 'lowered'
     return { result: { ok: false, diagnostics: diags } }
   }
 
@@ -3260,7 +3473,10 @@ function compileImpl(
         })] : []))
   diags.push(...missingCarriedOutputs)
   const errors = diags.filter((d) => d.severity === 'error')
-  if (errors.length > 0 || missingCarriedOutputs.length > 0) return { result: { ok: false, diagnostics: diags } }
+  if (errors.length > 0 || missingCarriedOutputs.length > 0) {
+    if (part !== undefined) part.stage = 'checked'
+    return { result: { ok: false, diagnostics: diags } }
+  }
 
   // -- Assemble artifact -------------------------------------------------------
 
@@ -3351,7 +3567,7 @@ function compileImpl(
       if (v !== undefined && fn.node.additionalInputs?.includes(input.address.port) &&
         canonicalTypeIdOf(input.spec.type) === undefined && !fn.linkedInputs.has(input.spec.id) && !isAbsentInputWire(v) &&
         (parseTypedLiteralWire(v) === undefined || !emitTypedLiterals)) {
-        diags.push(diag('error', 'compile', 'compile.value.additionalInputType', `${fn.node.type}.${input.spec.id}: additional input literals require an explicit type and backend typed-literal support`, { anchor: { occurrence: fn.occ } }))
+        diags.push(diag('error', 'compile', 'compile.value.additionalInputType', `${fn.node.type}.${input.spec.id}: additional input literals require an explicit type and engine typed-literal support`, { anchor: { occurrence: fn.occ } }))
         continue
       }
       if (v !== undefined) {
@@ -3738,15 +3954,15 @@ function compileImpl(
     }
   }
   if (diags.some((diagnostic) => diagnostic.severity === 'error')) {
+    if (part !== undefined) part.stage = 'graph'
     return { result: { ok: false, diagnostics: diags } }
   }
 
-  const snapshot = deepFreeze(structuredClone(doc) as WorkflowDocument)
   const listCountChoices = Object.fromEntries([...flat.values()].flatMap(fn => {
     const counts = countValuesFor(fn.graphId, fn.occ.instancePath).get(fn.node.id)
     return counts === undefined ? [] : [[occurrenceKey(fn.occ), counts]]
   }))
-  const provenance: Provenance = deepFreeze({
+  const provenanceOf = (): Provenance => ({
     toSource,
     fromSource,
     inputSources,
@@ -3754,6 +3970,15 @@ function compileImpl(
     ...(Object.keys(dynamicPromptInputs).length > 0 ? { dynamicPromptInputs } : {}),
     ...(controllerInputs.length > 0 ? { controllerInputs } : {}),
   })
+  // A part is compiled for its summary and recipe alone, and every stage is behind it: the artifact, which copies the
+  // document, is not made.
+  if (part !== undefined) {
+    part.recipe = { prompt, provenance: provenanceOf(), listCountChoices, outputNodes }
+    return { result: { ok: false, diagnostics: [] } }
+  }
+
+  const snapshot = deepFreeze(structuredClone(doc) as WorkflowDocument)
+  const provenance: Provenance = deepFreeze(provenanceOf())
   // The whole artifact is deeply owned and frozen (CO1): consumers cache and
   // share it, and a mutated prompt would silently diverge from the snapshot/
   // hash it claims to describe. Everything that could alias caller data

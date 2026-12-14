@@ -94,11 +94,22 @@ it('uses current disk counts and sizes for used and unused folders instead of sc
   expect(count('archive')?.textContent).toBe('11 files')
   expect(size('input')?.textContent).toBe('76.8 KB')
   expect(size('archive')?.textContent).toBe('76.8 KB')
+  const pathButton = root.querySelector<HTMLButtonElement>('[data-mount-id="input"] .dinkster-path-field > button')!
+  const bounds = new DOMRect(20, 40, 200, 24)
+  vi.spyOn(pathButton, 'getBoundingClientRect').mockReturnValue(bounds)
+  vi.spyOn(pathButton, 'getClientRects').mockReturnValue([bounds] as unknown as DOMRectList)
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1024)
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(768)
+  pathButton.click()
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-label="/storage/input"]')).not.toBeNull())
   files = 3; bytes = 2048; changed()
   await vi.waitFor(() => expect(count('input')?.textContent).toBe('3 files'))
   expect(count('archive')?.textContent).toBe('3 files')
   expect(size('input')?.textContent).toBe('2 KB')
   expect(size('archive')?.textContent).toBe('2 KB')
+  expect(document.querySelector('[role="dialog"][aria-label="/storage/input"]')).not.toBeNull()
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  expect(document.activeElement).toBe(pathButton)
   available = false; changed()
   await vi.waitFor(() => expect(count('input')).toBeNull())
   expect(count('archive')).toBeNull()
@@ -396,24 +407,24 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   dialogButton('Restart engine').click()
   await vi.waitFor(() => expect(app.logs.get().some((row) => row.message.includes('Engine restart refused'))).toBe(true))
   expect(notice()?.textContent).toContain('Could not restart the engine')
-  expect(action()?.textContent).toBe('Try again')
+  expect(action()?.textContent).toBe('Restart engine')
   expect(requests).toEqual(['POST http://storage-restart.test'])
   queued = 0; running = []; queueUnavailable = true
   action()!.click()
-  await vi.waitFor(() => expect(action()?.textContent).toBe('Try again'))
+  await vi.waitFor(() => expect(action()?.getAttribute('aria-busy')).not.toBe('true'))
   expect(requests).toHaveLength(1)
   refused = false; queueUnavailable = false
   action()!.click()
-  expect(action()).toBeNull()
+  expect(action()?.getAttribute('aria-busy')).toBe('true')
   await vi.waitFor(() => expect(requests).toHaveLength(2))
   status.set('reconnecting')
-  expect(notice()?.textContent).toContain('Restart the engine to use these folder changes')
-  expect(action()).toBeNull()
+  expect(notice()?.textContent).toContain('Could not restart the engine')
+  expect(action()?.getAttribute('aria-busy')).toBe('true')
   status.set('connected')
   release()
   await vi.waitFor(() => expect(app.logs.get().filter((row) => row.message === 'requesting engine restart')).toHaveLength(2))
   expect(notice()).not.toBeNull()
-  expect(action()).toBeNull()
+  expect(action()?.getAttribute('aria-busy')).toBe('true')
   required = false
   status.set('reconnecting')
   status.set('connected')
@@ -475,10 +486,10 @@ it.each([true, false])('assigns uppercase children with unique valid ids and ref
   const root = document.createElement('div'); document.body.append(root)
   let selectedModelLocation: string | undefined
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} onOpenModels={(id) => { selectedModelLocation = id }} focus={{ modelLocationId: 'models' }} />, root))
-  await vi.waitFor(() => expect(root.textContent).toContain('Other sub-folders'))
-  const otherFolders = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent?.includes('Other sub-folders'))!
+  await vi.waitFor(() => expect(root.textContent).toContain('4 sub-folders Dinkster did not recognize'))
+  const otherFolders = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent?.includes('sub-folders Dinkster did not recognize'))!
   expect(otherFolders().getAttribute('aria-expanded')).toBe('false')
-  expect(otherFolders().textContent).toContain('4')
+  expect(otherFolders().textContent).toBe('4 sub-folders Dinkster did not recognize')
   expect(root.querySelector('[data-model-child]')).toBeNull()
   expect(root.textContent).not.toContain('Show these models')
   otherFolders().click()
@@ -538,7 +549,7 @@ it.each([true, false])('assigns uppercase children with unique valid ids and ref
   expect(parentRow().textContent).toContain('7 files')
   expect(parentRow().textContent).not.toContain('This folder cannot be reached')
   expect(root.querySelector('[data-model-child="SEEDVR2"]')).toBeNull()
-  button('Try again').click()
+  button('Retry').click()
   await vi.waitFor(() => expect(parentRow().textContent).toContain('Could not read sub-folders'))
 })
 
@@ -597,6 +608,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   const studio = { ...location, id: 'studio', path: '/studio' }
   const portraits = { ...location, id: 'portraits', path: '/portraits' }
   const retried: string[] = []
+  let mountsChanged = () => {}
   let finishInspection!: () => void
   const inspection = new Promise<void>((resolve) => { finishInspection = resolve })
   disposers.push(() => finishInspection())
@@ -613,7 +625,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
       { ...studio, enabled: true, active: true, mounts: ['studio-lora', 'studio-vae', 'studio-clip'] },
       { ...portraits, enabled: true, active: true, mounts: ['portraits-checkpoint'] },
     ], changesAllowed: true }),
-    onMountsChanged: () => () => {},
+    onMountsChanged: (listener: () => void) => { mountsChanged = listener; return () => {} },
     retryMount: async (id: string) => { retried.push(id); mounts = mounts.map((row) => row.id === id ? { ...row, state: 'ready', error: '' } : row) },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
@@ -626,7 +638,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   await vi.waitFor(() => expect(root.textContent).toContain('This is not a folder.'))
   expect(root.querySelector('[data-mount-id="restricted"]')?.textContent).toContain('Dinkster is not allowed to read this folder.')
   expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('This folder cannot be reached')
-  const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[data-kind="warning"]')]
+  const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[data-kind="warning"]')].filter((warning) => !warning.closest('[aria-hidden="true"]'))
   expect(warnings('[data-model-location="models"]')).toHaveLength(1)
   expect(root.querySelector('[data-model-location="models"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/models')
   expect(warnings('[data-model-location="models"]')[0]?.querySelector('code')).toBeNull()
@@ -635,7 +647,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(studioWarnings).toHaveLength(2)
   expect([...studioWarnings[0]!.querySelectorAll('code')].map((row) => row.textContent)).toEqual(['loras, vae'])
   expect(studioWarnings[0]!.textContent).toContain('Dinkster is not allowed to read these folders.')
-  expect([...studioWarnings[0]!.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Try again'])
+  expect([...studioWarnings[0]!.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Retry'])
   expect(studioWarnings[1]!.querySelector('code')?.textContent).toBe('clip')
   expect(studioWarnings[1]!.textContent).toContain('This folder cannot be reached')
   registerCatalog('zh', chinese)
@@ -662,10 +674,15 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   }
   expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/offline/archive')
   expect(warnings('[data-mount-id="archive"]')[0]?.querySelector('code')).toBeNull()
-  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(mounts.filter((mount) => mount.state === 'failed').map((mount) => mount.error))
+  const initialFailures = mounts.filter((mount) => mount.state === 'failed').map((mount) => mount.error)
+  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(initialFailures)
+  mounts = [...mounts, { id: 'new-folder', path: '/new-folder', mode: 'read', state: 'ready', error: '' }]
+  mountsChanged()
+  await vi.waitFor(() => expect(root.querySelector('[data-mount-id="new-folder"]')).not.toBeNull())
+  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(initialFailures)
   expect(root.textContent).not.toContain('Permission denied:')
   expect(root.textContent).not.toContain('model root unavailable')
-  const retry = (row: Element) => [...row.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+  const retry = (row: Element) => [...row.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry')!.click()
   retry(root.querySelector('[data-mount-id="archive"]')!)
   await vi.waitFor(() => expect(warnings('[data-mount-id="archive"]')).toHaveLength(0))
   expect(root.textContent).not.toContain('Folder settings saved.')
@@ -683,6 +700,14 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(retried).toEqual(['archive', 'models-lora', 'models-vae', 'studio-lora', 'studio-vae'])
   expect(warnings('[data-model-location="studio"]')[0]?.querySelector('code')?.textContent).toBe('clip')
   expect(root.textContent).toContain('Dinkster is not allowed to read this folder.')
+  mounts = mounts.map((mount) => mount.id === 'archive' ? { ...mount, state: 'failed', error: initialFailures[0]! } : mount)
+  mountsChanged()
+  await vi.waitFor(() => expect(warnings('[data-mount-id="archive"]')).toHaveLength(1))
+  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual([...initialFailures, initialFailures[0]])
+  mounts = mounts.map((mount) => mount.id === 'archive' ? { ...mount, error: 'Permission denied: /offline/archive' } : mount)
+  mountsChanged()
+  await vi.waitFor(() => expect(root.querySelector('[data-mount-id="archive"]')?.textContent).toContain('Dinkster is not allowed to read this folder.'))
+  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual([...initialFailures, initialFailures[0], 'Permission denied: /offline/archive'])
 })
 
 it.each([true, false])('adds a model folder from Model management with download destination enabled: %s, and returns there', async (download) => {
@@ -1152,7 +1177,7 @@ it('changes mount saving access, requires a usable replacement and preserves a r
   expect(row('exports').textContent).toContain('New saves go here')
   let finishRefresh: (() => void) | undefined
   holdRefresh = () => new Promise<void>((resolve) => { finishRefresh = resolve })
-  ;[...row('offline').querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+  ;[...row('offline').querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry')!.click()
   await vi.waitFor(() => expect(finishRefresh).toBeDefined())
   mounts = mounts.map((row) => {
     if (row.id !== 'offline') return row
@@ -1228,21 +1253,27 @@ it('orders places in the Order view: the downloads folder stays first, and only 
   expect(root.textContent).not.toContain('Move up')
   ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Order')!.click()
   const group = (label: string) => [...root.querySelectorAll(`ul[aria-label="${label}"] > li`)].map((row) => row.getAttribute('data-order-id'))
-  const press = (id: string, key: string) => root.querySelector<HTMLButtonElement>(`[data-order-id="${id}"] button`)!
-    .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+  const press = async (id: string, key: string) => {
+    const handle = await vi.waitFor(() => {
+      const button = root.querySelector<HTMLButtonElement>(`[data-order-id="${id}"] .storage-order-handle button`)
+      expect(button).not.toBeNull()
+      return button!
+    })
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+  }
   await vi.waitFor(() => expect(group('Model folders')).toEqual(['downloads', 'old', 'studio']))
   expect(root.querySelector('h2')?.textContent).toBe('Order')
   expect(root.querySelector('[data-order-id="downloads"]')?.textContent).toContain('Model downloads land here')
-  expect(root.querySelector('[data-order-id="downloads"] button')).toBeNull()
-  press('studio', 'ArrowUp')
-  await vi.waitFor(() => expect(root.querySelector('[data-order-id="studio"] button')).not.toBeNull())
+  expect(root.querySelector('[data-order-id="downloads"] .storage-order-handle button')).toBeNull()
+  await press('studio', 'ArrowUp')
+  await vi.waitFor(() => expect(root.querySelector('[data-order-id="studio"] .storage-order-handle button')).not.toBeNull())
   expect(group('Model folders')).toEqual(['downloads', 'studio', 'old'])
   expect(saved).toEqual(['hidden,old,downloads,studio'])
   expect(locations.map((row) => row.id)).toEqual(['hidden', 'studio', 'downloads', 'old'])
-  press('studio', 'ArrowUp')
+  await press('studio', 'ArrowUp')
   expect(group('Model folders')).toEqual(['downloads', 'studio', 'old'])
   expect(group('Other places')).toEqual(['alpha', 'beta'])
-  press('alpha', 'ArrowDown')
+  await press('alpha', 'ArrowDown')
   await vi.waitFor(() => expect(group('Other places')).toEqual(['beta', 'alpha']))
   expect(mounts.map((mount) => mount.id)).toEqual(['model-a', 'beta', 'model-b', 'alpha'])
   // Escape from inside the page goes back to the place list.
@@ -1322,7 +1353,7 @@ it('draws known places before slower reads finish and retries failed location re
   )
   expect(root.querySelector('[data-mount-id="outputs"]')).toBe(originalOutputsRow)
   expect(originalOutputsRow.textContent).not.toContain('Could not read paths')
-  root.querySelector<HTMLButtonElement>('.storage-places-heading button[aria-label="Try again"]')!.click()
+  root.querySelector<HTMLButtonElement>('.storage-places-heading button[aria-label="Retry"]')!.click()
   await vi.waitFor(() => expect(locationCalls).toBe(2))
   resolveLocations({ mounts: [{ ...mounts[0]!, path: '/data/outputs' }] })
   await vi.waitFor(() =>

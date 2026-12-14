@@ -12,6 +12,8 @@ import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await waitForWorkspaceReady(page)
+  // Finish the legacy seed's node migrations before snapshots or canvas interaction.
+  await page.locator('.dinkster-toast-stack').getByRole('button', { name: 'Dismiss', exact: true }).click()
 })
 
 const viewport = (page: Page) => page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())
@@ -108,6 +110,7 @@ test('minimap shows slot digits at saved cameras behind the marker toggle', asyn
   await setViewport(page, { x: 0, y: 0, scale: 1 })
   const before = await minimapSnap(page)
   await page.keyboard.press('Shift+Digit2')
+  await expect.poll(() => minimapSnap(page)).not.toBe(before)
   const withMarker = await minimapSnap(page)
   expect(withMarker).not.toBe(before) // the marker chip painted
 

@@ -3,7 +3,7 @@ import { formatByteProgress, formatByteSize } from '@dinkster/core'
 import {
   ProductButton,
   ProductDialog,
-  ProductErrorBanner,
+  copyText,
   ProductField,
   ProductModelDownloads,
   ProductRadio,
@@ -12,7 +12,6 @@ import {
   type ProductModelDownloadRow,
 } from '../src/index.js'
 import type { LucideIcon } from 'lucide-solid'
-import Copy from 'lucide-solid/icons/copy'
 import Download from 'lucide-solid/icons/download'
 import ListChecks from 'lucide-solid/icons/list-checks'
 import Play from 'lucide-solid/icons/play'
@@ -126,7 +125,6 @@ function DownloadExample(props: {
   const [sourceOpen, setSourceOpen] = createSignal<string>()
   const [action, setAction] = createSignal('')
   const [copied, setCopied] = createSignal<{ message: string }>()
-  const [copyError, setCopyError] = createSignal('')
   const [stopped, setStopped] = createSignal(false)
   const [waitingStopped, setWaitingStopped] = createSignal(false)
   const locations = [
@@ -175,19 +173,9 @@ function DownloadExample(props: {
     ],
     factsAction: {
       label: 'Copy revision and checksum',
-      icon: Copy,
-      onClick: () => {
-        setCopyError('')
-        void navigator.clipboard
-          .writeText(
-            `Revision: 462165984030deed462165984030deed46216598\nSHA-256: ${'31e35c80fc4829d1'.repeat(4)}`,
-          )
-          .then(() => setCopied({ message: 'Revision and checksum copied' }))
-          .catch(() =>
-            setCopyError(
-              'Could not copy the revision and checksum. Try again.',
-            ),
-          )
+      copy: async () => {
+        await copyText(`Revision: 462165984030deed462165984030deed46216598\nSHA-256: ${'31e35c80fc4829d1'.repeat(4)}`)
+        setCopied({ message: 'Revision and checksum copied' })
       },
     },
   })
@@ -345,7 +333,7 @@ function DownloadExample(props: {
               ...files[0]!,
               state: 'failed',
               reason: 'The download was stopped.',
-              action: { label: 'Try again', icon: RotateCw, onClick: () => setStopped(false) },
+              action: { label: 'Retry', icon: RotateCw, onClick: () => setStopped(false) },
             }
           : {
               ...files[0]!,
@@ -364,7 +352,7 @@ function DownloadExample(props: {
           state: 'failed',
           reason: `The download stopped at ${formatByteSize(receivedBytes)}.`,
           action: {
-            label: 'Try again',
+            label: 'Retry',
             icon: RotateCw,
             onClick: () => setAction('Retry requested'),
           },
@@ -410,11 +398,6 @@ function DownloadExample(props: {
         listLabel="Models"
         notice={
           <>
-            <Show when={copyError()}>
-              <ProductErrorBanner onDismiss={() => setCopyError('')}>
-                {copyError()}
-              </ProductErrorBanner>
-            </Show>
             <ProductToast
               notification={copied()}
               onDismiss={() => setCopied(undefined)}

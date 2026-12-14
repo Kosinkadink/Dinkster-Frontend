@@ -7,6 +7,7 @@
  */
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
+import { ProductRetryButton } from '@dinkster/ui'
 import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
@@ -21,6 +22,7 @@ import ImageIcon from 'lucide-solid/icons/image'
 import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import Server from 'lucide-solid/icons/server'
 import Workflow from 'lucide-solid/icons/workflow'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
 import { activeLocale, asConnectionId, formatByteSize, loadDocument, type ReadonlySignal, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import {
@@ -40,6 +42,7 @@ import {
 } from '@dinkster/client'
 import {
   ProductBrandMark,
+  createActionFailure,
   ProductButton,
   ProductDialog,
   ProductToast,
@@ -76,18 +79,23 @@ import { useAppMessage } from '../locale.js'
 import { SetupForm, type SetupStatus } from '../SetupForm.js'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { ProductFileInput } from '../ProductControls.js'
+import { ProductEmptyState } from '../ProductSurfaces.js'
 import { setupInProgress } from '../setup-job.js'
-import { AccountControl, createAccountSession } from '../AccountControl.js'
+import { AccountControl, createAccountSession, MachineSignInDialog } from '../AccountControl.js'
 import { ActivityBarButton, IconBar, ShellTooltip, windowBarPlatform } from '../ShellChrome.js'
 import { attachDomTooltips, TooltipController, type DomTooltipTarget } from '../tooltips.js'
 import { useSignal } from '../solid-adapter.js'
 import { clearProjectBrowserState, DEFAULT_PROJECT_ID } from '../projects.js'
-import { installationKey, installationReference, readProjectInstallation, urlForView, type ProjectInstallation } from '../shell-route.js'
+import {
+  installationKey,
+  installationReference,
+  readProjectInstallation, urlForView,
+  type ProjectInstallation,
+} from '../shell-route.js'
 import { desktopBridge } from '../desktop-bridge.js'
 import { ProjectAccountLink } from '../ProjectAccountLink.js'
 import { engineProjectsRead } from '../engine-reads.js'
 import '@dinkster/ui/styles.css'
-import './projects-page.css'
 import { byProjectTime, formatWhen, projectTime } from './project-facts.js'
 import { WorkflowPicture } from './workflow-picture.js'
 import { EngineLogDialog } from '../EngineRunControl.js'
@@ -99,7 +107,7 @@ import { templateCollectionSource, type TemplateCollectionRef } from '../collect
 import { RemoteTemplateCatalog } from '../template-catalog.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY } from '../settings.js'
 import { registerAppSettings } from '../app-settings.js'
-import { ModalSurface } from '../ModalSurface.js'
+import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { SettingsDialog, type SettingsViewState } from '../SettingsDialog.js'
 import { TemplatePicker, type ProjectTemplateCatalog, type ProjectTemplateChoice } from './TemplatePicker.js'
 import { isLibraryPauseErrorText, type HomeRecovery } from '../home-recovery.js'
@@ -127,7 +135,9 @@ export interface ProjectsSource {
   projectRemoval(project: LibraryProject): Promise<ProjectRemoval>
   deleteProject(project: LibraryProject, folders?: Pick<ProjectRemoval, 'folderRevision' | 'projectFoldersRevision'>): Promise<ProjectDeletion>
   projectInstallation(project: string): Promise<string | null>
-  selectInstallation(project: LibraryProject, installation: PageInstallation): Promise<LibraryProject>
+  selectInstallation(project: LibraryProject,
+    installation: PageInstallation,
+  ): Promise<LibraryProject>
   listWorkflows(project: string): Promise<readonly LibraryRecord[]>
   needs(project: string): Promise<ProjectNeeds>
   /** A saved workflow's document; undefined when its bytes cannot be read or loaded. */
@@ -163,7 +173,7 @@ export interface ProjectsPageShell {
     | { readonly kind: 'projects'; readonly newProject: boolean; readonly installationRoot?: string }
     | { readonly kind: 'editor'; readonly projectId: string }
   readonly opening: () =>
-    | { readonly projectId: string; readonly line: string; readonly reason?: string; readonly failed?: string; readonly showLog?: boolean }
+    | { readonly projectId: string; readonly line: string; readonly reason?: string; readonly failed?: string; readonly requiresEditorUpdate?: boolean; readonly showLog?: boolean }
     | undefined
   readonly selectedProjectId: () => string | undefined
   readonly editorProjectName: () => string | undefined
@@ -260,7 +270,9 @@ export function processSource(connection: DinksterConnection = processConnection
     async selectInstallation(project, installation) {
       const response = await fetchRequest(`/supervisor/projects/${encodeURIComponent(project.id)}/installation`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...installationReference(installation), revision: project.revision }),
+        body: JSON.stringify({
+            ...installationReference(installation), revision: project.revision,
+          }),
       })
       if (!response.ok) throw await requestFailure(response)
       return connection.getProject(project.id)
@@ -313,18 +325,29 @@ export function processSource(connection: DinksterConnection = processConnection
         }),
       ]) as [
         { state?: EngineState; open?: ProjectInstallation & { installationId?: string }; openFolder?: boolean; projectsFolder?: string },
-        { installations?: readonly (ProjectInstallation & { installationId?: string })[] },
+        { installations?: readonly (ProjectInstallation & {
+            installationId?: string })[] },
       ]
-      const named = (row: ProjectInstallation, engine = 'main'): PageInstallation => ({
-        ...row, engine, name: row.name?.trim() || row.folderName || (row.root ? folderName(row.root) : ''),
+      const named = (
+        row: ProjectInstallation, engine = 'main',
+      ): PageInstallation => ({
+        ...row, engine, name:
+          row.name?.trim() ||
+          row.folderName ||
+          (row.root ? folderName(row.root) : ''),
       })
       const opened = status.open
-      const current = opened && rows.installations?.find((row) => installationKey(row) === installationKey(opened)
-        || (opened.installationId && row.installationId === opened.installationId))
+      const current = opened && rows.installations?.find((row) =>
+            installationKey(row) === installationKey(opened) || (opened.installationId && row.installationId === opened.installationId))
       const all = (rows.installations ?? []).map((row) => named(row))
-      const open = opened ? named(current
-        ? { ...current, ...(current.name === undefined && opened.name !== undefined ? { name: opened.name } : {}) }
-        : opened, opened.engine) : undefined
+      const open = opened ? named(current? {
+                  ...current,
+                  ...(current.name === undefined && opened.name !== undefined
+                    ? { name: opened.name }
+                    : {}),
+                }
+              : opened, opened.engine,
+          ) : undefined
       if (open && !all.some((row) => installationKey(row) === installationKey(open))) all.unshift(open)
       return {
         all,
@@ -507,7 +530,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
           </Show>
           <Show when={props.shell.recovery?.state() === 'failed' && !props.shell.recovery.bannerDismissed()}>
             <ProductErrorBanner onDismiss={() => props.shell.recovery?.dismissBanner()}
-              action={<ProductButton density="panel" icon={props.shell.recovery?.retrying() ? undefined : RotateCcw} pending={props.shell.recovery?.retrying() === true} onClick={() => { void props.shell.recovery?.retry() }}>{message('common.tryAgain')}</ProductButton>}>
+              action={<ProductRetryButton pending={props.shell.recovery?.retrying() === true} onClick={() => props.shell.recovery?.retry()} />}>
               {message('shell.status.notAnsweringSentence')}
             </ProductErrorBanner>
           </Show>
@@ -515,6 +538,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
             <Match when={place() === 'projects'}>
               <ProjectsView shell={props.shell} source={source} onCount={setCount} onEngine={setEngine} onSetupStatusChange={setSetupStatus}
                 accountConnection={account.status()?.available ? connection : undefined}
+                onSignIn={() => account.signIn()}
                 onOpenWindow={(projectId) => {
                   const desktop = desktopBridge()
                   if (desktop) void desktop.openProjectWindow(projectId).catch((error: unknown) => console.error('project window failed', error))
@@ -573,6 +597,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
         </ModalSurface>
       </Show>
       <Show when={tooltip()}>{(tip) => <ShellTooltip tip={tip()} />}</Show>
+      <MachineSignInDialog session={account} />
     </div>
   )
 }
@@ -581,6 +606,7 @@ export function ProjectsView(props: {
   readonly shell: ProjectsPageShell
   readonly source: ProjectsSource
   readonly accountConnection?: Parameters<typeof ProjectAccountLink>[0]['connection'] | undefined
+  readonly onSignIn?: (() => void) | undefined
   readonly onOpenWindow?: ((projectId: string) => void) | undefined
   /** Told how many projects the list holds once it has read them. */
   readonly onCount?: (count: number) => void
@@ -678,7 +704,7 @@ export function ProjectsView(props: {
   const [chosen, setChosen] = createSignal<string>()
   const [narrowDetail, setNarrowDetail] = createSignal(!!props.shell.selectedProjectId())
   const [bannerShown, setBannerShown] = createSignal(true)
-  const [folderFailed, setFolderFailed] = createSignal<string>()
+  const folderFailure = createActionFailure()
   const [installationChanging, setInstallationChanging] = createSignal(false)
   const [installationError, setInstallationError] = createSignal<string>()
   const [hiddenChange, setHiddenChange] = createSignal(0)
@@ -692,10 +718,18 @@ export function ProjectsView(props: {
     return formatWhen(at, locale().tag)
   }
   const opening = () => props.shell.opening()
+  const [retryOpening, setRetryOpening] = createSignal<ReturnType<typeof opening>>()
+  createEffect(() => {
+    const current = opening()
+    if (!current || current.failed !== undefined || current.projectId !== retryOpening()?.projectId) setRetryOpening(undefined)
+  })
   const newProject = () => {
     const view = props.shell.view()
     return view.kind === 'projects' && view.newProject
   }
+
+  const projectFailure = (project: LibraryProject, failure: NonNullable<ReturnType<ProjectsPageShell['opening']>>) =>
+    message(failure.requiresEditorUpdate ? 'projects.failed.updateInstallation' : 'projects.failed.banner', { project: project.name })
 
   const projectSubtitle = (project: LibraryProject) => {
     const time = projectTime(project)
@@ -719,12 +753,12 @@ export function ProjectsView(props: {
         name: project.name,
         detail: projectSubtitle(project),
       }
-      const activeOpening = now
+      const activeOpening = retryOpening() ?? now
       if (activeOpening?.projectId === project.id) {
         const pause = props.shell.recovery?.libraryPause()
         entry.state = activeOpening.failed !== undefined ? 'failed' : 'opening'
         entry.detail = activeOpening.failed !== undefined
-          ? activeOpening.failed
+          ? projectFailure(project, activeOpening)
           : pause !== undefined
           ? message(pause === 'moving' ? 'shell.library.movingWait' : 'shell.library.updatingWait')
           : activeOpening.line
@@ -742,12 +776,15 @@ export function ProjectsView(props: {
   createEffect(on(selectedId, closeDialog, { defer: true }))
   const replace = (changed: LibraryProject) =>
     setProjects((list) => list && byProjectTime(list.map((entry) => (entry.id === changed.id ? changed : entry))))
-  const selectInstallation = async (project: LibraryProject, installation: PageInstallation) => {
+  const selectInstallation = async (project: LibraryProject,
+    installation: PageInstallation,
+  ) => {
     if (installationChanging()) return
     setInstallationChanging(true)
     setInstallationError(undefined)
     try {
-      await replace(await props.source.selectInstallation(project, installation))
+      await replace(await props.source.selectInstallation(project, installation),
+      )
     } catch (error) {
       setInstallationError(failureMessage(error))
       await rereadPage()
@@ -809,7 +846,7 @@ export function ProjectsView(props: {
     const usagePage = detailPage('usage', async (current, id) => ({ usage: await current.usage(id) }), 'projects.facts.usageFailed')
     const definitionsPage = detailPage('definitions', (current, id) => current.definitions(id), 'projects.workflows.unreadable')
     const needsPage = detailPage('needs', (current, id) => current.needs(id), 'projects.facts.packsFailed')
-    const bindingPage = detailPage('installation', (current, id) => current.projectInstallation(id), 'projects.facts.unknownInstallation')
+    const bindingPage = detailPage('installation', (current, id) => current.projectInstallation(id), 'projects.facts.installationsReadFailed')
     onMount(() => {
       const refresh = () => { for (const work of refreshers) void work() }
       globalThis.addEventListener('focus', refresh)
@@ -821,7 +858,7 @@ export function ProjectsView(props: {
     const definitions = () => definitionsPage.value()
     const problem = (page: { error: () => Error | undefined; pending: () => boolean; refresh: () => Promise<void> }, reserve = false) => (
       <Show when={page.error()} fallback={reserve ? <ProductInlineProblem message={undefined} /> : undefined}>{(error) => <ProductInlineProblem message={error().message}
-        onRetry={error() instanceof PageLoadError && !(error() as PageLoadError).retryable ? undefined : () => { void page.refresh() }} retryDisabled={page.pending()} />}</Show>
+        onRetry={error() instanceof PageLoadError && !(error() as PageLoadError).retryable ? undefined : () => page.refresh()} retryPending={page.pending()} />}</Show>
     )
     const packs = createMemo(() => {
       const needs = needsPage.value()
@@ -849,7 +886,10 @@ export function ProjectsView(props: {
       </span></Show>{problem(needsPage)}</>,
     }
     const here = () => opening()?.projectId === project().id ? opening() : undefined
-    const installation = () => installations()?.all.find((row) => installationKey(row) === bindingPage.value())
+    const retryFailure = () => retryOpening()?.projectId === project().id ? retryOpening() : undefined
+    const openFailure = () => retryFailure() ?? (here()?.failed === undefined ? undefined : here())
+    const installation = () => installations()?.all.find((row) => installationKey(row) === bindingPage.value(),
+      )
     const noInstallations = () => installations()?.all.length === 0
     const installationPending = () => !noInstallations() && (installations() === undefined || bindingPage.value() === undefined && !bindingPage.error())
     const unavailable = () => message(noInstallations() ? 'projects.open.noInstallation' : installationPending() ? 'projects.facts.reading' : installations() === null || bindingPage.error() ? 'projects.facts.unknownInstallation' : 'projects.open.noInstallation')
@@ -859,14 +899,20 @@ export function ProjectsView(props: {
       setBannerShown(true)
       props.shell.openProject(project().id, target, project().name)
     }
+    const retryOpen = () => {
+      const failure = here()
+      open()
+      setRetryOpening(failure)
+    }
     const locationFacts = createMemo(() => [
       ...(project().filesFolder || project().folder ? [{
         label: message('projects.facts.filesFolder'),
         value: <ProductPath value={(project().filesFolder ?? project().folder)!} />,
         action: <Show when={installations()?.openFolder}>
-          <ProductButton density="panel" icon={ExternalLink} onClick={() => {
-            setFolderFailed(undefined)
-            props.source.openFolder(project().id).catch(() => setFolderFailed(project().id))
+          <ProductButton density="panel" icon={ExternalLink} onClick={(event) => {
+            const anchor = event.currentTarget
+            folderFailure.clear()
+            props.source.openFolder(project().id).catch(() => folderFailure.show(anchor, message('projects.facts.folderFailed')))
           }}>{message('projects.facts.showInFolder')}</ProductButton>
         </Show>,
       }] : []),
@@ -878,7 +924,7 @@ export function ProjectsView(props: {
           <Show when={installation()}><span class="dinkster-project-fact-detail">{' - '}{message('projects.facts.thisComputer')}</span></Show>
           </span>
         </Show><Show when={!noInstallations()}>{problem(bindingPage)}</Show><Show when={installationPage.error()}><ProductInlineProblem
-          message={message('projects.facts.unknownInstallation')} onRetry={() => { void installationPage.load(installationRead()) }} retryDisabled={installationPage.pending()} /></Show></>,
+          message={message('projects.facts.installationsReadFailed')} onRetry={() => installationPage.load(installationRead())} retryPending={installationPage.pending()} /></Show></>,
         action: <Show when={firstRun()} fallback={<Show when={(installations()?.all.length ?? 0) > 1}>
           <ProductMenu label={message('projects.facts.change')} disabled={installationChanging()} items={(installations()?.all ?? []).map((row) => ({
             label: row.name,
@@ -892,12 +938,13 @@ export function ProjectsView(props: {
     return (
       <>
       <div class="projects-page-detail">
+        <folderFailure.Notice />
         <ProductProjectHeader
           title={project().name}
           subtitle={projectSubtitle(project())}
           actions={
             <Show
-              when={here() && here()!.failed === undefined}
+              when={here() && here()!.failed === undefined && !retryFailure()}
               fallback={
                 <>
                   <ProductMenu
@@ -933,6 +980,7 @@ export function ProjectsView(props: {
                     ]}
                   />
                   <Show when={!firstRun()}>
+                    <Show when={openFailure() !== undefined} fallback={
                     <ProductButton
                       icon={FolderOpen}
                       labels={[message('projects.action.tryAgain'), message('projects.action.open'), message('projects.action.opening')]}
@@ -943,8 +991,13 @@ export function ProjectsView(props: {
                       disabled={!installation()}
                       onClick={open}
                     >
-                      {here()?.failed !== undefined ? message('projects.action.tryAgain') : message('projects.action.open')}
+                      {message('projects.action.open')}
                     </ProductButton>
+                    }><Show when={openFailure()?.requiresEditorUpdate} fallback={
+                      <ProductRetryButton data-testid="projects-open" pending={retryFailure() !== undefined} disabled={!installation()} onClick={retryOpen} />
+                    }><ProductButton density="panel" icon={retryFailure() === undefined ? RotateCw : undefined} data-testid="projects-open" pending={retryFailure() !== undefined} disabled={!installation()} onClick={retryOpen}>
+                      {message('problemFix.checkAgain')}
+                    </ProductButton></Show></Show>
                   </Show>
                 </>
               }
@@ -955,23 +1008,18 @@ export function ProjectsView(props: {
               </ProductButton>
             </Show>
           }
-          problem={<Show when={unsavedPage.error()}><ProductInlineProblem message={message('projects.unsaved.failed')}
-            onRetry={() => { void unsavedPage.load(unsavedRead(), { loading: false }) }} retryDisabled={unsavedPage.pending()} /></Show>}
+          problem={<Show when={unsavedPage.error()}><ProductInlineProblem message={message('projects.unsaved.failed')} retryPresentation="text"
+            onRetry={() => unsavedPage.load(unsavedRead(), { loading: false })} retryPending={unsavedPage.pending()} /></Show>}
         />
-        <Show when={here()?.failed !== undefined && bannerShown() && !isLibraryPauseErrorText(here()?.reason)}>
-          <ProductErrorBanner onDismiss={() => setBannerShown(false)} action={here()?.showLog
+        <Show when={openFailure() !== undefined && bannerShown() && !isLibraryPauseErrorText(openFailure()?.reason)}>
+          <ProductErrorBanner onDismiss={() => setBannerShown(false)} action={openFailure()?.showLog
             ? <ProductButton density="panel" icon={ScrollText} onClick={() => setLogProject(project().id)}>{message('shell.engine.showLog')}</ProductButton>
             : undefined}>
-            {message('projects.failed.banner', { failed: here()!.failed!, project: project().name })}
+            {projectFailure(project(), openFailure()!)}
           </ProductErrorBanner>
         </Show>
         <Show when={logProject() === project().id}>
           <EngineLogDialog baseUrl="" onDismiss={() => setLogProject(undefined)} />
-        </Show>
-        <Show when={folderFailed() === project().id}>
-          <ProductErrorBanner onDismiss={() => setFolderFailed(undefined)}>
-            {message('projects.facts.folderFailed')}
-          </ProductErrorBanner>
         </Show>
         <ProductProjectFacts
           label={message('projects.facts.label')}
@@ -998,10 +1046,13 @@ export function ProjectsView(props: {
             <Show
               when={(workflows()?.length ?? 0) > 0}
               fallback={
-                <ProductPanelMessage
-                  message={workflowPage.error() && workflows() === undefined ? '' : message(workflows() === undefined ? 'projects.workflows.loading'
-                    : unsavedPage.value() === undefined || (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
-                />
+                <Show when={!workflowPage.error() || workflows() !== undefined}>
+                  <Show when={workflows() !== undefined} fallback={<ProductPanelMessage message={message('projects.workflows.loading')} />}>
+                    <ProductEmptyState
+                      title={message(unsavedPage.value() === undefined || (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
+                    />
+                  </Show>
+                </Show>
               }
             >
               <ProductTileGrid size="wide">
@@ -1073,9 +1124,11 @@ export function ProjectsView(props: {
           <Show
             when={(outputs()?.length ?? 0) > 0}
             fallback={
-              <ProductPanelMessage
-                message={outputPage.error() && outputs() === undefined ? '' : message(outputs() === undefined ? 'projects.outputs.loading' : 'projects.outputs.empty')}
-              />
+              <Show when={outputs() !== undefined} fallback={
+                <ProductPanelMessage message={outputPage.error() ? '' : message('projects.outputs.loading')} />
+              }>
+                <ProductEmptyState title={message('projects.outputs.empty')} />
+              </Show>
             }
           >
             <Show when={!outputsHidden(project().id)}>
@@ -1133,7 +1186,7 @@ export function ProjectsView(props: {
             read={props.source.projectRemoval} remove={props.source.deleteProject} onDeleted={removed} onCancel={closeDialog} />
         </Show>
         <Show when={dialog() === 'account' && props.accountConnection} keyed>{(connection) =>
-          <ProjectAccountLink connection={connection} projectId={project().id} onClose={closeDialog} onSaved={(saved) => {
+          <ProjectAccountLink connection={connection} projectId={project().id} onSignIn={props.onSignIn} onClose={closeDialog} onSaved={(saved) => {
             void replace(saved)
             closeDialog()
             setNotification({ message: message('projectAccount.saved') })
@@ -1147,7 +1200,8 @@ export function ProjectsView(props: {
   const [newInstallation, setNewInstallation] = createSignal<string>()
   const creationInstallations = createMemo<readonly PageInstallation[]>((previous) => installations()?.all ?? previous, [])
   const creationProjects = createMemo<readonly LibraryProject[]>((previous) => live() ?? previous, [])
-  const chosenInstallation = () => creationInstallations().find((row) => installationKey(row) === newInstallation())
+  const chosenInstallation = () => creationInstallations().find((row) => installationKey(row) === newInstallation(),
+    )
     ?? installations()?.open ?? creationInstallations()[0]
   const [createError, setCreateError] = createSignal<string>()
   const [creating, setCreating] = createSignal(false)
@@ -1247,7 +1301,9 @@ export function ProjectsView(props: {
       const startWith = startingContents()
       if (trimmed === '' || !filesFolder().trim() || !startWith) return
       const installation = chosenInstallation()
-      setNewInstallation(installation ? installationKey(installation) : undefined)
+      setNewInstallation(
+        installation ? installationKey(installation) : undefined,
+      )
       const attempt = creationAttempt() ?? { id: `p-${uuidv4()}`, creation: { filesFolder: filesFolder(), defaultFilesFolder: filesChoice() === undefined, startWith } }
       setCreationAttempt(attempt)
       if (startWith.kind === 'project') setCopySource(startWith.project)
@@ -1307,7 +1363,7 @@ export function ProjectsView(props: {
           <span>{message('projects.facts.filesFolder')}</span>
           <Show when={folderChooser.ready() && !folderChooser.available()} fallback={
             <span class="dinkster-project-form-path">
-              <span data-testid="new-project-files" data-tooltip-label={filesFolder() || undefined}>{filesFolder() || message('projects.new.folderUnknown')}</span>
+              <Show when={!folderChooser.error()}><span data-testid="new-project-files" data-tooltip-label={filesFolder() || undefined}>{filesFolder() || message('projects.new.folderUnknown')}</span></Show>
               <folderChooser.Action label={message('projects.facts.change')} icon={Pencil} disabled={creationLocked()} onClick={() => { void chooseFilesFolder() }} />
             </span>
           }>
@@ -1315,7 +1371,8 @@ export function ProjectsView(props: {
           </Show>
         </div>
         <label for="new-project-runs-on">{message('projects.facts.runsOn')}</label>
-        <ProductSelect id="new-project-runs-on" value={chosenInstallation() ? installationKey(chosenInstallation()!) : ''}
+        <ProductSelect id="new-project-runs-on" value={chosenInstallation()? installationKey(chosenInstallation()!)
+                  : ''}
           disabled={creating() || installations() === null || creationInstallations().length === 0}
           onChange={setNewInstallation}
           options={creationInstallations().length > 0
@@ -1375,7 +1432,7 @@ export function ProjectsView(props: {
       <><div class="projects-page-first-run" data-testid="projects-first-run">
         <Show when={projects() === null}>
           <ProductPanelMessage tone="error" message={message('projects.unreadable')}
-            action={<ProductButton density="panel" icon={RotateCcw} disabled={page.pending()} onClick={() => void rereadPage()}>{message('projects.action.tryAgain')}</ProductButton>} />
+            action={<ProductRetryButton pending={page.pending()} onClick={() => rereadPage()} />} />
         </Show>
         {setupInstructions()}
       </div><ProductScrollbar /></>
@@ -1413,10 +1470,10 @@ export function ProjectsView(props: {
           <ProductPageLoad page={page} read={pageRead()} loadingLabel={message('projects.loading')} arrival="fade">
           <Show when={projects() !== null} fallback={
             <ProductPanelMessage tone="error" message={message('projects.unreadable')}
-              action={<ProductButton density="panel" icon={RotateCcw} disabled={page.pending()} onClick={() => void rereadPage()}>{message('projects.action.tryAgain')}</ProductButton>} />
+              action={<ProductRetryButton pending={page.pending()} onClick={() => rereadPage()} />} />
           }>
           <Show when={live()?.length === 0}>
-            <ProductPanelMessage message={message('projects.empty')} />
+            <ProductPanelMessage tone="empty" message={message('projects.empty')} />
           </Show>
           <ProductProjectRows
             labelledBy={projectHeading}

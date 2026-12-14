@@ -98,7 +98,8 @@ test('Log Copy writes the shown text without the async clipboard API and reports
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }))
   const copy = page.getByTestId('log-copy').filter({ visible: true })
   await copy.click()
-  await expect(copy).toHaveText('Copied')
+  await expect(copy).toHaveText('Copy')
+  await expect(copy).toHaveAttribute('data-copy-result', 'copied')
   const text = await clipboard.evaluate((value) => value.readText())
   expect(text.split('\n')).toHaveLength(2)
   expect(text.split('\n')[0]).toMatch(/^\d\d:\d\d:\d\d \| Local \| Info \| Connected to engine$/)
@@ -107,9 +108,10 @@ test('Log Copy writes the shown text without the async clipboard API and reports
   await page.evaluate(() => Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false }))
   await copy.click()
   await expect(copy).toHaveText('Copy')
-  await expect(page.getByText('The browser could not copy the log. Select and copy the text instead.', { exact: true })).toBeVisible()
+  await expect(copy).toHaveAttribute('data-tooltip-label', 'Could not copy')
   expect(await clipboard.evaluate((value) => value.readText())).toBe(text)
   await capture(page, 'lan-copy-refused')
+  await expect(copy).not.toHaveAttribute('data-copy-result', 'failed')
 })
 
 test('selected log, problem and failure text keeps its normal color on neutral fill', async ({ page }, testInfo) => {
@@ -133,6 +135,7 @@ test('selected log, problem and failure text keeps its normal color on neutral f
         connection.status.set('connected')
       })
       await openRailPanel(page, surface.name === 'problem' ? 'Problems' : 'Runs')
+      if (surface.name === 'problem') await page.getByTestId('problems-panel').locator('[data-group="run"] summary').click()
       if (surface.name === 'failure') await chooseRunScope(page, 'all')
     }
     const text = page.locator(surface.selector).filter({ hasText: surface.word }).first()
@@ -176,7 +179,7 @@ test('semantic rows and immediate Clear preserve activity facts', async ({ page 
   const rows = log.locator('.dinkster-log-row')
   await expect(rows).toHaveCount(3)
   await expect(rows.nth(2).locator('time')).toHaveAttribute('datetime', '2026-08-16T12:30:02.000Z')
-  await expect(rows.nth(2).locator('.activity-log-time')).toHaveText(/\d{2}:\d{2}:\d{2}/)
+  await expect(rows.nth(2).locator('time')).toHaveText(/\d{2}:\d{2}:\d{2}/)
   await expect(rows.nth(2).locator('.dinkster-log-severity')).toHaveText('Error')
   const source = rows.nth(2).locator('.dinkster-log-source')
   await expect(source).toHaveText(seeded[2]!.source)

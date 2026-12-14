@@ -5,6 +5,7 @@ export interface ProductSelectOption<T> {
   readonly id: string
   readonly label: string
   readonly labelContent?: JSX.Element
+  readonly path?: string
   readonly value: T
   readonly disabled?: boolean
 }
@@ -20,7 +21,7 @@ export function ProductSelect<T>(props: {
   readonly onOpen?: ((stillWanted: () => boolean) => void) | undefined
   readonly refresh?: ComponentProps<typeof SharedSelect>['refresh']
   readonly id?: string
-  readonly class?: string
+  readonly context?: string
   readonly testId?: string
   readonly ariaLabel?: string
   readonly ariaLabelledBy?: string
@@ -35,7 +36,7 @@ export function ProductSelect<T>(props: {
   return <SharedSelect
     {...props.dataAttributes}
     id={props.id}
-    data-select-context={props.class}
+    data-select-context={props.context}
     data-testid={props.testId}
     data-selected-id={props.selectedId}
     aria-label={props.ariaLabel}
@@ -49,7 +50,7 @@ export function ProductSelect<T>(props: {
     refresh={props.refresh}
     value={props.selectedId}
     selectedLabel={props.selectedLabel}
-    options={props.options.map((option) => ({ value: option.id, label: option.label, labelContent: option.labelContent, disabled: option.disabled === true }))}
+    options={props.options.map((option) => ({ value: option.id, label: option.label, labelContent: option.labelContent, ...(option.path === undefined ? {} : { path: option.path }), disabled: option.disabled === true }))}
     onSelect={(id) => {
       if (id === props.selectedId) props.onReselect?.()
       else if (!props.onSelectAsync) props.onSelect?.(byId().get(id)!)

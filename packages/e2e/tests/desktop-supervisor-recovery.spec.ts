@@ -111,7 +111,7 @@ test('a sandbox refusal opens its installation without changing settings and hid
   await expect(popover.getByRole('button')).toHaveText(['Restart engine', 'Show log'])
 })
 
-test('project opening distinguishes unanswered Dinkster from an installation start failure', async ({ page }) => {
+test('project opening retains its failure, retry and log actions across engine start failures', async ({ page }) => {
   const project = { id: 'scene-outage', name: 'Mountain lanterns', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false }
   const root = '/installs/nightly'
   let failure: 'start' | 'installation' = 'start'
@@ -137,10 +137,10 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
   for (const stage of ['start', 'installation'] as const) {
     failure = stage
     await page.getByTestId('projects-open').click()
-    const sentence = stage === 'installation' ? 'nightly did not start' : 'Dinkster is not answering'
+    const sentence = `Could not open ${project.name}.`
     await expect(page.locator('[role="option"][data-state="failed"]')).toContainText(sentence)
-    await expect(page.getByRole('alert').filter({ hasText: project.name })).toContainText(`${sentence}, so Mountain lanterns could not open.`)
-    await expect(page.getByTestId('projects-open')).toHaveText('Try again')
+    await expect(page.getByRole('alert').filter({ hasText: project.name })).toContainText(sentence)
+    await expect(page.getByTestId('projects-open')).toHaveText('Retry')
     const showLog = page.getByRole('button', { name: 'Show log', exact: true })
     if (stage === 'installation') {
       await expect(showLog).toBeVisible()
@@ -379,13 +379,13 @@ test('a post-ready engine death surfaces restart and returns to ready', async ({
   await page.route('**/supervisor/engine/log', (route) => route.fulfill({ json: {
     available: true, text: 'Earlier engine output\n'.repeat(180) + 'Final engine failure', truncated: true,
   } }))
+  await page.route('**/api/**', (route) => route.fulfill({ json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
     dinkster: { version: 'desktop-recovery-test', schemaWire: 2 },
     nodes: {},
   } }))
-  await page.route('**/api/**', (route) => route.fulfill({ json: {} }))
 
   await page.goto('/')
   await expect.poll(() => probes).toBeGreaterThan(0)
@@ -455,6 +455,8 @@ test('with no engine open the status bar and Run say so until an engine opens', 
   let status: Record<string, unknown> = { protocol: 1, state: 'stopped', role: 'home', installations: 1 }
   await page.route('**/supervisor/status', (route) => route.fulfill({ json: status }))
   await page.route('**/supervisor/installations', (route) => route.fulfill({ json: { installations: [{ root: '/installs/a' }] } }))
+  await page.route('**/supervisor/projects/default/installation', (route) => route.fulfill({ json: { root: '/installs/a' } }))
+  await page.route('**/supervisor/engine', (route) => route.fulfill({ json: status }))
   await page.route('**/supervisor/setup**', (route) => route.fulfill({ json: { activeJob: null } }))
   await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: 'stopped', status: '/supervisor/status' } }))
   await page.route('**/api/projects/default', (route) => route.fulfill({ json: { project: {
@@ -483,17 +485,19 @@ test('with no engine open the status bar and Run say so until an engine opens', 
   expect(await page.getByTestId('engine-start').evaluate((element) => ({
     face: getComputedStyle(element).backgroundColor,
     words: getComputedStyle(element).color,
-  }))).toEqual({ face: 'rgb(20, 28, 29)', words: 'rgb(50, 230, 165)' })
+  }))).toEqual({ face: 'rgb(25, 60, 56)', words: 'rgb(50, 230, 197)' })
   await expect(page.getByTestId('queue-button')).toHaveCount(0)
   await expect(page.getByTestId('workflow-queue-toggle')).toBeVisible()
 
   status = { protocol: 1, state: 'starting', role: 'home', installations: 1, open: { root: '/installs/a', engine: 'main' } }
   await expect(connection).not.toHaveAttribute('data-state', 'no-engine', { timeout: 7000 })
-  await expect(page.getByTestId('engine-run-control')).toContainText('Starting engine')
+  await expect(page.getByTestId('engine-run-control')).toHaveAttribute('data-state', 'starting')
+  await expect(page.getByTestId('engine-run-control')).toContainText('Starting')
   await expect(page.getByTestId('workflow-queue-toggle')).toBeVisible()
   await expect(page.locator('.dinkster-project-name')).toHaveText('Bookshop diorama')
   await expect(page.getByTestId('library-toggle')).toBeVisible()
-  await expect(connection).toContainText('Dinkster is starting...')
+  await expect(connection).toHaveAttribute('aria-label', 'Local: Dinkster is starting...')
+  await expect(page.getByTestId('status-bar')).not.toContainText('Dinkster is starting...')
   await expect(page.getByTestId('status-bar')).not.toContainText('Loading nodes')
 })
 
@@ -522,21 +526,30 @@ test('editor setup stays actionable above canvas controls while short windows sc
     return route.fulfill({ json: { items: [], cursor: null } })
   })
   await page.routeWebSocket('**/api/events?*', () => {})
-  for (const [width, height] of [[900, 700], [640, 480]] as const) {
+  for (const [width, height] of [[900, 700], [640, 480], [641, 480]] as const) {
     await page.setViewportSize({ width, height })
     await page.goto('/?dinksterProject=default')
     const form = page.getByTestId('setup-form')
     await form.getByText('Details', { exact: true }).click()
-    if (height === 480) {
-      await page.screenshot({ path: testInfo.outputPath('editor-setup-640-expanded.png') })
-      const box = await page.locator('.editor-first-run-setup').boundingBox()
-      if (!box) throw new Error('Missing editor setup scroll area')
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-      await page.mouse.wheel(0, 1000)
-    }
+    await page.locator('.editor-first-run-setup').evaluate((element) => { element.scrollTop = 0 })
+    await page.screenshot({ path: testInfo.outputPath(`editor-setup-${width}-expanded.png`) })
+    const box = await page.locator('.editor-first-run-setup').boundingBox()
+    const card = await page.locator('.editor-first-run-setup .setup-host').boundingBox()
+    const toolbar = await page.locator('.canvas-stage-toolbar').boundingBox()
+    const controls = await page.getByRole('group', { name: 'Minimap and zoom', exact: true }).boundingBox()
+    if (!box || !card || !toolbar || !controls) throw new Error('Missing editor setup scroll area or canvas controls')
+    expect(box.y).toBe(card.y)
+    expect(box.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height)
+    expect(box.y + box.height).toBeLessThanOrEqual(controls.y)
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.wheel(0, 1000)
+    // Observe asynchronous wheel delivery before positioning the action.
+    await expect.poll(() => page.locator('.editor-first-run-setup').evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+    await form.getByRole('button', { name: 'Set up', exact: true }).evaluate((button) => button.scrollIntoView({ block: 'center' }))
     await expect(form.getByRole('button', { name: 'Set up', exact: true })).toBeInViewport()
-    await page.screenshot({ path: testInfo.outputPath(`editor-setup-${width}.png`) })
     await form.getByRole('button', { name: 'Set up', exact: true }).click({ trial: true })
+    await page.screenshot({ path: testInfo.outputPath(`editor-setup-${width}.png`) })
+    await page.getByTestId('engine-run-control').click({ trial: true })
     await page.getByTestId('canvas-fit-view').click({ trial: true })
   }
 })

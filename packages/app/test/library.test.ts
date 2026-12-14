@@ -1030,8 +1030,8 @@ describe('Board card sources', () => {
     expect((await app.boards.loadCard(board.id, first, conditional)).graphs.g0!.nodes.n0!.values.a).toBe(3)
     board.session.dispatch({ command: 'board.card.input', params: { id: first, input: exposed[0]!, value: 17 } })
     expect((await app.boards.loadCard(board.id, first, conditional)).graphs.g0!.nodes.n0!.values).toEqual({ a: 51, b: 17 })
-    await expect(app.boards.placeCard(board.id, { ...selection, project: 'other-project' }, { x: 0, y: 0 })).rejects.toThrow('project and backend')
-    await expect(app.boards.placeCard(board.id, { ...selection, baseUrl: 'http://other' }, { x: 0, y: 0 })).rejects.toThrow('project and backend')
+    await expect(app.boards.placeCard(board.id, { ...selection, project: 'other-project' }, { x: 0, y: 0 })).rejects.toThrow('project and machine')
+    await expect(app.boards.placeCard(board.id, { ...selection, baseUrl: 'http://other' }, { x: 0, y: 0 })).rejects.toThrow('project and machine')
     vi.spyOn(connection, 'getLibraryRecord').mockResolvedValue(record({ labels: ['blueprint'] }))
     await expect(app.boards.placeCard(board.id, selection, { x: 0, y: 0 })).rejects.toThrow('no longer available')
     expect(board.session.doc.order).toEqual([first, second])
@@ -1358,6 +1358,31 @@ describe('Board Library persistence', () => {
     finish(record({ mediaType: BOARD_MEDIA_TYPE }))
     await retired
     expect(app.boards.isDirty(replacement.id)).toBe(true)
+  })
+})
+
+describe('saved blueprint actions', () => {
+  it('shows the library after a tab rename but ignores a closed and reopened document', async () => {
+    const { backend } = await nativeSetup()
+    const document = JSON.parse(readFileSync(join(coreRoot, 'fixtures/workflows/seed-subgraph.json'), 'utf8'))
+    expect(await app.openDocument(document, 'Blueprint source')).toEqual([])
+    const tab = app.activeTab()!
+    app.setTabTarget(tab.id, backend.id)
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
+    vi.spyOn(backend.connection, 'createLibraryRecord').mockResolvedValue(record({ labels: ['blueprint'] }))
+    expect(await app.saveSubgraphAsBlueprint(tab.id, 'g0', 'n0')).toBe(true)
+    const action = app.toastNotifications.get().at(-1)!.action!
+
+    expect(await app.renameTab(tab.id, 'Renamed source')).toBeUndefined()
+    action.onSelect()
+    expect(app.blueprintLibraryRequest.get()).toEqual({})
+
+    app.blueprintLibraryRequest.set(undefined)
+    app.closeTab(tab.id)
+    expect(await app.openDocument(document, 'Reopened source')).toEqual([])
+    app.setTabTarget(app.activeTab()!.id, backend.id)
+    action.onSelect()
+    expect(app.blueprintLibraryRequest.get()).toBeUndefined()
   })
 })
 

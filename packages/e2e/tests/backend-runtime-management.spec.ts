@@ -132,10 +132,10 @@ test('saved retries reuse a backend synchronized from another window without cla
   await page.screenshot({ path: evidencePath('issue-1753', 'connected-390.png'), animations: 'disabled' })
   await page.setViewportSize({ width: 1440, height: 900 })
   const panel = page.getByTestId('backends-panel')
-  await panel.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await panel.getByRole('button', { name: 'Add machine', exact: true }).click()
   await panel.getByTestId('backend-url-input').fill(`${url}/`)
   await panel.getByTestId('backend-add').click()
-  await expect(panel.locator('#backend-add-error')).toHaveText('This is the same backend as Studio.')
+  await expect(panel.locator('#backend-add-error')).toHaveText('This is the same machine as Studio.')
   await page.screenshot({ path: evidencePath('issue-1753', 'genuine-add-duplicate-1440.png'), animations: 'disabled' })
 })
 
@@ -203,10 +203,10 @@ test('retry feedback replaces the warning and failed attempts stay out of Proble
   await page.evaluate(() => {
     window.__dinksterTest!.app.addBackend('http://studio.test:9000', 'Studio', false, 'dinkster', false)
   })
-  await panel.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await panel.getByRole('button', { name: 'Add machine', exact: true }).click()
   await panel.getByTestId('backend-url-input').fill('http://studio.test:9000')
   await panel.getByTestId('backend-add').click()
-  await expect(panel.locator('#backend-add-error')).toHaveText('This is the same backend as Studio.')
+  await expect(panel.locator('#backend-add-error')).toHaveText('This is the same machine as Studio.')
   await capture('duplicate-add')
   answer = 'server'
   await panel.getByTestId('backend-url-input').fill('http://added.test:9000')
@@ -216,7 +216,7 @@ test('retry feedback replaces the warning and failed attempts stay out of Proble
   await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code.startsWith('backend.')).map((entry) => entry.code))).toEqual([])
   await capture('after-cancel')
-  await panel.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await panel.getByRole('button', { name: 'Add machine', exact: true }).click()
   await panel.getByTestId('backend-url-input').fill('http://added.test:9000')
   await panel.getByTestId('backend-add').click()
   await expect(panel.locator('#backend-add-error')).toBeVisible()
@@ -248,8 +248,8 @@ test('retry feedback replaces the warning and failed attempts stay out of Proble
   await expect(garage.getByRole('alert')).toContainText('Nothing answered at Garage.')
   await expect(page.getByTestId('status-problems')).toContainText('1')
   await garage.getByRole('button', { name: 'Actions for Garage' }).click()
-  await page.getByRole('menuitem', { name: 'Remove backend', exact: true }).click()
-  await garage.getByRole('button', { name: 'Remove backend', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Remove machine', exact: true }).click()
+  await garage.getByRole('button', { name: 'Remove machine', exact: true }).click()
   await expect(garage).toHaveCount(0)
   await expect(page.getByTestId('status-problems')).toContainText('1')
 })
@@ -328,12 +328,12 @@ test('backend and runtime management remains truthful and usable across wide, na
   await page.evaluate(async () => {
     const path = '/src/connection-profiles.ts'
     const { createConnectionProfile } = await import(/* @vite-ignore */ path)
-    if (!createConnectionProfile('Saved studio', 'https://saved.example.test:8443')) throw new Error('Profile was not saved')
+    if (!createConnectionProfile('Saved studio', 'https://render-studio.example.test:8443/team/production')) throw new Error('Profile was not saved')
     window.dispatchEvent(new Event('connection-profiles-changed'))
   })
   const saved = panel.getByTestId('backend-row').filter({ hasText: 'Saved studio' })
   await saved.locator('button[aria-controls]').click()
-  await expect(saved.getByRole('button', { name: 'Try again', exact: true })).toBeVisible()
+  await expect(saved.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
   const farm = page.getByTestId('backend-row').filter({ hasText: 'Render farm with a long descriptive backend name' })
   const maintenance = page.getByTestId('backend-row').filter({ hasText: 'Maintenance backend' })
   await expect(farm.locator('button[aria-controls]')).toContainText('Reconnecting')
@@ -345,13 +345,14 @@ test('backend and runtime management remains truthful and usable across wide, na
     local.supervisor.set({ ...local.supervisor.get()!, detail: 'Backend health refreshed' })
   })
   await expect(farm.locator('button[aria-controls]')).toHaveAttribute('aria-expanded', 'true')
-  await expect(saved.getByRole('button', { name: 'Try again', exact: true })).toBeVisible()
+  await expect(saved.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
   await expect(farm.getByRole('status')).toContainText('Engine not connected')
   await expect(farm.getByRole('button', { name: 'Restart engine', exact: true })).toBeVisible()
-  await expect(page.locator('.backend-address').filter({ hasText: '/a/very/long/backend/path' })).toBeVisible()
+  await expect(page.locator('.dinkster-facts code').filter({ hasText: '/a/very/long/backend/path' })).toBeVisible()
   await expect(panel.getByTestId('model-settings')).toHaveCount(0)
   await expect(panel.getByTestId('output-mount-settings')).toHaveCount(0)
   expect(await auditLayout(page, BACKENDS_SURFACE)).toEqual([])
+  await saved.scrollIntoViewIfNeeded()
   await page.screenshot({ path: evidencePath('issue-37', 'after-backends-wide.png'), fullPage: true })
 
   const local = page.getByTestId('backend-row').filter({ hasText: 'Local' })
@@ -386,6 +387,29 @@ test('backend and runtime management remains truthful and usable across wide, na
   await surface.evaluate((element) => { element.scrollTop = 0 })
   await expect(panel).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  const savedAddress = saved.locator('.dinkster-facts code')
+  await expect(savedAddress).toHaveText('https://render-studio.example.test:8443/team/production')
+  await saved.scrollIntoViewIfNeeded()
+  expect(await savedAddress.evaluate((address) => {
+    const walker = document.createTreeWalker(address, NodeFilter.SHOW_TEXT)
+    const lines = new Set<number>()
+    const authorityStart = 'https://'.length
+    const authorityEnd = authorityStart + 'render-studio.example.test:8443'.length
+    let offset = 0
+    let node: Node | null
+    while ((node = walker.nextNode())) {
+      for (let index = 0; index < node.textContent!.length; index++, offset++) {
+        if (offset < authorityStart || offset >= authorityEnd) continue
+        const range = document.createRange()
+        range.setStart(node, index); range.setEnd(node, index + 1)
+        lines.add(range.getBoundingClientRect().top)
+      }
+    }
+    return lines.size
+  })).toBe(1)
+  const restartBounds = await farm.getByRole('button', { name: 'Restart engine', exact: true }).boundingBox()
+  const storageBounds = await farm.getByRole('button', { name: 'Storage', exact: true }).boundingBox()
+  expect(storageBounds!.x).toBe(restartBounds!.x)
   expect(await auditLayout(page, BACKENDS_SURFACE)).toEqual([])
   await page.screenshot({ path: evidencePath('issue-37', 'after-backends-narrow.png') })
 
@@ -405,7 +429,7 @@ test('backend and runtime management remains truthful and usable across wide, na
   await surface.evaluate((element) => { element.scrollTop = 0 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
   expect(await auditLayout(page, BACKENDS_SURFACE)).toEqual([])
-  await panel.getByRole('button', { name: 'Add backend', exact: true }).tap()
+  await panel.getByRole('button', { name: 'Add machine', exact: true }).tap()
   await page.getByTestId('backend-url-input').focus()
   await expect(page.getByTestId('backend-url-input')).toBeFocused()
   await page.getByTestId('backend-url-input').fill('http://touch.example.test:7777')

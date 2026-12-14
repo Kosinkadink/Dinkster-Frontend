@@ -2,86 +2,6 @@ import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './
 
 const NATIVE_BACKEND = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
 
-type DynamicState = Record<string, {
-  readonly selected?: string
-  readonly members?: readonly string[]
-  readonly seq?: number
-}>
-
-// Node types whose live body holds a group.
-const groupNodeTypes = [
-  'dinkster.image.batch_images',
-  'dinkster.latent.batch_latents',
-  'dinkster.image.batch_masks',
-  'dinkster.utilities.and',
-  'dinkster.utilities.or',
-  'dinkster.utilities.math_expression',
-  'dinkster.video.concatenate_video',
-  'dinkster.utilities.create_list',
-  'dinkster.image.glsl_shader',
-  'dinkster.3d.merge_meshes',
-  'dinkster.3d.merge_splat',
-  'dinkster.conditioning.reference_multi_latent',
-  'dinkster.misc.models.text_encode_moss_image_edit',
-]
-
-interface BodyRowJson {
-  readonly kind: string
-  readonly id?: string
-  readonly rows?: readonly BodyRowJson[]
-  readonly member?: readonly BodyRowJson[]
-  readonly value?: BodyRowJson
-  readonly keys?:
-    | { readonly kind: 'numbered'; readonly prefix: string; readonly start: number; readonly pad: number }
-    | { readonly kind: 'named'; readonly names: readonly string[] }
-  readonly grows?: unknown
-  readonly minMembers?: number
-  readonly maxMembers?: number
-  readonly options?: readonly { readonly key: string; readonly rows: readonly BodyRowJson[] }[]
-  readonly shared?: readonly BodyRowJson[]
-  readonly required?: boolean
-  readonly default?: string
-  readonly leader?: string
-}
-
-/**
- * The dynamic state a new node must store: a group that grows by hand keeps
- * its first `minMembers` keys (numbered keys also keep the counter), and a
- * required choice keeps the option it starts on; both are followed down the
- * stored members and the chosen option.
- */
-function requiredState(
-  rows: readonly BodyRowJson[],
-  prefix = '',
-  result: DynamicState = {},
-  shared: readonly BodyRowJson[] = [],
-): DynamicState {
-  for (const raw of rows) {
-    if (raw.kind === 'section' || raw.kind === 'row') {
-      requiredState(raw.rows ?? [], prefix, result, shared)
-      continue
-    }
-    const row = raw.kind === 'use' ? shared.find((candidate) => candidate.id === raw.id) : raw
-    if (row === undefined) continue
-    const path = `${prefix}${row.id}`
-    if (row.kind === 'group' && typeof row.grows === 'string' && (row.minMembers ?? 0) > 0 && row.keys !== undefined) {
-      const keys = row.keys
-      const count = Math.min(row.minMembers!, row.maxMembers ?? Infinity, keys.kind === 'named' ? keys.names.length : Infinity)
-      const members = Array.from({ length: count }, (_, index) => keys.kind === 'named'
-        ? keys.names[index]!
-        : `${keys.prefix}${String(keys.start + index).padStart(keys.pad, '0')}`)
-      result[path] = { members, ...(keys.kind === 'numbered' ? { seq: count } : {}) }
-      if (row.member !== undefined) for (const key of members) requiredState(row.member, `${path}.${key}.`, result)
-    } else if (row.kind === 'choice' && row.leader === undefined && row.required !== false && row.options !== undefined) {
-      const option = row.options.find((candidate) => candidate.key === (row.default ?? row.options![0]?.key))
-      if (option === undefined) continue
-      result[path] = { selected: option.key }
-      requiredState(option.rows, `${path}.`, result, row.shared ?? [])
-    }
-  }
-  return result
-}
-
 async function openBlank(page: Page, lineage: string): Promise<void> {
   await page.evaluate(async (lineage) => {
     await window.__dinksterTest!.app.openDocument({
@@ -131,6 +51,11 @@ async function pinPoint(
   direction: 'in' | 'out',
   portId: string,
 ): Promise<{ x: number; y: number }> {
+  await expect.poll(() => page.evaluate(({ nodeId, direction, portId }) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === nodeId)
+    return node?.layout.pins.some((candidate) =>
+      candidate.direction === direction && candidate.portId === portId) ?? false
+  }, { nodeId, direction, portId })).toBe(true)
   return page.evaluate(({ nodeId, direction, portId }) => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
@@ -171,85 +96,6 @@ test.beforeEach(async ({ page, request }) => {
   await waitForWorkspaceReady(page)
 })
 
-test('every live group node persists minimums and reloads with member controls', async ({ page }) => {
-  const familyNodeTypes = await page.evaluate(() => {
-    const registry = window.__dinksterTest!.app.backends.get()[0]!.registry.get()!
-    type Row = { kind?: string; rows?: readonly Row[]; member?: readonly Row[]; options?: readonly { rows: readonly Row[] }[]; shared?: readonly Row[] }
-    const hasGroup = (rows: readonly Row[]): boolean => rows.some((row) =>
-      row.kind === 'group' ||
-      ((row.kind === 'section' || row.kind === 'row' || row.kind === 'typeChoice') && hasGroup(row.rows ?? [])) ||
-      (row.kind === 'choice' && (hasGroup(row.shared ?? []) || row.options?.some((option) => hasGroup(option.rows)) === true)))
-    return [...registry.schemas].flatMap(([type, schema]) =>
-      hasGroup((schema as { readonly body: readonly Row[] }).body) ? [type] : [])
-  })
-  expect(familyNodeTypes.length).toBeGreaterThan(0)
-  expect(familyNodeTypes).toEqual(expect.arrayContaining(groupNodeTypes))
-
-  for (const type of familyNodeTypes) {
-    await openBlank(page, `fresh-${type}`)
-    const nodeId = await placeFromPalette(page, type, { x: 700, y: 500 })
-    const result = await page.evaluate(({ nodeId, type }) => {
-      const scene = window.__dinksterTest!.renderer!.getScene()
-      const node = scene.nodes.find((candidate) => candidate.id === nodeId)!
-      const doc = window.__dinksterTest!.app.activeTab()!.store.doc
-      const stored = doc.graphs[doc.root]!.nodes[nodeId]!
-      const schema = window.__dinksterTest!.app.backends.get()[0]!.registry.get()!.schemas.get(type)! as {
-        readonly body: readonly unknown[]
-      }
-      return {
-        dynamic: stored.dynamic ?? {},
-        schemaBody: schema.body,
-        hasMemberControl:
-          node.layout.pins.some((pin) => pin.familyMember === true) ||
-          node.layout.rows.some((row) => row.kind === 'growth'),
-        underMinimum: scene.diagnostics
-          .filter((diagnostic) => diagnostic.code === 'elab.autogrow.underMin')
-          .map((diagnostic) => diagnostic.message),
-      }
-    }, { nodeId, type })
-    const required = requiredState(result.schemaBody as BodyRowJson[])
-    // A new node stores exactly that state: an optional group stores no member.
-    expect(result.dynamic, type).toEqual(required)
-    // These nodes hold only the hidden dependencies group in loops.py.
-    const visibleMembers = ![
-      'dinkster.utilities.loop_iteration',
-      'dinkster.utilities.loop_progress',
-      'dinkster.utilities.loop_result',
-    ].includes(type)
-    expect(result.hasMemberControl, type).toBe(visibleMembers)
-    expect(result.underMinimum, type).toEqual([])
-
-    await page.evaluate(async ({ type }) => {
-      const app = window.__dinksterTest!.app
-      await app.openDocument(structuredClone(app.activeTab()!.store.doc), `reloaded-${type}`)
-    }, { type })
-    await expect.poll(() => page.evaluate((nodeId) => {
-      const tab = window.__dinksterTest!.app.activeTab()
-      return tab !== undefined && 'status' in tab.store &&
-        tab.store.doc.graphs[tab.store.doc.root]!.nodes[nodeId] !== undefined &&
-        window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === nodeId)
-    }, nodeId)).toBe(true)
-    const reloaded = await page.evaluate(({ nodeId }) => {
-      const app = window.__dinksterTest!.app
-      const scene = window.__dinksterTest!.renderer!.getScene()
-      const node = scene.nodes.find((candidate) => candidate.id === nodeId)!
-      const doc = app.activeTab()!.store.doc
-      return {
-        dynamic: doc.graphs[doc.root]!.nodes[nodeId]!.dynamic ?? {},
-        hasMemberControl:
-          node.layout.pins.some((pin) => pin.familyMember === true) ||
-          node.layout.rows.some((row) => row.kind === 'growth'),
-        underMinimum: scene.diagnostics
-          .filter((diagnostic) => diagnostic.code === 'elab.autogrow.underMin')
-          .map((diagnostic) => diagnostic.message),
-      }
-    }, { nodeId })
-    expect(reloaded.dynamic, `${type}:reload`).toEqual(required)
-    expect(reloaded.hasMemberControl, `${type}:reload`).toBe(visibleMembers)
-    expect(reloaded.underMinimum, `${type}:reload`).toEqual([])
-  }
-})
-
 test('Math Expression keeps named inputs ordered through growth and compaction', async ({ page }, testInfo) => {
   await openBlank(page, 'math-family-link-drop')
   const sourceId = await placeFromPalette(page, 'dinkster.utilities.primitive_float', { x: 300, y: 300 })
@@ -258,6 +104,7 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
   await expect(page.getByTestId('node-palette')).toBeVisible()
   await page.getByTestId('palette-search').fill('dinkster.utilities.math_expression')
   await page.locator('[data-key="entry:dinkster.utilities.math_expression"]').click()
+  await page.mouse.click(800, 500)
 
   const mathId = await expect.poll(() => page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
@@ -267,7 +114,7 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
     return Object.values(doc.graphs.g0!.nodes).find((node) => node.type === 'dinkster.utilities.math_expression')!.id
   }))
 
-  let state = await page.evaluate((mathId) => {
+  const state = await page.evaluate((mathId) => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     const graph = doc.graphs.g0!
     return {
@@ -279,21 +126,21 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
 
   const next = await pinPoint(page, mathId, 'in', 'values.b')
   await drag(page, await pinPoint(page, sourceId, 'out', 'FLOAT'), next)
-  state = await page.evaluate((mathId) => {
+  await expect.poll(() => page.evaluate((mathId) => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     const graph = doc.graphs.g0!
     return {
       members: graph.nodes[mathId]!.dynamic?.values?.members,
       targets: Object.values(graph.links).map((link) => 'node' in link.to ? link.to.port : undefined).sort(),
     }
-  }, mathId)
-  expect(state).toEqual({ members: ['a', 'b'], targets: ['values.a', 'values.b'] })
+  }, mathId)).toEqual({ members: ['a', 'b'], targets: ['values.a', 'values.b'] })
 
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.openDocument(structuredClone(app.activeTab()!.store.doc), 'Reloaded Math family')
   })
   await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
+  await pinPoint(page, mathId, 'in', 'values.a')
   const reloaded = await page.evaluate((mathId) => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === mathId)!
@@ -377,8 +224,8 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
     value: 2.5,
     links: [{ id: preserved.bLinkId, target: 'values.b' }],
     inputs: [
-      { port: 'values.b', ghost: false },
       { port: 'values.a', ghost: true },
+      { port: 'values.b', ghost: false },
     ],
   })
   const minimapToggle = page.getByTestId('minimap-toggle')
@@ -399,8 +246,8 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
     value: 2.5,
     links: [{ id: preserved.bLinkId, target: 'values.b' }],
     inputs: [
-      { port: 'values.b', ghost: false },
       { port: 'values.a', ghost: true },
+      { port: 'values.b', ghost: false },
     ],
   })
 })

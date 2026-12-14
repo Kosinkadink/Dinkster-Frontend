@@ -1,7 +1,7 @@
 
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ProductSlider } from '../src/ProductSlider.js'
+import { ProductSlider } from '@dinkster/ui'
 
 const key = (target: Element, value: string): void => {
   target.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true }))
@@ -55,7 +55,7 @@ describe('ProductSlider', () => {
 
     expect(changes.mock.calls.map(([value]) => value)).toEqual([2, 7])
     expect(commits).toHaveBeenCalledOnce()
-    expect(commits).toHaveBeenCalledWith(7)
+    expect(commits).toHaveBeenCalledWith(7, 0)
   })
 
 })

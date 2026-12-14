@@ -25,7 +25,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductRetryButton, ProductSearchInput, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
 import X from 'lucide-solid/icons/x'
@@ -35,7 +35,6 @@ import { useAppMessage } from './locale.js'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
-import { SearchInput } from './SearchSurface.js'
 import { CollectionImage } from './CollectionImage.js'
 import { pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
@@ -99,7 +98,7 @@ export function CollectionPanel(props: {
     readonly start: (entry: CollectionEntry, event: DragEvent, owner?: string) => void
   }
   /** Optional handler for per-entry actions (entry.actions clicks). */
-  readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string) => void
+  readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string) => unknown
   /** Source-scoped toolbar operations (bulk clear, ...), host-provided. */
   readonly sourceActions?: readonly { sourceId: string; id: string; label: string }[]
   /** Host actions placed after the view toggle, scoped to the selected source. */
@@ -466,7 +465,7 @@ export function CollectionPanel(props: {
       setFocusedPage(undefined)
     }
     setLoading(true)
-    setError(undefined)
+    if (changed) setError(undefined)
     if (!append) setPageOwner(undefined)
     const reading = pageLoad.load(async () => {
       if (src.ready !== undefined) await src.ready
@@ -736,9 +735,9 @@ export function CollectionPanel(props: {
   // Entry actions render on the SELECTED entry only; a click routes to the
   // action handler and never doubles as activation (stopPropagation).
   const Actions = (p: { entry: CollectionEntry }) => (
-    <div class="collection-actions" data-testid="collection-actions">
+    <div class="collection-actions" data-testid="collection-actions" onClick={(event) => event.stopPropagation()}>
       <For each={p.entry.actions ?? []}>
-        {(a) => <ProductButton
+        {(a) => <Show when={a.id === 'copy-link'} fallback={<ProductButton
           class="collection-action"
           size="compact"
           data-testid="collection-action"
@@ -751,7 +750,11 @@ export function CollectionPanel(props: {
           }}
         >
           {a.label}
-        </ProductButton>}
+        </ProductButton>}>
+          <ProductCopyButton data-density="panel" fill="outline" label={a.label}
+            data-testid="collection-action" data-action={a.id}
+            copy={async () => { await props.onAction?.(sourceId(), p.entry, a.id) }} />
+        </Show>}
       </For>
     </div>
   )
@@ -891,7 +894,7 @@ export function CollectionPanel(props: {
       }
     >
       <ProductSelect
-        class="collection-source-select"
+        context="collection-source-select"
         testId="collection-source-select"
         ariaLabel={message('collection.source.ariaLabel')}
         selectedId={sourceId()}
@@ -906,7 +909,7 @@ export function CollectionPanel(props: {
     <For each={source()?.filters ?? []}>
       {(filter) => (
         <ProductSelect
-          class="collection-filter"
+          context="collection-filter"
           testId={`collection-filter-${filter.id}`}
           ariaLabel={filter.label}
           selectedId={filters()[filter.id] ?? ''}
@@ -925,7 +928,7 @@ export function CollectionPanel(props: {
     >
       <Show when={stateProps.state.kind !== 'error'} fallback={
         <ProductPanelMessage tone="error" message={stateProps.state.message ?? props.errorMessage ?? message('collection.state.failed', { source: stateProps.state.sourceLabel.toLocaleLowerCase() })} action={error()?.retryable
-          ? <SharedButton density="panel" icon={RotateCcw} data-testid="collection-retry" disabled={loading()} onClick={() => runPage(false)}>{message('common.tryAgain')}</SharedButton> : undefined} />
+          ? <ProductRetryButton data-testid="collection-retry" pending={loading()} onClick={() => runPage(false)} /> : undefined} />
       }>
       {props.renderState?.(stateProps.state) ?? (
         <ProductEmptyState
@@ -976,19 +979,23 @@ export function CollectionPanel(props: {
 
   const SearchControl = () => <Show when={props.search === undefined}>
     <span class="collection-search-field">
-      <SearchInput
+      <ProductSearchInput
         value={query()}
         placeholder={props.searchPlaceholder ?? message('collection.search.placeholder')}
-        controls={resultsId}
-        describedBy={descriptionId}
-        activeDescendant={selectedElementId()}
-        busy={loading()}
-        ariaLabel={props.searchLabel ?? message('collection.search.label')}
-        testId="collection-search"
-        clearTestId="collection-search-clear"
-        variant={props.navigation !== undefined || props.searchPriority !== 'primary' ? 'toolbar' : 'surface'}
-        inputRef={(element) => { searchEl = element }}
-        onClear={clearSearch}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded="true"
+        aria-haspopup="listbox"
+        aria-controls={resultsId}
+        aria-describedby={descriptionId}
+        aria-activedescendant={selectedElementId()}
+        aria-busy={loading()}
+        aria-label={props.searchLabel ?? message('collection.search.label')}
+        clearLabel={`Clear ${(props.searchLabel ?? message('collection.search.label')).toLocaleLowerCase()}`}
+        data-testid="collection-search"
+        density="panel"
+        autocomplete="off"
+        ref={(element) => { searchEl = element }}
         onInput={(event) => setQuery(event.currentTarget.value)}
         onKeyDown={searchKeyDown}
       />
@@ -1203,7 +1210,6 @@ export function CollectionPanel(props: {
         </Show>
         <Show when={props.pagination !== 'scroll' && cursor() !== undefined}>
           <ProductButton
-            class="collection-more"
             size="compact"
             data-testid="collection-more"
             disabled={loading()}

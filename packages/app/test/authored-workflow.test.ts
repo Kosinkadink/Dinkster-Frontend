@@ -224,7 +224,7 @@ describe('authored workflows on a native backend', () => {
         } }).ok).toBe(true)
         expect(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)?.state).toBe('offered')
         expect(app.problems.get().filter((problem) => problem.owner === reopened.id).map((problem) => problem.code))
-          .toEqual([missing.code, 'unrelated'])
+          .toEqual([missing.code, 'unrelated', 'schema.unresolvedType'])
         expect(problemFixMessage(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)!))
           .toBe('This node is not installed. Joining its wires can change the result.')
         expect(reopened.store.doc.graphs.g0!.nodes.n2).toBeDefined()
@@ -495,6 +495,8 @@ describe('authored workflows on a native backend', () => {
     }))
     const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'known.png', held: true,
       confidence: 'path' as const, virtualPath: 'imports/known.png', size: 17, mediaType: 'image/png' }
+    const requestedName = completion === 'accepted' ? '/granted/known.png' : asset.name
+    vi.spyOn(backend.connection, 'resolveAssetPath').mockImplementation(async (path) => path === requestedName ? asset : undefined)
     vi.spyOn(backend.connection, 'guessAssets').mockImplementation(async (names) => names.map((query) => ({
       query, candidates: query === asset.name ? [asset] : [],
     })))
@@ -508,7 +510,7 @@ describe('authored workflows on a native backend', () => {
       return delivered as unknown as CommandOutcome
     })
     await app.openDocument({ version: 0.4, nodes: [
-      { id: 1, type: 'AssetLoader', pos: [100, 100], widgets_values: ['known.png'] },
+      { id: 1, type: 'AssetLoader', pos: [100, 100], widgets_values: [requestedName] },
       { id: 2, type: 'AssetLoader', pos: [400, 100], widgets_values: ['missing.png'] },
     ], links: [] }, 'Imported assets')
     const tab = app.activeTab()!
@@ -643,7 +645,7 @@ describe('authored workflows on a native backend', () => {
     expect(tab.store.doc.view.graphs.g0!.nodes.n4!.position).toEqual({ x: 450, y: 60 })
     expect(tab.store.canUndo).toBe(false)
     for (const type of types.slice(1, 4)) expect(app.problems.get()).toContainEqual(expect.objectContaining({
-      code: 'schema.unresolvedType', message: expect.stringContaining(type),
+      code: 'schema.unresolvedType', data: expect.objectContaining({ nodeType: type, nodeName: type }),
     }))
   })
 

@@ -72,7 +72,7 @@ const encodeOwnedCursor = (owner: string, cursor: string | undefined): string | 
 const decodeOwnedCursor = (owner: string, cursor: string | undefined): string | undefined => {
   if (cursor === undefined) return undefined
   const [minted, raw] = JSON.parse(cursor) as [string, string]
-  if (minted !== owner) throw new Error('collection continuation belongs to another backend')
+  if (minted !== owner) throw new Error('collection continuation belongs to another machine')
   return raw
 }
 
@@ -214,6 +214,7 @@ export type TemplateCollectionRef = (
   | { readonly kind: 'local'; readonly pack: string; readonly id: string; readonly template: TemplateDescriptor }
   | { readonly kind: 'remote'; readonly template: RemoteTemplateDescriptor }
 ) & {
+  readonly packDisplayName?: string
   readonly models: readonly { readonly name: string; readonly here: boolean; readonly size?: number }[]
 }
 
@@ -279,7 +280,7 @@ export function templateCollectionSource(resolveBackend: () => TemplateCollectio
       if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('invalid template continuation')
       const pack = req.filters?.['pack']
       const catalog = new RemoteTemplateCatalog(registryUrl())
-      const [local, remote] = await Promise.all([allLocalTemplates(backend), catalog.list()])
+      const [local, remote, packNames] = await Promise.all([allLocalTemplates(backend), catalog.list(), catalog.listPackNames()])
       const query = normalizeTemplateSearch(req.query.trim())
       const templates = [
         ...local.map((template) => ({ template, ref: { kind: 'local' as const, pack: template.pack, id: template.id, template } })),
@@ -302,7 +303,7 @@ export function templateCollectionSource(resolveBackend: () => TemplateCollectio
         ...(nextCursor !== undefined ? { cursor: nextCursor } : {}),
         items: templates.slice(offset, nextOffset).map(({ template, ref }) => {
           const models = templateModels(template, backend)
-          const packName = backend.registry.get()?.packs?.get(template.pack)?.displayName
+          const packName = packNames.get(template.pack) ?? backend.registry.get()?.packs?.get(template.pack)?.displayName
           const assets = backend.registry.get()?.packs?.get(template.pack)?.assets ?? []
           const declared = assets.filter((asset) => template.assets?.includes(asset.id))
           const remoteTemplate = ref.kind === 'remote' ? ref.template : undefined
@@ -337,6 +338,7 @@ export function templateCollectionSource(resolveBackend: () => TemplateCollectio
             actions: [{ id: 'open', label: 'Open template' }],
             ref: {
               ...ref,
+              ...(packName === undefined ? {} : { packDisplayName: packName }),
               models: models.map((name) => {
                 const size = declared.find((asset) => asset.name === name)?.size
                 return { name, here: held.get(name) === true, ...(size === undefined ? {} : { size }) }
@@ -508,7 +510,7 @@ export async function boardContinuationSources(app: AppState, board: BoardEntry,
   readonly blueprints: CollectionSource; readonly errors: readonly string[] }> {
   const backend = app.backends.get().find((candidate) => candidate.baseUrl === board.baseUrl && candidate.protocol === 'dinkster')
   const registry = backend?.registry.get()
-  if (!backend || !registry) throw new Error('This Board\'s backend is unavailable')
+  if (!backend || !registry) throw new Error('This Board\'s machine is unavailable')
   const document = board.session.doc
   const current = () => stillWanted() && app.boards.entries.get().includes(board) &&
     board.session.doc === document && app.backends.get().includes(backend) && backend.registry.get() === registry

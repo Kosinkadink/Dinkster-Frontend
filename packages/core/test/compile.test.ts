@@ -6,8 +6,9 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { compile, documentResolver, scopeClosure, type CompileInput } from '../src/compile/compile.js'
-import { semanticHashOf, sha256Hex } from '../src/compile/hash.js'
+import { compile, compilePart, documentResolver, scopeClosure, type CompileInput, type PartCompileSummary } from '../src/compile/compile.js'
+import { documentOfParts, workflowPartsWith } from '../src/compile/workflow-parts.js'
+import { fnv1a64, semanticHashOf, sha256Hex } from '../src/compile/hash.js'
 import type { ExecutionScope } from '../src/compile/artifact.js'
 import { boundaryOf } from '../src/format/document.js'
 import type { BoundaryItem, Json, WorkflowDocument } from '../src/format/document.js'
@@ -62,6 +63,65 @@ describe('golden pairs', () => {
       expect(problem?.message).toBe(reason)
       expect(problem?.anchor?.occurrence?.node).toBe('n1')
     }
+  })
+  it('compiles one wired part alone as the whole workflow reads it, told whether the rest has an output node', () => {
+    const minimal = loadWorkflow('minimal')
+    const graph = minimal.graphs[minimal.root]!
+    const stray = { ...graph.nodes['n1']!, id: asNodeId('stray'), type: 'NotInTheCatalog', values: {} }
+    const document: WorkflowDocument = { ...minimal, graphs: { ...minimal.graphs, [minimal.root]: { ...graph, nodes: { ...graph.nodes, stray } } } }
+    const resolve: CompileInput['resolve'] = (type) => {
+      const schema = backendResolve(type)
+      return schema === undefined || type !== 'CLIPTextEncode' ? schema : { ...schema, isOutputNode: true }
+    }
+    const input = { ...compileInput(document, { kind: 'full' }, resolve), graphFeatures: ['regions', 'typedLiteral'] }
+    // The whole workflow runs: nothing its output node needs reaches the stray node.
+    expect(compile(input).ok).toBe(true)
+    const [alone, ...others] = workflowPartsWith(document, (_def, node) => node.id === 'stray')
+    expect(others).toEqual([])
+    const strayOnly = { ...input, document: documentOfParts(document, [alone!]) }
+    const errorsOf = (summary: PartCompileSummary) => summary.diagnostics.filter((diagnostic) => diagnostic.severity === 'error').map((diagnostic) => diagnostic.code)
+    const withOutputsElsewhere = compilePart(strayOnly, true)
+    expect(withOutputsElsewhere).toMatchObject({ stage: 'done', hasOutputs: false })
+    expect(errorsOf(withOutputsElsewhere)).toEqual([])
+    // With no output node anywhere every node counts, and an unknown node is an error.
+    expect(errorsOf(compilePart(strayOnly, false))).toEqual(['compile.schema.unknown'])
+    const rest = workflowPartsWith(document, (_def, node) => node.id !== 'stray')
+    expect(compilePart({ ...input, document: documentOfParts(document, rest) }, false)).toMatchObject({ stage: 'done', hasOutputs: true, diagnostics: [] })
+  })
+  it('puts together the recipes of the parts of a workflow into the recipe of the whole', () => {
+    const used = loadWorkflow('exec-subgraph')
+    const chain = loadWorkflow('exec-basic')
+    const outer = used.graphs[used.root]!
+    const other = chain.graphs[chain.root]!
+    const renamed = (prefix: string, graph: typeof outer) => ({
+      nodes: Object.fromEntries(Object.values(graph.nodes).map((node) => [`${prefix}${node.id}`, { ...node, id: asNodeId(`${prefix}${node.id}`) }])),
+      links: Object.fromEntries(Object.values(graph.links).map((link) => [`${prefix}${link.id}`, {
+        ...link, id: `${prefix}${link.id}`,
+        from: { ...link.from, node: asNodeId(`${prefix}${(link.from as { node: string }).node}`) },
+        to: { ...link.to, node: asNodeId(`${prefix}${(link.to as { node: string }).node}`) },
+      }])),
+    })
+    // Two nodes use one subgraph, which joins them into one part; the plain chain is the other part.
+    const [a, b, c] = [renamed('a', outer), renamed('b', outer), renamed('c', other)]
+    const document = {
+      ...used,
+      graphs: { ...used.graphs, [used.root]: { ...outer, nodes: { ...a.nodes, ...b.nodes, ...c.nodes }, links: { ...a.links, ...b.links, ...c.links } } },
+    } as WorkflowDocument
+    const input = compileInput(document)
+    const whole = compile(input)
+    if (!whole.ok) throw new Error(JSON.stringify(whole.diagnostics))
+    const parts = workflowPartsWith(document, () => true)
+    expect(parts).toHaveLength(2)
+    const recipes = parts.map((part) => compilePart({ ...input, document: documentOfParts(document, [part]) }, true).recipe!)
+    expect(recipes.map((recipe) => recipe.outputNodes).sort()).toEqual([1, 2])
+    const union = <T>(pick: (recipe: typeof recipes[number]) => Readonly<Record<string, T>> | undefined) =>
+      Object.assign({}, ...recipes.map((recipe) => pick(recipe) ?? {})) as Record<string, T>
+    expect(Object.keys(whole.artifact.prompt)).toHaveLength(6)
+    expect(union((recipe) => recipe.prompt)).toEqual(whole.artifact.prompt)
+    expect(union((recipe) => recipe.provenance.toSource)).toEqual(whole.artifact.provenance.toSource)
+    expect(union((recipe) => recipe.provenance.fromSource)).toEqual(whole.artifact.provenance.fromSource)
+    expect(union((recipe) => recipe.provenance.inputSources)).toEqual(whole.artifact.provenance.inputSources)
+    expect(union((recipe) => recipe.listCountChoices)).toEqual(whole.artifact.listCountChoices ?? {})
   })
   it.each([false, true])('checks resident process affinity before submit (shared=%s)', (shared) => {
     const document = loadWorkflow('minimal')
@@ -708,6 +768,13 @@ describe('semantic hash', () => {
       '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1',
     )
     expect(sha256Hex(new TextEncoder().encode('abc'))).toBe(sha256Hex('abc'))
+  })
+
+  it('fnv1a64 hashes each UTF-16 code unit as its low then high byte', () => {
+    // Stored runs keep their semantic hashes, so the value of the hash must never change.
+    expect(fnv1a64('')).toBe('cbf29ce484222325')
+    expect(fnv1a64('abc')).toBe('cec64e155111225d')
+    expect(fnv1a64('\u00e9\ud83d\ude00')).toBe('d8d1b753fa691777')
   })
 })
 

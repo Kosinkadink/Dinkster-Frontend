@@ -1,5 +1,5 @@
 import { Show, createSignal } from 'solid-js'
-import { ProductNumberInput } from '../../app/src/ProductNumberInput.js'
+import { ProductNumberInput } from '../src/number-input.js'
 import { ProductSelect as AppProductSelect } from '../../app/src/ProductSelect.js'
 import {
   CanvasRowList,

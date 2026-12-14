@@ -14,15 +14,18 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Folder from 'lucide-solid/icons/folder'
 import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
-import { ProductFacts } from './account.js'
+import { ProductCopyButton, ProductFacts } from './account.js'
 import {
   ProductButton,
   ProductCheckbox,
+  ProductField,
   ProductIcon,
   ProductIconButton,
+  ProductRetryButton,
 } from './controls.js'
 import { ProductProgress } from './messages.js'
-import { ProductMenu } from './menu.js'
+import { ProductPath } from './projects.js'
+import { ProductSelect } from './select.js'
 import { ProductScrollbar } from './scroll.js'
 
 interface RowAction {
@@ -30,6 +33,7 @@ interface RowAction {
   readonly icon: LucideIcon
   readonly onClick: () => void
   readonly disabled?: boolean
+  readonly pending?: boolean
 }
 
 export type ProductModelDownloadRow = {
@@ -44,7 +48,7 @@ export type ProductModelDownloadRow = {
       readonly onSelect: (selected: boolean) => void
       readonly detailsLabel: string
       readonly facts: readonly { label: string; value: JSX.Element }[]
-      readonly factsAction?: RowAction
+      readonly factsAction?: { readonly label: string; readonly copy: () => Promise<void>; readonly disabled?: boolean }
       readonly initiallyExpanded?: boolean
     }
   | {
@@ -206,14 +210,13 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
             <ProductFacts label={props.row.name} items={entry().facts} />
             <Show when={entry().factsAction}>
               {(action) => (
-                <ProductButton
-                  density="panel"
-                  icon={action().icon}
+                <ProductCopyButton
+                  data-density="panel"
+                  fill="outline"
                   disabled={action().disabled === true}
-                  onClick={action().onClick}
-                >
-                  {action().label}
-                </ProductButton>
+                  label={action().label}
+                  copy={action().copy}
+                />
               )}
             </Show>
           </div>
@@ -251,69 +254,12 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
         {(entry) => (
           <div class="dinkster-model-download-failure" role="alert">
             <span>{entry().reason}</span>
-            <ProductButton
-              density="panel"
-              icon={entry().action.icon}
-              disabled={entry().action.disabled === true}
-              onClick={() => entry().action.onClick()}
-            >
-              {entry().action.label}
-            </ProductButton>
+            <ProductRetryButton pending={entry().action.pending} disabled={entry().action.disabled === true}
+              onClick={() => entry().action.onClick()} />
           </div>
         )}
       </Show>
     </li>
-  )
-}
-
-function DestinationLabel(props: {
-  readonly label: string
-  readonly name: string
-  readonly path: string | undefined
-  readonly freeSpace: string | undefined
-}) {
-  let label!: HTMLSpanElement
-  let name!: HTMLElement
-  let disposed = false
-  const [truncated, setTruncated] = createSignal(false)
-  const measureName = () => {
-    if (disposed || !label || !name) return
-    setTruncated(name.scrollWidth > name.clientWidth)
-  }
-  createEffect(() => {
-    void props.label
-    void props.name
-    void props.path
-    void props.freeSpace
-    queueMicrotask(measureName)
-  })
-  onMount(() => {
-    let width = -1
-    const observer = new ResizeObserver(() => {
-      const next = label.getBoundingClientRect().width
-      if (next === width) return
-      width = next
-      measureName()
-    })
-    observer.observe(label)
-    void document.fonts?.ready.then(measureName)
-    onCleanup(() => observer.disconnect())
-  })
-  onCleanup(() => {
-    disposed = true
-  })
-  return (
-    <span ref={label} class="dinkster-model-download-destination-label">
-      <span>{props.label}</span>
-      <ProductIcon icon={Folder} />
-      <strong ref={name} data-tooltip-label={truncated() ? props.name : undefined}>
-        {props.name}
-      </strong>
-      <Show when={props.path}>{(path) => <span class="dinkster-model-download-destination-path" data-tooltip-label={path()}>{path()}</span>}</Show>
-      <Show when={props.freeSpace}>
-        <span class="dinkster-model-download-space">{props.freeSpace}</span>
-      </Show>
-    </span>
   )
 }
 
@@ -365,48 +311,27 @@ export function ProductModelDownloads(props: {
               destination().locations.find(
                 (location) => location.id === destination().selectedId,
               )
-            const label = () => (
-              <DestinationLabel
-                label={destination().label}
-                name={selected()?.name ?? destination().emptyLabel}
-                path={selected()?.path}
-                freeSpace={selected() ? destination().freeSpace : undefined}
-              />
-            )
             return (
               <div class="dinkster-model-download-destination">
                 <Show
                   when={destination().status}
                   fallback={
-                    <Show
-                      when={
-                        !props.rows.some(
-                          (row) =>
-                            row.state === 'downloading' ||
-                            row.state === 'checking',
-                        )
-                      }
-                      fallback={label()}
-                    >
-                      <ProductMenu
-                        label={destination().label}
-                        triggerName={destination().label}
-                        fill="quiet"
-                        labelContent={label()}
-                        items={destination().locations.map((location) => ({
-                          label: location.name,
-                          labelContent: (
-                            <span class="dinkster-model-download-location">
-                              <span>{location.name}</span>
-                              <span>{location.freeSpace}</span>
-                            </span>
-                          ),
-                          ...(location.path !== undefined ? { description: location.path } : {}),
-                          checked: location.id === destination().selectedId,
-                          onSelect: () => destination().onSelect(location.id),
-                        }))}
-                      />
-                    </Show>
+                    <ProductField label={destination().label} description={selected() ? destination().freeSpace : undefined}>
+                      {(attributes) => <div class="dinkster-path-choice">
+                        <ProductSelect {...attributes}
+                          value={destination().selectedId ?? ''}
+                          placeholder={destination().emptyLabel}
+                          disabled={props.rows.some((row) => row.state === 'downloading' || row.state === 'checking')}
+                          options={destination().locations.map((location) => ({
+                            value: location.id, label: location.name,
+                                ...(location.path === undefined
+                                  ? {}
+                                  : { path: location.path }), detail: location.freeSpace,
+                          }))}
+                          onChange={(id) => destination().onSelect(id)} />
+                        <Show when={selected()?.path}>{(path) => <ProductPath plain value={path()} />}</Show>
+                      </div>}
+                    </ProductField>
                   }
                 >
                   {(status) => (
@@ -419,13 +344,7 @@ export function ProductModelDownloads(props: {
                       </span>
                       <Show when={status().retry}>
                         {(retry) => (
-                          <ProductButton
-                            density="panel"
-                            icon={retry().icon}
-                            onClick={retry().onClick}
-                          >
-                            {retry().label}
-                          </ProductButton>
+                          <ProductRetryButton pending={retry().pending} onClick={retry().onClick} />
                         )}
                       </Show>
                     </div>

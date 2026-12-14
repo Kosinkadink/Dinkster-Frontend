@@ -16,6 +16,8 @@ import { buttonIconNodes } from '@dinkster/canvas'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Clock from 'lucide-solid/icons/clock'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import Search from 'lucide-solid/icons/search'
 import X from 'lucide-solid/icons/x'
 import { Dynamic } from 'solid-js/web'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
@@ -31,12 +33,15 @@ import googleMark from '../../../branding/providers/google-mark.svg?url'
 export function ProductActionLabel(props: {
   readonly labels?: readonly string[] | undefined
   readonly icon?: LucideIcon | undefined
+  readonly pending?: boolean | undefined
   readonly children: JSX.Element
 }) {
-  const content = () => <><Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>{props.children}</>
+  const content = () => <><Show when={props.pending} fallback={
+    <Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
+  }><span class="dinkster-spinner" aria-hidden="true" /></Show>{props.children}</>
   return (
     <Show when={props.labels?.length} fallback={content()}>
-      <span class="dinkster-action-label" data-icon={props.icon ? '' : undefined}>
+      <span class="dinkster-action-label" data-icon={props.icon || props.pending ? '' : undefined}>
         <For each={props.labels}>{(label) => <span class="dinkster-action-label-reserve" data-label={label} aria-hidden="true" />}</For>
         <span>{content()}</span>
       </span>
@@ -179,10 +184,7 @@ function Button(
         else if (handler) handler[0](handler[1], event)
       }}
     >
-      <Show when={local.pending && !local.icon}>
-        <span class="dinkster-spinner" aria-hidden="true" />
-      </Show>
-      <ProductActionLabel labels={local.labels} icon={local.icon}>
+      <ProductActionLabel labels={local.labels} icon={local.icon} pending={local.pending}>
         {local.children}
       </ProductActionLabel>
     </button>
@@ -222,6 +224,45 @@ export function ProductButton(
       {local.children}
     </Button>
   )
+}
+
+/** A failed operation keeps its action and words while the next attempt runs. */
+export function ProductRetryButton(props: {
+  onClick: () => unknown
+  pending?: boolean | undefined
+  disabled?: boolean | undefined
+  iconOnly?: boolean | undefined
+  'data-testid'?: string | undefined
+  'data-action'?: string | undefined
+  'data-focused'?: boolean | undefined
+  tabindex?: string | undefined
+  onPointerDown?: JSX.EventHandlerUnion<HTMLButtonElement, PointerEvent> | undefined
+  onKeyDown?: JSX.EventHandlerUnion<HTMLButtonElement, KeyboardEvent> | undefined
+  ref?: JSX.ButtonHTMLAttributes<HTMLButtonElement>['ref'] | undefined
+}) {
+  const strings = useProductStrings()
+  const [running, setRunning] = createSignal(false)
+  const pending = () => running() || props.pending === true
+  const retry = async () => {
+    if (pending() || props.disabled) return
+    setRunning(true)
+    try { await props.onClick() }
+    finally { setRunning(false) }
+  }
+  return <Show when={props.iconOnly} fallback={
+    <ProductButton density="panel" icon={pending() ? undefined : RotateCcw}
+      pending={pending()} disabled={props.disabled} onClick={retry}
+      ref={props.ref} onKeyDown={props.onKeyDown}
+      aria-label={strings.tryAgain}
+      data-retry="" data-testid={props['data-testid']}>{strings.tryAgain}</ProductButton>
+  }>
+    <ProductIconButton icon={RotateCcw} fill="outline" label={strings.tryAgain}
+      pending={pending()} disabled={props.disabled} onClick={retry}
+      ref={props.ref} onKeyDown={props.onKeyDown}
+      data-action={props['data-action']} data-focused={props['data-focused']}
+      tabindex={props.tabindex} onPointerDown={props.onPointerDown}
+      data-retry="" data-testid={props['data-testid']} />
+  </Show>
 }
 
 export function ProductWindowAction(
@@ -316,11 +357,11 @@ export function ProductIconButton(
       intent={local.intent}
       fill={local.fill ?? 'quiet'}
       pending={local.pending}
+      icon={local.icon}
       iconOnly={local.labelContent === undefined}
       aria-label={local.label}
       data-tooltip-label={button['data-tooltip-label'] ?? (local.labelContent === undefined ? local.label : undefined)}
     >
-      <Show when={!local.pending}><ProductIcon icon={local.icon} /></Show>
       {local.labelContent}
     </Button>
   )
@@ -520,6 +561,7 @@ export function ProductSearchInput(
   const [local, input] = splitProps(props, ['clearLabel'])
   return (
     <span class="dinkster-search-entry">
+      <ProductIcon icon={Search} />
       <ProductTextInput {...input} type="search" placeholder={input.placeholder || ' '} />
       <ProductIconButton
         label={local.clearLabel}

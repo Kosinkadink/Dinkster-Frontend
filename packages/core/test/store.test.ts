@@ -146,6 +146,23 @@ function makeStore(d?: WorkflowDocument) {
 
 describe('DocumentStore.dispatch', () => {
 
+  it('persists the workflow storage choice and restores full precision through undo or disabling', () => {
+    const store = makeStore()
+    const fullHash = semanticHashOf(store.doc)
+    expect(store.doc.imageStorageFloat16).toBeUndefined()
+    expect(store.dispatch({ command: 'workflow.setImageStorageFloat16', params: { enabled: true } }).ok).toBe(true)
+    const reducedHash = semanticHashOf(store.doc)
+    expect(reducedHash).not.toBe(fullHash)
+    expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document!.imageStorageFloat16).toBe(true)
+    expect(store.undo()).toBe(true)
+    expect(semanticHashOf(store.doc)).toBe(fullHash)
+    expect(store.redo()).toBe(true)
+    expect(semanticHashOf(store.doc)).toBe(reducedHash)
+    expect(store.dispatch({ command: 'workflow.setImageStorageFloat16', params: { enabled: false } }).ok).toBe(true)
+    expect(store.doc.imageStorageFloat16).toBeUndefined()
+    expect(semanticHashOf(store.doc)).toBe(fullHash)
+  })
+
   it('refuses a prepared candidate after edits were undone or history was cleared', () => {
     const store = makeStore()
     const invocation = { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'seed', value: 43 } }
@@ -1508,7 +1525,8 @@ describe('view.setPreviewFolded', () => {
     expect(view().minimizedPreviewOpen).toBeUndefined()
     expect(store.dispatch(collapse(false)).ok).toBe(true)
     expect(store.dispatch(fold(false)).ok).toBe(true)
-    expect(view()).toEqual({ position: { x: 10, y: 20 } })
+    expect(view()).toEqual({ position: { x: 10, y: 20 }, previewFolded: false })
+    expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document!.view.graphs.g0!.nodes.n1!.previewFolded).toBe(false)
     expect(store.dispatch({ ...fold(true), params: { ...fold(true).params, folded: 'yes' } }).ok).toBe(false)
   })
 })

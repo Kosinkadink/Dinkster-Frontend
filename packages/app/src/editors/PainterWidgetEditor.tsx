@@ -8,7 +8,7 @@ import { viewInstancePath } from '../app-state.js'
 import { liveExactnessFor } from '../companion-display.js'
 import { ProductButton, ProductFileInput } from '../ProductControls.js'
 import { ProductActionFooter, ProductField, ProductNotice } from '../ProductForm.js'
-import { ProductNumberInput } from '../ProductNumberInput.js'
+import { ProductNumberInput } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
 import { failureMessage } from '../request-failure.js'
 import { activeProjectId } from '../projects.js'
@@ -16,7 +16,6 @@ import { useSignal } from '../solid-adapter.js'
 import { UploadDestination } from '../UploadDestination.js'
 import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
 import { partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
-import './painter-widget-editor.css'
 
 const PainterImplementation: Component<WidgetEditorImplementationProps> = (props) => {
   const message = useAppMessage()
@@ -26,7 +25,6 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   const project = activeProjectId()
   const [destination, setDestination] = createSignal(readUploadDestination(String(backend.id), project))
   const [destinationAvailable, setDestinationAvailable] = createSignal(false)
-  const revision = ed.tab.store.revision
   const target = ed.target
   const graphId = target.kind === 'input' ? target.familyOwner?.graphId ?? ed.graphId : ed.graphId
   const graph = ed.tab.store.doc.graphs[graphId]
@@ -56,9 +54,31 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   let sourceCurrent = (): boolean => true
   let point: { x: number; y: number } | undefined
   const abort = new AbortController()
-  const current = (): boolean => live && !abort.signal.aborted &&
-    props.editor.app.backendForTab(ed.tab).connection === backend.connection &&
-    activeProjectId() === project && ed.tab.store.revision === revision && sourceCurrent()
+  const inputState = (): string => {
+    const currentGraph = ed.tab.store.doc.graphs[graphId]
+    const currentNode = target.kind === 'input'
+      ? currentGraph?.nodes[target.familyOwner?.nodeId ?? target.nodeId] : undefined
+    const sources = currentGraph && currentNode && companionSourcesOf(currentGraph, undefined, undefined,
+      props.editor.app.registryForTab?.(ed.tab)?.resolve).get(currentNode.id)
+    const keys = target.kind === 'input'
+      ? [...new Set([target.valueKey, ...Object.values(target.parts?.reads ?? {}), ...Object.values(target.parts?.writes ?? {})])] : []
+    return JSON.stringify([currentNode?.type, keys.map((key) => [key, currentNode?.values[key], sources?.get(key)])])
+  }
+  const inputsAtOpen = inputState()
+  let checkedStore = ed.tab.store
+  let checkedRevision = checkedStore.revision
+  let inputsUnchanged = true
+  const current = (): boolean => {
+    if (!live || abort.signal.aborted || props.editor.app.backendForTab(ed.tab).connection !== backend.connection ||
+      activeProjectId() !== project) return false
+    if (checkedStore !== ed.tab.store || checkedRevision !== ed.tab.store.revision) {
+      checkedStore = ed.tab.store
+      checkedRevision = checkedStore.revision
+      inputsUnchanged = inputState() === inputsAtOpen
+    }
+    return inputsUnchanged && sourceCurrent()
+  }
+  ed.contentCurrent = current
   const requireCurrent = (): void => {
     if (!current()) throw new Error(message('painterWidget.stale'))
   }
@@ -121,6 +141,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
           return backend.connection.values() === values && props.editor.app.executionForTab(ed.tab)?.key === execution.key && fresh?.ok === true
             && fresh.artifact.schemaHash === compiled.artifact.schemaHash && navigation?.length === path.length
             && navigation.every((id, index) => id === path[index])
+            && liveExactnessFor(fresh.artifact, execution.artifact)?.(runtimeId) === true
         }
         const outputId = execution.artifact.provenance.outputAliases?.[runtimeId]?.[source.output] ?? source.output
         const query = { jobId: execution.ref.prompt, nodeId: runtimeId, outputId }
@@ -247,7 +268,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       <ProductField controlId="painter-size" label={message('painterWidget.size')} layout="compact">
         <ProductNumberInput id="painter-size" value={size()} min={1} max={512} integer disabled={busy()} onCommit={(raw) => setSize(Math.max(1, Math.min(512, Number(raw) || 1)))} />
       </ProductField>
-      <ProductButton icon={Eraser} disabled={busy()} aria-pressed={erase()} onClick={() => setErase(!erase())}>{message('painterWidget.erase')}</ProductButton>
+      <ProductButton data-toggle="" icon={Eraser} disabled={busy()} aria-pressed={erase()} onClick={() => setErase(!erase())}>{message('painterWidget.erase')}</ProductButton>
       <ProductButton icon={CircleX} disabled={busy()} onClick={() => { canvas.getContext('2d')?.clearRect(0, 0, width, height); ready = baseReady; if (baseReady) setError(undefined) }}>{message('painterWidget.clear')}</ProductButton>
       <ProductButton icon={Images} disabled={busy()} onClick={() => fileInput.click()}>{message('painterWidget.choose')}</ProductButton>
       <ProductFileInput ref={fileInput} accept="image/*" onChange={(event) => {

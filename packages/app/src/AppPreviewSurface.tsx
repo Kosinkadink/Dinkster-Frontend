@@ -1,9 +1,9 @@
-import { ProductScrollbar } from '@dinkster/ui'
+import { ProductImage, ProductLoading, ProductScrollbar } from '@dinkster/ui'
 import { Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
 import type { NodePreviewSurface, PreviewLoader } from './node-previews.js'
 import { VideoPreview } from './VideoPreview.js'
-import type { VideoPreferences } from './video-preview.js'
+import type { VideoPlaybackState, VideoPreferences } from './video-preview.js'
 import { AudioTransport } from './AudioTransport.js'
 import { PreviewDownload } from './PreviewDownload.js'
 
@@ -13,6 +13,7 @@ export function AppPreviewSurface(props: {
   readonly surface: NodePreviewSurface
   readonly loader: PreviewLoader
   readonly ariaLabelledBy: string
+  readonly videoPlayback?: VideoPlaybackState | undefined
   readonly videoPreferences?: VideoPreferences | undefined
   readonly onVideoPreferences?: ((preferences: VideoPreferences) => void) | undefined
   /** The card's heading row shows the picture's count and download. */
@@ -22,7 +23,6 @@ export function AppPreviewSurface(props: {
   /** What the heading's Download saves for a video or a sound. */
   readonly onMediaDownload?: (download: NonNullable<NodePreview['download']> | undefined) => void
 }) {
-  let canvas: HTMLCanvasElement | undefined
   let announcedSourceKey: string | undefined
   let pendingFrameSourceKey: string | undefined
   let frameTimer: ReturnType<typeof setTimeout> | undefined
@@ -76,29 +76,11 @@ export function AppPreviewSurface(props: {
   })
   onCleanup(clearFrameTimer)
 
-  createEffect(() => {
-    const preview = props.surface.preview
-    if (canvas === undefined || preview?.image === undefined || preview.status !== undefined) return
-    const width = Math.max(1, Math.round(preview.width ?? 1))
-    const height = Math.max(1, Math.round(preview.height ?? 1))
-    canvas.width = width
-    canvas.height = height
-    canvas.style.setProperty('--app-preview-aspect', String(width / height))
-    const context = canvas.getContext('2d')
-    if (context === null) return
-    context.clearRect(0, 0, width, height)
-    try {
-      context.drawImage(preview.image, 0, 0, width, height)
-    } catch {
-      // A detached ImageBitmap is replaced on the next preview refresh.
-    }
-  })
-
   const unavailable = (): boolean =>
     props.surface.preview?.status === 'unavailable' || props.surface.preview?.status === 'failed'
   const videoPlayer = (): boolean => {
     const preview = props.surface.preview
-    return preview?.kind === 'video' && preview.mime?.startsWith('image/') !== true
+    return preview?.kind === 'video'
   }
   const loadingLabel = (): string => {
     if (props.surface.preview?.statusMessage !== undefined) return props.surface.preview.statusMessage
@@ -151,7 +133,7 @@ export function AppPreviewSurface(props: {
         {(preview) => (
           <>
             <Show when={preview().src !== undefined && videoPlayer()}>
-              <VideoPreview media={preview()} appView preferences={props.videoPreferences} autoplay={props.autoplay}
+              <VideoPreview media={preview()} playback={props.videoPlayback} appView preferences={props.videoPreferences} autoplay={props.autoplay}
                 onPreferences={props.onVideoPreferences} onFacts={setVideoFacts}
                 onDownload={(download) => props.onMediaDownload?.(download)} />
             </Show>
@@ -159,21 +141,20 @@ export function AppPreviewSurface(props: {
               <AudioTransport media={preview()} onDuration={setLength} />
             </Show>
             <Show when={preview().image !== undefined && preview().status === undefined && !videoPlayer()}>
-              <canvas
-                ref={canvas}
-                class="app-preview-image dinkster-transparency-checker"
-                data-testid="app-preview-image"
-                role="img"
-                aria-label="Image preview"
-              />
+              <ProductImage place="app" src={undefined} image={preview().image}
+                width={preview().width} height={preview().height} checker alt="Image preview" />
             </Show>
             <Show when={preview().image === undefined && (preview().src === undefined || preview().kind === 'model3d')}>
-              <p class="app-preview-status" data-testid="app-preview-status" role="status">{loadingLabel()}</p>
+              <Show when={preview().status === 'loading'} fallback={
+                <p class="app-preview-status" data-testid="app-preview-status" role="status">{loadingLabel()}</p>
+              }>
+                <div class="app-preview-status" data-testid="app-preview-status"><ProductLoading label={loadingLabel()} /></div>
+              </Show>
             </Show>
             <Show when={dimensionsLabel() !== undefined || countLabel() !== undefined || preview().colorTransform !== undefined}>
               <div class="app-preview-caption" data-testid="app-preview-caption">
                 <Show when={dimensionsLabel()}>
-                  {(label) => <span class="app-preview-dimensions" data-testid="app-preview-dimensions">{label()}</span>}
+                  {(label) => <span data-testid="app-preview-dimensions">{label()}</span>}
                 </Show>
                 <Show when={countLabel()}>
                   {(label) => <span class="app-preview-count">{label()}</span>}

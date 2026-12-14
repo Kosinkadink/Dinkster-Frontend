@@ -39,7 +39,7 @@ import { BoundaryPanel } from './BoundaryPanel.js'
 import { CanvasHost, coreOccurrencePlanner } from './CanvasHost.js'
 import { tabPicture } from './tab-picture.js'
 import { CanvasViewControls } from './CanvasChrome.js'
-import { ContextMenu } from './ContextMenu.js'
+import { ProductCascadingMenu } from '@dinkster/ui'
 import { menuFlat } from './menu-target.js'
 import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
 import { ExecutionOpenButton, executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
@@ -76,10 +76,10 @@ import { SubgraphDefinitionsDialog } from './SubgraphDefinitionsDialog.js'
 import { ModelReviewDialogs } from './ModelReviewDialogs.js'
 import { AssetsBody } from './AssetsBody.js'
 import { CollabPanel } from './CollabPanel.js'
-import { ModalSurface } from './ModalSurface.js'
+import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { attachDomTooltips, resolveCanvasTooltip, TooltipController, type DomTooltipTarget } from './tooltips.js'
 import { activateProblem, ProblemsPanel, type ProblemFixActions } from './ProblemsPanel.js'
-import { problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels, problemFixMessage } from './problem-fixes.js'
+import { problemFixDescription, problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels, problemFixMessage } from './problem-fixes.js'
 import { useSelectionContext } from './selection-context.js'
 import { stoppedRepeats } from './region-iteration.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -358,8 +358,9 @@ export function DinksterAppMenu(props: {
         }}
       />
       <Show when={menuPresence.value()} keyed>{(position) => (
-        <ContextMenu
-          menu={{ ...position, worldX: 0, worldY: 0, groups: groups() }}
+        <ProductCascadingMenu
+          anchor={position}
+          entries={menuFlat(groups())}
           closing={menuPresence.closing()}
           onInvoke={invoke}
           onClose={(reason) => close(reason === 'escape')}
@@ -463,7 +464,7 @@ export function App(props: {
         'error', 'validation', 'deepLink.backendNotConnected',
         link.backendUrl !== undefined
           ? `Workflow link: server ${link.backendUrl} is not connected`
-          : 'Workflow link: default backend is unavailable',
+          : 'Workflow link: default machine is unavailable',
       )])
       return
     }
@@ -571,7 +572,6 @@ export function App(props: {
   const comparisonCompilesChanged = useSignal(app.comparisonCompilesChanged)
   const editFailure = useSignal(app.editFailure)
   const solveDiagnostics = useSignal(app.solveDiagnostics)
-  const solveDiagnosticsLoading = useSignal(app.solveDiagnosticsLoading)
   const logs = useSignal(app.logs)
   const overlayPins = useSignal(app.overlayPins)
   const lenses = useSignal(app.lenses)
@@ -837,7 +837,7 @@ export function App(props: {
       if (!app.settings.get<boolean>('features.board.enabled') || entry.owner === undefined) return
       const backend = app.backends.get().find((candidate) => candidate.id === entry.owner && candidate.protocol === 'dinkster')
       if (!backend) {
-        app.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('error', 'validation', 'library.ownerGone', 'the backend this entry came from is no longer connected')])
+        app.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('error', 'validation', 'library.ownerGone', 'the machine this entry came from is no longer connected')])
         return
       }
       const stillWanted = app.beginDocumentOpen()
@@ -859,7 +859,7 @@ export function App(props: {
       return
     }
   }
-  const libraryEntryAction = (sourceId: string, entry: CollectionEntry, actionId: string, value?: string): void | Promise<boolean> => {
+  const libraryEntryAction = (sourceId: string, entry: CollectionEntry, actionId: string, value?: string): void | Promise<boolean | void> => {
     if (sourceId === 'blueprints') {
       if (entry.owner === undefined) return Promise.resolve(false)
       if (actionId === 'rename' && value !== undefined) void app.renameSavedBlueprint(entry.id, entry.owner, value)
@@ -872,12 +872,11 @@ export function App(props: {
     if (sourceId === 'workflows' && actionId === 'copy-link') {
       if (entry.owner === undefined) return
       const backend = app.backends.get().find((candidate) => candidate.id === entry.owner)
-      void copyText(formatWorkflowDeepLink({
+      return copyText(formatWorkflowDeepLink({
         projectId: activeProjectId(),
         workflowId: entry.id,
         ...(backend && backend.baseUrl !== '' ? { backendUrl: backend.baseUrl } : {}),
       }))
-      return
     }
     if (sourceId !== 'runs' || entry.owner === undefined) return
     const runId = runIdOfEntry(entry)
@@ -1522,7 +1521,7 @@ export function App(props: {
     const [menuMount, setMenuMount] = createSolidSignal<HTMLElement>()
     const reason = (): string | undefined => p.exec.status === 'error'
       ? p.exec.errors.map((error) => error.message).join(' ') || undefined : undefined
-    const copyDetails = () => { void copyText(JSON.stringify(p.exec, null, 2)) }
+    const copyDetails = () => copyText(JSON.stringify(p.exec, null, 2))
     const pin = () => {
       const tab = live()
       if (!tab) return
@@ -1892,6 +1891,7 @@ export function App(props: {
       return run?.state === 'failed' ? run.error?.message : undefined
     }
     const act = (actionId: 'resubmit' | 'open' | 'delete') => () => libraryEntryAction('runs', p.entry, actionId)
+    const [menuMount, setMenuMount] = createSolidSignal<HTMLElement>()
     const chosen = () => <ChosenRun name={known() ? runName(known()!) : p.entry.title} reason={reason()} facts={facts()}
       detailsOpen={detailsOpen()} onDetails={setDetailsOpen}
       pinned={known() !== undefined && overlayRoleOf(known()!) === 'pinned'}
@@ -1904,7 +1904,8 @@ export function App(props: {
       } : undefined}
       onRunAgain={record()?.state === 'interrupted' && record()?.sourceDocument !== undefined ? act('resubmit') : undefined}
       onOpenWorkflow={record()?.sourceDocument !== undefined ? act('open') : undefined}
-      onCopyDetails={() => { if (p.entry.diagnostics !== undefined) void copyText(p.entry.diagnostics) }}
+      menuMount={menuMount()}
+      onCopyDetails={async () => { if (p.entry.diagnostics !== undefined) await copyText(p.entry.diagnostics) }}
       onDelete={act('delete')} />
     return <div class="runs-stored-row" data-job={record()?.jobId ?? p.entry.id}>
       <div class="run-row-line">
@@ -1922,6 +1923,7 @@ export function App(props: {
         <Show when={known()?.artifact && known()}>{(execution) =>
           <ExecutionOpenButton entry={execution()} title={p.entry.title} onOpen={() => { void app.openExecutionView(execution().ref) }} />
         }</Show>
+        <Show when={p.selected()}><span class="run-row-menu" ref={setMenuMount} /></Show>
       </div>
       <Show when={p.selected()}>
         <Show when={loading()}><p role="status">{message('runs.loading')}</p></Show>
@@ -1955,7 +1957,7 @@ export function App(props: {
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
       <Show when={props.projectOpening || activeTab()}>
-        <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
+        <div data-testid="runs-scope" data-selected-id={shownRunScope()}>
           <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
             options={(['workflow', 'all'] as const).map((scope) => ({
               value: scope,
@@ -1993,7 +1995,7 @@ export function App(props: {
           <RunSection title={message('runs.section.finished')} testId="runs-finished">
             <For each={executionGroups().map((group) => group.id)}>
               {(id) => <Show when={executionGroups().find((group) => group.id === id)}>{(group) => (
-                <div class="backend-group" role="list" aria-label={group().backend?.label ?? `${id} removed backend executions`}>
+                <div class="backend-group" role="list" aria-label={group().backend?.label ?? `${id} removed machine executions`}>
                   <Show when={multiBackend() || group().backend === undefined}>
                     <h3
                       class="backend-group-title"
@@ -2002,7 +2004,7 @@ export function App(props: {
                       data-connection={id}
                       role={group().backend === undefined ? 'status' : undefined}
                     >
-                      {group().backend?.label ?? `${id} - backend removed or disconnected`}
+                      {group().backend?.label ?? `${id} - machine removed or disconnected`}
                     </h3>
                   </Show>
                   <RunList runs={group().execs.filter((execution) => !runIsPending(execution))} all={app.executionList()} />
@@ -2026,7 +2028,6 @@ export function App(props: {
   })
   // The indicator always counts the full list, regardless of the selection filter.
   const problemDiagnostics = createMemo((): readonly Diagnostic[] => {
-    if (solveDiagnosticsLoading()) return []
     boundaryStateTick()
     backendsTick()
     settingsTick()
@@ -2072,6 +2073,7 @@ export function App(props: {
         icon: problemFixIcon(fix),
         labels: problemFixLabels(fix, message),
         message: problemFixMessage(fix),
+        description: problemFixDescription(fix),
         intent: fix.offered.kind === 'import-join' && fix.state === 'offered' ? 'remove' : undefined,
         disabled: fix.state === 'storing',
         run: () => {
@@ -2111,7 +2113,8 @@ export function App(props: {
     const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')
     const tab = activeTab()
     const lines = tab === undefined ? list.map((diagnostic) => ({ kind: problemKindOf(diagnostic) }))
-      : groupNodeProblems(list, tab.store.doc, currentGraphId(tab), viewInstancePath(tab)).flatMap((group) => group.lines)
+      : groupNodeProblems(list, tab.store.doc, currentGraphId(tab), viewInstancePath(tab))
+        .flatMap((group) => group.members?.flatMap((member) => member.lines) ?? group.lines)
     const missingPackCount = new Set(importedNodes().filter((node) => node.status === 'installable').map((node) => node.pack)).size
     if (lines.length === 0 && missingPackCount === 0) return undefined
     const severity = lines.some((line) => line.kind === 'error')
@@ -2369,7 +2372,7 @@ export function App(props: {
       if (!tab || recovering()) return
       setRecovering(true)
       try {
-        const recovered = await app.recoverWorkflow(tab.id, message('shell.workflow.recovery.title', { title: tab.title }))
+        const recovered = await app.recoverWorkflow(tab.id)
         if (recovered && managedContext().kind === 'workflow') redockCurrentWindow()
       } finally {
         setRecovering(false)
@@ -2404,19 +2407,11 @@ export function App(props: {
     }
     return <div class="graph-editor-with-gallery">
       <div class="graph-editor-canvas">
-        <Show when={!sessionFailed()} fallback={
-          <ProductEmptyState tone="error" testId="workflow-session-recovery"
-            title={message('shell.workflow.recovery.failed')}
-            hint={message('shell.workflow.recovery.description')}
-            action={<ProductButton icon={Workflow} variant="primary" loading={recovering()} onClick={() => void recover()}>
-              {message('shell.workflow.recovery.action')}
-            </ProductButton>} />
-        }>
-          <Show when={empty() || nodeTablesReady()}>
-            <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
-              {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
-              />
-          </Show>
+        <Show when={empty() || nodeTablesReady()}>
+          <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
+            {...(sessionFailed() ? { stoppedSession: { pending: recovering(), onCopy: () => void recover() } } : {})}
+            {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
+            />
         </Show>
       </div>
       <Show when={empty() && !catalogSetupRequested()}>
@@ -3362,7 +3357,6 @@ export function App(props: {
     return (
       <section
         class="editor-group"
-        classList={{ focused: paneFocused() }}
         data-testid="editor-group"
         data-group-id={p.groupId}
         data-focused={paneFocused() ? 'true' : 'false'}
@@ -3505,11 +3499,16 @@ export function App(props: {
               if (isPageTab(tab) || isReadOnlyTab(tab)) return
               app.dispatchTo(tab, { command: 'workflow.setPreviews', params: { previews: mode } })
             }}
+            imageStorageFloat16={(tab) => !isPageTab(tab) && tab.store.doc.imageStorageFloat16 === true}
+            onSetImageStorageFloat16={(tab, enabled) => {
+              if (isPageTab(tab) || isReadOnlyTab(tab)) return
+              app.dispatchTo(tab, { command: 'workflow.setImageStorageFloat16', params: { enabled } })
+            }}
           />
           <Show when={multiBackend() && paneTarget()}>
             {(target) => (
               <ProductSelect
-                class="tab-target"
+                context="tab-target"
                 testId="tab-target"
                 dataAttributes={{ 'data-tooltip-label': message('shell.workflow.queueBackend') }}
                 ariaLabel={message('shell.workflow.queueBackend')}
@@ -4325,6 +4324,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       {props.chosen}
       <Show when={viewerIndex() !== undefined}>
         <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} provenance={provenance()} tabs={props.app.pages} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl}
+          videoPlayback={props.app.videoPlayback}
           videoFacts={async (digest) => {
             const backend = props.app.backendFor(props.execution.ref.connection)
             await backend?.fileFacts.ensure(digest)

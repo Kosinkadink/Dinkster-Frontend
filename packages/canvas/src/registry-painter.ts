@@ -8,7 +8,7 @@
  * layout-independent; the adapter owns pixels.
  */
 
-import { formatReadOnlyWidgetValue, formatWidgetValue, isNumberWidget, t as translate, type Json, type WidgetRegistry, type WidgetSpec, type WidgetView } from '@dinkster/core'
+import { formatReadOnlyWidgetValue, formatWidgetDisplayValue, formatWidgetValue, isNumberWidget, t as translate, type Json, type WidgetRegistry, type WidgetSpec, type WidgetView } from '@dinkster/core'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { widgetChromeRect } from './layout.js'
 import { companionWords, defaultWidgetPainter, drawsPassedValueAsEditor, fitWidgetLabel, fitSummary, fitSummaryParts, rowSummary, summaryPartsWidth, paintSummaryParts, paintCompanionValue, INACTIVE_ROW_LABEL, PARKED_EDITOR_VIEWS, paintStaleValueStrikethrough, paintValueSwatch, type CompanionSummary, type SummaryFit, type WidgetPaintArgs, type WidgetPainter } from './renderer.js'
@@ -17,10 +17,24 @@ import { fitText, measureWidth, paintCenteredText, rowLabelFloor, rowValueWidth,
 import { canvasPaintTokens } from './tokens.js'
 import { paintSeedModeIcon, paintToolboxIcon } from './icons.js'
 import type { ToolboxButton } from './toolbox.js'
-import { paintContainedImage } from './previews.js'
+import { paintContainedImage, type PreviewRect } from './previews.js'
 
 const paint = canvasPaintTokens.widget
 const TEXT_PAD = paint.textPadding
+
+function paintThumbnail(args: WidgetPaintArgs, image: CanvasImageSource, rect: PreviewRect, radius: number): void {
+  if (args.paintThumbnail !== undefined) {
+    args.paintThumbnail(image, rect, radius)
+    return
+  }
+  const { ctx } = args
+  ctx.save()
+  ctx.beginPath()
+  ctx.roundRect(rect.x, rect.y, rect.width, rect.height, radius)
+  ctx.clip()
+  paintContainedImage(ctx, image, rect)
+  ctx.restore()
+}
 
 const stringList = (value: unknown): readonly string[] | undefined =>
   Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : undefined
@@ -162,17 +176,18 @@ export function subgraphMarkRect(
 ): { readonly x: number; readonly y: number; readonly size: number } {
   const geometry = tokens.rowGeometry
   const size = paint.subgraphMark.size
+  const stepped = numeric && !row.readOnly
   // A wired text box keeps its name where it sits when typed into.
   if (companion && row.viewId !== 'core.text') {
     const field = widgetFieldBounds(width, rowHeight, numeric, row.controllerMode !== undefined, geometry)
-    const left = row.viewId === 'core.asset' && openerIconOf(row, tokens) !== undefined ? paint.opener.iconReserve : field.left
-    return { x: readOnlyReserve(row) + left + (numeric ? geometry.stepperLabelInset : paint.labelInset), y: (rowHeight - size) / 2, size }
+    const left = row.readOnly && numeric ? 0 : row.viewId === 'core.asset' && openerIconOf(row, tokens) !== undefined ? paint.opener.iconReserve : field.left
+    return { x: readOnlyReserve(row) + left + (stepped ? geometry.stepperLabelInset : paint.labelInset), y: (rowHeight - size) / 2, size }
   }
   const opener = openerIconOf(row, tokens)
   const multiline = row.viewId === 'core.text'
-  const leftControl = multiline ? 0 : opener !== undefined ? paint.opener.iconReserve : numeric ? stepperZone : 0
+  const leftControl = multiline ? 0 : opener !== undefined ? paint.opener.iconReserve : stepped ? stepperZone : 0
   return {
-    x: readOnlyReserve(row) + leftControl + (numeric && opener === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
+    x: readOnlyReserve(row) + leftControl + (stepped && opener === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
     y: multiline ? geometry.fieldInsetY + (tokens.multilineText.labelHeight - size) / 2 : (rowHeight - size) / 2,
     size,
   }
@@ -271,14 +286,14 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       const summary = compact === undefined ? undefined : {
         ...compact,
         ...(args.editorSummary?.text === undefined ? {} : { text: args.editorSummary.text }),
-        ...(numeric ? { text: formatWidgetValue(args.companion.value, row.spec) } : {}),
+        ...(numeric ? { text: formatWidgetDisplayValue(args.companion.value, row.spec) } : {}),
         ...(!row.unfolded && args.editorSummary?.thumbnails !== undefined ? { thumbnails: args.editorSummary.thumbnails } : {}),
       }
       const field = assetIcon === undefined ? widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)
         : { left: paint.opener.iconReserve, right: width - paint.opener.trailingReserve }
       const lead = labelMarkReserve(row)
       const valueLeft = paintCompanionValue(args, summary, field) ?? x + field.right
-      const labelLeft = x + field.left + lead + (numeric ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
+      const labelLeft = x + (row.readOnly && numeric ? 0 : field.left) + lead + (numeric && !row.readOnly ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
       ctx.fillStyle = tokens.colors.label
       ctx.textAlign = 'left'
       paintCenteredText(ctx, fitWidgetLabel(args, valueLeft - paint.labelValueGap - labelLeft), labelLeft, y + rowHeight / 2, tokens.fontSize)
@@ -356,12 +371,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       if (ownPicture !== undefined) {
         const { iconInset, iconSize } = paint.opener
         const top = Math.round(nameY - iconSize / 2)
-        ctx.save()
-        ctx.beginPath()
-        ctx.roundRect(x + iconInset, top, iconSize, iconSize, paint.valueThumbnail.radius)
-        ctx.clip()
-        paintContainedImage(ctx, ownPicture, { x: x + iconInset, y: top, width: iconSize, height: iconSize })
-        ctx.restore()
+        paintThumbnail(args, ownPicture, { x: x + iconInset, y: top, width: iconSize, height: iconSize }, paint.valueThumbnail.radius)
       } else {
         paintToolboxIcon(ctx, openerIcon, x + paint.opener.iconInset,
           nameY - paint.opener.iconSize / 2, paint.opener.iconSize, tokens.colors.value)
@@ -376,16 +386,13 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const automaticLayout = automaticNumberLayout(row, value, width, tokens, ctx)
     const stepperZone = automaticLayout?.stepperZone ?? geometry.stepperZone
     // The name sits as far from the opener icon as a row's mode icon from its label.
-    const leftControl = openerIcon === undefined ? (numeric ? stepperZone : 0) : paint.opener.iconReserve
+    const leftControl = openerIcon === undefined ? (numeric && !row.readOnly ? stepperZone : 0) : paint.opener.iconReserve
     const combo = (row.viewId === 'core.select' && row.spec.widgetType === 'COMBO')
       || (rowsRaisedForEditors && row.viewId === 'core.mount')
     const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric && stepperZone > 0 ? stepperZone : combo ? geometry.stepperZone : geometry.textEndInset
     const lead = labelMarkReserve(row)
     const naturalLabelWidth = args.labelHidden ? 0 : lead + (row.recordSelection !== undefined && row.recordSelection.depth > 0
       ? paint.opener.iconSize : measureWidth(ctx, row.label)) + paint.labelWidthPadding
-    const assetSummary = row.viewId === 'core.asset' && row.spec.widgetType === 'ASSET'
-      ? compactSummary(view, resolved, row.spec)
-      : undefined
     const controller = row.controllerMode !== undefined && modeIcon === undefined
       ? controllerChipRect(width, rowHeight, geometry)
       : undefined
@@ -398,12 +405,12 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     // The mode icon always shows; the label and value share the rest of the row.
     const modeIconSize = paint.modeIconSize
     const modeIconReserve = modeIcon === undefined ? 0 : paint.modeIconLead + modeIconSize + paint.modeIconGap
-    // Empty editor rows and valueless openers keep their label whole while
-    // it fits; what they ask for takes what is left and is cut first.
-    const labelFirst = combo || (args.editorSummary?.placeholder ?? (row.viewId !== 'core.asset' && RAISED_ROW_ICONS[row.viewId] === undefined
+    // Numbers, file rows, empty editors and valueless openers keep their label whole
+    // while it fits; the value takes what is left and is cut first.
+    const labelFirst = numeric || combo || row.viewId === 'core.asset' || (args.editorSummary?.placeholder ?? (RAISED_ROW_ICONS[row.viewId] === undefined
       ? undefined
-      : (assetSummary ?? compactSummary(view, resolved, row.spec))?.labelFirst)) === true
-    const nameInset = numeric && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset
+      : compactSummary(view, resolved, row.spec)?.labelFirst)) === true
+    const nameInset = numeric && !row.readOnly && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset
     const labelLeft = x + lead + leftControl + nameInset
     const nameWidth = args.labelHidden ? 0 : Math.ceil(measureWidth(ctx, row.label))
     const nameFloor = args.labelHidden ? 0 : rowLabelFloor(ctx, row.label)
@@ -427,7 +434,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       }
       paintCenteredText(ctx,
         fitWidgetLabel(args, multiline ? width - lead - paint.labelClipPadding - multilineWordReserve : labelRight - labelLeft),
-        x + lead + (multiline ? 0 : leftControl) + (numeric && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
+        x + lead + (multiline ? 0 : leftControl) + nameInset,
         multiline ? chrome.y + multilineLabelHeight / 2 : nameY,
         tokens.fontSize,
       )
@@ -640,7 +647,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               : undefined
             // An empty text or opener cut to fewer than three letters
             // before its ellipsis is not drawn at all.
-            const text = items === undefined && (style['placeholder'] === true || labelFirst) && fitted !== line
+            const text = automaticLayout !== undefined && marked && fitted !== line ? ''
+              : items === undefined && (style['placeholder'] === true || (labelFirst && row.viewId !== 'core.asset')) && fitted !== line
               && fitted.slice(0, -'...'.length).replace(/\s/g, '').length < 3 ? '' : fitted
             // A folded curve's count sits beside its square, in the middle of the row.
             const centered = sketch !== undefined && style['role'] === 'widgetValue'
@@ -679,7 +687,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               if ((centered || Math.abs(textY - nameY) < tokens.fontSize) && (text.length > 0 || iconReserve > 0 || drawnWidth > 0)) {
                 labelRight = Math.min(labelRight, (alignRight ? (partsLeft ?? textX - drawnWidth) - drawnReserve : textX - before) - paint.labelValueGap)
               }
-              if (parts !== undefined) paintSummaryParts(ctx, parts, textX, textY, tokens)
+              if (parts !== undefined) paintSummaryParts(ctx, parts, textX, textY, tokens, args.paintThumbnail)
               else if (partsLeft === undefined) paintCenteredText(ctx, text, textX, textY, tokens.fontSize)
               if (centered && sketchStyle !== undefined) {
                 sketchLeft = textX - measureWidth(ctx, text) - sketchGap - sketch.size
@@ -699,12 +707,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
                 const { size, radius, gap } = paint.valueThumbnail
                 const left = Math.round(textX - measureWidth(ctx, text) - gap - size)
                 const top = Math.round(textY - size / 2)
-                ctx.save()
-                ctx.beginPath()
-                ctx.roundRect(left, top, size, size, radius)
-                ctx.clip()
-                paintContainedImage(ctx, thumbnail, { x: left, y: top, width: size, height: size })
-                ctx.restore()
+                paintThumbnail(args, thumbnail, { x: left, y: top, width: size, height: size }, radius)
               }
               if (swatch !== undefined) {
                 paintValueSwatch(ctx, swatch, textX - measureWidth(ctx, text) - paint.valueSwatch.gap - paint.valueSwatch.size,

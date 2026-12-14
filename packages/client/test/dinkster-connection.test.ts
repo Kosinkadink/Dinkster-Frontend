@@ -2817,7 +2817,7 @@ describe('submit', () => {
     ] })
   })
 
-  it('POSTs the converted graph with explicit targets and client-owned job id', async () => {
+  it.each([undefined, true, false])('POSTs the converted graph and snapshot storage choice %s', async (imageStorageFloat16) => {
     const { conn, requests } = submitHarness(
       (url, init) =>
         nodesRoute(url) ??
@@ -2826,12 +2826,17 @@ describe('submit', () => {
           : undefined),
     )
     await conn.fetchSchemas()
-    const result = await conn.submit(chainArtifact())
+    const artifact = chainArtifact()
+    const result = await conn.submit({
+      ...artifact,
+      snapshot: { ...artifact.snapshot, ...(imageStorageFloat16 === undefined ? {} : { imageStorageFloat16 }) },
+    })
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error('unreachable')
     expect(result.execution).toEqual(ref('job-fixed'))
     const post = requests.find((r) => r.init?.method === 'POST')!
     const body = JSON.parse(post.init!.body as string) as Record<string, unknown>
+    expect(body['imageStorageFloat16']).toBe(imageStorageFloat16 === true)
     expect(body['clientId']).toBe('cid')
     expect(body['jobId']).toBe('job-fixed')
     expect(body['targets']).toEqual(['n1'])
@@ -4377,16 +4382,26 @@ describe('workflow library wire', () => {
   it.each(['named', 'media'] as const)('%s upload preserves the project destination and collision-safe server reference', async (route) => {
     const body = new File(['different bytes'], 'proof.png', { type: 'image/png' })
     const asset = { ...MEDIA_ASSET, name: 'proof (2).png', size: 19, virtualPath: 'mounts/imports/plates/scene A/proof (2).png' }
-    const { conn, requests } = submitHarness(() => jsonResponse(201, {
-      digest: DIGEST, asset: { ...asset, hostPath: '/private/not-an-asset-field' }, kind: 'media/image',
-    }), 'project-b')
+    let uploaded = false
+    const { conn, requests } = submitHarness((url) => {
+      if (new URL(url).pathname === '/api/mounts') return jsonResponse(200, {
+        mounts: [{ id: 'imports', mode: 'readwrite', state: 'ready', entryCount: uploaded ? 1 : 0,
+          kinds: uploaded ? ['media/image'] : [] }],
+      })
+      uploaded = true
+      return jsonResponse(201, {
+        digest: DIGEST, asset: { ...asset, hostPath: '/private/not-an-asset-field' }, kind: 'media/image',
+      })
+    }, 'project-b')
+    expect((await conn.listMounts())[0]?.kinds).toEqual([])
     const controller = new AbortController()
     const options = { scope: 'team', name: body.name, mount: 'imports', folder: 'plates/scene A', signal: controller.signal }
     const result = route === 'named'
       ? await conn.uploadNamedAsset(body, options)
       : await conn.uploadMediaAsset(body, { ...options, kind: 'media/image' })
     expect(result).toEqual(asset)
-    const request = requests[0]!
+    expect((await conn.listMounts())[0]?.kinds).toEqual(['media/image'])
+    const request = requests.find((request) => request.init?.method === 'POST')!
     const url = new URL(request.url)
     expect(url.pathname).toBe(route === 'named' ? '/api/assets' : '/api/assets/media')
     expect(Object.fromEntries(url.searchParams)).toEqual({
@@ -4625,7 +4640,7 @@ describe('workflow library wire', () => {
     await expect(conn.accountProjects()).rejects.toThrow('Malformed account project choices')
   })
 
-  it.each([undefined, null, { issuer: 'https://identity.test', id: '48bb018e-5b17-4e68-bd81-c6412c4bcd72' }])('preserves explicit account links and older missing fields in project reads (%j)', async (accountProject) => {
+  it.each([undefined, null, { issuer: 'https://identity.test', id: '48bb018e-5b17-4e68-bd81-c6412c4bcd72' }, { issuer: 'https://identity.test', id: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', displayName: 'Remembered studio' }])('preserves explicit account links and older missing fields in project reads (%j)', async (accountProject) => {
     const project = { id: 'p-film', name: 'Film', created: '2026-11-18T12:34:56Z', revision: 7, deleted: false, ...(accountProject === undefined ? {} : { accountProject }) }
     const { conn } = submitHarness(() => jsonResponse(200, { project }))
     expect(await conn.getProject('p-film')).toEqual(project)

@@ -10,6 +10,7 @@
  */
 
 import { createMemo, createSignal, onCleanup, Show, type Component, type JSX } from 'solid-js'
+import type { LocalEditRequest } from './button-presses.js'
 import {
   asNodeId,
   asPortId,
@@ -38,7 +39,7 @@ import type { AppState, Tab } from './app-state.js'
 import { isReadOnlyTab } from './editors.js'
 import { RequestFailure } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
-import { ModalSurface } from './ModalSurface.js'
+import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { ProductNotice } from './ProductForm.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { HostUiProviderHost } from './host-ui.js'
@@ -94,7 +95,7 @@ export type EditorTarget =
       readonly commit: (value: Json) => void
       readonly cancel: () => void
       /** A Pick's lookup list that is not ready; Try again asks the lookup again. */
-      readonly list?: { readonly state: 'stale' | 'failed' | 'paused'; readonly retry?: () => void }
+      readonly list?: LocalEditRequest['list']
     }
 
 /**
@@ -118,7 +119,7 @@ export interface RowLookups {
     readonly looked: Readonly<Partial<Record<LookedWidgetField, LookedState>>>
   } | undefined
   /** Refresh or Try again for one field: asks its call again. Nothing is stored. */
-  readonly refresh: (field: LookedWidgetField) => void
+  readonly refresh: (field: LookedWidgetField) => void | Promise<void>
 }
 
 export interface WidgetEditorState {
@@ -140,6 +141,8 @@ export interface WidgetEditorState {
   readonly viewId?: string
   /** Row contract for raw fallback, or the anticipated contract of an options edit. */
   anchorSpec?: WidgetSpec
+  /** A source-backed draft checks its own inputs rather than unrelated document revisions. */
+  contentCurrent?: () => boolean
   /**
    * The input's declared schema TypeExpr (widget rows carry it; value
    * sources declare none). ASSET editors gate multi-select on it per the
@@ -167,6 +170,8 @@ export interface WidgetEditorState {
     readonly look: 'original' | 'flat-title'
     readonly nodeTop: number
     readonly nodeBottom: number
+    readonly nodeLeft?: number
+    readonly nodeRight?: number
     readonly sideEdges?: { readonly left: boolean; readonly right: boolean }
     readonly help?: string
     /** Deeper record choices edit the root selection and have no default of their own. */
@@ -188,7 +193,7 @@ export interface WidgetEditorState {
      */
     readonly automatic?: () => AutomaticState
     /** Ask the current automatic lookup again without storing a value. */
-    readonly retryAutomatic?: () => void
+    readonly retryAutomatic?: () => void | Promise<void>
     /** Where a click opened a text row, in client coordinates. */
     readonly caret?: { readonly x: number; readonly y: number }
     /** Draw the row while its editor shows a popover; false restores the in-row editor. */
@@ -362,6 +367,8 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       : undefined
     const refused = () => ['string', 'number', 'boolean'].includes(typeof value)
       ? message('widgetEditor.changeRefused', { field: ed.label, value: String(value) }) : message('workflow.editRefused')
+    const focused = document.activeElement instanceof HTMLElement && document.activeElement.closest('.widget-commit-content')
+      ? document.activeElement : undefined
     setCommitPending(true)
     setCommitError(undefined)
     try {
@@ -386,6 +393,8 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
     } finally {
       if (live) {
         setCommitPending(false)
+        // Inert clears focus while saving; restore it only if no other control took it.
+        if (focused?.isConnected && document.activeElement === document.body) focused.focus()
         if (commitError() && popoverEl) popoverEl.scrollTop = 0
       }
     }
@@ -474,7 +483,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
   const HostUiEditor = () => (
     <div
       ref={bindHostUiPopover}
-      class="widget-editor floating-surface widget-editor-popover widget-editor-host-ui"
+      class="widget-editor floating-surface widget-editor-popover"
       data-testid="widget-editor"
       data-editor-target={ed.target.kind}
       data-editor-mode={ed.spec?.widgetType ?? 'raw'}

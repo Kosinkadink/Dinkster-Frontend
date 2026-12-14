@@ -28,6 +28,7 @@ import { useSignal } from './solid-adapter.js'
 import { RemoteTemplateCatalog } from './template-catalog.js'
 import { workflowModelOccurrences } from './workflow-asset-locations.js'
 import { pageLoadFailure } from './request-failure.js'
+import { ProductEmptyState } from './ProductSurfaces.js'
 import Square from 'lucide-solid/icons/square'
 
 const makes = ['image', 'video', 'audio', '3d', 'tool'] as const
@@ -367,7 +368,9 @@ export function TemplatesPage(props: {
       onOpen={(id) => { void open(id) }}
       drawing={drawing}
       loadingLabel={message('templateGallery.loading')}
-      empty={message(entries().length === 0 ? 'templatesPage.empty' : 'templatesPage.noMatches')}
+      empty={entries().length === 0
+        ? <ProductEmptyState title={message('templatesPage.empty')} />
+        : message('templatesPage.noMatches')}
     >
       <Show when={current()}>
         {(entry) => <ProductTemplateDetail
@@ -392,8 +395,8 @@ export function TemplatesPage(props: {
               size: model.size === undefined ? undefined : formatByteSize(model.size) })),
           }}
           facts={[
-            { label: message('templatesPage.pack'), value: backend()?.registry.get()?.packs?.get(ref(entry()).template.pack)?.displayName ?? ref(entry()).template.pack },
-            { label: message('templatesPage.from'), value: message(ref(entry()).kind === 'remote' ? 'templateGallery.source.remote' : 'templateGallery.source.builtIn') },
+            { label: message('templatesPage.pack'), value: ref(entry()).packDisplayName ?? ref(entry()).template.pack },
+            { label: message('templatesPage.from'), value: message(ref(entry()).kind === 'remote' ? 'templateGallery.source.remote' : 'templateGallery.source.installed') },
           ]}
           actions={<>
             <span class="templates-page-folder-status">
@@ -423,6 +426,7 @@ export function TemplatesPage(props: {
             </span>
             <Show when={folders().page.error()}>{(problem) =>
               <ProductInlineProblem message={problem().message}
+                retryPending={folders().page.pending()}
                 onRetry={(problem() as PageLoadError).retryable ? () => { void folders().page.load(folders().read) } : undefined} />
             }</Show>
             </Show>

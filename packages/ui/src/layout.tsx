@@ -108,9 +108,9 @@ export function ProductAuthCard(props: {
   )
 }
 
-export function ProductPanel(props: { fill?: 'quiet'; children: JSX.Element }) {
+export function ProductPanel(props: { fill?: 'quiet'; fit?: 'message' | undefined; children: JSX.Element }) {
   return (
-    <div class="dinkster-panel" data-fill={props.fill}>
+    <div class="dinkster-panel" data-fill={props.fill} data-fit={props.fit}>
       {props.children}
     </div>
   )
@@ -631,7 +631,7 @@ export function ProductSection(props: {
 
 export function ProductList(props: {
   label: string
-  variant?: 'plain' | 'grouped'
+  variant?: 'plain' | 'grouped' | 'cards'
   children: JSX.Element
 }) {
   return (
@@ -644,6 +644,8 @@ export function ProductList(props: {
 export function ProductListRow(props: {
   title: JSX.Element
   description?: JSX.Element
+  /** Keeps description controls outside the row's activation or fold button. */
+  descriptionOutsideAction?: boolean
   leading?: JSX.Element
   trailing?: JSX.Element
   action?: JSX.Element
@@ -668,7 +670,7 @@ export function ProductListRow(props: {
     {props.leading}
     <span class="dinkster-row-copy">
       <span>{props.title}</span>
-      <Show when={props.description}>
+      <Show when={!props.descriptionOutsideAction && props.description}>
         {(description) => <span class="dinkster-metadata">{description()}</span>}
       </Show>
     </span>
@@ -693,6 +695,9 @@ export function ProductListRow(props: {
         </Show>
         <Show when={props.action}>{(action) => <div class="dinkster-row-action">{action()}</div>}</Show>
       </div>
+      <Show when={props.descriptionOutsideAction && props.description}>
+        {(description) => <div class="dinkster-row-description dinkster-metadata">{description()}</div>}
+      </Show>
       <Show when={props.status}>{(status) => <div class="dinkster-row-status">{status()}</div>}</Show>
       <Show when={expandable()}>
         <div id={detailsId} class="dinkster-row-details" hidden={!props.expanded}>
@@ -711,39 +716,32 @@ export function ProductTable<T>(props: {
 }) {
   let scroll!: HTMLDivElement
   return (
-    <>
-    <div
-      ref={scroll}
-      class="dinkster-table-scroll"
-      data-variant={props.variant}
-      role="region"
-      aria-label={props.label}
-      tabindex="0"
-    >
-      <table class="dinkster-table">
-        <caption class="dinkster-visually-hidden">{props.label}</caption>
-        <thead>
-          <tr>
-            <For each={props.columns}>
-              {(column) => <th scope="col">{column.label}</th>}
+    <div class="dinkster-table-scroll dinkster-scroll-frame" data-variant={props.variant}>
+      <div ref={scroll} class="dinkster-scroll-viewport" role="region" aria-label={props.label} tabindex="0">
+        <table class="dinkster-table">
+          <caption class="dinkster-visually-hidden">{props.label}</caption>
+          <thead>
+            <tr>
+              <For each={props.columns}>
+                {(column) => <th scope="col">{column.label}</th>}
+              </For>
+            </tr>
+          </thead>
+          <tbody>
+            <For each={props.rows}>
+              {(row) => (
+                <tr>
+                  <For each={props.columns}>
+                    {(column) => <td data-label={props.variant === 'quiet' ? column.label : undefined}>{column.cell(row)}</td>}
+                  </For>
+                </tr>
+              )}
             </For>
-          </tr>
-        </thead>
-        <tbody>
-          <For each={props.rows}>
-            {(row) => (
-              <tr>
-                <For each={props.columns}>
-                  {(column) => <td data-label={props.variant === 'quiet' ? column.label : undefined}>{column.cell(row)}</td>}
-                </For>
-              </tr>
-            )}
-          </For>
-        </tbody>
-      </table>
+          </tbody>
+        </table>
+      </div>
+      <ProductScrollbar target={() => scroll} outside />
     </div>
-    <ProductScrollbar target={() => scroll} />
-    </>
   )
 }
 
@@ -764,11 +762,16 @@ export function ProductDialogEmptyState(props: {
   )
 }
 
-export function ProductLoading(props: { label: string }) {
+export function ProductLoading(props: { label: string; presentation?: 'value' }) {
+  const label = () => `${props.label.trim().replace(/(?:\.{3}|\u2026)$/, '')}...`
   return (
-    <div class="dinkster-actions" role="status">
-      <span class="dinkster-spinner" aria-hidden="true" />
-      <span>{props.label}</span>
-    </div>
+    <Show when={props.presentation !== 'value'} fallback={
+      <span class="dinkster-description" role="status">{label()}</span>
+    }>
+      <div class="dinkster-loading" role="status">
+        <span class="dinkster-spinner" aria-hidden="true" />
+        <span>{label()}</span>
+      </div>
+    </Show>
   )
 }

@@ -12,6 +12,7 @@
 
 import {
   companionText,
+  CONVERSION_REVIEW_BADGE,
   DEPRECATED_BADGE,
   EXECUTION_BLOCKED_BADGE,
   executionExpandedBadge,
@@ -47,7 +48,6 @@ import {
   boundaryItems,
   buildGraphConnectivity,
   companionSourceOf,
-  combineListCountFacts,
   diag,
   deriveGlslMirrorBindings,
   deriveMirrorEstimates,
@@ -57,6 +57,7 @@ import {
   formatReadOnlyValue,
   isDeprecated,
   isMathExpressionGrammar,
+  noteWork,
   outputsOf,
   parseListTypeId,
   parseDinksterRuntimePath,
@@ -79,7 +80,6 @@ import {
   type RegionOutputMetadata,
   type NodeProgress,
   type NodeSchema,
-  type OccurrenceListCountEstimate,
   type NodeDecoration,
   type NodeDecorationContribution,
   type TypeDisplayNames,
@@ -90,8 +90,8 @@ import {
 } from '@dinkster/core'
 import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, type ExecutionState } from '@dinkster/client'
 import { pictureDescriptorFacts } from './video-frames.js'
-import { mediaBeforeRun, type MediaBeforeRun } from './media-before-run.js'
-import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
+import { mediaBeforeRun, mediaPassThroughOf, type MediaBeforeRun } from './media-before-run.js'
+import { deriveCompanions, liveExactnessFor, recordedProducerDisplay, type LiveRecipe } from './companion-display.js'
 import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { projectExecutionNodeStates, projectRegionIterationLabels, regionRuntimeIdForNode } from './execution-projection.js'
 import { cancelledIterationMessage, iterationForView, selectedRegionIteration } from './region-iteration.js'
@@ -115,7 +115,7 @@ import { problemBoxRows, runtimeProblemBoxLines } from './problem-box.js'
 import type { ExecutedImage, ExecutedImageBatch } from './executed-image-inventory.js'
 
 const controllerSensitiveFor = (
-  artifact: NonNullable<ExecutionState['artifact']>,
+  artifact: Pick<LiveRecipe, 'prompt' | 'provenance' | 'snapshot'>,
   resolveSchema: ((type: string) => NodeSchema | undefined) | undefined,
 ) => {
   const controlled = new Set(Object.entries(artifact.provenance.toSource).flatMap(([runtimeId, key]) => {
@@ -225,55 +225,6 @@ function eachRecordedAutomaticRow(
       if (found !== undefined) visit(node, row, found.record)
     }
   }
-}
-
-/** Pruned producers have no summaries; their decisions need an unchanged execution document. */
-export function lastRunListCountChoices(
-  live: CompileArtifact | undefined,
-  execution: Pick<ExecutionState, 'artifact' | 'ref'> | undefined,
-): CompileArtifact['listCountChoices'] {
-  const ran = execution?.artifact
-  if (live === undefined || ran === undefined || execution === undefined ||
-      live.connection !== execution.ref.connection || ran.connection !== execution.ref.connection ||
-      live.snapshot.lineage !== ran.snapshot.lineage || live.schemaHash !== ran.schemaHash ||
-      live.semanticHash !== ran.semanticHash) return undefined
-  return ran.listCountChoices
-}
-
-/** Held output summaries remain estimates, and only for an unchanged producer recipe. */
-export function lastRunListCounts(
-  live: CompileArtifact | undefined,
-  execution: Pick<ExecutionState, 'artifact' | 'ref' | 'nodes'> | undefined,
-): Readonly<Record<string, Readonly<Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>>>> | undefined {
-  const ran = execution?.artifact
-  if (live === undefined || ran === undefined || execution === undefined ||
-      live.connection !== execution.ref.connection || ran.connection !== execution.ref.connection ||
-      live.snapshot.lineage !== ran.snapshot.lineage) return undefined
-  const current = liveExactnessFor(live, ran)
-  if (current === undefined) return undefined
-  const result: Record<string, Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>> = {}
-  for (const [key, ids] of Object.entries(ran.provenance.fromSource)) {
-    if (!ids.every((id) => current(id) && live.provenance.fromSource[key]?.includes(id))) continue
-    const ports = new Set(ids.flatMap((id) => {
-      const aliases = Object.entries(ran.provenance.outputAliases?.[id] ?? {})
-      return [...aliases.map(([port]) => port), ...Object.keys(execution.nodes[id]?.outputs ?? {})
-        .filter((output) => !aliases.some(([, runtime]) => runtime === output))]
-    }))
-    for (const port of ports) {
-      const fact = combineListCountFacts(ids.map((id) => {
-        const progress = execution.nodes[id]
-        if (progress?.state !== 'done' && progress?.state !== 'cached') return undefined
-        const output = ran.provenance.outputAliases?.[id]?.[port] ?? port
-        const summary = progress.outputs?.[output]
-        const count = summary?.length
-        return summary === undefined || parseListTypeId(summary.typeId) === undefined || count === undefined ||
-            !Number.isSafeInteger(count) || count < 0 ? undefined
-          : { kind: 'estimate', count, sources: ['last-run'] }
-      }))
-      if (fact?.kind === 'estimate') (result[key] ??= {})[port] = fact
-    }
-  }
-  return result
 }
 
 /**
@@ -400,7 +351,7 @@ export function withRecordedAutomaticValues(
 export function retainProvenExecution(
   current: ExecutionState,
   executions: readonly ExecutionState[],
-  live: NonNullable<ExecutionState['artifact']> | undefined,
+  live: LiveRecipe | undefined,
   instancePath: readonly string[] | undefined,
   resolveSchema?: ((type: string) => NodeSchema | undefined) | undefined,
 ): RetainedExecutionView {
@@ -414,7 +365,7 @@ export function retainProvenExecution(
   const outputs = { ...current.outputs }
   const previews = { ...current.previews }
   const artifacts = [...current.artifacts]
-  const idsFor = (artifact: NonNullable<ExecutionState['artifact']>) => {
+  const idsFor = (artifact: Pick<LiveRecipe, 'prompt' | 'provenance'>) => {
     const occurrences = occurrencesForView({
       instancePath,
       runtimeIds: Object.keys(artifact.prompt),
@@ -686,10 +637,11 @@ export interface SelectedInputPreview {
 export function selectedPreviewAssetForNode(
   node: Scene['nodes'][number],
   previewRendererFor: WidgetRegistry['previewRendererFor'],
+  values: Readonly<Record<string, Json>> = node.node.values,
 ): SelectedPreviewAsset | undefined {
   if (node.layout === undefined) return undefined
   return selectedPreviewAssetForRows(
-    node.node.values,
+    values,
     node.layout.rows.flatMap((row) => row.kind === 'widget'
       ? [{ widgetType: row.spec.widgetType, valueKey: row.valueKey }]
       : []),
@@ -697,7 +649,7 @@ export function selectedPreviewAssetForNode(
   )
 }
 
-/** First supported output representation satisfied by this node's stored state. */
+/** First supported output representation satisfied by this node's effective values. */
 export function representedPreviewAssetForNode(
   node: Scene['nodes'][number],
   schema: NodeSchema,
@@ -705,6 +657,7 @@ export function representedPreviewAssetForNode(
   graph?: GraphDef,
   resolveSchema?: (type: string) => NodeSchema | undefined,
   mediaOutputs?: ReadonlyMap<string, MediaBeforeRun>,
+  values: Readonly<Record<string, Json>> = node.node.values,
 ): SelectedPreviewAsset | undefined {
   if (node.layout === undefined) return undefined
   if (graph !== undefined && resolveSchema !== undefined && node.elaborated !== undefined) {
@@ -727,7 +680,7 @@ export function representedPreviewAssetForNode(
       return selected !== undefined && values.includes(selected)
     })) continue
     const selected = selectedPreviewAssetForRows(
-      node.node.values,
+      values,
       node.layout.rows.flatMap((row) =>
         row.kind === 'widget' && row.inputId === represents.input
           ? [{ widgetType: row.spec.widgetType, valueKey: row.valueKey }]
@@ -1092,7 +1045,7 @@ export function deriveSceneOverlays(args: {
   const runLogsByNode = new Map<string, ExecutionLogEntry[]>()
   if (exec !== undefined) {
     for (const entry of exec.logs) {
-      if (entry.runtimeNodeId === undefined) continue
+      if (entry.runtimeNodeId === undefined || (entry.level === 'info' && entry.logOnly === true)) continue
       const sceneNodeId = sceneNodeOfRuntime.get(entry.runtimeNodeId)
       if (sceneNodeId === undefined) continue
       const list = runLogsByNode.get(sceneNodeId)
@@ -1389,7 +1342,10 @@ export function deriveSceneOverlays(args: {
       const occurrences = defId === undefined || subgraphOccurrences === undefined ? 1 : subgraphOccurrences.get(defId) ?? 0
       list.push(subgraphBadge(occurrences))
     }
-    else if (args.reviewReplacements === true && (args.replacementNodes?.has(n.id) || s !== undefined && isDeprecated(s))) list.push(DEPRECATED_BADGE)
+    else if (args.reviewReplacements === true) {
+      if (args.replacementNodes?.has(n.id)) list.push(CONVERSION_REVIEW_BADGE)
+      else if (s !== undefined && isDeprecated(s)) list.push(DEPRECATED_BADGE)
+    }
     const iterationLabel = regionIterationLabels[n.id]
     if (iterationLabel !== undefined && exec !== undefined) {
       const runtimeId = regionRuntimeIdForNode(n, {
@@ -1411,6 +1367,7 @@ export function deriveSceneOverlays(args: {
   // resolve kicks decodes for
   // misses (the host's preview tick re-derives when one lands).
   const previews: Record<string, NodePreview> = {}
+  const pendingCompanionPreviews = new Set<string>()
   const previewSources: Record<string, PreviewSource> = {}
   const executedImages: Record<string, ExecutedImagePreview> = {}
   const selectedInputPreviews: Record<string, SelectedInputPreview> = {}
@@ -1468,6 +1425,9 @@ export function deriveSceneOverlays(args: {
     return source !== undefined && args.exactProducer?.(source) === true
   }
   const noMedia: { outputs: ReadonlyMap<string, MediaBeforeRun>; input?: MediaBeforeRun } = { outputs: new Map() }
+  noteWork('wiringIndexes')
+  const wiredInputs = new Set((scene.links ?? []).flatMap((link) =>
+    link.to.kind === 'port' ? [`${link.to.node}\u0000${link.to.port}`] : []))
   for (const n of scene.nodes) {
     const iteration = exec === undefined || args.iterationSelections === undefined || exec.status === 'queued' || exec.status === 'running'
       ? undefined : iterationForView(exec, n.source?.instancePath ?? instancePath ?? [], args.iterationSelections)
@@ -1500,9 +1460,25 @@ export function deriveSceneOverlays(args: {
     }
     const schema = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
     const anyKindInput = schema === undefined || anyKindPreviewOutput(schema) === undefined ? undefined : anyKindPreviewInput(schema)
+    const editor = n.elaborated?.items.find((item): item is ElaboratedEditor => item.kind === 'editor' &&
+      item.inactiveOption !== true && mediaPassThroughOf(item.widget.widgetType) !== undefined)
+    const previewInput = editor === undefined ? anyKindInput
+      : editor.parts.reads[mediaPassThroughOf(editor.widget.widgetType)!.source]
+    const wired = previewInput !== undefined && wiredInputs.has(`${n.id}\u0000${previewInput}`)
     const media = viewedSnapshot.media?.get(n.id) ?? noMedia
+    const sources = derived.sources.get(n.id)
+    // The file row and its picture use the same resolved source. An unknown
+    // wire must not revive the dormant file kept for when it is disconnected.
+    const previewValues = sources === undefined ? n.node.values : {
+      ...n.node.values,
+      ...Object.fromEntries([...sources].map(([id, source]) => {
+        const display = derived.companions[n.id]?.[id]
+        return [id, source.kind === 'literal' ? parseTypedLiteralWire(source.value)?.value ?? source.value
+          : display?.stale === true ? null : display?.value ?? null]
+      })),
+    }
     const representedAsset = schema !== undefined && !args.frozen && mirrorsOn
-      ? representedPreviewAssetForNode(n, schema, args.previewRendererFor, args.def, args.resolveSchema, media.outputs) ?? (anyKindInput === undefined || n.isSubgraph || args.def === undefined || args.resolveSchema === undefined
+      ? representedPreviewAssetForNode(n, schema, args.previewRendererFor, args.def, args.resolveSchema, media.outputs, previewValues) ?? (anyKindInput === undefined || n.isSubgraph || args.def === undefined || args.resolveSchema === undefined
         ? undefined
         : chosenUpstreamAsset(args.def, n.id, anyKindInput, args.resolveSchema, args.previewRendererFor, undefined, media))
       : undefined
@@ -1520,13 +1496,21 @@ export function deriveSceneOverlays(args: {
       ...(args.retainedRuntimeIds === undefined ? {} : { retainedRuntimeIds: args.retainedRuntimeIds }),
       companionSources: derived.sources,
       values: args.values,
-      selectedAsset: mirrorsOn && viewedSnapshot.pending ? undefined
-        : representedAsset ?? selectedPreviewAssetForNode(n, args.previewRendererFor),
+      // An edit anywhere makes the answer pending. Until the new one arrives every node keeps
+      // what it showed under the last answer; nodes show nothing only before the first answer.
+      selectedAsset: mirrorsOn && viewedSnapshot.pending && viewedSnapshot.media === undefined ? undefined
+        : representedAsset ?? selectedPreviewAssetForNode(n, args.previewRendererFor, previewValues),
       loader: args.loader,
       ...(args.typeDisplayNames === undefined ? {} : { typeDisplayNames: args.typeDisplayNames }),
       outputKey: `${args.outputPreviewKeyPrefix ?? ''}\u0000${exec?.key ?? 'none'}\u0000${gid}\u0000${JSON.stringify(instancePath ?? [])}\u0000${n.id}`,
       ...(args.outputPreviewIndex === undefined ? {} : { outputIndex: args.outputPreviewIndex }),
     })
+    if (mirrorsOn && viewedSnapshot.pending && !args.frozen && n.previewCapable && surface.preview === undefined &&
+        (previewInput === undefined || wired)) {
+      previews[n.id] = { status: 'loading' }
+      pendingCompanionPreviews.add(n.id)
+      continue
+    }
     if (anyKindInput !== undefined && (surface.preview === undefined ||
         surface.preview.state === 'cached' && !args.frozen && exec?.status !== 'queued' && exec?.status !== 'running')) {
       // Before a value arrives the node says what is missing, or shows what
@@ -1536,7 +1520,6 @@ export function deriveSceneOverlays(args: {
       const known = regions !== undefined
         ? heldRegionsPreview(regions, regionsBackground(args.def!, n.id, args.resolveSchema!, args.previewRendererFor, args.loader))
         : estimatedValuePreview(estimates?.get(n.id)?.outputs[anyKindPreviewOutput(schema!)!])
-      const wired = scene.links.some((link) => link.to.kind === 'port' && link.to.node === n.id && link.to.port === anyKindInput)
       if (known !== undefined || surface.preview === undefined) {
         previews[n.id] = known ?? waitingValuePreview(wired)
         continue
@@ -1635,7 +1618,7 @@ export function deriveSceneOverlays(args: {
       if (n === undefined) continue
       if (n.isSubgraph) continue
       const existing = previews[n.id]
-      if (existing !== undefined && existing.state !== 'cached') continue
+      if (existing !== undefined && existing.state !== 'cached' && !pendingCompanionPreviews.has(n.id)) continue
       const binding = bindings.get(n.id)
       if (binding === undefined || binding.images.length !== 1) continue
       const driverNode = binding.images[0]!.driver.node

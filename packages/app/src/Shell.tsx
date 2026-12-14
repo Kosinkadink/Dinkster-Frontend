@@ -16,7 +16,7 @@
  * frame in.
  */
 import { createSignal, onCleanup, onMount, Show, type Accessor, type JSX } from 'solid-js'
-import { asConnectionId } from '@dinkster/core'
+import { asConnectionId, DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
 import { DinksterConnection, RequestFailure, requestFetch, requestFailure, requestFailureReason } from '@dinkster/client'
 import { activeProjectId, clearProjectBrowserState } from './projects.js'
 import { ProductToast } from '@dinkster/ui'
@@ -52,6 +52,8 @@ export interface ProjectOpening {
   readonly reason?: string
   /** The failed row's text, such as "Nightly did not start". */
   readonly failed?: string
+  /** Confirmed installation facts require an editor update before another check. */
+  readonly requiresEditorUpdate?: boolean
   readonly showLog?: boolean
 }
 
@@ -84,10 +86,14 @@ export type MountEditor = (projectId: string, host: HTMLElement, shell: ShellNav
 const reducedMotion = (): boolean => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 const nameOf = (installation: ShellInstallation): string =>
-  installation.name ?? installation.folderName ?? installation.root?.split(/[\\/]/).filter(Boolean).pop() ?? ''
+  installation.name ?? installation.folderName ??
+  installation.root?.split(/[\\/]/).filter(Boolean).pop() ??
+  ''
 const sameInstallation = (a: ProjectInstallation | undefined, b: ProjectInstallation): boolean =>
-  a !== undefined && (a.locator !== undefined && b.locator !== undefined
-    ? a.locator === b.locator : a.root !== undefined && a.root === b.root) && a.engine === b.engine
+  a !== undefined &&
+  (a.locator !== undefined && b.locator !== undefined
+    ? a.locator === b.locator
+    : a.root !== undefined && a.root === b.root) && a.engine === b.engine
 const detailOf = (error: unknown): string => requestFailureReason(error) ?? ''
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 /** Records that a project opened; a failure never touches the open. Survives leaving the page. */
@@ -112,12 +118,17 @@ export function Shell(props: {
   readonly navigate?: (url: string) => void
 }): JSX.Element {
   const message = useAppMessage()
+  const loadedInstallation = props.home.installationFrontend !== undefined &&
+    new URL(props.home.installationFrontend).origin === location.origin ? props.home.open : undefined
   let alive = true
   let registrationDenied = false
   onCleanup(() => { alive = false })
   const registerEngine = async (installation: ProjectInstallation, wanted = () => true): Promise<Awaited<ReturnType<typeof postJson>>> => {
     if (!registrationDenied) {
-      const target = { ...installationReference(installation), engine: installation.engine }
+      const target = {
+        ...installationReference(installation),
+        engine: installation.engine,
+      }
       try { return await postJson('/supervisor/engine', target) } catch (error) {
         if (!(error instanceof RequestFailure) || (error.status !== 403 && error.status !== 404)) throw error
         registrationDenied = true
@@ -441,7 +452,10 @@ export function Shell(props: {
 
   const open = async (projectId: string, installation?: ShellInstallation, projectName?: string): Promise<void> => {
     const run = ++attempt
-    if (run !== 1) home = undefined
+    if (run !== 1) {
+      home = undefined
+      facts = undefined
+    }
     if (projectId === editorProject() && openInstallation !== undefined &&
         sameInstallation(editorInstallation, openInstallation) &&
         (installation === undefined || sameInstallation(editorInstallation, installation))) {
@@ -474,21 +488,27 @@ export function Shell(props: {
           projectId,
           line: message('shell.opening.here'),
           reason: detail,
-          failed: isLibraryPauseErrorText(detail) ? message('shell.library.couldNotOpen') : message('shell.opening.unavailable'),
+          failed: isLibraryPauseErrorText(detail) ? message('shell.library.couldNotOpen') : message('shell.opening.editorFailed'),
           ...(isLibraryPauseErrorText(detail) ? { showLog: false } : {}),
         })
         if (!pageShown() || !pageOpaque()) await fadePage(true)
         return
       }
     }
-    const path = installation === undefined ? { kind: 'unavailable' as const } : openPath((await installationFacts).get(installationKey(installation)))
+    const frontend = installation === undefined ? undefined : (await installationFacts).get(installationKey(installation))
+    const path = installation === undefined ? { kind: 'unavailable' as const }
+      : sameInstallation(loadedInstallation, installation) && frontend?.available && frontend.wire === DINKSTER_SCHEMA_WIRE_VERSION
+        ? { kind: 'here' as const } : openPath(frontend)
     if (run !== attempt) return
     const target = installation
     if (path.kind === 'own' && target !== undefined) return openElsewhere(projectId, { ...target, ...installation }, path.reason, run)
     if (path.kind === 'unavailable') {
       push({ kind: 'projects', newProject: false })
       if (!pageShown() || !pageOpaque()) await fadePage(true)
-      setOpening({ projectId, line: message('shell.opening.here'), failed: message('shell.opening.unavailable') })
+      setOpening({ projectId, line: message('shell.opening.here'),
+        failed: message(installation === undefined ? 'shell.opening.editorFailed' : 'shell.opening.unavailable'),
+        ...(installation === undefined ? {} : { requiresEditorUpdate: true }),
+      })
       return
     }
     return openHere(projectId, installation, run, projectName)
@@ -558,6 +578,7 @@ export function Shell(props: {
       const installation = await readProjectInstallation(current.projectId)
       if (run !== attempt || view() !== current) return
       if (installation === undefined || !sameInstallation(openInstallation, installation)) {
+        facts = undefined
         void open(current.projectId, installation)
       }
     } catch {

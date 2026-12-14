@@ -8,6 +8,7 @@ import {
   invalidatePageReads,
   PageLoadError,
   ProductButton,
+  ProductRetryButton,
   ProductErrorBanner,
   ProductInlineProblem,
   ProductList,
@@ -89,7 +90,7 @@ function SelectedInstallationHeader(props: InstallationReference & { readonly na
   }
   return <ProductProjectHeader title={props.name} subtitle={props.status} detail={detail()}
     actions={props.actions} problem={<Show when={usage.error()}>{(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
-      onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? refresh : undefined} retryDisabled={usage.pending()} />}</Show>} />
+      onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? refresh : undefined} retryPending={usage.pending()} />}</Show>} />
 }
 
 interface InstallationHistory {
@@ -212,7 +213,7 @@ function SelectedInstallationFacts(props: InstallationReference & { readonly fol
   const FactProblem = () => <Show when={page.error()}>
     {(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
       onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void page.load(read()) } : undefined}
-      retryDisabled={page.pending()} />}
+      retryPending={page.pending()} />}
   </Show>
   const FactValue = (props: { primary?: boolean; children: (value: InstallationFacts) => JSX.Element }) => <ProductPageAnswer page={page} arrival="none" fallback={
     <Show when={page.error()} fallback={<span class="dinkster-project-fact-detail" role="status">{strings.loading}</span>}>
@@ -221,7 +222,7 @@ function SelectedInstallationFacts(props: InstallationReference & { readonly fol
   }>{(value) => <>{props.children(value)}<Show when={page.error() && props.primary}>{' '}<FactProblem /></Show></>}</ProductPageAnswer>
   const SpaceProblem = () => <Show when={space.error()}>{(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
     onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void space.load(readSpace()) } : undefined}
-    retryDisabled={space.pending()} />}</Show>
+    retryPending={space.pending()} />}</Show>
   const primaryFacts = createMemo(() => [
         { label: message('installations.folder'), value: <Show when={props.root} fallback={props.folderName}>{(root) => <ProductPath value={root()} />}</Show>, action: <Show when={props.openFolder && !openingFolder()}>
           <ProductButton density="panel" icon={ExternalLink} onClick={() => { void openFolder() }}>{message('projects.facts.showInFolder')}</ProductButton>
@@ -382,7 +383,7 @@ export function InstallationsView(props: {
 
   const JobsReadFailure = () => <Show when={jobs.page.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
     action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-      ? <ProductButton density="panel" icon={RotateCcw} disabled={jobs.page.pending()} onClick={() => { void jobs.refresh() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
+      ? <ProductRetryButton pending={jobs.page.pending()} onClick={() => jobs.refresh()} /> : undefined} />}</Show>
 
   return <>
     <ProductProjectsView
@@ -393,7 +394,7 @@ export function InstallationsView(props: {
           newLabel={message('setup.start')} onNew={showSetup() ? undefined : () => { if (developing() && jobs.changing()) return; setDeveloping(undefined); setSetupHost(undefined); setSettingUp(true); setNarrowDetail(true) }} />
         <ProductPageAnswer page={page}>
           <Show when={!page.error() && page.value()?.all.length === 0}>
-            <ProductPanelMessage message={message('installations.empty')} />
+            <ProductPanelMessage tone="empty" message={message('installations.empty')} />
           </Show>
           <ProductProjectRows labelledBy={heading} loadingLabel={message('installations.loading')}
             projects={page.value()?.all.map((row) => {

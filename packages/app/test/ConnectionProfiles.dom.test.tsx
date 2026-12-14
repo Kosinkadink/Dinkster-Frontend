@@ -17,7 +17,7 @@ const profileRow = (root: Element) => root.querySelector('[data-connection="http
 const startRemoval = (root: Element) => {
   const row = profileRow(root)
   row.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click()
-  ;[...row.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === 'Remove backend')!.click()
+  ;[...row.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === 'Remove machine')!.click()
 }
 const editToken = (root: Element, url = 'https://host:8443') => {
   const row = root.querySelector(`[data-connection="${url}"]`)!
@@ -93,12 +93,12 @@ describe('Backend saved connections', () => {
     const row = root.querySelector(`[data-connection="${backend.id}"]`)!
     row.querySelector<HTMLButtonElement>('button[aria-controls]')!.click()
     const notice = row.querySelector('[role="alert"]')!
-    expect([...notice.querySelectorAll('button')].map((action) => action.textContent)).toEqual(['Change access token', 'Try again'])
+    expect([...notice.querySelectorAll('button')].map((action) => action.textContent)).toEqual(['Change access token', 'Retry'])
     notice.querySelector<HTMLButtonElement>('button')!.click()
     ;(root.querySelector('[data-testid="profile-token-clear"]') as HTMLButtonElement).click()
     await flush()
-    expect(root.querySelector('[data-testid="backends-panel"]')?.getAttribute('aria-label')).toBe('Backends')
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('The token was not cleared: keychain locked')
+    expect(root.querySelector('[data-testid="backends-panel"]')?.getAttribute('aria-label')).toBe('Machines')
+    expect(root.querySelector('[role="alert"]')?.textContent?.trim()).toBe('The token was not cleared: keychain locked')
 
     setLocale('de-DE')
 
@@ -108,7 +108,7 @@ describe('Backend saved connections', () => {
     expect(root.querySelector('[data-testid="profile-token-save"]')?.textContent?.trim()).toBe('[Token speichern]')
     expect(root.querySelector('.connection-profile-token-editor label')?.textContent).toContain('[Zugriffstoken fur Studio source]')
     expect(profileRow(root).querySelector('[aria-haspopup="menu"]')?.getAttribute('aria-label')).toBe('[Actions for Studio source]')
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('[Token nicht geloscht: keychain locked]')
+    expect(root.querySelector('[role="alert"]')?.textContent?.trim()).toBe('[Token nicht geloscht: keychain locked]')
     expect(root.querySelector('[data-connection="https://host:8443"]')?.textContent).toContain('Studio source')
     expect(root.querySelector('[data-connection="https://host:8443"] code')?.textContent).toBe('https://host:8443')
   })
@@ -207,7 +207,7 @@ describe('Backend saved connections', () => {
     await flush()
     const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('quota') })
     try {
-      ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Add backend')!.click()
+      ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Add machine')!.click()
       const address = root.querySelector<HTMLInputElement>('[data-testid="backend-url-input"]')!
       address.value = 'https://host:8443'
       address.dispatchEvent(new Event('input', { bubbles: true }))
@@ -230,7 +230,7 @@ describe('Backend saved connections', () => {
       setConnectionCredential: vi.fn(async (id: string) => { ids.push(id) }),
     }))
     await flush()
-    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Add backend')!.click()
+    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Add machine')!.click()
     expect(root.querySelectorAll('form')).toHaveLength(1)
     const enter = (selector: string, value: string) => {
       const input = root.querySelector<HTMLInputElement>(selector)!

@@ -245,6 +245,9 @@ test('a chosen finished run shows four thumbnails in one row and pages the remai
 })
 
 test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and responsive', async ({ page }) => {
+  await expect.poll(() => page.evaluate(() =>
+    typeof window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs['g0']?.nodes['save']?.previewHeight,
+  )).toBe('number')
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
   const thumbnails = page.locator('.output-thumbnail')
   await expect(thumbnails.nth(0)).toHaveAttribute('aria-label', /Image 1 of 3, node save, output images, descriptor 1, first.png/)
@@ -474,7 +477,7 @@ test('run outputs distinguish lifecycle, errors, and unavailable owners', async 
     }, kind)
     row = kind === 'queued' || kind === 'running' ? page.getByTestId(section[kind]).getByTestId('execution-row').first()
       : kind === 'disconnected-owner' ? page.getByRole('list', { name: 'Configured disconnected owner', exact: true }).getByTestId('execution-row')
-      : kind === 'removed-owner' ? page.getByRole('list', { name: /removed backend executions/ }).getByTestId('execution-row')
+      : kind === 'removed-owner' ? page.getByRole('list', { name: /removed machine executions/ }).getByTestId('execution-row')
       : page.getByTestId('runs-finished').getByTestId('execution-row').first()
     // A row shows its outputs once its name is pressed.
     if (await row.locator('.runs-output-thumbnails').count() === 0) await row.locator('.run-row-name').click()
@@ -517,7 +520,7 @@ test('run outputs distinguish lifecycle, errors, and unavailable owners', async 
   await installState('disconnected-owner')
   const disconnected = page.getByRole('list', { name: 'Configured disconnected owner', exact: true }).getByTestId('execution-row')
   const disconnectedState = disconnected.locator('.runs-output-thumbnails > [data-state]')
-  await expect(disconnectedState).toHaveText('Could not load outputs: the backend is not connected')
+  await expect(disconnectedState).toHaveText('Could not load outputs. The engine is not connected.')
   await expect(disconnectedState).not.toHaveAttribute('data-tooltip-label')
   await executionDetails(disconnected)
   await expect(disconnected).toContainText('Configured disconnected owner')
@@ -525,7 +528,7 @@ test('run outputs distinguish lifecycle, errors, and unavailable owners', async 
   await page.screenshot({ path: `${proofDir}/26-state-disconnected-owner.png`, animations: 'disabled' })
 
   await installState('removed-owner')
-  const removed = page.getByRole('list', { name: /removed backend executions/ }).getByTestId('execution-row')
+  const removed = page.getByRole('list', { name: /removed machine executions/ }).getByTestId('execution-row')
   await executionDetails(removed)
   await expect(removed.locator('.output-thumbnail')).toHaveAccessibleName(/first.png/)
   await removed.scrollIntoViewIfNeeded()

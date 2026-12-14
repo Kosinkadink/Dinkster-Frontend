@@ -2,7 +2,8 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'sol
 import Folder from 'lucide-solid/icons/folder'
 import X from 'lucide-solid/icons/x'
 import type { MountDescriptor, MountGrantOptions } from '@dinkster/client'
-import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductFolderPath, ProductTextInput as SharedInput } from '@dinkster/ui'
+import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField,
+  ProductFolderPath, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { createFolderChooser } from './ChooseFolder.js'
 import { ProductButton, ProductCheckbox, ProductTextInput } from './ProductControls.js'
@@ -121,8 +122,8 @@ export function MountFolderForm(props: {
         <label class="project-folder-shared"><ProductCheckbox checked={shared()} disabled={busy()} ariaLabel={message('projectFolders.shared')} onChange={setShared} />{message('projectFolders.shared')}</label>
         <p>{message('projectFolders.projectOnly')}</p>
       </div>
-        <div class="desktop-management-actions">
-          <ProductFolderPath value={mountPath()} />
+      <div class="desktop-management-actions">
+                <ProductFolderPath value={mountPath()} />
           <folderChooser.Action label={message('desktopManagement.folders.choose')} disabled={busy()} onClick={() => void choose()} />
         </div>
         <Show when={mountPath()}>
@@ -131,7 +132,7 @@ export function MountFolderForm(props: {
             <ProductTextInput id="desktop-mount-id" value={mountId()} onInput={(event) => setMountId(event.currentTarget.value)} required />
             <ProductButton icon={Folder} type="submit" variant="primary" disabled={busy() || !mountId().trim()}>{message('desktopManagement.folders.grant')}</ProductButton>
           </form>
-        </Show>
+      </Show>
       <Show when={status()}>
         <p class="desktop-management-message" role="status">{statusText()}</p>
       </Show>

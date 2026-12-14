@@ -6,6 +6,7 @@ import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, openViewer
 import { type ExecutedImage } from '../src/executed-image-inventory.js'
 import { createPageTabHost, isPageTab, type PageTab } from '../src/page-tabs.js'
 import type { WorkflowTabItem } from '../src/WorkflowTabs.js'
+import { fileVideoInspection, type VideoInspection, type VideoNodePreview } from '../src/video-preview.js'
 
 beforeEach(() => {
   vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) {
@@ -266,6 +267,63 @@ describe('ExecutedImageViewer', () => {
     dispose()
     expect(requests.every((request) => request.signal.aborted)).toBe(true)
     expect(revoke).toHaveBeenCalledTimes(create.mock.calls.length)
+  })
+
+  it('labels video containers from original file facts rather than playback MIME or filename', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1, 2, 3]))))
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:saved-video')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const formats = [
+      ['video/x-matroska', 'mkv', 'MKV'], ['video/mp4', 'mp4', 'MP4'],
+      ['video/webm', 'webm', 'WebM'], ['video/quicktime', 'mov', 'MOV'],
+      ['video/unknown', 'unknown', ''],
+    ] as const
+    for (const [mediaType, container, expected] of formats) {
+      const inspection = { ...fileVideoInspection({ fps: 6 })!, container }
+      const preview: VideoNodePreview = { kind: 'video', mime: 'video/mp4', src: 'blob:playback', videoInspection: inspection,
+        download: { src: 'blob:playback', name: 'preview.mp4', mediaType: 'video/mp4', previewOnly: true } }
+      for (const media of [undefined, preview, { ...preview, videoInspection: { ...inspection, container: 'mkv' },
+        download: { src: '/original', name: 'misleading.mp4', mediaType } }]) {
+        const viewer = mount([{ key: 'video', runtimeId: 'node-3', outputId: 'video', descriptorIndex: 0,
+          url: '/original', name: 'misleading.mp4', kind: 'artifact', mediaType, ...(media === undefined ? {} : { media }) }])
+        expect(viewer.facts()).toBe(`${expected}${media === undefined ? '' : '6 fps'}`)
+        viewer.button('Details')!.click()
+        expect(viewer.root.querySelector('.output-facts div:nth-child(2) dd')?.textContent).toBe(expected ? `${expected} video` : 'Video')
+        const name = media === undefined || media.download?.previewOnly !== true ? 'misleading.mp4' : 'Save image'
+        expect(viewer.root.querySelector('.viewer-name')?.textContent).toBe(name)
+        expect(viewer.root.querySelector('.output-facts div:first-child dd')?.textContent).toBe(name)
+        viewer.dispose()
+      }
+    }
+    const viewer = mount([{ key: 'unknown', runtimeId: 'node-3', outputId: 'video', descriptorIndex: 0,
+      url: 'blob:playback', name: 'claimed.mkv', kind: 'asset', mediaType: 'video/mp4',
+      media: { kind: 'video', mime: 'video/mp4', src: 'blob:playback' } }])
+    expect(viewer.facts()).toBe('')
+    viewer.dispose()
+
+    const saved = { src: '/original', name: 'misleading.mp4', mediaType: 'video/x-matroska' }
+    const inspection = (index: number): VideoInspection => ({
+      container: index === 0 ? 'mp4' : index === 1 ? 'mov' : 'unknown', index, count: 3, canSelectFrame: false,
+      request: async () => ({ available: false, status: 406, reason: 'unavailable', error: 'unavailable' }),
+      download: (selected) => selected === 0 ? saved : undefined,
+      select: async (selected) => ({ bytes: new Uint8Array([1]).buffer, mime: 'image/png', node: 'node-3', output: 'video', inspection: inspection(selected) }),
+    })
+    const listed = mount([{ key: 'list', runtimeId: 'node-3', outputId: 'video', descriptorIndex: 0,
+      url: 'blob:playback', name: 'result.png', kind: 'asset', mediaType: 'video/mp4',
+      media: { kind: 'video', mime: 'image/png', src: 'blob:playback', download: saved, videoInspection: inspection(0) } as VideoNodePreview }])
+    listed.button('Details')!.click()
+    expect(listed.facts()).toBe('MKV')
+    expect(listed.root.querySelector('.viewer-name')?.textContent).toBe('misleading.mp4')
+    expect(listed.root.querySelector('.output-facts div:first-child dd')?.textContent).toBe('misleading.mp4')
+    for (const [position, expected] of [['2 / 3', 'MOV'], ['3 / 3', '']] as const) {
+      listed.button('Next video')!.click()
+      await vi.waitFor(() => expect(listed.root.querySelector('.video-preview-position')?.textContent).toBe(position))
+      expect(listed.facts()).toBe(expected)
+      expect(listed.root.querySelector('.output-facts div:nth-child(2) dd')?.textContent).toBe(expected ? `${expected} video` : 'Video')
+      expect(listed.root.querySelector('.viewer-name')?.textContent).toBe('Save image')
+      expect(listed.root.querySelector('.output-facts div:first-child dd')?.textContent).toBe('Save image')
+    }
+    listed.dispose()
   })
 
   it('plays a video and a sound among pictures, steps across them, and offers no compare, zoom or copy for them', async () => {

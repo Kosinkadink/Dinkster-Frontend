@@ -58,6 +58,7 @@ import {
 } from '@dinkster/core'
 import {
   BoundaryTree,
+  createMessageLayout,
   ProductButton as UiButton,
   ProductCheckbox as UiCheckbox,
   ProductIcon,
@@ -100,7 +101,7 @@ import {
   type Tab,
 } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
-import { ProductNumberInput } from './ProductNumberInput.js'
+import { ProductNumberInput } from '@dinkster/ui'
 import { showUnusedPinNotices } from './unused-pin-notices.js'
 
 type Side = 'inputs' | 'outputs'
@@ -1059,7 +1060,7 @@ export function BoundaryPanel(props: { app: AppState }) {
         </Show>
       }>
         <ProductNumberInput
-          class="boundary-default-number"
+          ref={(element) => element.classList.add('boundary-default-number')}
           testId="boundary-default-input"
           ariaLabel={message('boundaryPanel.default')}
           inputMode={kind() === 'INT' ? 'numeric' : 'decimal'}
@@ -1225,25 +1226,28 @@ export function BoundaryPanel(props: { app: AppState }) {
           <span class="boundary-tree-quiet">{kindLabel()}</span>
         </div>
         <For each={diagsFor(row().item)}>
-          {(d) => (
-            <div class="boundary-tree-problem" data-testid="boundary-diag" data-code={d.code} role="alert">
+          {(d) => {
+            let element!: HTMLDivElement
+            createMessageLayout(() => element)
+            return <div ref={element} class="boundary-tree-problem" data-testid="boundary-diag" data-code={d.code} role="alert">
               <ProductIcon icon={TriangleAlert} />
-              <span>{problemText(d)}</span>
+              <span data-message-copy>{problemText(d)}</span>
               <Show when={d.code === 'boundary.limitsNotNumber'}>
-                <UiButton
-                  type="button"
-                  density="panel"
-                 
-                  data-testid="boundary-clear-limits"
-                  disabled={editingDisabled()}
-                  onClick={() => void dispatch('boundary.setLimits', { itemId: id(), min: null, max: null }, rowKey(row()))}
-                >
-                  <ProductIcon icon={Eraser} />
-                  {message('boundaryPanel.problem.clearLimits')}
-                </UiButton>
+                <span class="dinkster-message-actions" data-message-actions>
+                  <UiButton
+                    type="button"
+                    density="panel"
+                    data-testid="boundary-clear-limits"
+                    disabled={editingDisabled()}
+                    onClick={() => void dispatch('boundary.setLimits', { itemId: id(), min: null, max: null }, rowKey(row()))}
+                  >
+                    <ProductIcon icon={Eraser} />
+                    {message('boundaryPanel.problem.clearLimits')}
+                  </UiButton>
+                </span>
               </Show>
             </div>
-          )}
+          }}
         </For>
         <Show when={notice()?.key === rowKey(row())}>
           <p class="boundary-message" data-tone="notice" data-testid="boundary-notice" role="status">{notice()!.text}</p>
@@ -1305,7 +1309,7 @@ export function BoundaryPanel(props: { app: AppState }) {
           {(inner) => (
             <Setting label={message('boundaryPanel.limits')}>
               <ProductNumberInput
-                class="boundary-limit"
+                ref={(element) => element.classList.add('boundary-limit')}
                 testId="boundary-limit-min"
                 inputMode="decimal"
                 ariaLabel={message('boundaryPanel.limits.lowest')}
@@ -1315,7 +1319,7 @@ export function BoundaryPanel(props: { app: AppState }) {
               />
               <span class="boundary-tree-quiet">{message('boundaryPanel.limits.to')}</span>
               <ProductNumberInput
-                class="boundary-limit"
+                ref={(element) => element.classList.add('boundary-limit')}
                 testId="boundary-limit-max"
                 inputMode="decimal"
                 ariaLabel={message('boundaryPanel.limits.highest')}

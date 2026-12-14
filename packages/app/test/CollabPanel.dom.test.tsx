@@ -10,7 +10,7 @@ import {
 } from '@dinkster/core'
 import { render } from 'solid-js/web'
 import { createSignal, Show } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppState, type CollabTabState, type Tab } from '../src/app-state.js'
 import type { CollabTransport } from '../src/collab.js'
 import { CollabPanel } from '../src/CollabPanel.js'
@@ -21,6 +21,15 @@ const flush = async (): Promise<void> => { await Promise.resolve(); await Promis
 const nextTask = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 0)); await flush() }
 const confirmationButton = (root: HTMLElement, label: string): HTMLButtonElement =>
   [...root.querySelectorAll<HTMLButtonElement>('[data-testid="collab-end-confirm"] button')].find((button) => button.textContent === label)!
+
+const unmountPanels: (() => void)[] = []
+
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
+})
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -117,6 +126,7 @@ function mount(options: {
   document.body.append(root)
   const [open, setOpen] = createSignal(true)
   const unmount = render(() => <Show when={open()}><CollabPanel app={app} requestClose={requestClose} /></Show>, root)
+  unmountPanels.push(unmount)
   return { root, app, tabs, activeTabId, collabTabs, list, join, leave, end, requestClose, unmount, setOpen, backend }
 }
 
@@ -193,6 +203,7 @@ function mountProductionRace() {
   document.body.append(root)
   const requestClose = vi.fn()
   const unmount = render(() => <CollabPanel app={app} requestClose={requestClose} />, root)
+  unmountPanels.push(unmount)
   return {
     app,
     root,
@@ -213,6 +224,7 @@ function mountProductionRace() {
 }
 
 afterEach(() => {
+  for (const unmount of unmountPanels.splice(0)) unmount()
   vi.useRealTimers()
   for (const app of productionApps.splice(0)) app.dispose()
   document.body.replaceChildren()
@@ -290,8 +302,8 @@ describe('CollabPanel', () => {
     const shared = await app.boards.share(local.id)
     app.pages.open(`board:${local.id}`)
     await nextTask()
-    expect(root.querySelector('#collab-current-heading')?.textContent).toBe('This Board')
-    expect(root.querySelector('[data-testid="collab-status"]')?.textContent).toContain('Live')
+    expect(root.querySelector('.collab-session-identity h3')?.textContent).toBe('References')
+    expect(root.querySelector('[data-testid="collab-status"]')?.textContent).toContain('Shared')
     root.querySelector<HTMLButtonElement>('[data-testid="collab-leave"]')!.click()
     await nextTask()
     expect(app.boards.entries.get()[0]!.shared).toBeUndefined()
@@ -301,7 +313,7 @@ describe('CollabPanel', () => {
     app.boards.close(local.id)
     root.querySelector<HTMLButtonElement>('[data-testid="collab-refresh"]')!.click()
     await nextTask()
-    expect(root.querySelector('[data-testid="collab-session"]')?.textContent).toContain('Board - ')
+    expect(root.querySelector('[data-testid="collab-session"]')?.textContent).not.toContain('Board - ')
     expect(root.querySelector('[data-testid="collab-session"] .product-list-row-primary')?.textContent).toBe('References')
     root.querySelector<HTMLButtonElement>('[data-testid="collab-join"]')!.click()
     await nextTask()
@@ -310,7 +322,7 @@ describe('CollabPanel', () => {
     expect(app.boards.entries.get()[0]!.session.doc.items.note).toMatchObject({ text: 'Keep this note' })
     root.querySelector<HTMLButtonElement>('[data-testid="collab-end"]')!.click()
     expect(root.querySelector('[data-testid="collab-end-confirm"]')).not.toBeNull()
-    confirmationButton(root, 'End session for everyone').click()
+    confirmationButton(root, 'Stop').click()
     mounted.resolveEnd()
     await nextTask()
     expect(app.boards.entries.get()[0]!.shared).toBeUndefined()
@@ -367,7 +379,7 @@ describe('CollabPanel', () => {
     next.resolve([])
     await vi.advanceTimersByTimeAsync(0)
     expect(loading.root.querySelector('[data-session-id="retired"]')).toBeNull()
-    expect(loading.root.querySelector('[data-testid="collab-empty"]')?.textContent).toContain('No shared sessions')
+    expect(loading.root.querySelector('[data-testid="collab-empty"]')?.textContent).toBe('Nobody else is sharing right now.')
     loading.unmount()
     loading.root.remove()
     vi.useRealTimers()
@@ -433,8 +445,9 @@ describe('CollabPanel', () => {
     const mounted = mount({ current, sessions: [longSession] })
     await flush()
 
-    expect(mounted.root.querySelector('[data-testid="collab-current-session"]')?.textContent).toContain(longSession.sessionId)
-    expect(mounted.root.querySelector('[data-testid="collab-session"]')?.textContent).toContain(longSession.documentId)
+    expect(mounted.root.querySelector('[data-testid="collab-current-session"]')?.textContent).not.toContain(longSession.sessionId)
+    expect(mounted.root.querySelector('[data-testid="collab-session"]')?.textContent).not.toContain(longSession.documentId)
+    expect(mounted.root.querySelector('[data-testid="collab-session"]')?.textContent).toContain('A workflow with a deliberately long title')
     expect(mounted.root.querySelectorAll('[data-testid="collab-participant"]')).toHaveLength(12)
     const participants = mounted.root.querySelector<HTMLElement>('[data-testid="collab-participants"]')!
     expect(participants.querySelector('[data-actor-id^="remote-11-"]')?.textContent).toContain('Guest')
@@ -442,16 +455,14 @@ describe('CollabPanel', () => {
     expect(participants.getAttribute('aria-label')).toBe('Participants in this collaboration session')
 
     for (const [next, label] of [
-      ['catching-up', 'Catching up'],
-      ['closed', 'Closed'],
-      ['error', 'Error'],
-      ['live', 'Live'],
+      ['catching-up', 'Receiving changes'],
+      ['closed', 'Sharing has ended. Your copy is kept here.'],
+      ['error', 'Sharing stopped working. Your copy is kept here.'],
+      ['live', 'Shared'],
     ] as const) {
       status.set(next)
       await flush()
-      const badge = mounted.root.querySelector('[data-testid="collab-status"]')!
-      expect(badge.textContent).toContain(label)
-      expect(badge.getAttribute('aria-label')).toBe(`Collaboration status: ${label}`)
+      expect(mounted.root.querySelector('[data-testid="collab-current-session"]')!.textContent).toContain(label)
     }
   })
 
@@ -487,9 +498,9 @@ describe('CollabPanel', () => {
     expect(cards).toHaveLength(3)
     expect(cards[0]!.textContent).toContain('settings helper')
     expect(cards[0]!.textContent).toContain('Show canvas grid')
-    expect(cards[0]!.textContent).toContain('canvas.grid.visible')
-    expect(cards[0]!.textContent).toContain('Current valuetrue')
-    expect(cards[0]!.textContent).toContain('Proposed valuefalse')
+    expect(cards[0]!.textContent).not.toContain('canvas.grid.visible')
+    expect(cards[0]!.textContent).toContain('now on')
+    expect(cards[0]!.textContent).toContain('Show canvas grid: off')
     expect(cards[0]!.textContent).toContain('Reduce visual clutter')
 
     cards[0]!.querySelector<HTMLButtonElement>('[data-testid="collab-proposal-apply"]')!.click()
@@ -525,7 +536,7 @@ describe('CollabPanel', () => {
     expect(joins[1]!.getAttribute('aria-disabled')).toBe('false')
     firstJoin.resolve('join request refused')
     await flush()
-    expect(mounted.root.querySelector('[data-testid="collab-join-error"]')?.textContent).toContain('join request refused')
+    expect(mounted.root.querySelector('[role="alert"]')?.textContent).toContain('join request refused')
     expect(document.activeElement).toBe(joins[0])
   })
 
@@ -534,7 +545,7 @@ describe('CollabPanel', () => {
     await flush()
     const leave = mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-leave"]')!
     leave.click()
-    expect(leave.textContent).toContain('Leaving')
+    expect(leave.textContent).toContain('Leave')
     expect(leave.getAttribute('aria-busy')).toBe('true')
     await nextTask()
 
@@ -616,7 +627,7 @@ describe('CollabPanel', () => {
 
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-end"]')!.click()
     await flush()
-    confirmationButton(mounted.root, 'End session for everyone').click()
+    confirmationButton(mounted.root, 'Stop').click()
     mounted.emitClosed()
     await nextTask()
 
@@ -651,7 +662,7 @@ describe('CollabPanel', () => {
 
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-end"]')!.click()
     await flush()
-    confirmationButton(mounted.root, 'End session for everyone').click()
+    confirmationButton(mounted.root, 'Stop').click()
     await flush()
     expect(mounted.root.querySelector('[role="status"]')?.textContent).toContain(
       'The collaboration session ended for everyone. The workflow is available locally.',
@@ -680,16 +691,16 @@ describe('CollabPanel', () => {
     end.focus()
     end.click()
     await flush()
-    const confirm = confirmationButton(mounted.root, 'End session for everyone')
+    const confirm = confirmationButton(mounted.root, 'Stop')
     expect(document.activeElement).toBe(confirmationButton(mounted.root, 'Cancel'))
     expect(mounted.end).not.toHaveBeenCalled()
 
     confirm.click()
-    expect(confirm.textContent).toBe('End session for everyone')
+    expect(confirm.textContent).toBe('Stop')
     expect(confirm.getAttribute('aria-busy')).toBe('true')
     ending.resolve('session owner refused the request')
     await flush()
-    expect(mounted.root.querySelector('[data-testid="collab-end-confirm"] [role="alert"]')?.textContent).toContain('session owner refused')
+    expect(mounted.root.querySelector('[role="alert"]')?.textContent).toContain('session owner refused')
     expect(mounted.root.querySelector('[data-testid="collab-end-confirm"]')).not.toBeNull()
     expect(document.activeElement).toBe(confirmationButton(mounted.root, 'Cancel'))
 
@@ -706,6 +717,6 @@ describe('CollabPanel', () => {
     await flush()
 
     expect(mounted.requestClose).toHaveBeenCalledOnce()
-    expect(mounted.root.querySelector('[role="status"]')?.textContent).toContain('Joined session session-one')
+    expect(mounted.root.querySelector('[role="status"]')?.textContent).toContain('Joined shared document.')
   })
 })

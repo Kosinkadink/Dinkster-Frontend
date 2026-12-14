@@ -4,7 +4,6 @@ import ArrowUp from 'lucide-solid/icons/arrow-up'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Pencil from 'lucide-solid/icons/pencil'
 import Check from 'lucide-solid/icons/check'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import X from 'lucide-solid/icons/x'
 import Folder from 'lucide-solid/icons/folder'
 import { formatByteSize } from '@dinkster/core'
@@ -13,6 +12,7 @@ import {
   ProductFieldError,
   ProductIcon,
   ProductIconButton,
+  ProductRetryButton,
   ProductTextInput,
 } from './controls.js'
 import { ProductDialog, ProductPanelMessage } from './messages.js'
@@ -22,7 +22,7 @@ import {
   invalidatePageReads,
   type PageReadKey,
 } from './page-load.js'
-import { ProductPath, ProductPathInput } from './projects.js'
+import { ProductFullPath, ProductPathInput } from './projects.js'
 import { ProductSelect } from './select.js'
 import { useProductStrings } from './strings.js'
 import FolderPlus from 'lucide-solid/icons/folder-plus'
@@ -78,7 +78,7 @@ export function ProductFolderPath(props: {
         }
       >
         <ProductIcon icon={Folder} />
-        <ProductPath value={props.value} />
+        <ProductFullPath value={props.value} />
       </Show>
     </div>
   )
@@ -118,6 +118,7 @@ export function ProductFolderDialog(props: {
   }
 
   const show = async (path: string, nearest = false) => {
+    const retrying = path === lastOpen.path && nearest === lastOpen.nearest && error() !== undefined
     lastOpen = { path, nearest }
     const request = ++generation
     read?.abort()
@@ -125,7 +126,7 @@ export function ProductFolderDialog(props: {
     read = controller
     const focusList = editingPath() || list?.contains(document.activeElement)
     setBusy(true)
-    setError(undefined)
+    if (!retrying) setError(undefined)
     setNewName(undefined)
     try {
       const identity = props.source.readIdentity?.() ?? {
@@ -158,6 +159,7 @@ export function ProductFolderDialog(props: {
       if (request !== generation) return
       if (opening.error()) throw opening.error()
       const next = opening.value()!
+      setError(undefined)
       if (listing()?.path !== next.path) setDraft(next.path)
       setListing(next)
       setEditingPath(false)
@@ -328,37 +330,37 @@ export function ProductFolderDialog(props: {
             </For>
           </div>
           <div class="dinkster-folder-surface" aria-busy={busy()}>
-            <div class="dinkster-folder-bar">
+          <div class="dinkster-folder-bar">
               <div class="dinkster-folder-places-compact">
-                <ProductSelect
-                  aria-label={strings.folderPlaces}
-                  value={place()}
-                  disabled={busy()}
-                  options={props.places.map((item) => ({
-                    value: item.path,
-                    label: item.label,
-                    ...(item.freeBytes === undefined
-                      ? {}
-                      : {
-                          detail: strings.folderFree.replace(
-                            '{size}',
-                            formatByteSize(item.freeBytes),
-                          ),
-                        }),
-                  }))}
-                  onSelect={(path) => {
-                    void show(path)
-                  }}
-                />
-              </div>
+            <ProductSelect
+              aria-label={strings.folderPlaces}
+              value={place()}
+              disabled={busy()}
+              options={props.places.map((item) => ({
+                value: item.path,
+                label: item.label,
+                ...(item.freeBytes === undefined
+                  ? {}
+                  : {
+                      detail: strings.folderFree.replace(
+                        '{size}',
+                        formatByteSize(item.freeBytes),
+                      ),
+                    }),
+              }))}
+              onSelect={(path) => {
+                void show(path)
+              }}
+            />
+            </div>
               <ProductIconButton
-                icon={ArrowUp}
-                label={strings.folderUp}
-                disabled={busy() || !listing()?.parent}
-                onClick={up}
-              />
-              <div class="dinkster-folder-path">
-                <Show
+              icon={ArrowUp}
+              label={strings.folderUp}
+              disabled={busy() || !listing()?.parent}
+              onClick={up}
+            />
+            <div class="dinkster-folder-path">
+              <Show
                   when={editingPath()}
                   fallback={
                     <div
@@ -399,15 +401,15 @@ export function ProductFolderDialog(props: {
                       })
                     }
                     aria-label={strings.folderPath}
-                    value={draft()}
-                    disabled={busy()}
-                    spellcheck={false}
-                    onInput={(event) => {
-                      setDraft(event.currentTarget.value)
-                      setError(undefined)
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') {
+                value={draft()}
+                disabled={busy()}
+                spellcheck={false}
+                onInput={(event) => {
+                  setDraft(event.currentTarget.value)
+                  setError(undefined)
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
                         event.preventDefault()
                         event.stopPropagation()
                         setDraft(listing()?.path ?? '')
@@ -417,12 +419,12 @@ export function ProductFolderDialog(props: {
                         return
                       }
                       if (event.key !== 'Enter') return
-                      event.preventDefault()
-                      event.stopPropagation()
-                      if (!busy()) void show(draft())
-                    }}
-                  />
-                </Show>
+                  event.preventDefault()
+                  event.stopPropagation()
+                  if (!busy()) void show(draft())
+                }}
+              />
+            </Show>
               </div>
               <Show when={!editingPath()}>
                 <ProductIconButton
@@ -435,114 +437,106 @@ export function ProductFolderDialog(props: {
                   onClick={() => setEditingPath(true)}
                 />
               </Show>
-            </div>
-            <Show when={listing() ? error() : undefined}>
-              {(detail) => <ProductFieldError>{detail()}</ProductFieldError>}
+          </div>
+          <Show when={listing() ? error() : undefined}>
+            {(detail) => <ProductFieldError>{detail()}</ProductFieldError>}
+          </Show>
+          <div
+            ref={list}
+            class="dinkster-folder-list dinkster-page-load-answer"
+            data-arrival={
+              !skipOpeningFade() && (listing() || opening.error())
+                ? 'fade'
+                : 'none'
+            }
+            role="group"
+            aria-label={strings.folderContents}
+            tabIndex={0}
+            onFocus={(event) => {
+              if (event.target === list)
+                list
+                  .querySelector<HTMLButtonElement>('button:not(:disabled)')
+                  ?.focus()
+            }}
+          >
+            <Show when={opening.loading() && !listing()}>
+              <div class="dinkster-page-load-loading">
+                <ProductLoading label={strings.loading} />
+              </div>
             </Show>
-            <div
-              ref={list}
-              class="dinkster-folder-list dinkster-page-load-answer"
-              data-arrival={
-                !skipOpeningFade() && (listing() || opening.error())
-                  ? 'fade'
-                  : 'none'
-              }
-              role="group"
-              aria-label={strings.folderContents}
-              tabIndex={0}
-              onFocus={(event) => {
-                if (event.target === list)
-                  list
-                    .querySelector<HTMLButtonElement>('button:not(:disabled)')
-                    ?.focus()
-              }}
-            >
-              <Show when={opening.loading() && !listing()}>
+            <Show when={!listing() && error()}>
+              {(detail) => (
                 <div class="dinkster-page-load-loading">
-                  <ProductLoading label={strings.loading} />
-                </div>
-              </Show>
-              <Show when={!busy() && !listing() && error()}>
-                {(detail) => (
-                  <div class="dinkster-page-load-loading">
-                    <ProductPanelMessage
-                      tone="error"
-                      message={detail()}
-                      action={
-                        <ProductButton
-                          density="panel"
-                          icon={RotateCcw}
-                          disabled={busy()}
-                          onClick={() => {
-                            void show(lastOpen.path, lastOpen.nearest)
-                          }}
-                        >
-                          {strings.tryAgain}
-                        </ProductButton>
-                      }
-                    />
-                  </div>
-                )}
-              </Show>
-              <Show when={newName() !== undefined}>
-                <div class="dinkster-folder-new">
-                  <ProductIcon icon={Folder} />
-                  <ProductTextInput
-                    ref={(element) => {
-                      nameField = element
-                      queueMicrotask(() => element.focus())
-                    }}
-                    aria-label={strings.folderName}
-                    value={newName()}
-                    disabled={busy()}
-                    onInput={(event) => {
-                      setNewName(event.currentTarget.value)
-                      if (error() === strings.folderCreateFailed)
-                        setError(undefined)
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault()
-                        event.stopPropagation()
-                        void make()
-                      }
-                      if (event.key === 'Escape') {
-                        event.preventDefault()
-                        event.stopPropagation()
-                        if (!busy()) {
-                          setNewName(undefined)
-                          list.focus()
-                        }
-                      }
-                    }}
+                  <ProductPanelMessage
+                    tone="error"
+                    message={detail()}
+                    action={
+                      <ProductRetryButton pending={busy()}
+                        onClick={() => show(lastOpen.path, lastOpen.nearest)} />
+                    }
                   />
                 </div>
-              </Show>
-              <For each={listing()?.folders}>
-                {(folder) => (
-                  <ProductButton
-                    disabled={busy()}
-                    onClick={() => {
-                      void show(folder.path)
-                    }}
-                  >
-                    <ProductIcon icon={Folder} />
-                    <span>{folder.name}</span>
-                  </ProductButton>
-                )}
-              </For>
-              <Show
-                when={
-                  listing() &&
-                  !listing()!.folders.length &&
-                  newName() === undefined
-                }
-              >
-                <p class="dinkster-description">{strings.folderEmpty}</p>
-              </Show>
-            </div>
-            <ProductScrollbar />
+              )}
+            </Show>
+            <Show when={newName() !== undefined}>
+              <div class="dinkster-folder-new">
+                <ProductIcon icon={Folder} />
+                <ProductTextInput
+                  ref={(element) => {
+                    nameField = element
+                    queueMicrotask(() => element.focus())
+                  }}
+                  aria-label={strings.folderName}
+                  value={newName()}
+                  disabled={busy()}
+                  onInput={(event) => {
+                    setNewName(event.currentTarget.value)
+                    if (error() === strings.folderCreateFailed)
+                      setError(undefined)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      void make()
+                    }
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      if (!busy()) {
+                        setNewName(undefined)
+                        list.focus()
+                      }
+                    }
+                  }}
+                />
+              </div>
+            </Show>
+            <For each={listing()?.folders}>
+              {(folder) => (
+                <ProductButton
+                  disabled={busy()}
+                  onClick={() => {
+                    void show(folder.path)
+                  }}
+                >
+                  <ProductIcon icon={Folder} />
+                  <span>{folder.name}</span>
+                </ProductButton>
+              )}
+            </For>
+            <Show
+              when={
+                listing() &&
+                !listing()!.folders.length &&
+                newName() === undefined
+              }
+            >
+              <p class="dinkster-description">{strings.folderEmpty}</p>
+            </Show>
           </div>
+          <ProductScrollbar />
+        </div>
         </div>
         <footer class="dinkster-folder-footer">
           <ProductButton

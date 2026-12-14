@@ -673,6 +673,7 @@ function checkNodeView(c: ShapeChecker, v: unknown, path: string): void {
     for (const [k, count] of Object.entries(v['listCountAnswers'])) c.int(count, `${path}.listCountAnswers.${k}`, 0)
   }
   c.optBool(v['previewFolded'], `${path}.previewFolded`)
+  if (v['previewHeight'] !== undefined) c.num(v['previewHeight'], `${path}.previewHeight`)
   c.optBool(v['minimizedPreviewOpen'], `${path}.minimizedPreviewOpen`)
   if (v['histogramVisibility'] !== undefined && c.obj(v['histogramVisibility'], `${path}.histogramVisibility`)) {
     for (const [k, visible] of Object.entries(v['histogramVisibility'])) c.bool(visible, `${path}.histogramVisibility.${k}`)
@@ -912,6 +913,9 @@ export function validateDocumentShape(
   if (json['surfaceSeq'] !== undefined) c.int(json['surfaceSeq'], '$.surfaceSeq', 0)
   if (json['previews'] !== undefined && (typeof json['previews'] !== 'string' || !PREVIEW_MODES.has(json['previews']))) {
     c.fail('$.previews', `expected one of ${[...PREVIEW_MODES].join('|')}`)
+  }
+  if (json['imageStorageFloat16'] !== undefined && typeof json['imageStorageFloat16'] !== 'boolean') {
+    c.fail('$.imageStorageFloat16', 'expected boolean')
   }
   checkView(c, json['view'], '$.view')
   if (json['meta'] !== undefined && c.obj(json['meta'], '$.meta')) {

@@ -145,7 +145,7 @@ describe('owned collection pages', () => {
     app.setTabTarget(tab.id, b.id)
     const listB = vi.spyOn(b.connection, 'listLibrary')
     await expect(src.page({ query: '', limit: 24, cursor: page.cursor! })).rejects.toThrow(
-      /another backend/,
+      /another machine/,
     )
     expect(listB).not.toHaveBeenCalled()
   })

@@ -1,6 +1,16 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from '../../e2e/shared-class-test.js'
+import type { Locator } from '@playwright/test'
 
 test.use({ hasTouch: true })
+
+async function expectBoardClock(item: Locator, elapsed: number) {
+  const position = (Math.floor(elapsed * 10) / 10).toFixed(1).padStart(4, '0')
+  await expect.poll(async () => {
+    const duration = Number(await item.getByRole('slider').getAttribute('aria-valuemax'))
+    const total = (Math.floor(duration * 10) / 10).toFixed(1).padStart(4, '0')
+    return await item.locator('.dinkster-audio-time, .dinkster-board-media-time').textContent() === `0:${position} / 0:${total}`
+  }, { message: 'Board clock truncates elapsed and the current duration to tenths' }).toBe(true)
+}
 
 test('background crosses keep one device-pixel arms and uniform color after pan and zoom', async ({ browser }) => {
   for (const density of [1, 1.25, 2]) {
@@ -634,7 +644,7 @@ test('sound and video play in place, and media can move, resize and undo removal
       .locator('path')
       .first(),
   ).not.toHaveAttribute('d', '')
-  await expect(sound).toContainText('0:04')
+  await expectBoardClock(sound, 0)
   for (const [id, name] of [
     ['sound-1', 'Reference chimes'],
     ['video-1', 'Rain on the window'],
@@ -665,9 +675,7 @@ test('sound and video play in place, and media can move, resize and undo removal
       name: id === 'sound-1' ? `Waveform of ${name}` : `Seek ${name}`,
     })
     await expect(progress).toHaveAttribute('aria-valuenow', String(elapsed))
-    await expect(item.locator('.dinkster-board-media-control')).toContainText(
-      `0:${Math.floor(elapsed).toString().padStart(2, '0')} / 0:04`,
-    )
+    await expectBoardClock(item, elapsed)
     await page.waitForTimeout(300)
     await expect(progress).toHaveAttribute('aria-valuenow', String(elapsed))
     const track = (await progress.boundingBox())!
@@ -756,7 +764,7 @@ test('moving a section keeps outside media loaded and above it', async ({
       .evaluate((media: HTMLVideoElement) => media.currentTime),
   ).toBe(elapsed)
   await expect(waveform).not.toHaveAttribute('d', '')
-  await expect(sound).toContainText('0:04')
+  await expectBoardClock(sound, 0)
   await expect(page.locator('.dinkster-board')).toHaveCSS(
     'outline-style',
     'none',

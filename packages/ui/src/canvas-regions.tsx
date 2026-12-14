@@ -1,11 +1,11 @@
-import { For, Index, Show, createEffect, createSignal, createUniqueId, onCleanup, onMount } from 'solid-js'
+import { For, Index, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount } from 'solid-js'
 import Plus from 'lucide-solid/icons/plus'
 import X from 'lucide-solid/icons/x'
 import { CanvasClosedRow, CanvasRowField } from './canvas-field.js'
 import { CanvasEditorLine, CanvasEditorNumber, CanvasEditorSection } from './canvas-editor.js'
 import { ProductColorInput } from './color-input.js'
 import { ProductIconButton } from './controls.js'
-import { CanvasCropOverlay, type CanvasCropBox } from './canvas-media.js'
+import { CanvasCropOverlay, fitCanvasEditorBox, type CanvasCropBox } from './canvas-media.js'
 import { ProductContextMenu, type ProductMenuItem } from './menu.js'
 
 /** One region's pixel box. The caller retains its mask, score and other properties. */
@@ -123,6 +123,7 @@ export function CanvasRegions(props: {
   const [draft, setDraft] = createSignal<CanvasCropBox>()
   const [drawn, setDrawn] = createSignal<CanvasCropBox>()
   const [menuBox, setMenuBox] = createSignal<number>()
+  const boxes = createMemo(() => props.boxes.map((box) => ({ ...box, ...fitCanvasEditorBox(box, props.frame) })))
   let drag: { id: number; x: number; y: number; clientX: number; clientY: number; moved: boolean } | undefined
   const point = (event: MouseEvent) => {
     const rect = svg.getBoundingClientRect()
@@ -130,8 +131,8 @@ export function CanvasRegions(props: {
       y: Math.max(0, Math.min(props.frame.height, (event.clientY - rect.top) / rect.height * props.frame.height)) }
   }
   const hit = (at: { x: number; y: number }) => {
-    for (let index = props.boxes.length - 1; index >= 0; index--) {
-      const box = props.boxes[index]!
+    for (let index = boxes().length - 1; index >= 0; index--) {
+      const box = boxes()[index]!
       if (at.x >= box.x && at.x <= box.x + box.width && at.y >= box.y && at.y <= box.y + box.height) return index
     }
     return undefined
@@ -182,7 +183,7 @@ export function CanvasRegions(props: {
     onCleanup(() => { root.removeEventListener('pointerdown', press, true); observer.disconnect() })
   })
   const sx = () => layout().width / props.frame.width, sy = () => layout().height / props.frame.height
-  const selected = () => props.selected === undefined ? undefined : props.boxes[props.selected]
+  const selected = () => props.selected === undefined ? undefined : boxes()[props.selected]
   const normalized = () => {
     const box = selected()
     return box && { x: box.x / props.frame.width, y: box.y / props.frame.height,
@@ -211,7 +212,7 @@ export function CanvasRegions(props: {
       <svg ref={svg} class="dinkster-regions-boxes" viewBox={`0 0 ${layout().width} ${layout().height}`}
         role="application" aria-label={props.label} tabindex={props.disabled ? undefined : 0}
         onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
-        <For each={props.boxes}>{(box, index) => {
+        <For each={boxes()}>{(box, index) => {
           const shown = () => index() === props.selected && draft() ? {
             x: draft()!.x * props.frame.width, y: draft()!.y * props.frame.height,
             width: draft()!.width * props.frame.width, height: draft()!.height * props.frame.height,

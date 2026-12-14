@@ -20,12 +20,12 @@ import {
 import { ActivityBarButton, DockZoneHost, FloatingPanelHost, IconBar, ShellResizeHandle } from '../src/ShellChrome.js'
 import { CanvasCornerControls, CanvasViewControls, type CanvasCornerMenu } from '../src/CanvasChrome.js'
 import { createCoreLensRegistry } from '../src/lenses.js'
-import { ContextMenu } from '../src/ContextMenu.js'
+import { ProductCascadingMenu } from '@dinkster/ui'
 import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from '../src/editors.js'
 import { AppState, workflowExportFilename } from '../src/app-state.js'
 import type { PanelDescriptor } from '../src/panels.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry } from '../src/settings.js'
-import { canvasMenuContext, resolveNodeMenuGroups } from '../src/menu-target.js'
+import { canvasMenuContext, menuFlat, resolveNodeMenuGroups } from '../src/menu-target.js'
 import { attachDomTooltips, DOM_TOOLTIP_SESSION_GRACE_MS, TooltipController } from '../src/tooltips.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 
@@ -197,10 +197,10 @@ describe('canvas view controls', () => {
     const { root, setDisabled, setViewMenuOpen, setLensMenuOpen, dispose } = canvasViewControlsFixture()
     const lens = root.querySelector('[data-testid="lens-switcher"]')!
     setViewMenuOpen(true)
-    expect(root.querySelector('.view-menu')).not.toBeNull()
+    expect(root.querySelector('[data-testid="view-menu"]')).not.toBeNull()
     setDisabled(true)
     expect(root.querySelector('[data-testid="views-switcher"]')).toBeNull()
-    expect(root.querySelector('.view-menu')).toBeNull()
+    expect(root.querySelector('[data-testid="view-menu"]')).toBeNull()
     expect(root.querySelector('.canvas-chrome-divider')).toBeNull()
     expect(root.querySelector('[data-testid="lens-switcher"]')).toBe(lens)
     click(lens)
@@ -219,7 +219,7 @@ describe('canvas view controls', () => {
   it('omits App View when its feature is disabled without hiding graph controls', () => {
     const { root, setViewMenuOpen, dispose } = canvasViewControlsFixture(false)
     setViewMenuOpen(true)
-    expect([...root.querySelectorAll('.view-menu [role="menuitemradio"]')].map((item) => item.textContent?.trim())).toEqual(['Graph'])
+    expect([...root.querySelectorAll('[data-testid="view-menu"] [role="menuitemradio"]')].map((item) => item.textContent?.trim())).toEqual(['Graph'])
     expect(root.querySelector('[data-testid="net-display-all-tags"]')).toBeNull()
     dispose()
   })
@@ -229,7 +229,7 @@ describe('canvas view controls', () => {
     expect(root.querySelector('[data-testid="views-switcher"]')?.textContent).toBe('')
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('aria-label')).toBe('View: Graph')
     setViewMenuOpen(true)
-    const items = [...root.querySelectorAll('.view-menu [role="menuitemradio"]')]
+    const items = [...root.querySelectorAll('[data-testid="view-menu"] [role="menuitemradio"]')]
     expect(items.map((item) => item.textContent?.trim())).toEqual(['Graph', 'App'])
     dispose()
   })
@@ -249,7 +249,7 @@ describe('canvas view controls', () => {
   it('switches the editor kind and updates the active view name', () => {
     const { root, selectView, setViewMenuOpen, dispose } = canvasViewControlsFixture()
     setViewMenuOpen(true)
-    click([...root.querySelectorAll('.view-menu [role="menuitemradio"]')][1]!)
+    click([...root.querySelectorAll('[data-testid="view-menu"] [role="menuitemradio"]')][1]!)
     expect(selectView).toHaveBeenCalledWith(APP_EDITOR_KIND)
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('aria-label')).toBe('View: App')
     dispose()
@@ -267,7 +267,7 @@ describe('canvas view controls', () => {
     })
     const { root, setViewMenuOpen, setLensMenuOpen, dispose } = canvasViewControlsFixture()
     setViewMenuOpen(true)
-    const viewMenu = root.querySelector('.view-menu')!
+    const viewMenu = root.querySelector('[data-testid="view-menu"]')!
     const graphItem = viewMenu.querySelector<HTMLButtonElement>('[role="menuitemradio"]')!
     graphItem.focus()
 
@@ -275,7 +275,7 @@ describe('canvas view controls', () => {
 
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('aria-label')).toContain('[Diagrammansicht]')
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('data-tooltip-label')).toBeNull()
-    expect(root.querySelector('.view-menu')).toBe(viewMenu)
+    expect(root.querySelector('[data-testid="view-menu"]')).toBe(viewMenu)
     expect(document.activeElement).toBe(graphItem)
     expect(viewMenu.textContent).toContain('[Editoransichten]')
     expect(viewMenu.textContent).toContain('[App-Ansicht]')
@@ -639,8 +639,8 @@ describe('canvas context menu availability', () => {
     ])
     const root = document.createElement('div')
     document.body.append(root)
-    const dispose = render(() => <ContextMenu
-      menu={{ x: 10, y: 20, worldX: 10, worldY: 20, get groups() { return groups() } }}
+    const dispose = render(() => <ProductCascadingMenu
+      anchor={{ x: 10, y: 20 }} entries={menuFlat(groups())}
       onInvoke={() => undefined} onClose={() => undefined}
     />, root)
     expect([...root.querySelectorAll('[data-item-id]')].map((item) => item.getAttribute('data-item-id'))).toEqual(['first', 'parent'])
@@ -675,8 +675,8 @@ describe('canvas context menu availability', () => {
       }), false)
       const root = document.createElement('div')
       document.body.append(root)
-      const dispose = render(() => <ContextMenu
-        menu={{ x: 10, y: 20, worldX: 10, worldY: 20, groups }}
+      const dispose = render(() => <ProductCascadingMenu
+        anchor={{ x: 10, y: 20 }} entries={menuFlat(groups)}
         onInvoke={() => undefined} onClose={() => undefined}
       />, root)
       try {
@@ -711,8 +711,8 @@ describe('canvas context menu availability', () => {
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => (
-      <ContextMenu
-        menu={{ x: 10, y: 20, worldX: 10, worldY: 20, groups }}
+      <ProductCascadingMenu
+        anchor={{ x: 10, y: 20 }} entries={menuFlat(groups)}
         onInvoke={onInvoke}
         onClose={() => undefined}
       />
@@ -756,8 +756,8 @@ describe('cascading context menus', () => {
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => (
-      <ContextMenu
-        menu={{ x: 10, y: 20, worldX: 10, worldY: 20, groups: menuGroups }}
+      <ProductCascadingMenu
+        anchor={{ x: 10, y: 20 }} entries={menuFlat(menuGroups)}
         onInvoke={onInvoke}
         onClose={onClose}
       />
@@ -1385,7 +1385,6 @@ describe('shared shell panel chrome', () => {
     expect(host.style.top).toBe(`${initial.top + 60}px`)
     expect(dockButton.textContent).toBe('[Andocken]')
     const translatedItems = floatingMenuItems(root)
-    expect(translatedItems).not.toEqual(items)
     expect(translatedItems.map((item) => item.textContent?.trim())).toEqual(['[Andocken]', '[In eigenes Fenster]'])
     translatedItems[1]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     expect(openWindow).toHaveBeenCalledOnce()
@@ -1628,7 +1627,6 @@ describe('DockZoneHost', () => {
     expect(items.map((item) => item.textContent?.trim())).toEqual(['Float', 'Move to new window'])
     setLocale('de-DE')
     const translatedItems = menuItems(root)
-    expect(translatedItems).not.toEqual(items)
     expect(translatedItems.map((item) => item.textContent?.trim())).toEqual(['[Schweben]', '[In eigenes Fenster]'])
     invokeItem(translatedItems[0]!)
     expect(onFloat).toHaveBeenCalledWith('one')

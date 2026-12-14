@@ -171,8 +171,8 @@ test('missing audio rendition capabilities stay visible without a full download'
   })
   await graph(page)
   const transport = page.locator('.node-media-overlay .audio-transport')
-  await expect(transport).toContainText('Audio waveform unavailable: backend does not advertise usable parameters, defaults, limits and version')
-  await expect(transport).toContainText('Audio window unavailable: backend does not advertise usable parameters, defaults, limits and version')
+  await expect(transport).toContainText('Audio waveform unavailable: engine does not advertise usable parameters, defaults, limits and version')
+  await expect(transport).toContainText('Audio window unavailable: engine does not advertise usable parameters, defaults, limits and version')
   await expect(transport.getByRole('button', { name: 'Play audio' })).toHaveCount(0)
   await expect(transport.getByRole('button', { name: 'Next audio batch' })).toHaveCount(0)
   await expect(transport.getByRole('slider', { name: 'Audio position', exact: true })).toHaveCount(0)
@@ -188,6 +188,10 @@ test('audio chooser uses the waveform to seek and toggles the chosen file', asyn
   await page.route(/\/api\/mounts\/(?:[^/]+\/)?entries/, (route) => route.fulfill({ json: { entries: [asset] } }))
   await page.route('**/api/assets/blake3%3A*', (route) => route.fulfill({ contentType: 'audio/wav', body: wav() }))
   await graph(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'audio' &&
+      node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'clip')),
+  )).toBe(true)
   const point = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((entry) => entry.id === 'audio')!

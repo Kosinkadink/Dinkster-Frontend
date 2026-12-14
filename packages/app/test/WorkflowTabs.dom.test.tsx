@@ -234,8 +234,8 @@ describe('workflow tabs', () => {
     expect(triggers[2]?.getAttribute('aria-label')).toBe('Three, shared')
     expect(triggers.every((trigger) => trigger.getAttribute('aria-controls') === 'workflow-editor-panel')).toBe(true)
     expect(view.root.querySelector('.tab.active .tab-dirty')).not.toBeNull()
-    expect(view.root.querySelector('.tab.frozen')).not.toBeNull()
-    expect(view.root.querySelector('.tab.shared')).not.toBeNull()
+    expect(view.root.querySelector('.tab[data-frozen="true"]')).not.toBeNull()
+    expect(view.root.querySelector('.tab[data-shared="true"]')).not.toBeNull()
 
     triggers[0]!.focus()
     ;(tablist as HTMLElement).scrollLeft = 23
@@ -328,7 +328,7 @@ describe('workflow tabs', () => {
     const rootMenu = view.root.querySelector<HTMLElement>('[data-testid="context-menu"]')!
     const submenu = view.root.querySelector<HTMLElement>('[data-testid="context-submenu"]')!
     const checked = [...submenu.querySelectorAll<HTMLElement>('[data-testid="context-menu-item"]')]
-      .filter((row) => row.classList.contains('checked'))
+      .filter((row) => row.hasAttribute('data-checked'))
     expect(checked.map((row) => row.getAttribute('data-item-id'))).toEqual(['workflow.previews.quality'])
 
     await Promise.resolve()
@@ -366,7 +366,7 @@ describe('workflow tabs', () => {
       .dispatchEvent(new MouseEvent('mouseenter'))
     const submenu = view.root.querySelector<HTMLElement>('[data-testid="context-submenu"]')!
     const inherit = submenu.querySelector<HTMLElement>('[data-item-id="workflow.previews.inherit"]')!
-    expect(inherit.classList.contains('checked')).toBe(true)
+    expect(inherit.hasAttribute('data-checked')).toBe(true)
 
     inherit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     expect(set).toHaveBeenCalledExactlyOnceWith(tabs[0], null)

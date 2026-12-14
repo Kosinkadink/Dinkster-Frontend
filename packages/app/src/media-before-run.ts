@@ -118,6 +118,12 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     const source = 'inputId' in current
       ? companionSourceOf(graph, { node: asNodeId(current.nodeId), tap: asPortId(current.inputId) }, index, defaultValue, resolve)
       : { kind: 'producer' as const, node: asNodeId(current.nodeId), output: asPortId(current.outputId) }
+    if (source?.kind === 'literal') {
+      const value = parseTypedLiteralWire(source.value)?.value ?? source.value
+      return isAssetRefValue(value) && (value.mediaType.startsWith('image/') || value.mediaType.startsWith('video/'))
+        ? { asset: value as unknown as AssetRef, rendition: value.mediaType.startsWith('video/') ? 'video' : 'image', edits: edits.reverse() }
+        : undefined
+    }
     if (source?.kind !== 'producer' || visited.has(source.node)) return undefined
     visited.add(source.node)
     const producer = graph.nodes[source.node]
@@ -173,6 +179,8 @@ export interface EditedMedia {
   readonly frames: readonly number[] | undefined
   /** The rate the kept frames play at; undefined when not known. */
   readonly fps: number | undefined
+  /** Canonical VIDEO operations for the same edit, rendered by the engine. */
+  readonly videoEdits?: readonly Json[]
 }
 
 /** Whole pixels round halves up, the same way Crop does in a run. */
@@ -317,6 +325,7 @@ const zero: Ratio = [0n, 1n]
 /**
  * Applies the edits to a file of the given size, length and frame rate, the
  * way a run applies them. A string says which edit keeps nothing.
+ * A known media kind takes precedence over timing facts: stills have frames too.
  *
  * Trims follow the run step by step: Trim Video turns frames into seconds
  * over the frames that reach it (round(duration * fps)), and a trim at
@@ -328,10 +337,10 @@ const zero: Ratio = [0n, 1n]
  * frames sit off even spacing, a trim gives only a run knows.
  */
 export function applyMediaEdits(facts: { readonly width: number; readonly height: number; readonly duration?: number; readonly fps?: number; readonly frameCount?: number; readonly tickRate?: number; readonly startTime?: number; readonly unevenFrames?: number },
-  edits: readonly MediaEdit[]): EditedMedia | string {
+  edits: readonly MediaEdit[], video = facts.fps !== undefined || facts.duration !== undefined || facts.frameCount !== undefined): EditedMedia | string {
   let box = { x: 0, y: 0, width: facts.width, height: facts.height }
   let size = { width: facts.width, height: facts.height }
-  const video = facts.fps !== undefined || facts.duration !== undefined || facts.frameCount !== undefined
+  const videoEdits: Json[] = []
   let fps = facts.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
   const sourceCount = facts.frameCount ?? (fps !== undefined && facts.duration !== undefined ? Math.round(facts.duration * fps) : undefined)
   // The frames a trim works over (source indices at `fps`), their duration,
@@ -384,6 +393,7 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
     if (edit.kind === 'crop') {
       const cut = cropBox(edit, size.width, size.height, video)
       if (typeof cut === 'string') return cut
+      if (video) videoEdits.push({ crop: cut })
       const scaleX = box.width / size.width
       const scaleY = box.height / size.height
       box = { x: box.x + cut.x * scaleX, y: box.y + cut.y * scaleY, width: cut.width * scaleX, height: cut.height * scaleY }
@@ -391,6 +401,7 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
     } else if (edit.kind === 'trim' && edit.unit === 'time') {
       const failed = trim(edit.start, edit.length)
       if (failed !== undefined) return failed
+      if (edit.start !== 0 || edit.length !== 0) videoEdits.push({ trim: { start_time: edit.start, duration: edit.length } })
     } else if (edit.kind === 'trim') {
       if (fps === undefined) return unknownLength
       const rate = pictureRate(fps)
@@ -404,18 +415,25 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
         start = Math.min(start, Math.max(total - 1, 0))
         if (count > 0) count = Math.min(count, total - start)
       }
-      const failed = trim(Number(BigInt(start) * rate[1]) / Number(rate[0]), Number(BigInt(count) * rate[1]) / Number(rate[0]))
+      const startTime = Number(BigInt(start) * rate[1]) / Number(rate[0])
+      const length = Number(BigInt(count) * rate[1]) / Number(rate[0])
+      const failed = trim(startTime, length)
       if (failed !== undefined) return failed
+      if (startTime !== 0 || length !== 0) videoEdits.push({ trim: { start_time: startTime, duration: length } })
     } else {
       let before = current()
       if (typeof before === 'string') return before
+      const count = edit.pick.kind === 'every-nth' ? edit.count * Math.max(1, Math.floor(edit.pick.nth)) : edit.count
+      if (edit.start !== 0 || (count !== 0 && count !== before.length) || (edit.fps !== 0 && edit.fps !== fps)
+        || edit.pick.kind !== 'every-nth' || edit.pick.nth !== 1) {
+        videoEdits.push({ frames: { start_frame: edit.start, frame_count: count, pick: edit.pick, fps: edit.fps } })
+      }
       if (edit.fps > 0) {
         const rate = fps!
         const sampled = Math.ceil(before.length * edit.fps / rate)
         before = Array.from({ length: sampled }, (_, index) => before[Math.min(before.length - 1, Math.floor(index * rate / edit.fps))] as number)
         fps = edit.fps
       }
-      const count = edit.pick.kind === 'every-nth' ? edit.count * Math.max(1, Math.floor(edit.pick.nth)) : edit.count
       const window = before.slice(edit.start, count > 0 ? edit.start + count : undefined)
       const picked = pickFrames(window.length, edit.pick)
       base = picked.map((index) => window[index] as number)
@@ -426,6 +444,7 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
       if ((edit.width > 0 && edit.width !== size.width) || (edit.height > 0 && edit.height !== size.height)) {
         const width = edit.width || Math.max(2, roundHalfEven(size.width * edit.height / size.height / 2) * 2)
         const height = edit.height || Math.max(2, roundHalfEven(size.height * edit.width / size.width / 2) * 2)
+        videoEdits.push({ scale: { width, height, fit: edit.width > 0 && edit.height > 0 ? 'crop' : 'stretch', interpolation: 'bilinear' } })
         if (edit.width > 0 && edit.height > 0) {
           const ratio = Math.max(width / size.width, height / size.height)
           const resizedWidth = Math.max(2, Math.ceil(size.width * ratio / 2) * 2)
@@ -443,19 +462,25 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
         const [multiple, step, extra] = edit.fit
         const kept = base.length - ((base.length - extra) % step + step) % step
         if (kept < Math.max(1, extra)) return 'The video has too few frames for this rule.'
+        if (kept !== base.length) videoEdits.push({ frames: { frame_count: kept } })
         base = base.slice(0, kept)
-        size = { width: Math.floor(size.width / multiple + 0.5) * multiple,
+        const fitted = { width: Math.floor(size.width / multiple + 0.5) * multiple,
           height: Math.floor(size.height / multiple + 0.5) * multiple }
+        if (fitted.width !== size.width || fitted.height !== size.height) {
+          videoEdits.push({ scale: { ...fitted, fit: 'stretch', interpolation: 'bilinear' } })
+        }
+        size = fitted
         baseDuration = fps !== undefined && fps > 0 ? ratio(BigInt(base.length) * pictureRate(fps)[1], pictureRate(fps)[0]) : undefined
       }
       if (base.length === 0) return 'the edits keep no frames'
     }
   }
-  if (!changed) return { width: size.width, height: size.height, box, frames: undefined, fps }
+  const rendition = video ? { videoEdits } : {}
+  if (!changed) return { width: size.width, height: size.height, box, frames: undefined, fps, ...rendition }
   const frames = current()
   if (typeof frames === 'string') return frames
   if (frames.length === 0) return 'the edits keep no frames'
-  return { width: size.width, height: size.height, box, frames, fps }
+  return { width: size.width, height: size.height, box, frames, fps, ...rendition }
 }
 
 /** Where a wired Points value comes from: a value known now, or the node to read it from after a run. */

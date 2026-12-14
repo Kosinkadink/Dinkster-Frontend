@@ -2,6 +2,7 @@ import { createSignal, createUniqueId, For, Show } from 'solid-js'
 import {
   createPageLoad,
   ProductButton,
+  ProductRetryButton,
   ProductList,
   ProductListRow,
   ProductPageAnswer,
@@ -18,12 +19,52 @@ import {
   ProductSettingsSection,
   ProductPanelMessage,
   ProductInlineProblem,
+  ProductLoading,
+  ProductFacts,
+  ProductPanel,
   ProductTile,
   ProductTileGrid,
 } from '../src/index.js'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+
+function RetryGallery() {
+  const page = createPageLoad<string>()
+  const [attempts, setAttempts] = createSignal(0)
+  const [succeed, setSucceed] = createSignal(false)
+  const read = async () => {
+    setAttempts((count) => count + 1)
+    await new Promise<void>((resolve) => setTimeout(resolve, 1000))
+    if (!succeed()) throw new Error('The account could not be read.')
+    return 'Account ready'
+  }
+  return <ProductSection title="Retry a failed read">
+    <p class="dinkster-description">The message and action keep their place until the attempt finishes.</p>
+    <div class="dinkster-actions">
+      <ProductButton onClick={() => { setSucceed(false); void page.load(read) }}>Fail read</ProductButton>
+      <ProductButton onClick={() => setSucceed(true)}>Next attempt succeeds</ProductButton>
+    </div>
+    <ProductPageLoad page={page} read={read} loadingLabel="Loading account">
+      {(answer) => <p>{answer}</p>}
+    </ProductPageLoad>
+    <div class="dinkster-actions">
+      <ProductRetryButton iconOnly onClick={() => page.load(read)} pending={page.pending()} />
+      <ProductButton icon={RotateCw}>Refresh</ProductButton>
+      <ProductButton icon={RotateCw}>Check again</ProductButton>
+    </div>
+    <p role="status">Attempts: {attempts()}</p>
+  </ProductSection>
+}
 
 export function PageLoadingGallery(props: { activity: string }) {
   const page = createPageLoad<[string, string]>()
+  const [checking, setChecking] = createSignal(false)
+  const [checks, setChecks] = createSignal(0)
+  const check = async () => {
+    setChecking(true)
+    setChecks((count) => count + 1)
+    await new Promise<void>((resolve) => setTimeout(resolve, 1000))
+    setChecking(false)
+  }
   let request: () => Promise<[string, string]>
   const read = (delay: number, fail = false, email = 'alex@example.test') => {
     let failNext = fail
@@ -49,6 +90,7 @@ export function PageLoadingGallery(props: { activity: string }) {
   }
   return (
     <>
+      <RetryGallery />
       <ProductSection title="Page loading">
         <p class="dinkster-description">
           The account and its settings arrive together. A quick read has no
@@ -120,6 +162,21 @@ export function PageLoadingGallery(props: { activity: string }) {
           <ProductInlineProblem message={page.error() ? 'Could not check output files' : undefined}
             onRetry={() => { void read(80) }} />
         </ProductProjectSection></Show>
+      </ProductSection>
+      <ProductSection title="One loading look">
+        <ProductPanel>
+          <ProductFacts label="Installation" items={[
+            { label: 'Packs', value: 'None needed' },
+            { label: 'Size', value: <ProductLoading presentation="value" label="Measuring" /> },
+          ]} />
+        </ProductPanel>
+        <ProductProjectSection title="Workflows">
+          <ProductLoading label="Reading workflows..." />
+        </ProductProjectSection>
+        <div class="dinkster-actions">
+          <ProductButton icon={RotateCw} pending={checking()} onClick={() => { void check() }}>Check again</ProductButton>
+        </div>
+        <p class="dinkster-metadata" role="status">Checks: {checks()}</p>
       </ProductSection>
     </>
   )

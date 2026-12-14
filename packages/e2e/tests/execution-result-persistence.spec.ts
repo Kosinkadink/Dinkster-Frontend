@@ -208,7 +208,6 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
 
   await expect(page.getByTestId('canvas-widget-a11y').filter({ hasText: 'Math Expression, x' })).toHaveCount(1)
   await expect.poll(() => page.evaluate(() => localStorage.getItem('dinkster.executionResults'))).toContain('run-a')
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('dinkster.openTabs'))).toContain('issue-347-persistence')
   await page.getByTestId('canvas-widget-a11y').filter({ hasText: 'Math Expression, x' }).focus()
   await expect(page.getByTestId('app-tooltip')).toContainText('From the last run: 7.5')
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())

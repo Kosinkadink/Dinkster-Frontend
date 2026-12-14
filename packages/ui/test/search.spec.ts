@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '../../e2e/shared-class-test.js'
 
 const example = (page: Page, id: string) => page.getByTestId(id)
 const field = (search: Locator) => search.getByRole('combobox', { name: 'Search Dinkster' })
@@ -50,6 +50,14 @@ test('Show all opens a section in place, a command runs, and a switch row flips'
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByTestId('search-typed-chosen')).toHaveText('Nothing chosen yet')
+
+  await page.setViewportSize({ width: 390, height: 700 })
+  await switchRow.scrollIntoViewIfNeeded()
+  const location = switchRow.getByText('Runs', { exact: true })
+  expect(await location.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await page.setViewportSize({ width: 1280, height: 900 })
 
   const before = example(page, 'search-before')
   await field(before).focus()
@@ -158,11 +166,19 @@ test('the floating preview narrows to 240 px and is hidden when that does not fi
   const preview = search.getByTestId('search-preview')
   await field(search).focus()
   await expect(preview).toHaveCount(1)
-  for (const width of [1600, 1330, 1240]) {
+  for (const width of [1600, 1330, 1240, 800, 390, 1600]) {
     await page.setViewportSize({ width, height: 900 })
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
     const room = await preview.evaluate((element) => document.documentElement.clientWidth - 8 - element.getBoundingClientRect().left)
     if (room < 240) {
       await expect(preview).toBeHidden()
+      const tabs = search.getByRole('tablist')
+      const rail = search.locator('.dinkster-search-tabs ~ .dinkster-scrollbar[data-axis="x"]')
+      if (width === 390) {
+        await expect(rail).toBeVisible()
+        const tab = (await tabs.getByRole('tab', { selected: true }).boundingBox())!
+        expect(tab.y + tab.height).toBeLessThanOrEqual((await rail.boundingBox())!.y)
+      }
       seen.push('hidden')
     } else {
       await expect(preview).toBeVisible()
@@ -172,6 +188,6 @@ test('the floating preview narrows to 240 px and is hidden when that does not fi
       seen.push(room < 320 ? 'narrowed' : 'full')
     }
   }
-  expect(seen).toEqual(['full', 'narrowed', 'hidden'])
+  expect(seen).toEqual(['full', 'narrowed', 'hidden', 'hidden', 'hidden', 'full'])
   expect(errors).toEqual([])
 })

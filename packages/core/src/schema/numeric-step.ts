@@ -331,13 +331,29 @@ export function formatReadOnlyWidgetValue(value: unknown, spec: WidgetSpec): str
       ? formatReadOnlyValue(value) : formatWidgetValue(value, spec))
 }
 
-export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>): string {
-  const special = specialValueLabel(value, spec)
+/** Unit text is kept outside editable and copied numeric text. */
+export function numberWidgetUnit(spec: Pick<WidgetSpec, 'widgetType' | 'options'>): string {
+  const unit = spec.options['unit']
+  return isNumberWidget(spec) && typeof unit === 'string' && unit !== ''
+    ? `${spec.options['unitSpace'] === true ? ' ' : ''}${unit}` : ''
+}
+
+export function formatWidgetDisplayValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>): string {
+  const text = formatWidgetValue(value, spec)
+  return (typeof value === 'number' || isCanonicalUnsafeInteger(value)) && specialValueLabel(value, spec) === undefined
+    ? text + numberWidgetUnit(spec) : text
+}
+
+export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>, showSpecialLabel = true): string {
+  const special = showSpecialLabel ? specialValueLabel(value, spec) : undefined
   if (special !== undefined) return special
   if (spec.widgetType === 'FLOAT' && typeof value === 'number') {
     if (!Number.isFinite(value)) return String(value)
-    const shown = String(value)
-    return Number.isInteger(value) && !shown.includes('e') ? `${shown}.0` : shown
+    const declared = spec.options['precision']
+    const precision = typeof declared === 'number' && Number.isInteger(declared) && declared >= 0 && declared <= 100 ? declared : 6
+    const rounded = precision === 0 ? Math.round(value) : Number(value.toFixed(precision))
+    const shown = String(rounded)
+    return Number.isInteger(rounded) && precision !== 0 && !shown.includes('e') ? `${shown}.0` : shown
   }
   if (spec.widgetType === 'INT' && typeof value === 'number' && Number.isFinite(value)) return String(Math.round(value))
   if (spec.widgetType === 'INT' && isCanonicalUnsafeInteger(value)) return value

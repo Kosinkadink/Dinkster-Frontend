@@ -1,5 +1,67 @@
 import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
+test('one wired side leaves the picture chain usable without changing the wired value', async ({ page }, testInfo) => {
+  const schemas = Object.fromEntries(['known', 'unknown'].map(kind => [kind, {
+    schemaVersion: 2, displayName: kind, category: 'test', body: [
+      ...['wide', 'tall'].map(id => ({ kind: 'input', id, default: 512, required: true,
+        type: { kind: 'concrete', types: ['INT'] }, widget: { type: 'NUMBER', min: 0, max: 65536,
+          special: [[0, 'auto']], chain: { members: ['wide', 'tall'], behavior: 'follow_picture' },
+          ...(kind === 'known' ? { autoValue: { formula: '384' } } : {}),
+        } })),
+      { kind: 'output', id: 'result', type: { kind: 'concrete', types: ['INT'] } },
+    ],
+  }]))
+  await page.route('**/api/nodes*', route => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'wired-pair-test', schemaWire: 2 }, nodes: schemas,
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page, 2)
+  for (const wired of ['wide', 'tall']) {
+    const unwired = wired === 'wide' ? 'tall' : 'wide'
+    await page.evaluate(async ({ wired, unwired }) => {
+      const app = window.__dinksterTest!.app
+      const diagnostics = await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: `wired-${wired}`, root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'Wired pairs', nextOrdinal: 3, nets: {}, reroutes: {},
+          nodes: { source: { id: 'source', type: 'unknown', values: {} },
+            known: { id: 'known', type: 'known', title: 'Known', values: { [wired]: 17, [unwired]: 0 } },
+            unknown: { id: 'unknown', type: 'unknown', title: 'Unknown', values: { [wired]: 23, [unwired]: 0 } } },
+          links: Object.fromEntries(['known', 'unknown'].map(id => [`wire-${id}`, { id: `wire-${id}`,
+            from: { node: 'source', port: 'result' }, to: { node: id, port: wired } }])),
+        } }, view: { graphs: { g0: { nodes: { source: { position: { x: -400, y: 20 } },
+          known: { position: { x: 20, y: 20 } }, unknown: { position: { x: 340, y: 20 } } } } } },
+      }, 'Wired pairs')
+      if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))
+      await app.enableWorkspaceAuthority()
+    }, { wired, unwired })
+    await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1.5 }))
+    const values = (id: string) => page.evaluate(id => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes[id]!.values, id)
+    const known = page.getByRole('button', { name: 'Known: Keep picture shape', exact: true })
+    const unknown = page.getByRole('button', { name: 'Unknown: Keep picture shape', exact: true })
+    await expect(known).toHaveAttribute('aria-pressed', 'true')
+    await expect(unknown).toHaveAttribute('aria-pressed', 'true')
+    await page.screenshot({ path: testInfo.outputPath(`wired-${wired}-closed.png`) })
+    for (const chain of [known, unknown]) { await chain.focus(); await chain.press('Space') }
+    await expect.poll(() => values('known')).toEqual({ [wired]: 17, [unwired]: 384 })
+    await expect.poll(() => values('unknown')).toEqual({ [wired]: 23, [unwired]: 512 })
+    await expect(known).toHaveAttribute('aria-pressed', 'false')
+    await page.screenshot({ path: testInfo.outputPath(`wired-${wired}-open.png`) })
+    await page.evaluate(async inputId => {
+      const app = window.__dinksterTest!.app
+      await app.dispatchEditInBackground(app.activeTab()!, { command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: 'unknown', inputId, value: 737,
+      } })
+    }, unwired)
+    await expect.poll(() => values('unknown')).toEqual({ [wired]: 23, [unwired]: 737 })
+    await unknown.focus(); await unknown.press('Space')
+    await expect.poll(() => values('unknown')).toEqual({ [wired]: 23, [unwired]: 0 })
+    await expect(unknown).toHaveAttribute('aria-pressed', 'true')
+    await unknown.press('Space')
+    await expect.poll(() => values('unknown')).toEqual({ [wired]: 23, [unwired]: 737 })
+    await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
+    await expect.poll(() => values('unknown')).toEqual({ [wired]: 23, [unwired]: 0 })
+  }
+})
+
 test('declared number pairs share chain controls and preserve known numbers when opened', async ({ page }, testInfo) => {
   const schemas = Object.fromEntries(['known', 'unknown'].map(kind => [kind, {
     schemaVersion: 2, displayName: kind === 'known' ? 'Known size' : 'Unknown size', category: 'test',

@@ -305,19 +305,21 @@ test('library pause wait notices keep existing content in place, surface bounded
     detail: 'Library update did not start: it is still in use. Nothing was changed.',
   }
   const projectsBanner = page.getByTestId('projects-library-error-banner')
-  await expect(projectsBanner.locator('[role="alert"]')).toContainText(
+  await expect(projectsBanner.getByRole('alert')).toContainText(
     'Library update did not start: it is still in use. Nothing was changed.',
   )
-  await expect(openButton).toHaveText('Try again')
+  await expect(openButton).toHaveText('Retry')
   expect(await listHeading.boundingBox()).toEqual(listHeadingBefore)
   expect(await detailHeading.boundingBox()).toEqual(detailHeadingBefore)
   expect(await factsCard.boundingBox()).toEqual(factsBefore)
-  expect((await openButton.boundingBox())?.y).toBe(openButtonBefore?.y)
+  const retryButtonBounds = await openButton.boundingBox()
+  expect(retryButtonBounds!.y + retryButtonBounds!.height / 2).toBe(openButtonBefore!.y + openButtonBefore!.height / 2)
   await page.screenshot({ path: evidencePath('issue-2057', 'bounded-error-projects.png') })
   await projectsBanner.getByRole('button', { name: 'Dismiss error' }).click()
   await expect(projectsBanner).toHaveCount(0)
   expect(await listHeading.boundingBox()).toEqual(listHeadingBefore)
   expect(await detailHeading.boundingBox()).toEqual(detailHeadingBefore)
   expect(await factsCard.boundingBox()).toEqual(factsBefore)
+  expect(await openButton.boundingBox()).toEqual(retryButtonBounds)
   await page.screenshot({ path: evidencePath('issue-2057', 'bounded-error-projects-without-banner.png') })
 })

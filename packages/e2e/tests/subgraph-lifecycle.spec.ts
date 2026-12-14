@@ -43,6 +43,7 @@ nativeTest('typed drop refusals leave real workflow Problems unchanged', async (
     await openRailPanel(page, 'Problems')
     const panel = page.getByTestId('problems-panel')
     await expect.poll(() => panel.locator('.problem-box-line').count()).toBeGreaterThan(0)
+    await expect(panel).toContainText('Use image')
     await page.getByTestId('canvas-fit-view').click()
     const problems = () => panel.innerText()
     const real = await problems()
@@ -345,6 +346,10 @@ nativeTest('entered panel wire drops search, bind and undo the inserted node tog
     .map(([id, { actorCursors: _cursors, ...graph }]) => [id, graph])))
   for (const [side, item] of [['inputs', 'bound'], ['inputs', 'unbound'], ['outputs', 'result'], ['outputs', 'empty']] as const) {
     const before = await graphs()
+    await expect.poll(() => page.evaluate(({ side, item }) =>
+      window.__dinksterTest!.renderer!.getScene().boundaryNodes
+        .find((node) => node.side === side)?.layout.pins.some((pin) => pin.portId === item) ?? false,
+    { side, item })).toBe(true)
     const point = await page.evaluate(({ side, item }) => {
       const renderer = window.__dinksterTest!.renderer!
       const node = renderer.getScene().boundaryNodes.find((node) => node.side === side)!
@@ -492,6 +497,8 @@ nativeTest('frame corners move without resizing and entered breadcrumbs follow r
   await page.mouse.move(canvas.x + before.x - 40, canvas.y + before.y - 30, { steps: 5 })
   await page.mouse.up()
   await expect.poll(geometry).toEqual({ ...before, x: before.x - 40, y: before.y - 30 })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.root!.nodes.box!.position))
+    .toEqual({ x: before.x - 40, y: before.y - 30 })
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!
@@ -678,8 +685,15 @@ for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-o
     await page.mouse.move(wall.x, wall.y)
     await page.mouse.down()
     await page.mouse.move(wall.x + 20, wall.y, { steps: 3 })
-    const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
-    await page.mouse.move(canvas.x + 950, canvas.y + 650, { steps: 8 })
+    const interior = await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const frame = renderer.getScene().nodes.find((node) => node.id === 'box')!
+      const viewport = renderer.getViewport()
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { x: rect.left + viewport.x + (frame.x + frame.layout.width - 40) * viewport.scale,
+        y: rect.top + viewport.y + (frame.y + frame.layout.height - 40) * viewport.scale }
+    })
+    await page.mouse.move(interior.x, interior.y, { steps: 8 })
     await page.mouse.up()
     await page.keyboard.up('Shift')
     await expect.poll(binding).toBeUndefined()
@@ -738,7 +752,8 @@ for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-o
       return { x: rect.left + viewport.x + x * viewport.scale,
         y: rect.top + viewport.y + (node.y + pin.y) * viewport.scale,
         inward: wall && source.endsWith('open') ? (input ? 20 : -20) : 0,
-        emptyX: rect.left + 950, emptyY: rect.top + 650 }
+        emptyX: wall && source.endsWith('open') ? rect.left + viewport.x + (node.x + node.layout.width - 40) * viewport.scale : rect.left + 950,
+        emptyY: wall && source.endsWith('open') ? rect.top + viewport.y + (node.y + node.layout.height - 40) * viewport.scale : rect.top + 650 }
     }, source)
     await page.keyboard.down('Shift')
     await page.mouse.move(point.x, point.y)
@@ -847,7 +862,7 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
   const ids = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.source?.nodeId === 'a').map((node) => node.id))
   const select = async (nodeIds: string[]) => {
-    await page.getByTestId('graph-canvas').click({ position: { x: 900, y: 700 } })
+    await page.getByTestId('graph-canvas').click({ position: { x: 20, y: 400 } })
     for (const [index, id] of nodeIds.entries()) {
       const point = await page.evaluate((id) => {
         const renderer = window.__dinksterTest!.renderer!
@@ -895,8 +910,8 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
   const outside = await nodePoint(page, await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => node.id === 'a')))
   await page.mouse.click(outside.x, outside.y, { button: 'right' })
   await page.locator('[data-item-id="core.node.mode"]').hover()
-  await expect(page.locator('[data-item-id="core.node.mode.active"]')).not.toHaveClass(/checked/)
-  await expect(page.locator('[data-item-id="core.node.mode.bypassed"]')).not.toHaveClass(/checked/)
+  await expect(page.locator('[data-item-id="core.node.mode.active"]')).not.toHaveAttribute('data-checked')
+  await expect(page.locator('[data-item-id="core.node.mode.bypassed"]')).not.toHaveAttribute('data-checked')
   await page.locator('[data-item-id="core.node.mode.muted"]').click()
   await expect.poll(modes).toEqual(['muted', 'muted', 'active', 'active'])
   const modeButton = await page.evaluate(() => {
@@ -908,7 +923,7 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
       y: rect.top + (button.y + button.size / 2) * viewport.scale + viewport.y }
   })
   await page.mouse.click(modeButton.x, modeButton.y)
-  await expect(page.locator('[data-item-id="core.node.mode.muted"]')).toHaveClass(/checked/)
+  await expect(page.locator('[data-item-id="core.node.mode.muted"]')).toHaveAttribute('data-checked', '')
   await page.locator('[data-item-id="core.node.mode.active"]').click()
   await expect.poll(modes).toEqual(['active', 'active', 'active', 'active'])
   await page.keyboard.press('Control+z')
@@ -1047,6 +1062,8 @@ async function ready(page: Page, mockLegacyDiscovery = false): Promise<void> {
 }
 
 async function nodePoint(page: Page, index = 0): Promise<{ id: string; x: number; y: number }> {
+  await expect.poll(() => page.evaluate((index) =>
+    window.__dinksterTest!.renderer!.getScene().nodes[index] !== undefined, index)).toBe(true)
   const point = await page.evaluate((index) => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes[index]!
@@ -1307,7 +1324,7 @@ test('previews and removes root-unreachable subgraph definitions', async ({ page
   await page.getByTestId('universal-search-input').fill('> Manage subgraph definitions')
   await page.locator('[data-group="core.commands"] [role="option"]', { hasText: 'Manage subgraph definitions' }).click()
   const emptyDialog = page.locator('[data-modal="subgraph-definitions"]')
-  await expect(emptyDialog.locator('[data-state="empty"] strong')).toHaveText('No unused definitions')
+  await expect(emptyDialog.locator('[data-state="empty"]').getByRole('status')).toHaveText('No unused definitions. Every subgraph definition is reachable from the workflow root.')
   await expect(emptyDialog).toContainText('Every subgraph definition is reachable')
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app as any
@@ -1442,7 +1459,7 @@ test('extracts an Int widget-output fan-out and flattens it back to exact taps',
   })
   expect(extracted.bodyNodes).toHaveLength(1)
   expect(extracted.outputs).toEqual([{
-    kind: 'output', id: 'value', binds: { kind: 'widgetTap', node: extracted.bodyNodes[0], tap: 'value' },
+    kind: 'output', id: 'value', displayName: 'Value', binds: { kind: 'widgetTap', node: extracted.bodyNodes[0], tap: 'value' },
   }])
   expect(extracted.links).toEqual({
     firstTap: { id: 'firstTap', from: { node: extracted.occurrence, port: 'value' }, to: { node: 'first', port: 'a' } },
@@ -1455,6 +1472,8 @@ test('extracts an Int widget-output fan-out and flattens it back to exact taps',
   await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes).includes('integer'))).toBe(true)
   await page.keyboard.press('Control+Shift+Z')
   await expect.poll(() => page.evaluate((id) => Object.hasOwn(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes, id), extracted.occurrence)).toBe(true)
+  await expect.poll(() => page.evaluate((id) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id), extracted.occurrence)).toBe(true)
   const occurrenceIndex = await page.evaluate(
     (id) => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => node.id === id),
     extracted.occurrence,
@@ -1478,6 +1497,8 @@ test('extracts an Int widget-output fan-out and flattens it back to exact taps',
 
 test('extracts a mixed node and selected group snapshot, then supports undo and redo', async ({ page }) => {
   await ready(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id)))
+    .toEqual(['n0', 'n1'])
   const first = await selectNode(page)
   await page.evaluate((nodeId) => {
     const tab = window.__dinksterTest!.app.activeTab()!
@@ -1485,6 +1506,11 @@ test('extracts a mixed node and selected group snapshot, then supports undo and 
     const position = view.position ?? { x: 0, y: 0 }
     tab.store.dispatch({ command: 'view.createGroup', params: { graphId: tab.store.doc.root, title: 'Current contents', bounds: { x: position.x - 30, y: position.y - 30, width: 260, height: 180 } } })
   }, first)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups.map((group) => group.title)))
+    .toEqual(['Current contents'])
+  // Clear the node toolbox before clicking the group header beneath it.
+  await page.getByTestId('graph-canvas').click({ position: { x: 850, y: 650 } })
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '0')
   const groupHeader = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const group = renderer.getScene().groups[0]!
@@ -1493,7 +1519,9 @@ test('extracts a mixed node and selected group snapshot, then supports undo and 
     return { x: canvas.left + (group.x + group.width / 2) * viewport.scale + viewport.x, y: canvas.top + (group.y + 13) * viewport.scale + viewport.y }
   })
   await page.mouse.click(groupHeader.x, groupHeader.y)
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-group-selection', '1')
   await selectNode(page, 1, ['Control'])
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '2')
   const before = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
   await extractSelected(page)
   const after = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
@@ -1544,6 +1572,7 @@ test('extract selects its occurrence and flatten shortcut selects the spliced bo
 
 test('supports nested drill-in after extraction', async ({ page }) => {
   await ready(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id))).toContain('n0')
   await selectNode(page)
   await extractSelected(page)
   const outer = await nodePoint(page, await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => {
@@ -1561,18 +1590,23 @@ test('supports nested drill-in after extraction', async ({ page }) => {
   }))
   const nestedMark = await subgraphMarkPoint(page, nested.id)
   await page.mouse.dblclick(nestedMark.x, nestedMark.y)
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(3)
+  const breadcrumb = page.getByTestId('graph-breadcrumb')
+  await expect(breadcrumb.getByRole('button')).toHaveText(['Basic', 'New Subgraph'])
+  await expect(breadcrumb.locator('[aria-current="location"]')).toHaveText('New Subgraph 2')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().length)).toBe(3)
 })
 
 test('opens a subgraph from the selection toolbar and from the node menu', async ({ page }) => {
   await ready(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id))).toContain('n0')
   await selectNode(page)
   await extractSelected(page)
   const subgraphIndex = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => {
     const tab = window.__dinksterTest!.app.activeTab()!
     return tab.store.doc.graphs[tab.store.doc.root]!.nodes[node.id]!.type.startsWith('#')
   }))
-  const breadcrumbButtons = page.getByTestId('graph-breadcrumb').getByRole('button')
+  const breadcrumb = page.getByTestId('graph-breadcrumb')
+  const breadcrumbButtons = breadcrumb.getByRole('button')
 
   const subgraph = await nodePoint(page, subgraphIndex)
   await page.mouse.click(subgraph.x, subgraph.y)
@@ -1587,14 +1621,19 @@ test('opens a subgraph from the selection toolbar and from the node menu', async
     }
   })
   await page.mouse.click(openButton.x, openButton.y)
-  await expect(breadcrumbButtons).toHaveCount(2)
+  await expect(breadcrumbButtons).toHaveText(['Basic'])
+  await expect(breadcrumb.locator('[aria-current="location"]')).toHaveText('New Subgraph')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().length)).toBe(2)
 
   await breadcrumbButtons.first().click()
   await expect(page.getByTestId('graph-breadcrumb')).toHaveCount(0)
+  await expect.poll(() => page.evaluate((id) => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id), subgraph.id)).toBe(true)
   const returned = await nodePoint(page, subgraphIndex)
   await page.mouse.click(returned.x, returned.y, { button: 'right' })
   await page.locator('[data-item-id="core.node.openSubgraph"]').click()
-  await expect(breadcrumbButtons).toHaveCount(2)
+  await expect(breadcrumbButtons).toHaveText(['Basic'])
+  await expect(breadcrumb.locator('[aria-current="location"]')).toHaveText('New Subgraph')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().length)).toBe(2)
 })
 
 const subgraphToolboxButtons = (page: Page) => page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons
@@ -1717,6 +1756,8 @@ test('flatten is one undoable and redoable operation', async ({ page }) => {
   await ready(page)
   await selectNode(page)
   await extractSelected(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.node.type.startsWith('#')))).toBe(true)
   const extracted = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
   await page.keyboard.press('Control+Shift+F')
   const flattened = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
@@ -1768,11 +1809,11 @@ nativeTest('keyboard flatten explains bypass and repeat without exposing other r
     await selectNode(page)
     const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
     await page.keyboard.press('Control+Shift+F')
-    const refusal = page.locator('.dinkster-toast-message')
+    const refusal = page.locator('.dinkster-toast-message:not([data-message-measuring])')
     await expect(refusal).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`flatten-${mode}.png`), animations: 'disabled' })
     if (mode === 'map') {
-      await expect(refusal).toContainText('Cannot make that change: it is not supported here.')
+      await expect(refusal).toContainText('That change cannot be made here.')
       await expect(refusal).not.toContainText('region')
     } else {
       await expect(refusal).toContainText(mode === 'bypassed'
@@ -1784,7 +1825,7 @@ nativeTest('keyboard flatten explains bypass and repeat without exposing other r
   }
 })
 
-test('region occurrence flatten refusal is displayed with its code and anchor', async ({ page }) => {
+test('region occurrence disables toolbox flatten with its refusal reason', async ({ page }) => {
   await ready(page, true)
   await page.evaluate(async () => {
     const test = window.__dinksterTest!
@@ -1852,24 +1893,21 @@ test('region occurrence flatten refusal is displayed with its code and anchor', 
     })
     if (!added.ok) throw new Error(`node.add refused: ${JSON.stringify(added.diagnostics)}`)
   })
+  await expect.poll(() => page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return scene.graphId === tab.store.doc.root && scene.nodes.some((node) =>
+      tab.store.doc.graphs[tab.store.doc.root]!.nodes[node.id]?.region !== undefined)
+  })).toBe(true)
   const target = await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
     const graph = tab.store.doc.graphs[tab.store.doc.root]!
     const index = window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => (graph.nodes[node.id] as any).region !== undefined)
-    return { index, id: window.__dinksterTest!.renderer!.getScene().nodes[index]!.id }
+    return { index }
   })
   await selectNode(page, target.index)
   const flattenButton = await page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons
     .find((entry) => entry.button.id === 'core.flattenSubgraph')!.button)
   expect(flattenButton.disabled).toBe(true)
   expect(flattenButton.reason).toContain('A subgraph with a region cannot be flattened.')
-  await page.keyboard.press('Control+Shift+F')
-  await openRailPanel(page, 'Problems')
-  const problems = page.getByTestId('problems-panel')
-  await expect(problems).toContainText('A subgraph with a region cannot be flattened.')
-  const interimIndex = await page.evaluate((regionId) => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => node.id !== regionId), target.id)
-  const interimId = await selectNode(page, interimIndex)
-  expect(await page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual([interimId])
-  await problems.getByRole('group').filter({ hasText: 'A subgraph with a region cannot be flattened.' }).click()
-  await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual([target.id])
 })

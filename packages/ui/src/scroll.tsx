@@ -14,7 +14,7 @@ let anchors = 0
 
 const measurements = new Set<() => () => void>()
 let measurementFrame = 0
-function scheduleMeasurement(read: () => () => void): void {
+export function scheduleMeasurement(read: () => () => void): void {
   measurements.add(read)
   if (measurementFrame !== 0) return
   measurementFrame = requestAnimationFrame(() => {
@@ -40,13 +40,17 @@ interface AxisParts {
  * its own size, layout and overflow rules, and wheel, touch and keyboard
  * scrolling. The bars follow it by CSS anchor positioning and overlay its
  * inline end; a surface that must keep that space clear pads for
- * `--dinkster-scrollbar-size`. `page` draws the document's bar at the right
+ * `--dinkster-scrollbar-size`. A two-axis surface uses a
+ * `dinkster-scroll-frame` around its `dinkster-scroll-viewport` and bars,
+ * with `outside` to keep scrolling content clipped before both rails.
+ * `page` draws the document's bar at the right
  * edge of the window.
  */
 export function ProductScrollbar(props: {
   readonly target?: () => HTMLElement | undefined
   readonly inside?: boolean
   readonly page?: boolean
+  readonly outside?: boolean
 }) {
   let y!: HTMLDivElement
   let yThumb!: HTMLDivElement
@@ -70,7 +74,7 @@ export function ProductScrollbar(props: {
   createEffect(() => {
     const target = props.page ? document.documentElement : props.target !== undefined ? props.target() : found()
     if (target === undefined) return
-    onCleanup(bindScrollbars(target, props.page === true, { bar: y, thumb: yThumb }, { bar: x, thumb: xThumb }))
+    onCleanup(bindScrollbars(target, props.page === true, props.outside === true, { bar: y, thumb: yThumb }, { bar: x, thumb: xThumb }))
   })
   return <>
     <div ref={y} class="dinkster-scrollbar" data-axis="y" data-page={props.page ? '' : undefined} aria-hidden="true" hidden>
@@ -82,7 +86,7 @@ export function ProductScrollbar(props: {
   </>
 }
 
-function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: AxisParts): () => void {
+function bindScrollbars(target: HTMLElement, page: boolean, outside: boolean, y: AxisParts, x: AxisParts): () => void {
   const anchor = `--dinkster-scroll-${anchors += 1}`
   target.dataset['dinksterScroll'] = ''
   if (!page) {
@@ -116,7 +120,7 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
     const bottom = Number.parseFloat(style.borderBottomWidth) || 0
     const left = Number.parseFloat(style.borderLeftWidth) || 0
     const thumb = (viewport: number, range: number, position: number, corner: boolean) => {
-      const track = Math.max(0, viewport - (corner && !page ? barSize : 0))
+      const track = Math.max(0, viewport - (corner && !page && !outside ? barSize : 0))
       const length = range > 0 ? Math.min(track, Math.max(MINIMUM_THUMB, track * viewport / (viewport + range))) : track
       return { length, offset: range > 0 ? (track - length) * Math.min(1, Math.max(0, position / range)) : 0 }
     }
@@ -131,11 +135,11 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
         y.bar.dataset['placement'] = x.bar.dataset['placement'] = placement
         y.bar.style.zIndex = x.bar.style.zIndex = Number.isNaN(layer) ? '' : String(layer)
         y.bar.style.top = `calc(anchor(top) + ${top}px)`
-        y.bar.style.right = `calc(anchor(right) + ${right}px)`
-        y.bar.style.bottom = `calc(anchor(bottom) + ${bottom}px${showX ? ' + var(--dinkster-scrollbar-size)' : ''})`
+        y.bar.style.right = `calc(anchor(right) + ${right}px${outside ? ' - var(--dinkster-scrollbar-size)' : ''})`
+        y.bar.style.bottom = `calc(anchor(bottom) + ${bottom}px${showX && !outside ? ' + var(--dinkster-scrollbar-size)' : ''})`
         x.bar.style.left = `calc(anchor(left) + ${left}px)`
-        x.bar.style.right = `calc(anchor(right) + ${right}px${showY ? ' + var(--dinkster-scrollbar-size)' : ''})`
-        x.bar.style.bottom = `calc(anchor(bottom) + ${bottom}px)`
+        x.bar.style.right = `calc(anchor(right) + ${right}px${showY && !outside ? ' + var(--dinkster-scrollbar-size)' : ''})`
+        x.bar.style.bottom = `calc(anchor(bottom) + ${bottom}px${outside ? ' - var(--dinkster-scrollbar-size)' : ''})`
       }
       y.thumb.style.height = `${vertical.length}px`
       y.thumb.style.top = `${vertical.offset}px`

@@ -45,7 +45,7 @@ export function regionsSwitchEdit(app: AppState, tab: Tab, invocation: CommandIn
           const facts = app.backendForTab(tab).fileFacts
           if (source) await facts.ensure(source.asset.digest)
           const known = source && facts.read(source.asset.digest)
-          const edited = source && known?.width && known.height ? applyMediaEdits({ ...known, width: known.width, height: known.height }, source.edits) : undefined
+          const edited = source && known?.width && known.height ? applyMediaEdits({ ...known, width: known.width, height: known.height }, source.edits, source.rendition === 'video') : undefined
           const image = fromImage && !source
             ? await openEditorPicture(app, tab, { ...target, inputId: reads['image']! }, signal) : undefined
           const media = typeof edited === 'object' ? edited : image?.media

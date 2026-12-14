@@ -38,6 +38,11 @@ async function selectOption(page: Page, option: string): Promise<void> {
   const dropdown = page.locator('[data-editor-surface="in-row-list"]')
   await expect(dropdown.locator('input')).toBeVisible()
   await dropdown.getByRole('option', { name: option, exact: true }).click()
+  await expect.poll(() => page.evaluate(() => {
+    const bridge = window.__dinksterTest!
+    const node = bridge.renderer!.getScene().nodes.find((item) => item.id === 'sizer')
+    return (node?.node as { dynamic?: Record<string, { selected?: string }> } | undefined)?.dynamic?.size?.selected
+  })).toBe(option)
 }
 
 const selectedOf = (page: Page): Promise<string | undefined> =>
@@ -103,6 +108,8 @@ test('branch-local widget values persist across selector round trips', async ({ 
   await clickRow(page, widthRow)
   const int = page.getByTestId('widget-editor').locator('input')
   await int.fill('777'); await int.press('Enter')
+  await expect.poll(() => page.evaluate((inputId) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'sizer')?.node.values[inputId], widthRow)).toBe(777)
 
   // Switch to crop and edit ratio.
   await selectOption(page, 'crop')
@@ -110,6 +117,8 @@ test('branch-local widget values persist across selector round trips', async ({ 
   await clickRow(page, ratioRow)
   const float = page.getByTestId('widget-editor').locator('input')
   await float.fill('2.5'); await float.press('Enter')
+  await expect.poll(() => page.evaluate((inputId) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'sizer')?.node.values[inputId], ratioRow)).toBe(2.5)
 
   // Both branches' values coexist in node.values under their elaborated
   // keys - the inactive branch's value is dormant, not destroyed.
@@ -130,6 +139,7 @@ test('one undo reverts a selector switch atomically', async ({ page }) => {
   await page.keyboard.press('Control+z')
   // Selection AND the derived rows revert together in a single step.
   expect(await selectedOf(page)).not.toBe('crop')
+  await expect.poll(async () => (await rowIds(page)).some((id) => id.includes('width'))).toBe(true)
   const ids = await rowIds(page)
   expect(ids.some((id) => id.includes('width'))).toBe(true)
   expect(ids.some((id) => id.includes('ratio'))).toBe(false)

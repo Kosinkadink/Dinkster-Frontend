@@ -36,6 +36,8 @@ type GroupPart = 'header' | 'nw' | 'se' | 'body'
 
 /** Page coordinates of a feature of a scene group (assumes identity viewport). */
 async function groupPoint(page: Page, groupId: string, part: GroupPart): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((groupId) => window.__dinksterTest!.renderer!.getScene().groups.some((group) => group.id === groupId),
+    groupId, { timeout: 5000 })
   return page.evaluate(
     ({ groupId, part }) => {
       const r = window.__dinksterTest!.renderer!
@@ -107,6 +109,11 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('canvas menu Add Group creates a view-only rectangle; undo removes it', async ({ page }) => {
+  // Startup replacements must finish before measuring a view-only edit.
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   const semanticBefore = await page.evaluate(() =>
     JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs),
   )
@@ -133,6 +140,12 @@ test('canvas menu Add Group creates a view-only rectangle; undo removes it', asy
 })
 
 test('Group Node wraps the selection; header drag carries members in ONE undo step', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n0')?.node.type))
+    .toBe((await activeDoc(page)).graphs.g0!.nodes.n0!.type)
   const id = await groupAroundN0(page)
   // n0 is still selected, so its selection toolbox floats exactly over the
   // group's title band; clear the selection before grabbing the header.
@@ -155,7 +168,7 @@ test('Group Node wraps the selection; header drag carries members in ONE undo st
   const from = await groupPoint(page, id, 'header')
   await drag(page, from, { x: from.x + 150, y: from.y + 60 })
 
-  expect(await revision(page)).toBe(before + 1) // ONE command
+  await expect.poll(() => revision(page)).toBe(before + 1) // ONE command
   const moved = await activeDoc(page)
   expect(moved.view.graphs['g0']!.groups![id]!.bounds).toEqual({
     ...bounds,
@@ -198,6 +211,10 @@ test('NW group resize moves only the frame, commits once, and undo restores', as
   const before = await revision(page)
   const from = await groupPoint(page, id, 'nw')
   await drag(page, from, { x: from.x - 80, y: from.y - 50 })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
 
   expect(await revision(page)).toBe(before + 1)
   const resized = (await groupsInDoc(page))[id]!.bounds
@@ -220,10 +237,10 @@ test('SE group corner grows the frame without moving members', async ({ page }) 
   const nodeBefore = before.view.graphs['g0']!.nodes['n0']!.position
   const from = await groupPoint(page, id, 'se')
   await drag(page, from, { x: from.x + 80, y: from.y + 50 })
-  const after = await activeDoc(page)
-  expect(after.view.graphs['g0']!.groups![id]!.bounds).toEqual({
+  await expect.poll(async () => (await groupsInDoc(page))[id]!.bounds).toEqual({
     ...bounds, width: bounds.width + 80, height: bounds.height + 50,
   })
+  const after = await activeDoc(page)
   expect(after.view.graphs['g0']!.nodes['n0']!.position).toEqual(nodeBefore)
 })
 
@@ -474,10 +491,12 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   }
   await select(['first'])
   await page.keyboard.press('Escape')
-  const outerBefore = await page.evaluate(() => {
+  const originalNested = nodes.find(node => node.nodeId === 'nested' && node.path[0] === 'first')!
+  const outerBefore = { x: originalNested.x, y: originalNested.y }
+  await expect.poll(() => page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find(node => node.source?.nodeId === 'nested' && node.source.instancePath[0] === 'first')!
     return { x: node.x, y: node.y }
-  })
+  })).toEqual(outerBefore)
   await page.screenshot({ path: test.info().outputPath('outer-frame-before-flatten.png'), animations: 'disabled' })
   await select(['first'])
   await page.locator('[data-item-id="core.subgraph.flatten"]').click()
@@ -502,6 +521,7 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   }
   await select([firstA.id, firstB.id])
   await group.click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups.length)).toBe(2)
   const bodyMarksBefore = await page.evaluate(() => {
     const scene = window.__dinksterTest!.renderer!.getScene()
     return { groups: scene.groups.map(({ x, y, width, height }) => ({ x, y, width, height })),
@@ -612,7 +632,7 @@ test('color preset and delete via the group menu; undo restores the colored grou
 
   await page.mouse.click(...xy(header), { button: 'right' })
   await menuItem(page, 'core.group.color').hover()
-  await expect(menuItem(page, 'core.group.color.blue')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.group.color.blue')).toHaveAttribute('data-checked', '')
   await menuItem(page, 'core.group.delete').click()
   expect(Object.keys(await groupsInDoc(page))).toHaveLength(0)
 
@@ -629,13 +649,21 @@ test('groups are graph-definition scoped: invisible inside a subgraph drill-in',
   // Create a group in the ROOT graph, then drill into the subgraph instance.
   await page.mouse.click(700, 750, { button: 'right' })
   await menuItem(page, 'core.canvas.addGroup').click()
-  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups)).toHaveLength(1)
+  await expect.poll(() => page.evaluate(() => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return { graphId: scene.graphId, groups: scene.groups.length }
+  })).toEqual({ graphId: 'g0', groups: 1 })
 
   const mark = await subgraphMarkPoint(page, 'n0')
   await page.mouse.dblclick(mark.x, mark.y)
-  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().graphId)).toBe('g1')
-  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups)).toHaveLength(0)
+  await expect.poll(() => page.evaluate(() => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return { graphId: scene.graphId, groups: scene.groups.length }
+  })).toEqual({ graphId: 'g1', groups: 0 })
 
   await page.getByTestId('graph-breadcrumb').locator('.crumb').first().click()
-  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups)).toHaveLength(1)
+  await expect.poll(() => page.evaluate(() => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return { graphId: scene.graphId, groups: scene.groups.length }
+  })).toEqual({ graphId: 'g0', groups: 1 })
 })

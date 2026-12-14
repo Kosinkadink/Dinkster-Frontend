@@ -62,6 +62,13 @@ async function openMembers(
           body: [{ kind: 'output', id: 'value', type }],
         },
       ])
+      if (kept) {
+        const backend = app.backendForTab(app.activeTab()!)
+        backend.keptRegistry.set(
+          backend.registry.get() as unknown as SchemaRegistry,
+        )
+        backend.registry.set(undefined)
+      }
       await app.openDocument(
         {
           format: 'dinkster-workflow',
@@ -120,13 +127,6 @@ async function openMembers(
         },
         'Switch branches',
       )
-      if (kept) {
-        const backend = app.backendForTab(app.activeTab()!)
-        backend.keptRegistry.set(
-          backend.registry.get() as unknown as SchemaRegistry,
-        )
-        backend.registry.set(undefined)
-      }
       window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
     },
     { kept, named },
@@ -161,6 +161,18 @@ async function memberPoint(
   member: string,
   control: 'remove' | 'grip',
 ) {
+  await page.waitForFunction(
+    ({ member, control }) => {
+      const row = window
+        .__dinksterTest!.renderer!.getScene()
+        .nodes.find((node) => node.id === 'sw')
+        ?.layout.rows.find((entry) => entry.remove?.member === member)
+      return (
+        row !== undefined && (control === 'remove' || row.reorder !== undefined)
+      )
+    },
+    { member, control },
+  )
   return page.evaluate(
     ({ member, control }) => {
       const renderer = window.__dinksterTest!.renderer!
@@ -226,18 +238,17 @@ test('growing members preserve wires and undo, and refusals use one readable toa
         )
         .toEqual(['branch3', 'branch1', 'branch2'])
       expect((await graph(page)).links).toEqual(before.links)
-      const pins = await page.evaluate(() =>
-        window
-          .__dinksterTest!.renderer!.getScene()
-          .nodes.find((node) => node.id === 'sw')!
-          .layout.pins.filter((pin) => pin.direction === 'in')
-          .map((pin) => pin.portId),
-      )
-      expect(pins).toEqual([
-        'branch.branch3',
-        'branch.branch1',
-        'branch.branch2',
-      ])
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            window
+              .__dinksterTest!.renderer!.getScene()
+              .nodes.find((node) => node.id === 'sw')!
+              .layout.pins.filter((pin) => pin.direction === 'in')
+              .map((pin) => pin.portId),
+          ),
+        )
+        .toEqual(['branch.branch3', 'branch.branch1', 'branch.branch2'])
       await page.getByTestId('graph-canvas').focus()
       await page.keyboard.press('Control+z')
       await expect.poll(() => graph(page)).toEqual(before)
@@ -375,7 +386,7 @@ test('growing members preserve wires and undo, and refusals use one readable toa
     })
     await page.mouse.up()
     const toast = page
-      .locator('.dinkster-toast-message')
+      .locator('.dinkster-toast-message:not([data-message-measuring])')
       .filter({ hasText: 'Cannot reorder: this list has a fixed order.' })
     await expect(toast).toBeVisible()
     await page.mouse.move(start.x, start.y)

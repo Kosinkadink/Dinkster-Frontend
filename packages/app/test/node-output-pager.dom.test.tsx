@@ -39,6 +39,7 @@ describe('NodeOutputPager', () => {
         rect={{ x: 100, y: 120, width: 300, height: 220 }}
         scale={1}
         canvas={canvas}
+        play={{ frameRate: 1 }}
         onPrevious={previous}
         onNext={next}
         onOpen={open}
@@ -46,6 +47,13 @@ describe('NodeOutputPager', () => {
       />
     ), root)
 
+    const playButton = root.querySelector<HTMLButtonElement>('[aria-label="Play"]')!
+    expect(playButton.hasAttribute('aria-pressed')).toBe(false)
+    playButton.click()
+    const pauseButton = root.querySelector<HTMLButtonElement>('[aria-label="Pause"]')!
+    expect(pauseButton.hasAttribute('aria-pressed')).toBe(false)
+    pauseButton.click()
+    expect(root.querySelector('[aria-label="Play"]')).not.toBeNull()
     const previousButton = root.querySelector<HTMLButtonElement>('[aria-label="Previous image for Save Image"]')!
     previousButton.focus()
     expect(active).toHaveBeenLastCalledWith(true)
@@ -68,6 +76,35 @@ describe('NodeOutputPager', () => {
     expect(active).not.toHaveBeenCalled()
     await Promise.resolve()
     expect(active).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
+  it('keeps the playback deadline when output facts refresh without a rate change', () => {
+    vi.useFakeTimers()
+    const root = document.createElement('div')
+    document.body.append(root)
+    const [index, setIndex] = createSignal(0)
+    const [play, setPlay] = createSignal({ frameRate: 8 })
+    const dispose = render(() => <NodeOutputPager title="Batch" index={index()} count={9}
+      scale={1} rect={{ x: 0, y: 0, width: 440, height: 300 }}
+      canvas={document.createElement('canvas')} play={play()}
+      onPrevious={() => setIndex((index) => index - 1)}
+      onNext={() => setIndex((index) => index + 1)} onOpen={() => {}} />, root)
+    try {
+      root.querySelector<HTMLButtonElement>('[aria-label="Play"]')!.click()
+      vi.advanceTimersByTime(100)
+      setPlay({ frameRate: 8 })
+      vi.advanceTimersByTime(25)
+      expect(root.querySelector('[aria-label="Open image 2 of 9 for Batch"]')).not.toBeNull()
+      setPlay({ frameRate: 4 })
+      vi.advanceTimersByTime(249)
+      expect(root.querySelector('[aria-label="Open image 2 of 9 for Batch"]')).not.toBeNull()
+      vi.advanceTimersByTime(1)
+      expect(root.querySelector('[aria-label="Open image 3 of 9 for Batch"]')).not.toBeNull()
+    } finally {
+      dispose()
+      root.remove()
+      vi.useRealTimers()
+    }
   })
 
   it('retains focused controls when the owner replaces paging callbacks', () => {

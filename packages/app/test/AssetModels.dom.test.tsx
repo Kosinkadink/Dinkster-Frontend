@@ -220,7 +220,7 @@ describe('Models in the Assets panel', () => {
       jobs.set([{ ...downloading, status: 'completed' }, checking])
       await vi.advanceTimersByTimeAsync(0)
       const failure = root.querySelector<HTMLElement>('[role="alert"]')!
-      expect(failure.textContent).toBe('Could not load models from archive Try again')
+      expect(failure.textContent).toBe('Could not load models from archive. Retry')
       expect(root.textContent).not.toContain('Private folder diagnostic')
       expect(row(root, 'alpha.safetensors').textContent).toContain('1 KB')
       expect(row(root, 'alpha.safetensors').textContent).not.toContain('versions')

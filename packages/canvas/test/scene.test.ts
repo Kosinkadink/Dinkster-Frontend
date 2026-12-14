@@ -46,9 +46,10 @@ import {
   boundaryItems,
 } from '@dinkster/core'
 import { historicalSchemas as schemas } from './historical-schemas.js'
-import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, updateSceneNodeValues, replacementInputType, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
+import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, replacementInputType, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
 import { canvasPaintTokens, defaultTokens, presentedType } from '../src/tokens.js'
 import { TITLE_START, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
+import { CanvasRenderer } from '../src/renderer.js'
 import { layoutNodeBadges, subgraphBadge } from '../src/badges.js'
 import { hitTestPin } from '../src/hit.js'
 import { commandForScene } from '../src/interaction.js'
@@ -63,6 +64,30 @@ const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(coreRoot
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = (spec) =>
   spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
+
+it('starts picture-editor previews folded and preserves an explicitly opened preview after reload', () => {
+  const kinds = ['trim', 'crop', 'webcam', 'audioRecord']
+  const document = loadDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'picture-editor-fold', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Root', nextOrdinal: 4, links: {}, nets: {}, reroutes: {},
+      nodes: Object.fromEntries(kinds.map((kind) => [kind, { id: kind, type: kind, values: {} }])) } },
+    view: { graphs: {} },
+  } as never).document as WorkflowDocument
+  const resolve = (type: string): NodeSchema | undefined => kinds.includes(type) ? {
+    type, displayName: type, category: 'test', outputNode: false,
+    body: [{ kind: 'editor', id: 'edit', widget: { widgetType: type, options: { unfolded: true } } }],
+  } as unknown as NodeSchema : undefined
+  const scene = (document: WorkflowDocument) => buildScene({ document, graphId: 'g0', resolve,
+    tokens: defaultTokens, measure, widgetMeasure: (spec) => ({ viewId: `core.${spec.widgetType}`, rows: 1 }) })
+  expect(scene(document).nodes.map((node) => [node.id, node.previewFolded])).toEqual([
+    ['trim', true], ['crop', true], ['webcam', true], ['audioRecord', undefined],
+  ])
+  const store = new DocumentStore(document, coreCommandRegistry())
+  expect(store.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'g0', nodeId: 'trim', folded: false } }).ok).toBe(true)
+  const loaded = loadDocument(JSON.parse(JSON.stringify(store.doc))).document as WorkflowDocument
+  expect(scene(loaded).nodes.find((node) => node.id === 'trim')!.previewFolded).toBeUndefined()
+  expect(scene(loaded).nodes.find((node) => node.id === 'crop')!.previewFolded).toBe(true)
+})
 
 it('draws open-frame bindings only between visible sockets while retaining construct ownership', () => {
   const sample = boundarySample(1)
@@ -110,6 +135,32 @@ it('draws open-frame bindings only between visible sockets while retaining const
     expect(scene.links.find((link) => link.source?.frameId === frame.id && link.boundaryBinding?.kind === 'construct' &&
       link.boundaryBinding.port === port)).toMatchObject({ hidden: true, boundaryBinding: { node: 'sample', port } })
   }
+})
+
+it('sizes a frame opened in place to its body wherever the body sits', () => {
+  const sample = boundarySample(1)
+  const detail = sample.graphs.detail!
+  // A kept unconnected pin keeps its saved height in the body, here well above the node.
+  const kept = { kind: 'input', id: 'kept', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } } }
+  const frameAt = (body: { x: number; y: number }) => {
+    const document = { ...sample, graphs: { ...sample.graphs, detail: { ...detail,
+      boundary: { ...detail.boundary, body: [...detail.boundary!.body, kept] } } },
+    view: { graphs: {
+      root: { nodes: { first: { position: { x: 460, y: 170 }, frame: { open: true } } } },
+      detail: { nodes: { sample: { position: body } }, boundaryPinHeights: { inputs: { kept: body.y - 400 } } },
+    } } } as WorkflowDocument
+    const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolveBoundarySample),
+      tokens: defaultTokens, measure, widgetMeasure })
+    const frame = scene.nodes.find((node) => node.id === 'first')!
+    const inner = scene.nodes.find((node) => node.source?.frameId === frame.id)!
+    const pin = frame.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'kept')!.y
+    expect(pin).toBeGreaterThan(frame.layout.headerHeight)
+    expect(pin).toBeLessThan(inner.y - frame.y)
+    return { width: frame.layout.width, height: frame.layout.height, x: inner.x - frame.x, y: inner.y - frame.y, pin }
+  }
+  // Imported bodies keep their authored coordinates, often thousands of units from zero.
+  expect(frameAt({ x: 4200, y: 4160 })).toEqual(frameAt({ x: 200, y: 160 }))
+  expect(frameAt({ x: -3800, y: -3840 })).toEqual(frameAt({ x: 200, y: 160 }))
 })
 
 it('draws supplied growing frame bindings without connecting the hollow spare', () => {
@@ -956,6 +1007,7 @@ describe('buildScene', () => {
         expect(inner.map((row) => [row.inset, row.width, row.height]))
           .toEqual(reference.map((row) => [row.inset, row.width, row.height]))
         for (const [index, row] of inner.entries()) {
+          expect(row).toMatchObject({ readOnly: true, boundaryOwned: true })
           expect(row.familyOwner).toMatchObject({ graphId: 'root', nodeId: id, valueKey: outer[index] })
           expect(receiving.node.values[leaf[index]!] ?? row.spec.default).toBe(id === 'first' && index === 0 && linked !== undefined ? 0.2 : expected[index])
         }
@@ -1167,6 +1219,63 @@ describe('buildScene', () => {
     expect(session.doc.graphs.g0).toEqual(graph)
     expect(session.undo()).toBe(true)
     expect(scene()).toEqual(folded)
+  })
+
+  it('keeps one saved preview height as switches add rows, including after reopening and resizing', () => {
+    const schema: NodeSchema = {
+      type: 'Video', displayName: 'Video', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'choice', id: 'frames', default: 'off', required: true, shared: [], options: [
+          { key: 'off', rows: [] },
+          { key: 'on', rows: ['start', 'length', 'step'].map((id) => ({ kind: 'input', id,
+            type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: {} } })) },
+        ] },
+        { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, preview: true },
+      ],
+    }
+    const doc = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'preview-height', root: 'root',
+      graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+        nodes: { video: { id: 'video', type: 'Video', values: {} } } } },
+      view: { graphs: { root: { nodes: { video: { position: { x: 0, y: 0 } } } } } },
+    }).document!
+    let session = createLocalSession(doc, coreCommandRegistry())
+    const layout = () => CanvasRenderer.sceneWithBodyRegions(buildScene({ document: session.doc, graphId: 'root',
+      resolve: () => schema, tokens: defaultTokens, measure, widgetMeasure }), undefined, defaultTokens,
+      { video: { kind: 'video', src: 'clip.webm', width: 640, height: 360 } }).nodes[0]!.layout
+    const natural = layout()
+    expect(session.dispatch({ command: 'view.setNodeSize', params: { graphId: 'root', nodeId: 'video',
+      size: { width: 460, height: natural.height - natural.preview!.height + 273 }, previewHeight: 273 } }).ok).toBe(true)
+    const off = layout()
+    const toggle = (option: string) => expect(session.dispatch({ command: 'dynamic.selectOption',
+      params: { graphId: 'root', nodeId: 'video', construct: 'frames', option } }).ok).toBe(true)
+    expect(off.preview!.height).toBe(273)
+    toggle('on')
+    const on = layout()
+    expect(on.preview!.height).toBe(273)
+    expect(on.height).toBeGreaterThan(off.height)
+    session = createLocalSession(loadDocument(JSON.parse(JSON.stringify(session.doc))).document!, coreCommandRegistry())
+    expect(layout().preview!.height).toBe(273)
+    expect(session.dispatch({ command: 'view.setNodeSize', params: { graphId: 'root', nodeId: 'video',
+      size: { width: 460, height: on.height + 41 }, previewHeight: 314 } }).ok).toBe(true)
+    toggle('off')
+    expect(layout().preview!.height).toBe(314)
+    expect(layout().height).toBe(off.height + 41)
+    expect(session.undo()).toBe(true)
+    expect(layout().preview!.height).toBe(314)
+    expect(session.undo()).toBe(true)
+    expect(layout().preview!.height).toBe(273)
+    expect(session.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'root', nodeId: 'video', folded: true } }).ok).toBe(true)
+    toggle('off')
+    expect(layout().preview!.compact).toBe(true)
+    expect(session.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'root', nodeId: 'video', folded: false } }).ok).toBe(true)
+    expect(layout().preview!.height).toBe(273)
+    expect(layout().height).toBe(off.height)
+    expect(session.dispatch({ command: 'view.setNodeCollapsed', params: { graphId: 'root', nodeIds: ['video'], collapsed: true } }).ok).toBe(true)
+    toggle('on')
+    expect(session.dispatch({ command: 'view.setNodeCollapsed', params: { graphId: 'root', nodeIds: ['video'], collapsed: false } }).ok).toBe(true)
+    expect(layout().preview!.height).toBe(273)
+    expect(layout().height).toBe(on.height)
   })
 
   it('gives folded editors, sections and field lines their height back through one-step undo and redo, sized or not', async () => {
@@ -1579,30 +1688,6 @@ describe('buildScene', () => {
     expect(promotedSession.doc.graphs.body!.nodes.read!.values).toEqual({ field: whole })
     expect(promotedSession.undo()).toBe(true)
     expect(promotedSession.doc.graphs.root!.nodes.first!.values).toEqual({ choice: seed })
-  })
-
-  it('keeps numeric edit scenes equal to a fresh build and declines value-dependent presentation', () => {
-    const previous = loadDocument(readJson('fixtures/workflows/exec-basic.json')).document as WorkflowDocument
-    const graph = previous.graphs.g0!
-    const old = graph.nodes.n0!
-    const current = { ...previous, graphs: { ...previous.graphs, g0: { ...graph, nodes: {
-      ...graph.nodes, n0: { ...old, values: { ...old.values, width: 137 } },
-    } } } } as WorkflowDocument
-    const resolve = (type: string) => schemas.get(type)
-    const input = { graphId: 'g0', resolve, tokens: defaultTokens, measure, widgetMeasure }
-    const before = buildScene({ ...input, document: previous })
-    const updated = updateSceneNodeValues(before, previous, current, 'g0', resolve)
-    expect(updated).toBeDefined()
-    expect(updated).toEqual(buildScene({ ...input, document: current }))
-    expect(updated!.nodes[1]).toBe(before.nodes[1])
-    expect(updated!.nodes[0]!.layout).toBe(before.nodes[0]!.layout)
-    const oldSchema = resolve(old.type)!
-    const changedSchema = { ...oldSchema, body: [{ kind: 'section' as const, id: 'shown', visible: { formula: 'width > 100' }, rows: oldSchema.body }] }
-    expect(updateSceneNodeValues(before, previous, current, 'g0', (type) => type === old.type ? changedSchema : resolve(type))).toBeUndefined()
-    const deleted = { ...current, graphs: { ...current.graphs, g0: { ...current.graphs.g0!, nodes: {
-      ...graph.nodes, n0: { ...old, values: {} },
-    } } } } as WorkflowDocument
-    expect(updateSceneNodeValues(before, previous, deleted, 'g0', resolve)).toBeUndefined()
   })
 
   it('reuses semantic layout while reprojecting node position geometry', () => {
@@ -3346,6 +3431,46 @@ describe('groups', () => {
 })
 
 describe('boundary pseudo-nodes', () => {
+  it('shows every accepted kind on unwired input and matching outputs, and the source kind once wired', () => {
+    const media: NodeSchema = {
+      type: 'Media', displayName: 'Media', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'typeChoice', id: 'input', typeVariable: 'T', required: true, default: 'image', rows: [], variants: [
+        { key: 'image', type: { kind: 'concrete', name: 'IMAGE' }, rows: [] },
+        { key: 'mask', type: { kind: 'concrete', name: 'MASK' }, rows: [] },
+        { key: 'video', type: { kind: 'concrete', name: 'VIDEO' }, rows: [] },
+      ] }, { kind: 'output', id: 'result', type: { kind: 'variable', templateId: 'T' } },
+      { kind: 'output', id: 'list', type: { kind: 'list', element: { kind: 'variable', templateId: 'T' } } },
+      { kind: 'output', id: 'size', type: { kind: 'concrete', name: 'INT' } }],
+    }
+    const source: NodeSchema = { ...media, type: 'Source', body: [
+      { kind: 'output', id: 'mask', type: { kind: 'concrete', name: 'MASK' } },
+    ] }
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'unwired-kinds', root: 'root',
+      graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 2, nets: {}, reroutes: {}, links: {}, nodes: {
+        source: { id: 'source', type: 'Source', values: {} },
+        media: { id: 'media', type: 'Media', values: {}, dynamic: { input: { selected: 'mask' } } },
+      } } }, view: { graphs: {} },
+    }).document!
+    const resolve = (type: string) => type === 'Media' ? media : source
+    const store = new DocumentStore(document, coreCommandRegistry([], resolve))
+    const pin = (id = 'input') => buildScene({ document: store.doc, graphId: 'root', resolve,
+      tokens: defaultTokens, measure, widgetMeasure }).nodes.find(node => node.id === 'media')!.layout.pins
+      .find(pin => pin.portId === id)!
+    expect(pin().type).toEqual({ kind: 'union', names: ['IMAGE', 'MASK', 'VIDEO'] })
+    expect(pin('result').type).toEqual({ kind: 'union', names: ['IMAGE', 'MASK', 'VIDEO'] })
+    expect(pin('list').type).toEqual({ kind: 'list', element: { kind: 'union', names: ['IMAGE', 'MASK', 'VIDEO'] } })
+    expect(pin('size').type).toEqual({ kind: 'concrete', name: 'INT' })
+    expect(store.dispatch({ command: 'link.connect', params: { graphId: 'root',
+      from: { node: 'source', port: 'mask' }, to: { node: 'media', port: 'input' } } }).ok).toBe(true)
+    expect(pin().type).toEqual({ kind: 'concrete', name: 'MASK' })
+    expect(pin('result').type).toEqual({ kind: 'concrete', name: 'MASK' })
+    expect(pin('list').type).toEqual({ kind: 'list', element: { kind: 'concrete', name: 'MASK' } })
+    expect(store.undo()).toBe(true)
+    expect(pin().type).toEqual({ kind: 'union', names: ['IMAGE', 'MASK', 'VIDEO'] })
+    expect(pin('result').type).toEqual({ kind: 'union', names: ['IMAGE', 'MASK', 'VIDEO'] })
+  })
+
   it('keeps type-choice input names consistent after boundary replacement and Undo', () => {
     const schema: NodeSchema = {
       type: 'Picture', displayName: 'Picture', category: 'test', source: 'v3', isOutputNode: false,

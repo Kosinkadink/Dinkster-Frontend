@@ -15,7 +15,7 @@
  */
 
 import { diag, type Diagnostic } from '../diagnostics.js'
-import type { BoundarySide, BoundaryNodeViewState, Json, WorkflowDocument } from '../format/document.js'
+import type { BoundarySide, BoundaryNodeViewState, Json, NodeViewState, WorkflowDocument } from '../format/document.js'
 import { ownJson } from '../format/json.js'
 import { isValidActorId, parseOccurrenceKey } from '../ids.js'
 import { checkDocument, subgraphDefIdOf } from '../invariants.js'
@@ -30,7 +30,7 @@ import {
   type DocumentStoreContract,
   type TransactionRecord,
 } from './contract.js'
-import { applyOwnedOps, getAtPath, invertOps, type PatchOp } from './patch.js'
+import { applyOps, applyOwnedOps, getAtPath, invertOps, patchRun, type PatchOp } from './patch.js'
 import { pruneDetachedBoundaryReroutes } from './occurrence-cleanup.js'
 import { nodesChangedBy, pruneOccurrenceListCounts, storeKnownListCounts, storeStartState } from './start-state.js'
 import { pruneUnusedBoundaryPins } from './unused-boundary-pins.js'
@@ -489,6 +489,30 @@ function occurrenceTopologyShapePosition(
   return 'outside'
 }
 
+
+// Documents known to be valid JSON, deep-frozen and reachable by no one who could change them.
+const ownedDocuments = new WeakSet<WorkflowDocument>()
+
+/**
+ * The document as a store holds it: validated as JSON, copied and
+ * deep-frozen. One already owned is returned as it is.
+ */
+export function ownedDocument(document: WorkflowDocument): WorkflowDocument {
+  if (ownedDocuments.has(document)) return document
+  const owned = ownJson(document as unknown as Json)
+  if (!owned.ok) throw new Error(`DocumentStore: initial document is not JSON: ${owned.reason}`)
+  const copy = owned.value as unknown as WorkflowDocument
+  ownedDocuments.add(copy)
+  return copy
+}
+
+/** Apply foreign ops to a document. The result of patching an owned document is owned: its new parts are owned copies, the rest is shared. */
+export function applyOpsToDocument(document: WorkflowDocument, ops: unknown): WorkflowDocument {
+  const next = applyOps(document as unknown as Json, ops) as unknown as WorkflowDocument
+  if (ownedDocuments.has(document)) ownedDocuments.add(next)
+  return next
+}
+
 /**
  * One committed change to the store, however it happened. `patch` is the
  * ops actually APPLIED to the document by this commit: the record's forward
@@ -544,9 +568,9 @@ export class DocumentStore implements DocumentStoreContract {
     // mutable data. The initial document is validated, deep-copied, and
     // deep-frozen once here; every later commit preserves frozenness by
     // construction (frozen op values + frozen path copies in applyOps).
-    const owned = ownJson(initial as unknown as Json)
-    if (!owned.ok) throw new Error(`DocumentStore: initial document is not JSON: ${owned.reason}`)
-    this.currentDoc = owned.value as unknown as WorkflowDocument
+    // A document already validated, copied and frozen that way is taken as it is: copying it again for every store
+    // would cost time in step with its size, and would give its unchanged nodes new identities.
+    this.currentDoc = ownedDocument(initial)
     this.docSignal = createSignal<WorkflowDocument>(
       this.currentDoc,
       Object.is,
@@ -591,6 +615,7 @@ export class DocumentStore implements DocumentStoreContract {
    */
   private commit(doc: WorkflowDocument, event: TransactionEvent): void {
     this.currentDoc = doc
+    ownedDocuments.add(doc)
     this.notifyQueue.push({ doc, event })
     if (this.notifying) return
     this.notifying = true
@@ -1073,7 +1098,7 @@ export function replayHistoryOps(
   ops: readonly PatchOp[],
   options?: { readonly requireRecordedValues?: boolean },
 ): { doc: WorkflowDocument; applied: readonly PatchOp[]; stale?: PatchOp } {
-  let cur = doc as unknown as Json
+  const run = patchRun(doc as unknown as Json)
   const applied: PatchOp[] = []
   // FINAL semantic graph membership after this batch: a cursor skeleton
   // must not outlive its graph (I8 doc.view.danglingGraph). subgraph.
@@ -1086,7 +1111,7 @@ export function replayHistoryOps(
   // replacements count too; precomputed over the whole batch because
   // the inverse (reversed) order removes the view graph BEFORE the
   // graph.
-  const survivingGraphs = new Set<string>(Object.keys((cur as unknown as WorkflowDocument).graphs ?? {}))
+  const survivingGraphs = new Set<string>(Object.keys(doc.graphs ?? {}))
   for (const op of ops) {
     if (op.path.length === 1 && op.path[0] === 'graphs') {
       survivingGraphs.clear()
@@ -1097,7 +1122,7 @@ export function replayHistoryOps(
       else survivingGraphs.add(op.path[1])
     }
   }
-  const semanticFinal = applyOwnedOps(cur, ops.filter((op) =>
+  const semanticFinal = applyOwnedOps(doc as unknown as Json, ops.filter((op) =>
     op.path[0] === 'graphs' && (
       op.path.length <= 2 ||
       op.path[2] === 'nodes' && (op.path.length <= 4 || op.path[4] === 'type')
@@ -1111,10 +1136,23 @@ export function replayHistoryOps(
   const preserveFrame = (graphId: string, nodeId: string, comparing = false): boolean => comparing
     ? subgraphDefIdOf(doc.graphs[graphId]?.nodes[nodeId]?.type ?? '') !== undefined
     : frameSurvives(graphId, nodeId)
+  // Only views that hold a frame can record a displacement; a whole-map op
+  // asks once per node, so the frames of a graph are listed once.
+  type Frame = NonNullable<NodeViewState['frame']>
+  const framesByGraph = [new Map<string, readonly Frame[]>(), new Map<string, readonly Frame[]>()] as const
+  const framesOf = (graphId: string, comparing: boolean): readonly Frame[] => {
+    const known = framesByGraph[comparing ? 1 : 0]
+    let frames = known.get(graphId)
+    if (frames === undefined) {
+      frames = Object.entries(doc.view.graphs[graphId]?.nodes ?? {}).flatMap(([frameId, view]) =>
+        view.frame !== undefined && preserveFrame(graphId, frameId, comparing) ? [view.frame] : [])
+      known.set(graphId, frames)
+    }
+    return frames
+  }
   const preservePosition = (graphId: string, id: string, boundary: boolean, comparing = false): Preserve => (current, next) => {
-    for (const [frameId, view] of Object.entries(doc.view.graphs[graphId]?.nodes ?? {})) {
-      if (!preserveFrame(graphId, frameId, comparing)) continue
-      const displacement = boundary ? view.frame?.boundaryNeighbours?.[id as 'inputs' | 'outputs'] : view.frame?.neighbours?.[id]
+    for (const frame of framesOf(graphId, comparing)) {
+      const displacement = boundary ? frame.boundaryNeighbours?.[id as 'inputs' | 'outputs'] : frame.neighbours?.[id]
       if (displacement !== undefined && jsonSameValue(current, displacement.after) &&
         jsonSameValue(next, displacement.before)) return current
     }
@@ -1183,7 +1221,7 @@ export function replayHistoryOps(
     return graph !== undefined
   }
   const occurrenceKeys = new Set([
-    ...Object.keys((cur as unknown as WorkflowDocument).occurrenceTopologies ?? {}),
+    ...Object.keys(doc.occurrenceTopologies ?? {}),
     ...Object.keys(semanticFinal.occurrenceTopologies ?? {}),
   ])
   const survivingOccurrences = new Set([...occurrenceKeys].filter(ownerSurvives))
@@ -1195,19 +1233,19 @@ export function replayHistoryOps(
       // A deliberate move may undo its restoration bookkeeping only while that
       // opening still exists. Close/reopen owns newer records, not edit history.
       const framePath = op.path.slice(0, 6)
-      const frame = getAtPath(cur, framePath)
+      const frame = run.read(framePath)
       if (!isJsonObject(frame) || frame['open'] !== true) continue
-      const current = getAtPath(cur, op.path)
+      const current = run.read(op.path)
       if (op.op === 'add') {
         if (current !== undefined || !isJsonObject(op.value)) continue
-        const position = getAtPath(cur, ['view', 'graphs', op.path[2]!,
+        const position = run.read(['view', 'graphs', op.path[2]!,
           op.path[6] === 'neighbours' ? 'nodes' : 'boundary', op.path[7]!, 'position'])
         if (!jsonSameValue(position, op.value['after'])) continue
         if (frame[op.path[6]] === undefined) {
           effective = { op: 'add', path: op.path.slice(0, 7), value: { [op.path[7]!]: op.value } }
         }
       } else if (!jsonSameValue(current, op.oldValue)) continue
-      cur = applyOwnedOps(cur, [effective])
+      run.apply(effective)
       applied.push(effective)
       continue
     }
@@ -1237,7 +1275,7 @@ export function replayHistoryOps(
       occurrencePos === 'outside' &&
       isActorCursorsMap(op.path)
     if (isNumericCursorOp) {
-      const current = getAtPath(cur, op.path)
+      const current = run.read(op.path)
       if (op.op === 'remove') continue // a cursor is never un-allocated
       if (typeof current === 'number' && typeof op.value === 'number') {
         if (op.value <= current) continue // rewind or no-op: keep the high-water mark
@@ -1263,7 +1301,7 @@ export function replayHistoryOps(
           : actorMapPos
             ? preserveActorCursorsMap
             : preserveView(viewPos, op.path)
-      const current = getAtPath(cur, op.path)
+      const current = run.read(op.path)
       if (options?.requireRecordedValues) {
         // Normalize allocation cursors and history-free frame navigation before comparing.
         // Other differences still refuse the replay so
@@ -1276,7 +1314,7 @@ export function replayHistoryOps(
           current === undefined
             ? allowed === undefined
             : allowed !== undefined && jsonSameValue(current, allowed)
-        if (!holds) return { doc: cur as unknown as WorkflowDocument, applied: Object.freeze(applied), stale: op }
+        if (!holds) return { doc: run.document() as unknown as WorkflowDocument, applied: Object.freeze(applied), stale: op }
       }
       if (op.op === 'remove') {
         const kept = preserveSeqCursors(current, undefined)
@@ -1300,21 +1338,21 @@ export function replayHistoryOps(
       // the document must still hold the value the record captured -
       // otherwise this replay would overwrite another actor's edit. Array
       // additions insert before the current element; they do not overwrite it.
-      const current = getAtPath(cur, op.path)
+      const current = run.read(op.path)
       const index = op.path.at(-1)
       const parent = op.op === 'add' && typeof index === 'number'
-        ? getAtPath(cur, op.path.slice(0, -1)) : undefined
+        ? run.read(op.path.slice(0, -1)) : undefined
       const holds =
         op.op === 'add'
           ? typeof index === 'number'
             ? Array.isArray(parent) && Number.isSafeInteger(index) && index >= 0 && index <= parent.length
             : current === undefined
           : current !== undefined && jsonSameValue(current, op.oldValue)
-      if (!holds) return { doc: cur as unknown as WorkflowDocument, applied: Object.freeze(applied), stale: op }
+      if (!holds) return { doc: run.document() as unknown as WorkflowDocument, applied: Object.freeze(applied), stale: op }
     }
     // Trusted fast path: recorded/clamped ops are owned by construction.
-    cur = applyOwnedOps(cur, [effective])
+    run.apply(effective)
     applied.push(effective)
   }
-  return { doc: cur as unknown as WorkflowDocument, applied: Object.freeze(applied) }
+  return { doc: run.document() as unknown as WorkflowDocument, applied: Object.freeze(applied) }
 }

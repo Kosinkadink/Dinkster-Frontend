@@ -18,7 +18,7 @@ const chooseFolder = async (root: ParentNode, path: string) => {
   const button = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Choose')!
   await vi.waitFor(() => expect(button()?.disabled).toBe(false))
   button().click()
-  await vi.waitFor(() => expect(root.querySelector('.dinkster-folder-value .dinkster-visually-hidden')?.textContent).toBe(path))
+  await vi.waitFor(() => expect(root.querySelector('.dinkster-folder-value')?.textContent).toBe(path))
 }
 
 const initial: ModelSettingsState = {
@@ -129,7 +129,7 @@ it('edits access explicitly, preserves the shared visibility, and ignores cancel
   const root = document.createElement('div'); document.body.append(root)
   const dispose = render(() => <ModelSettings variant="storage" connection={connection} backendUrl="" editLocation="studio" />, root)
   const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === text)!
-  const path = () => root.querySelector('.dinkster-folder-value .dinkster-visually-hidden')?.textContent
+  const path = () => root.querySelector('.dinkster-folder-value')?.textContent
   const downloads = () => root.querySelector<HTMLButtonElement>('[aria-label="Download new models into this folder"]')!
   try {
     await vi.waitFor(() => expect(path()).toBe('/existing/checkpoints'))
@@ -193,7 +193,7 @@ it('keeps an open visibility choice across a refresh and refuses a stale edit wi
     save().click()
     await vi.waitFor(() => expect(page.textContent).toContain('changed while you were editing'))
     expect(saves).toBe(0)
-    expect(page.querySelector('.dinkster-folder-value .dinkster-visually-hidden')?.textContent).toBe('/edited/checkpoints')
+    expect(page.querySelector('.dinkster-folder-value')?.textContent).toBe('/edited/checkpoints')
   } finally { disposePage() }
 })
 
@@ -214,7 +214,7 @@ it('edits a Storage model folder with the Add form and keeps the stored name, ki
   const cancel = vi.fn()
   const root = document.createElement('div'); document.body.append(root)
   const dispose = render(() => <ModelSettings variant="storage" connection={connection} editLocation="studio" onCancel={cancel} />, root)
-  const folder = () => root.querySelector('.dinkster-folder-value .dinkster-visually-hidden')?.textContent
+  const folder = () => root.querySelector('.dinkster-folder-value')?.textContent
   const save = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Save model folder')!
   try {
     await vi.waitFor(() => expect(folder()).toBe('/existing/checkpoints'))
@@ -319,7 +319,7 @@ it('shows known model preferences on another page while rechecking, but never fo
     expect(preference()?.disabled).toBe(true)
     reject(new Error('Recheck still unavailable'))
     await vi.waitFor(() => expect(root.textContent).toContain('Could not load'))
-    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry')!.click()
     const oldAnswer = finish
     connection.principalGeneration.set(1)
     expect(preference()).toBeNull()

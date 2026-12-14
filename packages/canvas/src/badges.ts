@@ -7,7 +7,7 @@
  * shows. Badges are pure view state; they never touch the document.
  */
 
-import { asNodeId, subgraphDefIdOf, t, type NodeProgress, type NodeRunState, type WorkflowDocument } from '@dinkster/core'
+import { activeLocale, asNodeId, subgraphDefIdOf, t, type NodeProgress, type NodeRunState, type WorkflowDocument } from '@dinkster/core'
 import { boundarySceneId, frameOccludedAt, scenePaintOrder, type Scene, type SceneBoundaryNode, type SceneNode } from './scene.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasPaintTokens, defaultTokens, type DesignTokens } from './tokens.js'
 import type { CanvasIconName } from './toolbox.js'
@@ -212,11 +212,24 @@ export const PROBLEM_WARNING_BADGE: NodeBadge = {
   neutralGround: true,
 }
 /** A problem tab that counts the separate causes behind it. */
-export const problemBadge = (base: NodeBadge, count: number): NodeBadge => ({
-  ...base,
-  glyph: base.id === 'core.problem.warning' ? t('nodeBadge.warning', { count })
-    : count > 1 ? `${base.glyph} ${count}` : base.glyph,
-})
+export const problemBadge = (base: NodeBadge, count: number): NodeBadge => {
+  // Every node with a problem asks, each time the overlays are worked out, and the words are formatted from the catalog:
+  // one tab per kind, count and language is made and shared.
+  const key = `${activeLocale.get().tag}\u0000${count}`
+  let made = problemBadges.get(base)
+  if (made === undefined) problemBadges.set(base, (made = new Map()))
+  let badge = made.get(key)
+  if (badge === undefined) {
+    badge = Object.freeze({
+      ...base,
+      glyph: base.id === 'core.problem.warning' ? t('nodeBadge.warning', { count })
+        : count > 1 ? `${base.glyph} ${count}` : base.glyph,
+    })
+    made.set(key, badge)
+  }
+  return badge
+}
+const problemBadges = new WeakMap<NodeBadge, Map<string, NodeBadge>>()
 /** A media conversion that lost or reinterpreted data at one pin this run. */
 export const mediaDiagnosticBadge = (id: string, glyph: string): NodeBadge => ({
   id,
@@ -242,8 +255,9 @@ export const regionLimitBadge = (count: number): NodeBadge => ({
   ...regionIterationBadge(`stopped at limit ${count}`),
   id: 'core.region.limit',
 })
-/** Deprecated node type; popover shows the successor + apply-replacement. */
+/** Retired node type, separate from a conversion waiting for review. */
 export const DEPRECATED_BADGE: NodeBadge = { id: 'core.deprecated', glyph: 'Deprecated', icon: 'archive', color: canvasPaintTokens.badge.colors.warning, neutralGround: true }
+export const CONVERSION_REVIEW_BADGE: NodeBadge = { ...DEPRECATED_BADGE, id: 'core.conversionReview', glyph: 'Review', icon: 'arrow-left-right' }
 
 export interface BadgeRect {
   readonly x: number
