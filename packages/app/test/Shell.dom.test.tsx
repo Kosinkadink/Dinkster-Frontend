@@ -639,4 +639,64 @@ describe('the one app shell', () => {
       delete installations['/release-b']
     }
   })
+
+  it('keeps the editor open while a replacement installation version is not known yet', async () => {
+    vi.useFakeTimers()
+    let projectRoot = '/release-a'
+    let installationReads = 0
+    const reads = new Map([
+      ['/supervisor/projects/film/installation', async () => Response.json({ root: projectRoot })],
+      ['/supervisor/installations', async () => {
+        if (projectRoot === '/release-b') installationReads += 1
+        return Response.json({
+          installations: [
+            { root: '/release-a', frontend: { wire: here, selected: null, available: false } },
+            {
+              root: '/release-b',
+              frontend: {
+                wire: installationReads >= 3 ? here : null,
+                selected: null,
+                available: false,
+              },
+            },
+          ],
+        })
+      }],
+    ])
+    history.replaceState(null, '', `/?${PROJECT_URL_PARAM}=film`)
+    const view = mount(
+      { role: 'home', state: 'ready', open: { root: '/release-a', engine: 'main' } },
+      reads,
+      403,
+    )
+    try {
+      await vi.advanceTimersByTimeAsync(50)
+      expect(view.editors).toEqual(['film'])
+      expect(view.page()).toBeNull()
+
+      projectRoot = '/release-b'
+      view.become({ state: 'ready', open: { root: '/release-b', engine: 'main' } })
+      window.dispatchEvent(new Event('focus'))
+
+      await vi.advanceTimersByTimeAsync(50)
+      expect(installationReads).toBe(1)
+      expect(view.page()).toBeNull()
+      expect(view.shell.view()).toEqual({ kind: 'editor', projectId: 'film' })
+
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(installationReads).toBe(2)
+      expect(view.page()).toBeNull()
+      expect(view.shell.view()).toEqual({ kind: 'editor', projectId: 'film' })
+
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(installationReads).toBe(3)
+      expect(view.page()).toBeNull()
+      expect(view.shell.view()).toEqual({ kind: 'editor', projectId: 'film' })
+      expect(view.shell.opening()).toBeUndefined()
+      expect(view.editors).toEqual(['film', 'film'])
+    } finally {
+      view.dispose()
+      vi.useRealTimers()
+    }
+  })
 })
