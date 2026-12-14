@@ -161,6 +161,10 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('clicking a link midpoint inserts ONE reroute there; undo restores the direct link', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   // The startup doc: n0 -> l2 -> n1 with no reroutes.
   const before = await rootGraph(page)
   expect(Object.keys(before.reroutes)).toHaveLength(0)
