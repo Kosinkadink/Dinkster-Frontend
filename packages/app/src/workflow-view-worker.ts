@@ -5,6 +5,7 @@ import { WorkflowWorkerSender } from './workflow-worker-snapshot.js'
 interface ViewInput {
   readonly document: WorkflowDocument | undefined
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly authoritativeSchemas?: boolean
   readonly catalogPending?: boolean
 }
 interface Request<Input> {
@@ -237,11 +238,9 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
         answers,
         {
           read: (query) => slot.running?.read?.(query),
+          ...(this.options?.receiveResult === undefined ? {} : { decodeResult: this.options.receiveResult }),
           ...(this.threadBinding!.keepAllProvidedSchemas === true ? { keepAllProvidedSchemas: true } : {}),
-          onResult: (completedId, rawResult, dependencies) => {
-            const decoded = rawResult === undefined ? undefined : this.options?.receiveResult === undefined
-              ? rawResult
-              : (slot.received = this.options.receiveResult(slot.received, rawResult))
+          onResult: (completedId, decoded, dependencies) => {
             if (slot.runningThread !== thread || slot.runningId !== threadId) return
             const finished = slot.running!
             slot.running = undefined

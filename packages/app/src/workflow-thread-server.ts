@@ -411,7 +411,9 @@ export class WorkflowThreadServer {
       return
     }
     if (data.cancel) {
+      const existed = this.tasks.has(data.id)
       this.removeTask(data.id)
+      if (existed) this.post({ id: data.id, cancelled: true })
       return
     }
     try {
@@ -442,6 +444,8 @@ export class WorkflowThreadServer {
               id: previousId,
               error: 'Superseded by newer problem scan',
             })
+          } else if (superseded !== undefined) {
+            this.post({ id: previousId, cancelled: true })
           }
         }
         const task: QueuedTask = {
@@ -480,6 +484,10 @@ export class WorkflowThreadServer {
       }
       this.scheduleDrain()
     } catch (error) {
+      if (data.kind === 'scenes' && data.slot !== undefined) {
+        this.sceneSenders.delete(data.slot)
+        this.keptScenesBySlot.delete(data.slot)
+      }
       this.removeTask(data.id)
       this.post({
         id: data.id,

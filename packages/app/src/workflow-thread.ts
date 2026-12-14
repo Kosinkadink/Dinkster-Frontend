@@ -28,6 +28,7 @@ export type WorkflowProblemTaskInput = WorkflowProblemInput & {
 
 export interface WorkflowThreadCallbacks<Result> {
   readonly read?: ((query: ViewRead) => unknown) | undefined
+  readonly decodeResult?: ((previous: Result | undefined, raw: unknown) => Result) | undefined
   readonly onResult: (id: number, result: Result, dependencies: readonly ViewRead[] | undefined) => void
   readonly onError: (id: number, error: string, canRetry: boolean) => void
   readonly keepAllProvidedSchemas?: boolean
@@ -41,6 +42,7 @@ interface PendingTask {
   initialAnswers: ReadonlyMap<string, unknown> | undefined
   readonly callbacks: WorkflowThreadCallbacks<unknown>
   sent: boolean
+  cancelled: boolean
   retried: boolean
 }
 
@@ -54,6 +56,7 @@ export class WorkflowThread {
   private problemDependencies: readonly ViewRead[] | undefined
   private disposed = false
   private readonly pending = new Map<number, PendingTask>()
+  private readonly slotDecoded = new Map<string, unknown>()
   private readonly asks = new Map<number, (answer: unknown) => void>()
   private readonly resetListeners = new Set<() => void>()
   private readonly frames = new Map<number, number>()
@@ -85,6 +88,7 @@ export class WorkflowThread {
       initialAnswers,
       callbacks: callbacks as WorkflowThreadCallbacks<unknown>,
       sent: false,
+      cancelled: false,
       retried: false,
     }
     this.pending.set(id, task)
@@ -102,9 +106,11 @@ export class WorkflowThread {
 
   cancel(id: number): void {
     const task = this.pending.get(id)
-    if (task === undefined) return
-    this.pending.delete(id)
-    if (task.sent && this.worker !== undefined) {
+    if (task === undefined || task.cancelled) return
+    if (!task.sent || this.worker === undefined) {
+      this.pending.delete(id)
+    } else {
+      task.cancelled = true
       this.worker.postMessage({ id, cancel: true })
     }
     if (task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) {
@@ -208,14 +214,14 @@ export class WorkflowThread {
 
   private hasDisplayedTaskInFlight(): boolean {
     for (const task of this.pending.values()) {
-      if (task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) return true
+      if (!task.cancelled && task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) return true
     }
     return false
   }
 
   private hasUnsentDeferredTasks(): boolean {
     for (const task of this.pending.values()) {
-      if (!task.sent && task.priority > WORKFLOW_PRIORITY_DISPLAYED_SCENE) return true
+      if (!task.sent && !task.cancelled && task.priority > WORKFLOW_PRIORITY_DISPLAYED_SCENE) return true
     }
     return false
   }
@@ -253,7 +259,7 @@ export class WorkflowThread {
   private flushDeferredTasks(): void {
     if (this.disposed || this.worker === undefined || this.hasDisplayedTaskInFlight()) return
     const unsent = [...this.pending.entries()]
-      .filter(([, task]) => !task.sent)
+      .filter(([, task]) => !task.sent && !task.cancelled)
       .sort(([idA, a], [idB, b]) => (a.priority - b.priority) || (idA - idB))
     for (const [id, task] of unsent) {
       if (this.hasDisplayedTaskInFlight()) return
@@ -286,6 +292,7 @@ export class WorkflowThread {
       id: number
       result?: unknown
       error?: string
+      cancelled?: boolean
       reads?: readonly ViewRead[]
       dependencies?: readonly ViewRead[]
       ready?: boolean
@@ -301,18 +308,32 @@ export class WorkflowThread {
       if (data.ready) return
       const task = this.pending.get(data.id)
       if (task === undefined) return
+      if (data.cancelled) {
+        this.pending.delete(data.id)
+        this.scheduleDeferredFlush()
+        return
+      }
       if (data.reads !== undefined) {
+        if (task.cancelled) return
         const answers = new Map(data.reads.map((query) => [query.key, task.callbacks.read?.(query)]))
-        if (this.worker === worker && this.pending.get(data.id) === task) {
+        if (this.worker === worker && this.pending.get(data.id) === task && !task.cancelled) {
           worker.postMessage({ id: data.id, answers })
         }
         return
       }
       this.pending.delete(data.id)
       if (data.error !== undefined && data.result === undefined) {
-        task.callbacks.onError(data.id, data.error, false)
+        if (task.kind === 'scenes') this.slotDecoded.delete(task.slot)
+        if (!task.cancelled) task.callbacks.onError(data.id, data.error, false)
       } else {
-        task.callbacks.onResult(data.id, data.result, data.dependencies)
+        let decoded = data.result
+        if (decoded !== undefined && task.callbacks.decodeResult !== undefined) {
+          decoded = task.callbacks.decodeResult(this.slotDecoded.get(task.slot), decoded)
+          this.slotDecoded.set(task.slot, decoded)
+        }
+        if (!task.cancelled) {
+          task.callbacks.onResult(data.id, decoded, data.dependencies)
+        }
       }
       this.scheduleDeferredFlush()
     }
@@ -323,9 +344,10 @@ export class WorkflowThread {
       worker.terminate()
       this.worker = undefined
       this.sender = new WorkflowThreadSender()
+      this.slotDecoded.clear()
       this.dropAsks()
       for (const listener of this.resetListeners) listener()
-      const interrupted = [...this.pending.entries()]
+      const interrupted = [...this.pending.entries()].filter(([, task]) => !task.cancelled)
       this.pending.clear()
       for (const [id, task] of interrupted) {
         if (!task.retried) {
@@ -370,12 +392,13 @@ export class WorkflowThread {
     }
     this.worker = undefined
     this.sender = new WorkflowThreadSender()
+    this.slotDecoded.clear()
     this.dropAsks()
     this.resetListeners.clear()
     const remaining = [...this.pending.entries()]
     this.pending.clear()
     for (const [id, task] of remaining) {
-      task.callbacks.onError(id, 'Workflow closed', false)
+      if (!task.cancelled) task.callbacks.onError(id, 'Workflow closed', false)
     }
   }
 }

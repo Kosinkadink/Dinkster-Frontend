@@ -98,6 +98,7 @@ export function FixesNotice(props: { app: AppState; tab: Tab }) {
     )
     return {
       schemas: used,
+      authoritativeSchemas: backend !== undefined,
       editorRoles,
       schemasAvailable: backend !== undefined,
       typeAcceptance: backend?.resolve.typeAcceptance?.(),

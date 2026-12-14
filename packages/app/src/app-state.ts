@@ -5144,6 +5144,7 @@ export class AppState {
     }
     const snapshot = this.workflowDependenciesWorker.snapshot(tab.id, { document,
       schemas: usedSchemasForMap(document, registry?.schemas ?? this.emptyDependencySchemas, this.virtualNodeSchemas()),
+      authoritativeSchemas: registry !== undefined,
       typeDisplayNames: registry?.resolve.typeDisplayNames, typeAcceptance: registry?.resolve.typeAcceptance?.(),
       lookupEntries: backend.lookups.snapshotEntries(),
     }, JSON.stringify([backend.id, generation]))

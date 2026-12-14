@@ -14,6 +14,8 @@ import {
 export interface WorkflowWorkerInput {
   readonly document: WorkflowDocument | undefined
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  /** False when the caller passes a placeholder schema map while the registry is still unavailable. */
+  readonly authoritativeSchemas?: boolean
   /** The document before the edit that made `document`. It crosses as its difference from `document`, so the worker's copy shares every unchanged node with it. */
   readonly beforeEdit?: WorkflowDocument
   readonly history?: HistorySnapshot
@@ -441,6 +443,7 @@ export class WorkflowThreadSender {
     const {
       document,
       schemas,
+      authoritativeSchemas,
       beforeEdit,
       history,
       typeAcceptance: _ta,
@@ -499,10 +502,10 @@ export class WorkflowThreadSender {
       changedSchemas.set(type, schema)
       this.sentSchemas.set(type, schema)
     }
+    const usedTypes = collectUsedTypes(document, beforeEdit)
     if (keepAllProvidedSchemas) {
       for (const [type, schema] of schemas) recordSchema(type, schema)
     } else {
-      const usedTypes = collectUsedTypes(document, beforeEdit)
       for (const type of usedTypes) {
         const schema = schemas.get(type)
         if (schema !== undefined) recordSchema(type, schema)
@@ -514,7 +517,12 @@ export class WorkflowThreadSender {
     const removedSchemas: string[] = []
     for (const [type, sent] of [...this.sentSchemas]) {
       const current = schemas.get(type)
-      if (current !== undefined && current !== sent) recordSchema(type, current)
+      if (current !== undefined) {
+        if (current !== sent) recordSchema(type, current)
+      } else if (authoritativeSchemas !== false && (kind === 'replacements' || usedTypes.has(type))) {
+        this.sentSchemas.delete(type)
+        removedSchemas.push(type)
+      }
     }
 
     const snapshot: WorkflowThreadSnapshot<Input> = {

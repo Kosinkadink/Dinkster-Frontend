@@ -8285,6 +8285,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             def,
             instancePath: path,
             schemas: usedSchemasForMap(tab.store.doc, reg?.schemas ?? emptyCompanionSchemas, props.app.virtualNodeSchemas()),
+            authoritativeSchemas: reg !== undefined,
             automaticValues: defaults ? automaticValuesOf(scene).values : undefined,
             mirrorPreviews: mirrorsOn,
             hasExecution: exec !== undefined,

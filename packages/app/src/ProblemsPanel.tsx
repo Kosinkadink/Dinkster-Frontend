@@ -349,6 +349,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     if (tab === undefined) { fieldWorker.dispose(); return undefined }
     const registry = props.app.registryForTab(tab)
     const input = { document: tab.store.doc, schemas: usedSchemasForMap(tab.store.doc, registry?.schemas ?? emptySchemas, props.app.virtualNodeSchemas?.()),
+      authoritativeSchemas: registry !== undefined,
       typeAcceptance: registry?.resolve.typeAcceptance?.(), groups: groups().map(({ members: _members, ...group }) => ({
         ...group,
         lines: group.lines.map((line) => {

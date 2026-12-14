@@ -10,6 +10,7 @@ import { deriveSceneOverlays } from './scene-overlays.js'
 export interface WorkflowScenesInput {
   readonly document: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly authoritativeSchemas?: boolean
   readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
   readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
   readonly locale: string

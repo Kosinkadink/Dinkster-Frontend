@@ -12,6 +12,7 @@ export interface AdjustmentNoticeInput {
   readonly notice: AdjustmentNotice
   readonly revision: number
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly authoritativeSchemas?: boolean
   readonly editorRoles: ReadonlyMap<string, NodeSchema>
   readonly schemasAvailable: boolean
   readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
