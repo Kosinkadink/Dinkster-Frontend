@@ -213,6 +213,7 @@ for (const terminalEvent of ['pointercancel', 'lostpointercapture'] as const) {
     }, { terminalEvent, x: to.x, y: to.y })
     await page.mouse.up()
 
+    await expect.poll(async () => Object.values((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(1)
     const links = Object.values((await activeDoc(page)).graphs['g0']!.links)
     expect(links).toHaveLength(1)
     expect(links[0]).toMatchObject({
