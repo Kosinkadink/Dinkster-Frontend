@@ -3017,3 +3017,26 @@ it('reviews maintenance again after rejection but discovers a lost start without
     expect(document.querySelector('.dinkster-toast')?.textContent).toBe('')
   } finally { dispose() }
 })
+
+it('selecting three projects of one installation makes one definitions request', async () => {
+  const definitions = vi.fn(async () => () => undefined)
+  const data: ProjectsSource = { ...source(projects), definitions }
+  const dispose = render(() => <ProjectsView shell={shell()} source={data} />, document.body)
+  try {
+    await vi.waitFor(() => expect(document.querySelectorAll('[data-project-selection]')).toHaveLength(3))
+    await settle()
+    expect(definitions).toHaveBeenCalledTimes(1)
+    const items = () => [...document.querySelectorAll<HTMLElement>('[data-project-selection]')]
+    items()[1]!.click()
+    await settle()
+    items()[2]!.click()
+    await settle()
+    items()[0]!.click()
+    await settle()
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(definitions).toHaveBeenCalledTimes(1)
+  } finally {
+    dispose()
+  }
+})

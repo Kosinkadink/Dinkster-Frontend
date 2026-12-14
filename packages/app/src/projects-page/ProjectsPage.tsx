@@ -39,6 +39,7 @@ import {
   type ProjectDeletion,
   type ProjectRemoval,
   type ProjectNeeds,
+  type SchemaRegistry,
 } from '@dinkster/client'
 import {
   ProductBrandMark,
@@ -147,6 +148,8 @@ export interface ProjectsSource {
   installations(): Promise<{
     readonly all: readonly PageInstallation[]
     readonly open?: PageInstallation
+    readonly installationIds?: ReadonlyMap<string, string>
+    readonly homeId?: string
     readonly engine?: EngineState
     readonly openFolder?: boolean
     readonly projectsFolder?: string
@@ -220,6 +223,33 @@ function processConnection(): DinksterConnection {
 
 /** The page's reads from the always-on process serving this page. */
 export function processSource(connection: DinksterConnection = processConnection()): ProjectsSource {
+  const provisionalByUrl = new Map<string, { etag?: string; body: string; registry: SchemaRegistry }>()
+  const readProvisionalRegistry = async (project?: string): Promise<SchemaRegistry | undefined> => {
+    const url = project === undefined
+      ? '/api/nodes/provisional'
+      : `/api/nodes/provisional?${new URLSearchParams({ project })}`
+    const previous = provisionalByUrl.get(url)
+    const response = await fetchRequest(url)
+    if (response.status === 404) return undefined
+    if (response.status === 304 && previous) return previous.registry
+    if (!response.ok) throw await requestFailure(response)
+    const etag = response.headers.get('etag') ?? undefined
+    if (etag !== undefined && previous?.etag === etag) return previous.registry
+    const body = await response.text()
+    if (previous?.body === body) {
+      if (etag !== undefined) previous.etag = etag
+      return previous.registry
+    }
+    for (const cached of provisionalByUrl.values()) {
+      if ((etag !== undefined && cached.etag === etag) || cached.body === body) {
+        provisionalByUrl.set(url, { ...(etag !== undefined ? { etag } : {}), body, registry: cached.registry })
+        return cached.registry
+      }
+    }
+    const registry = buildDinksterRegistry(asConnectionId('projects-page'), JSON.parse(body))
+    provisionalByUrl.set(url, { ...(etag !== undefined ? { etag } : {}), body, registry })
+    return registry
+  }
   return {
     readIdentity: () => ({ owner: connection, key: String(connection.principalGeneration.get()) }),
     readRevision: connection.principalGeneration,
@@ -237,7 +267,7 @@ export function processSource(connection: DinksterConnection = processConnection
     async templates() {
       const runtime = await connection.fetchRuntimeSettings()
       if (runtime.features?.templates?.enabled !== true) return undefined
-      const registry = await connection.fetchSchemas()
+      const registry = (await readProvisionalRegistry()) ?? (await connection.fetchSchemas())
       const settings = new SettingsRegistry()
       settings.register({ id: 'templates.registryUrl', name: 'Template registry URL', type: 'string', defaultValue: '' })
       const registryUrl = settings.get<string>('templates.registryUrl')
@@ -287,10 +317,7 @@ export function processSource(connection: DinksterConnection = processConnection
       return loadDocument(await response.json()).document
     },
     async definitions(project) {
-      const response = await fetchRequest(`/api/nodes/provisional?${new URLSearchParams({ project })}`, { cache: 'no-store' })
-      if (response.status === 404) return undefined
-      if (!response.ok) throw await requestFailure(response)
-      return buildDinksterRegistry(asConnectionId('projects-page'), await response.json()).resolve
+      return (await readProvisionalRegistry(project))?.resolve
     },
     async listOutputs(project, limit) {
       const { assets } = await connection.listProjectOutputs(project, { limit })
@@ -316,7 +343,7 @@ export function processSource(connection: DinksterConnection = processConnection
           return response.json()
         }),
       ]) as [
-        { state?: EngineState; open?: { root: string; engine: string; name?: string; installationId?: string }; openFolder?: boolean; projectsFolder?: string },
+        { homeId?: string; state?: EngineState; open?: { root: string; engine: string; name?: string; installationId?: string }; openFolder?: boolean; projectsFolder?: string },
         { installations?: readonly { root: string; name?: string; installationId?: string }[] },
       ]
       const named = (root: string, engine = 'main', name?: string): PageInstallation => ({
@@ -328,9 +355,20 @@ export function processSource(connection: DinksterConnection = processConnection
       const all = (rows.installations ?? []).map((row) => named(row.root, 'main', row.name))
       const open = opened ? named(current?.root ?? opened.root, opened.engine, current?.name ?? opened.name) : undefined
       if (open && !all.some((row) => row.root === open.root)) all.unshift(open)
+      const installationIds = new Map<string, string>()
+      for (const row of rows.installations ?? []) {
+        if (typeof row.installationId === 'string' && row.installationId !== '') {
+          installationIds.set(row.root, row.installationId)
+        }
+      }
+      if (open && typeof opened?.installationId === 'string' && opened.installationId !== '' && !installationIds.has(open.root)) {
+        installationIds.set(open.root, opened.installationId)
+      }
       return {
         all,
         ...(open ? { open } : {}),
+        ...(installationIds.size > 0 ? { installationIds } : {}),
+        ...(typeof status.homeId === 'string' && status.homeId !== '' ? { homeId: status.homeId } : {}),
         ...(status.state ? { engine: status.state } : {}),
         openFolder: status.openFolder === true,
         ...(typeof status.projectsFolder === 'string' && status.projectsFolder !== '' ? { projectsFolder: status.projectsFolder } : {}),
@@ -794,6 +832,90 @@ export function ProjectsView(props: {
     setHiddenChange((n) => n + 1)
   }
 
+  interface InstallationDefinitions {
+    readonly value: () => SchemaResolver | undefined
+    readonly error: () => Error | undefined
+    readonly pending: () => boolean
+    load(stamp: string, projectId: string, force?: boolean): Promise<void>
+  }
+  const definitionsByInstallation = new Map<string, InstallationDefinitions>()
+  createEffect(on(() => {
+    readIdentity()()
+    const current = source()
+    const identity = current.readIdentity?.() ?? { owner: current, key: '' }
+    return identity.key
+  }, () => {
+    definitionsByInstallation.clear()
+  }, { defer: true }))
+  createEffect(on(source, () => {
+    definitionsByInstallation.clear()
+  }, { defer: true }))
+  const ensureInstallationDefinitions = (installationKey: string): InstallationDefinitions => {
+    let entry = definitionsByInstallation.get(installationKey)
+    if (!entry) {
+      const [value, setValue] = createSignal<SchemaResolver | undefined>(undefined)
+      const [error, setError] = createSignal<Error | undefined>(undefined)
+      const [pending, setPending] = createSignal(false)
+      let loadedStamp: string | undefined
+      let representativeProject: string | undefined
+      let inFlight: Promise<void> | undefined
+      let inFlightStamp: string | undefined
+      let loadGeneration = 0
+      entry = {
+        value,
+        error,
+        pending,
+        load(stamp: string, projectId: string, force = false): Promise<void> {
+          if (!force && loadedStamp === stamp && error() === undefined) {
+            return Promise.resolve()
+          }
+          if (!force && inFlight && inFlightStamp === stamp) {
+            return inFlight
+          }
+          const targetProject = representativeProject !== undefined && live()?.some((row) => row.id === representativeProject)
+            ? representativeProject
+            : projectId
+          representativeProject = targetProject
+          const currentSource = source()
+          const generation = ++loadGeneration
+          setPending(true)
+          inFlightStamp = stamp
+          const run = read(() => currentSource.definitions(targetProject))
+            .then((resolver) => {
+              if (generation !== loadGeneration) return
+              loadedStamp = stamp
+              setValue(() => resolver)
+              setError(undefined)
+            })
+            .catch((err) => {
+              if (generation !== loadGeneration) return
+              setError(pageLoadFailure(err, message('projects.workflows.unreadable')))
+            })
+            .finally(() => {
+              if (generation === loadGeneration) {
+                setPending(false)
+                inFlight = undefined
+                inFlightStamp = undefined
+              }
+            })
+          inFlight = run
+          return run
+        },
+      }
+      definitionsByInstallation.set(installationKey, entry)
+    }
+    return entry
+  }
+  const definitionsStamp = createMemo<string | undefined>(() => {
+    const found = installations()
+    if (found === undefined) return undefined
+    if (found === null) return ''
+    const openRoot = found.open?.root
+    const openIdentity = openRoot === undefined ? '' : (found.installationIds?.get(openRoot) ?? openRoot)
+    const openEngine = found.open ? `${openIdentity}\0${found.open.engine}` : ''
+    return `${found.homeId ?? ''}\n${openEngine}`
+  })
+
   const detail = (project: () => LibraryProject) => {
     const refreshers: (() => Promise<void>)[] = []
     const [documentPages, setDocumentPages] = createSignal<(ReturnType<typeof createPageLoad<WorkflowDocument | undefined>> & { refresh: () => Promise<void> })[]>([])
@@ -822,9 +944,39 @@ export function ProjectsView(props: {
     createEffect(on(() => outputPage.value(), () => { void availabilityPage.refresh() }, { defer: true }))
     const outputAvailability = createMemo(() => new Map(availabilityPage.value()?.map(({ digest, status }) => [digest, status])))
     const usagePage = detailPage('usage', async (current, id) => ({ usage: await current.usage(id) }), 'projects.facts.usageFailed')
-    const definitionsPage = detailPage('definitions', (current, id) => current.definitions(id), 'projects.workflows.unreadable')
     const needsPage = detailPage('needs', (current, id) => current.needs(id), 'projects.facts.packsFailed')
     const bindingPage = detailPage('installation', (current, id) => current.projectInstallation(id), 'projects.facts.installationsReadFailed')
+    const installationDefinitionsKey = createMemo<string | undefined>(() => {
+      const found = installations()
+      if (found === undefined) return undefined
+      const root = bindingPage.value()
+      if (root === undefined && !bindingPage.error()) return undefined
+      if (typeof root === 'string' && root !== '') {
+        return found?.installationIds?.get(root) ?? root
+      }
+      const openRoot = found?.open?.root
+      return openRoot ? (found?.installationIds?.get(openRoot) ?? openRoot) : '__default__'
+    })
+    const installationDefinitions = createMemo(() => {
+      const key = installationDefinitionsKey()
+      return key === undefined ? undefined : ensureInstallationDefinitions(key)
+    })
+    createEffect(() => {
+      const entry = installationDefinitions()
+      const stamp = definitionsStamp()
+      if (entry && stamp !== undefined) {
+        void entry.load(stamp, project().id)
+      }
+    })
+    const definitionsProblem = {
+      error: () => installationDefinitions()?.error(),
+      pending: () => installationDefinitions()?.pending() === true,
+      refresh: () => {
+        const entry = installationDefinitions()
+        const stamp = definitionsStamp()
+        return entry && stamp !== undefined ? entry.load(stamp, project().id, true) : Promise.resolve()
+      },
+    }
     onMount(() => {
       const refresh = () => { for (const work of refreshers) void work() }
       globalThis.addEventListener('focus', refresh)
@@ -833,7 +985,7 @@ export function ProjectsView(props: {
     const workflows = () => workflowPage.value()
     const outputs = () => outputPage.value()
     const usage = () => usagePage.value()?.usage
-    const definitions = () => definitionsPage.value()
+    const definitions = () => installationDefinitions()?.value()
     const problem = (page: { error: () => Error | undefined; pending: () => boolean; refresh: () => Promise<void> }, reserve = false) => (
       <Show when={page.error()} fallback={reserve ? <ProductInlineProblem message={undefined} /> : undefined}>{(error) => <ProductInlineProblem message={error().message}
         onRetry={error() instanceof PageLoadError && !(error() as PageLoadError).retryable ? undefined : () => page.refresh()} retryPending={page.pending()} />}</Show>
@@ -1062,10 +1214,10 @@ export function ProjectsView(props: {
               </ProductTileGrid>
             </Show>
           {problem({
-            error: () => workflowPage.error() ?? definitionsPage.error() ?? documentPages().find((page) => page.error())?.error(),
-            pending: () => [workflowPage, definitionsPage, ...documentPages()].some((page) => page.error() && page.pending()),
+            error: () => workflowPage.error() ?? definitionsProblem.error() ?? documentPages().find((page) => page.error())?.error(),
+            pending: () => [workflowPage, definitionsProblem, ...documentPages()].some((page) => page.error() && page.pending()),
             refresh: async () => {
-              await Promise.all([workflowPage, definitionsPage, ...documentPages()].filter((page) => page.error()).map((page) => page.refresh()))
+              await Promise.all([workflowPage, definitionsProblem, ...documentPages()].filter((page) => page.error()).map((page) => page.refresh()))
             },
           }, true)}
         </ProductProjectSection>
@@ -1215,9 +1367,11 @@ export function ProjectsView(props: {
     }
     return catalog
   }
-  void refreshTemplates()
+  createEffect(() => {
+    if (newProject()) void refreshTemplates()
+  })
   onMount(() => {
-    const refresh = () => { void refreshTemplates() }
+    const refresh = () => { if (newProject()) void refreshTemplates() }
     window.addEventListener('focus', refresh)
     onCleanup(() => window.removeEventListener('focus', refresh))
   })
