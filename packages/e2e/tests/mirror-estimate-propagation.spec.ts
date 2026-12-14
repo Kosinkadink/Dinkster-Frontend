@@ -122,8 +122,8 @@ test('represented estimates propagate and recompute after connect and reconnect'
 
   await expect.poll(() => previewOf(page, 'sourceA')).toEqual({ state: 'estimate', width: 2, height: 2 })
   await expect.poll(() => previewOf(page, 'sourceB')).toEqual({ state: 'estimate', width: 64, height: 64 })
-  expect(await previewOf(page, 'adjust')).toBeUndefined()
-  expect(await previewOf(page, 'filter')).toBeUndefined()
+  await expect.poll(() => previewOf(page, 'adjust')).toBeUndefined()
+  await expect.poll(() => previewOf(page, 'filter')).toBeUndefined()
 
   await page.evaluate(() => {
     const result = window.__dinksterTest!.app.activeTab()!.store.dispatch({
