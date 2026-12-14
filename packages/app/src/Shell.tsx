@@ -40,6 +40,8 @@ import { createHomeRecovery, isLibraryPauseErrorText, type HomeLibraryPause, typ
 export const SHELL_FADE_MS = 260
 const ENGINE_POLL_MS = 250
 const ENGINE_WATCH_MS = 60_000
+const INSTALLATION_VERSION_POLL_MS = 2_000
+const INSTALLATION_VERSION_WAIT_MS = 120_000
 
 export interface ShellInstallation extends ProjectInstallation {
   /** Shown in the opening line; the root's folder name when absent. */
@@ -493,7 +495,16 @@ export function Shell(props: {
         return
       }
     }
-    const frontend = installation === undefined ? undefined : (await installationFacts).get(installation.root)
+    let frontend = installation === undefined ? undefined : (await installationFacts).get(installation.root)
+    if (installation !== undefined && frontend?.wire === null && !frontend.available) {
+      const deadline = Date.now() + INSTALLATION_VERSION_WAIT_MS
+      while (alive && run === attempt && frontend?.wire === null && !frontend.available && Date.now() < deadline) {
+        await wait(INSTALLATION_VERSION_POLL_MS)
+        if (!alive || run !== attempt) return
+        facts = undefined
+        frontend = (await readFacts()).get(installation.root)
+      }
+    }
     const path = installation === undefined ? { kind: 'unavailable' as const }
       : sameInstallation(loadedInstallation, installation) && frontend?.available && frontend.wire === DINKSTER_SCHEMA_WIRE_VERSION
         ? { kind: 'here' as const } : openPath(frontend)
