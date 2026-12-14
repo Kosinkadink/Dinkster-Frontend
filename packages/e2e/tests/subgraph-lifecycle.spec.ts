@@ -497,6 +497,8 @@ nativeTest('frame corners move without resizing and entered breadcrumbs follow r
   await page.mouse.move(canvas.x + before.x - 40, canvas.y + before.y - 30, { steps: 5 })
   await page.mouse.up()
   await expect.poll(geometry).toEqual({ ...before, x: before.x - 40, y: before.y - 30 })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.root!.nodes.box!.position))
+    .toEqual({ x: before.x - 40, y: before.y - 30 })
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!
@@ -1752,6 +1754,8 @@ test('flatten is one undoable and redoable operation', async ({ page }) => {
   await ready(page)
   await selectNode(page)
   await extractSelected(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.app.canvasBridge.get()?.canFlattenSubgraph?.())).toBe(true)
   const extracted = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
   await page.keyboard.press('Control+Shift+F')
   const flattened = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
