@@ -174,7 +174,7 @@ test('activity model remains truthful and usable across wide, narrow, and zoom-e
   await expect(page.getByTestId('execution-row')).toHaveCount(6)
   await expect(page.getByTestId('runs-panel').getByTestId('runs-running').getByRole('heading')).toHaveText('Running (1)')
   await expect(page.getByTestId('runs-panel').getByTestId('runs-queued').getByRole('heading')).toHaveText('Queued (1)')
-  await expect(page.getByTestId('backend-group').filter({ hasText: 'backend removed or disconnected' })).toContainText('/removed-activity-proof')
+  await expect(page.getByTestId('backend-group').filter({ hasText: 'machine removed or disconnected' })).toContainText('/removed-activity-proof')
   const runningEntry = page.locator('[data-testid="workflow-queue-entry"][data-status="running"]')
   await expect(runningEntry).toContainText(/Running|running/)
   if (process.env['DINKSTER_ACTIVITY_EXPECT_REDESIGN'] === '1') {
@@ -187,7 +187,7 @@ test('activity model remains truthful and usable across wide, narrow, and zoom-e
   await page.locator('.workflow-queue-list').evaluate((element) => { element.scrollTop = 0 })
   const railScroll = page.locator('.dock-zone .product-tabpanel:not([hidden])')
   await railScroll.evaluate((element) => { element.scrollTop = element.scrollHeight })
-  await expect(page.getByTestId('backend-group').filter({ hasText: 'backend removed or disconnected' })).toBeInViewport()
+  await expect(page.getByTestId('backend-group').filter({ hasText: 'machine removed or disconnected' })).toBeInViewport()
   await capture(page, 'after-activity-wide-queue-and-executions')
   await railScroll.evaluate((element) => { element.scrollTop = 0 })
 
