@@ -395,9 +395,18 @@ import {
   type SelectedInputPreview,
 } from "./scene-overlays.js";
 import {
+  WORKFLOW_PRIORITY_DISPLAYED_SCENE,
+  WORKFLOW_PRIORITY_OTHER_SCENES,
+  WORKFLOW_PRIORITY_READERS,
+} from "./workflow-thread.js";
+import {
   sameExecutionDocument,
   WorkflowViewWorker,
 } from "./workflow-view-worker.js";
+import {
+  usedSchemasForDocument,
+  usedSchemasForMap,
+} from "./workflow-worker-snapshot.js";
 import {
   workflowScenes as buildWorkflowScenes,
   type WorkflowScenesInput,
@@ -411,6 +420,8 @@ import {
   compilerProblemMessage,
   composeCanvasProblemDiagnostics,
   deriveProblemProjection,
+  deriveProblemProjectionKept,
+  type KeptProblemProjection,
   executionProblemDiagnostics,
   problemDisplay,
   type NodeProblemKind,
@@ -5842,13 +5853,7 @@ export function CanvasHost(props: {
 
   /** Current graph's document problem content, keyed independently of runtime errors. */
   let nodeProblems: NodeProblemMap = {};
-  let problemProjection:
-    | {
-        readonly key: readonly unknown[];
-        readonly diagnostics: readonly Diagnostic[];
-        readonly result: ReturnType<typeof deriveProblemProjection>;
-      }
-    | undefined;
+  let problemProjection: KeptProblemProjection | undefined;
   /** Nodes whose run problems lost their color (scene-overlays lastRunNodes), and each node's last answer. */
   let lastRunNodes: ReadonlySet<string> = new Set();
   const runStanding = new RunStandingMemory();
@@ -13006,38 +13011,59 @@ export function CanvasHost(props: {
           readonly ready: boolean;
         }
       | undefined;
+    const nonCurrentRequestsByTab = new WeakMap<
+      Tab,
+      {
+        readonly sources: readonly unknown[];
+        readonly nonCurrentViews: ReadonlyMap<string, unknown>;
+        readonly input: WorkflowScenesInput;
+        readonly signature: string;
+      }
+    >();
     let workflowSceneCurrent:
       | { readonly scene: Scene; readonly path: readonly string[] }
       | undefined;
     let publishWorkflowScenes: (() => void) | undefined;
     const workflowSceneWorker = new WorkflowViewWorker(
-      () =>
-        new Worker(
-          new URL("./workflow-scenes-worker-entry.ts", import.meta.url),
-          { type: "module" },
-        ),
+      () => {
+        throw new Error("Off-screen pictures run on the workflow thread");
+      },
       buildWorkflowScenes,
       () => untrack(() => publishWorkflowScenes?.()),
-      { receiveResult: receiveWorkflowScenes },
+      {
+        receiveResult: receiveWorkflowScenes,
+        thread: {
+          pool: props.app.workflowThreads,
+          kind: "scenes",
+          priority: WORKFLOW_PRIORITY_OTHER_SCENES,
+        },
+      },
     );
     const [displayedSceneTick, setDisplayedSceneTick] = createSolidSignal(0);
     const displayedSceneWorker = new WorkflowViewWorker(
-      () =>
-        new Worker(
-          new URL("./workflow-scenes-worker-entry.ts", import.meta.url),
-          { type: "module" },
-        ),
+      () => {
+        throw new Error("Displayed pictures run on the workflow thread");
+      },
       buildWorkflowScenes,
       () => setDisplayedSceneTick((tick) => tick + 1),
-      { immediate: true, receiveResult: receiveWorkflowScenes },
+      {
+        immediate: true,
+        receiveResult: receiveWorkflowScenes,
+        thread: {
+          pool: props.app.workflowThreads,
+          kind: "scenes",
+          priority: WORKFLOW_PRIORITY_DISPLAYED_SCENE,
+        },
+      },
     );
-    let displayedRequest:
-      | {
-          readonly sources: readonly unknown[];
-          readonly input: WorkflowScenesInput;
-          readonly signature: string;
-        }
-      | undefined;
+    const displayedRequestsByTab = new WeakMap<
+      Tab,
+      {
+        readonly sources: readonly unknown[];
+        readonly input: WorkflowScenesInput;
+        readonly signature: string;
+      }
+    >();
     let recordedScene:
       | {
           readonly source: Scene;
@@ -13049,9 +13075,11 @@ export function CanvasHost(props: {
       | undefined;
     let displayedScenePending = false;
     displayedSceneTypes = (sockets) =>
-      displayedSceneWorker.ask("displayed", { sockets }) as ReturnType<
-        NonNullable<typeof displayedSceneTypes>
-      >;
+      displayedSceneWorker.ask(
+        "displayed",
+        { sockets },
+        activeTab()?.store.doc.lineage,
+      ) as ReturnType<NonNullable<typeof displayedSceneTypes>>;
     onCleanup(() => {
       workflowSceneWorker.dispose();
       displayedSceneWorker.dispose();
@@ -13257,15 +13285,10 @@ export function CanvasHost(props: {
           );
         }
       };
-      const schemas = new Map<string, NodeSchema>();
-      for (const graph of Object.values(doc.graphs))
-        for (const node of Object.values(graph.nodes)) {
-          if (schemas.has(node.type)) continue;
-          const schema =
-            props.app.virtualNodeSchema(node.type) ??
-            shown?.schemas.get(node.type);
-          if (schema !== undefined) schemas.set(node.type, schema);
-        }
+      const schemas = usedSchemasForDocument(
+        doc,
+        (type) => props.app.virtualNodeSchema(type) ?? shown?.schemas.get(type),
+      );
       // What widget sizes depend on. While it is the same, a worker may keep pictures it built, which ask for no sizes.
       const widgetMeasureKey = `${extensionsGeneration}:${currentExtensionRevision}:${currentLocale}:${props.app.backendForTab(tab).protocol !== "dinkster"}`;
       const built =
@@ -13384,6 +13407,7 @@ export function CanvasHost(props: {
             widgetMeasureKey,
             waitingForCatalog,
           ];
+          let displayedRequest = displayedRequestsByTab.get(tab);
           // Session promotion can replace the store with an identical document.
           // Its pending picture remains valid only when every rendering input agrees.
           if (
@@ -13399,6 +13423,7 @@ export function CanvasHost(props: {
             )
           ) {
             displayedRequest = { ...displayedRequest, sources };
+            displayedRequestsByTab.set(tab, displayedRequest);
           }
           if (
             displayedRequest === undefined ||
@@ -13419,6 +13444,8 @@ export function CanvasHost(props: {
                 schemasPending: reg === undefined,
                 live: lookupBackend !== undefined,
                 recordedInputFacts: inputFactsExecution?.artifact !== undefined,
+                recordedOutputs: inputFactsExecution?.outputs,
+                lookupGeneration,
                 catalogPending: waitingForCatalog,
                 widgetMeasureKey,
                 ...(tab.execution === undefined
@@ -13451,6 +13478,7 @@ export function CanvasHost(props: {
                 },
               },
             };
+            displayedRequestsByTab.set(tab, displayedRequest);
           }
           const snapshot = displayedSceneWorker.snapshot(
             "displayed",
@@ -13591,52 +13619,92 @@ export function CanvasHost(props: {
           ready: false,
         };
         workflowSceneNonCurrent = state;
-        const input = {
-          document: doc,
-          schemas,
-          typeDisplayNames: shown?.typeDisplayNames,
-          typeAcceptance: shown?.resolve.typeAcceptance?.(),
-          locale: currentLocale,
-          seedControllerEnabled,
-          schemasPending: reg === undefined,
-          catalogPending: waitingForCatalog,
-          recordedInputFacts: inputFactsExecution?.artifact !== undefined,
-          widgetMeasureKey,
-          current: { graphId, path },
-          live: lookupBackend !== undefined,
-        };
-        const signature = String(++workflowSceneGeneration);
-        workflowSceneWorker.snapshot("workflow", input, signature, read);
-        publishWorkflowScenes = () => {
-          if (workflowSceneNonCurrent !== state) return;
-          const snapshot = workflowSceneWorker.snapshot(
-            "workflow",
-            input,
-            signature,
-            read,
+        let remembered = nonCurrentRequestsByTab.get(tab);
+        const matchesRemembered =
+          remembered !== undefined &&
+          nonCurrentSources.every(
+            (source, index) => source === remembered!.sources[index],
+          ) &&
+          nonCurrentViews.size === remembered.nonCurrentViews.size &&
+          [...nonCurrentViews].every(
+            ([id, view]) => remembered!.nonCurrentViews.get(id) === view,
           );
-          const currentTab = activeTab();
-          // Tab metadata can change while its store and scene inputs stay current.
-          if (
-            snapshot.pending ||
-            snapshot.result === undefined ||
-            currentTab?.store !== tab.store ||
-            !sameExecutionDocument(currentTab.store.doc, doc)
-          )
-            return;
+        if (!matchesRemembered) {
+          remembered = {
+            sources: nonCurrentSources,
+            nonCurrentViews,
+            input: {
+              document: doc,
+              schemas,
+              typeDisplayNames: shown?.typeDisplayNames,
+              typeAcceptance: shown?.resolve.typeAcceptance?.(),
+              locale: currentLocale,
+              seedControllerEnabled,
+              schemasPending: reg === undefined,
+              catalogPending: waitingForCatalog,
+              recordedInputFacts: inputFactsExecution?.artifact !== undefined,
+              recordedOutputs: inputFactsExecution?.outputs,
+              lookupGeneration,
+              widgetMeasureKey,
+              current: { graphId, path },
+              live: lookupBackend !== undefined,
+            },
+            signature: String(++workflowSceneGeneration),
+          };
+          nonCurrentRequestsByTab.set(tab, remembered);
+        }
+        const { input, signature } = remembered!;
+        const initial = workflowSceneWorker.snapshot(
+          "workflow",
+          input,
+          signature,
+          read,
+        );
+        if (!initial.pending && initial.result !== undefined) {
           state.ready = true;
-          const current = workflowSceneCurrent ?? { scene: built, path };
+          publishWorkflowScenes = undefined;
           workflowScenes = [
-            current,
-            ...snapshot.result.filter(
+            workflowSceneCurrent,
+            ...initial.result.filter(
               (entry) =>
-                entry.scene.graphId !== current.scene.graphId ||
-                JSON.stringify(entry.path) !== JSON.stringify(current.path),
+                entry.scene.graphId !== workflowSceneCurrent!.scene.graphId ||
+                JSON.stringify(entry.path) !==
+                  JSON.stringify(workflowSceneCurrent!.path),
             ),
           ];
-          if (!refreshSceneDiagnostics(currentTab))
-            refreshOverlaysForOtherScenes(currentTab);
-        };
+          if (!refreshSceneDiagnostics(tab)) refreshOverlaysForOtherScenes(tab);
+        } else {
+          publishWorkflowScenes = () => {
+            if (workflowSceneNonCurrent !== state) return;
+            const snapshot = workflowSceneWorker.snapshot(
+              "workflow",
+              input,
+              signature,
+              read,
+            );
+            const currentTab = activeTab();
+            // Tab metadata can change while its store and scene inputs stay current.
+            if (
+              snapshot.pending ||
+              snapshot.result === undefined ||
+              currentTab?.store !== tab.store ||
+              !sameExecutionDocument(currentTab.store.doc, doc)
+            )
+              return;
+            state.ready = true;
+            const current = workflowSceneCurrent ?? { scene: built, path };
+            workflowScenes = [
+              current,
+              ...snapshot.result.filter(
+                (entry) =>
+                  entry.scene.graphId !== current.scene.graphId ||
+                  JSON.stringify(entry.path) !== JSON.stringify(current.path),
+              ),
+            ];
+            if (!refreshSceneDiagnostics(currentTab))
+              refreshOverlaysForOtherScenes(currentTab);
+          };
+        }
       }
       const graphView = doc.view.graphs[graphId];
       sceneBuildContext = {
@@ -14687,14 +14755,19 @@ export function CanvasHost(props: {
     // states/badges/previews to scene nodes, so it must always see the scene
     // that is actually installed in the renderer.
     const displayCompanionWorker = new WorkflowViewWorker(
-      () =>
-        new Worker(
-          new URL("./display-companion-worker-entry.ts", import.meta.url),
-          { type: "module" },
-        ),
+      () => {
+        throw new Error("Display companions run on the workflow thread");
+      },
       displayCompanionSources,
       () => untrack(() => refreshSceneOverlays(activeTab())),
-      { executionOnly: true },
+      {
+        executionOnly: true,
+        thread: {
+          pool: props.app.workflowThreads,
+          kind: "displayCompanion",
+          priority: WORKFLOW_PRIORITY_READERS,
+        },
+      },
     );
     onCleanup(() => displayCompanionWorker.dispose());
     /** The fields of every picture that the last run could not work out and gave their default. */
@@ -14911,56 +14984,38 @@ export function CanvasHost(props: {
           ? {}
           : { execution: executionProblemDiagnostics(exec) }),
       });
-      // Several background answers refresh these overlays after one edit. The markers are worked out over every node,
-      // so they are worked out again only when a problem, the workflow, the view or the picture's nodes differ.
-      const projectionKey = [
-        tab.store.doc,
-        gid,
-        JSON.stringify(viewInstancePath(tab) ?? null),
-        scene.nodes,
-        activeLocale.get().tag,
-      ];
-      const sameProjection =
-        problemProjection !== undefined &&
-        problemProjection.key.every(
-          (value, index) => value === projectionKey[index],
-        ) &&
-        problemProjection.diagnostics.length === currentDiagnostics.length &&
-        problemProjection.diagnostics.every(
-          (diagnostic, index) => diagnostic === currentDiagnostics[index],
-        );
+      // Several background answers refresh these overlays after one edit; unchanged nodes reuse their kept markers.
       let sceneNodes: Map<string, SceneNode> | undefined;
-      const projectedProblems = sameProjection
-        ? problemProjection!.result
-        : deriveProblemProjection({
-            diagnostics: currentDiagnostics,
-            document: tab.store.doc,
-            graphId: gid,
-            instancePath: viewInstancePath(tab),
-            visibleNodes: scene.nodes,
-            portSideOf: (nodeId, port) => {
-              sceneNodes ??= new Map(
-                [...scene.nodes].reverse().map((node) => [node.id, node]),
-              );
-              const pins = sceneNodes.get(nodeId)?.layout.pins ?? [];
-              if (
-                pins.some(
-                  (pin) => pin.direction === "in" && pin.address.port === port,
-                )
+      const projected = deriveProblemProjectionKept(
+        {
+          diagnostics: currentDiagnostics,
+          document: tab.store.doc,
+          graphId: gid,
+          instancePath: viewInstancePath(tab),
+          visibleNodes: scene.nodes,
+          locale: activeLocale.get().tag,
+          portSideOf: (nodeId, port) => {
+            sceneNodes ??= new Map(
+              [...scene.nodes].reverse().map((node) => [node.id, node]),
+            );
+            const pins = sceneNodes.get(nodeId)?.layout.pins ?? [];
+            if (
+              pins.some(
+                (pin) => pin.direction === "in" && pin.address.port === port,
               )
-                return "input";
-              return pins.some(
-                (pin) => pin.direction === "out" && pin.address.port === port,
-              )
-                ? "output"
-                : undefined;
-            },
-          });
-      problemProjection = {
-        key: projectionKey,
-        diagnostics: currentDiagnostics,
-        result: projectedProblems,
-      };
+            )
+              return "input";
+            return pins.some(
+              (pin) => pin.direction === "out" && pin.address.port === port,
+            )
+              ? "output"
+              : undefined;
+          },
+        },
+        problemProjection,
+      );
+      problemProjection = projected.keep;
+      const projectedProblems = projected.projection;
       nodeProblems = projectedProblems.nodes;
 
       let previewDef = occurrenceValuesDef(tab.store.doc.graphs[gid], scene);
@@ -15002,7 +15057,12 @@ export function CanvasHost(props: {
             document: tab.store.doc,
             def,
             instancePath: path,
-            schemas: reg?.schemas ?? emptyCompanionSchemas,
+            schemas: usedSchemasForMap(
+              tab.store.doc,
+              reg?.schemas ?? emptyCompanionSchemas,
+              props.app.virtualNodeSchemas(),
+            ),
+            authoritativeSchemas: reg !== undefined,
             automaticValues: defaults
               ? automaticValuesOf(scene).values
               : undefined,
@@ -18768,7 +18828,9 @@ export function CanvasHost(props: {
       const scopeToken = `clipboard-${++clipboardScopeSeq}`;
       const membership =
         selection.groupMembership ??
-        initialGroupMembership(groupItemGeometry(selection.scene));
+        (selection.scene.groups.length === 0
+          ? initialGroupMembership([])
+          : initialGroupMembership(groupItemGeometry(selection.scene)));
       const surfaces = selectionSurfaces(scene, {
         nodes: controller.getSelection(),
         reroutes: controller.getRerouteSelection(),
@@ -18828,14 +18890,16 @@ export function CanvasHost(props: {
                     tab.store.doc.view.graphs[surfaceGraphId]
                       ?.groupMembership ??
                     remapGroupMembership(
-                      initialGroupMembership(
-                        groupItemGeometry({
-                          ...scene,
-                          nodes,
-                          reroutes,
-                          groups,
-                        }),
-                      ),
+                      groups.length === 0
+                        ? initialGroupMembership([])
+                        : initialGroupMembership(
+                            groupItemGeometry({
+                              ...scene,
+                              nodes,
+                              reroutes,
+                              groups,
+                            }),
+                          ),
                       {
                         nodes: new Map(
                           nodes.map((node) => [

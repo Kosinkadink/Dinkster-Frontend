@@ -93,9 +93,7 @@ async function requiresUserSession(response: Response): Promise<boolean> {
   return body?.error === "user-session-required";
 }
 
-async function authorizationBody(
-  response: Response,
-): Promise<{
+async function authorizationBody(response: Response): Promise<{
   error?: unknown;
   message?: unknown;
   delegationId?: unknown;

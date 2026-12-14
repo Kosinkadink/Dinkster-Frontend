@@ -837,13 +837,11 @@ export const InRowListImplementation: Component<
     ...options().flatMap((option, index): CanvasListOption[] => [
       listOption(option, index, false),
       listOption(option, index, true),
-      ...(option.folder
-        ?.split("/")
-        .map((label) => ({
-          key: `folder:${label}`,
-          label,
-          kind: "folder" as const,
-        })) ?? []),
+      ...(option.folder?.split("/").map((label) => ({
+        key: `folder:${label}`,
+        label,
+        kind: "folder" as const,
+      })) ?? []),
     ]),
   ]);
   createEffect(() => {

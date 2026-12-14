@@ -335,12 +335,10 @@ describe("schema_changed epoch invalidation", () => {
         expect(warning.message).not.toContain("node 1");
         expect(warning.data?.sourceNodeId).toBe(1);
         expect(
-          app
-            .activeTab()!
-            .store.dispatch({
-              command: "node.setTitle",
-              params: { graphId: "g0", nodeId: "n1", title: "Still editable" },
-            }).ok,
+          app.activeTab()!.store.dispatch({
+            command: "node.setTitle",
+            params: { graphId: "g0", nodeId: "n1", title: "Still editable" },
+          }).ok,
         ).toBe(true);
       }
     },

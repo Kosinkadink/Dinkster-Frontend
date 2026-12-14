@@ -1,10 +1,16 @@
 import type { NodeSchema, WorkflowDocument } from "@dinkster/core";
 import { checkBuildAsset404 } from "./shell-route.js";
+import type {
+  WorkflowTaskKind,
+  WorkflowThread,
+  WorkflowThreadPool,
+} from "./workflow-thread.js";
 import { WorkflowWorkerSender } from "./workflow-worker-snapshot.js";
 
 interface ViewInput {
   readonly document: WorkflowDocument | undefined;
   readonly schemas: ReadonlyMap<string, NodeSchema>;
+  readonly authoritativeSchemas?: boolean;
   readonly catalogPending?: boolean;
 }
 interface Request<Input> {
@@ -18,18 +24,32 @@ export interface ViewRead {
   readonly args: readonly unknown[];
 }
 interface Slot<Input, Result> {
+  readonly slotKey: string;
+  readonly viewKey: string;
+  readonly lineage: string | undefined;
   desired: Request<Input>;
   running: Request<Input> | undefined;
+  runningId?: number;
+  runningThread?: WorkflowThread;
   completed: Request<Input> | undefined;
   /** The worker evaluation that produced `result`, which follow-up questions name. */
   completedId?: number;
   failed?: Request<Input>;
   retried?: boolean;
+  received?: Result;
   result: Result | undefined;
   completion: Promise<void>;
   settle: (() => void) | undefined;
   reads: readonly ViewRead[] | undefined;
 }
+
+export interface WorkflowViewThreadBinding {
+  readonly pool: WorkflowThreadPool;
+  readonly kind: WorkflowTaskKind;
+  readonly priority: number;
+  readonly keepAllProvidedSchemas?: boolean;
+}
+
 export function sameExecutionDocument(
   left: WorkflowDocument,
   right: WorkflowDocument,
@@ -65,17 +85,21 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   private sender = new WorkflowWorkerSender();
   private nextId = 0;
   private readonly slots = new Map<string, Slot<Input, Result>>();
+  private readonly activeLineageByViewKey = new Map<string, string>();
   private readonly pending = new Map<number, Slot<Input, Result>>();
   private readonly frames = new Map<number, number>();
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>();
   private readonly executionOnly: boolean;
   private readonly immediate: boolean;
+  private readonly threadBinding: WorkflowViewThreadBinding | undefined;
+  private unsubscribePoolRelease: (() => void) | undefined;
+  private readonly resetUnsubscribes = new Map<WorkflowThread, () => void>();
   private received: Result | undefined;
   private nextAsk = 0;
   private readonly asks = new Map<number, (answer: unknown) => void>();
 
   constructor(
-    private readonly spawn: () => Worker,
+    private readonly spawn: (() => Worker) | undefined,
     private readonly evaluate: (
       input: Input,
       read?: (query: ViewRead) => unknown,
@@ -88,10 +112,29 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
         previous: Result | undefined,
         value: unknown,
       ) => Result;
+      readonly thread?: WorkflowViewThreadBinding;
     },
   ) {
     this.executionOnly = options?.executionOnly === true;
     this.immediate = options?.immediate === true;
+    this.threadBinding = options?.thread;
+    if (this.threadBinding !== undefined) {
+      this.unsubscribePoolRelease = this.threadBinding.pool.onReleaseLineage(
+        (lineage) => {
+          this.releaseLineageSlots(lineage);
+        },
+      );
+    }
+  }
+
+  private internalKey(key: string, lineage: string | undefined): string {
+    return this.threadBinding !== undefined && lineage !== undefined
+      ? `${lineage}\u0000${key}`
+      : key;
+  }
+
+  private threadSlotName(key: string): string {
+    return `${this.threadBinding!.kind}:${key}`;
   }
 
   snapshot(
@@ -113,17 +156,40 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
         completion: Promise.resolve(),
       };
     }
-    if (typeof Worker === "undefined")
+    if (
+      typeof Worker === "undefined" ||
+      (this.threadBinding === undefined && this.spawn === undefined) ||
+      (this.threadBinding !== undefined && input.document === undefined)
+    ) {
       return {
         result: this.evaluate(input, read),
         resultInput: input,
         pending: false,
         completion: Promise.resolve(),
       };
+    }
+    if (
+      this.threadBinding !== undefined &&
+      this.unsubscribePoolRelease === undefined
+    ) {
+      this.unsubscribePoolRelease = this.threadBinding.pool.onReleaseLineage(
+        (released) => {
+          this.releaseLineageSlots(released);
+        },
+      );
+    }
+    const lineage = input.document?.lineage;
+    if (this.threadBinding !== undefined && lineage !== undefined) {
+      this.activeLineageByViewKey.set(key, lineage);
+    }
+    const slotKey = this.internalKey(key, lineage);
     const desired = { input, signature, read };
-    let slot = this.slots.get(key);
+    let slot = this.slots.get(slotKey);
     if (slot === undefined) {
       slot = {
+        slotKey,
+        viewKey: key,
+        lineage,
         desired,
         running: undefined,
         completed: undefined,
@@ -132,26 +198,32 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
         settle: undefined,
         reads: undefined,
       };
-      this.slots.set(key, slot);
+      this.slots.set(slotKey, slot);
     }
     const previousLineage = slot.desired.input.document?.lineage;
-    if (previousLineage !== input.document?.lineage) slot.reads = undefined;
+    if (previousLineage !== lineage) slot.reads = undefined;
     if (!same(slot.desired, desired, this.executionOnly)) {
       delete slot.failed;
       slot.retried = false;
     }
     slot.desired = desired;
-    if (
-      this.workerReady &&
-      slot.running !== undefined &&
-      !same(slot.running, desired, this.executionOnly)
-    )
-      this.stopWorker();
-    if (
-      previousLineage !== undefined &&
-      previousLineage !== input.document?.lineage
-    )
-      this.releaseUnusedLineage(previousLineage);
+    if (this.threadBinding !== undefined) {
+      if (
+        slot.running !== undefined &&
+        !same(slot.running, desired, this.executionOnly)
+      ) {
+        this.cancelThreadSlot(slot);
+      }
+    } else {
+      if (
+        this.workerReady &&
+        slot.running !== undefined &&
+        !same(slot.running, desired, this.executionOnly)
+      )
+        this.stopWorker();
+      if (previousLineage !== undefined && previousLineage !== lineage)
+        this.releaseUnusedLineage(previousLineage);
+    }
     const pending =
       !same(slot.completed, desired, this.executionOnly) &&
       !same(slot.failed, desired, this.executionOnly);
@@ -171,6 +243,43 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
     };
   }
 
+  private cancelScheduled(id: number): void {
+    const frame = this.frames.get(id);
+    if (frame !== undefined) {
+      cancelAnimationFrame(frame);
+      this.frames.delete(id);
+    }
+    const timer = this.timers.get(id);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.timers.delete(id);
+    }
+  }
+
+  private cancelThreadSlot(slot: Slot<Input, Result>): void {
+    if (slot.runningId !== undefined) {
+      this.cancelScheduled(slot.runningId);
+      this.pending.delete(slot.runningId);
+      slot.runningThread?.cancel(slot.runningId);
+      delete slot.runningId;
+    }
+    delete slot.runningThread;
+    slot.running = undefined;
+  }
+
+  private releaseLineageSlots(lineage: string): void {
+    for (const [viewKey, active] of [...this.activeLineageByViewKey]) {
+      if (active === lineage) this.activeLineageByViewKey.delete(viewKey);
+    }
+    for (const [slotKey, slot] of [...this.slots]) {
+      if (slot.lineage !== lineage) continue;
+      this.cancelThreadSlot(slot);
+      slot.settle?.();
+      slot.settle = undefined;
+      this.slots.delete(slotKey);
+    }
+  }
+
   private startPending(): void {
     for (const slot of this.slots.values()) {
       if (
@@ -179,8 +288,119 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       ) {
         slot.settle?.();
         slot.settle = undefined;
-      } else if (slot.running === undefined) this.start(slot);
+      } else if (slot.running === undefined) {
+        if (this.threadBinding !== undefined) this.startOnThread(slot);
+        else this.start(slot);
+      }
     }
+  }
+
+  private startOnThread(slot: Slot<Input, Result>): void {
+    const lineage = slot.desired.input.document?.lineage;
+    if (lineage === undefined || this.threadBinding === undefined) return;
+    const scheduleId = ++this.nextId;
+    slot.running = slot.desired;
+    slot.runningId = scheduleId;
+    this.pending.set(scheduleId, slot);
+    const send = (): void => {
+      this.timers.delete(scheduleId);
+      if (
+        this.pending.get(scheduleId) !== slot ||
+        slot.runningId !== scheduleId
+      )
+        return;
+      this.pending.delete(scheduleId);
+      const thread = this.threadBinding!.pool.threadFor(lineage);
+      if (!this.resetUnsubscribes.has(thread)) {
+        this.resetUnsubscribes.set(
+          thread,
+          thread.onReset(() => {
+            for (const candidate of this.slots.values()) {
+              if (candidate.lineage === lineage) {
+                delete candidate.received;
+                delete candidate.completedId;
+              }
+            }
+          }),
+        );
+      }
+      slot.running = slot.desired;
+      slot.runningThread = thread;
+      const answers =
+        slot.reads === undefined
+          ? undefined
+          : new Map(
+              slot.reads.map((query) => [
+                query.key,
+                slot.running!.read?.(query),
+              ]),
+            );
+      const threadId = thread.submit<Input, Result>(
+        this.threadSlotName(slot.viewKey),
+        this.threadBinding!.kind,
+        this.threadBinding!.priority,
+        slot.running.input,
+        answers,
+        {
+          read: (query) => slot.running?.read?.(query),
+          ...(this.options?.receiveResult === undefined
+            ? {}
+            : { decodeResult: this.options.receiveResult }),
+          ...(this.threadBinding!.keepAllProvidedSchemas === true
+            ? { keepAllProvidedSchemas: true }
+            : {}),
+          onResult: (completedId, decoded, dependencies) => {
+            if (slot.runningThread !== thread || slot.runningId !== threadId)
+              return;
+            const finished = slot.running!;
+            slot.running = undefined;
+            delete slot.runningId;
+            delete slot.runningThread;
+            if (!same(finished, slot.desired, this.executionOnly)) {
+              this.startOnThread(slot);
+              return;
+            }
+            const settle = slot.settle;
+            slot.settle = undefined;
+            if (decoded !== undefined) {
+              slot.result = decoded;
+              slot.completed = finished;
+              slot.completedId = completedId;
+              slot.reads = dependencies;
+              this.changed();
+            } else {
+              console.error("Workflow view evaluation failed");
+            }
+            settle?.();
+          },
+          onError: (_failedId, error) => {
+            if (slot.runningThread !== thread || slot.runningId !== threadId)
+              return;
+            slot.running = undefined;
+            delete slot.runningId;
+            delete slot.runningThread;
+            if (error !== "Workflow closed") {
+              slot.failed = slot.desired;
+              console.error("Workflow view evaluation failed", error);
+              this.changed();
+            }
+            const settle = slot.settle;
+            slot.settle = undefined;
+            settle?.();
+          },
+        },
+      );
+      slot.runningId = threadId;
+    };
+    if (this.immediate || typeof requestAnimationFrame === "undefined") send();
+    else
+      this.frames.set(
+        scheduleId,
+        requestAnimationFrame(() => {
+          this.frames.delete(scheduleId);
+          this.timers.set(scheduleId, setTimeout(send, 0));
+        }),
+      );
   }
 
   private start(slot: Slot<Input, Result>): void {
@@ -191,7 +411,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       this.timers.delete(id);
       if (!this.pending.has(id)) return;
       if (this.worker === undefined) {
-        const worker = this.spawn();
+        const worker = this.spawn!();
         this.worker = worker;
         worker.onmessage = ({
           data,
@@ -324,7 +544,27 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
    * Ask the worker about the result this view currently holds. The worker kept what it
    * built, so the question costs no rebuild. No answer when the view is out of date.
    */
-  ask(key: string, question: unknown): Promise<unknown> {
+  ask(key: string, question: unknown, lineage?: string): Promise<unknown> {
+    if (this.threadBinding !== undefined) {
+      const targetLineage = lineage ?? this.activeLineageByViewKey.get(key);
+      if (
+        targetLineage === undefined ||
+        !this.threadBinding.pool.hasThread(targetLineage)
+      ) {
+        return Promise.resolve(undefined);
+      }
+      const slot = this.slots.get(this.internalKey(key, targetLineage));
+      if (
+        slot?.completedId === undefined ||
+        slot.running !== undefined ||
+        !same(slot.completed, slot.desired, this.executionOnly)
+      ) {
+        return Promise.resolve(undefined);
+      }
+      return this.threadBinding.pool
+        .threadFor(targetLineage)
+        .ask(slot.completedId, this.threadSlotName(key), question);
+    }
     const slot = this.slots.get(key);
     if (
       this.worker === undefined ||
@@ -346,6 +586,17 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   }
 
   release(key: string): void {
+    if (this.threadBinding !== undefined) {
+      this.activeLineageByViewKey.delete(key);
+      for (const [slotKey, slot] of [...this.slots]) {
+        if (slot.viewKey !== key) continue;
+        this.cancelThreadSlot(slot);
+        slot.settle?.();
+        slot.settle = undefined;
+        this.slots.delete(slotKey);
+      }
+      return;
+    }
     const slot = this.slots.get(key);
     if (slot === undefined) return;
     if (slot.running !== undefined) this.stopWorker();
@@ -393,6 +644,20 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   }
 
   dispose(): void {
+    if (this.threadBinding !== undefined) {
+      this.unsubscribePoolRelease?.();
+      this.unsubscribePoolRelease = undefined;
+      for (const unsubscribe of this.resetUnsubscribes.values()) unsubscribe();
+      this.resetUnsubscribes.clear();
+      for (const slot of this.slots.values()) {
+        this.cancelThreadSlot(slot);
+        slot.settle?.();
+      }
+      this.slots.clear();
+      this.activeLineageByViewKey.clear();
+      this.pending.clear();
+      return;
+    }
     this.stopWorker();
     for (const slot of this.slots.values()) slot.settle?.();
     this.slots.clear();

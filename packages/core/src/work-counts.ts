@@ -5,56 +5,89 @@
  */
 export interface WorkCounts {
   /** Requests for a node's worked-out interface, answered from memory or not. */
-  interfaceRequests: number
+  interfaceRequests: number;
   /** Interfaces worked out from the declaration. */
-  interfacesFromNothing: number
+  interfacesFromNothing: number;
+  /** Node-type declarations read and prepared. */
+  declarationReads: number;
   /** Type solves of one graph. */
-  typeSolves: number
+  typeSolves: number;
   /** Whole-graph wiring tables built (reroute index, connection table or the sources feeding every input). */
-  wiringIndexes: number
+  wiringIndexes: number;
   /** Whole-workflow walks that find the fields primitive nodes feed. */
-  fedFieldWalks: number
+  fedFieldWalks: number;
   /** Scenes built for one graph. */
-  scenes: number
+  scenes: number;
   /** Nodes laid out. */
-  nodeLayouts: number
+  nodeLayouts: number;
 }
 
-let active: WorkCounts | undefined
+let active: WorkCounts | undefined;
+
+let uncountedDepth = 0;
+
+export function isUncountedCheck(): boolean {
+  return uncountedDepth > 0;
+}
 
 export function noteWork(kind: keyof WorkCounts): void {
-  if (active !== undefined) active[kind] += 1
+  if (active !== undefined) active[kind] += 1;
 }
 
 /** Run `work` and return what it counted. Nested calls count separately. */
-export function countWork<T>(work: () => T): { readonly result: T; readonly counts: Readonly<WorkCounts> } {
-  const previous = active
-  const counts = active = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, fedFieldWalks: 0, scenes: 0, nodeLayouts: 0 }
+export function countWork<T>(work: () => T): {
+  readonly result: T;
+  readonly counts: Readonly<WorkCounts>;
+} {
+  const previous = active;
+  const counts = (active = {
+    interfaceRequests: 0,
+    interfacesFromNothing: 0,
+    declarationReads: 0,
+    typeSolves: 0,
+    wiringIndexes: 0,
+    fedFieldWalks: 0,
+    scenes: 0,
+    nodeLayouts: 0,
+  });
   try {
-    return { result: work(), counts }
+    return { result: work(), counts };
   } finally {
-    active = previous
+    active = previous;
   }
 }
 
 /** As `countWork`, for work that finishes later. Nothing else may be counted until it has. */
-export async function countWorkUntilDone<T>(work: () => Promise<T>): Promise<{ readonly result: T; readonly counts: Readonly<WorkCounts> }> {
-  const previous = active
-  const counts = active = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, fedFieldWalks: 0, scenes: 0, nodeLayouts: 0 }
+export async function countWorkUntilDone<T>(
+  work: () => Promise<T>,
+): Promise<{ readonly result: T; readonly counts: Readonly<WorkCounts> }> {
+  const previous = active;
+  const counts = (active = {
+    interfaceRequests: 0,
+    interfacesFromNothing: 0,
+    declarationReads: 0,
+    typeSolves: 0,
+    wiringIndexes: 0,
+    fedFieldWalks: 0,
+    scenes: 0,
+    nodeLayouts: 0,
+  });
   try {
-    return { result: await work(), counts }
+    return { result: await work(), counts };
   } finally {
-    active = previous
+    active = previous;
   }
 }
 
 /** Run a test build's own re-check of a reused result without counting it as work. */
 export function uncounted<T>(check: () => T): T {
-  const previous = active
-  active = undefined
+  const previous = active;
+  active = undefined;
+  uncountedDepth += 1;
   try {
-    return check()
+    return check();
   } finally {
-    active = previous
+    uncountedDepth -= 1;
+    active = previous;
   }
 }

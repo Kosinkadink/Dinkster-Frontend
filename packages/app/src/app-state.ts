@@ -349,7 +349,17 @@ import type {
   WorkflowCommandResult,
   WorkflowEditAnalysis,
 } from "./workflow-command.js";
+import {
+  WORKFLOW_PRIORITY_COMPILES,
+  WORKFLOW_PRIORITY_DISPLAYED_SCENE,
+  WORKFLOW_PRIORITY_READERS,
+  WorkflowThreadPool,
+} from "./workflow-thread.js";
 import { WorkflowViewWorker, type ViewRead } from "./workflow-view-worker.js";
+import {
+  usedSchemasForDocument,
+  usedSchemasForMap,
+} from "./workflow-worker-snapshot.js";
 import {
   workflowReplacements,
   type WorkflowReplacementsInput,
@@ -6280,6 +6290,7 @@ export class AppState {
     this.availabilityStandsWorker.dispose();
     this.scopeClosureWorker.dispose();
     this.importGeometryWorker.dispose();
+    this.workflowThreads.dispose();
     this.replacementWorker.dispose();
     this.selectionScopesWorker.dispose();
     this.unsubscribePackLocale();
@@ -7210,17 +7221,16 @@ export class AppState {
     }
   >();
 
+  readonly workflowThreads = new WorkflowThreadPool();
   private readonly emptyDependencySchemas = new Map<string, NodeSchema>();
   readonly workflowDependenciesChanged = createSignal(0);
   private readonly workflowDependenciesWorker = new WorkflowViewWorker<
     WorkflowDependenciesInput,
     WorkflowDependencies
   >(
-    () =>
-      new Worker(
-        new URL("./workflow-dependencies-worker-entry.ts", import.meta.url),
-        { type: "module" },
-      ),
+    () => {
+      throw new Error("Workflow dependencies run on the workflow thread");
+    },
     workflowDependencies,
     () => {
       if (!this.disposed) {
@@ -7228,7 +7238,14 @@ export class AppState {
         this.workflowDependenciesChanged.update((version) => version + 1);
       }
     },
-    { executionOnly: true },
+    {
+      executionOnly: true,
+      thread: {
+        pool: this.workflowThreads,
+        kind: "dependencies",
+        priority: WORKFLOW_PRIORITY_READERS,
+      },
+    },
   );
 
   private refreshWorkflowModels(
@@ -7529,6 +7546,75 @@ export class AppState {
   }
 
   /** Reuse current availability and background compile results; edits never compile on the page. */
+  /** Whether an edit touched any node or enclosing subgraph instance referenced by active missing-asset checks. */
+  missingRunAssetChanged(
+    tab: Tab,
+    previous: WorkflowDocument,
+    current: WorkflowDocument,
+  ): boolean {
+    if (previous === current || isReadOnlyTab(tab)) return false;
+    const check = this.workflowAssetChecks.get(tab.store);
+    if (check === undefined) return false;
+    if (previous.root !== current.root) return true;
+    const pathTouched = (
+      graph: string,
+      node: string,
+      path: readonly string[] | undefined,
+    ): boolean => {
+      const beforeGraph = previous.graphs[graph];
+      const afterGraph = current.graphs[graph];
+      if (
+        beforeGraph?.nodes[node] !== afterGraph?.nodes[node] ||
+        beforeGraph?.links !== afterGraph?.links ||
+        beforeGraph?.nets !== afterGraph?.nets ||
+        beforeGraph?.boundary !== afterGraph?.boundary
+      )
+        return true;
+      let parent: string = current.root;
+      for (const instance of path ?? []) {
+        const oldParentGraph = previous.graphs[parent];
+        const newParentGraph = current.graphs[parent];
+        const oldParent = oldParentGraph?.nodes[instance];
+        const newParent = newParentGraph?.nodes[instance];
+        if (
+          oldParent !== newParent ||
+          oldParentGraph?.links !== newParentGraph?.links ||
+          oldParentGraph?.nets !== newParentGraph?.nets ||
+          oldParentGraph?.boundary !== newParentGraph?.boundary
+        )
+          return true;
+        const child =
+          newParent === undefined ? undefined : subgraphDefIdOf(newParent.type);
+        if (child === undefined) return true;
+        parent = child;
+      }
+      return false;
+    };
+    for (const field of check.unresolvedFiles) {
+      if (pathTouched(field.graph, field.node, field.instancePath)) return true;
+    }
+    for (const problem of this.problems.get()) {
+      if (
+        problem.owner !== tab.id ||
+        (problem.code !== "model.availability.missing" &&
+          problem.code !== "asset.availability.missing")
+      )
+        continue;
+      const ref = problem.refs?.[0];
+      if (
+        ref?.graphId !== undefined &&
+        ref.nodeId !== undefined &&
+        pathTouched(
+          ref.graphId,
+          ref.nodeId,
+          problem.anchor?.occurrence?.instancePath,
+        )
+      )
+        return true;
+    }
+    return false;
+  }
+
   missingRunAssets(tab: Tab): {
     readonly files: number;
     readonly models: number;
@@ -7956,7 +8042,12 @@ export class AppState {
       tab.id,
       {
         document,
-        schemas: registry?.schemas ?? this.emptyDependencySchemas,
+        schemas: usedSchemasForMap(
+          document,
+          registry?.schemas ?? this.emptyDependencySchemas,
+          this.virtualNodeSchemas(),
+        ),
+        authoritativeSchemas: registry !== undefined,
         typeDisplayNames: registry?.resolve.typeDisplayNames,
         typeAcceptance: registry?.resolve.typeAcceptance?.(),
         lookupEntries: backend.lookups.snapshotEntries(),
@@ -8341,6 +8432,10 @@ export class AppState {
           : [];
       }),
     );
+    this.workflowThreads.retainLineages(
+      new Set(this.tabs.get().map((tab) => tab.store.doc.lineage)),
+    );
+    if (live.size === 0) this.workflowCommandWorker.dispose();
     for (const [id, watcher] of this.persistWatchers) {
       if (live.get(id) === watcher.tab) continue; // same session, still good
       watcher.unsubscribe();
@@ -10383,6 +10478,7 @@ export class AppState {
         readonly layer: "pack" | "core";
         readonly rule: ReplacementRule;
       }[];
+      readonly ruleOwners: ReadonlyMap<ReplacementRule, string>;
     }
   >();
 
@@ -10479,6 +10575,13 @@ export class AppState {
     const diagnostics = needsSchemaRules
       ? [...registerSchemaRules(registry, schemas.values())]
       : [];
+    const ruleOwners = new Map<ReplacementRule, string>();
+    if (needsSchemaRules) {
+      for (const schema of schemas.values()) {
+        for (const rule of schema.replacements ?? [])
+          ruleOwners.set(rule, schema.type);
+      }
+    }
     const installed = new Set([
       ...(reg.replacements?.sources ?? []),
       ...[...schemas.values()].flatMap((schema) =>
@@ -10513,6 +10616,7 @@ export class AppState {
       hasSchemaRules: needsSchemaRules,
       translations,
       extraRules,
+      ruleOwners,
     };
     this.replacementRegistries.set(reg, result);
     return result;
@@ -10567,11 +10671,30 @@ export class AppState {
     Map<string, Pick<StoredNumberFix, "before" | "stamp" | "owner">>
   >();
 
+  private editorRoleSchemasFor(resolve: SchemaResolver): readonly NodeSchema[] {
+    const found: NodeSchema[] = [];
+    for (const kind of this.virtualNodeKinds.values()) {
+      if (kind.schema.editorRole !== undefined) {
+        found.push(kind.schema);
+        const backendRole = resolve.forEditorRole?.(kind.schema.editorRole);
+        if (
+          backendRole !== undefined &&
+          !this.virtualNodeKinds.has(backendRole.type)
+        ) {
+          found.push(backendRole);
+        }
+      }
+    }
+    return found;
+  }
+
   async scanTabProblemsInBackground(
     tab: Tab,
     document = tab.store.doc,
     options: NonNullable<Parameters<AppState["scanTabProblemFixes"]>[2]> & {
       readonly numbersOnly?: boolean;
+      readonly signal?: AbortSignal;
+      readonly slot?: string;
     } = {},
   ): Promise<WorkflowProblems> {
     const registry = this.registryForTab(tab);
@@ -10579,21 +10702,13 @@ export class AppState {
       return { fixes: [], saveTargets: [], companions: new Map() };
     const backend = this.backendForTab(tab);
     const resolve = options.resolve ?? registry.resolve;
-    const types = new Set([
-      ...registry.schemas.keys(),
-      ...Object.values(document.graphs).flatMap((graph) =>
-        Object.values(graph.nodes)
-          .map((node) => node.type)
-          .filter((type) => subgraphDefIdOf(type) === undefined),
-      ),
-    ]);
-    const schemas = new Map(
-      [...types].flatMap((type) => {
-        const schema = resolve(type);
-        return schema === undefined ? [] : [[type, schema] as const];
-      }),
+    const schemas = usedSchemasForDocument(
+      document,
+      (type) => this.virtualNodeSchema(type) ?? resolve(type),
+      undefined,
+      this.editorRoleSchemasFor(resolve),
     );
-    const result = await this.workflowCommandWorker.scan(
+    const result = await this.workflowThreads.scanProblems(
       {
         document,
         schemas,
@@ -10610,6 +10725,10 @@ export class AppState {
         fileFacts: isReadOnlyTab(tab)
           ? undefined
           : (options.fileFacts ?? backend.fileFacts.snapshot()),
+      },
+      {
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        ...(options.slot === undefined ? {} : { slot: options.slot }),
       },
     );
     return isReadOnlyTab(tab)
@@ -11623,13 +11742,19 @@ export class AppState {
     WorkflowReplacementsInput,
     WorkflowReplacements
   >(
-    () =>
-      new Worker(
-        new URL("./workflow-replacements-worker-entry.ts", import.meta.url),
-        { type: "module" },
-      ),
+    () => {
+      throw new Error("Workflow replacements run on the workflow thread");
+    },
     workflowReplacements,
     () => {},
+    {
+      thread: {
+        pool: this.workflowThreads,
+        kind: "replacements",
+        priority: WORKFLOW_PRIORITY_READERS,
+        keepAllProvidedSchemas: true,
+      },
+    },
   );
   private nextReplacementScan = 0;
   private readonly deferredImportedRecoveries = new WeakMap<
@@ -11683,7 +11808,8 @@ export class AppState {
           : undefined;
       });
     }
-    const extraRules = this.replacementRegistryFor(registry, tab).extraRules;
+    const repReg = this.replacementRegistryFor(registry, tab);
+    const { extraRules } = repReg;
     if (!needsBackendRules && extraRules.length === 0) return;
     if (!needsBackendRules) {
       const extraSources = new Set(extraRules.map(({ rule }) => rule.from));
@@ -11728,19 +11854,59 @@ export class AppState {
         deferred.nodes.delete(key);
     }
     const activeSchemas = this.schemasWithReplacements(registry);
-    const types = new Set([
-      ...activeSchemas.keys(),
-      ...Object.values(document.graphs).flatMap((graph) =>
-        Object.values(graph.nodes)
-          .map((node) => node.type)
-          .filter((type) => subgraphDefIdOf(type) === undefined),
-      ),
-    ]);
-    const schemas = new Map(
-      [...types].flatMap((type) => {
-        const schema = activeSchemas.get(type);
-        return schema === undefined ? [] : [[type, schema] as const];
-      }),
+    const resolve = this.resolverWithReplacements(registry);
+    const reachableTypes = new Set<string>();
+    const queue: string[] = [];
+    const enqueueType = (type: string | undefined): void => {
+      if (
+        type !== undefined &&
+        !type.startsWith("#") &&
+        !reachableTypes.has(type)
+      ) {
+        reachableTypes.add(type);
+        queue.push(type);
+      }
+    };
+    for (const graph of Object.values(document.graphs)) {
+      for (const node of Object.values(graph.nodes)) {
+        if (node.type.startsWith("#")) continue;
+        enqueueType(node.type);
+        const meta = node.ext?.["importer.comfyTranslation"];
+        const translated =
+          meta !== null && typeof meta === "object" && !Array.isArray(meta)
+            ? (meta as JsonObject)["sourceClass"]
+            : undefined;
+        const snap = node.ext?.["importer.inputs"];
+        const snapped =
+          snap !== null && typeof snap === "object" && !Array.isArray(snap)
+            ? (snap as JsonObject)["type"]
+            : undefined;
+        const sourceClass = translated ?? snapped;
+        if (typeof sourceClass === "string") enqueueType(sourceClass);
+      }
+    }
+    let needsJoinCatalog = false;
+    while (queue.length > 0) {
+      const currentType = queue.shift()!;
+      for (const rule of repReg.registry.rulesFor(currentType)) {
+        enqueueType(repReg.ruleOwners.get(rule));
+        for (const candidate of rule.cases) {
+          enqueueType(candidate.to);
+          for (const helper of Object.values(candidate.nodes ?? {}))
+            enqueueType(helper.type);
+          if (candidate.joins !== undefined && candidate.joins.length > 0)
+            needsJoinCatalog = true;
+        }
+      }
+    }
+    if (needsJoinCatalog) {
+      for (const type of activeSchemas.keys()) enqueueType(type);
+    }
+    const schemas = usedSchemasForDocument(
+      document,
+      (type) => this.virtualNodeSchema(type) ?? resolve(type),
+      reachableTypes,
+      this.editorRoleSchemasFor(resolve),
     );
     const input: WorkflowReplacementsInput = {
       document,
@@ -14538,24 +14704,6 @@ export class AppState {
               registry !== undefined
                 ? this.resolverWithReplacements(registry)
                 : () => undefined;
-            const activeSchemas =
-              registry !== undefined
-                ? this.schemasWithReplacements(registry)
-                : undefined;
-            const types = new Set([
-              ...(activeSchemas?.keys() ?? []),
-              ...Object.values(document.graphs).flatMap((graph) =>
-                Object.values(graph.nodes)
-                  .map((node) => node.type)
-                  .filter((type) => subgraphDefIdOf(type) === undefined),
-              ),
-            ]);
-            const schemas = new Map(
-              [...types].flatMap((type) => {
-                const schema = resolve(type);
-                return schema === undefined ? [] : [[type, schema] as const];
-              }),
-            );
             const previous =
               completing === undefined
                 ? beforeEdit
@@ -14563,6 +14711,43 @@ export class AppState {
                     document as unknown as Json,
                     completing.inverse,
                   ) as unknown as WorkflowDocument);
+            const completionCommands =
+              origin !== "settlement"
+                ? undefined
+                : companions.flatMap(
+                    (companion) => companion(tab, invocation, document) ?? [],
+                  );
+            const extraCommandTypes = new Set<string>();
+            const collectCommandTypes = (value: unknown): void => {
+              if (typeof value === "string") {
+                if (!value.startsWith("#") && resolve(value) !== undefined)
+                  extraCommandTypes.add(value);
+                return;
+              }
+              if (value === null || typeof value !== "object") return;
+              if (Array.isArray(value)) {
+                for (const item of value) collectCommandTypes(item);
+                return;
+              }
+              for (const child of Object.values(value))
+                collectCommandTypes(child);
+            };
+            collectCommandTypes(command);
+            collectCommandTypes(completionCommands);
+            if (previous !== undefined && previous.graphs !== document.graphs) {
+              for (const graph of Object.values(previous.graphs)) {
+                for (const node of Object.values(graph.nodes)) {
+                  if (!node.type.startsWith("#"))
+                    extraCommandTypes.add(node.type);
+                }
+              }
+            }
+            const schemas = usedSchemasForDocument(
+              document,
+              (type) => this.virtualNodeSchema(type) ?? resolve(type),
+              extraCommandTypes,
+              this.editorRoleSchemasFor(resolve),
+            );
             const groupGeometry = this.canvasBridge
               .get()
               ?.groupGeometry?.(document, stack.at(-1) ?? document.root);
@@ -14575,13 +14760,9 @@ export class AppState {
             return {
               document,
               ...(previous === undefined ? {} : { beforeEdit: previous }),
-              ...(origin !== "settlement"
+              ...(completionCommands === undefined
                 ? {}
-                : {
-                    completionCommands: companions.flatMap(
-                      (companion) => companion(tab, invocation, document) ?? [],
-                    ),
-                  }),
+                : { completionCommands }),
               schemas,
               virtualSchemas: new Map(
                 [...this.virtualNodeKinds].map(([type, kind]) => [
@@ -19430,14 +19611,19 @@ export class AppState {
     WorkflowScenesInput,
     WorkflowScenes
   >(
-    () =>
-      new Worker(
-        new URL("./workflow-scenes-worker-entry.ts", import.meta.url),
-        { type: "module" },
-      ),
+    () => {
+      throw new Error("Import geometry runs on the workflow thread");
+    },
     workflowScenes,
     () => {},
-    { receiveResult: receiveWorkflowScenes },
+    {
+      receiveResult: receiveWorkflowScenes,
+      thread: {
+        pool: this.workflowThreads,
+        kind: "scenes",
+        priority: WORKFLOW_PRIORITY_DISPLAYED_SCENE,
+      },
+    },
   );
   private nextImportGeometry = 0;
 
@@ -19567,12 +19753,12 @@ export class AppState {
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       importedDocument = repeatGeometry.finish(importedDocument);
       const { boundaryPositionsFor } = this.geometryResolvers(registry.resolve);
-      const schemas = new Map([
-        ...registry.schemas,
-        ...[...this.virtualNodeKinds].map(
-          ([type, kind]) => [type, kind.schema] as const,
-        ),
-      ]);
+      const schemas = usedSchemasForDocument(
+        importedDocument,
+        (type) => this.virtualNodeSchema(type) ?? registry.schemas.get(type),
+      );
+      const importLineage = importedDocument.lineage;
+      this.workflowThreads.pinLineage(importLineage);
       const key = `import:${++this.nextImportGeometry}`;
       try {
         for (const graphId of Object.keys(importedDocument.graphs)) {
@@ -19676,6 +19862,15 @@ export class AppState {
         }
       } finally {
         this.importGeometryWorker.release(key);
+        const unpinTimer = setTimeout(() => {
+          if (!this.disposed) {
+            this.workflowThreads.unpinLineage(
+              importLineage,
+              new Set(this.tabs.get().map((tab) => tab.store.doc.lineage)),
+            );
+          }
+        }, 5000);
+        (unpinTimer as { unref?: () => void }).unref?.();
       }
     }
     if (unavailable && importedDocument !== undefined) {
@@ -21023,17 +21218,22 @@ export class AppState {
     LiveRecipeInput,
     SentLiveRecipe
   >(
-    () =>
-      new Worker(
-        new URL("./comparison-compile-worker-entry.ts", import.meta.url),
-        { type: "module" },
-      ),
+    () => {
+      throw new Error("Comparison compile runs on the workflow thread");
+    },
     (input, read) => liveRecipe(input, undefined, read).result,
     () => {
       if (!this.disposed)
         this.comparisonCompilesChanged.update((version) => version + 1);
     },
-    { executionOnly: true },
+    {
+      executionOnly: true,
+      thread: {
+        pool: this.workflowThreads,
+        kind: "liveRecipe",
+        priority: WORKFLOW_PRIORITY_COMPILES,
+      },
+    },
   );
   private readonly pendingComparisonCompiles = new Map<
     Tab,
@@ -21054,11 +21254,9 @@ export class AppState {
     AvailabilityStandsInput,
     boolean
   >(
-    () =>
-      new Worker(
-        new URL("./availability-stands-worker-entry.ts", import.meta.url),
-        { type: "module" },
-      ),
+    () => {
+      throw new Error("Availability checks run on the workflow thread");
+    },
     (input, read) =>
       input.beforeEdit !== undefined &&
       availabilityStands(input, input.beforeEdit, read),
@@ -21066,7 +21264,14 @@ export class AppState {
       if (!this.disposed)
         this.comparisonCompilesChanged.update((version) => version + 1);
     },
-    { executionOnly: true },
+    {
+      executionOnly: true,
+      thread: {
+        pool: this.workflowThreads,
+        kind: "availabilityStands",
+        priority: WORKFLOW_PRIORITY_COMPILES,
+      },
+    },
   );
   private readonly availabilityDocumentTokens = new WeakMap<
     WorkflowDocument,
@@ -21121,7 +21326,12 @@ export class AppState {
       execution === undefined &&
       typeof Worker !== "undefined"
     ) {
-      const input = this.selectionScopesInput(tab, [], document);
+      const input = this.selectionScopesInput(
+        tab,
+        [],
+        document,
+        cached.document,
+      );
       if (!input) return undefined;
       const { nodeIds: _nodeIds, ...compileInput } = input;
       const backend = this.backendForTab(tab);
@@ -21323,16 +21533,22 @@ export class AppState {
     ComparisonCompileInput,
     ScopeClosure | null
   >(
-    () =>
-      new Worker(new URL("./scope-closure-worker-entry.ts", import.meta.url), {
-        type: "module",
-      }),
+    () => {
+      throw new Error("Scope closure runs on the workflow thread");
+    },
     fullScopeClosure,
     () => {
       if (!this.disposed)
         this.comparisonCompilesChanged.update((version) => version + 1);
     },
-    { executionOnly: true },
+    {
+      executionOnly: true,
+      thread: {
+        pool: this.workflowThreads,
+        kind: "scopeClosure",
+        priority: WORKFLOW_PRIORITY_READERS,
+      },
+    },
   );
   private readonly scopeClosureExecutions = new WeakMap<
     Tab,
@@ -21469,11 +21685,9 @@ export class AppState {
     SelectionScopesInput,
     Omit<SelectionExecutionScopes, "analysis">
   >(
-    () =>
-      new Worker(
-        new URL("./selection-scopes-worker-entry.ts", import.meta.url),
-        { type: "module" },
-      ),
+    () => {
+      throw new Error("Selection scopes run on the workflow thread");
+    },
     (input, read) => {
       const { analysis: _analysis, ...result } = selectionExecutionScopes(
         input,
@@ -21485,13 +21699,21 @@ export class AppState {
       if (!this.disposed)
         this.selectionScopesChanged.update((version) => version + 1);
     },
-    { executionOnly: true },
+    {
+      executionOnly: true,
+      thread: {
+        pool: this.workflowThreads,
+        kind: "selectionScopes",
+        priority: WORKFLOW_PRIORITY_READERS,
+      },
+    },
   );
 
   private selectionScopesInput(
     tab: Tab,
     nodeIds: readonly string[],
     document = tab.store.doc,
+    beforeEdit?: WorkflowDocument,
   ): SelectionScopesInput | undefined {
     if (this.workflowCatalogPending(tab)) return undefined;
     const input = this.compileInputForTab(tab, { kind: "full" }, false);
@@ -21506,10 +21728,16 @@ export class AppState {
       execution?.status === "completed"
         ? this.lastRunInput(execution)
         : undefined;
+    const virtualSchemas = this.virtualNodeSchemas();
     return {
       document,
-      schemas: registry.schemas,
-      virtualSchemas: this.virtualSchemas(),
+      schemas: usedSchemasForMap(
+        document,
+        registry.schemas,
+        virtualSchemas,
+        beforeEdit,
+      ),
+      virtualSchemas,
       typeDisplayNames: registry.resolve.typeDisplayNames,
       typeAcceptance: registry.resolve.typeAcceptance?.(),
       revision: input.revision,
@@ -21539,7 +21767,7 @@ export class AppState {
         readonly schemas: ReadonlyMap<string, NodeSchema>;
       }
     | undefined;
-  private virtualSchemas(): ReadonlyMap<string, NodeSchema> {
+  virtualNodeSchemas(): ReadonlyMap<string, NodeSchema> {
     const revision = this.extensionRevision.get();
     if (this.virtualSchemaMap?.revision !== revision) {
       this.virtualSchemaMap = {

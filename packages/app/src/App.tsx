@@ -140,6 +140,7 @@ import {
   groupNodeProblems,
   problemKindOf,
   resolveNodeOccurrence,
+  sameProblemPlaces,
   uniqueProblemDiagnostics,
   withoutPassedOnDefaults,
 } from "./problem-display.js";
@@ -1601,8 +1602,56 @@ export function App(props: {
   createEffect(() => {
     const tab = activeTab();
     if (!tab) return;
+    let lastDoc = tab.store.doc;
     const bump = () => setBoundaryStateTick((tick) => tick + 1);
-    const unsubDoc = tab.store.document.subscribe(bump);
+    const importedPackMetadataChanged = (
+      prev: typeof lastDoc,
+      next: typeof lastDoc,
+    ): boolean => {
+      if (
+        prev.ext?.["importer.comfyWorkflow"] !==
+        next.ext?.["importer.comfyWorkflow"]
+      )
+        return true;
+      if (
+        next.ext?.["importer.comfyWorkflow"] === undefined ||
+        prev.graphs === next.graphs
+      )
+        return false;
+      for (const [graphId, nextGraph] of Object.entries(next.graphs)) {
+        const prevGraph = prev.graphs[graphId];
+        if (
+          prevGraph === undefined ||
+          prevGraph === nextGraph ||
+          prevGraph.nodes === nextGraph.nodes
+        )
+          continue;
+        for (const [nodeId, nextNode] of Object.entries(nextGraph.nodes)) {
+          const prevNode = prevGraph.nodes[nodeId];
+          if (prevNode === undefined || prevNode === nextNode) continue;
+          if (
+            prevNode.virtual !== nextNode.virtual ||
+            prevNode.ext?.["importer.comfyTranslation"] !==
+              nextNode.ext?.["importer.comfyTranslation"]
+          ) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    const unsubDoc = tab.store.document.subscribe((next) => {
+      const prev = lastDoc;
+      lastDoc = next;
+      if (prev === next) return;
+      if (
+        !sameProblemPlaces(prev, next) ||
+        importedPackMetadataChanged(prev, next) ||
+        app.missingRunAssetChanged(tab, prev, next)
+      ) {
+        bump();
+      }
+    });
     const unsubStack = tab.graphStack.subscribe(bump);
     onCleanup(() => {
       unsubDoc();
@@ -3579,39 +3628,50 @@ export function App(props: {
       registry?.packs,
     );
   };
-  const problemsIndicator = (): PanelIndicator | undefined => {
-    const list = problemDiagnostics().filter(
-      (diagnostic) => diagnostic.severity !== "info",
-    );
-    const tab = activeTab();
-    const lines =
-      tab === undefined
-        ? list.map((diagnostic) => ({ kind: problemKindOf(diagnostic) }))
-        : groupNodeProblems(
-            list,
-            tab.store.doc,
-            currentGraphId(tab),
-            viewInstancePath(tab),
-          ).flatMap(
-            (group) =>
-              group.members?.flatMap((member) => member.lines) ?? group.lines,
-          );
-    const missingPackCount = new Set(
-      importedNodes()
-        .filter((node) => node.status === "installable")
-        .map((node) => node.pack),
-    ).size;
-    if (lines.length === 0 && missingPackCount === 0) return undefined;
-    const severity = lines.some((line) => line.kind === "error")
-      ? "error"
-      : "warning";
-    const count = lines.length + missingPackCount;
-    return {
-      count,
-      severity,
-      label: message("shell.status.problems", { count, severity }),
-    };
-  };
+  // The rail, its tab, the status bar and the toasts all read this badge; grouping walks the whole document, so it
+  // runs once per change and readers rerun only when the badge itself changes.
+  const problemsIndicator = createMemo(
+    (): PanelIndicator | undefined => {
+      const list = problemDiagnostics().filter(
+        (diagnostic) => diagnostic.severity !== "info",
+      );
+      const tab = activeTab();
+      const lines =
+        tab === undefined
+          ? list.map((diagnostic) => ({ kind: problemKindOf(diagnostic) }))
+          : groupNodeProblems(
+              list,
+              tab.store.doc,
+              currentGraphId(tab),
+              viewInstancePath(tab),
+            ).flatMap(
+              (group) =>
+                group.members?.flatMap((member) => member.lines) ?? group.lines,
+            );
+      const missingPackCount = new Set(
+        importedNodes()
+          .filter((node) => node.status === "installable")
+          .map((node) => node.pack),
+      ).size;
+      if (lines.length === 0 && missingPackCount === 0) return undefined;
+      const severity = lines.some((line) => line.kind === "error")
+        ? "error"
+        : "warning";
+      const count = lines.length + missingPackCount;
+      return {
+        count,
+        severity,
+        label: message("shell.status.problems", { count, severity }),
+      };
+    },
+    undefined,
+    {
+      equals: (a, b) =>
+        a?.count === b?.count &&
+        a?.severity === b?.severity &&
+        a?.label === b?.label,
+    },
+  );
   const registerBuiltinPanel = (
     descriptor: import("./panels.js").PanelDescriptor,
   ): (() => void) => app.frontendDoors.panel(descriptor.id, descriptor);
@@ -6506,12 +6566,10 @@ export function App(props: {
                   })}
                   modalId="close-other-tabs"
                   testId="close-other-tabs-dialog"
-                  items={pending
-                    .filter(isDirty)
-                    .map((tab) => ({
-                      name: tab.title,
-                      outcome: message("shell.close.unsaved"),
-                    }))}
+                  items={pending.filter(isDirty).map((tab) => ({
+                    name: tab.title,
+                    outcome: message("shell.close.unsaved"),
+                  }))}
                   intent="remove"
                   actionIcon={Trash2}
                   actionLabel={message("shell.close.discard")}
