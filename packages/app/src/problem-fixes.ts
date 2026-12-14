@@ -255,6 +255,15 @@ export class ProblemFixes {
     }
   }
 
+  hasRuleOffers(tab: Tab): boolean {
+    const offers = this.offers.get(tab.store)
+    if (offers === undefined) return false
+    for (const entry of offers.values()) {
+      if (entry.offered.kind === 'rule' && entry.state !== 'storing') return true
+    }
+    return false
+  }
+
   /** Only a presentation overlay may rebase a still-current offer, never a workflow edit. */
   refreshRulePresentation(tab: Tab, before: readonly StoredProblemFix[]): void {
     const offers = this.offers.get(tab.store)
