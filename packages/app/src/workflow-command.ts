@@ -160,7 +160,37 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         command = { ...command, params: prepared.params }
       }
     }
+    const collectHelpers = (rootEdit: CommandInvocation) => {
+      const found = new Map<string, { graphId: string; nodeId: string; nodes: string[] }[]>()
+      const visit = (edit: CommandInvocation): void => {
+        const params = edit.params as JsonObject | undefined
+        if (edit.command === 'batch' && Array.isArray(params?.invocations))
+          (params.invocations as unknown as CommandInvocation[]).forEach(visit)
+        const plan = params?.plan as JsonObject | undefined
+        if (edit.command !== 'node.replace' || typeof plan?.graphId !== 'string' || typeof plan.nodeId !== 'string') return
+        const nodes = (Array.isArray(plan.createdNodes) ? plan.createdNodes as JsonObject[] : [])
+          .flatMap((created) => typeof created.nodeId === 'string' ? [created.nodeId] : [])
+        if (nodes.length > 0 || input.moveReplacementNodes) found.set(plan.graphId,
+          [...found.get(plan.graphId) ?? [], { graphId: plan.graphId, nodeId: plan.nodeId, nodes }])
+      }
+      visit(rootEdit)
+      return found
+    }
     let result = createStore().dispatch(command)
+    if (result.ok && unanswered?.() === true) {
+      // Collect measurement questions for helper placement in the same round as selective group-membership reads.
+      for (const [graphId] of collectHelpers(command)) {
+        const preview = picture(sceneInput(result.doc, graphId))
+        for (const node of preview.nodes) {
+          if (node.source !== undefined) continue
+          for (const item of node.elaborated?.items ?? []) {
+            const widget = item.kind === 'editor' ? item.widget
+              : item.kind === 'input' && item.spec.hidden !== true && item.spec.forceInput !== true ? item.spec.widget : undefined
+            if (widget !== undefined) widgetMeasure.unavailable?.(widget)
+          }
+        }
+      }
+    }
     // Placement and frame growth measure the drawn result, so they wait for the page's answers.
     if (result.ok && unanswered?.() !== true) {
       const params = command.params as JsonObject
@@ -190,19 +220,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
           }
         }
       }
-      const helpers = new Map<string, { graphId: string; nodeId: string; nodes: string[] }[]>()
-      const visit = (edit: CommandInvocation): void => {
-        const params = edit.params as JsonObject | undefined
-        if (edit.command === 'batch' && Array.isArray(params?.invocations))
-          (params.invocations as unknown as CommandInvocation[]).forEach(visit)
-        const plan = params?.plan as JsonObject | undefined
-        if (edit.command !== 'node.replace' || typeof plan?.graphId !== 'string' || typeof plan.nodeId !== 'string') return
-        const nodes = (Array.isArray(plan.createdNodes) ? plan.createdNodes as JsonObject[] : [])
-          .flatMap((created) => typeof created.nodeId === 'string' ? [created.nodeId] : [])
-        if (nodes.length > 0 || input.moveReplacementNodes) helpers.set(plan.graphId,
-          [...helpers.get(plan.graphId) ?? [], { graphId: plan.graphId, nodeId: plan.nodeId, nodes }])
-      }
-      visit(command)
+      const helpers = collectHelpers(command)
       const growth: CommandInvocation[] = []
       let placed = result.doc
       for (const [graphId, groups] of helpers) {

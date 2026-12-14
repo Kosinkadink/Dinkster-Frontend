@@ -13,13 +13,26 @@ export function importedHelperGeometry(document: WorkflowDocument,
     Object.fromEntries(scene.nodes.filter((node) => node.previewCapable || node.layout.pins.some((pin) =>
       pin.direction === 'out' && atomNamesOf(pin.type)?.some((name) => /(?:^|[.<])(?:image|mask|audio|video|model3d|splat)>*$/i.test(name))))
       .map((node) => [node.id, { reservePanel: true as const }])))
+  const problemNodes = new Set<string>()
+  for (const diagnostic of scene.diagnostics) {
+    if (diagnostic.severity === 'info') continue
+    for (const ref of diagnostic.refs ?? []) {
+      if ((ref.graphId === undefined || ref.graphId === graphId) && ref.nodeId !== undefined) problemNodes.add(ref.nodeId)
+    }
+  }
+  for (const diagnostic of diagnostics) {
+    if (diagnostic.severity === 'info') continue
+    for (const ref of diagnostic.refs ?? []) {
+      if ((ref.graphId === undefined || ref.graphId === graphId) && ref.nodeId !== undefined) problemNodes.add(ref.nodeId)
+    }
+  }
   const nodes = expanded.nodes.filter((node) => node.source === undefined).map((node) => {
     const unavailable = node.elaborated?.items.some((item) => {
       const widget = item.kind === 'editor' ? item.widget
         : item.kind === 'input' && item.spec.hidden !== true && item.spec.forceInput !== true ? item.spec.widget : undefined
       return widget !== undefined && widgetMeasure?.unavailable?.(widget) === true
     })
-    const problem = unavailable || [...scene.diagnostics, ...diagnostics, ...node.elaborated?.diagnostics ?? []]
+    const problem = unavailable || problemNodes.has(node.id) || (node.elaborated?.diagnostics ?? [])
       .some((diagnostic) => diagnostic.severity !== 'info' && diagnostic.refs?.some((ref) =>
         (ref.graphId === undefined || ref.graphId === graphId) && ref.nodeId === node.id))
     // Bottom problem tabs share one lane, even when several causes are counted.
@@ -28,14 +41,22 @@ export function importedHelperGeometry(document: WorkflowDocument,
     })
     return { ...node, layout: { ...node.layout, height: bounds.y + bounds.height - node.y } }
   })
+  const nodeById = new Map(nodes.map((node) => [node.id, node]))
   const gap = defaultTokens.padX * 3
   const owners = new Map(groups.filter((group) => group.graphId === graphId)
     .flatMap((group) => group.nodes.map((id) => [id, group.nodeId] as const)))
-  const rootOf = (id: string): string => owners.has(id) ? rootOf(owners.get(id)!) : id
+  const rootCache = new Map<string, string>()
+  const rootOf = (id: string): string => {
+    const cached = rootCache.get(id)
+    if (cached !== undefined) return cached
+    const resolved = owners.has(id) ? rootOf(owners.get(id)!) : id
+    rootCache.set(id, resolved)
+    return resolved
+  }
   const roots = new Set(groups.filter((group) => group.graphId === graphId).map((group) => rootOf(group.nodeId)))
   const obstacles = nodes.filter((node) => !helpers.has(node.id) && !(movePrimaries && roots.has(node.id)))
   if (movePrimaries) for (const root of roots) {
-    const primary = nodes.find((node) => node.id === root)
+    const primary = nodeById.get(root)
     if (primary === undefined) continue
     // Compare four straight escapes so a taller replacement need not jump below an entire column.
     const positions = [[0, -1], [0, 1], [-1, 0], [1, 0]].map(([dx = 0, dy = 0]) => {
@@ -56,12 +77,21 @@ export function importedHelperGeometry(document: WorkflowDocument,
     Object.assign(primary, position)
     obstacles.push(primary)
   }
-  const links = Object.values(document.graphs[graphId]!.links)
+  const membersByRoot = new Map<string, typeof nodes>()
+  for (const node of nodes) {
+    if (!helpers.has(node.id)) continue
+    const root = rootOf(node.id)
+    const list = membersByRoot.get(root)
+    if (list === undefined) membersByRoot.set(root, [node])
+    else list.push(node)
+  }
+  const links = membersByRoot.size === 0 ? [] : Object.values(document.graphs[graphId]!.links)
     .filter((link) => isPortEndpoint(link.from) && isPortEndpoint(link.to))
   for (const root of roots) {
-    const primary = nodes.find((node) => node.id === root)
+    const primary = nodeById.get(root)
     if (primary === undefined) continue
-    const members = nodes.filter((node) => helpers.has(node.id) && rootOf(node.id) === root)
+    const members = membersByRoot.get(root)
+    if (members === undefined || members.length === 0) continue
     const ids = new Set([root, ...members.map((node) => node.id)])
     const edges = links.filter((link) => isPortEndpoint(link.from) && isPortEndpoint(link.to) &&
       ids.has(link.from.node) && ids.has(link.to.node))
