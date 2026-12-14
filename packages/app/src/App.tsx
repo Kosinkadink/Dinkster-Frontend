@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { canvasPaintTokens, widgetValueText } from '@dinkster/canvas'
-import { copyText, ProductCanvasHint, ProductNoDocument, ProductList, ProductListRow, animateProductNumber, createProductMenuPresence, createPageLoad, retainedPageRead, ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
+import { copyText, ProductCanvasHint, ProductNoDocument, ProductList, ProductListRow, animateProductNumber, createProductMenuPresence, createPageLoad, ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
@@ -14,7 +14,8 @@ import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, diag, documentIdentityOf, documentResolver, executionKey, exposedParameters, exposedPreviews, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState, ExecutionStatus, LibraryProject } from '@dinkster/client'
 import { fetchRequest, RequestFailure } from '@dinkster/client'
-import { ProjectImportDialog, readImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
+import { ProjectImportDialog, type ProjectImportKind } from './ProjectImportDialog.js'
+import { engineProjectRead, engineProjectsRead } from './engine-reads.js'
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
@@ -749,13 +750,11 @@ export function App(props: {
     return app.libraryBackend()?.registry.get()?.hash
   })
   const [libraryChanges, setLibraryChanges] = createSolidSignal(0)
-  const [projectChanges, setProjectChanges] = createSolidSignal(0)
   createEffect(() => {
     const connection = libraryConnection()
     if (connection === undefined) return
     onCleanup(connection.onLibraryChanged((kinds) => {
       if (kinds === undefined || kinds.some((kind) => kind !== 'project')) setLibraryChanges((revision) => revision + 1)
-      if (kinds === undefined || kinds.includes('project')) setProjectChanges((revision) => revision + 1)
     }))
   })
   const [importTarget, setImportTarget] = createSolidSignal<{ backend: Backend; project: string; kind: ProjectImportKind }>()
@@ -782,13 +781,13 @@ export function App(props: {
     const connection = libraryConnection()
     const page = importProjects()
     libraryReconnect()
-    projectChanges()
     if (connection === undefined) return
-    const controller = new AbortController()
-    onCleanup(() => controller.abort())
-    untrack(() => { void page.load(readImportProjects(connection, activeProjectId(), controller.signal), { loading: false }) })
+    untrack(() => { void page.load(engineProjectsRead(connection), { loading: false }) })
   })
-  const hasImportProjects = createMemo(() => (importProjects().value()?.length ?? 0) > 0)
+  const hasImportProjects = createMemo(() => {
+    const currentProject = activeProjectId()
+    return (importProjects().value()?.some((project) => !project.deleted && project.id !== currentProject)) === true
+  })
   const openProjectImport = (kind: ProjectImportKind): void => {
     const backend = app.libraryBackend()
     if (backend?.protocol !== 'dinkster') return
@@ -3044,40 +3043,44 @@ export function App(props: {
   }), { defer: true }))
   const [projectName, setProjectName] = createSolidSignal(props.initialProjectName)
   createEffect(() => props.shell?.setEditorProjectName(projectName()))
-  onMount(() => {
-    const project = activeProjectId()
-    if (project === DEFAULT_PROJECT_ID) return
-    const controller = new AbortController()
-    let read = 0
-    let deleted = false
-    const check = () => {
-      const request = ++read
-      const load = () => app.connection.getProject(project, controller.signal)
-      void (homeRecovery?.read(load) ?? load()).catch((error: unknown) => {
-        if (controller.signal.aborted || request !== read || deleted || !(error instanceof RequestFailure) || error.status !== 404) return
-        if (app.connection.status.get() !== 'connected' ||
-          homeRecovery !== undefined && homeRecovery.state() !== 'ready') return
-        deleted = true
-        if (props.shell?.projectDeleted) void props.shell.projectDeleted(project, true)
-        else {
-          app.dispose()
-          void clearProjectBrowserState(project).then(() => location.assign('/'))
-        }
-      })
-    }
-    const unsubscribe = app.connection.onLibraryChanged(check)
-    const resumed = app.connection.status.subscribe((status) => { if (status === 'connected') check() })
-    check()
-    onCleanup(() => { controller.abort(); unsubscribe(); resumed() })
-  })
-  // The name is read again when a modal closes, since the Projects dialog renames projects.
+  const activeProjectPage = createPageLoad<LibraryProject>()
+  let projectDeletedHandled = false
   createEffect(() => {
     const backend = backends()[0]
-    if (backend === undefined || modalPanel() !== '') return
-    const controller = new AbortController()
-    backend.connection.getProject(activeProjectId(), controller.signal)
-      .then((project) => setProjectName(project.name), () => {})
-    onCleanup(() => controller.abort())
+    if (backend?.protocol !== 'dinkster') return
+    const projectId = activeProjectId()
+    const baseRead = engineProjectRead(backend.connection, projectId)
+    const wrapped = Object.assign(
+      () => homeRecovery?.read(baseRead) ?? baseRead(),
+      { retained: baseRead.retained, versioned: true as const },
+    )
+    void activeProjectPage.load(wrapped, { loading: false })
+  })
+  createEffect(() => {
+    const current = activeProjectPage.value()
+    if (current !== undefined) setProjectName(current.name)
+  })
+  createEffect(() => {
+    const failure = activeProjectPage.error()
+    const project = activeProjectId()
+    if (
+      project === DEFAULT_PROJECT_ID ||
+      projectDeletedHandled ||
+      !(failure instanceof RequestFailure) ||
+      failure.status !== 404
+    )
+      return
+    if (
+      app.connection.status.get() !== 'connected' ||
+      (homeRecovery !== undefined && homeRecovery.state() !== 'ready')
+    )
+      return
+    projectDeletedHandled = true
+    if (props.shell?.projectDeleted) void props.shell.projectDeleted(project, true)
+    else {
+      app.dispose()
+      void clearProjectBrowserState(project).then(() => location.assign('/'))
+    }
   })
   const account = createAccountSession(() => app.connection, '')
   const projectPrincipal = createMemo(() => {
@@ -3086,23 +3089,23 @@ export function App(props: {
   })
   const projectList = createMemo(() => {
     const connection = backends()[0]?.connection
-    const generation = projectPrincipal()()
-    const page = createPageLoad<readonly ProductProject[]>()
-    let controller: AbortController | undefined
-    const read = async (): Promise<readonly ProductProject[]> => {
-      controller?.abort()
-      controller = new AbortController()
-      if (!connection) throw new Error(message('request.projectsLoadFailed'))
-      const answer = await connection.listProjects(undefined, controller.signal)
-      return answer.items.filter((project) => !project.deleted).map(({ id, name }) => ({ id, name }))
+    projectPrincipal()()
+    const page = createPageLoad<readonly LibraryProject[]>()
+    const read = connection
+      ? engineProjectsRead(connection)
+      : async (): Promise<readonly LibraryProject[]> => {
+          throw new Error(message('request.projectsLoadFailed'))
+        }
+    const items = createMemo((): readonly ProductProject[] | undefined =>
+      page.value()?.filter((project) => !project.deleted).map(({ id, name }) => ({ id, name })),
+    )
+    return {
+      page: { value: items, error: page.error },
+      load: () => page.load(read),
     }
-    onCleanup(() => controller?.abort())
-    return { page, read: connection ? retainedPageRead(connection, JSON.stringify(['project-menu', generation]), read) : read }
   })
-  // The menu shows the first page of projects, read again each time it opens.
   const readProjectList = (): void => {
-    const current = projectList()
-    void current.page.load(current.read)
+    void projectList().load()
   }
   const openProjects = (focusNewProject: boolean): void => {
     if (!props.projectOpening) app.flushPersistTabs(true)

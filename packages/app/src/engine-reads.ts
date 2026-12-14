@@ -146,21 +146,78 @@ export function engineProvisionalNodesRead(
 }
 
 /** Screens share discovery; filtering and ordering belong to their own views. */
-export function engineProjectsRead(connection: Pick<DinksterConnection, 'listProjects' | 'principalGeneration'>) {
+export function engineProjectsRead(
+  connection: Pick<DinksterConnection, 'listProjects' | 'principalGeneration'> &
+    Partial<Pick<DinksterConnection, 'baseUrl' | 'projectsEtag' | 'usesSharedTransport'>>,
+) {
+  const owner = dataStoreOwner(connection)
   const principal = connection.principalGeneration.get()
-  return sharedPageRead(connection, JSON.stringify(['engine-projects', principal]), async (): Promise<readonly LibraryProject[]> => {
+  const key =
+    connection.usesSharedTransport === true
+      ? storeKey('projects')
+      : storeKey('projects', principal)
+  return versionedPageRead<readonly LibraryProject[]>(owner, key, async (context) => {
     const projects: LibraryProject[] = []
     const cursors = new Set<string>()
     let cursor: string | undefined
+    let firstPage = true
     do {
-      if (connection.principalGeneration.get() !== principal) throw new Error('Project authority changed')
-      const page = await connection.listProjects(cursor)
-      if (connection.principalGeneration.get() !== principal) throw new Error('Project authority changed')
+      if (connection.principalGeneration.get() !== principal) {
+        throw new Error('Project authority changed')
+      }
+      const page =
+        firstPage && context.etag !== undefined && context.previousValue !== undefined
+          ? await connection.listProjects(cursor, undefined, { ifNoneMatch: context.etag })
+          : await connection.listProjects(cursor)
+      if (connection.principalGeneration.get() !== principal) {
+        throw new Error('Project authority changed')
+      }
+      if (firstPage && page.notModified === true && context.previousValue !== undefined) {
+        return {
+          kind: 'not-modified',
+          etag: connection.projectsEtag ?? context.etag,
+        }
+      }
+      firstPage = false
       projects.push(...page.items)
       cursor = page.cursor ?? undefined
-      if (cursor !== undefined && cursors.has(cursor)) throw new Error('Project list did not advance')
+      if (cursor !== undefined && cursors.has(cursor)) {
+        throw new Error('Project list did not advance')
+      }
       if (cursor !== undefined) cursors.add(cursor)
     } while (cursor !== undefined)
-    return projects
+    return {
+      kind: 'fresh',
+      value: projects,
+      etag: connection.projectsEtag,
+    }
+  })
+}
+
+/** Versioned `/api/projects/{id}` read keyed per backend origin and project id. */
+export function engineProjectRead(
+  connection: Pick<DinksterConnection, 'getProject'> &
+    Partial<Pick<DinksterConnection, 'baseUrl' | 'principalGeneration' | 'projectEtag' | 'usesSharedTransport'>>,
+  projectId: string,
+) {
+  const owner = dataStoreOwner(connection)
+  const key =
+    connection.usesSharedTransport === true
+      ? storeKey('project', projectId)
+      : storeKey('project', projectId, connection.principalGeneration?.get() ?? 0)
+  return versionedPageRead<LibraryProject>(owner, key, async (context) => {
+    const project =
+      context.etag !== undefined && context.previousValue !== undefined
+        ? await connection.getProject(projectId, undefined, {
+            ifNoneMatch: context.etag,
+            cached: context.previousValue,
+          })
+        : await connection.getProject(projectId)
+    return {
+      kind: 'fresh',
+      value: project,
+      etag: connection.projectEtag?.(projectId) ?? context.etag,
+      version: project.revision,
+    }
   })
 }

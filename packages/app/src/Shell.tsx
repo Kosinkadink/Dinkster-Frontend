@@ -35,6 +35,7 @@ import {
 import { useAppMessage } from './locale.js'
 import { ProjectsPage } from './projects-page/ProjectsPage.js'
 import { createHomeRecovery, isLibraryPauseErrorText, type HomeLibraryPause, type HomeRecovery } from './home-recovery.js'
+import { engineProjectRead } from './engine-reads.js'
 
 export const SHELL_FADE_MS = 260
 const ENGINE_POLL_MS = 250
@@ -377,7 +378,7 @@ export function Shell(props: {
       if (starting && initialProjectName === undefined) {
         // Home serves the library now; during engine startup it may refuse project reads.
         const connection = new DinksterConnection({ id: asConnectionId('project-opening'), baseUrl: '', clientId: 'project-opening' })
-        initialProjectName = (await recovery.read(() => connection.getProject(projectId))).name
+        initialProjectName = (await recovery.read(() => engineProjectRead(connection, projectId)())).name
         if (run !== attempt) return
       }
       if (installation !== undefined) await openInstallationEngine(installation, run)

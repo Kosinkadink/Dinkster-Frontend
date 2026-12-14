@@ -58,6 +58,7 @@ import {
   createPageLoad,
   retainedPageRead,
   invalidatePageReads,
+  subscribeStoreKey,
   ProductPageLoad,
   ProductPanelMessage,
   ProductPath,
@@ -90,8 +91,9 @@ import { clearProjectBrowserState, DEFAULT_PROJECT_ID } from '../projects.js'
 import { readProjectInstallation, readSupervisorStatusRecord, urlForView } from '../shell-route.js'
 import { desktopBridge } from '../desktop-bridge.js'
 import { ProjectAccountLink } from '../ProjectAccountLink.js'
-import { attachConnectionInvalidation } from '../data-invalidation.js'
+import { attachConnectionInvalidation, invalidateProjectsStore } from '../data-invalidation.js'
 import {
+  engineProjectRead,
   engineProjectsRead,
   engineProvisionalNodesRead,
   engineSchemasRead,
@@ -130,6 +132,10 @@ export interface ProjectsSource {
   readonly readRevision?: ReadonlySignal<number>
   /** Every live project. */
   listProjects(): Promise<readonly LibraryProject[]>
+  readonly projectsRead?: () => PageRead<readonly LibraryProject[]> & {
+    readonly retained: PageReadKey
+    readonly versioned: true
+  }
   /** Recoverable unsaved workflows in this browser for the current person. */
   unsavedWorkflows(projects: readonly string[]): Promise<ReadonlyMap<string, number>>
   registerProject(id: string, name: string, creation?: ProjectCreation): Promise<LibraryProject>
@@ -269,10 +275,23 @@ export function processSource(connection: DinksterConnection = processConnection
       }
     },
     listProjects: () => engineProjectsRead(connection)(),
-    registerProject: (id, name, creation) => connection.registerProject(id, name, creation).finally(() => invalidatePageReads(connection)),
-    renameProject: (project, name) => connection.renameProject(project.id, name, project.revision).finally(() => invalidatePageReads(connection)),
+    projectsRead: () => engineProjectsRead(connection),
+    registerProject: (id, name, creation) =>
+      connection.registerProject(id, name, creation).finally(() => {
+        invalidateProjectsStore(connection, id)
+        invalidatePageReads(connection)
+      }),
+    renameProject: (project, name) =>
+      connection.renameProject(project.id, name, project.revision).finally(() => {
+        invalidateProjectsStore(connection, project.id)
+        invalidatePageReads(connection)
+      }),
     projectRemoval: (project) => connection.projectRemoval(project.id),
-    deleteProject: (project, folders) => connection.deleteProject(project.id, project.revision, folders).finally(() => invalidatePageReads(connection)),
+    deleteProject: (project, folders) =>
+      connection.deleteProject(project.id, project.revision, folders).finally(() => {
+        invalidateProjectsStore(connection, project.id)
+        invalidatePageReads(connection)
+      }),
     async projectInstallation(project) {
       return (await readProjectInstallation(project))?.root ?? null
     },
@@ -282,7 +301,9 @@ export function processSource(connection: DinksterConnection = processConnection
         body: JSON.stringify({ root, revision: project.revision }),
       })
       if (!response.ok) throw await requestFailure(response)
-      return connection.getProject(project.id)
+      invalidateProjectsStore(connection, project.id)
+      invalidatePageReads(connection)
+      return engineProjectRead(connection, project.id)()
     },
     needs: (project) => connection.projectNeeds(project),
     async listWorkflows(project) {
@@ -679,6 +700,15 @@ export function ProjectsView(props: {
   const projectHeading = createUniqueId()
   const folderChooser = createFolderChooser()
   createEffect(() => { pageRead(); installationRead(); void rereadPage() })
+  createEffect(() => {
+    const sharedProjects = source().projectsRead?.()
+    if (sharedProjects === undefined) return
+    onCleanup(
+      subscribeStoreKey(sharedProjects.retained.owner, sharedProjects.retained.key, () => {
+        void page.load(pageRead(), { loading: false })
+      }),
+    )
+  })
   createEffect(on(() => props.shell.recovery?.revision(), () => { void rereadPage() }, { defer: true }))
   const firstRun = () => installations()?.all.length === 0 || installations()?.settingUp === true
   onMount(() => {

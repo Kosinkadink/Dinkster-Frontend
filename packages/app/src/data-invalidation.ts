@@ -16,7 +16,7 @@ export type StoreDomain =
   | 'model-settings'
   | 'file-facts'
 
-export interface StoreTarget {
+export type StoreTarget = object & {
   readonly baseUrl?: string | undefined
   readonly usesSharedTransport?: boolean | undefined
 }
@@ -25,12 +25,14 @@ interface OriginScope {
   readonly owners: Map<string, object>
   readonly homeIds: Map<string, string>
   readonly engineStates: Map<string, string>
+  readonly connectionCounts: Map<string, number>
 }
 
 const defaultScope: OriginScope = {
   owners: new Map(),
   homeIds: new Map(),
   engineStates: new Map(),
+  connectionCounts: new Map(),
 }
 const scopesByFetch = new WeakMap<Function, OriginScope>()
 
@@ -39,14 +41,19 @@ function currentScope(): OriginScope {
   if (fn === undefined) return defaultScope
   let scope = scopesByFetch.get(fn)
   if (scope === undefined) {
-    scope = { owners: new Map(), homeIds: new Map(), engineStates: new Map() }
+    scope = {
+      owners: new Map(),
+      homeIds: new Map(),
+      engineStates: new Map(),
+      connectionCounts: new Map(),
+    }
     scopesByFetch.set(fn, scope)
   }
   return scope
 }
 
 export function dataStoreOwner(target: StoreTarget | string = ''): object {
-  if (typeof target !== 'string' && target.usesSharedTransport === false) {
+  if (typeof target !== 'string' && target.usesSharedTransport !== true) {
     return target
   }
   const baseUrl = typeof target === 'string' ? target : (target.baseUrl ?? '')
@@ -221,6 +228,18 @@ export function invalidateOnHomeStatus(
   }
 }
 
+export function invalidateProjectsStore(target: StoreTarget | string, projectId?: string): void {
+  if (projectId === undefined) {
+    invalidateStoreDomains(target, ['projects', 'project'])
+    return
+  }
+  const exactKey = storeKey('project', projectId)
+  invalidateStoreKeys(dataStoreOwner(target), (key) => {
+    const domain = parseStoreDomain(key)
+    return domain === 'projects' || key === exactKey
+  })
+}
+
 export function invalidateOnUploadPolicyChanged(target: StoreTarget | string): void {
   invalidateStoreDomains(target, ['nodes'])
 }
@@ -286,6 +305,12 @@ export function attachConnectionInvalidation(connection: DinksterConnection): ()
       )
     : () => {}
 
+  const scope = connection.usesSharedTransport ? currentScope() : undefined
+  const origin = connection.usesSharedTransport ? canonicalStatusOrigin(connection.baseUrl) : ''
+  if (scope !== undefined) {
+    scope.connectionCounts.set(origin, (scope.connectionCounts.get(origin) ?? 0) + 1)
+  }
+
   const record = {
     count: 1,
     stop: () => {
@@ -294,6 +319,18 @@ export function attachConnectionInvalidation(connection: DinksterConnection): ()
       stopPrincipal()
       stopUploadPolicy()
       stopSupervisor()
+      if (scope !== undefined) {
+        const nextCount = (scope.connectionCounts.get(origin) ?? 1) - 1
+        if (nextCount <= 0) {
+          scope.connectionCounts.delete(origin)
+          const owner = scope.owners.get(origin)
+          if (owner !== undefined) {
+            invalidateStoreKeys(owner, undefined, { dropValues: true, notify: false })
+          }
+        } else {
+          scope.connectionCounts.set(origin, nextCount)
+        }
+      }
     },
   }
   attachedConnections.set(connection, record)

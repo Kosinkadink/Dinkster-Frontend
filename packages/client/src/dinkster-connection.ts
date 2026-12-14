@@ -2297,6 +2297,8 @@ export class DinksterConnection {
   private schemaBody: string | undefined
   private decodedSchemas: SchemaRegistry | undefined
   private lastSchemasEtag: string | undefined
+  private lastProjectsEtag: string | undefined
+  private readonly projectEtags = new Map<string, string>()
   private schemaRequestGeneration = 0
   private newestSchemaFetch: { generation: number; promise: Promise<SchemaRegistry> } | undefined
   readonly usesSharedTransport: boolean
@@ -5120,15 +5122,39 @@ export class DinksterConnection {
     return { id: row['id'], snapshot: row['snapshot'] }
   }
 
+  get projectsEtag(): string | undefined {
+    return this.lastProjectsEtag
+  }
+
+  projectEtag(id: string): string | undefined {
+    return this.projectEtags.get(id)
+  }
+
   /** One page of live projects. */
-  async listProjects(cursor?: string, signal?: AbortSignal): Promise<{
+  async listProjects(
+    cursor?: string,
+    signal?: AbortSignal,
+    options?: { readonly ifNoneMatch?: string | undefined },
+  ): Promise<{
     readonly items: readonly LibraryProject[]
     readonly cursor: string | null
+    readonly notModified?: boolean
   }> {
     const query = new URLSearchParams({ limit: '100' })
     if (cursor !== undefined) query.set('cursor', cursor)
-    const res = await this.fetchFn(`${this.baseUrl}/api/projects?${query}`, { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
+    const conditional = cursor === undefined && options?.ifNoneMatch !== undefined
+    const res = await this.fetchFn(`${this.baseUrl}/api/projects?${query}`, {
+      ...(conditional ? { headers: { 'If-None-Match': options.ifNoneMatch! } } : { cache: 'no-store' as const }),
+      ...(signal === undefined ? {} : { signal }),
+    })
+    if (conditional && res.status === 304) {
+      this.lastProjectsEtag = res.headers.get('etag') ?? options?.ifNoneMatch ?? this.lastProjectsEtag
+      return { items: [], cursor: null, notModified: true }
+    }
     if (!res.ok) throw await requestFailure(res)
+    if (cursor === undefined) {
+      this.lastProjectsEtag = res.headers.get('etag') ?? undefined
+    }
     const payload = await res.json() as Record<string, unknown> | null
     if (!payload || !Array.isArray(payload['items']) ||
       !(payload['cursor'] === null || typeof payload['cursor'] === 'string' && payload['cursor'].length > 0)) {
@@ -5154,14 +5180,33 @@ export class DinksterConnection {
     return project
   }
 
-  async getProject(id: string, signal?: AbortSignal): Promise<LibraryProject> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}`, { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
+  async getProject(
+    id: string,
+    signal?: AbortSignal,
+    options?: {
+      readonly ifNoneMatch?: string | undefined
+      readonly cached?: LibraryProject | undefined
+    },
+  ): Promise<LibraryProject> {
+    const conditional = options?.ifNoneMatch !== undefined && options.cached !== undefined
+    const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}`, {
+      ...(conditional ? { headers: { 'If-None-Match': options.ifNoneMatch! } } : { cache: 'no-store' as const }),
+      ...(signal === undefined ? {} : { signal }),
+    })
+    if (conditional && res.status === 304) {
+      const etag = res.headers.get('etag') ?? options.ifNoneMatch
+      if (etag !== undefined) this.projectEtags.set(id, etag)
+      return options.cached!
+    }
     if (!res.ok) throw await requestFailure(res)
+    const etag = res.headers.get('etag') ?? undefined
     const payload = await res.json() as { project?: unknown } | null
     if (payload?.project === null) throw new RequestFailure('GET', `/api/projects/${encodeURIComponent(id)}`, 404, 'Project is unavailable')
     const project = decodeLibraryProject(payload?.project)
     if (project.id !== id) throw new Error('Library returned another project')
     if (project.deleted) throw new Error('Project is unavailable')
+    if (etag !== undefined) this.projectEtags.set(id, etag)
+    else this.projectEtags.delete(id)
     return project
   }
 
