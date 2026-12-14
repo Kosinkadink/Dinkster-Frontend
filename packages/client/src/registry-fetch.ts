@@ -25,7 +25,7 @@ export function registryFetch(fetchFn: FetchLike = defaultFetch): FetchLike {
         const headers = new Headers(init.headers)
         headers.delete('If-None-Match')
         headers.delete('If-Modified-Since')
-        const response = await fetchFn(url, { ...init, headers, signal })
+        const response = await fetchFn(url, { ...init, cache: 'force-cache', headers, signal })
         if (response.status !== 200) {
           files.delete(key)
           return response
@@ -34,18 +34,22 @@ export function registryFetch(fetchFn: FetchLike = defaultFetch): FetchLike {
         if (reader === undefined) throw new Error('Schema catalog response has no body')
         const chunks: Uint8Array<ArrayBuffer>[] = []
         let bytes = 0
+        let done = false
         try {
           if (Number(response.headers.get('Content-Length')) > MAX_BODY_BYTES) throw new Error('Schema catalog response is too large')
           while (true) {
             const chunk = await reader.read()
-            if (chunk.done) break
+            if (chunk.done) {
+              done = true
+              break
+            }
             bytes += chunk.value.byteLength
             if (bytes > MAX_BODY_BYTES) throw new Error('Schema catalog response is too large')
             chunks.push(chunk.value)
           }
           return { body: new Blob(chunks), headers: response.headers }
         } finally {
-          await reader.cancel().catch(() => {})
+          if (!done) await reader.cancel().catch(() => {})
           reader.releaseLock()
         }
       }).catch((error: unknown) => {

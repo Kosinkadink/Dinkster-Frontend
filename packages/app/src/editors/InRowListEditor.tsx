@@ -5,6 +5,7 @@ import { defaultTokens, presentedType } from '@dinkster/canvas'
 import type { MountSettings } from '@dinkster/client'
 import {
   createPageLoad,
+  subscribeStoreKey,
   CanvasListSideLink,
   CanvasRowList,
   ProductRepeatChoiceLabel,
@@ -24,6 +25,7 @@ import { ComboOptionsEditor } from './ComboOptionsEditor.js'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
 import { savePlacesRead, placeLabel } from '../storage-places.js'
+import { engineMountSettingsRead } from '../engine-reads.js'
 import X from 'lucide-solid/icons/x'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
@@ -118,8 +120,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   }
   if (mount) {
     loadMounts()
-    const connection = host.app.backendForTab(ed.tab).connection
-    onCleanup(connection.onMountsChanged(loadMounts))
+    const backend = host.app.backendForTab(ed.tab)
+    if (backend.protocol === 'dinkster') {
+      const baseSettings = engineMountSettingsRead(backend.connection)
+      onCleanup(subscribeStoreKey(baseSettings.retained.owner, baseSettings.retained.key, loadMounts))
+    }
+    const connection = backend.connection
     onCleanup(connection.principalGeneration.subscribe(loadMounts))
   }
 

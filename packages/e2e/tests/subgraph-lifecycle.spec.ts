@@ -497,6 +497,8 @@ nativeTest('frame corners move without resizing and entered breadcrumbs follow r
   await page.mouse.move(canvas.x + before.x - 40, canvas.y + before.y - 30, { steps: 5 })
   await page.mouse.up()
   await expect.poll(geometry).toEqual({ ...before, x: before.x - 40, y: before.y - 30 })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.root!.nodes.box!.position))
+    .toEqual({ x: before.x - 40, y: before.y - 30 })
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!
@@ -1060,6 +1062,8 @@ async function ready(page: Page, mockLegacyDiscovery = false): Promise<void> {
 }
 
 async function nodePoint(page: Page, index = 0): Promise<{ id: string; x: number; y: number }> {
+  await expect.poll(() => page.evaluate((index) =>
+    window.__dinksterTest!.renderer!.getScene().nodes[index] !== undefined, index)).toBe(true)
   const point = await page.evaluate((index) => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes[index]!
@@ -1468,6 +1472,8 @@ test('extracts an Int widget-output fan-out and flattens it back to exact taps',
   await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes).includes('integer'))).toBe(true)
   await page.keyboard.press('Control+Shift+Z')
   await expect.poll(() => page.evaluate((id) => Object.hasOwn(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes, id), extracted.occurrence)).toBe(true)
+  await expect.poll(() => page.evaluate((id) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id), extracted.occurrence)).toBe(true)
   const occurrenceIndex = await page.evaluate(
     (id) => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => node.id === id),
     extracted.occurrence,
@@ -1750,6 +1756,8 @@ test('flatten is one undoable and redoable operation', async ({ page }) => {
   await ready(page)
   await selectNode(page)
   await extractSelected(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.node.type.startsWith('#')))).toBe(true)
   const extracted = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
   await page.keyboard.press('Control+Shift+F')
   const flattened = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))

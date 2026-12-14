@@ -325,6 +325,10 @@ test('a wire changed before its menu opens cannot be edited through the old scen
 })
 
 test('leaving the tab closes its open link menu', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.map((link) => link.id))).toEqual(['l2'])
   await page.mouse.click(...xy(await linkMidpoint(page, 'l2')))
   const menu = page.getByTestId('link-double-click-menu')

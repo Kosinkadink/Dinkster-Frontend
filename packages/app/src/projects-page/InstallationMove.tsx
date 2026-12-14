@@ -1,7 +1,7 @@
 import { createEffect, createSignal, createUniqueId, onCleanup, Show } from 'solid-js'
 import FolderInput from 'lucide-solid/icons/folder-input'
 import { formatByteSize } from '@dinkster/core'
-import { requestFailure, requestFetch } from '@dinkster/client'
+import { fetchRequest, requestFailure } from '@dinkster/client'
 import {
   ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductInlineProblem, ProductPanel,
   ProductPath, ProductPathInput, ProductProjectSection,
@@ -9,8 +9,6 @@ import {
 import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
 import type { createInstallationJobs } from './InstallationRestore.js'
-
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
 export function InstallationMove(props: {
   readonly root: string

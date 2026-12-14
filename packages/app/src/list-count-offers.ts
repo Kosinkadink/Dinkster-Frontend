@@ -126,9 +126,21 @@ export function answerListCountValueEdits(
   if (writes.length === 0) return invocation
   const held = options()
   const answers: CommandInvocation[] = []
+  // A field's value is owned by its node or by a subgraph node on the path to it, so a write can answer offers only
+  // in the graph it wrote into and in the occurrences seen through the subgraph node it wrote.
+  const answerable = (graphId: string, path: readonly string[], ancestors: readonly string[]): boolean => writes.some((write) =>
+    write.path !== undefined ? write.graphId === graphId && JSON.stringify(write.path) === JSON.stringify(path)
+      : write.graphId === graphId || path.some((hop, index) => hop === write.nodeId && ancestors[index] === write.graphId))
   const visit = (graphId: string, path: readonly string[], ancestors: readonly string[]): void => {
     const graph = document.graphs[graphId]
     if (graph === undefined || ancestors.includes(graphId)) return
+    if (answerable(graphId, path, ancestors)) offersAt(graphId, path)
+    for (const node of Object.values(graph.nodes)) {
+      const child = subgraphDefIdOf(node.type)
+      if (child !== undefined) visit(child, [...path, node.id], [...ancestors, graphId])
+    }
+  }
+  const offersAt = (graphId: string, path: readonly string[]): void => {
     const view = occurrenceDynamicView(document, resolve, path)
     const matches = (nodeId: string, inputId: string): boolean => {
       const owner = view.valueOwners.get(nodeId)?.get(inputId)
@@ -142,10 +154,6 @@ export function answerListCountValueEdits(
       answers.push({ command: 'view.answerListCountEstimate', params: {
         graphId, nodeId: offer.nodeId, inputId: offer.inputId, instancePath: [...path], count: offer.count,
       } })
-    }
-    for (const node of Object.values(graph.nodes)) {
-      const child = subgraphDefIdOf(node.type)
-      if (child !== undefined) visit(child, [...path, node.id], [...ancestors, graphId])
     }
   }
   visit(document.root, [], [])

@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
-import { createPageLoad, retainedPageRead } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, subscribeStoreKey } from '@dinkster/ui'
 import { useSignal } from '../solid-adapter.js'
+import { engineMountsListRead } from '../engine-reads.js'
 import { assetKindMatches } from './helpers.js'
 import { mountAssetSource } from './mountAssetSource.js'
 import type { AssetSourceAdapter } from './types.js'
@@ -124,7 +125,7 @@ export function createAssetSourceDiscovery(
     const owner = connection()
     const wanted = kind()
     await page.load(retainedPageRead(owner, JSON.stringify(['asset-sources-mounts', owner.principalGeneration.get(), wanted]), async () => {
-      const mounts = await owner.listMounts()
+      const mounts = await engineMountsListRead(owner)()
       const { known, probing } = classifyMounts(mounts, wanted)
       return { connection: owner, wanted, mounts, known, probing }
     }))
@@ -150,7 +151,8 @@ export function createAssetSourceDiscovery(
     const owner = connection()
     useSignal(owner.principalGeneration)()
     kind()
-    onCleanup(owner.onMountsChanged(() => { void load() }))
+    const mountsRead = engineMountsListRead(owner)
+    onCleanup(subscribeStoreKey(mountsRead.retained.owner, mountsRead.retained.key, () => { void load() }))
     untrack(() => { void load() })
   })
 

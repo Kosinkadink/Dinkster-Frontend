@@ -195,6 +195,10 @@ test('right-click on a node opens the menu; mode item commits and undoes', async
 })
 
 test('rename a node with instant original-name provenance, equal-name clear, and reset', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   const point = await headerPoint(page, 'n0')
   const original = await page.evaluate(() =>
     (window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n0')!.layout as any).title as string,
@@ -367,6 +371,10 @@ test('multi-selection: right-click a selected node acts on the whole selection',
 })
 
 test('node color menu tints the selected nodes and Default clears in one undo step', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await page.mouse.click(...xy(await headerPoint(page, 'n0')))
   await page.keyboard.down('Shift')
   await page.mouse.click(...xy(await headerPoint(page, 'n1')))

@@ -2859,11 +2859,18 @@ function decodeSearchVisibility(nodeType: string, wire: unknown, diags: Diagnost
   return undefined
 }
 
-/** Malformed migration advice must not hide an otherwise valid current node. */
-function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]): {
+export interface DecodedSchemaReplacements {
   readonly replacements?: readonly ReplacementRule[]
   readonly importRules?: readonly ImportRule[]
-} {
+}
+
+export interface DecodedReplacementRules {
+  readonly byTarget: ReadonlyMap<string, DecodedSchemaReplacements>
+  readonly diagnostics: readonly Diagnostic[]
+}
+
+/** Malformed migration advice must not hide an otherwise valid current node. */
+function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]): DecodedSchemaReplacements {
   if (wire === undefined) return {}
   if (!Array.isArray(wire)) {
     diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${nodeType}: replacements is not an array`))
@@ -2890,6 +2897,42 @@ function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]
     ...(rules.length > 0 ? { replacements: rules } : {}),
     ...(importRules.length > 0 ? { importRules } : {}),
   }
+}
+
+/** Decode a standalone GET /api/nodes/replacements/{hash} payload keyed by successor type. */
+export function decodeReplacementRulesPayload(raw: unknown): DecodedReplacementRules {
+  const diagnostics: Diagnostic[] = []
+  const byTarget = new Map<string, DecodedSchemaReplacements>()
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    diagnostics.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', 'replacements payload is not an object'))
+    return { byTarget, diagnostics }
+  }
+  for (const [nodeType, wire] of Object.entries(raw)) {
+    const decoded = decodeReplacements(nodeType, wire, diagnostics)
+    if (decoded.replacements !== undefined || decoded.importRules !== undefined) {
+      byTarget.set(nodeType, decoded)
+    }
+  }
+  return { byTarget, diagnostics }
+}
+
+/** Merge decoded external replacement rules onto an existing schema map. */
+export function attachReplacementRules(
+  schemas: ReadonlyMap<string, NodeSchema>,
+  decoded: DecodedReplacementRules,
+): ReadonlyMap<string, NodeSchema> {
+  if (decoded.byTarget.size === 0) return schemas
+  const out = new Map(schemas)
+  for (const [nodeType, entry] of decoded.byTarget) {
+    const schema = out.get(nodeType)
+    if (schema === undefined) continue
+    out.set(nodeType, {
+      ...schema,
+      ...(entry.replacements !== undefined ? { replacements: entry.replacements } : {}),
+      ...(entry.importRules !== undefined ? { importRules: entry.importRules } : {}),
+    })
+  }
+  return out
 }
 
 // ---------------------------------------------------------------------------
@@ -3233,4 +3276,21 @@ export function typeAcceptanceFromDinksterWire(payload: DinksterNodesPayload): T
     atoms: Object.fromEntries(Object.entries(atoms).map(([name, sources]) => [name, [...sources as string[]]])),
     assetDecoders: [...assetDecoders], batchMerges: [...batchMerges],
   }
+}
+
+export interface DinksterReplacementsHeader {
+  readonly hash: string
+  readonly sources: readonly string[]
+}
+
+/** Decode the /api/nodes "dinkster.replacements" header when rules are served separately. */
+export function replacementsHeaderFromDinksterWire(payload: DinksterNodesPayload): DinksterReplacementsHeader | undefined {
+  const header = payload.dinkster
+  if (typeof header !== 'object' || header === null || Array.isArray(header)) return undefined
+  const raw = (header as { replacements?: unknown }).replacements
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const { hash, sources } = raw as { hash?: unknown; sources?: unknown }
+  if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return undefined
+  if (!Array.isArray(sources) || !sources.every((item): item is string => typeof item === 'string' && item.length > 0)) return undefined
+  return { hash, sources: [...sources] }
 }

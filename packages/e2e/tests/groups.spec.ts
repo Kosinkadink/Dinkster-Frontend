@@ -36,6 +36,8 @@ type GroupPart = 'header' | 'nw' | 'se' | 'body'
 
 /** Page coordinates of a feature of a scene group (assumes identity viewport). */
 async function groupPoint(page: Page, groupId: string, part: GroupPart): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((groupId) => window.__dinksterTest!.renderer!.getScene().groups.some((group) => group.id === groupId),
+    groupId, { timeout: 5000 })
   return page.evaluate(
     ({ groupId, part }) => {
       const r = window.__dinksterTest!.renderer!
@@ -138,6 +140,12 @@ test('canvas menu Add Group creates a view-only rectangle; undo removes it', asy
 })
 
 test('Group Node wraps the selection; header drag carries members in ONE undo step', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n0')?.node.type))
+    .toBe((await activeDoc(page)).graphs.g0!.nodes.n0!.type)
   const id = await groupAroundN0(page)
   // n0 is still selected, so its selection toolbox floats exactly over the
   // group's title band; clear the selection before grabbing the header.

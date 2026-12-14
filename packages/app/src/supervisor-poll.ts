@@ -43,6 +43,42 @@ export const POLL_MS = {
   unreachable: 3_000,
 } as const
 
+/** Apply one supervisor probe observation and return the next poll delay, or undefined when polling should stop. */
+export function applySupervisorProbe(
+  probe: SupervisorProbe,
+  opts: Omit<SupervisorPollOptions, 'probe' | 'schedule' | 'cancel'>,
+): number | undefined {
+  switch (probe.kind) {
+    case 'absent':
+      opts.set(undefined)
+      return undefined
+    case 'unreachable':
+      if (opts.connected() && opts.get() === undefined) {
+        opts.set(undefined)
+        return undefined
+      }
+      return POLL_MS.unreachable
+    case 'status': {
+      const previous = opts.get()
+      // Unchanged polls must not invalidate backend data and re-page open lists.
+      if (JSON.stringify(previous) !== JSON.stringify(probe.status)) opts.set(probe.status)
+      if (probe.status.state === 'ready') {
+        if (
+          probe.status.libraryPause === undefined
+          && probe.status.progress === undefined
+          && (previous?.state !== 'ready' || previous.libraryPause !== undefined || previous.progress !== undefined || opts.retryReady?.())
+        ) {
+          opts.onReady()
+        }
+        return probe.status.progress !== undefined || probe.status.libraryPause !== undefined
+          ? POLL_MS.composing
+          : POLL_MS.ready
+      }
+      return POLL_MS[probe.status.state]
+    }
+  }
+}
+
 /** Start polling. Returns a cancel function (idempotent). */
 export function pollSupervisor(opts: SupervisorPollOptions): () => void {
   const schedule = opts.schedule ?? ((fn, ms) => setTimeout(fn, ms))
@@ -69,40 +105,8 @@ export function pollSupervisor(opts: SupervisorPollOptions): () => void {
       return
     }
     if (cancelled) return
-    switch (probe.kind) {
-      case 'absent':
-        opts.set(undefined)
-        return
-      case 'unreachable':
-        if (opts.connected() && opts.get() === undefined) {
-          opts.set(undefined)
-          return
-        }
-        later(POLL_MS.unreachable)
-        return
-      case 'status': {
-        const previous = opts.get()
-        // Unchanged polls must not invalidate backend data and re-page open lists.
-        if (JSON.stringify(previous) !== JSON.stringify(probe.status)) opts.set(probe.status)
-        if (probe.status.state === 'ready') {
-          if (
-            probe.status.libraryPause === undefined
-            && probe.status.progress === undefined
-            && (previous?.state !== 'ready' || previous.libraryPause !== undefined || previous.progress !== undefined || opts.retryReady?.())
-          ) {
-            opts.onReady()
-          }
-          later(
-            probe.status.progress !== undefined || probe.status.libraryPause !== undefined
-              ? POLL_MS.composing
-              : POLL_MS.ready,
-          )
-          return
-        }
-        later(POLL_MS[probe.status.state])
-        return
-      }
-    }
+    const nextMs = applySupervisorProbe(probe, opts)
+    if (nextMs !== undefined) later(nextMs)
   }
   void step()
   return () => {

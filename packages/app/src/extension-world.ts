@@ -4,7 +4,7 @@ import {
   type ExtensionEvent, type ExtensionHostOptions, type FrontendPrivilege, type PackActivationApi, type PackManifest, type PackJsonObject,
 } from '@dinkster/core'
 import { createTextWidgetEditorExtensionRegistry, createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors, type TextWidgetEditorExtension } from '@dinkster/widgets'
-import type { FetchLike } from '@dinkster/client'
+import { fetchRequest, type FetchLike } from '@dinkster/client'
 import { registerCoreWidgetEditors } from './editors/widget-editors.js'
 import { HostUiContributionRegistry } from './host-ui.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry } from './settings.js'
@@ -28,7 +28,7 @@ export type FrontendModuleLoader = (module: EffectiveFrontendModule, baseUrl: st
 export const loadFrontendModule: FrontendModuleLoader = async (module, baseUrl, signal) => {
   const url = new URL(`${baseUrl}${module.moduleUrl}`, location.href)
   if (url.origin !== location.origin || url.search || url.hash || url.username || url.password) throw new Error('extension module must be same-origin')
-  const response = await fetch(url, { signal, redirect: 'error', credentials: 'same-origin' })
+  const response = await fetchRequest(url.href, { signal, redirect: 'error', credentials: 'same-origin' })
   if (!response.ok || !/^(?:text|application)\/javascript(?:;|$)/i.test(response.headers.get('content-type') ?? '') ||
     !response.headers.get('cache-control')?.split(',').some((part) => part.trim() === 'immutable')) {
     throw new Error(`extension module '${module.id}' is not an immutable JavaScript asset`)
@@ -68,7 +68,7 @@ export class ExtensionWorld {
     readonly digest: string,
     private readonly target: ExtensionHostOptions<TextWidgetEditorExtension>,
     private readonly report: (diagnostic: Diagnostic) => void = () => {},
-    private readonly fetchFn: FetchLike = (url, init) => fetch(url, init),
+    private readonly fetchFn: FetchLike = fetchRequest,
   ) {
     registerCoreWidgets(widgetRegistrationDoors(this.widgets))
     registerCoreWidgetEditors(this.widgets)

@@ -1,4 +1,4 @@
-import { boundaryBindingKey, suppressedDeliveryKey, type BoundaryRouteLeg, type DynamicPortState, type GraphDef, type Json, type NodeData, type ParentDeliveryIdentity, type WorkflowDocument } from '../format/document.js'
+import { boundaryBindingKey, suppressedDeliveryKey, type BoundaryRouteLeg, type SuppressedDelivery, type DynamicPortState, type GraphDef, type Json, type NodeData, type ParentDeliveryIdentity, type WorkflowDocument } from '../format/document.js'
 import { asNodeId, asPortId, isOccurrenceAncestorOrSelf, isPortEndpoint, occurrenceKey, type PortRef } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { resolveBoundaryRoute, type SchemaResolver } from '../schema/derive-boundary.js'
@@ -6,6 +6,7 @@ import { innerConstructAddress, matchBoundaryItem, projectConstructs, projectEdi
 import { documentNodeResolver, type DocumentNodeResolver } from './compile.js'
 import { boundaryItems } from '../format/document.js'
 import { scopeRowsOf } from '../schema/model.js'
+import { oncePerGraph } from '../once-per-graph.js'
 
 export interface ValueOwner {
   readonly graphId: string
@@ -54,19 +55,43 @@ interface InputEvidence {
   readonly projectedRoute?: readonly BoundaryRouteLeg[]
 }
 
-/** Collect endpoints before boundary projection; existence never depends on solved topology. */
-function authoredInputEvidence(doc: WorkflowDocument, graph: GraphDef | undefined, path: readonly string[]): InputEvidence[] {
+interface GraphInputEvidence {
+  readonly all: readonly InputEvidence[]
+  readonly byNode: ReadonlyMap<string, readonly InputEvidence[]>
+}
+
+/** Every link and net sink delivering into a node input, in graph order, and the same grouped by target node. */
+const graphInputEvidence = oncePerGraph((graph: GraphDef): GraphInputEvidence => {
+  const all: InputEvidence[] = []
+  for (const link of Object.values(graph.links)) {
+    if (isPortEndpoint(link.to)) all.push({ ref: link.to, delivery: { kind: 'link', graph: graph.id, linkId: link.id } })
+  }
+  for (const net of Object.values(graph.nets)) for (const to of net.sinks) all.push({ ref: to, delivery: { kind: 'netSink', graph: graph.id, netId: net.id, to } })
+  const byNode = new Map<string, InputEvidence[]>()
+  for (const evidence of all) {
+    const forNode = byNode.get(evidence.ref.node)
+    if (forNode === undefined) byNode.set(evidence.ref.node, [evidence])
+    else forNode.push(evidence)
+  }
+  return { all, byNode }
+}, (table) => table)
+
+const deliveryOf = (delivery: ParentDeliveryIdentity): SuppressedDelivery =>
+  delivery.kind === 'link' ? { kind: 'link', linkId: delivery.linkId } : { kind: 'netSink', netId: delivery.netId, to: delivery.to }
+
+/**
+ * Collect endpoints before boundary projection; existence never depends on solved topology.
+ * With `onlyNode`, only the evidence delivering into that node.
+ */
+function authoredInputEvidence(doc: WorkflowDocument, graph: GraphDef | undefined, path: readonly string[], onlyNode?: string): InputEvidence[] {
   if (!graph) return []
   const owner = path.length === 0 ? undefined : { instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path[path.length - 1]!) }
   const topology = owner && doc.occurrenceTopologies?.[occurrenceKey(owner)]
   const suppressed = new Set((topology?.suppressedDeliveries ?? []).map(suppressedDeliveryKey))
-  const result: InputEvidence[] = []
-  for (const link of Object.values(graph.links)) {
-    if (isPortEndpoint(link.to) && !suppressed.has(suppressedDeliveryKey({ kind: 'link', linkId: link.id }))) result.push({ ref: link.to, delivery: { kind: 'link', graph: graph.id, linkId: link.id } })
-  }
-  for (const net of Object.values(graph.nets)) for (const to of net.sinks) {
-    if (!suppressed.has(suppressedDeliveryKey({ kind: 'netSink', netId: net.id, to }))) result.push({ ref: to, delivery: { kind: 'netSink', graph: graph.id, netId: net.id, to } })
-  }
+  const table = graphInputEvidence(graph)
+  const authored = onlyNode === undefined ? table.all : table.byNode.get(onlyNode) ?? []
+  const result = suppressed.size === 0 ? [...authored]
+    : authored.filter(({ delivery }) => !suppressed.has(suppressedDeliveryKey(deliveryOf(delivery!))))
   for (const local of Object.values(doc.occurrenceTopologies ?? {})) {
     for (const link of Object.values(local.links)) {
       const to = link.to
@@ -77,7 +102,7 @@ function authoredInputEvidence(doc: WorkflowDocument, graph: GraphDef | undefine
       }
     }
   }
-  return result
+  return onlyNode === undefined ? result : result.filter(({ ref }) => ref.node === onlyNode)
 }
 
 /**
@@ -100,7 +125,8 @@ export function occurrenceDynamicView(
   let controllers = new Map<string, NonNullable<NodeData['controllers']>>()
   let valueOwners = new Map<string, ReadonlyMap<string, ValueOwner>>()
   const traversedPath: string[] = []
-  let inputEvidence = authoredInputEvidence(doc, def, traversedPath)
+  // Only the next subgraph node's deliveries matter in a graph the path passes through.
+  let inputEvidence = authoredInputEvidence(doc, def, traversedPath, instancePath[0])
   for (const hop of instancePath) {
     const node = def?.nodes[hop]
     const childId = node === undefined ? undefined : subgraphDefIdOf(node.type)
@@ -120,7 +146,7 @@ export function occurrenceDynamicView(
       ...(instanceDynamic !== undefined ? { dynamic: instanceDynamic } : {}),
     })?.body ?? []).flatMap((row) =>
       (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined ? [[row.id, row.unavailable] as const] : []))
-    const childEvidence = authoredInputEvidence(doc, child, [...traversedPath, hop])
+    const childEvidence = authoredInputEvidence(doc, child, [...traversedPath, hop], instancePath[traversedPath.length + 1])
     const childOwner = { instancePath: traversedPath.map(asNodeId), node: asNodeId(hop) }
     const suppressed = new Set((doc.occurrenceTopologies?.[occurrenceKey(childOwner)]?.suppressedDeliveries ?? []).map(suppressedDeliveryKey))
     for (const evidence of instanceEvidence) for (const item of boundaryItems(child.boundary, 'inputs')) {

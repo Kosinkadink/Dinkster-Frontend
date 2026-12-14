@@ -494,6 +494,7 @@ function BoardMedia(props: {
     })
     void (async () => {
       try {
+        // @dinkster/ui has no dependency on @dinkster/client and reads media preview URLs directly.
         const response = await fetch(src, { signal: controller.signal })
         if (!response.ok) throw new Error('Audio preview could not be read')
         const audio = await context.decodeAudioData(

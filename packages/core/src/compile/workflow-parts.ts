@@ -117,6 +117,7 @@ const sameObjects = (a: readonly unknown[], b: readonly unknown[]): boolean => a
 
 /** Whether two parts hold the same node, wire and boundary objects, so nothing in one was edited since the other. */
 export function samePart(a: WorkflowPart, b: WorkflowPart): boolean {
+  if (a === b) return true
   return a.graphs.length === b.graphs.length && a.graphs.every((graph, index) => {
     const other = b.graphs[index]!
     return graph.id === other.id && sameObjects(graph.nodes, other.nodes) && sameObjects(graph.links, other.links) &&
@@ -302,4 +303,160 @@ export function changedAroundUses(before: WorkflowDocument['graphs'], after: Wor
     usesChanged,
   })
   return found
+}
+
+/** Plain data remembered for one `document.graphs` object so the next edit rebuilds only replaced parts. */
+export interface KeptWorkflowParts {
+  readonly graphOrder: readonly string[]
+  readonly usedGraphs: ReadonlySet<string>
+  readonly parts: readonly WorkflowPart[]
+  readonly firstGraphOfPart: readonly string[]
+  readonly nodeToPart: ReadonlyMap<string, ReadonlyMap<string, number>>
+  readonly nodeOnly?: boolean
+}
+
+function indexWorkflowParts(
+  graphs: WorkflowDocument['graphs'],
+  parts: readonly WorkflowPart[],
+  wanted: (def: GraphDef, node: NodeData) => boolean,
+): KeptWorkflowParts {
+  const graphOrder = Object.keys(graphs)
+  const usedGraphs = new Set<string>()
+  for (const def of Object.values(graphs)) {
+    for (const [, child] of subgraphNodes(def)) if (graphs[child] !== undefined) usedGraphs.add(child)
+  }
+  const firstGraphOfPart: string[] = []
+  const nodeToPart = new Map<string, Map<string, number>>()
+  parts.forEach((part, partIndex) => {
+    let firstGraph = part.graphs[0]!.id
+    for (const pg of part.graphs) {
+      const def = graphs[pg.id]!
+      if (pg.nodes.some((node) => wanted(def, node))) {
+        firstGraph = pg.id
+        break
+      }
+    }
+    firstGraphOfPart.push(firstGraph)
+    for (const pg of part.graphs) {
+      let byNode = nodeToPart.get(pg.id)
+      if (byNode === undefined) nodeToPart.set(pg.id, byNode = new Map())
+      for (const node of pg.nodes) byNode.set(node.id, partIndex)
+    }
+  })
+  return { graphOrder, usedGraphs, parts, firstGraphOfPart, nodeToPart }
+}
+
+/**
+ * Like `workflowPartsWith`, reusing every part object that no replaced graph
+ * could have changed. When a replaced graph only replaced existing node objects
+ * without changing wires, subgraph references, or which nodes match `wanted`,
+ * only the parts holding those nodes are rebuilt.
+ */
+export function workflowPartsFromPrior(
+  document: WorkflowDocument,
+  priorGraphs: WorkflowDocument['graphs'] | undefined,
+  prior: KeptWorkflowParts | undefined,
+  wanted: (def: GraphDef, node: NodeData) => boolean,
+): KeptWorkflowParts {
+  const graphs = document.graphs
+  if (prior !== undefined && priorGraphs === graphs) return { ...prior, nodeOnly: true }
+  if (prior === undefined || priorGraphs === undefined) {
+    return indexWorkflowParts(graphs, workflowPartsWith(document, wanted), wanted)
+  }
+  const graphOrder = Object.keys(graphs)
+  const sameGraphOrder = graphOrder.length === prior.graphOrder.length &&
+    graphOrder.every((id, index) => id === prior.graphOrder[index])
+  if (sameGraphOrder) {
+    let nodeOnly = true
+    const touchedParts = new Set<number>()
+    for (const id of graphOrder) {
+      const now = graphs[id]!
+      const was = priorGraphs[id]!
+      if (now === was) continue
+      if ((prior.usedGraphs.has(id) && now.boundary !== undefined) ||
+          was.links !== now.links || was.nets !== now.nets || was.reroutes !== now.reroutes ||
+          !sameObjects(restOf(was), restOf(now))) {
+        nodeOnly = false
+        break
+      }
+      const wasKeys = Object.keys(was.nodes)
+      const nowKeys = Object.keys(now.nodes)
+      if (wasKeys.length !== nowKeys.length) {
+        nodeOnly = false
+        break
+      }
+      const byNode = prior.nodeToPart.get(id)
+      for (let i = 0; i < nowKeys.length; i++) {
+        const nid = nowKeys[i]!
+        if (nid !== wasKeys[i]) { nodeOnly = false; break }
+        const nowNode = now.nodes[nid]!
+        const wasNode = was.nodes[nid]!
+        if (nowNode === wasNode) continue
+        if (nowNode.type !== wasNode.type &&
+            (subgraphDefIdOf(nowNode.type) !== subgraphDefIdOf(wasNode.type) ||
+             wanted(now, nowNode) !== wanted(was, wasNode))) {
+          nodeOnly = false
+          break
+        }
+        const partIndex = byNode?.get(nid)
+        if (partIndex !== undefined) touchedParts.add(partIndex)
+      }
+      if (!nodeOnly) break
+    }
+    if (nodeOnly) {
+      if (touchedParts.size === 0) return { ...prior, nodeOnly: true }
+      const parts = prior.parts.map((part, index) => !touchedParts.has(index) ? part : {
+        graphs: part.graphs.map((pg) => graphs[pg.id] === priorGraphs[pg.id] ? pg : {
+          ...pg,
+          nodes: pg.nodes.map((node) => graphs[pg.id]!.nodes[node.id]!),
+        }),
+      })
+      return { ...prior, parts, nodeOnly: true }
+    }
+  }
+
+  // Close replaced and removed graphs over subgraph references on both sides;
+  // any part outside that closure cannot have gained, lost, or changed a graph.
+  const dirty = new Set<string>()
+  for (const id of graphOrder) if (graphs[id] !== priorGraphs[id]) dirty.add(id)
+  for (const id of prior.graphOrder) if (graphs[id] !== priorGraphs[id]) dirty.add(id)
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const side of [priorGraphs, graphs]) {
+      for (const [id, def] of Object.entries(side)) {
+        for (const [, child] of subgraphNodes(def)) {
+          if (side[child] === undefined) continue
+          if (dirty.has(id) && !dirty.has(child)) { dirty.add(child); grew = true }
+          else if (dirty.has(child) && !dirty.has(id)) { dirty.add(id); grew = true }
+        }
+      }
+    }
+  }
+  if (dirty.size >= graphOrder.length) {
+    return indexWorkflowParts(graphs, workflowPartsWith(document, wanted), wanted)
+  }
+  const reused: { readonly part: WorkflowPart; readonly firstGraph: string; readonly order: number }[] = []
+  prior.parts.forEach((part, index) => {
+    if (!dirty.has(part.graphs[0]!.id)) {
+      reused.push({ part, firstGraph: prior.firstGraphOfPart[index]!, order: index })
+    }
+  })
+  const dirtyEntries = Object.entries(graphs).filter(([id]) => dirty.has(id))
+  const rebuiltParts = dirtyEntries.length === 0 ? []
+    : workflowPartsWith({ ...document, graphs: Object.fromEntries(dirtyEntries) }, wanted)
+  if (reused.length === 0) return indexWorkflowParts(graphs, rebuiltParts, wanted)
+  const rank = new Map(graphOrder.map((id, index) => [id, index]))
+  const combined = [
+    ...reused,
+    ...rebuiltParts.map((part, index) => {
+      let firstGraph = part.graphs[0]!.id
+      for (const pg of part.graphs) {
+        const def = graphs[pg.id]!
+        if (pg.nodes.some((node) => wanted(def, node))) { firstGraph = pg.id; break }
+      }
+      return { part, firstGraph, order: index }
+    }),
+  ].sort((a, b) => (rank.get(a.firstGraph)! - rank.get(b.firstGraph)!) || (a.order - b.order))
+  return indexWorkflowParts(graphs, combined.map((entry) => entry.part), wanted)
 }

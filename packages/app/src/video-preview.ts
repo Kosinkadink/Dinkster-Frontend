@@ -1,6 +1,6 @@
 import type { NodePreview } from '@dinkster/canvas'
 import type { DinksterValuesClient, RenditionOptions, RenditionResult } from '@dinkster/client'
-import { RequestFailure, requestFetch } from '@dinkster/client'
+import { fetchRequest, RequestFailure, requestFetch } from '@dinkster/client'
 import type { NodeViewState } from '@dinkster/core'
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js'
 import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
@@ -427,7 +427,7 @@ export function createVideoTransport(options: {
     element.onerror = () => {
       if (source.fallbackSrc === undefined || fallback !== undefined || playable !== undefined) { failed(element.error); return }
       fallback = ''
-      void fetch(source.fallbackSrc, { signal: controller.signal }).then(async (response) => {
+      void fetchRequest(source.fallbackSrc, { signal: controller.signal }).then(async (response) => {
         if (!response.ok) throw new Error('Video rendition unavailable')
         const blob = await response.blob()
         if (closed || playable !== undefined) return

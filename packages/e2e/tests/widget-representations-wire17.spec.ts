@@ -70,6 +70,10 @@ test.beforeEach(async ({ page, request }) => {
     }, 'Wire 17 Representations')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
+  await page.waitForFunction(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'clip')
+    return node?.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'value')
+  })
 })
 
 test('schema default and user switch persist as view state without changing the value', async ({ page }) => {

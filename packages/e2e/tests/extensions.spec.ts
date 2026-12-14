@@ -198,6 +198,13 @@ async function openNodeMenu(page: Page): Promise<void> {
 }
 
 test.beforeEach(async ({ page }) => {
+  let releaseScenes!: () => void
+  const scenesReady = new Promise<void>((resolve) => { releaseScenes = resolve })
+  // Opening the dock before the first picture must not cancel its initial fit.
+  await page.route('**/workflow-scenes-worker-entry.ts*', async (route) => {
+    await scenesReady
+    await route.continue()
+  })
   await page.routeWebSocket('**/ws*', () => {})
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/object_info', (route) => route.fulfill({ json: {} }))
@@ -221,6 +228,7 @@ test.beforeEach(async ({ page }) => {
   await registerExtensionSchema(page)
   await page.getByTestId('extensions-toggle').click()
   await expect(page.getByTestId('extensions-panel')).toBeVisible()
+  releaseScenes()
 })
 
 test('pack doors render a center editor and right panel through host UI', async ({ page }) => {

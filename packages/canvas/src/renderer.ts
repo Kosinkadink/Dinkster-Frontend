@@ -961,6 +961,46 @@ const NODE_SKIP_PAINT_KEYS = new Set([
   'x', 'y', 'elaborated', 'fieldRows', 'source', 'frame',
 ])
 
+/** One node's measured body, kept by node id and reused while every input it was measured from is unchanged. */
+interface KeptBodyRegion {
+  readonly node: SceneNode
+  readonly preview: NodePreview | undefined
+  readonly outputText: OutputTextMap[string] | undefined
+  readonly previousText: NodeLayout['textOutput']
+  readonly canvas: HTMLCanvasElement | undefined
+  readonly tokens: DesignTokens
+  readonly result: SceneNode
+}
+
+/**
+ * True when the scenes differ only in value-count metadata. The scene decoder keeps unchanged nodes and links as the
+ * same objects, so only replaced ones are compared.
+ */
+function onlyListCountsChanged(before: Scene, after: Scene): boolean {
+  const { nodes: beforeNodes, links: beforeLinks, ...beforeRest } = before
+  const { nodes: afterNodes, links: afterLinks, ...afterRest } = after
+  if (beforeNodes.length !== afterNodes.length || beforeLinks.length !== afterLinks.length ||
+    !structuralEqual(beforeRest, afterRest)) return false
+  const withoutNodeCounts = (node: SceneNode): SceneNode => ({ ...node, layout: { ...node.layout,
+    pins: node.layout.pins.map(({ listCountFact: _count, ...pin }) => pin),
+  } })
+  const withoutLinkCounts = ({ listCountFact: _fact, listCount: _count, ...link }: Scene['links'][number]) => link
+  let changed = false
+  for (let index = 0; index < afterNodes.length; index++) {
+    const a = beforeNodes[index]!, b = afterNodes[index]!
+    if (a === b) continue
+    if (!structuralEqual(withoutNodeCounts(a), withoutNodeCounts(b))) return false
+    changed ||= !structuralEqual(a, b)
+  }
+  for (let index = 0; index < afterLinks.length; index++) {
+    const a = beforeLinks[index]!, b = afterLinks[index]!
+    if (a === b) continue
+    if (!structuralEqual(withoutLinkCounts(a), withoutLinkCounts(b))) return false
+    changed ||= !structuralEqual(a, b)
+  }
+  return changed
+}
+
 function sameNodeTilePaintWithoutPosition(a: SceneNode, b: SceneNode): boolean {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)])
   for (const key of keys) {
@@ -1206,16 +1246,9 @@ export class CanvasRenderer {
       this.sceneAfterGestures = undefined
     }
     const previous = this.scene
-    const withoutCounts = (value: Scene): Scene => ({ ...value,
-      nodes: value.nodes.map(node => ({ ...node, layout: { ...node.layout,
-        pins: node.layout.pins.map(({ listCountFact: _count, ...pin }) => pin),
-      } })),
-      links: value.links.map(({ listCountFact: _fact, listCount: _count, ...link }) => link),
-    })
-    const countsOnly = !structuralEqual(this.baseScene, scene) &&
-      structuralEqual(withoutCounts(this.baseScene), withoutCounts(scene))
+    const countsOnly = onlyListCountsChanged(this.baseScene, scene)
     this.baseScene = scene
-    this.replacePaintScene(this.sceneWithBodyRegions(scene))
+    this.replacePaintScene(this.measuredScene(scene))
     // Captured pin geometry remains valid when only value-count metadata changes.
     if (countsOnly) return
     if (!animate || this.reducedMotion) {
@@ -2365,13 +2398,21 @@ export class CanvasRenderer {
     return CanvasRenderer.sceneWithBodyRegions(scene, this.canvas, this.tokens, previews, outputTexts, this.scene)
   }
 
+  private readonly keptBodyRegions = new Map<string, KeptBodyRegion>()
+
+  /** The scene to install, with body regions; only installed scenes keep measured bodies for the next one. */
+  private measuredScene(scene: Scene): Scene {
+    return CanvasRenderer.sceneWithBodyRegions(scene, this.canvas, this.tokens, this.previews, this.outputTexts, this.scene, this.keptBodyRegions)
+  }
+
   /** Measure body regions before a renderer exists, including in command workers. */
-  static sceneWithBodyRegions(scene: Scene, canvas: HTMLCanvasElement | undefined, baseTokens: DesignTokens, previews: PreviewMap = {}, outputTexts: OutputTextMap = {}, previousScene?: Scene): Scene {
+  static sceneWithBodyRegions(scene: Scene, canvas: HTMLCanvasElement | undefined, baseTokens: DesignTokens, previews: PreviewMap = {}, outputTexts: OutputTextMap = {}, previousScene?: Scene,
+    kept?: Map<string, KeptBodyRegion>): Scene {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.frame !== undefined || node.previewCapable === true || node.textResultRow === true)) return scene
     const previousLayouts = new Map(previousScene?.nodes.map((node) => [node.id, node.layout]))
     const context = canvas?.getContext('2d')
-    let nodes = scene.nodes.map((node) => {
+    const bodyOf = (node: SceneNode): SceneNode => {
       if (node.frame !== undefined) return node
       if (node.previewSection === false) return node
       if (node.previewInBody === true && node.layout.minimized !== true) return node
@@ -2460,8 +2501,28 @@ export class CanvasRenderer {
         }
       }
       return baseLayout === node.layout ? node : { ...node, layout: baseLayout }
+    }
+    // An unchanged scene node with the same preview and text result keeps its measured body.
+    const measured = new Map<string, KeptBodyRegion>()
+    let nodes = scene.nodes.map((node) => {
+      const preview = previews[node.id]
+      const outputText = outputTexts[node.id]
+      const previousText = outputText?.unknown === true ? previousLayouts.get(node.id)?.textOutput : undefined
+      const entry = kept?.get(node.id)
+      // The host rebuilds preview and text objects on every refresh, so they are compared by content, callbacks apart.
+      const result = entry !== undefined && entry.node === node && entry.canvas === canvas && entry.tokens === baseTokens &&
+        (entry.preview === preview || structuralEqual(stripPreviewCallbacks(entry.preview), stripPreviewCallbacks(preview))) &&
+        (entry.outputText === outputText || structuralEqual(entry.outputText, outputText)) &&
+        (entry.previousText === previousText || structuralEqual(entry.previousText, previousText))
+        ? entry.result
+        : ((body) => ({ ...body, layout: positionDeclaredPreview(body.layout, baseTokens) }))(bodyOf(node))
+      if (kept !== undefined) measured.set(node.id, { node, preview, outputText, previousText, canvas, tokens: baseTokens, result })
+      return result
     })
-    nodes = nodes.map((node) => ({ ...node, layout: positionDeclaredPreview(node.layout, baseTokens) }))
+    if (kept !== undefined) {
+      kept.clear()
+      for (const [id, entry] of measured) kept.set(id, entry)
+    }
     for (const frame of nodes.filter((node) => node.frame !== undefined).sort((a, b) => b.frame!.depth - a.frame!.depth)) {
       const children = nodes.filter((node) => node.source?.frameId === frame.id)
       const padding = frame.frame!.padding!
@@ -2567,7 +2628,7 @@ export class CanvasRenderer {
     this.updateNodePaint(beforeStripped, afterStripped, () => {
       this.previews = previews
       if (before !== after) {
-        this.replacePaintScene(this.sceneWithBodyRegions(this.baseScene))
+        this.replacePaintScene(this.measuredScene(this.baseScene))
         for (const listener of this.sceneReplacedListeners) listener(this.scene)
       }
     })
@@ -2603,7 +2664,7 @@ export class CanvasRenderer {
     this.updateNodePaint(this.outputTexts, outputTexts, () => {
       this.outputTexts = outputTexts
       if (before !== after) {
-        this.replacePaintScene(this.sceneWithBodyRegions(this.baseScene))
+        this.replacePaintScene(this.measuredScene(this.baseScene))
         for (const listener of this.sceneReplacedListeners) listener(this.scene)
       }
     })
