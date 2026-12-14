@@ -78,8 +78,8 @@ async function capture(page: Page, name: string, projectName: string, outputPath
   }
 }
 
-async function openProof(page: Page) {
-  await page.evaluate(async () => {
+async function openProof(page: Page, withLine = false) {
+  await page.evaluate(async (withLine) => {
     const image = { kind: 'concrete', name: 'IMAGE' } as const
     window.__dinksterTest!.app.registerSchemas([
       {
@@ -92,6 +92,10 @@ async function openProof(page: Page) {
           { kind: 'input', id: 'image', displayName: 'Image', type: image, optional: false },
           { kind: 'input', id: 'strength', displayName: 'Strength', type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
             widget: { widgetType: 'FLOAT', options: { min: 0, max: 1 }, default: 0.5 } },
+          ...(withLine ? [{ kind: 'row', rows: ['first', 'last'].map((id, index) => ({
+            kind: 'input', id, type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
+            widget: { widgetType: 'FLOAT', options: {}, default: index === 0 ? 3 : 7 },
+          })) }] : []),
           { kind: 'output', id: 'image', displayName: 'Image', type: image, preview: true },
         ],
       },
@@ -119,18 +123,54 @@ async function openProof(page: Page) {
       view: { graphs: { g0: { nodes: {
         source: { position: { x: 100, y: 180 } },
         replacement: { position: { x: 100, y: 500 } },
-        target: { position: { x: 520, y: 220 }, size: { width: 360, height: 240 } },
+        target: { position: { x: 520, y: 220 }, size: { width: 360, height: 240 },
+          ...(withLine ? { lines: { first: { folded: false } } } : {}) },
         sink: { position: { x: 850, y: 520 } },
       } } } },
     }, 'Minimized nodes proof')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-  })
+  }, withLine)
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'target')?.layout.width,
   )).toBe(360)
 }
 
-test.beforeEach(async ({ context, page }) => {
+test.beforeEach(async ({ context, page }, testInfo) => {
+  if (testInfo.annotations.some((annotation) => annotation.type === 'hold-canvas-scenes')) {
+    await page.addInitScript(() => {
+      const state = { held: false, pending: [] as (() => void)[] }
+      Object.assign(window, { canvasToggleScenes: state, releaseCanvasToggleScenes: () => {
+        state.held = false
+        state.pending.splice(0).forEach((deliver) => deliver())
+      } })
+      const Original = window.Worker
+      window.Worker = class extends Original {
+        private receiver: ((event: MessageEvent) => void) | null = null
+        private scenes = false
+        private readonly requests = new Set<number>()
+        constructor(url: string | URL, options?: WorkerOptions) {
+          super(url, options)
+          if (!String(url).includes('workflow-scenes-worker-entry')) return
+          this.scenes = true
+          super.onmessage = (event) => {
+            const deliver = () => this.receiver?.(event)
+            if (state.held && this.requests.has(event.data.id) && event.data.result !== undefined) state.pending.push(deliver)
+            else deliver()
+          }
+        }
+        override postMessage(message: { id?: number; lineage?: string }, options?: Transferable[] | StructuredSerializeOptions) {
+          if (this.scenes && message.id !== undefined && message.lineage === 'minimized-nodes-proof') this.requests.add(message.id)
+          if (Array.isArray(options)) super.postMessage(message, options)
+          else super.postMessage(message, options)
+        }
+        override set onmessage(receiver: ((event: MessageEvent) => void) | null) {
+          this.receiver = receiver
+          if (!this.scenes) super.onmessage = receiver
+        }
+        override get onmessage() { return this.receiver }
+      }
+    })
+  }
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.route('/api/**', (route) => route.fulfill({ status: 503, body: 'Frontend contract fixture' }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 503 }))
@@ -149,6 +189,79 @@ test.beforeEach(async ({ context, page }) => {
     await page.getByRole('button', { name: /^Toggle right rail/ }).click()
   }
 })
+
+for (const gesture of ['arrow', 'title', 'shortcut', 'preview', 'line'] as const) {
+  test(`${gesture} reverses its accepted toggle before the real scene reply arrives`, {
+    annotation: { type: 'hold-canvas-scenes' },
+  }, async ({ page }, testInfo) => {
+    await openProof(page, gesture === 'line')
+    if (gesture === 'preview') {
+      await page.evaluate(async () => {
+        const app = window.__dinksterTest!.app
+        const tab = app.activeTab()!
+        const compiled = app.compileTab(tab)
+        if (!compiled?.ok) throw new Error('Preview toggle fixture did not compile')
+        const ref = { connection: compiled.artifact.connection, prompt: 'canvas-toggle-preview' }
+        app.registerRun(tab, ref, compiled.artifact)
+        const picture = new OffscreenCanvas(240, 135)
+        const context = picture.getContext('2d')!
+        context.fillStyle = '#0f766e'
+        context.fillRect(0, 0, 240, 135)
+        const payload = await (await picture.convertToBlob({ type: 'image/png' })).arrayBuffer()
+        app.store.apply({ kind: 'preview', execution: ref, timestamp: Date.now(),
+          runtimeNodeId: 'target', channel: 'image/png', payload })
+      })
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['target']?.width)).toBe(240)
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+        .find((node) => node.id === 'target')?.layout.preview?.compact === true)).toBe(false)
+    }
+    await page.evaluate(async () => {
+      const app = window.__dinksterTest!.app
+      await app.settleWorkflow(app.activeTab()!)
+    })
+    const point = gesture === 'preview' || gesture === 'line' ? await page.evaluate((gesture) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes.find((node) => node.id === 'target')!
+      const viewport = renderer.getViewport()
+      const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+      if (gesture === 'line') {
+        const line = node.layout.lines!.find((line) => line.key === 'first')!
+        const row = node.layout.rows[line.first]!
+        return { x: canvas.left + (node.x + line.railInset! + 6) * viewport.scale + viewport.x,
+          y: canvas.top + (node.y + row.y + 1) * viewport.scale + viewport.y }
+      }
+      return { x: canvas.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+        y: canvas.top + (node.y + node.layout.preview!.y + 11) * viewport.scale + viewport.y }
+    }, gesture) : gesture === 'arrow' ? await minimizeArrowPoint(page, 'target') : await nodePoint(page, 'target', 'header')
+    if (gesture === 'shortcut') await page.mouse.click(...xy(point))
+    await page.screenshot({ path: testInfo.outputPath('before.png'), animations: 'disabled' })
+    await page.evaluate(() => { (window as any).canvasToggleScenes.held = true })
+    try {
+      for (const collapsed of [true, false]) {
+        if (gesture === 'shortcut') await page.keyboard.press('Alt+c')
+        else if (gesture === 'title') await page.mouse.dblclick(...xy(point))
+        else await page.mouse.click(...xy(point))
+        await expect.poll(async () => {
+          const view = (await activeDoc(page)).view.graphs.g0!.nodes.target!
+          return (gesture === 'line' ? view.lines?.first?.folded : gesture === 'preview' ? view.previewFolded : view.collapsed) === true
+        }).toBe(collapsed)
+        await expect.poll(() => page.evaluate(() => (window as any).canvasToggleScenes.pending.length)).toBeGreaterThan(0)
+        expect(await page.evaluate((gesture) => {
+          const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'target')!
+          return (gesture === 'line' ? node.layout.lines?.find((line) => line.key === 'first')?.folded
+            : gesture === 'preview' ? node.previewFolded : node.layout.minimized) === true
+        }, gesture)).toBe(false)
+      }
+    } finally {
+      await page.evaluate(() => (window as any).releaseCanvasToggleScenes())
+    }
+    await page.evaluate(async () => {
+      const app = window.__dinksterTest!.app
+      await app.settleWorkflow(app.activeTab()!)
+    })
+    await page.screenshot({ path: testInfo.outputPath('after.png'), animations: 'disabled' })
+  })
+}
 
 test('minimize shortcuts inside shared frames use the selected definitions and undo together', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1920, height: 1080 })

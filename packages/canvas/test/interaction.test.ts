@@ -527,8 +527,9 @@ describe('preview caption row', () => {
     return { scene: { ...base, nodes: [previewNode, ...base.nodes.slice(1)] } as Scene, node: previewNode }
   }
 
-  it.each([false, true])('reverses accepted preview folds before redraw (minimized: %s)', (minimized) => {
-    const shown = withRegion(minimized, minimized, 'panel')
+  it.each([[false, false], [false, true], [true, false]])('reverses accepted preview folds before redraw (minimized: %s, declaration folded: %s)', (minimized, declarationFolded) => {
+    const initiallyFolded = minimized || declarationFolded
+    const shown = withRegion(initiallyFolded, minimized, 'panel')
     const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'preview-toggle', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'Preview', nextOrdinal: 2,
         nodes: { n1: shown.node.node }, links: {}, nets: {}, reroutes: {} } },
@@ -536,13 +537,15 @@ describe('preview caption row', () => {
     })
     expect(loaded.diagnostics).toEqual([])
     const store = new DocumentStore(loaded.document!, coreCommandRegistry())
-    const harness = interactionHarness(shown.scene, {
+    const harness = interactionHarness({ ...shown.scene, nodes: [
+      { ...shown.node, ...(declarationFolded ? { previewFoldedByDefault: true as const } : {}) }, ...shown.scene.nodes.slice(1),
+    ] }, {
       dispatch: (invocation) => store.dispatch(invocation),
       nodeView: (node) => store.doc.view.graphs.g0?.nodes[node.id],
     })
     const x = shown.node.x + 50
     const y = shown.node.y + 67
-    for (const folded of [!minimized, minimized, !minimized]) {
+    for (const folded of [!initiallyFolded, initiallyFolded, !initiallyFolded]) {
       harness.fire('pointerdown', x, y)
       harness.fire('pointerup', x, y)
       const view = store.doc.view.graphs.g0!.nodes.n1!

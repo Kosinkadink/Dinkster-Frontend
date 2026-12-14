@@ -79,12 +79,13 @@ it('starts picture-editor previews folded and preserves an explicitly opened pre
   } as unknown as NodeSchema : undefined
   const scene = (document: WorkflowDocument) => buildScene({ document, graphId: 'g0', resolve,
     tokens: defaultTokens, measure, widgetMeasure: (spec) => ({ viewId: `core.${spec.widgetType}`, rows: 1 }) })
-  expect(scene(document).nodes.map((node) => [node.id, node.previewFolded])).toEqual([
-    ['trim', true], ['crop', true], ['webcam', true], ['audioRecord', undefined],
+  expect(scene(document).nodes.map((node) => [node.id, node.previewFoldedByDefault, node.previewFolded])).toEqual([
+    ['trim', true, true], ['crop', true, true], ['webcam', true, true], ['audioRecord', undefined, undefined],
   ])
   const store = new DocumentStore(document, coreCommandRegistry())
   expect(store.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'g0', nodeId: 'trim', folded: false } }).ok).toBe(true)
   const loaded = loadDocument(JSON.parse(JSON.stringify(store.doc))).document as WorkflowDocument
+  expect(scene(loaded).nodes.find((node) => node.id === 'trim')!.previewFoldedByDefault).toBe(true)
   expect(scene(loaded).nodes.find((node) => node.id === 'trim')!.previewFolded).toBeUndefined()
   expect(scene(loaded).nodes.find((node) => node.id === 'crop')!.previewFolded).toBe(true)
 })

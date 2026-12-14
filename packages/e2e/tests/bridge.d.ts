@@ -11,6 +11,7 @@ interface DinksterBridgeSceneNode {
   source?: { graphId: string; nodeId: string; instancePath: readonly string[]; frameId: string }
   frame?: { graphId: string; offsetX: number; offsetY: number }
   color?: string
+  previewFolded?: boolean
   virtual?: { text: string; format: 'plain' | 'markdown' }
   unrecognized?: true
   schemaPending?: true
@@ -26,6 +27,7 @@ interface DinksterBridgeSceneNode {
     textOutput?: { x: number; y: number; width: number; height: number; folded?: true }
     advancedGroup?: { y: number; height: number }
     boxes?: ReadonlyArray<{ id: string; y: number; height: number; closed?: true }>
+    lines?: ReadonlyArray<{ key: string; first: number; folded: boolean; railInset?: number }>
     rows: ReadonlyArray<{
       kind: string
       y: number
@@ -254,10 +256,12 @@ interface DinksterBridgeTab {
                 position?: { x: number; y: number }
                 size?: { width: number; height: number }
                 previewHeight?: number
+                previewFolded?: boolean
                 collapsed?: boolean
                 frame?: { readonly open: boolean }
                 video?: { loop: boolean; muted: boolean; autoplay: boolean }
                 sections?: Record<string, { collapsed: boolean }>
+                lines?: Record<string, { folded: boolean }>
                 views?: Record<string, string>
               }
             >

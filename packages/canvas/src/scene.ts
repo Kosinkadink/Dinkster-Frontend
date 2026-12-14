@@ -464,6 +464,8 @@ export interface SceneNode {
   readonly textResultRow?: true
   /** The open node's preview is folded to its caption row. */
   readonly previewFolded?: true
+  /** Declaration default, independent of the displayed view override. */
+  readonly previewFoldedByDefault?: true
   /** A minimized node's preview was opened by its caption; minimized previews start folded. */
   readonly minimizedPreviewOpen?: true
   /** Optional user-selected identity color projected from node view state. */
@@ -1918,6 +1920,7 @@ function buildSceneWithPrimitives(
       (previewOutputs.length === 1 ? previewOutputs[0] : undefined)
     const previewType = previewOutput === undefined ? undefined
       : solvedTypes.portTypeOf(asNodeId(node.id), 'output', previewOutput.id) ?? previewOutput.type
+    const previewFoldedByDefault = layout.rows.some((row) => row.kind === 'widget' && IN_NODE_EDITORS[row.viewId]?.picture !== undefined)
     const sceneNode: SceneNode = {
       id: node.id,
       x: pos.x,
@@ -1950,7 +1953,8 @@ function buildSceneWithPrimitives(
       ...(schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)
         ? { textResultRow: true as const }
         : {}),
-      ...((view?.previewFolded ?? layout.rows.some((row) => row.kind === 'widget' && IN_NODE_EDITORS[row.viewId]?.picture !== undefined))
+      ...(previewFoldedByDefault ? { previewFoldedByDefault: true as const } : {}),
+      ...((view?.previewFolded ?? previewFoldedByDefault)
         ? { previewFolded: true as const } : {}),
       ...(view?.collapsed === true && view.minimizedPreviewOpen === true ? { minimizedPreviewOpen: true as const } : {}),
       ...(view?.color !== undefined ? { color: view.color } : {}),
