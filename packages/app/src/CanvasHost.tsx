@@ -5335,12 +5335,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (tab && !refuseFrozenEdit()) reportGestureRefusal([diag('warning', 'command', code, message)])
       },
       resolveWidgetDefault: effectiveWidgetDefault,
+      nodeView: (node) => {
+        const tab = activeTab()
+        return tab?.store.doc.view.graphs[node.source?.graphId ?? scene.graphId]
+          ?.nodes[node.source?.nodeId ?? node.id]
+      },
       sectionCollapsed: (hit) => {
         const tab = activeTab()
         if (tab === undefined) return undefined
         const graph = tab.store.doc.view.graphs[hit.node.source?.graphId ?? scene.graphId]
         const view = hit.bnode !== undefined ? graph?.inputsPanel : graph?.nodes[hit.node.source?.nodeId ?? hit.node.id]
-        return view?.sections?.[hit.row.sectionId]?.collapsed
+        return view?.sections?.[hit.row.sectionId]?.collapsed ?? hit.row.collapsedByDefault === true
       },
       lastEditedNumberField: (node, rows) => {
         const tab = activeTab()
@@ -6380,7 +6385,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         params: {
           graphId: currentGraphId(tab),
           nodeIds: selected.map((node) => node.id),
-          collapsed: toggledSelectionCollapsed(selected.map((node) => node.layout.minimized === true)),
+          collapsed: toggledSelectionCollapsed(selected.map((node) => tab.store.doc.view.graphs[
+            node.source?.graphId ?? currentGraphId(tab)
+          ]?.nodes[node.source?.nodeId ?? node.id]?.collapsed === true)),
         },
       }))
     }
@@ -8945,9 +8952,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const owner = hit.bnode !== undefined ? { inputsPanel: true }
           : tab.store.doc.graphs[graphId]?.nodes[nodeId] !== undefined ? { nodeId } : undefined
         if (owner !== undefined) {
+          const graph = tab.store.doc.view.graphs[graphId]
+          const view = hit.bnode !== undefined ? graph?.inputsPanel : graph?.nodes[nodeId]
+          const unfolded = view?.editors?.[hit.row.valueKey]?.unfolded
+            ?? (hit.bnode === undefined && hit.row.familyMember !== true && hit.row.spec.options['unfolded'] === true)
           void props.app.dispatchTo(tab, {
             command: 'view.setEditorUnfolded',
-            params: { graphId, ...owner, valueKey: hit.row.valueKey, unfolded: hit.row.unfolded !== true },
+            params: { graphId, ...owner, valueKey: hit.row.valueKey, unfolded: !unfolded },
           })
         }
         return

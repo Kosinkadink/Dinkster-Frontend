@@ -582,6 +582,8 @@ test('edits a nested frame group through its menu without changing the parent gr
   }, 'Nested group menus'))
   expect(diagnostics).toEqual([])
   await waitForWorkspaceReady(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups
+    .filter(group => group.title === 'Work').length)).toBe(2)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
   const openGroupMenu = async () => {
     const point = await page.evaluate(() => {

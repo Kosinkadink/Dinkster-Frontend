@@ -235,10 +235,22 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons.map((entry) => entry.button.id)))
     .not.toContain('core.minimize')
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).toBe(true)
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
 
   const minimized = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
@@ -351,6 +363,10 @@ test('minimized aggregate proxies are not link sources and compact body drops st
   await page.keyboard.press('Alt+c')
 
   await drag(page, await nodePoint(page, 'replacement', 'output'), await nodePoint(page, 'target', 'body'))
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   let links = Object.values((await activeDoc(page)).graphs.g0!.links)
   expect(links).toHaveLength(2)
   expect(links.some((link) => 'node' in link.from && link.from.node === 'replacement' &&

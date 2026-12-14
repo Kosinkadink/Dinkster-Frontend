@@ -395,13 +395,20 @@ describe('field-line rail', () => {
     const first = node.layout.rows[line.first]!
     const last = node.layout.rows[line.last]!
     const x = node.x + line.railInset! + 6
-    const harness = interactionHarness(open, { dispatch: (invocation) => store.dispatch(invocation) })
+    const harness = interactionHarness(open, {
+      dispatch: (invocation) => store.dispatch(invocation),
+      nodeView: (node) => store.doc.view.graphs.g0?.nodes[node.id],
+    })
     for (const y of [node.y + first.y + 1, node.y + last.y + last.height - 1]) {
       harness.fire('pointermove', x, y)
       expect(harness.renderer.getOverlay().hoveredLine).toEqual({ nodeId: 'n1', key })
       harness.fire('pointerdown', x, y)
       harness.fire('pointerup', x, y)
       expect(scene().nodes[0]!.layout.lines!.find((line) => line.key === key)!.folded).toBe(true)
+      harness.fire('pointerdown', x, y)
+      harness.fire('pointerup', x, y)
+      expect(store.doc.view.graphs.g0!.nodes.n1!.lines![key]!.folded).toBe(false)
+      expect(store.undo()).toBe(true)
       expect(store.undo()).toBe(true)
       expect(scene()).toEqual(open)
     }
@@ -519,6 +526,30 @@ describe('preview caption row', () => {
     }
     return { scene: { ...base, nodes: [previewNode, ...base.nodes.slice(1)] } as Scene, node: previewNode }
   }
+
+  it.each([false, true])('reverses accepted preview folds before redraw (minimized: %s)', (minimized) => {
+    const shown = withRegion(minimized, minimized, 'panel')
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'preview-toggle', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Preview', nextOrdinal: 2,
+        nodes: { n1: shown.node.node }, links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: { g0: { nodes: { n1: { position: { x: shown.node.x, y: shown.node.y }, collapsed: minimized } } } } },
+    })
+    expect(loaded.diagnostics).toEqual([])
+    const store = new DocumentStore(loaded.document!, coreCommandRegistry())
+    const harness = interactionHarness(shown.scene, {
+      dispatch: (invocation) => store.dispatch(invocation),
+      nodeView: (node) => store.doc.view.graphs.g0?.nodes[node.id],
+    })
+    const x = shown.node.x + 50
+    const y = shown.node.y + 67
+    for (const folded of [!minimized, minimized, !minimized]) {
+      harness.fire('pointerdown', x, y)
+      harness.fire('pointerup', x, y)
+      const view = store.doc.view.graphs.g0!.nodes.n1!
+      expect(minimized ? view.minimizedPreviewOpen !== true : view.previewFolded === true).toBe(folded)
+    }
+    harness.controller.dispose()
+  })
 
   it('folds or opens the preview on a click, and leaves a drag and a pending caption alone', () => {
     const open = withRegion(false, false, 'panel')
@@ -7016,6 +7047,31 @@ describe('boundary row rename interaction', () => {
 })
 
 describe('node title double-click minimization', () => {
+  it('reverses accepted selection minimization before redraw', () => {
+    const scene = interactionScene()
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'title-toggle', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Title', nextOrdinal: 3,
+        nodes: Object.fromEntries(scene.nodes.map((node) => [node.id, node.node])), links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: { g0: { nodes: {
+        n1: { position: { x: 10, y: 10 }, collapsed: true },
+        n2: { position: { x: 220, y: 10 } },
+      } } } },
+    })
+    expect(loaded.diagnostics).toEqual([])
+    const store = new DocumentStore(loaded.document!, coreCommandRegistry())
+    const harness = interactionHarness(scene, {
+      dispatch: (invocation) => store.dispatch(invocation),
+      nodeView: (node) => store.doc.view.graphs.g0?.nodes[node.id],
+    })
+    harness.controller.setSelection(['n1', 'n2'])
+    for (const collapsed of [true, false, true]) {
+      harness.fire('dblclick', 50, 15)
+      expect(store.doc.view.graphs.g0!.nodes.n1!.collapsed === true).toBe(collapsed)
+      expect(store.doc.view.graphs.g0!.nodes.n2!.collapsed === true).toBe(collapsed)
+    }
+    harness.controller.dispose()
+  })
+
   it('minimizes or restores the selected nodes with one view command', () => {
     const scene = interactionScene()
     const harness = interactionHarness(scene)

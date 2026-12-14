@@ -85,6 +85,7 @@ import {
   type OccurrenceLinkEndpoint,
   type TypeExpr,
   type WidgetSpec,
+  type NodeViewState,
   type WorkflowDocument,
 } from '@dinkster/core'
 import { hitTestBadge, SUBGRAPH_BADGE, type BadgeHit, type BadgeRect, type NodeBadge } from './badges.js'
@@ -1514,6 +1515,8 @@ export interface InteractionHost {
   lastEditedNumberField?(node: SceneNode, rows: readonly Extract<LayoutRow, { kind: 'widget' }>[]): string | undefined
   /** Last positive number typed before this field was set to auto. */
   lastTypedNumberValue?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): number | undefined
+  /** Accepted view state can be newer than the displayed geometry. */
+  nodeView?(node: SceneNode): NodeViewState | undefined
   /** Accepted section overrides can be newer than the displayed geometry. */
   sectionCollapsed?(hit: Extract<Hit, { kind: 'section' }>): boolean | undefined
   onSelectionChange?(
@@ -5435,9 +5438,12 @@ export class InteractionController {
       case 'preview-caption':
         this.pushOverlay()
         if (!g.moved) {
+          const view = this.host.nodeView?.(g.node)
+          const folded = this.host.nodeView === undefined ? previewFoldedOf(g.node)
+            : view?.collapsed === true ? view.minimizedPreviewOpen !== true : view?.previewFolded === true
           this.host.dispatch({
             command: 'view.setPreviewFolded',
-            params: { graphId: scene.graphId, nodeId: g.node.id, folded: !previewFoldedOf(g.node) },
+            params: { graphId: scene.graphId, nodeId: g.node.id, folded: !folded },
           })
         }
         return
@@ -5464,7 +5470,9 @@ export class InteractionController {
         this.pushOverlay()
         if (!g.moved) this.host.dispatch({
           command: 'view.setLineFolded',
-          params: { graphId: scene.graphId, nodeId: g.hit.node.id, lineKey: g.hit.line.key, folded: !g.hit.line.folded },
+          params: { graphId: scene.graphId, nodeId: g.hit.node.id, lineKey: g.hit.line.key,
+            folded: !(this.host.nodeView === undefined ? g.hit.line.folded
+              : this.host.nodeView(g.hit.node)?.lines?.[g.hit.line.key]?.folded ?? true) },
         })
         return
       case 'grip':
@@ -7580,7 +7588,8 @@ export class InteractionController {
       params: {
         graphId: scene.graphId,
         nodeIds: nodes.map((candidate) => candidate.id),
-        collapsed: nodes.some((candidate) => candidate.layout.minimized !== true),
+        collapsed: nodes.some((candidate) => this.host.nodeView === undefined
+          ? candidate.layout.minimized !== true : this.host.nodeView(candidate)?.collapsed !== true),
       },
     })
   }
