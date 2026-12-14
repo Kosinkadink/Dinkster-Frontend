@@ -7,7 +7,7 @@ import {
   type CommandInvocation, type DinksterNodesPayload, type JsonObject, type NodeSchema, type WorkCounts, type WorkflowDocument,
 } from '@dinkster/core'
 import { scanWorkflowProblems, type ProblemScanKeep } from '../src/workflow-problem-scan.js'
-import { availabilityStands, comparisonCompile, fullScopeClosure, liveRecipe, type ComparisonCompileInput, type KeptLiveRecipe, type LiveRecipeInput, type ScopeClosure, type SentLiveRecipe } from '../src/selection-execution-scopes.js'
+import { availabilityStands, comparisonCompile, fullScopeClosure, liveRecipe, type ComparisonCompileInput, type KeptLiveRecipe, type LiveRecipeInput, type SentLiveRecipe } from '../src/selection-execution-scopes.js'
 import { displayCompanionSources, type DisplayCompanionInput, type DisplayCompanionResult } from '../src/display-companion-sources.js'
 import { problemFields, type ProblemFields, type ProblemFieldsInput } from '../src/problem-fields.js'
 import { workflowDependencies, type WorkflowDependencies, type WorkflowDependenciesInput } from '../src/workflow-asset-locations.js'
@@ -497,7 +497,7 @@ function createInProcessWorkflowPool() {
       },
     },
   )
-  const closures = new WorkflowViewWorker<ComparisonCompileInput, ScopeClosure | null>(
+  const closures = new WorkflowViewWorker<ComparisonCompileInput, ReturnType<typeof fullScopeClosure>>(
     () => {
       throw new Error('Thread bound')
     },
