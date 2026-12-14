@@ -90,8 +90,6 @@ export interface ShellNavigation {
   readonly selectedProjectId: Accessor<string | undefined>;
   readonly editorProjectName: Accessor<string | undefined>;
   setEditorProjectName(name: string | undefined): void;
-  readonly unsavedBoards: (projectId: string) => number;
-  setEditorUnsavedBoards(count: number): void;
   projectDeleted(projectId: string, notify?: boolean): Promise<void>;
   /** Reuse the current editor; otherwise read its saved installation from Home when absent. */
   openProject(
@@ -239,7 +237,6 @@ export function Shell(props: {
   const [opening, setOpening] = createSignal<ProjectOpening>();
   const [editorProject, setEditorProject] = createSignal<string>();
   const [editorProjectName, setEditorProjectName] = createSignal<string>();
-  const [editorUnsavedBoards, setEditorUnsavedBoards] = createSignal(0);
   const [notification, setNotification] = createSignal<{
     readonly message: string;
     readonly tone: "info";
@@ -787,9 +784,6 @@ export function Shell(props: {
     editorProjectName: () =>
       editorProject() === undefined ? undefined : editorProjectName(),
     setEditorProjectName,
-    unsavedBoards: (projectId) =>
-      editorProject() === projectId ? editorUnsavedBoards() : 0,
-    setEditorUnsavedBoards,
     projectDeleted: async (projectId, notify = false) => {
       const current = view();
       if (

@@ -1,175 +1,389 @@
-import { asNodeId, companionSourcesOf, defaultValuesOf, occurrencesForView, type CompileResult, type Json } from '@dinkster/core'
-import type { DinksterValuesClient, ValueQuery } from '@dinkster/client'
-import { isCurveValue } from '@dinkster/widgets'
-import { viewInstancePath, type AppState, type Tab } from './app-state.js'
-import { inspectBoardMediaMetadata } from './board-media.js'
-import { liveExactnessFor } from './companion-display.js'
-import { editableRegions } from './edited-regions.js'
-import type { MediaPictureSource } from './InNodeMediaSpaces.js'
-import { videoTiming } from './video-preview.js'
+import {
+  asNodeId,
+  companionSourcesOf,
+  defaultValuesOf,
+  occurrencesForView,
+  type CompileResult,
+  type Json,
+} from "@dinkster/core";
+import type { DinksterValuesClient, ValueQuery } from "@dinkster/client";
+import { isCurveValue } from "@dinkster/widgets";
+import { viewInstancePath, type AppState, type Tab } from "./app-state.js";
+import { inspectMediaMetadata } from "./media-metadata.js";
+import { liveExactnessFor } from "./companion-display.js";
+import { editableRegions } from "./edited-regions.js";
+import type { MediaPictureSource } from "./InNodeMediaSpaces.js";
+import { videoTiming } from "./video-preview.js";
 
 export interface EditorInputAddress {
-  readonly graphId: string
-  readonly nodeId: string
-  readonly inputId: string
+  readonly graphId: string;
+  readonly nodeId: string;
+  readonly inputId: string;
 }
 
 /** A wired input's literal, or one exact runtime occurrence that can be read. */
-export function editorInputSource(app: AppState, tab: Tab, at: EditorInputAddress, signal?: AbortSignal,
-  compare: () => CompileResult | undefined = () => app.compileTabCached(tab)):
-  | { readonly kind: 'literal'; readonly value: Json }
-  | { readonly kind: 'producer'; readonly values: DinksterValuesClient; readonly query: ValueQuery; readonly current: () => boolean }
+export function editorInputSource(
+  app: AppState,
+  tab: Tab,
+  at: EditorInputAddress,
+  signal?: AbortSignal,
+  compare: () => CompileResult | undefined = () => app.compileTabCached(tab),
+):
+  | { readonly kind: "literal"; readonly value: Json }
+  | {
+      readonly kind: "producer";
+      readonly values: DinksterValuesClient;
+      readonly query: ValueQuery;
+      readonly current: () => boolean;
+    }
   | undefined {
-  const graph = tab.store.doc.graphs[at.graphId]
-  const resolve = app.registryForTab(tab)?.resolve
-  if (graph === undefined) return undefined
-  const source = companionSourcesOf(graph, undefined, (nodeId, inputId) => {
-    const node = graph.nodes[nodeId]
-    const schema = node === undefined ? undefined : resolve?.(node.type)
-    return schema === undefined ? undefined : (defaultValuesOf(schema) as Readonly<Record<string, Json>>)[inputId]
-  }, resolve).get(at.nodeId)?.get(at.inputId)
-  if (source?.kind === 'literal') return source
-  if (source?.kind !== 'producer') return undefined
-  const backend = app.backendForTab(tab)
-  const execution = app.executionForTab(tab)
-  const compiled = compare()
-  const path = viewInstancePath(tab)
-  const depth = tab.graphStack.get().lastIndexOf(at.graphId)
-  if (backend.protocol !== 'dinkster' || execution?.status !== 'completed' || !execution.artifact || !compiled?.ok || !path || depth < 0
-    || execution.ref.connection !== backend.id || compiled.artifact.connection !== backend.id
-    || execution.artifact.snapshot.lineage !== tab.store.doc.lineage) return undefined
-  const ids = occurrencesForView({ instancePath: path.slice(0, depth),
-    runtimeIds: new Set([...Object.keys(execution.nodes), ...Object.keys(execution.outputs)]),
-    toSource: execution.artifact.provenance.toSource }).own.get(asNodeId(source.node)) ?? []
-  const runtimeId = ids.length === 1 ? ids[0] : undefined
-  if (!runtimeId || liveExactnessFor(compiled.artifact, execution.artifact)?.(runtimeId) !== true) return undefined
-  const values = backend.connection.values()
-  const revision = tab.store.revision
-  const current = () => signal?.aborted !== true && tab.store.revision === revision
-    && app.backendForTab(tab).connection === backend.connection && backend.connection.values() === values
-    && app.executionForTab(tab)?.key === execution.key
-    && viewInstancePath(tab)?.length === path.length && viewInstancePath(tab)?.every((id, index) => id === path[index]) === true
-  return { kind: 'producer', values, current, query: { jobId: execution.ref.prompt, nodeId: runtimeId,
-    outputId: execution.artifact.provenance.outputAliases?.[runtimeId]?.[source.output] ?? source.output } }
+  const graph = tab.store.doc.graphs[at.graphId];
+  const resolve = app.registryForTab(tab)?.resolve;
+  if (graph === undefined) return undefined;
+  const source = companionSourcesOf(
+    graph,
+    undefined,
+    (nodeId, inputId) => {
+      const node = graph.nodes[nodeId];
+      const schema = node === undefined ? undefined : resolve?.(node.type);
+      return schema === undefined
+        ? undefined
+        : (defaultValuesOf(schema) as Readonly<Record<string, Json>>)[inputId];
+    },
+    resolve,
+  )
+    .get(at.nodeId)
+    ?.get(at.inputId);
+  if (source?.kind === "literal") return source;
+  if (source?.kind !== "producer") return undefined;
+  const backend = app.backendForTab(tab);
+  const execution = app.executionForTab(tab);
+  const compiled = compare();
+  const path = viewInstancePath(tab);
+  const depth = tab.graphStack.get().lastIndexOf(at.graphId);
+  if (
+    backend.protocol !== "dinkster" ||
+    execution?.status !== "completed" ||
+    !execution.artifact ||
+    !compiled?.ok ||
+    !path ||
+    depth < 0 ||
+    execution.ref.connection !== backend.id ||
+    compiled.artifact.connection !== backend.id ||
+    execution.artifact.snapshot.lineage !== tab.store.doc.lineage
+  )
+    return undefined;
+  const ids =
+    occurrencesForView({
+      instancePath: path.slice(0, depth),
+      runtimeIds: new Set([
+        ...Object.keys(execution.nodes),
+        ...Object.keys(execution.outputs),
+      ]),
+      toSource: execution.artifact.provenance.toSource,
+    }).own.get(asNodeId(source.node)) ?? [];
+  const runtimeId = ids.length === 1 ? ids[0] : undefined;
+  if (
+    !runtimeId ||
+    liveExactnessFor(compiled.artifact, execution.artifact)?.(runtimeId) !==
+      true
+  )
+    return undefined;
+  const values = backend.connection.values();
+  const revision = tab.store.revision;
+  const current = () =>
+    signal?.aborted !== true &&
+    tab.store.revision === revision &&
+    app.backendForTab(tab).connection === backend.connection &&
+    backend.connection.values() === values &&
+    app.executionForTab(tab)?.key === execution.key &&
+    viewInstancePath(tab)?.length === path.length &&
+    viewInstancePath(tab)?.every((id, index) => id === path[index]) === true;
+  return {
+    kind: "producer",
+    values,
+    current,
+    query: {
+      jobId: execution.ref.prompt,
+      nodeId: runtimeId,
+      outputId:
+        execution.artifact.provenance.outputAliases?.[runtimeId]?.[
+          source.output
+        ] ?? source.output,
+    },
+  };
 }
 
 /** Structured CURVE outputs have a bounded rendition, not an inline scalar summary. */
-export async function readEditorCurve(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<Json | undefined> {
-  const source = editorInputSource(app, tab, at, signal)
-  if (source?.kind === 'literal') return isCurveValue(source.value) ? source.value : undefined
-  if (source === undefined) return undefined
-  const { values, query, current } = source
-  const peek = await values.peek(query, { signal })
-  if (!current() || !peek.available || peek.descriptor.typeId !== 'CURVE') return undefined
-  const info = peek.renditions.find((entry) => entry.kind === 'curve-points' && entry.mime === 'application/json')
-  if (!info) return undefined
+export async function readEditorCurve(
+  app: AppState,
+  tab: Tab,
+  at: EditorInputAddress,
+  signal: AbortSignal,
+): Promise<Json | undefined> {
+  const source = editorInputSource(app, tab, at, signal);
+  if (source?.kind === "literal")
+    return isCurveValue(source.value) ? source.value : undefined;
+  if (source === undefined) return undefined;
+  const { values, query, current } = source;
+  const peek = await values.peek(query, { signal });
+  if (!current() || !peek.available || peek.descriptor.typeId !== "CURVE")
+    return undefined;
+  const info = peek.renditions.find(
+    (entry) =>
+      entry.kind === "curve-points" && entry.mime === "application/json",
+  );
+  if (!info) return undefined;
   return values.read(query, peek.descriptor, async () => {
-    const result = await values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
-      ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
-    if (!current() || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint
-      || result.bytes.byteLength > 1024 * 1024) return undefined
-    const value: unknown = JSON.parse(new TextDecoder().decode(result.bytes))
-    return isCurveValue(value) ? value as unknown as Json : undefined
-  })
+    const result = await values.rendition(query, info.kind, {
+      signal,
+      descriptor: peek.descriptor,
+      ...(info.version === undefined ? {} : { rendererVersion: info.version }),
+    });
+    if (
+      !current() ||
+      !result.available ||
+      result.mime !== info.mime ||
+      result.fingerprint !== peek.descriptor.fingerprint ||
+      result.bytes.byteLength > 1024 * 1024
+    )
+      return undefined;
+    const value: unknown = JSON.parse(new TextDecoder().decode(result.bytes));
+    return isCurveValue(value) ? (value as unknown as Json) : undefined;
+  });
 }
 
 /** The lossless regions rendition, not the boxes-only preview that omits masks. */
-export async function readEditorRegions(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<Json | undefined> {
-  const source = editorInputSource(app, tab, at, signal)
-  if (source?.kind === 'literal') return source.value
-  if (source === undefined) return undefined
-  const { values, query, current } = source
-  const peek = await values.peek(query, { signal })
-  if (!current() || !peek.available || !['REGION', 'ARRAY', 'STRING'].includes(peek.descriptor.typeId)) return undefined
-  const text = peek.descriptor.typeId === 'STRING'
-  const kind = text ? 'text' : peek.descriptor.typeId === 'REGION' ? 'regions' : 'json'
-  const info = peek.renditions.find((entry) => entry.kind === kind && entry.mime === (text ? 'text/plain' : 'application/json'))
-  if (!info) return undefined
+export async function readEditorRegions(
+  app: AppState,
+  tab: Tab,
+  at: EditorInputAddress,
+  signal: AbortSignal,
+): Promise<Json | undefined> {
+  const source = editorInputSource(app, tab, at, signal);
+  if (source?.kind === "literal") return source.value;
+  if (source === undefined) return undefined;
+  const { values, query, current } = source;
+  const peek = await values.peek(query, { signal });
+  if (
+    !current() ||
+    !peek.available ||
+    !["REGION", "ARRAY", "STRING"].includes(peek.descriptor.typeId)
+  )
+    return undefined;
+  const text = peek.descriptor.typeId === "STRING";
+  const kind = text
+    ? "text"
+    : peek.descriptor.typeId === "REGION"
+      ? "regions"
+      : "json";
+  const info = peek.renditions.find(
+    (entry) =>
+      entry.kind === kind &&
+      entry.mime === (text ? "text/plain" : "application/json"),
+  );
+  if (!info) return undefined;
   return values.read(query, peek.descriptor, async () => {
-    const result = await values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
-      ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
-    if (!current() || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint) return undefined
-    const decoded = new TextDecoder().decode(result.bytes)
-    const value = text ? decoded : JSON.parse(decoded) as Json
-    return peek.descriptor.typeId !== 'REGION' || editableRegions(value) !== undefined ? value : undefined
-  })
+    const result = await values.rendition(query, info.kind, {
+      signal,
+      descriptor: peek.descriptor,
+      ...(info.version === undefined ? {} : { rendererVersion: info.version }),
+    });
+    if (
+      !current() ||
+      !result.available ||
+      result.mime !== info.mime ||
+      result.fingerprint !== peek.descriptor.fingerprint
+    )
+      return undefined;
+    const decoded = new TextDecoder().decode(result.bytes);
+    const value = text ? decoded : (JSON.parse(decoded) as Json);
+    return peek.descriptor.typeId !== "REGION" ||
+      editableRegions(value) !== undefined
+      ? value
+      : undefined;
+  });
 }
 
 /** A matching run's incoming pixels, not the editor node's cropped result. */
-export async function openEditorPicture(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<MediaPictureSource | undefined> {
-  const execution = app.executionForTab(tab)
-  if (!execution?.artifact) return undefined
-  const scope = execution.artifact.scope
-  const source = editorInputSource(app, tab, at, signal, () => app.compileTab(tab, scope))
-  if (source?.kind !== 'producer') return undefined
-  const { values, query, current } = source
-  const peek = await values.peek(query, { signal })
-  if (!current() || !peek.available || !['IMAGE', 'MASK', 'VIDEO'].includes(peek.descriptor.typeId)) return undefined
-  const video = peek.descriptor.typeId === 'VIDEO'
-  const facts = video ? videoTiming(peek.descriptor.meta) : undefined
-  const frameInfo = peek.renditions.find((entry) => entry.kind === 'frame' && entry.parameters?.includes('frame') && entry.mime === 'image/png')
-  const playable = peek.renditions.find((entry) => entry.kind === 'preview' && entry.mime === 'video/mp4')
+export async function openEditorPicture(
+  app: AppState,
+  tab: Tab,
+  at: EditorInputAddress,
+  signal: AbortSignal,
+): Promise<MediaPictureSource | undefined> {
+  const execution = app.executionForTab(tab);
+  if (!execution?.artifact) return undefined;
+  const scope = execution.artifact.scope;
+  const source = editorInputSource(app, tab, at, signal, () =>
+    app.compileTab(tab, scope),
+  );
+  if (source?.kind !== "producer") return undefined;
+  const { values, query, current } = source;
+  const peek = await values.peek(query, { signal });
+  if (
+    !current() ||
+    !peek.available ||
+    !["IMAGE", "MASK", "VIDEO"].includes(peek.descriptor.typeId)
+  )
+    return undefined;
+  const video = peek.descriptor.typeId === "VIDEO";
+  const facts = video ? videoTiming(peek.descriptor.meta) : undefined;
+  const frameInfo = peek.renditions.find(
+    (entry) =>
+      entry.kind === "frame" &&
+      entry.parameters?.includes("frame") &&
+      entry.mime === "image/png",
+  );
+  const playable = peek.renditions.find(
+    (entry) => entry.kind === "preview" && entry.mime === "video/mp4",
+  );
   if (video && playable && facts?.fps && facts.duration) {
-    const { fps, duration } = facts
+    const { fps, duration } = facts;
     const picture = await values.read(query, peek.descriptor, async () => {
-      const result = await values.rendition(query, playable.kind, { signal, descriptor: peek.descriptor,
-        ...(playable.version === undefined ? {} : { rendererVersion: playable.version }) })
-      if (!current() || !result.available || result.mime !== playable.mime || result.fingerprint !== peek.descriptor.fingerprint
-        || result.bytes.byteLength > Math.min(playable.limits?.['maxBytes'] ?? Infinity, 32 * 1024 * 1024)) return undefined
-      const src = URL.createObjectURL(new Blob([result.bytes], { type: result.mime }))
-      let retained = false
+      const result = await values.rendition(query, playable.kind, {
+        signal,
+        descriptor: peek.descriptor,
+        ...(playable.version === undefined
+          ? {}
+          : { rendererVersion: playable.version }),
+      });
+      if (
+        !current() ||
+        !result.available ||
+        result.mime !== playable.mime ||
+        result.fingerprint !== peek.descriptor.fingerprint ||
+        result.bytes.byteLength >
+          Math.min(playable.limits?.["maxBytes"] ?? Infinity, 32 * 1024 * 1024)
+      )
+        return undefined;
+      const src = URL.createObjectURL(
+        new Blob([result.bytes], { type: result.mime }),
+      );
+      let retained = false;
       try {
-        const decoded = await inspectBoardMediaMetadata(src, result.mime, signal)
+        const decoded = await inspectMediaMetadata(src, result.mime, signal);
         // A bounded rendition must cover the incoming timeline, not only its first window.
-        if (!current() || !decoded.width || !decoded.height || decoded.duration === undefined
-          || Math.abs(decoded.duration - duration) > Math.min(0.001, 0.25 / fps)) return undefined
-        const width = facts.width ?? decoded.width, height = facts.height ?? decoded.height
-        retained = true
-        signal.addEventListener('abort', () => URL.revokeObjectURL(src), { once: true })
-        return { src, video: true, sourceFps: fps, duration, count: facts.frameCount,
-          inspection: { ...facts, index: 0, count: 1, canSelectFrame: frameInfo !== undefined,
+        if (
+          !current() ||
+          !decoded.width ||
+          !decoded.height ||
+          decoded.duration === undefined ||
+          Math.abs(decoded.duration - duration) > Math.min(0.001, 0.25 / fps)
+        )
+          return undefined;
+        const width = facts.width ?? decoded.width,
+          height = facts.height ?? decoded.height;
+        retained = true;
+        signal.addEventListener("abort", () => URL.revokeObjectURL(src), {
+          once: true,
+        });
+        return {
+          src,
+          video: true,
+          sourceFps: fps,
+          duration,
+          count: facts.frameCount,
+          inspection: {
+            ...facts,
+            index: 0,
+            count: 1,
+            canSelectFrame: frameInfo !== undefined,
             request: async (kind, options) => {
-              if (!current() || kind !== 'frame' || frameInfo === undefined) return {
-                available: false as const, status: 406, reason: 'unadvertised-rendition', error: 'Incoming frame is unavailable',
-              }
-              const result = await values.rendition(query, 'frame', { ...options, descriptor: peek.descriptor,
-                ...(frameInfo.version === undefined ? {} : { rendererVersion: frameInfo.version }) })
-              if (!current() || result.available && result.fingerprint !== peek.descriptor.fingerprint) return {
-                available: false as const, status: 409, reason: 'stale-value', error: 'Incoming frame is out of date',
-              }
-              return result
+              if (!current() || kind !== "frame" || frameInfo === undefined)
+                return {
+                  available: false as const,
+                  status: 406,
+                  reason: "unadvertised-rendition",
+                  error: "Incoming frame is unavailable",
+                };
+              const result = await values.rendition(query, "frame", {
+                ...options,
+                descriptor: peek.descriptor,
+                ...(frameInfo.version === undefined
+                  ? {}
+                  : { rendererVersion: frameInfo.version }),
+              });
+              if (
+                !current() ||
+                (result.available &&
+                  result.fingerprint !== peek.descriptor.fingerprint)
+              )
+                return {
+                  available: false as const,
+                  status: 409,
+                  reason: "stale-value",
+                  error: "Incoming frame is out of date",
+                };
+              return result;
             },
-            select: async () => { throw new Error('An editor has one incoming video') } },
-          media: { width, height, box: { x: 0, y: 0, width: decoded.width, height: decoded.height },
-            frames: undefined, fps } } satisfies MediaPictureSource
+            select: async () => {
+              throw new Error("An editor has one incoming video");
+            },
+          },
+          media: {
+            width,
+            height,
+            box: { x: 0, y: 0, width: decoded.width, height: decoded.height },
+            frames: undefined,
+            fps,
+          },
+        } satisfies MediaPictureSource;
       } finally {
-        if (!retained) URL.revokeObjectURL(src)
+        if (!retained) URL.revokeObjectURL(src);
       }
-    })
-    if (!current()) return undefined
-    if (picture) return picture
+    });
+    if (!current()) return undefined;
+    if (picture) return picture;
   }
-  const info = peek.renditions.find((entry) => entry.kind === (video ? 'frame' : 'png') && entry.mime === 'image/png')
-  if (!info) return undefined
+  const info = peek.renditions.find(
+    (entry) =>
+      entry.kind === (video ? "frame" : "png") && entry.mime === "image/png",
+  );
+  if (!info) return undefined;
   const picture = await values.read(query, peek.descriptor, async () => {
-    const result = await values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
-      ...(video ? { frame: 0 } : info.parameters?.includes('batch') ? { batch: 0 } : {}),
-      ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
-    if (!current() || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint
-      || result.bytes.byteLength > 64 * 1024 * 1024) return undefined
-    const blob = new Blob([result.bytes], { type: result.mime })
-    const bitmap = await createImageBitmap(blob)
+    const result = await values.rendition(query, info.kind, {
+      signal,
+      descriptor: peek.descriptor,
+      ...(video
+        ? { frame: 0 }
+        : info.parameters?.includes("batch")
+          ? { batch: 0 }
+          : {}),
+      ...(info.version === undefined ? {} : { rendererVersion: info.version }),
+    });
+    if (
+      !current() ||
+      !result.available ||
+      result.mime !== info.mime ||
+      result.fingerprint !== peek.descriptor.fingerprint ||
+      result.bytes.byteLength > 64 * 1024 * 1024
+    )
+      return undefined;
+    const blob = new Blob([result.bytes], { type: result.mime });
+    const bitmap = await createImageBitmap(blob);
     try {
-      if (!current()) return undefined
-      const width = facts?.width ?? bitmap.width, height = facts?.height ?? bitmap.height
-      return { blob, media: { width, height,
-        box: { x: 0, y: 0, width: bitmap.width, height: bitmap.height }, frames: undefined, fps: undefined } }
+      if (!current()) return undefined;
+      const width = facts?.width ?? bitmap.width,
+        height = facts?.height ?? bitmap.height;
+      return {
+        blob,
+        media: {
+          width,
+          height,
+          box: { x: 0, y: 0, width: bitmap.width, height: bitmap.height },
+          frames: undefined,
+          fps: undefined,
+        },
+      };
     } finally {
-      bitmap.close()
+      bitmap.close();
     }
-  })
-  if (!current() || !picture) return undefined
-  const src = URL.createObjectURL(picture.blob)
-  signal.addEventListener('abort', () => URL.revokeObjectURL(src), { once: true })
-  return { src, video, still: true, media: picture.media }
+  });
+  if (!current() || !picture) return undefined;
+  const src = URL.createObjectURL(picture.blob);
+  signal.addEventListener("abort", () => URL.revokeObjectURL(src), {
+    once: true,
+  });
+  return { src, video, still: true, media: picture.media };
 }
