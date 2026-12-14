@@ -272,10 +272,8 @@ function source(projects: readonly LibraryProject[]): ProjectsSource {
     projectRemoval: async (project) => ({
       project,
       workflows: 0,
-      boards: 0,
       history: 0,
       runs: 0,
-      sessions: 0,
       folders: [],
       folderRevision: 1,
       projectFoldersRevision: 1,
@@ -3292,19 +3290,7 @@ it("removes a project permanently, selects the next one and offers no Restore", 
     ...(await installations()),
     engine: "ready",
   });
-  const [boards, setBoards] = createSignal(1);
-  render(
-    () => (
-      <ProjectsView
-        shell={{
-          ...shell(),
-          unsavedBoards: (id) => (id === "p-valley" ? boards() : 0),
-        }}
-        source={data}
-      />
-    ),
-    document.body,
-  );
+  render(() => <ProjectsView shell={shell()} source={data} />, document.body);
   await settle();
   expect(rows()).toEqual([
     "Film grain testsOpened 2 hours ago",
@@ -3342,10 +3328,8 @@ it("removes a project permanently, selects the next one and offers no Restore", 
   data.projectRemoval = async (project) => ({
     project,
     workflows: 12,
-    boards: 2,
     history: 340,
     runs: 2,
-    sessions: 1,
     folderRevision: 3,
     projectFoldersRevision: 8,
     folders: [
@@ -3390,13 +3374,8 @@ it("removes a project permanently, selects the next one and offers no Restore", 
   };
   await openDelete();
   expect(document.querySelector("dialog")?.textContent).toContain(
-    "2 runs and 1 board session are in progress. They are stopped.",
+    "2 runs are in progress. They are stopped.",
   );
-  expect(document.querySelector("dialog")?.textContent).toContain("Boards2");
-  expect(document.querySelector("dialog")?.textContent).toContain(
-    "1 workflow and 1 board have unsaved changes. They are discarded.",
-  );
-  setBoards(0);
   expect(document.querySelector("dialog")?.textContent).toContain(
     "1 workflow has unsaved changes. They are discarded.",
   );

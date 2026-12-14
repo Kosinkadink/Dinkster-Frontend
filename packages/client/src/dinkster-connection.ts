@@ -2506,10 +2506,8 @@ export interface FolderRemovalPreview {
 export interface ProjectRemoval {
   readonly project: LibraryProject;
   readonly workflows: number;
-  readonly boards: number;
   readonly history: number;
   readonly runs: number;
-  readonly sessions: number;
   readonly folders: readonly FolderRemovalPreview[];
   readonly folderRevision: number;
   readonly projectFoldersRevision: number;
@@ -8756,10 +8754,8 @@ export class DinksterConnection {
       project.deleted ||
       ![
         "workflows",
-        "boards",
         "history",
         "runs",
-        "sessions",
         "folderRevision",
         "projectFoldersRevision",
       ].every(

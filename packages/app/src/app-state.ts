@@ -26,7 +26,6 @@ import { answerListCountValueEdits } from "./list-count-offers.js";
 import { shapePairEdit } from "./shape-pair-edit.js";
 import { regionsSwitchEdit } from "./regions-edit.js";
 import {
-  DUPLICATE_BOARD_NAME,
   DUPLICATE_WORKFLOW_NAME,
   lowestFreeName,
   savedDocumentNames,
@@ -66,12 +65,6 @@ import Workflow from "lucide-solid/icons/workflow";
 import { isPageTab, type PageTab } from "./page-tabs.js";
 import type { PaletteEntry } from "./NodePalette.js";
 import {
-  BOARD_MAX_NAME,
-  BOARD_MAX_EXTENT,
-  BOARD_MIN_SIDE,
-  type BoardCardSource,
-  type ViewBookmark,
-  type BoardRect,
   isDinksterRegionEntry,
   type DinksterGraphWire,
   CORE_VIRTUAL_NODE_KINDS,
@@ -84,7 +77,6 @@ import {
   asPortId,
   asPromptId,
   uuidv4,
-  boardMediaKindOf,
   canonicalJson,
   canonicalTypeIdOf,
   formatDate,
@@ -138,7 +130,6 @@ import {
   emptyGates,
   environmentDrift,
   executionKey,
-  exposedKey,
   ExtensionHost,
   type ExtensionHostOptions,
   type ExtensionEditorKind,
@@ -534,21 +525,7 @@ import {
   stableActorId,
   type CollabTransport,
 } from "./collab.js";
-import {
-  BoardWorkspace,
-  boardTakeValues,
-  type BoardEntry,
-  type BoardRecovery,
-} from "./board-workspace.js";
-import { boardSectionCards } from "./board-section.js";
-import { inspectBoardMediaMetadata } from "./board-media.js";
-import { buildParamRows } from "./app-view-rows.js";
-import { installBoardPages } from "./BoardPage.js";
-import {
-  PresenceChannel,
-  type LocalPresence,
-  type PresenceRect,
-} from "./collab-presence.js";
+import { PresenceChannel } from "./collab-presence.js";
 import {
   connectSharedWorkerSession,
   type SharedWorkerPortFactory,
@@ -1585,11 +1562,6 @@ interface ComparisonCompileEntry<Result> {
   readonly result: Result;
 }
 
-interface BoardAdvancementPlan {
-  readonly apply: () => void;
-  readonly dispose: () => void;
-}
-
 type AdvancementInputLocation = {
   readonly graphId: string;
   readonly nodeId: string;
@@ -2210,8 +2182,6 @@ export interface Tab {
     readonly backend: Backend;
     readonly registry: SchemaRegistry | undefined;
   };
-  /** A private card editor follows its Board backend and runs, never an open source tab. */
-  readonly boardCard?: { readonly entry: BoardEntry; readonly cardId: string };
   /** Canvas ownership handoff when Open as copy replaces a frozen tab. */
   readonly replacesFrozenTabId?: string;
 }
@@ -2821,16 +2791,6 @@ function tabViewStateForDocument(
 interface PersistedTabs {
   readonly v: 1;
   readonly active: string;
-  readonly boards?: readonly {
-    readonly id: string;
-    readonly revision: number;
-    readonly snapshot?: unknown;
-  }[];
-  readonly boardLayout?: {
-    readonly revision: number;
-    readonly order: readonly string[];
-    readonly active: string;
-  };
   readonly workspaceRevision?: number;
   readonly workspaceOperationWatermarks?: Readonly<Record<string, number>>;
   readonly documentCandidateStages?: Readonly<Record<string, string>>;
@@ -2865,25 +2825,6 @@ function parsePersistedTabs(raw: string | null): PersistedTabs | undefined {
     return {
       v: 1,
       active: typeof parsed.active === "string" ? parsed.active : "",
-      ...(Array.isArray(parsed.boards)
-        ? {
-            boards: parsed.boards.filter(
-              (board) =>
-                board !== null &&
-                typeof board === "object" &&
-                typeof board.id === "string" &&
-                Number.isSafeInteger(board.revision) &&
-                board.revision >= 0,
-            ),
-          }
-        : {}),
-      ...(parsed.boardLayout &&
-      Number.isSafeInteger(parsed.boardLayout.revision) &&
-      Array.isArray(parsed.boardLayout.order) &&
-      parsed.boardLayout.order.every((id) => typeof id === "string") &&
-      typeof parsed.boardLayout.active === "string"
-        ? { boardLayout: parsed.boardLayout }
-        : {}),
       ...(Number.isSafeInteger(parsed.workspaceRevision) &&
       parsed.workspaceRevision! >= 0
         ? { workspaceRevision: parsed.workspaceRevision }
@@ -3065,22 +3006,6 @@ function mergePersistedTabs(
         workspace = state;
     }
   if (!workspace) return undefined;
-  const boards = new Map<
-    string,
-    NonNullable<PersistedTabs["boards"]>[number]
-  >();
-  let boardLayout: PersistedTabs["boardLayout"];
-  for (const state of states) {
-    for (const board of state.boards ?? []) {
-      if (board.revision >= (boards.get(board.id)?.revision ?? -1))
-        boards.set(board.id, board);
-    }
-    if (
-      state.boardLayout &&
-      state.boardLayout.revision >= (boardLayout?.revision ?? -1)
-    )
-      boardLayout = state.boardLayout;
-  }
   const documents = new Map<string, PersistedTabs["tabs"][number]>();
   const committedDocumentRevisions = new Map<string, number>();
   const pendingDocumentRevisions = new Map<string, number>();
@@ -3184,8 +3109,6 @@ function mergePersistedTabs(
   }
   return {
     ...workspace,
-    ...(boards.size === 0 ? {} : { boards: [...boards.values()] }),
-    ...(boardLayout === undefined ? {} : { boardLayout }),
     ...(Object.keys(documentCandidateStages).length > 0
       ? { documentCandidateStages }
       : {}),
@@ -4683,47 +4606,7 @@ export class AppState {
   readonly tabs: Signal<readonly Tab[]> = createSignal<readonly Tab[]>([]);
   readonly activeTabId: Signal<string> = createSignal("");
   readonly pages: ReturnType<typeof createAppPageTabs>;
-  readonly boards: BoardWorkspace;
   readonly recentDocuments = new RecentDocuments();
-  readonly boardCardSubmissions = createSignal<
-    ReadonlyMap<
-      string,
-      {
-        readonly controller: AbortController;
-        readonly entry: BoardEntry;
-        readonly places?: readonly BoardRect[];
-      }
-    >
-  >(new Map());
-  private readonly uninstallBoardPages: () => void;
-  readonly boardResultErrors = createSignal<ReadonlyMap<BoardEntry, string>>(
-    new Map(),
-  );
-  readonly boardSectionRuns = createSignal<
-    ReadonlyMap<
-      string,
-      {
-        readonly entry: BoardEntry;
-        readonly controller: AbortController;
-        readonly cards: readonly string[];
-        readonly index: number;
-      }
-    >
-  >(new Map());
-  readonly boardSectionCardStatus = createSignal<ReadonlyMap<string, string>>(
-    new Map(),
-  );
-  private readonly boardResultDeliveries = new Map<
-    string,
-    {
-      readonly entry: BoardEntry;
-      readonly execution: ExecutionState;
-      readonly generation: number;
-      readonly abort: AbortController;
-      pending: boolean;
-    }
-  >();
-  private readonly unsubscribeBoardResults: () => void;
   /** Never serialized: identifies the first-party GLSL source editor session. */
   readonly glslEditorTarget: Signal<GlslEditorTarget | undefined> =
     createSignal<GlslEditorTarget | undefined>(undefined);
@@ -5080,16 +4963,6 @@ export class AppState {
   /** This browser's durable collab identity (joint actorId pin; collab.ts). */
   collabActorId: string;
   readonly collabTransport: CollabTransport;
-  private readonly boardWorkflowSources = new WeakMap<
-    DocumentSession,
-    { readonly source: BoardCardSource; readonly baseUrl: string }
-  >();
-  private boardWorkflowLocation:
-    | { readonly tab: Tab; readonly view: PresenceRect }
-    | undefined;
-  readonly boardWorkflowJump = createSignal<
-    { readonly tab: Tab; readonly view: ViewBookmark } | undefined
-  >(undefined);
   /**
    * Single-flight keys for in-progress collab operations (`share:<tabId>`,
    * `join:<sessionId>`): a second identical request while the first's awaits
@@ -5263,27 +5136,6 @@ export class AppState {
     ]);
     this.collabTransport = options?.collabTransport ?? httpCollabTransport();
     this.collabActorId = stableActorId();
-    const boardProject = activeProjectId();
-    this.boards = new BoardWorkspace({
-      transport: this.collabTransport,
-      actorId: this.collabActorId,
-      project: boardProject,
-      backend: () => this.collabBackend()?.baseUrl,
-      mediaConnection: (baseUrl) =>
-        activeProjectId() === boardProject
-          ? this.backends.get().find((backend) => backend.baseUrl === baseUrl)
-              ?.connection
-          : undefined,
-      uploadLimits: (baseUrl) =>
-        this.backends
-          .get()
-          .find((backend) => backend.baseUrl === baseUrl)
-          ?.registry.get()?.uploadLimits,
-      onConflict: (id, message) =>
-        this.reportProblems(id, [
-          diag("warning", "collab", "board.session.conflict", message),
-        ]),
-    });
     this.workspaceEvents =
       options?.workspaceEvents ??
       (typeof globalThis.SharedWorker === "function" &&
@@ -5313,22 +5165,6 @@ export class AppState {
     );
     this.editorSplits = new EditorSplitStore(this.settings);
     this.pages = createAppPageTabs(this);
-    this.uninstallBoardPages = installBoardPages(this);
-    this.boards.libraryChanged.subscribe(() => this.rememberActiveDocument());
-    const resultSubscriptions = [
-      this.store.executions,
-      this.boards.entries,
-      this.backendsTick,
-    ].map((signal) => signal.subscribe(() => this.deliverBoardResults()));
-    resultSubscriptions.push(
-      this.boards.entries.subscribe(() => this.refreshBoardWorkflowPresence()),
-    );
-    this.unsubscribeBoardResults = () => {
-      for (const unsubscribe of resultSubscriptions) unsubscribe();
-      for (const delivery of this.boardResultDeliveries.values())
-        delivery.abort.abort();
-      this.boardResultDeliveries.clear();
-    };
     // Stale-modal guard (see modalPanel above): registry churn that removes
     // the open modal's panel - or moves it off 'modal' - closes the modal
     // state itself, so a later re-register can never resurrect the dialog.
@@ -6058,54 +5894,6 @@ export class AppState {
         ),
       ]);
     }
-    for (const board of persisted?.boards ?? []) {
-      this.boardRecovery.set(board.id, board);
-      if (board.snapshot !== undefined) {
-        const entry = this.boards.restoreRecovery(board.snapshot);
-        if (entry) {
-          this.pages.open(`board:${entry.id}`, undefined, false);
-          const interrupted = (board.snapshot as Partial<BoardRecovery>)
-            .interruptedImports;
-          if (
-            Array.isArray(interrupted) &&
-            interrupted.every((name) => typeof name === "string")
-          ) {
-            this.showTransientStatus(
-              "File import did not finish",
-              {
-                tone: "info",
-                detailBelow: true,
-                detail: `The page reloaded before ${interrupted.join(", ")} was added to ${entry.title}. Import again.`,
-              },
-              "interrupted-board-imports",
-            );
-            this.boardRecovery.set(board.id, {
-              id: board.id,
-              revision: board.revision + 1,
-              snapshot: this.boards
-                .recovery()
-                .find((snapshot) => snapshot.document.lineage === board.id),
-            });
-          }
-        }
-      }
-    }
-    this.lastBoardRecovery = new Map(
-      this.boards
-        .recovery()
-        .map((snapshot) => [snapshot.document.lineage, snapshot]),
-    );
-    this.boardRecoveryLayout = persisted?.boardLayout;
-    if (persisted?.boardLayout) {
-      const order = persisted.boardLayout.order;
-      const all = this.pages.tabs();
-      this.pages.setTabs([
-        ...order.flatMap((id) => all.find((tab) => tab.id === id) ?? []),
-        ...all.filter((tab) => !order.includes(tab.id)),
-      ]);
-      if (all.some((tab) => tab.id === persisted.boardLayout!.active))
-        this.activeTabId.set(persisted.boardLayout.active);
-    }
     // Seed tabs open before schemas arrive; defer schema-dependent processing.
     for (const tab of tabs) {
       this.schemaDiagnosticsPending.add(tab.id);
@@ -6160,8 +5948,6 @@ export class AppState {
       this.rememberActiveDocument();
       this.workflowOpenIntent += 1;
       this.cancelPendingDocumentOpen?.();
-      this.boardWorkflowJump.set(undefined);
-      this.clearBoardWorkflowPresence();
       this.selectExtensionWorld();
       const glslTarget = this.glslEditorTarget.get();
       if (glslTarget && glslTarget.tabId !== activeId) {
@@ -6178,16 +5964,9 @@ export class AppState {
       this.syncWorkspaceTabs();
     });
     this.watchTabDocuments();
-    const stopBoardRecovery = this.boards.changed.subscribe(() =>
+    this.unsubscribePageRecovery = this.pages.changed.subscribe(() =>
       this.schedulePersistTabs(),
     );
-    const stopPageRecovery = this.pages.changed.subscribe(() =>
-      this.schedulePersistTabs(),
-    );
-    this.unsubscribeBoardRecovery = () => {
-      stopBoardRecovery();
-      stopPageRecovery();
-    };
     this.schedulePersistTabs(); // seed/restored state lands in storage too
     // The debounce is lossy at teardown: an edit made within 400ms of the
     // page going away would never reach storage. pagehide is the last
@@ -6268,12 +6047,9 @@ export class AppState {
     this.projectNeedsChecks.clear();
     this.flushPersistTabs(true);
     this.unsubscribeRecoveryChanges();
-    this.unsubscribeBoardRecovery();
-    this.unsubscribeBoardResults();
+    this.unsubscribePageRecovery();
     this.unsubscribeRequestFailures();
-    this.uninstallBoardPages();
     for (const key of this.advancementPlans.keys()) this.dropAdvancement(key);
-    this.boards.dispose();
     for (const projects of this.modelDownloadControllers.values())
       for (const controller of projects.values()) controller.dispose();
     this.modelDownloadControllers.clear();
@@ -6295,10 +6071,6 @@ export class AppState {
     this.selectionScopesWorker.dispose();
     this.unsubscribePackLocale();
     this.unsubscribeAppView();
-    for (const submission of this.boardCardSubmissions.get().values())
-      submission.controller.abort();
-    for (const run of this.boardSectionRuns.get().values())
-      run.controller.abort();
     for (const controller of this.submissionWorlds.keys()) controller.abort();
     this.submissionWorlds.clear();
     for (const worlds of this.extensionWorlds.values())
@@ -6405,7 +6177,6 @@ export class AppState {
             void this.reconnectWorkspaceAuthority(error);
         },
       );
-      await this.boards.connectNameAuthority(opened.connection);
       this.syncWorkspaceTabs();
       for (const operation of loadWorkspaceOperations()) {
         if (
@@ -6790,7 +6561,6 @@ export class AppState {
   private disableWorkspaceAuthority(keepLocalTabs: boolean): void {
     if (!this.workspaceAuthorityEnabled) return;
     this.workspaceAuthorityEnabled = false;
-    void this.boards.connectNameAuthority(undefined);
     this.workspaceAuthorityGeneration += 1;
     this.unsubscribeWorkspaceTabs?.();
     this.unsubscribeWorkspaceTabs = undefined;
@@ -8588,57 +8358,7 @@ export class AppState {
   }
 
   private readonly tabViewFlushers = new Set<() => void>();
-  private readonly boardRecovery = new Map<
-    string,
-    NonNullable<PersistedTabs["boards"]>[number]
-  >();
-  private lastBoardRecovery = new Map<string, BoardRecovery>();
-  private boardRecoveryLayout: PersistedTabs["boardLayout"];
-  private readonly unsubscribeBoardRecovery: () => void;
-
-  private captureBoardRecovery(): void {
-    const current = new Map(
-      this.boards
-        .recovery()
-        .map((snapshot) => [snapshot.document.lineage, snapshot]),
-    );
-    const revision = Math.max(
-      Date.now(),
-      ...[...this.boardRecovery.values()].map((board) => board.revision + 1),
-      (this.boardRecoveryLayout?.revision ?? 0) + 1,
-    );
-    for (const [id, snapshot] of current) {
-      const previous = this.lastBoardRecovery.get(id);
-      if (
-        previous?.document !== snapshot.document ||
-        previous.title !== snapshot.title ||
-        previous.baseUrl !== snapshot.baseUrl ||
-        previous.saved?.record !== snapshot.saved?.record ||
-        previous.saved?.snapshot !== snapshot.saved?.snapshot ||
-        previous.viewport !== snapshot.viewport ||
-        JSON.stringify(previous.interruptedImports) !==
-          JSON.stringify(snapshot.interruptedImports)
-      )
-        this.boardRecovery.set(id, { id, revision, snapshot });
-    }
-    // A close must survive older window snapshots without reintroducing the Board.
-    for (const id of this.lastBoardRecovery.keys()) {
-      if (!current.has(id)) this.boardRecovery.set(id, { id, revision });
-    }
-    this.lastBoardRecovery = current;
-    if (this.boardRecovery.size > 0) {
-      const order = this.pages
-        .tabs()
-        .filter((tab) => !isPageTab(tab) || tab.pageId.startsWith("board:"))
-        .map((tab) => tab.id);
-      const active = this.activeTabId.get();
-      if (
-        this.boardRecoveryLayout?.active !== active ||
-        JSON.stringify(this.boardRecoveryLayout.order) !== JSON.stringify(order)
-      )
-        this.boardRecoveryLayout = { revision, order, active };
-    }
-  }
+  private readonly unsubscribePageRecovery: () => void;
 
   /** Mounted views must publish their pending camera state before storage flushes. */
   registerTabViewFlusher(flush: () => void): () => void {
@@ -8703,13 +8423,8 @@ export class AppState {
       if (!this.disposed) this.schedulePersistTabs();
       return;
     }
-    this.captureBoardRecovery();
     const state: PersistedTabs = {
       v: 1,
-      boards: [...this.boardRecovery.values()],
-      ...(this.boardRecoveryLayout === undefined
-        ? {}
-        : { boardLayout: this.boardRecoveryLayout }),
       active: this.workspaceAuthorityEnabled
         ? this.workspaceActiveBaseline
         : this.tabs.get().some((tab) => tab.id === this.activeTabId.get())
@@ -10343,15 +10058,6 @@ export class AppState {
    * connection; live tabs follow their target (default when unset or stale).
    */
   backendForTab(tab: Tab): Backend {
-    if (tab.boardCard) {
-      const backend = this.backends
-        .get()
-        .find(
-          (candidate) => candidate.baseUrl === tab.boardCard!.entry.baseUrl,
-        );
-      if (!backend) throw new Error("This Board's machine is unavailable");
-      return backend;
-    }
     const fallback = this.backends.get()[0]!;
     if (tab.execution)
       return this.backendFor(tab.execution.connection) ?? fallback;
@@ -12777,22 +12483,6 @@ export class AppState {
   }
 
   async renameTab(tabId: string, title: string): Promise<string | undefined> {
-    const board = this.boards.entries
-      .get()
-      .find((entry) => `page:board:${entry.id}` === tabId);
-    if (board) {
-      title = title.trim();
-      if (!title || title === board.name) return;
-      try {
-        await this.boards.rename(board.id, title);
-      } catch (error) {
-        return failureReason(error) === DUPLICATE_BOARD_NAME ||
-          (error instanceof Error && error.message === DUPLICATE_BOARD_NAME)
-          ? DUPLICATE_BOARD_NAME
-          : failureMessage(error, "The board could not be renamed.");
-      }
-      return;
-    }
     const tab = this.tabs.get().find((candidate) => candidate.id === tabId);
     title = title.trim();
     if (
@@ -13140,10 +12830,7 @@ export class AppState {
   }
 
   get exposureEnabled(): boolean {
-    return (
-      this.appViewEnabled ||
-      this.settings.get<boolean>("features.board.enabled")
-    );
+    return this.appViewEnabled;
   }
 
   private availableEditorKind(editorKind: string): string {
@@ -13224,35 +12911,6 @@ export class AppState {
     return commandGeometry(input);
   }
 
-  /** Editors read a card's private snapshot; their host commits overrides to the Board. */
-  createBoardCardEditorTab(
-    entry: BoardEntry,
-    cardId: string,
-    document: WorkflowDocument,
-  ): Tab {
-    const card = entry.session.doc.items[cardId];
-    if (
-      !this.boards.entries.get().includes(entry) ||
-      !card ||
-      (card.kind !== "workflow" && card.kind !== "blueprint")
-    )
-      throw new Error("Card is no longer on this Board");
-    const snapshot = {
-      ...document,
-      lineage: asLineageId(`board-card:${entry.id}:${cardId}`),
-    };
-    return this.makeTab(
-      snapshot,
-      card.name,
-      undefined,
-      GRAPH_EDITOR_KIND,
-      undefined,
-      undefined,
-      undefined,
-      { entry, cardId },
-    );
-  }
-
   private makeTab(
     document: WorkflowDocument,
     title: string,
@@ -13261,14 +12919,8 @@ export class AppState {
     store?: DocumentSession,
     initialRegistry?: SchemaRegistry,
     readOnlyDocument?: Tab["readOnlyDocument"],
-    boardCard?: Tab["boardCard"],
   ): Tab {
     const registry = (): SchemaRegistry | undefined => {
-      if (boardCard)
-        return this.backends
-          .get()
-          .find((backend) => backend.baseUrl === boardCard.entry.baseUrl)
-          ?.registry.get();
       // Frozen tabs resolve with their execution's compile-time registry; a
       // lineage lookup would hand them the LIVE tab's current schemas.
       if (execution) return this.registryForExecution(execution);
@@ -13296,13 +12948,11 @@ export class AppState {
       ),
     );
     return {
-      id: boardCard
-        ? `board-card:${uuidv4()}`
-        : execution
-          ? `frozen:${executionKey(execution)}`
-          : readOnlyDocument
-            ? `blueprint:${uuidv4()}`
-            : document.lineage,
+      id: execution
+        ? `frozen:${executionKey(execution)}`
+        : readOnlyDocument
+          ? `blueprint:${uuidv4()}`
+          : document.lineage,
       title,
       editorKind: this.availableEditorKind(editorKind),
       // A caller-provided store (shared session) replaces the local default.
@@ -13317,7 +12967,6 @@ export class AppState {
       instancePath: createSignal<readonly string[]>([]),
       ...(execution ? { execution } : {}),
       ...(readOnlyDocument ? { readOnlyDocument } : {}),
-      ...(boardCard ? { boardCard } : {}),
     };
   }
 
@@ -15518,250 +15167,6 @@ export class AppState {
     return await this.dispatchTo(tab, plan.invocation);
   }
 
-  publishBoardWorkflowPresence(tab: Tab, view: PresenceRect): void {
-    if (
-      this.disposed ||
-      this.activeTab() !== tab ||
-      tab.execution !== undefined
-    )
-      return;
-    this.boardWorkflowLocation = { tab, view };
-    this.refreshBoardWorkflowPresence();
-  }
-
-  clearBoardWorkflowPresence(): void {
-    this.boardWorkflowLocation = undefined;
-    this.refreshBoardWorkflowPresence();
-  }
-
-  private refreshBoardWorkflowPresence(): void {
-    const at = this.boardWorkflowLocation;
-    const tab = at?.tab;
-    const link = tab === undefined ? undefined : this.libraryLinks.get(tab.id);
-    const backend = tab === undefined ? undefined : this.backendForTab(tab);
-    const remembered =
-      tab === undefined ? undefined : this.boardWorkflowSources.get(tab.store);
-    const source =
-      tab === undefined
-        ? undefined
-        : link && link.connectionId === backend?.id
-          ? { kind: "library" as const, recordId: link.recordId }
-          : remembered?.baseUrl === backend?.baseUrl
-            ? remembered?.source
-            : undefined;
-    const path = tab === undefined ? undefined : viewInstancePath(tab);
-    const membership =
-      tab === undefined ? undefined : this.collabTabs.get().get(tab.id);
-    for (const entry of this.boards.entries.get()) {
-      const presence = entry.shared?.presence;
-      if (!presence) continue;
-      const local: LocalPresence =
-        tab &&
-        at &&
-        source &&
-        path &&
-        this.activeTab() === tab &&
-        this.tabs.get().includes(tab) &&
-        entry.baseUrl === backend?.baseUrl
-          ? {
-              graph: currentGraphId(tab),
-              cursor: undefined,
-              selection: [],
-              view: at.view,
-              identity: { kind: "human" },
-              workflow: {
-                source,
-                documentId: tab.store.doc.lineage,
-                graphStack: [...tab.graphStack.get()],
-                instancePath: [...path],
-                ...(membership?.baseUrl === entry.baseUrl
-                  ? { sessionId: membership.descriptor.sessionId }
-                  : {}),
-              },
-            }
-          : {
-              graph: entry.id,
-              cursor: undefined,
-              selection: [],
-              identity: { kind: "human" },
-            };
-      presence.setLocal(local);
-    }
-  }
-
-  async followBoardWorkflow(
-    entry: BoardEntry,
-    cardId: string,
-    actorId: string,
-  ): Promise<boolean> {
-    const card = entry.session.doc.items[cardId];
-    const backend = this.backends
-      .get()
-      .find(
-        (candidate) =>
-          candidate.protocol === "dinkster" &&
-          candidate.baseUrl === entry.baseUrl,
-      );
-    if (!backend || (card?.kind !== "workflow" && card?.kind !== "blueprint"))
-      return false;
-    const wanted = this.beginDocumentOpen();
-    const project = activeProjectId();
-    const ownsCard = () =>
-      activeProjectId() === project &&
-      this.backends.get().includes(backend) &&
-      this.boards.entries.get().includes(entry) &&
-      entry.session.doc.items[cardId] === card;
-    const current = () => wanted() && ownsCard();
-    const peer = entry.shared?.presence.remotes.get().get(actorId);
-    const location =
-      peer?.identity?.kind === "human" &&
-      jsonSameValue(
-        peer.workflow?.source as unknown as Json,
-        card.source as unknown as Json,
-      )
-        ? peer.workflow
-        : undefined;
-    try {
-      // The announcement is a destination hint, never permission to read it.
-      const document = await this.boards.loadCardDocument(
-        entry.id,
-        cardId,
-        current,
-      );
-      if (!current()) return false;
-      let tab = this.tabs
-        .get()
-        .find(
-          (candidate) =>
-            candidate.execution === undefined &&
-            candidate.store.doc.lineage === document.lineage,
-        );
-      if (tab) this.activeTabId.set(tab.id);
-      else {
-        if (location?.sessionId && location.documentId === document.lineage) {
-          const descriptor = await this.collabTransport.get(
-            entry.baseUrl,
-            location.sessionId,
-          );
-          if (!current()) return false;
-          if (
-            descriptor?.scope === COLLAB_SCOPE &&
-            (descriptor.documentKind ?? "workflow") === "workflow" &&
-            descriptor.documentId === document.lineage
-          ) {
-            await this.adoptCollabSession(
-              descriptor,
-              entry.baseUrl,
-              card.name,
-              { stillWanted: current },
-            );
-            tab = this.activeTab();
-          }
-        }
-        if (!tab) {
-          const opened =
-            card.source.kind === "library"
-              ? await this.openFromLibrary(
-                  card.source.recordId,
-                  backend.id,
-                  ownsCard,
-                )
-              : await this.openBoardBlueprint(entry, cardId);
-          if (!opened) return false;
-          tab = this.activeTab();
-        }
-      }
-      if (
-        !tab ||
-        this.activeTab() !== tab ||
-        !this.boards.entries.get().includes(entry) ||
-        entry.session.doc.items[cardId] !== card ||
-        activeProjectId() !== project ||
-        !this.backends.get().includes(backend)
-      )
-        return false;
-      this.setTabEditorKind(tab.id, GRAPH_EDITOR_KIND);
-      tab = this.activeTab()!;
-      this.boardWorkflowSources.set(tab.store, {
-        source: card.source,
-        baseUrl: entry.baseUrl,
-      });
-      this.refreshBoardWorkflowPresence();
-      if (location?.documentId === tab.store.doc.lineage && peer?.view) {
-        this.boardWorkflowJump.set({
-          tab,
-          view: {
-            graphStack: location.graphStack,
-            instancePath: location.instancePath,
-            view: {
-              x: peer.view.x,
-              y: peer.view.y,
-              width: peer.view.w,
-              height: peer.view.h,
-            },
-          },
-        });
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  async openBoardBlueprint(
-    entry: BoardEntry,
-    cardId: string,
-  ): Promise<boolean> {
-    const card = entry.session.doc.items[cardId];
-    const backend = this.backends
-      .get()
-      .find(
-        (candidate) =>
-          candidate.protocol === "dinkster" &&
-          candidate.baseUrl === entry.baseUrl,
-      );
-    if (
-      this.disposed ||
-      card?.kind !== "blueprint" ||
-      card.source.kind !== "pack" ||
-      !backend
-    )
-      return false;
-    const intent = this.beginDocumentOpen();
-    const project = activeProjectId();
-    const registry = backend.registry.get();
-    const current = () =>
-      intent() &&
-      activeProjectId() === project &&
-      this.backends.get().includes(backend) &&
-      this.boards.entries.get().includes(entry) &&
-      entry.session.doc.items[cardId] === card;
-    const document = await this.boards.loadCardDocument(
-      entry.id,
-      cardId,
-      current,
-    );
-    if (!current()) return false;
-    const tab = this.makeTab(
-      document,
-      card.name,
-      undefined,
-      GRAPH_EDITOR_KIND,
-      undefined,
-      registry,
-      { backend, registry },
-    );
-    this.boardWorkflowSources.set(tab.store, {
-      source: card.source,
-      baseUrl: entry.baseUrl,
-    });
-    batch(() => {
-      this.tabs.update((tabs) => [...tabs, tab]);
-      this.activeTabId.set(tab.id);
-    });
-    return true;
-  }
-
   /**
    * Open (or focus) the FROZEN view of an execution: a read-only tab over the
    * artifact's exact document snapshot. Foreign runs without an artifact
@@ -15923,23 +15328,11 @@ export class AppState {
   // -- Collaboration (shared sessions; docs/collaboration.md) ---------------
 
   /**
-   * Shared Boards use their owning backend, never a fallback server. Other
-   * tabs prefer their dinkster backend, else the first dinkster backend. The surface
+   * Tabs prefer their dinkster backend, else the first dinkster backend. The surface
    * is native-only (v1 servers have no session routes), so undefined means
    * "collaboration unavailable", which the panel says in words.
    */
   collabBackend(): Backend | undefined {
-    const board = this.boards.entries
-      .get()
-      .find((entry) => `page:board:${entry.id}` === this.activeTabId.get());
-    if (board)
-      return this.backends
-        .get()
-        .find(
-          (backend) =>
-            backend.baseUrl === board.baseUrl &&
-            backend.protocol === "dinkster",
-        );
     const active = this.activeTab();
     const preferred =
       active !== undefined ? this.backendForTab(active) : undefined;
@@ -15951,29 +15344,15 @@ export class AppState {
     return this.collabTabs.get().get(tabId);
   }
 
-  /** Joinable workflows and, when enabled, this project's Boards. */
-  async listCollabSessions(
-    kind?: "workflow" | "board",
-  ): Promise<readonly CollabSessionDescriptor[]> {
+  /** Joinable shared workflows on the collaboration backend. */
+  async listCollabSessions(): Promise<readonly CollabSessionDescriptor[]> {
     const backend = this.collabBackend();
     if (backend === undefined) return [];
-    if (kind === "workflow") {
-      return (
-        await this.collabTransport.list(backend.baseUrl, COLLAB_SCOPE)
-      ).filter(
-        (descriptor) => (descriptor.documentKind ?? "workflow") === "workflow",
-      );
-    }
-    if (kind === "board") {
-      return this.settings.get<boolean>("features.board.enabled")
-        ? this.boards.discover()
-        : [];
-    }
-    const [workflows, boards] = await Promise.all([
-      this.listCollabSessions("workflow"),
-      this.listCollabSessions("board"),
-    ]);
-    return [...workflows, ...boards];
+    return (
+      await this.collabTransport.list(backend.baseUrl, COLLAB_SCOPE)
+    ).filter(
+      (descriptor) => (descriptor.documentKind ?? "workflow") === "workflow",
+    );
   }
 
   /**
@@ -16041,25 +15420,7 @@ export class AppState {
    * Join a discovered session. A tab already joined to it is focused instead
    * of joined twice (one membership per session per app).
    */
-  async joinCollabSession(
-    sessionId: string,
-    documentKind: "workflow" | "board" = "workflow",
-  ): Promise<string | undefined> {
-    if (documentKind === "board") {
-      if (!this.settings.get<boolean>("features.board.enabled"))
-        return "Boards are disabled";
-      const currentOpen = this.beginDocumentOpen();
-      const stillWanted = () =>
-        currentOpen() && this.settings.get<boolean>("features.board.enabled");
-      try {
-        const entry = await this.boards.join(sessionId, stillWanted);
-        if (!stillWanted()) return "Board join was superseded";
-        this.pages.open(`board:${entry.id}`);
-        return undefined;
-      } catch (error) {
-        return failureMessage(error, "The board session could not be joined.");
-      }
-    }
+  async joinCollabSession(sessionId: string): Promise<string | undefined> {
     const existing = [...this.collabTabs.get().entries()].find(
       ([, s]) => s.descriptor.sessionId === sessionId,
     );
@@ -18149,20 +17510,7 @@ export class AppState {
         baseUrl: saved.baseUrl,
         title: tab!.title,
       });
-      return;
     }
-    const board = this.boards.entries
-      .get()
-      .find((entry) => `page:board:${entry.id}` === this.activeTabId.get());
-    const recordId =
-      board === undefined ? undefined : this.boards.savedRecordId(board.id);
-    if (board !== undefined && recordId !== undefined)
-      this.recentDocuments.remember({
-        kind: "board",
-        recordId,
-        baseUrl: board.baseUrl,
-        title: board.title,
-      });
   }
 
   async openRecentDocument(entry: RecentDocument): Promise<boolean> {
@@ -18179,24 +17527,7 @@ export class AppState {
       );
       return false;
     }
-    if (entry.kind === "workflow")
-      return this.openFromLibrary(entry.recordId, backend.id);
-    const current = this.beginDocumentOpen();
-    try {
-      const board = await this.boards.openSaved(
-        entry.recordId,
-        backend.baseUrl,
-        current,
-      );
-      return current() && this.pages.open(`board:${board.id}`) !== undefined;
-    } catch (error) {
-      if (current())
-        this.showTransientStatus(
-          failureMessage(error, "The board could not be opened."),
-          { tone: "error", persistent: true },
-        );
-      return false;
-    }
+    return this.openFromLibrary(entry.recordId, backend.id);
   }
 
   async importWorkflowDrop(
@@ -18401,7 +17732,6 @@ export class AppState {
     )
       this.markTabClean(tab.id);
     else this.markTabDirty(tab);
-    this.refreshBoardWorkflowPresence();
   }
 
   private async acknowledgeSavedWorkflow(
@@ -18445,14 +17775,6 @@ export class AppState {
       !this.libraryLinks.has(initial.id)
     )
       this.closeTab(initial.id);
-    const selectedBoardId = this.pages
-      .tabs()
-      .find(
-        (tab) =>
-          isPageTab(tab) &&
-          tab.pageId.startsWith("board:") &&
-          tab.id === this.activeTabId.get(),
-      )?.id;
     const selected = this.activeTab();
     let selectedId = selected?.id;
     for (const cached of this.tabs.get()) {
@@ -18465,7 +17787,7 @@ export class AppState {
         cached.store.revision === revision &&
         this.isTabDirty(cached.id) === dirty;
       if (cached !== selected && !dirty) {
-        if (selectedBoardId === undefined) this.closeTab(cached.id);
+        this.closeTab(cached.id);
         continue;
       }
       const link = this.libraryLinks.get(cached.id);
@@ -18552,11 +17874,6 @@ export class AppState {
     }
     if (this.disposed) return;
     if (
-      selectedBoardId !== undefined &&
-      this.pages.tabs().some((tab) => tab.id === selectedBoardId)
-    ) {
-      this.activeTabId.set(selectedBoardId);
-    } else if (
       selectedId === undefined ||
       !this.tabs.get().some((tab) => tab.id === selectedId)
     ) {
@@ -18607,16 +17924,7 @@ export class AppState {
    */
   libraryBackend(): Extract<Backend, { protocol: "dinkster" }> | undefined {
     const tab = this.activeTab();
-    const board = this.boards.entries
-      .get()
-      .find((entry) => `page:board:${entry.id}` === this.activeTabId.get());
-    const backend = board
-      ? this.backends
-          .get()
-          .find((candidate) => candidate.baseUrl === board.baseUrl)
-      : tab
-        ? this.backendForTab(tab)
-        : this.backends.get()[0];
+    const backend = tab ? this.backendForTab(tab) : this.backends.get()[0];
     return backend !== undefined && backend.protocol === "dinkster"
       ? backend
       : undefined;
@@ -21967,82 +21275,10 @@ export class AppState {
   }
 
   /** Completion targets the exact live document owner and preserves later input edits. */
-  private readonly advancementPlans = new Map<
-    string,
-    AdvancementPlan | BoardAdvancementPlan
-  >();
+  private readonly advancementPlans = new Map<string, AdvancementPlan>();
 
   private dropAdvancement(key: string): void {
-    const plan = this.advancementPlans.get(key);
     this.advancementPlans.delete(key);
-    if (plan && "dispose" in plan) plan.dispose();
-  }
-
-  private boardAdvancementPlan(
-    entry: BoardEntry,
-    cardId: string,
-    artifact: CompileArtifact,
-  ): BoardAdvancementPlan {
-    const card = entry.session.doc.items[cardId]!;
-    if (card.kind !== "workflow" && card.kind !== "blueprint")
-      throw new Error("Card is no longer available");
-    const registry = this.retainedRegistries.get(artifact)!;
-    const rows = buildParamRows(
-      artifact.snapshot,
-      documentResolver(artifact.snapshot, registry.resolve),
-    );
-    const steps = controllerAdvancementPlan(artifact.snapshot, artifact).map(
-      (step) => {
-        const row = rows.find(
-          (row) =>
-            row.kind === "live" &&
-            row.entry.graphId === step.graphId &&
-            row.entry.nodeId === step.nodeId &&
-            row.valueKey === step.inputId,
-        );
-        return row ? { ...step, inputId: row.entry.inputId } : step;
-      },
-    );
-    const invalid = new Set<AdvancementStep>();
-    let replaced = false;
-    const dispose = entry.session.document.subscribe((document) => {
-      const latest = document.items[cardId];
-      if (
-        !latest ||
-        latest.kind !== card.kind ||
-        !jsonSameValue(latest.source, card.source)
-      ) {
-        replaced = true;
-        return;
-      }
-      for (const step of steps) {
-        const key = exposedKey(step);
-        if (
-          !jsonSameValue(latest.values[key], card.values[key]) ||
-          latest.controllers?.[key] !== card.controllers?.[key]
-        )
-          invalid.add(step);
-      }
-    });
-    return {
-      dispose,
-      apply: () => {
-        dispose();
-        if (replaced || !this.boards.entries.get().includes(entry)) return;
-        const latest = entry.session.doc.items[cardId];
-        if (!latest || latest.kind !== card.kind) return;
-        const values = { ...latest.values };
-        for (const step of steps) {
-          if (invalid.has(step)) continue;
-          values[exposedKey(step)] = step.value;
-        }
-        if (!jsonSameValue(values, latest.values))
-          entry.session.dispatch({
-            command: "board.card.inputs",
-            params: { id: cardId, values },
-          });
-      },
-    };
   }
 
   /**
@@ -22271,7 +21507,7 @@ export class AppState {
   private installRun(
     ref: ExecutionRef,
     artifact: CompileArtifact,
-    plan: AdvancementPlan | BoardAdvancementPlan | undefined,
+    plan: AdvancementPlan | undefined,
     timestamp?: number,
     identity?: {
       readonly jobRef?: string;
@@ -22452,12 +21688,6 @@ export class AppState {
     const plan = this.advancementPlans.get(key);
     if (!plan) return;
     this.advancementPlans.delete(key);
-    if ("apply" in plan) {
-      if (this.settings.get<boolean>("features.seedController.enabled"))
-        plan.apply();
-      else plan.dispose();
-      return;
-    }
     // Disabling the controller mid-run suppresses in-flight plans too.
     if (!this.settings.get<boolean>("features.seedController.enabled")) return;
     const tab = this.liveTabContinuing(plan.session);
@@ -23001,1078 +22231,6 @@ export class AppState {
     }
   }
 
-  boardCardKey(entry: BoardEntry, cardId: string): string {
-    return JSON.stringify([entry.baseUrl, entry.id, cardId]);
-  }
-
-  /** Restore only a recorded compile, never a new interpretation of an older source. */
-  async restoreBoardCardRun(
-    entry: BoardEntry,
-    cardId: string,
-    run: HistoryRunRecord,
-    stillCurrent: () => boolean,
-  ): Promise<ExecutionRef | undefined> {
-    const backend = this.backends
-      .get()
-      .find((backend) => backend.baseUrl === entry.baseUrl);
-    const registry = backend?.registry.get();
-    const jobRef = run.jobRef ?? run.runId;
-    if (
-      !backend ||
-      !registry ||
-      !run.sourceDocument ||
-      run.scope !== LIBRARY_SCOPE ||
-      entry.session.doc.runs?.[jobRef]?.card !== cardId
-    )
-      return undefined;
-    const project = activeProjectId();
-    const principal = backend.connection.principalGeneration.get();
-    const current = () =>
-      !this.disposed &&
-      stillCurrent() &&
-      this.backends.get().includes(backend) &&
-      activeProjectId() === project &&
-      backend.connection.principalGeneration.get() === principal &&
-      backend.registry.get() === registry &&
-      this.boards.entries.get().includes(entry) &&
-      entry.session.doc.runs?.[jobRef]?.card === cardId;
-    const job = await backend.connection.fetchHistoryJob(run);
-    if (!job || !current()) return undefined;
-    const text = await backend.connection.fetchAssetText(run.sourceDocument);
-    if (text === undefined || !current()) return undefined;
-    const document: unknown = JSON.parse(text);
-    if (!workspaceRecord(document) || !workspaceRecord(document["ext"]))
-      return undefined;
-    const { ["dinkster.executionProof"]: proof, ...ext } = document["ext"];
-    if (!workspaceRecord(proof)) return undefined;
-    const snapshot = { ...document, ext };
-    const ref = { connection: backend.id, prompt: asPromptId(run.jobId) };
-    const registration = decodeWorkspaceRegistration(
-      {
-        ref,
-        artifact: {
-          ...proof,
-          snapshot,
-          connection: backend.id,
-          diagnostics: [],
-        },
-      },
-      (type) => this.virtualNodeSchema(type)?.virtual === true,
-    );
-    const origin = registration?.snapshot.ext?.["dinkster.boardCard"];
-    if (
-      !registration ||
-      registration.schemaHash !== registry.hash ||
-      !workspaceRecord(origin) ||
-      origin["board"] !== entry.id ||
-      origin["card"] !== cardId
-    )
-      return undefined;
-    const choices = new Map(
-      registration.choices.map((choice) => [
-        JSON.stringify([choice.graph, choice.selector]),
-        choice.candidate,
-      ]),
-    );
-    const compiled = compile({
-      document: registration.snapshot,
-      revision: registration.revision,
-      resolve: this.resolverWithVirtualNodes(registry.resolve),
-      scope: registration.scope,
-      connection: backend.id,
-      schemaHash: registry.hash,
-      listCountChoices: registration.artifact.listCountChoices ?? {},
-      candidateOverride: ({ graph, selector, candidates }) => {
-        const selected = choices.get(JSON.stringify([graph, selector]));
-        return selected !== undefined && candidates.includes(selected)
-          ? selected
-          : undefined;
-      },
-      pickCandidate: () => 0,
-      ...(registry.graphFeatures === undefined
-        ? {}
-        : { graphFeatures: registry.graphFeatures }),
-    });
-    if (
-      !compiled.ok ||
-      canonicalJson(persistedCompileProof(compiled.artifact)) !==
-        canonicalJson({ ...proof, connection: backend.id }) ||
-      !current()
-    )
-      return undefined;
-    // Local job ids belong to a client; never replace another client's retained execution.
-    const existing = this.store.get(ref);
-    if (existing && existing.jobRef !== jobRef) return undefined;
-    if (existing?.artifact) return ref;
-    const artifact = compiled.artifact;
-    this.retainedRegistries.set(artifact, registry);
-    this.recordedRunValues.set(artifact, backend.connection.historyValues(run));
-    batch(() => {
-      this.store.register(ref, artifact, run.submittedAt * 1000, {
-        jobRef,
-        sourceDocument: run.sourceDocument!,
-        ...(run.workflowName === undefined
-          ? {}
-          : { workflowName: run.workflowName }),
-      });
-      this.store.hydrateArtifacts(ref, job.artifacts ?? []);
-      if (
-        workspaceRecord(job.outputs) &&
-        Object.values(job.outputs).every(workspaceRecord)
-      )
-        this.store.hydrateOutputs(
-          ref,
-          job.outputs as ExecutionState["outputs"],
-        );
-      if (job.submittedBy) this.store.hydrateSubmittedBy(ref, job.submittedBy);
-      this.store.hydrateAutomaticValues(ref, automaticValuesOfJob(job));
-      this.store.apply({
-        kind: "nodeStates",
-        execution: ref,
-        timestamp: run.finishedAt * 1000,
-        nodes: nodeStatesFromDinksterJob(job),
-      });
-      this.store.apply(
-        run.state === "failed"
-          ? {
-              kind: "error",
-              execution: ref,
-              timestamp: run.finishedAt * 1000,
-              detail: {
-                exceptionType: run.error?.kind ?? "execution",
-                exceptionMessage: run.error?.message ?? "job failed",
-                traceback: [],
-              },
-            }
-          : {
-              kind: run.state,
-              execution: ref,
-              timestamp: run.finishedAt * 1000,
-            },
-      );
-    });
-    return ref;
-  }
-
-  executionsForBoardCard(
-    entry: BoardEntry,
-    cardId: string,
-  ): readonly ExecutionState[] {
-    const backend = this.backends
-      .get()
-      .find((backend) => backend.baseUrl === entry.baseUrl);
-    if (!backend) return [];
-    return [...this.store.executions.get().values()]
-      .filter((execution) => {
-        const origin = execution.artifact?.snapshot.ext?.["dinkster.boardCard"];
-        return (
-          execution.ref.connection === backend.id &&
-          workspaceRecord(origin) &&
-          origin["board"] === entry.id &&
-          origin["card"] === cardId
-        );
-      })
-      .sort((a, b) => b.queuedAt - a.queuedAt);
-  }
-
-  async stopBoardCard(entry: BoardEntry, cardId: string): Promise<void> {
-    this.boardCardSubmissions
-      .get()
-      .get(this.boardCardKey(entry, cardId))
-      ?.controller.abort("stop");
-    const active = this.executionsForBoardCard(entry, cardId).find(
-      (run) => run.status === "queued" || run.status === "running",
-    );
-    if (active) await this.cancelExecution(active.ref);
-  }
-
-  async stopBoardSection(entry: BoardEntry, sectionId: string): Promise<void> {
-    const run = this.boardSectionRuns
-      .get()
-      .get(this.boardCardKey(entry, sectionId));
-    if (!run) return;
-    run.controller.abort("stop");
-    for (const id of run.cards.slice(run.index))
-      this.boardSectionCardStatus.update(
-        (statuses) =>
-          new Map([...statuses, [this.boardCardKey(entry, id), "Cancelled"]]),
-      );
-    const card = run.cards[run.index];
-    if (card) await this.stopBoardCard(entry, card);
-  }
-
-  /** Run one dependency at a time so each consumer sees the newly delivered take. */
-  async queueBoardSection(
-    entry: BoardEntry,
-    sectionId: string,
-    all = false,
-  ): Promise<void> {
-    const key = this.boardCardKey(entry, sectionId);
-    if (this.boardSectionRuns.get().has(key)) return;
-    const { cards, dependencies } = boardSectionCards(
-      entry.session.doc,
-      sectionId,
-    );
-    if (
-      cards.some(
-        (card) =>
-          this.boardCardSubmissions
-            .get()
-            .has(this.boardCardKey(entry, card.id)) ||
-          this.executionsForBoardCard(entry, card.id).some(
-            (run) => run.status === "queued" || run.status === "running",
-          ) ||
-          [...this.boardSectionRuns.get().values()].some(
-            (run) => run.entry === entry && run.cards.includes(card.id),
-          ),
-      )
-    )
-      throw new Error("A card in this section is already running.");
-    const backend = this.backends
-      .get()
-      .find((backend) => backend.baseUrl === entry.baseUrl);
-    const registry = backend?.registry.get();
-    if (!registry) throw new Error("This Board's machine is unavailable");
-    const controller = new AbortController();
-    const project = activeProjectId();
-    const current = () =>
-      !this.disposed &&
-      !controller.signal.aborted &&
-      activeProjectId() === project &&
-      this.boards.entries.get().includes(entry) &&
-      this.backends.get().includes(backend!) &&
-      backend!.registry.get() === registry &&
-      entry.session.doc.items[sectionId]?.kind === "section";
-    const invalidate = () => {
-      if (!current()) controller.abort();
-    };
-    const cleanups = [
-      this.boards.changed.subscribe(invalidate),
-      this.backendsTick.subscribe(invalidate),
-    ];
-    const setRun = (ids: readonly string[], index: number) =>
-      this.boardSectionRuns.update(
-        (runs) =>
-          new Map([...runs, [key, { entry, controller, cards: ids, index }]]),
-      );
-    const status = (id: string, value?: string) =>
-      this.boardSectionCardStatus.update((statuses) => {
-        const next = new Map(statuses);
-        if (value === undefined) next.delete(this.boardCardKey(entry, id));
-        else next.set(this.boardCardKey(entry, id), value);
-        return next;
-      });
-    setRun(
-      cards.map((card) => card.id),
-      0,
-    );
-    try {
-      const selected = new Set<string>();
-      for (const card of cards) {
-        try {
-          const snapshot = await this.boards.loadCard(
-            entry.id,
-            card.id,
-            registry.resolve,
-            current,
-          );
-          if (!current()) return;
-          const last = Object.entries(entry.session.doc.runs ?? {})
-            .reverse()
-            .find(([, run]) => run.card === card.id);
-          const live = this.executionsForBoardCard(entry, card.id)[0];
-          const recorded =
-            last && live?.jobRef !== last[0]
-              ? await backend!.connection.getHistoryRun(last[0], LIBRARY_SCOPE)
-              : undefined;
-          const completed =
-            live && (!recorded || live.queuedAt >= recorded.submittedAt * 1000)
-              ? live.status === "completed"
-              : recorded?.state === "completed";
-          if (!current()) return;
-          if (
-            all ||
-            !completed ||
-            this.boardSectionCardStatus
-              .get()
-              .has(this.boardCardKey(entry, card.id)) ||
-            last?.[1].values === undefined ||
-            !jsonSameValue(
-              last[1].values,
-              boardTakeValues(snapshot, registry.resolve).values,
-            ) ||
-            dependencies.get(card.id)?.some((id) => selected.has(id))
-          )
-            selected.add(card.id);
-        } catch {
-          if (!current()) return;
-          selected.add(card.id);
-        }
-      }
-      const ids = cards
-        .filter((card) => selected.has(card.id))
-        .map((card) => card.id);
-      if (!ids.length) {
-        this.showTransientStatus("Nothing changed since the last run.");
-        return;
-      }
-      setRun(ids, 0);
-      ids.forEach((id) => status(id, "Queued"));
-      const failed = new Set<string>();
-      for (const [index, id] of ids.entries()) {
-        if (!current()) break;
-        setRun(ids, index);
-        if (
-          failed.has(id) ||
-          dependencies.get(id)?.some((parent) => failed.has(parent))
-        ) {
-          failed.add(id);
-          status(id, "Not run");
-          continue;
-        }
-        status(id);
-        try {
-          const ref = await this.queueBoardCard(entry, id, controller.signal);
-          if (!ref) {
-            failed.add(id);
-            status(id, "Not run");
-            continue;
-          }
-          const execution = await new Promise<ExecutionState | undefined>(
-            (resolve) => {
-              let unsubscribe = () => {};
-              const finish = (value?: ExecutionState) => {
-                unsubscribe();
-                controller.signal.removeEventListener("abort", aborted);
-                resolve(value);
-              };
-              const aborted = () => finish();
-              const check = () => {
-                const run = this.store.get(ref);
-                if (
-                  run &&
-                  !["queued", "running"].includes(run.status) &&
-                  run.artifactsHydrated
-                )
-                  finish(run);
-              };
-              unsubscribe = this.store.executions.subscribe(check);
-              controller.signal.addEventListener("abort", aborted, {
-                once: true,
-              });
-              if (controller.signal.aborted) aborted();
-              else check();
-            },
-          );
-          if (!execution || !current()) break;
-          if (execution.status !== "completed") {
-            failed.add(id);
-            continue;
-          }
-          const places = this.boardResultPlaces(entry, execution);
-          await this.placeBoardCardResults(
-            entry,
-            ref,
-            places[0] ?? { x: 0, y: 0 },
-            controller.signal,
-          );
-          if (!current()) break;
-          const delivered =
-            execution.jobRef === undefined
-              ? undefined
-              : entry.session.doc.runs?.[execution.jobRef];
-          for (const child of cards.filter(
-            (card) =>
-              selected.has(card.id) && dependencies.get(card.id)?.includes(id),
-          )) {
-            const latest = entry.session.doc.items[child.id];
-            if (
-              !latest ||
-              !("continuedFrom" in latest) ||
-              !latest.continuedFrom
-            )
-              continue;
-            for (const reference of latest.continuedFrom) {
-              const old = Object.values(entry.session.doc.runs ?? {}).find(
-                (run) => run.items.includes(reference.itemId),
-              );
-              if (old?.card !== id) continue;
-              const itemId =
-                delivered?.items[old.items.indexOf(reference.itemId)];
-              const item =
-                itemId === undefined
-                  ? undefined
-                  : entry.session.doc.items[itemId];
-              if (!item || !("asset" in item)) {
-                failed.add(child.id);
-                status(child.id, "Not run");
-                continue;
-              }
-              await this.boards.wireResult(
-                entry.id,
-                item.id,
-                child.id,
-                reference.inputKey,
-                registry.resolve,
-                current,
-              );
-              if (!current()) break;
-            }
-          }
-        } catch (reason) {
-          if (!current()) break;
-          failed.add(id);
-          status(id, "Not run");
-          this.boardResultErrors.update(
-            (errors) =>
-              new Map([
-                ...errors,
-                [
-                  entry,
-                  reason instanceof Error ? reason.message : String(reason),
-                ],
-              ]),
-          );
-        }
-      }
-    } finally {
-      for (const unsubscribe of cleanups) unsubscribe();
-      const run = this.boardSectionRuns.get().get(key);
-      for (const id of run?.cards ?? []) {
-        if (
-          this.boardSectionCardStatus
-            .get()
-            .get(this.boardCardKey(entry, id)) === "Queued"
-        )
-          status(id, "Cancelled");
-      }
-      this.boardSectionRuns.update((runs) => {
-        const next = new Map(runs);
-        next.delete(key);
-        return next;
-      });
-    }
-  }
-
-  /** Recorded geometry belongs to the submitted snapshot, not the card's current position. */
-  boardResultPlaces(
-    entry: BoardEntry,
-    execution: ExecutionState,
-  ): readonly BoardRect[] {
-    const origin = execution.artifact?.snapshot.ext?.["dinkster.boardCard"];
-    const backend = this.backendFor(execution.ref.connection);
-    if (
-      backend?.baseUrl !== entry.baseUrl ||
-      !workspaceRecord(origin) ||
-      origin["board"] !== entry.id ||
-      !Array.isArray(origin["places"]) ||
-      origin["places"].length > 8
-    )
-      return [];
-    const places: BoardRect[] = [];
-    for (const place of origin["places"]) {
-      if (!workspaceRecord(place)) return [];
-      const { x, y, width, height } = place;
-      if (
-        !(
-          typeof x === "number" &&
-          typeof y === "number" &&
-          typeof width === "number" &&
-          typeof height === "number" &&
-          [x, y, width, height].every(
-            (value) =>
-              Number.isFinite(value) && Math.abs(value) <= BOARD_MAX_EXTENT,
-          ) &&
-          width >= BOARD_MIN_SIDE &&
-          height >= BOARD_MIN_SIDE
-        )
-      )
-        return [];
-      places.push({ x, y, width, height });
-    }
-    return places;
-  }
-
-  private deliverBoardResults(): void {
-    if (this.disposed) return;
-    const entries = this.boards.entries.get();
-    const executions = this.store.executions.get();
-    for (const [key, delivery] of this.boardResultDeliveries) {
-      if (entries.includes(delivery.entry) && executions.has(key)) continue;
-      delivery.abort.abort();
-      this.boardResultDeliveries.delete(key);
-    }
-    if (
-      [...this.boardResultErrors.get().keys()].some(
-        (entry) => !entries.includes(entry),
-      )
-    )
-      this.boardResultErrors.set(
-        new Map(
-          [...this.boardResultErrors.get()].filter(([entry]) =>
-            entries.includes(entry),
-          ),
-        ),
-      );
-    for (const execution of executions.values()) {
-      if (
-        !execution.jobRef ||
-        !execution.artifactsHydrated ||
-        this.store.isProvisionallyLost(execution.ref) ||
-        !["completed", "error", "interrupted", "cancelled"].includes(
-          execution.status,
-        )
-      )
-        continue;
-      const origin = execution.artifact?.snapshot.ext?.["dinkster.boardCard"];
-      const backend = this.backendFor(execution.ref.connection);
-      if (
-        !workspaceRecord(origin) ||
-        typeof origin["card"] !== "string" ||
-        backend?.protocol !== "dinkster"
-      )
-        continue;
-      const entry = entries.find(
-        (entry) =>
-          entry.id === origin["board"] && entry.baseUrl === backend.baseUrl,
-      );
-      if (
-        !entry ||
-        entry.session.doc.runs?.[execution.jobRef] ||
-        !entry.session.doc.items[origin["card"]] ||
-        (entry.shared && !entry.shared.session.canEdit.get())
-      )
-        continue;
-      const places = this.boardResultPlaces(entry, execution);
-      if (!places.length) continue;
-      const key = executionKey(execution.ref);
-      const previous = this.boardResultDeliveries.get(key);
-      const generation = this.backendsTick.get();
-      if (
-        previous?.pending ||
-        (previous?.execution === execution &&
-          previous.generation === generation)
-      )
-        continue;
-      const delivery = {
-        entry,
-        execution,
-        generation,
-        abort: new AbortController(),
-        pending: true,
-      };
-      this.boardResultDeliveries.set(key, delivery);
-      const current = () =>
-        !this.disposed &&
-        !delivery.abort.signal.aborted &&
-        this.boards.entries.get().includes(entry);
-      void this.placeBoardCardResults(
-        entry,
-        execution.ref,
-        places[0]!,
-        delivery.abort.signal,
-      )
-        .then(() => {
-          if (current() && this.boardResultErrors.get().has(entry)) {
-            const errors = new Map(this.boardResultErrors.get());
-            errors.delete(entry);
-            this.boardResultErrors.set(errors);
-          }
-        })
-        .catch((reason: unknown) => {
-          if (current())
-            this.boardResultErrors.set(
-              new Map([
-                ...this.boardResultErrors.get(),
-                [
-                  entry,
-                  reason instanceof Error ? reason.message : String(reason),
-                ],
-              ]),
-            );
-        })
-        .finally(() => {
-          delivery.pending = false;
-          this.deliverBoardResults();
-        });
-    }
-  }
-
-  /** Place only a terminal run's recorded files, on its original Board/backend. */
-  async placeBoardCardResults(
-    entry: BoardEntry,
-    ref: ExecutionRef,
-    point: { readonly x: number; readonly y: number },
-    signal: AbortSignal = new AbortController().signal,
-  ): Promise<readonly string[]> {
-    const execution = this.store.get(ref);
-    const backend = this.backendFor(ref.connection);
-    const origin = execution?.artifact?.snapshot.ext?.["dinkster.boardCard"];
-    if (
-      !this.boards.entries.get().includes(entry) ||
-      backend?.protocol !== "dinkster" ||
-      backend.baseUrl !== entry.baseUrl ||
-      !workspaceRecord(origin) ||
-      origin["board"] !== entry.id ||
-      typeof origin["card"] !== "string"
-    )
-      throw new Error("Run does not belong to this Board and machine");
-    const job = execution?.jobRef;
-    if (
-      !job ||
-      !execution.artifactsHydrated ||
-      !["completed", "error", "interrupted", "cancelled"].includes(
-        execution.status,
-      )
-    )
-      return [];
-    if (entry.session.doc.runs?.[job]) return [];
-    const assets = await Promise.all(
-      execution.artifacts
-        .filter((asset) => boardMediaKindOf(asset.mediaType))
-        .map(async (asset) => ({
-          digest: asset.digest,
-          mediaType: asset.mediaType,
-          name: asset.name.slice(0, BOARD_MAX_NAME),
-          origin: { job, node: asset.nodeId },
-          ...(await inspectBoardMediaMetadata(
-            backend.connection.assetUrl(asset.digest),
-            asset.mediaType,
-            signal,
-          )),
-        })),
-    );
-    signal.throwIfAborted();
-    if (
-      !this.boards.entries.get().includes(entry) ||
-      this.backendFor(ref.connection) !== backend
-    )
-      throw new Error("Run does not belong to this Board and machine");
-    return this.boards.placeMedia(
-      entry.id,
-      {
-        project: activeProjectId(),
-        baseUrl: backend.baseUrl,
-        run: {
-          job,
-          card: origin["card"],
-          places: this.boardResultPlaces(entry, execution),
-          ...(workspaceRecord(origin["values"])
-            ? { values: origin["values"] as Record<string, Json> }
-            : {}),
-          ...(workspaceRecord(origin["names"]) &&
-          Object.values(origin["names"]).every(
-            (name) => typeof name === "string",
-          )
-            ? { names: origin["names"] as Record<string, string> }
-            : {}),
-        },
-        assets,
-      },
-      point,
-    );
-  }
-
-  /** Submit an independent full workflow; no editing session is opened or written. */
-  async queueBoardCard(
-    entry: BoardEntry,
-    cardId: string,
-    section?: AbortSignal,
-  ): Promise<ExecutionRef | undefined> {
-    const key = this.boardCardKey(entry, cardId);
-    if (
-      [...this.boardSectionRuns.get().values()].some(
-        (run) =>
-          run.entry === entry &&
-          run.controller.signal !== section &&
-          run.cards.includes(cardId),
-      )
-    )
-      return undefined;
-    if (
-      this.boardCardSubmissions.get().has(key) ||
-      this.executionsForBoardCard(entry, cardId).some(
-        (run) => run.status === "queued" || run.status === "running",
-      )
-    )
-      return undefined;
-    this.boardSectionCardStatus.update((statuses) => {
-      const next = new Map(statuses);
-      next.delete(key);
-      return next;
-    });
-    const backend = this.backends
-      .get()
-      .find((backend) => backend.baseUrl === entry.baseUrl);
-    const registry = backend?.registry.get();
-    const card = entry.session.doc.items[cardId];
-    if (
-      !backend ||
-      !registry ||
-      !card ||
-      (card.kind !== "workflow" && card.kind !== "blueprint")
-    )
-      throw new Error("This card or its machine is unavailable");
-    const project = activeProjectId();
-    const controller = new AbortController();
-    const principal = backend.connection.principalGeneration.get();
-    const current = (): boolean => {
-      const latest = entry.session.doc.items[cardId];
-      return (
-        !this.disposed &&
-        !controller.signal.aborted &&
-        activeProjectId() === project &&
-        this.backends.get().includes(backend) &&
-        backend.registry.get() === registry &&
-        backend.connection.principalGeneration.get() === principal &&
-        this.boards.entries.get().includes(entry) &&
-        latest?.kind === card.kind &&
-        jsonSameValue(latest.source, card.source)
-      );
-    };
-    const invalidate = (): void => {
-      if (!current()) controller.abort();
-    };
-    const subscriptions = [
-      this.boards.changed.subscribe(invalidate),
-      this.backendsTick.subscribe(invalidate),
-    ];
-    this.boardCardSubmissions.set(
-      new Map([
-        ...this.boardCardSubmissions.get(),
-        [key, { controller, entry }],
-      ]),
-    );
-    let releaseWorld: (() => void) | undefined;
-    let advancement: BoardAdvancementPlan | undefined;
-    let installed = false;
-    try {
-      const source = await this.boards.loadCard(
-        entry.id,
-        cardId,
-        registry.resolve,
-        current,
-      );
-      if (!current()) return undefined;
-      const resolve = this.resolverWithVirtualNodes(registry.resolve);
-      const previous = this.executionsForBoardCard(entry, cardId).find(
-        (run) =>
-          run.status !== "queued" &&
-          run.status !== "running" &&
-          run.jobRef &&
-          entry.session.doc.runs?.[run.jobRef],
-      );
-      const occupied = [
-        ...[...this.store.executions.get().values()]
-          .filter((run) => run.status === "queued" || run.status === "running")
-          .flatMap((run) => this.boardResultPlaces(entry, run)),
-        ...[...this.boardCardSubmissions.get().values()]
-          .filter((submission) => submission.entry === entry)
-          .flatMap((submission) => submission.places ?? []),
-      ];
-      const sourceExt = { ...source.ext };
-      delete sourceExt["dinkster.executionProof"];
-      let document: WorkflowDocument = {
-        ...source,
-        lineage: asLineageId(`board-card:${entry.id}:${cardId}`),
-        ext: {
-          ...sourceExt,
-          "dinkster.boardCard": {
-            board: entry.id,
-            card: cardId,
-            source: card.source,
-          },
-        },
-      };
-      const stamp = stampEnvironment(document, {
-        resolve,
-        ...(registry.packs === undefined ? {} : { packs: registry.packs }),
-        ...(registry.server === undefined ? {} : { server: registry.server }),
-        frontendVersion: FRONTEND_VERSION,
-      });
-      if (stamp) document = { ...document, environment: stamp };
-      await requestWithDeadline(
-        () =>
-          Promise.all(
-            [
-              ...new Set(
-                workflowAssetOccurrences(document, resolve).map(
-                  ({ asset }) => asset.digest,
-                ),
-              ),
-            ].map((digest) => backend.fileFacts.ensure(digest)),
-          ),
-        undefined,
-        controller.signal,
-      );
-      if (!current()) return undefined;
-      const input: CompileInput = {
-        document,
-        revision: entry.session.revision,
-        resolve,
-        scope: { kind: "full" },
-        connection: backend.id,
-        schemaHash: registry.hash,
-        ...(registry.graphFeatures === undefined
-          ? {}
-          : { graphFeatures: registry.graphFeatures }),
-        lookupAnswers: lookupAnswersOf(backend.lookups),
-        fileFacts: backend.fileFacts.read,
-        pickCandidate: ({ count }) => Math.floor(Math.random() * count),
-      };
-      let result = compile(input);
-      if (!result.ok)
-        throw new Error(
-          result.diagnostics.map((diagnostic) => diagnostic.message).join("; "),
-        );
-      const saves = (type: string) => {
-        const schema = resolve(type);
-        return schema !== undefined &&
-          inputsOf(schema).some(
-            (input) => canonicalTypeIdOf(input.type) === "SAVE_TARGET",
-          )
-          ? 1
-          : 0;
-      };
-      const graphSaves = (graph: DinksterGraphWire): number =>
-        Object.values(graph.nodes).reduce(
-          (count, node) =>
-            count +
-            (isDinksterRegionEntry(node)
-              ? graphSaves(node.region.body)
-              : saves(node.nodeType)),
-          0,
-        );
-      const savingNodes = result.artifact.dinksterGraph
-        ? graphSaves(result.artifact.dinksterGraph)
-        : Object.values(result.artifact.prompt).reduce(
-            (count, node) => count + saves(node.class_type),
-            0,
-          );
-      const places = this.boards.reserveResultPlaces(
-        entry.id,
-        cardId,
-        savingNodes,
-        occupied,
-        previous?.jobRef,
-      );
-      this.boardCardSubmissions.set(
-        new Map([
-          ...this.boardCardSubmissions.get(),
-          [key, { controller, entry, places }],
-        ]),
-      );
-      document = {
-        ...document,
-        ext: {
-          ...document.ext,
-          "dinkster.boardCard": {
-            board: entry.id,
-            card: cardId,
-            source: card.source,
-            places: places.map((place) => ({ ...place })),
-            ...boardTakeValues(document, resolve),
-          },
-        },
-      };
-      const choices = new Map(
-        (result.artifact.choices ?? []).map((choice) => [
-          JSON.stringify([choice.graph, choice.selector]),
-          choice.candidate,
-        ]),
-      );
-      const recompile = () =>
-        compile({
-          ...input,
-          document,
-          candidateOverride: ({ graph, selector, candidates }) => {
-            const selected = choices.get(JSON.stringify([graph, selector]));
-            return selected !== undefined && candidates.includes(selected)
-              ? selected
-              : undefined;
-          },
-        });
-      result = recompile();
-      if (!result.ok)
-        throw new Error(
-          result.diagnostics.map((diagnostic) => diagnostic.message).join("; "),
-        );
-      this.retainedRegistries.set(result.artifact, registry);
-      if (this.settings.get<boolean>("features.seedController.enabled"))
-        advancement = this.boardAdvancementPlan(entry, cardId, result.artifact);
-      const lease = this.retainSubmissionWorld(undefined, result.artifact);
-      releaseWorld = lease.release;
-      const capture = this.captureQueueViews(
-        {
-          document,
-          backend,
-          resolve,
-          current,
-          commit: async (invocations) => {
-            const store = new DocumentStore(
-              document,
-              coreCommandRegistry([], documentResolver(document, resolve)),
-            );
-            const outcome = store.dispatch({
-              command: "batch",
-              params: { invocations } as unknown as Json,
-            });
-            if (!outcome.ok)
-              throw new Error("Could not save the pictures taken for the run.");
-            return outcome.doc;
-          },
-        },
-        result.artifact,
-        controller.signal,
-      );
-      if (capture !== undefined) {
-        const captured = await capture;
-        if (!current()) return undefined;
-        if (captured !== document) {
-          document = {
-            ...captured,
-            ext: {
-              ...captured.ext,
-              "dinkster.boardCard": {
-                board: entry.id,
-                card: cardId,
-                source: card.source,
-                places: places.map((place) => ({ ...place })),
-                ...boardTakeValues(captured, resolve),
-              },
-            },
-          };
-          result = recompile();
-          if (!result.ok)
-            throw new Error(
-              result.diagnostics
-                .map((diagnostic) => diagnostic.message)
-                .join("; "),
-            );
-        }
-      }
-      const artifact = result.artifact;
-      this.retainedRegistries.set(artifact, registry);
-      const sourceDocument = await backend.connection.uploadAsset(
-        JSON.stringify({
-          ...document,
-          ext: {
-            ...document.ext,
-            "dinkster.executionProof": persistedCompileProof(artifact),
-          },
-        }),
-      );
-      if (!current()) return undefined;
-      const identity = {
-        workflowName: card.name,
-        ...(sourceDocument === undefined ? {} : { sourceDocument }),
-      };
-      lease.markPosted();
-      const install = (
-        ok: Extract<DinksterSubmitResult, { ok: true }>,
-      ): ExecutionRef | undefined => {
-        if (this.disposed) return undefined;
-        installed = true;
-        this.installRun(ok.execution, artifact, advancement, undefined, {
-          ...identity,
-          ...(ok.jobRef === undefined ? {} : { jobRef: ok.jobRef }),
-          ...(ok.submittedBy === undefined
-            ? {}
-            : { submittedBy: ok.submittedBy }),
-        });
-        // Closing a Board does not cancel an accepted run; an explicit Stop does.
-        if (controller.signal.aborted && controller.signal.reason === "stop")
-          void this.cancelExecution(ok.execution);
-        return ok.execution;
-      };
-      const modelReferences = workflowModelOccurrences(
-        artifact.snapshot,
-        registry.resolve,
-        lookupAnswersOf(backend.lookups),
-      ).flatMap((occurrence) =>
-        occurrence.asset === undefined
-          ? []
-          : [
-              {
-                name: occurrence.name,
-                kind: occurrence.kind,
-                asset: occurrence.asset,
-              },
-            ],
-      );
-      const review = (
-        submitted: Extract<DinksterSubmitResult, { assetsMissing: unknown }>,
-      ) =>
-        new Promise<ExecutionRef | undefined>((resolve, reject) => {
-          installAssetConsent({
-            result: submitted,
-            workflowTitle: card.name,
-            modelReferences,
-            slot: this.assetConsent,
-            signal: controller.signal,
-            beforeRetry: current,
-            onSettled: () => resolve(undefined),
-            modelDownloads: {
-              connection: backend.connection,
-              controller: this.modelDownloadsFor(backend, project),
-              providerConnection: backend.connection,
-              backendUrl: backend.baseUrl,
-              project,
-            },
-            enableLocation: async (location) => {
-              await backend.connection.setModelLocationEnabled(location, true);
-            },
-            unhideModel: async (identity) => {
-              await backend.connection.unhideModel(identity);
-            },
-            onSubmitted: (ok) => resolve(install(ok)),
-            onRejected: (diagnostics) =>
-              reject(
-                new Error(
-                  diagnostics
-                    .map((diagnostic) => diagnostic.message)
-                    .join("; "),
-                ),
-              ),
-            onTransportError: (message) => reject(new Error(message)),
-            onSuperseded: () =>
-              reject(
-                new Error(
-                  "Assets are still missing; run the card again to review them",
-                ),
-              ),
-          });
-        });
-      const submitted = await backend.connection.submit(artifact, {
-        ...identity,
-        previews: resolvePreviewPolicy(
-          artifact.snapshot,
-          artifact.provenance,
-          this.settings.get<PreviewMode>("execution.previews"),
-        ),
-      });
-      if (submitted.ok) return install(submitted);
-      if (!current()) return undefined;
-      if (!("assetsMissing" in submitted))
-        throw new Error(
-          submitted.diagnostics
-            .map((diagnostic) => diagnostic.message)
-            .join("; "),
-        );
-      return await review(submitted);
-    } catch (error) {
-      if (!controller.signal.aborted) throw error;
-      return undefined;
-    } finally {
-      if (!installed) advancement?.dispose();
-      for (const unsubscribe of subscriptions) unsubscribe();
-      releaseWorld?.();
-      const pending = new Map(this.boardCardSubmissions.get());
-      pending.delete(key);
-      this.boardCardSubmissions.set(pending);
-    }
-  }
-
   private readonly queueCatalogWaits = new Set<() => void>();
 
   private hasPendingQueueSettle(tab: Tab): boolean {
@@ -24157,8 +22315,16 @@ export class AppState {
         tab = current;
         continue;
       }
-      if (!this.workflowThreads.isSettled(tab.store.doc.lineage, WORKFLOW_PRIORITY_DISPLAYED_SCENE)) {
-        await this.workflowThreads.whenSettled(tab.store.doc.lineage, WORKFLOW_PRIORITY_DISPLAYED_SCENE);
+      if (
+        !this.workflowThreads.isSettled(
+          tab.store.doc.lineage,
+          WORKFLOW_PRIORITY_DISPLAYED_SCENE,
+        )
+      ) {
+        await this.workflowThreads.whenSettled(
+          tab.store.doc.lineage,
+          WORKFLOW_PRIORITY_DISPLAYED_SCENE,
+        );
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
         if (this.disposed) return undefined;
         const current = this.liveTabContinuing(tab.store);
@@ -24746,11 +22912,6 @@ export class AppState {
    * still valid), otherwise the latest execution of their lineage.
    */
   executionForTab(tab: Tab): ExecutionState | undefined {
-    if (tab.boardCard)
-      return this.executionsForBoardCard(
-        tab.boardCard.entry,
-        tab.boardCard.cardId,
-      )[0];
     if (tab.readOnlyDocument) return undefined;
     if (tab.execution) return this.store.get(tab.execution);
     const execution =
@@ -24960,12 +23121,6 @@ export class AppState {
   tabTitleFor(ref: ExecutionRef): string {
     const state = this.store.executions.get().get(executionKey(ref));
     const snapshot = state?.artifact?.snapshot;
-    if (snapshot?.ext?.["dinkster.boardCard"] !== undefined)
-      return (
-        state?.workflowName ??
-        snapshot.graphs[snapshot.root]?.name ??
-        "Untitled"
-      );
     return (
       (snapshot && this.liveTabFor(snapshot.lineage)?.title) ?? "(external)"
     );

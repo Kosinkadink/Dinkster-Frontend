@@ -1,23 +1,33 @@
-import { prepareWorkflowApp } from './fixtures/workflow-app.js'
+import { prepareWorkflowApp } from "./fixtures/workflow-app.js";
 /**
  * EditorRegistry (editors.ts): the center-region editor seam. A tab is
  * conceptually (document, editorKind); the shell resolves the active tab's
  * kind through this registry, so future editor kinds are descriptors, not
  * shell rewrites.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { JSX } from 'solid-js'
-import { asConnectionId, asPromptId, type DinksterNodesPayload, type ExecutionRef } from '@dinkster/core'
-import { buildDinksterRegistry } from '@dinkster/client'
-import { APP_EDITOR_KIND, EditorRegistry, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND } from '../src/editors.js'
-import { AppState } from '../src/app-state.js'
-import { historicalRegistry } from './historical-schemas.js'
-import { createWorkflowApp } from './fixtures/workflow-app.js'
-import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { JSX } from "solid-js";
+import {
+  asConnectionId,
+  asPromptId,
+  type DinksterNodesPayload,
+  type ExecutionRef,
+} from "@dinkster/core";
+import { buildDinksterRegistry } from "@dinkster/client";
+import {
+  APP_EDITOR_KIND,
+  EditorRegistry,
+  GLSL_EDITOR_KIND,
+  GRAPH_EDITOR_KIND,
+} from "../src/editors.js";
+import { AppState } from "../src/app-state.js";
+import { historicalRegistry } from "./historical-schemas.js";
+import { createWorkflowApp } from "./fixtures/workflow-app.js";
+import seedBasic from "../../core/fixtures/workflows/seed-basic.json";
 
 /** Minimal in-memory localStorage for the node test env. */
 const makeStorage = (): Storage => {
-  const map = new Map<string, string>()
+  const map = new Map<string, string>();
   return {
     getItem: (k: string) => map.get(k) ?? null,
     setItem: (k: string, v: string) => void map.set(k, v),
@@ -25,326 +35,445 @@ const makeStorage = (): Storage => {
     clear: () => map.clear(),
     key: (i: number) => [...map.keys()][i] ?? null,
     get length() {
-      return map.size
+      return map.size;
     },
-  } as Storage
-}
+  } as Storage;
+};
 
-const TABS_KEY = 'dinkster.openTabs'
+const TABS_KEY = "dinkster.openTabs";
 
-const glslPayload = (): DinksterNodesPayload => ({
-  schemaVersion: 2,
-  nodes: {
-    'synthetic.shader': {
-      schemaVersion: 2,
-      displayName: 'GLSL Shader',
-      category: 'image/shader',
-      editorRole: 'glsl',
-      idempotent: false,
-      body: [
-        {
-          kind: 'input', id: 'fragment_shader', required: false,
-          type: { kind: 'concrete', types: ['STRING'] },
-          default: '#version 300 es\nvoid main() {}',
-          widget: { type: 'STRING', multiline: true },
-        },
-        { kind: 'output', id: 'image0', type: { kind: 'concrete', types: ['IMAGE'] } },
-      ],
+const glslPayload = (): DinksterNodesPayload =>
+  ({
+    schemaVersion: 2,
+    nodes: {
+      "synthetic.shader": {
+        schemaVersion: 2,
+        displayName: "GLSL Shader",
+        category: "image/shader",
+        editorRole: "glsl",
+        idempotent: false,
+        body: [
+          {
+            kind: "input",
+            id: "fragment_shader",
+            required: false,
+            type: { kind: "concrete", types: ["STRING"] },
+            default: "#version 300 es\nvoid main() {}",
+            widget: { type: "STRING", multiline: true },
+          },
+          {
+            kind: "output",
+            id: "image0",
+            type: { kind: "concrete", types: ["IMAGE"] },
+          },
+        ],
+      },
     },
-  },
-}) as unknown as DinksterNodesPayload
+  }) as unknown as DinksterNodesPayload;
 
 const desc = (id: string) => ({
   id,
   title: `Editor ${id}`,
   component: () => null as unknown as JSX.Element,
-})
+});
 
-describe('EditorRegistry', () => {
+describe("EditorRegistry", () => {
+  it("refuses duplicate kind ids loudly", () => {
+    const reg = new EditorRegistry();
+    reg.register(desc("graph"));
+    expect(() => reg.register(desc("graph"))).toThrow(/already registered/);
+  });
+});
 
-  it('refuses duplicate kind ids loudly', () => {
-    const reg = new EditorRegistry()
-    reg.register(desc('graph'))
-    expect(() => reg.register(desc('graph'))).toThrow(/already registered/)
-  })
-
-})
-
-describe('Tab editorKind', () => {
+describe("Tab editorKind", () => {
   // AppState builds its WS url from the page origin; give the node env one.
-  const g = globalThis as { location?: unknown; localStorage?: Storage }
-  const retainedApps: AppState[] = []
+  const g = globalThis as { location?: unknown; localStorage?: Storage };
+  const retainedApps: AppState[] = [];
   beforeEach(() => {
-    vi.useFakeTimers()
-    g.location = { protocol: 'http:', host: 'test' }
-  })
+    vi.useFakeTimers();
+    g.location = { protocol: "http:", host: "test" };
+  });
   afterEach(() => {
-    for (const app of retainedApps.splice(0)) app.dispose()
-    vi.restoreAllMocks()
-    vi.unstubAllGlobals()
-    vi.useRealTimers()
-    delete g.localStorage
-  })
+    for (const app of retainedApps.splice(0)) app.dispose();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    delete g.localStorage;
+  });
 
-  it('opens a synthetic pack editor through its binding and registers its panel', () => {
-    const app = prepareWorkflowApp(new AppState())
-    const provider = () => ({ version: 1 as const, root: { kind: 'text' as const, key: 'proof', text: 'Pack surface' } })
-    const unregisterCoreBinding = app.frontendDoors.editorBinding('builtin.synthetic-node', {
-      editor: GRAPH_EDITOR_KIND, match: { nodeId: 'synthetic.node' }, priority: 100,
-    })
-    const diagnostics = app.extensions.register({
-      id: 'synthetic',
-      contributions: [
-        { id: 'synthetic.editor', category: 'editor' },
-        { id: 'synthetic.binding', category: 'editorBinding' },
-        { id: 'synthetic.panel.right', category: 'panel' },
-        { id: 'synthetic.panel.left', category: 'panel' },
-        { id: 'synthetic.panel.bottom', category: 'panel' },
-        { id: 'synthetic.panel.toolbar', category: 'panel' },
-      ],
-    }, (api) => {
-      api.editor('synthetic.editor', { id: 'synthetic.editor', title: 'Synthetic editor', provider })
-      api.editorBinding('synthetic.binding', {
-        id: 'synthetic.binding', editor: 'synthetic.editor', match: { nodeId: 'synthetic.node' }, priority: 10,
-      })
-      api.panel('synthetic.panel.right', 'sidebar.right', provider, 12, 'Synthetic panel')
-      api.panel('synthetic.panel.left', 'sidebar.left', provider)
-      api.panel('synthetic.panel.bottom', 'panel.bottom', provider)
-      api.panel('synthetic.panel.toolbar', 'toolbar.canvas', provider)
-    })
-    expect(diagnostics).toEqual([])
-    const tab = app.tabs.get()[0]!
-    expect(app.openEditorForBinding(tab.id, { nodeId: 'synthetic.node' })).toBe(true)
-    expect(app.tabs.get()[0]!.editorKind).toBe('synthetic.editor')
-    expect(app.editors.get('synthetic.editor')?.title).toBe('Synthetic editor')
-    expect(app.panels.get('synthetic.panel.right')).toMatchObject({ title: 'Synthetic panel', placement: 'rail' })
-    expect(app.panels.get('synthetic.panel.left')?.placement).toBe('dock')
-    expect(app.panels.get('synthetic.panel.bottom')?.placement).toBe('bottom')
-    expect(app.extensionToolbarPanels.get().map((panel) => panel.id)).toEqual(['synthetic.panel.toolbar'])
-    app.extensions.unregister('synthetic')
-    expect(app.editors.get('synthetic.editor')).toBeUndefined()
-    expect(app.panels.get('synthetic.panel.right')).toBeUndefined()
-    expect(app.panels.get('synthetic.panel.left')).toBeUndefined()
-    expect(app.panels.get('synthetic.panel.bottom')).toBeUndefined()
-    expect(app.extensionToolbarPanels.get()).toEqual([])
-    unregisterCoreBinding()
-    app.dispose()
-  })
+  it("opens a synthetic pack editor through its binding and registers its panel", () => {
+    const app = prepareWorkflowApp(new AppState());
+    const provider = () => ({
+      version: 1 as const,
+      root: { kind: "text" as const, key: "proof", text: "Pack surface" },
+    });
+    const unregisterCoreBinding = app.frontendDoors.editorBinding(
+      "builtin.synthetic-node",
+      {
+        editor: GRAPH_EDITOR_KIND,
+        match: { nodeId: "synthetic.node" },
+        priority: 100,
+      },
+    );
+    const diagnostics = app.extensions.register(
+      {
+        id: "synthetic",
+        contributions: [
+          { id: "synthetic.editor", category: "editor" },
+          { id: "synthetic.binding", category: "editorBinding" },
+          { id: "synthetic.panel.right", category: "panel" },
+          { id: "synthetic.panel.left", category: "panel" },
+          { id: "synthetic.panel.bottom", category: "panel" },
+          { id: "synthetic.panel.toolbar", category: "panel" },
+        ],
+      },
+      (api) => {
+        api.editor("synthetic.editor", {
+          id: "synthetic.editor",
+          title: "Synthetic editor",
+          provider,
+        });
+        api.editorBinding("synthetic.binding", {
+          id: "synthetic.binding",
+          editor: "synthetic.editor",
+          match: { nodeId: "synthetic.node" },
+          priority: 10,
+        });
+        api.panel(
+          "synthetic.panel.right",
+          "sidebar.right",
+          provider,
+          12,
+          "Synthetic panel",
+        );
+        api.panel("synthetic.panel.left", "sidebar.left", provider);
+        api.panel("synthetic.panel.bottom", "panel.bottom", provider);
+        api.panel("synthetic.panel.toolbar", "toolbar.canvas", provider);
+      },
+    );
+    expect(diagnostics).toEqual([]);
+    const tab = app.tabs.get()[0]!;
+    expect(app.openEditorForBinding(tab.id, { nodeId: "synthetic.node" })).toBe(
+      true,
+    );
+    expect(app.tabs.get()[0]!.editorKind).toBe("synthetic.editor");
+    expect(app.editors.get("synthetic.editor")?.title).toBe("Synthetic editor");
+    expect(app.panels.get("synthetic.panel.right")).toMatchObject({
+      title: "Synthetic panel",
+      placement: "rail",
+    });
+    expect(app.panels.get("synthetic.panel.left")?.placement).toBe("dock");
+    expect(app.panels.get("synthetic.panel.bottom")?.placement).toBe("bottom");
+    expect(app.extensionToolbarPanels.get().map((panel) => panel.id)).toEqual([
+      "synthetic.panel.toolbar",
+    ]);
+    app.extensions.unregister("synthetic");
+    expect(app.editors.get("synthetic.editor")).toBeUndefined();
+    expect(app.panels.get("synthetic.panel.right")).toBeUndefined();
+    expect(app.panels.get("synthetic.panel.left")).toBeUndefined();
+    expect(app.panels.get("synthetic.panel.bottom")).toBeUndefined();
+    expect(app.extensionToolbarPanels.get()).toEqual([]);
+    unregisterCoreBinding();
+    app.dispose();
+  });
 
-  it('setTabEditorKind swaps the projection but keeps id, session, and view state', () => {
-    const app = prepareWorkflowApp(new AppState())
-    app.settings.set('features.appView.enabled', true)
-    const tab = app.tabs.get()[0]!
-    app.setTabEditorKind(tab.id, APP_EDITOR_KIND)
-    const swapped = app.tabs.get().find((t) => t.id === tab.id)!
-    expect(swapped.editorKind).toBe(APP_EDITOR_KIND)
+  it("setTabEditorKind swaps the projection but keeps id, session, and view state", () => {
+    const app = prepareWorkflowApp(new AppState());
+    app.settings.set("features.appView.enabled", true);
+    const tab = app.tabs.get()[0]!;
+    app.setTabEditorKind(tab.id, APP_EDITOR_KIND);
+    const swapped = app.tabs.get().find((t) => t.id === tab.id)!;
+    expect(swapped.editorKind).toBe(APP_EDITOR_KIND);
     // Same document under a different projection: the session object and
     // per-tab view-state signals survive the swap untouched.
-    expect(swapped.store).toBe(tab.store)
-    expect(swapped.graphStack).toBe(tab.graphStack)
-    expect(swapped.title).toBe(tab.title)
+    expect(swapped.store).toBe(tab.store);
+    expect(swapped.graphStack).toBe(tab.graphStack);
+    expect(swapped.title).toBe(tab.title);
     // Other tabs are untouched.
     for (const other of app.tabs.get()) {
-      if (other.id !== tab.id) expect(other.editorKind).toBe(GRAPH_EDITOR_KIND)
+      if (other.id !== tab.id) expect(other.editorKind).toBe(GRAPH_EDITOR_KIND);
     }
     // And back.
-    app.setTabEditorKind(tab.id, GRAPH_EDITOR_KIND)
-    expect(app.tabs.get().find((t) => t.id === tab.id)!.editorKind).toBe(GRAPH_EDITOR_KIND)
-  })
+    app.setTabEditorKind(tab.id, GRAPH_EDITOR_KIND);
+    expect(app.tabs.get().find((t) => t.id === tab.id)!.editorKind).toBe(
+      GRAPH_EDITOR_KIND,
+    );
+  });
 
-  it('frozen execution tabs refuse editor-kind switches', async () => {
-    const app = createWorkflowApp(null)
-    await app.openDocument(seedBasic, 'Basic')
-    const basic = app.activeTab()!
-    app.registry.set(historicalRegistry(asConnectionId('local')))
-    const result = app.compileTab(basic)
-    if (!result?.ok) throw new Error('compile failed')
-    const ref: ExecutionRef = { connection: asConnectionId('local'), prompt: asPromptId('p0') }
-    app.registerRun(basic, ref, result.artifact)
-    expect(await app.openExecutionView(ref)).toBe(true)
-    const frozen = app.tabs.get().find((t) => t.execution)!
-    app.setTabEditorKind(frozen.id, APP_EDITOR_KIND)
-    expect(app.tabs.get().find((t) => t.execution)!.editorKind).toBe(GRAPH_EDITOR_KIND)
-  })
+  it("frozen execution tabs refuse editor-kind switches", async () => {
+    const app = createWorkflowApp(null);
+    await app.openDocument(seedBasic, "Basic");
+    const basic = app.activeTab()!;
+    app.registry.set(historicalRegistry(asConnectionId("local")));
+    const result = app.compileTab(basic);
+    if (!result?.ok) throw new Error("compile failed");
+    const ref: ExecutionRef = {
+      connection: asConnectionId("local"),
+      prompt: asPromptId("p0"),
+    };
+    app.registerRun(basic, ref, result.artifact);
+    expect(await app.openExecutionView(ref)).toBe(true);
+    const frozen = app.tabs.get().find((t) => t.execution)!;
+    app.setTabEditorKind(frozen.id, APP_EDITOR_KIND);
+    expect(app.tabs.get().find((t) => t.execution)!.editorKind).toBe(
+      GRAPH_EDITOR_KIND,
+    );
+  });
 
-  it('setTabAppArrange toggles per tab, keeps the session, and never persists', async () => {
-    g.localStorage = makeStorage()
-    const app = prepareWorkflowApp(new AppState())
-    await app.createWorkflow()
-    const [tab, other] = app.tabs.get()
-    if (!tab || !other) throw new Error('fixture needs two tabs')
-    expect(tab.appArrange).toBeUndefined()
-    app.setTabAppArrange(tab.id, true)
-    const arranged = app.tabs.get().find((t) => t.id === tab.id)!
-    expect(arranged.appArrange).toBe(true)
+  it("setTabAppArrange toggles per tab, keeps the session, and never persists", async () => {
+    g.localStorage = makeStorage();
+    const app = prepareWorkflowApp(new AppState());
+    await app.createWorkflow();
+    const [tab, other] = app.tabs.get();
+    if (!tab || !other) throw new Error("fixture needs two tabs");
+    expect(tab.appArrange).toBeUndefined();
+    app.setTabAppArrange(tab.id, true);
+    const arranged = app.tabs.get().find((t) => t.id === tab.id)!;
+    expect(arranged.appArrange).toBe(true);
     // Same document under the same projection: only the flag changed.
-    expect(arranged.store).toBe(tab.store)
-    expect(arranged.editorKind).toBe(tab.editorKind)
+    expect(arranged.store).toBe(tab.store);
+    expect(arranged.editorKind).toBe(tab.editorKind);
     // Other tabs are untouched.
-    expect(app.tabs.get().find((t) => t.id === other.id)!.appArrange).toBeUndefined()
+    expect(
+      app.tabs.get().find((t) => t.id === other.id)!.appArrange,
+    ).toBeUndefined();
     // Same-state and unknown-tab writes are no-ops (no tab replacement).
-    const before = app.tabs.get()
-    app.setTabAppArrange(tab.id, true)
-    app.setTabAppArrange('no-such-tab', true)
-    expect(app.tabs.get()).toBe(before)
+    const before = app.tabs.get();
+    app.setTabAppArrange(tab.id, true);
+    app.setTabAppArrange("no-such-tab", true);
+    expect(app.tabs.get()).toBe(before);
     // Transient UI state: the persisted tab records never carry the flag,
     // flushed while it is set.
-    expect(app.tabs.get().find((t) => t.id === tab.id)!.appArrange).toBe(true)
-    app.flushPersistTabs()
-    const stored = JSON.parse(globalThis.localStorage!.getItem(TABS_KEY)!) as { tabs: Record<string, unknown>[] }
-    for (const record of stored.tabs) expect('appArrange' in record).toBe(false)
-    app.setTabAppArrange(tab.id, false)
-    expect(app.tabs.get().find((t) => t.id === tab.id)!.appArrange).toBe(false)
-  })
+    expect(app.tabs.get().find((t) => t.id === tab.id)!.appArrange).toBe(true);
+    app.flushPersistTabs();
+    const stored = JSON.parse(globalThis.localStorage!.getItem(TABS_KEY)!) as {
+      tabs: Record<string, unknown>[];
+    };
+    for (const record of stored.tabs)
+      expect("appArrange" in record).toBe(false);
+    app.setTabAppArrange(tab.id, false);
+    expect(app.tabs.get().find((t) => t.id === tab.id)!.appArrange).toBe(false);
+  });
 
-  it('opens an unchanged GLSL source by editor role as a session editor', async () => {
-    const app = createWorkflowApp(null)
-    retainedApps.push(app)
-    const tab = app.tabs.get()[0]!
-    app.registry.set(buildDinksterRegistry(asConnectionId('local'), glslPayload()))
-    const graphId = tab.store.doc.root
-    const before = new Set(Object.keys(tab.store.doc.graphs[graphId]!.nodes))
-    expect((await app.dispatchTo(tab, {
-      command: 'node.add',
-      params: { graphId, type: 'synthetic.shader', position: { x: 20, y: 30 } },
-    })).ok).toBe(true)
-    const nodeId = Object.keys(tab.store.doc.graphs[graphId]!.nodes).find((id) => !before.has(id))!
-    const target = app.glslTargetForInput(tab, graphId, nodeId, 'fragment_shader')
+  it("opens an unchanged GLSL source by editor role as a session editor", async () => {
+    const app = createWorkflowApp(null);
+    retainedApps.push(app);
+    const tab = app.tabs.get()[0]!;
+    app.registry.set(
+      buildDinksterRegistry(asConnectionId("local"), glslPayload()),
+    );
+    const graphId = tab.store.doc.root;
+    const before = new Set(Object.keys(tab.store.doc.graphs[graphId]!.nodes));
+    expect(
+      (
+        await app.dispatchTo(tab, {
+          command: "node.add",
+          params: {
+            graphId,
+            type: "synthetic.shader",
+            position: { x: 20, y: 30 },
+          },
+        })
+      ).ok,
+    ).toBe(true);
+    const nodeId = Object.keys(tab.store.doc.graphs[graphId]!.nodes).find(
+      (id) => !before.has(id),
+    )!;
+    const target = app.glslTargetForInput(
+      tab,
+      graphId,
+      nodeId,
+      "fragment_shader",
+    );
     expect(target).toEqual({
       tabId: tab.id,
       graphId,
       nodeId,
-      inputId: 'fragment_shader',
+      inputId: "fragment_shader",
       instancePath: [],
       openedStoredValue: undefined,
-      openedSchemaDefault: '#version 300 es\nvoid main() {}',
-      openedValue: '#version 300 es\nvoid main() {}',
-    })
-    expect(app.glslTargetForInput(tab, graphId, nodeId, 'other')).toBeUndefined()
-    expect(app.openGlslEditor(target!)).toBe(true)
-    const opened = app.glslEditorTarget.get()!
-    expect(opened).toEqual(target)
-    expect(app.tabs.get().find((candidate) => candidate.id === tab.id)?.editorKind).toBe(GLSL_EDITOR_KIND)
+      openedSchemaDefault: "#version 300 es\nvoid main() {}",
+      openedValue: "#version 300 es\nvoid main() {}",
+    });
+    expect(
+      app.glslTargetForInput(tab, graphId, nodeId, "other"),
+    ).toBeUndefined();
+    expect(app.openGlslEditor(target!)).toBe(true);
+    const opened = app.glslEditorTarget.get()!;
+    expect(opened).toEqual(target);
+    expect(
+      app.tabs.get().find((candidate) => candidate.id === tab.id)?.editorKind,
+    ).toBe(GLSL_EDITOR_KIND);
 
-    expect((await app.dispatchTo(tab, {
-      command: 'node.setValue',
-      params: { graphId, nodeId, inputId: 'fragment_shader', value: 'changed' },
-    })).ok).toBe(true)
-    expect(app.validateGlslTarget(target!)).toBeUndefined()
-    app.closeGlslEditor(opened)
-    expect(app.glslEditorTarget.get()).toBeUndefined()
-    expect(app.tabs.get().find((candidate) => candidate.id === tab.id)?.editorKind).toBe(GRAPH_EDITOR_KIND)
-    app.dispose()
-  })
+    expect(
+      (
+        await app.dispatchTo(tab, {
+          command: "node.setValue",
+          params: {
+            graphId,
+            nodeId,
+            inputId: "fragment_shader",
+            value: "changed",
+          },
+        })
+      ).ok,
+    ).toBe(true);
+    expect(app.validateGlslTarget(target!)).toBeUndefined();
+    app.closeGlslEditor(opened);
+    expect(app.glslEditorTarget.get()).toBeUndefined();
+    expect(
+      app.tabs.get().find((candidate) => candidate.id === tab.id)?.editorKind,
+    ).toBe(GRAPH_EDITOR_KIND);
+    app.dispose();
+  });
 
-  it('clears session-only editor targets on editor switch or tab close', () => {
-    const app = prepareWorkflowApp(new AppState())
-    const tab = app.tabs.get()[0]!
+  it("clears session-only editor targets on editor switch or tab close", () => {
+    const app = prepareWorkflowApp(new AppState());
+    const tab = app.tabs.get()[0]!;
     const glslTarget = {
-      tabId: tab.id, graphId: tab.store.doc.root, nodeId: 'n0', inputId: 'fragment_shader' as const,
-      instancePath: [], openedStoredValue: undefined, openedSchemaDefault: '', openedValue: '',
-    }
-    app.glslEditorTarget.set(glslTarget)
-    app.setTabEditorKind(tab.id, GLSL_EDITOR_KIND)
-    expect(app.glslEditorTarget.get()).toBe(glslTarget)
-    app.setTabEditorKind(tab.id, GRAPH_EDITOR_KIND)
-    expect(app.glslEditorTarget.get()).toBeUndefined()
-    app.glslEditorTarget.set(glslTarget)
-    app.closeTab(tab.id)
-    expect(app.glslEditorTarget.get()).toBeUndefined()
-  })
+      tabId: tab.id,
+      graphId: tab.store.doc.root,
+      nodeId: "n0",
+      inputId: "fragment_shader" as const,
+      instancePath: [],
+      openedStoredValue: undefined,
+      openedSchemaDefault: "",
+      openedValue: "",
+    };
+    app.glslEditorTarget.set(glslTarget);
+    app.setTabEditorKind(tab.id, GLSL_EDITOR_KIND);
+    expect(app.glslEditorTarget.get()).toBe(glslTarget);
+    app.setTabEditorKind(tab.id, GRAPH_EDITOR_KIND);
+    expect(app.glslEditorTarget.get()).toBeUndefined();
+    app.glslEditorTarget.set(glslTarget);
+    app.closeTab(tab.id);
+    expect(app.glslEditorTarget.get()).toBeUndefined();
+  });
 
-  it('clears a GLSL session when another tab activates and never persists it', async () => {
-    g.localStorage = makeStorage()
-    const app = prepareWorkflowApp(new AppState())
-    await app.createWorkflow()
-    const [tab, other] = app.tabs.get()
-    if (!tab || !other) throw new Error('fixture needs two tabs')
-    app.activeTabId.set(tab.id)
+  it("clears a GLSL session when another tab activates and never persists it", async () => {
+    g.localStorage = makeStorage();
+    const app = prepareWorkflowApp(new AppState());
+    await app.createWorkflow();
+    const [tab, other] = app.tabs.get();
+    if (!tab || !other) throw new Error("fixture needs two tabs");
+    app.activeTabId.set(tab.id);
     app.glslEditorTarget.set({
-      tabId: tab.id, graphId: tab.store.doc.root, nodeId: 'n0', inputId: 'fragment_shader', instancePath: [],
-      openedStoredValue: undefined, openedSchemaDefault: '', openedValue: '',
-    })
-    app.setTabEditorKind(tab.id, GLSL_EDITOR_KIND)
-    app.flushPersistTabs()
-    const stored = JSON.parse(globalThis.localStorage!.getItem(TABS_KEY)!) as { tabs: { title: string; editorKind?: string }[] }
-    expect(stored.tabs.find((record) => record.title === tab.title)?.editorKind).toBeUndefined()
-    app.activeTabId.set(other.id)
-    expect(app.glslEditorTarget.get()).toBeUndefined()
-    expect(app.tabs.get().find((candidate) => candidate.id === tab.id)?.editorKind).toBe(GRAPH_EDITOR_KIND)
-  })
-
-  it('editorKind persists (non-graph only) and restores across a reload', () => {
-    g.localStorage = makeStorage()
-    const app = prepareWorkflowApp(new AppState())
-    app.settings.set('features.appView.enabled', true)
-    const tab = app.tabs.get()[0]!
-    app.setTabEditorKind(tab.id, APP_EDITOR_KIND)
-    app.flushPersistTabs()
+      tabId: tab.id,
+      graphId: tab.store.doc.root,
+      nodeId: "n0",
+      inputId: "fragment_shader",
+      instancePath: [],
+      openedStoredValue: undefined,
+      openedSchemaDefault: "",
+      openedValue: "",
+    });
+    app.setTabEditorKind(tab.id, GLSL_EDITOR_KIND);
+    app.flushPersistTabs();
     const stored = JSON.parse(globalThis.localStorage!.getItem(TABS_KEY)!) as {
-      tabs: { title: string; editorKind?: string }[]
-    }
-    const records = stored.tabs
-    expect(records.find((r) => r.title === tab.title)?.editorKind).toBe(APP_EDITOR_KIND)
+      tabs: { title: string; editorKind?: string }[];
+    };
+    expect(
+      stored.tabs.find((record) => record.title === tab.title)?.editorKind,
+    ).toBeUndefined();
+    app.activeTabId.set(other.id);
+    expect(app.glslEditorTarget.get()).toBeUndefined();
+    expect(
+      app.tabs.get().find((candidate) => candidate.id === tab.id)?.editorKind,
+    ).toBe(GRAPH_EDITOR_KIND);
+  });
+
+  it("editorKind persists (non-graph only) and restores across a reload", () => {
+    g.localStorage = makeStorage();
+    const app = prepareWorkflowApp(new AppState());
+    app.settings.set("features.appView.enabled", true);
+    const tab = app.tabs.get()[0]!;
+    app.setTabEditorKind(tab.id, APP_EDITOR_KIND);
+    app.flushPersistTabs();
+    const stored = JSON.parse(globalThis.localStorage!.getItem(TABS_KEY)!) as {
+      tabs: { title: string; editorKind?: string }[];
+    };
+    const records = stored.tabs;
+    expect(records.find((r) => r.title === tab.title)?.editorKind).toBe(
+      APP_EDITOR_KIND,
+    );
     // Graph tabs omit the field entirely (pre-2.4 snapshot shape).
     for (const r of records) {
-      if (r.title !== tab.title) expect(r.editorKind).toBeUndefined()
+      if (r.title !== tab.title) expect(r.editorKind).toBeUndefined();
     }
     // Reload: the restored tab reopens in the app view.
-    const app2 = prepareWorkflowApp(new AppState())
-    expect(app2.tabs.get().find((t) => t.id === tab.id)?.editorKind).toBe(APP_EDITOR_KIND)
-  })
+    const app2 = prepareWorkflowApp(new AppState());
+    expect(app2.tabs.get().find((t) => t.id === tab.id)?.editorKind).toBe(
+      APP_EDITOR_KIND,
+    );
+  });
 
-  it('App View is default-off and falls back on restore without changing authored data', async () => {
-    g.localStorage = makeStorage()
-    const author = prepareWorkflowApp(new AppState())
-    expect(author.appViewEnabled).toBe(false)
-    expect(author.commands.get('view.toggleAppView')).toBeUndefined()
-    expect(author.keybindings.match({ key: 'v', altKey: true } as KeyboardEvent)).toBeUndefined()
-    await author.openDocument(seedBasic, 'Basic')
-    const tab = author.activeTab()!
-    author.setTabEditorKind(tab.id, APP_EDITOR_KIND)
-    expect(author.activeTab()!.editorKind).toBe(GRAPH_EDITOR_KIND)
-    author.settings.set('features.appView.enabled', true)
-    const nodeId = Object.keys(tab.store.doc.graphs[tab.store.doc.root]!.nodes)[0]!
-    tab.store.dispatch({ command: 'params.expose', params: { graphId: tab.store.doc.root, nodeId, inputId: 'steps' } })
-    const exposed = tab.store.doc.ext?.['dinkster.exposed']
-    expect(exposed).toEqual([{ graphId: tab.store.doc.root, nodeId, inputId: 'steps' }])
-    author.setTabEditorKind(tab.id, APP_EDITOR_KIND)
-    author.flushPersistTabs()
-    author.dispose()
-    g.localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: {} }))
+  it("App View is default-off and falls back on restore without changing authored data", async () => {
+    g.localStorage = makeStorage();
+    const author = prepareWorkflowApp(new AppState());
+    expect(author.appViewEnabled).toBe(false);
+    expect(author.commands.get("view.toggleAppView")).toBeUndefined();
+    expect(
+      author.keybindings.match({ key: "v", altKey: true } as KeyboardEvent),
+    ).toBeUndefined();
+    await author.openDocument(seedBasic, "Basic");
+    const tab = author.activeTab()!;
+    author.setTabEditorKind(tab.id, APP_EDITOR_KIND);
+    expect(author.activeTab()!.editorKind).toBe(GRAPH_EDITOR_KIND);
+    author.settings.set("features.appView.enabled", true);
+    const nodeId = Object.keys(
+      tab.store.doc.graphs[tab.store.doc.root]!.nodes,
+    )[0]!;
+    tab.store.dispatch({
+      command: "params.expose",
+      params: { graphId: tab.store.doc.root, nodeId, inputId: "steps" },
+    });
+    const exposed = tab.store.doc.ext?.["dinkster.exposed"];
+    expect(exposed).toEqual([
+      { graphId: tab.store.doc.root, nodeId, inputId: "steps" },
+    ]);
+    author.setTabEditorKind(tab.id, APP_EDITOR_KIND);
+    author.flushPersistTabs();
+    author.dispose();
+    g.localStorage.setItem(
+      "dinkster.settings",
+      JSON.stringify({ v: 1, values: {} }),
+    );
 
-    const restored = prepareWorkflowApp(new AppState())
-    expect(restored.activeTab()!.editorKind).toBe(GRAPH_EDITOR_KIND)
-    expect(restored.activeTab()!.store.doc.ext?.['dinkster.exposed']).toEqual(exposed)
-    restored.settings.set('features.board.enabled', false)
-    restored.settings.set('features.appView.enabled', true)
-    expect(restored.keybindings.match({ key: 'v', altKey: true } as KeyboardEvent)).toBe('view.toggleAppView')
-    restored.commands.get('view.toggleAppView')!.run()
-    expect(restored.activeTab()!.editorKind).toBe(APP_EDITOR_KIND)
-    restored.setLens(tab.id, 'exposure')
-    restored.settings.set('features.appView.enabled', false)
-    expect(restored.activeTab()!.editorKind).toBe(GRAPH_EDITOR_KIND)
-    expect(restored.lensFor(tab.id)).toBe('standard')
-    expect(restored.commands.get('view.toggleAppView')).toBeUndefined()
-    expect(restored.activeTab()!.store.doc.ext?.['dinkster.exposed']).toEqual(exposed)
-    restored.dispose()
-  })
+    const restored = prepareWorkflowApp(new AppState());
+    expect(restored.activeTab()!.editorKind).toBe(GRAPH_EDITOR_KIND);
+    expect(restored.activeTab()!.store.doc.ext?.["dinkster.exposed"]).toEqual(
+      exposed,
+    );
+    restored.settings.set("features.appView.enabled", true);
+    expect(
+      restored.keybindings.match({ key: "v", altKey: true } as KeyboardEvent),
+    ).toBe("view.toggleAppView");
+    restored.commands.get("view.toggleAppView")!.run();
+    expect(restored.activeTab()!.editorKind).toBe(APP_EDITOR_KIND);
+    restored.setLens(tab.id, "exposure");
+    restored.settings.set("features.appView.enabled", false);
+    expect(restored.activeTab()!.editorKind).toBe(GRAPH_EDITOR_KIND);
+    expect(restored.lensFor(tab.id)).toBe("standard");
+    expect(restored.commands.get("view.toggleAppView")).toBeUndefined();
+    expect(restored.activeTab()!.store.doc.ext?.["dinkster.exposed"]).toEqual(
+      exposed,
+    );
+    restored.dispose();
+  });
 
-  it('an unknown persisted editorKind is preserved, not silently coerced to graph', () => {
-    g.localStorage = makeStorage()
-    const app = prepareWorkflowApp(new AppState())
-    app.flushPersistTabs()
+  it("an unknown persisted editorKind is preserved, not silently coerced to graph", () => {
+    g.localStorage = makeStorage();
+    const app = prepareWorkflowApp(new AppState());
+    app.flushPersistTabs();
     const raw = JSON.parse(globalThis.localStorage!.getItem(TABS_KEY)!) as {
-      tabs: { editorKind?: string }[]
-    }
-    raw.tabs[0]!.editorKind = 'compositor' // e.g. from an unloaded extension
-    g.localStorage = makeStorage()
-    globalThis.localStorage!.setItem(TABS_KEY, JSON.stringify(raw))
+      tabs: { editorKind?: string }[];
+    };
+    raw.tabs[0]!.editorKind = "compositor"; // e.g. from an unloaded extension
+    g.localStorage = makeStorage();
+    globalThis.localStorage!.setItem(TABS_KEY, JSON.stringify(raw));
     // The shell renders its "No editor registered" fallback for this kind;
     // the user's choice survives until the kind's provider returns.
-    const app2 = prepareWorkflowApp(new AppState())
-    expect(app2.tabs.get()[0]!.editorKind).toBe('compositor')
-  })
-})
+    const app2 = prepareWorkflowApp(new AppState());
+    expect(app2.tabs.get()[0]!.editorKind).toBe("compositor");
+  });
+});

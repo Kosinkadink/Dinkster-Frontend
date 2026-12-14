@@ -1,6 +1,6 @@
 # Library
 
-The left-dock Library browses Workflows, Boards, Blueprints and Packs in that order;
+The left-dock Library browses Workflows, Blueprints and Packs in that order;
 starter templates open from their own Templates page.
 Execution history and stored runs live in the right-side Runs panel, not in
 Library. The Library header names the backend

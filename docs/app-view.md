@@ -5,11 +5,9 @@ enable **Enable App View (experimental)** under **Features App View**
 (`features.appView.enabled`). This persisted boolean setting applies
 immediately across the shell.
 
-While disabled, the App selector, toggle command and shortcut are hidden.
-Widget and preview promotion menus and the App inputs lens remain available
-when the Board is enabled (`features.board.enabled`), since both surfaces
-use the same exposed controls. Persisted `app` tabs open in Graph View.
-Disabling also returns open App View tabs to Graph View;
+While disabled, the App selector, toggle command, shortcut, widget and preview
+promotion menus, and the App inputs lens are hidden. Persisted `app` tabs open
+in Graph View. Disabling also returns open App View tabs to Graph View;
 it does not change `dinkster.exposed`, `dinkster.exposedPreviews`, or
 `dinkster.appLayout`. Re-enabling restores access to the authored content;
 select App View again to use it.
@@ -143,16 +141,16 @@ Arrange mode.
 
 Exposure writes use serializable commands:
 
-| Command | Purpose |
-| --- | --- |
-| `params.expose` | Add a control identity and optional label. |
-| `params.unexpose` | Remove a control identity, including a stale one. |
-| `params.setLabel` | Set or clear a control label. |
-| `params.move` | Reorder the exposed control registry. |
-| `previews.expose` | Add a preview identity and optional label. |
+| Command             | Purpose                                           |
+| ------------------- | ------------------------------------------------- |
+| `params.expose`     | Add a control identity and optional label.        |
+| `params.unexpose`   | Remove a control identity, including a stale one. |
+| `params.setLabel`   | Set or clear a control label.                     |
+| `params.move`       | Reorder the exposed control registry.             |
+| `previews.expose`   | Add a preview identity and optional label.        |
 | `previews.unexpose` | Remove a preview identity, including a stale one. |
-| `previews.setLabel` | Set or clear a preview label. |
-| `previews.move` | Reorder the exposed preview registry. |
+| `previews.setLabel` | Set or clear a preview label.                     |
+| `previews.move`     | Reorder the exposed preview registry.             |
 
 ## Layout model
 
@@ -302,17 +300,17 @@ ids.
 
 Every authoring gesture is one serializable command and one undo step:
 
-| Command | Purpose |
-| --- | --- |
-| `app.layout.add` | Add a text, group, control, or preview placement. |
-| `app.layout.remove` | Remove a placement and its group/mobile references. |
-| `app.layout.move` | Reorder or move a placement into or out of a group. |
-| `app.layout.setGrid` | Set or clear a top-level grid rectangle. |
-| `app.layout.setText` | Change text content or its semantic role. |
-| `app.layout.setGroupTitle` | Rename a group. |
-| `app.layout.setQueue` | Relabel a queue placement or replace its definition targets. |
-| `app.layout.moveMobile` | Customize or change mobile order. |
-| `app.layout.resetMobile` | Resume automatic mobile order. |
+| Command                    | Purpose                                                      |
+| -------------------------- | ------------------------------------------------------------ |
+| `app.layout.add`           | Add a text, group, control, or preview placement.            |
+| `app.layout.remove`        | Remove a placement and its group/mobile references.          |
+| `app.layout.move`          | Reorder or move a placement into or out of a group.          |
+| `app.layout.setGrid`       | Set or clear a top-level grid rectangle.                     |
+| `app.layout.setText`       | Change text content or its semantic role.                    |
+| `app.layout.setGroupTitle` | Rename a group.                                              |
+| `app.layout.setQueue`      | Relabel a queue placement or replace its definition targets. |
+| `app.layout.moveMobile`    | Customize or change mobile order.                            |
+| `app.layout.resetMobile`   | Resume automatic mobile order.                               |
 
 Layout commands patch individual placements so independent collaboration edits
 can rebase without replacing the complete layout. Exposure and layout data

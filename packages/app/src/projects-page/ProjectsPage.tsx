@@ -289,7 +289,6 @@ export interface ProjectsPageShell {
     | undefined;
   readonly selectedProjectId: () => string | undefined;
   readonly editorProjectName: () => string | undefined;
-  readonly unsavedBoards?: (projectId: string) => number;
   readonly projectDeleted?: (projectId: string) => Promise<void>;
   openProject(
     projectId: string,
@@ -2328,7 +2327,6 @@ export function ProjectsView(props: {
           <DeleteProjectDialog
             project={project()}
             unsavedWorkflows={unsavedPage.value()?.get(project().id) ?? 0}
-            unsavedBoards={props.shell.unsavedBoards?.(project().id) ?? 0}
             read={props.source.projectRemoval}
             remove={props.source.deleteProject}
             onDeleted={removed}

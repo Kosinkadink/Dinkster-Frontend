@@ -128,7 +128,7 @@ import {
   type ScreenRect,
 } from "./ButtonOverlays.js";
 import { canvasMeasures } from "./canvas-measures.js";
-import { inspectBoardMediaMetadata } from "./board-media.js";
+import { inspectMediaMetadata } from "./media-metadata.js";
 import { VideoPreview } from "./VideoPreview.js";
 import {
   fileVideoInspection,
@@ -4058,7 +4058,6 @@ export function CanvasHost(props: {
     props.app.comparisonCompilesChanged,
   );
   const collabTabs = useSignal(props.app.collabTabs);
-  const boardWorkflowJump = useSignal(props.app.boardWorkflowJump);
   const modalPanel = useSignal(props.app.modalPanel);
   const diagnosticFocus = useSignal(props.app.diagnosticFocus);
   const boundaryFocus = useSignal(props.app.boundaryFocus);
@@ -7703,7 +7702,6 @@ export function CanvasHost(props: {
               h: ch / vp.scale,
             }
           : undefined;
-      if (view !== undefined) props.app.publishBoardWorkflowPresence(tab, view);
       if (channel === undefined) return;
       const link = linkPresence();
       channel.setLocal({
@@ -9400,9 +9398,14 @@ export function CanvasHost(props: {
           const tab = activeTab();
           if (tab === undefined || isReadOnlyTab(tab)) return undefined;
           const owner = row.familyOwner;
-          const stored = tab.store.doc.graphs[owner?.graphId ?? node.source?.graphId ?? scene.graphId]
-            ?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id];
-          return stored === undefined ? undefined : stored.numberChains?.[owner?.valueKey ?? row.valueKey] !== undefined;
+          const stored =
+            tab.store.doc.graphs[
+              owner?.graphId ?? node.source?.graphId ?? scene.graphId
+            ]?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id];
+          return stored === undefined
+            ? undefined
+            : stored.numberChains?.[owner?.valueKey ?? row.valueKey] !==
+                undefined;
         },
         onSelectionChange: (nodes, links, reroutes, groups) => {
           if (!pruningSelection) {
@@ -17531,33 +17534,6 @@ export function CanvasHost(props: {
       } else renderer.setViewport(plan.viewport);
     }
 
-    createEffect(() => {
-      const request = boardWorkflowJump();
-      const tab = activeTab();
-      canvasClientRect();
-      if (
-        !request ||
-        request.tab !== tab ||
-        !hostFocused() ||
-        canvasEl.clientWidth <= 0 ||
-        canvasEl.clientHeight <= 0
-      )
-        return;
-      untrack(() => {
-        const plan = bookmarkJumpPlan(
-          tab.store.doc,
-          {
-            graphStack: tab.graphStack.get(),
-            instancePath: viewInstancePath(tab),
-          },
-          request.view,
-          { width: canvasEl.clientWidth, height: canvasEl.clientHeight },
-        );
-        props.app.boardWorkflowJump.set(undefined);
-        if (plan) jumpToBookmark(tab, request.view, plan, "instant");
-      });
-    });
-
     // -- keyboard: undo/redo/delete/bookmarks/clipboard -------------------------
 
     // The canvas only hears pointermove while it is the hit target, so an
@@ -19563,7 +19539,6 @@ export function CanvasHost(props: {
       boundChannel?.blur(); // host unmount: peers see us leave
       presenceProjector.dispose();
       if (props.app.canvasBridge.get() === bridge) {
-        props.app.clearBoardWorkflowPresence();
         props.app.canvasBridge.set(undefined);
         props.app.canvasSelection.set(EMPTY_CANVAS_SELECTION);
         props.app.solveDiagnostics.set([]);
@@ -19724,8 +19699,6 @@ export function CanvasHost(props: {
         state?.status === "running" ? executionProgress(state) : undefined,
       queuedAt: state?.queuedAt,
       sync: props.app.frozenSyncStatus(tab),
-      boardRun:
-        state?.artifact?.snapshot.ext?.["dinkster.boardCard"] !== undefined,
       tooltip: message("frozen.runTooltip", {
         state:
           state === undefined
@@ -21539,7 +21512,7 @@ export function CanvasHost(props: {
                           { once: true },
                         );
                         try {
-                          const decoded = await inspectBoardMediaMetadata(
+                          const decoded = await inspectMediaMetadata(
                             src,
                             "video/mp4",
                             signal,
@@ -22728,17 +22701,14 @@ export function CanvasHost(props: {
                         ? ""
                         : message("frozen.ran", {
                             time: runClock(f().queuedAt!),
-                          })}
-                  <Show when={!f().boardRun}>
-                    {" "}
-                    {message(
-                      f().sync === "in-sync"
-                        ? "frozen.sync.inSync"
-                        : f().sync === "diverged"
-                          ? "frozen.sync.diverged"
-                          : "frozen.sync.noLive",
-                    )}
-                  </Show>
+                          })}{" "}
+                  {message(
+                    f().sync === "in-sync"
+                      ? "frozen.sync.inSync"
+                      : f().sync === "diverged"
+                        ? "frozen.sync.diverged"
+                        : "frozen.sync.noLive",
+                  )}
                 </span>
                 <Show when={f().schemasUnavailable}>
                   <span

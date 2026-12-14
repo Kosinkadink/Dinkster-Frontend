@@ -117,7 +117,6 @@ import { ProductCascadingMenu } from "@dinkster/ui";
 import { menuFlat } from "./menu-target.js";
 import {
   blueprintsSource,
-  boardsSource,
   formatCollectionDate,
   historyRunOfEntry,
   historySource,
@@ -727,7 +726,7 @@ export function App(props: {
     ShellNavigation,
     "openProject" | "showProjects" | "setEditorProjectName" | "recovery"
   > &
-    Partial<Pick<ShellNavigation, "setEditorUnsavedBoards" | "projectDeleted">>;
+    Partial<Pick<ShellNavigation, "projectDeleted">>;
 }) {
   useFieldFocus();
   const app = props.app;
@@ -956,16 +955,6 @@ export function App(props: {
   const saveAsRequest = useSignal(app.saveAsRequest);
   const tabResultClears = useSignal(app.clearedTabResults);
   const collabTabs = useSignal(app.collabTabs);
-  const boards = useSignal(app.boards.entries);
-  const boardsChanged = useSignal(app.boards.changed);
-  createEffect(() => {
-    boardsChanged();
-    props.shell?.setEditorUnsavedBoards?.(
-      boards().filter((entry) => app.boards.isDirty(entry.id)).length,
-    );
-  });
-  const boardForTab = (id: string) =>
-    boards().find((entry) => `page:board:${entry.id}` === id);
   const executions = useSignal(app.store.executions);
   const problems = useSignal(app.problems);
   const workflowDependenciesChanged = useSignal(
@@ -1207,23 +1196,13 @@ export function App(props: {
   const logsDropped = useSignal(app.logsDropped);
   // Built-in browsable collections; sources are live (corpus re-read per
   // page), so one instance each for the app's lifetime is correct.
-  const builtinLibrarySources = [
+  const librarySources = () => [
     workflowsSource(app),
-    boardsSource(app),
     blueprintsSource(app),
     packsSource(app),
   ];
   const storedRuns = runsSource(app);
   const browserHistory = historySource(app);
-  const libraryBoardsEnabled = createMemo(() => {
-    settingsTick();
-    return app.settings.get<boolean>("features.board.enabled");
-  });
-  const librarySources = createMemo(() =>
-    builtinLibrarySources.filter(
-      (source) => source.id !== "boards" || libraryBoardsEnabled(),
-    ),
-  );
   // The backend the library browses (the active tab's target). A memo so
   // the panel re-pages exactly when the resolved backend IDENTITY changes
   // (tab switch onto another backend, retarget, backend removal) - not on
@@ -1362,7 +1341,6 @@ export function App(props: {
   // (dis)connect/reload packs, executions arrive or change status, or the
   // library backend itself changes (remote sources now serve a different
   // backend's records - a stale mixed list must not linger).
-  const boardsLibraryChanged = useSignal(app.boards.libraryChanged);
   const savedBlueprintsChanged = useSignal(app.savedBlueprintsTick);
   const libraryTick = (): number => {
     libraryReconnect();
@@ -1370,7 +1348,6 @@ export function App(props: {
     libraryChanges();
     executions();
     libraryOwner();
-    boardsLibraryChanged();
     savedBlueprintsChanged();
     return 0;
   };
@@ -1378,55 +1355,6 @@ export function App(props: {
     sourceId: string,
     entry: CollectionEntry,
   ): void => {
-    if (sourceId === "boards") {
-      if (
-        !app.settings.get<boolean>("features.board.enabled") ||
-        entry.owner === undefined
-      )
-        return;
-      const backend = app.backends
-        .get()
-        .find(
-          (candidate) =>
-            candidate.id === entry.owner && candidate.protocol === "dinkster",
-        );
-      if (!backend) {
-        app.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-          diag(
-            "error",
-            "validation",
-            "library.ownerGone",
-            "the machine this entry came from is no longer connected",
-          ),
-        ]);
-        return;
-      }
-      const stillWanted = app.beginDocumentOpen();
-      void app.boards
-        .openSaved(entry.id, backend.baseUrl, stillWanted)
-        .then((board) => {
-          if (
-            !stillWanted() ||
-            !app.backends.get().includes(backend) ||
-            !app.boards.entries.get().includes(board)
-          )
-            return;
-          if (app.pages.open(`board:${board.id}`))
-            setPanelOpen(app.panels, app.dock, "library", "left", false);
-        })
-        .catch((reason: unknown) => {
-          if (stillWanted() && app.backends.get().includes(backend))
-            app.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-              diag(
-                "error",
-                "validation",
-                "board.openFailed",
-                failureMessage(reason, "The board could not be opened."),
-              ),
-            ]);
-        });
-      return;
-    }
     if (sourceId === "workflows") {
       if (entry.owner === undefined) return;
       void app.openFromLibrary(entry.id, entry.owner).then((ok) => {
@@ -2332,15 +2260,7 @@ export function App(props: {
     backendsTick();
     tabTargets();
     const tab = activeTab();
-    const board = app.boards.entries
-      .get()
-      .find((entry) => `page:board:${entry.id}` === activeTabId());
-    return board
-      ? (backends().find((backend) => backend.baseUrl === board.baseUrl) ??
-          backends()[0]!)
-      : tab
-        ? app.backendForTab(tab)
-        : backends()[0]!;
+    return tab ? app.backendForTab(tab) : backends()[0]!;
   };
 
   const servicesKind = (): "qa" | "custom" | undefined => {
@@ -2566,17 +2486,6 @@ export function App(props: {
   // from the registry, so moving a surface is a descriptor change, not a
   // JSX rewrite. Bodies stay local components so they can close over App
   // state.
-  const newBoardAvailable = (): boolean => {
-    settingsTick();
-    backendsTick();
-    const command = app.commands.get("board.new");
-    return command !== undefined && command.enabled?.() !== false;
-  };
-  const newBoardFromLibrary = (): void => {
-    void Promise.resolve(app.commands.get("board.new")?.run()).then(() =>
-      setPanelOpen(app.panels, app.dock, "library", "left", false),
-    );
-  };
   let librarySourceId: string | undefined;
   const LibraryBody = () => {
     onCleanup(() => app.blueprintLibraryRequest.set(undefined));
@@ -2592,7 +2501,6 @@ export function App(props: {
           hasImportProjects() ? openBlueprintImport : undefined
         }
         onImportWorkflows={hasImportProjects() ? openWorkflowImport : undefined}
-        onNewBoard={newBoardAvailable() ? newBoardFromLibrary : undefined}
         backend={() => {
           const backend = activeBackend();
           return {
@@ -5721,15 +5629,9 @@ export function App(props: {
                     : executionStatusLabel(status).toLocaleLowerCase(),
               });
             }}
-            isShared={(tab) =>
-              collabTabs().has(tab.id) ||
-              boardForTab(tab.id)?.shared !== undefined
-            }
+            isShared={(tab) => collabTabs().has(tab.id)}
             renderLeading={(tab) => (
-              <Show
-                when={collabTabs().get(tab.id) ?? boardForTab(tab.id)?.shared}
-                keyed
-              >
+              <Show when={collabTabs().get(tab.id)} keyed>
                 {(entry) => <TabCollabDot entry={entry} />}
               </Show>
             )}
@@ -5755,16 +5657,10 @@ export function App(props: {
                 return next;
               })
             }
-            canRename={(tab) => {
-              const board = boardForTab(tab.id);
-              return board
-                ? app.boards.canRename(board.id)
-                : !isPageTab(tab) && ["graph", "app"].includes(tab.editorKind);
-            }}
-            renameName={(tab) => {
-              const board = boardForTab(tab.id);
-              return board ? board.name : tab.title;
-            }}
+            canRename={(tab) =>
+              !isPageTab(tab) && ["graph", "app"].includes(tab.editorKind)
+            }
+            renameName={(tab) => tab.title}
             saveAsRequested={(tab) => saveAsRequest() === tab.id}
             clearSaveAsRequest={() => app.saveAsRequest.set(undefined)}
             onSaveAs={async (tab, title) => {
@@ -5824,44 +5720,13 @@ export function App(props: {
                   app.commands.get("workflow.openTemplateGallery")?.run();
                 },
               },
-              {
-                label: message("templatesEntry.board"),
-                icon: Images,
-                get visible() {
-                  settingsTick();
-                  return app.commands.get("board.new") !== undefined;
-                },
-                get disabled() {
-                  backendsTick();
-                  return app.commands.get("board.new")?.enabled?.() === false;
-                },
-                get keys() {
-                  return documentKeys("board.new");
-                },
-                onSelect: () => {
-                  void app.commands.get("board.new")?.run();
-                },
-              },
             ]}
-            canShare={(tab) => {
-              if (isPageTab(tab)) {
-                const board = boardForTab(tab.id);
-                return (
-                  board !== undefined &&
-                  board.shared === undefined &&
-                  backends().some(
-                    (backend) =>
-                      backend.baseUrl === board.baseUrl &&
-                      backend.protocol === "dinkster",
-                  )
-                );
-              }
-              return (
-                !isReadOnlyTab(tab) &&
-                !collabTabs().has(tab.id) &&
-                backends().some((backend) => backend.protocol === "dinkster")
-              );
-            }}
+            canShare={(tab) =>
+              !isPageTab(tab) &&
+              !isReadOnlyTab(tab) &&
+              !collabTabs().has(tab.id) &&
+              backends().some((backend) => backend.protocol === "dinkster")
+            }
             onShare={(tab) => {
               app.activeTabId.set(tab.id);
               const subject = {
@@ -5872,15 +5737,7 @@ export function App(props: {
                 message("shell.share.sharing"),
                 { tone: "info", persistent: true, subject },
               );
-              const board = boardForTab(tab.id);
-              const sharing = board
-                ? app.boards.share(board.id).then(
-                    () => undefined,
-                    (reason: unknown) =>
-                      failureMessage(reason, "The board could not be shared."),
-                  )
-                : app.shareActiveTab();
-              void sharing.then((error) => {
+              void app.shareActiveTab().then((error) => {
                 app.showTransientStatus(
                   error === undefined
                     ? message("shell.share.shared")
@@ -6075,13 +5932,7 @@ export function App(props: {
                             {(entry) => (
                               <ProductListRow
                                 title={entry.title}
-                                leading={
-                                  <ProductIcon
-                                    icon={
-                                      entry.kind === "board" ? Images : Workflow
-                                    }
-                                  />
-                                }
+                                leading={<ProductIcon icon={Workflow} />}
                                 trailing={runAge(entry.openedAt, now())}
                                 onActivate={() =>
                                   void app.openRecentDocument(entry)

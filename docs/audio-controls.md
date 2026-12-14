@@ -19,7 +19,7 @@ disable the corresponding controls and explain why; no full-audio fallback or
 local waveform decode occurs.
 The existing first-batch `wav` rendition is not a bounded `window` fallback.
 
-The waveform is the position track, shared with Board sound items through
+The waveform is the position track rendered through
 `ProductAudioWaveform`: click or drag to seek, use arrow/Page keys or Home/End,
 and read the neutral mirrored bars, brighter played portion, playhead and shared
 minutes-and-seconds time. It uses the effective
