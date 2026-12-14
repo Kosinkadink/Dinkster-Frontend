@@ -38,7 +38,7 @@ const typeAcceptance = typeAcceptanceFromDinksterWire(catalog)!
  * wires again. Types are solved for the group of wired nodes the edit is in,
  * which reads that group's wires alone; a wire edit can leave two such groups.
  */
-const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 4, typeSolves: 1, wiringIndexes: 6, fedFieldWalks: 0, scenes: 1, nodeLayouts: 20 }
+const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 4, declarationReads: 1, typeSolves: 1, wiringIndexes: 6, fedFieldWalks: 0, scenes: 1, nodeLayouts: 20 }
 
 /**
  * Kinds over their limit today. Each listed row must fail, so the change that fixes one removes it here.
@@ -157,7 +157,7 @@ describe.each([
     // The store keeps its own copy, and what is kept between pictures goes by the objects of one copy.
     const store = new DocumentStore(document, coreCommandRegistry())
     const open = serve(store.doc, memory, kept)
-    const worst: WorkCounts = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, fedFieldWalks: 0, scenes: 0, nodeLayouts: 0 }
+    const worst: WorkCounts = { interfaceRequests: 0, interfacesFromNothing: 0, declarationReads: 0, typeSolves: 0, wiringIndexes: 0, fedFieldWalks: 0, scenes: 0, nodeLayouts: 0 }
     let viewWalks = 0
     for (const [label, invocation] of edits(document, few)) {
       // Let the test worker deliver pending reports between complete measurements.
@@ -364,7 +364,7 @@ describe('whether the problems of nodes that cannot run stand after an edit', ()
       const { result, counts } = countWork(() => availabilityStands(input(valueChanged), document))
       expect(result).toBe(true)
       // How many interfaces are worked out from nothing depends on what earlier work left remembered.
-      return { ...counts, interfacesFromNothing: 0 }
+      return { ...counts, interfacesFromNothing: 0, declarationReads: 0 }
     }
     const small = countsAt(100)
     expect(countsAt(2000)).toEqual(small)
@@ -402,7 +402,7 @@ describe('the live compile after an edit', () => {
         kept = result
         expect(kept.result.ok, name).toBe(true)
         // How many interfaces are worked out from nothing depends on what earlier work left remembered.
-        return { ...counts, interfacesFromNothing: 0 }
+        return { ...counts, interfacesFromNothing: 0, declarationReads: 0 }
       })
     }
     const small = countsAt(100)
@@ -758,8 +758,38 @@ describe.each([
       await harness.serveAllOpenQuestions(second, 'tab-2-open')
       const { counts } = await countWorkUntilDone(() => harness.serveAllOpenQuestions(first, 'tab-1-return'))
       expect(counts.interfacesFromNothing).toBe(0)
+      expect(counts.declarationReads).toBe(0)
     } finally {
       harness.dispose()
     }
   })
+})
+
+describe.each([
+  ['generated, 100 nodes', () => generated(100)],
+  ['generated, 500 nodes', () => generated(500)],
+  ['generated, 2,000 nodes', () => generated(2000)],
+  ['imported MiniMax H3 animation workflow', imported],
+] as const)('declaration reads per node type across the workflow thread: %s', (_name, make) => {
+  it(
+    'reads and prepares each used declaration once per node type per workflow',
+    { timeout: 180_000 },
+    async () => {
+      const document = new DocumentStore(make(), coreCommandRegistry()).doc
+      const harness = createInProcessWorkflowPool()
+      try {
+        const { counts } = await countWorkUntilDone(() => harness.serveAllOpenQuestions(document, 'open'))
+        const usedResolvableTypes = new Set(
+          Object.values(document.graphs).flatMap((g) =>
+            Object.values(g.nodes)
+              .map((n) => n.type)
+              .filter((type) => schemas.has(type) || (type.startsWith('#') && Object.hasOwn(document.graphs, type.slice(1)))),
+          ),
+        )
+        expect(counts.declarationReads).toBe(usedResolvableTypes.size)
+      } finally {
+        harness.dispose()
+      }
+    },
+  )
 })

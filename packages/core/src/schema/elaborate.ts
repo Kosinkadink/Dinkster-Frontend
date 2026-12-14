@@ -28,11 +28,12 @@ import { diag, type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { boundaryItems, type DynamicPortState, type GraphDef, type Json, type NodeData, type WorkflowDocument } from '../format/document.js'
 import { outerConstructAddress, projectConstructs } from '../compile/crossing.js'
 import { activeLocale, t } from '../i18n/index.js'
-import { noteWork, uncounted } from '../work-counts.js'
+import { isUncountedCheck, noteWork, uncounted } from '../work-counts.js'
 import { oncePerGraph } from '../once-per-graph.js'
 import { formatReadOnlyValue } from '../value-display.js'
 import { asPortId, isExactWidgetTapRef, isPortEndpoint, portAddressKey, type DynamicMemberId, type NodeId } from '../ids.js'
-import { Formula, FormulaRefused, UNKNOWN, type FormulaNameKind, type FormulaScope, type FormulaValue, type FormulaValues, type Unknown } from '../mirror/formula.js'
+import { Formula, FormulaRefused, UNKNOWN, type FormulaNameKind, type FormulaScope, type FormulaTableValue, type FormulaValue, type FormulaValues, type Unknown } from '../mirror/formula.js'
+import { primitiveBaseDeclarationOf } from '../primitive.js'
 import {
   applyUse,
   choiceScopeRows,
@@ -46,6 +47,7 @@ import {
   memberRowsOf,
   optionRows,
   scopeNamesOf,
+  type ScopeNames,
 } from './body.js'
 import type {
   BodyRow,
@@ -1099,21 +1101,69 @@ export function automaticValueOf(row: InputSpec, value: FormulaValue | Json): Js
 /** Formula values worked out only when the formula reads them. */
 class LazyValues<T = FormulaValue | Unknown> extends Map<string, T> {
   private readonly thunks = new Map<string, () => T | undefined>()
-  constructor(values?: ReadonlyMap<string, T>, private readonly deferred?: {
-    readonly names: ReadonlySet<string>; readonly read: (name: string) => T | undefined
-  }) {
+  constructor(
+    values?: ReadonlyMap<string, T>,
+    private readonly deferred?: {
+      readonly names: ReadonlySet<string>
+      readonly read: (name: string) => T | undefined
+    },
+    private readonly base?: {
+      readonly list: readonly string[]
+      readonly names: ReadonlySet<string>
+      readonly read: (name: string) => T | undefined
+    },
+  ) {
     super(values)
   }
   setLazy(name: string, thunk: () => T | undefined): void {
     this.thunks.set(name, thunk)
   }
   deferredNames(): readonly string[] {
-    return [...this.thunks.keys(), ...this.deferred?.names ?? []].filter((name) => !this.has(name))
+    if (this.base !== undefined && this.size === 0 && this.thunks.size === 0 && this.deferred === undefined) {
+      return this.base.list
+    }
+    if (this.base !== undefined && this.thunks.size > 0) {
+      const seen = new Set<string>()
+      const ordered: string[] = []
+      for (const name of this.base.list) {
+        if (!this.has(name) && !seen.has(name)) {
+          seen.add(name)
+          ordered.push(name)
+        }
+      }
+      for (const name of this.thunks.keys()) {
+        if (!this.has(name) && !seen.has(name)) {
+          seen.add(name)
+          ordered.push(name)
+        }
+      }
+      for (const name of this.deferred?.names ?? []) {
+        if (!this.has(name) && !seen.has(name)) {
+          seen.add(name)
+          ordered.push(name)
+        }
+      }
+      return ordered
+    }
+    return [...(this.base?.list ?? []), ...this.thunks.keys(), ...(this.deferred?.names ?? [])].filter((name) => !this.has(name))
+  }
+  deferredUnreadSet(): ReadonlySet<string> | undefined {
+    return this.base !== undefined && this.size === 0 && this.thunks.size === 0 && this.deferred === undefined
+      ? this.base.names
+      : undefined
   }
   override get(name: string): T | undefined {
-    if (!super.has(name) && (this.thunks.has(name) || this.deferred?.names.has(name))) {
-      const value = this.thunks.has(name) ? this.thunks.get(name)!() : this.deferred!.read(name)
-      if (value !== undefined) super.set(name, value)
+    if (!super.has(name)) {
+      if (this.thunks.has(name)) {
+        const value = this.thunks.get(name)!()
+        if (value !== undefined) super.set(name, value)
+      } else if (this.base?.names.has(name)) {
+        const value = this.base.read(name)
+        if (value !== undefined) super.set(name, value)
+      } else if (this.deferred?.names.has(name)) {
+        const value = this.deferred.read(name)
+        if (value !== undefined) super.set(name, value)
+      }
     }
     return super.get(name)
   }
@@ -1154,18 +1204,25 @@ interface InterfaceFrame {
 /** A retained map describes its unread values without holding their document callbacks. */
 class DeferredValues extends Map<string, unknown> {
   readonly unread: ReadonlySet<string>
-  constructor(values: ReadonlyMap<string, unknown>, readonly names: readonly string[], readonly path: readonly (string | number)[]) {
+  constructor(
+    values: ReadonlyMap<string, unknown>,
+    readonly names: readonly string[],
+    readonly path: readonly (string | number)[],
+    unread?: ReadonlySet<string>,
+  ) {
     super(values)
-    this.unread = new Set(names)
+    this.unread = unread ?? new Set(names)
   }
 }
 
 /** Copy only branches containing lazy maps; ordinary interface rows remain shared. */
 function mapInterfaceValues<T>(value: T, visit: (value: LazyValues<unknown> | DeferredValues, path: readonly (string | number)[]) => unknown,
-  visitOnly?: ReadonlyMap<object, readonly (string | number)[]>, changed?: Map<object, readonly (string | number)[]>): T {
+  visitOnly?: ReadonlyMap<object, readonly (string | number)[]>, changed?: Map<object, readonly (string | number)[]>,
+  skipObjects?: WeakSet<object>): T {
   const seen = new Map<object, unknown>()
   const walk = (item: unknown, path: readonly (string | number)[]): unknown => {
     if (item === null || typeof item !== 'object' || item instanceof Set) return item
+    if (skipObjects?.has(item)) return item
     if (seen.has(item)) return seen.get(item)
     if (item instanceof LazyValues || item instanceof DeferredValues) {
       const result = visit(item, path)
@@ -1184,16 +1241,37 @@ function mapInterfaceValues<T>(value: T, visit: (value: LazyValues<unknown> | De
       }
       return result
     }
-    const entries = item instanceof Map ? item.entries() : Object.entries(item)
     const changedKeys: (string | number)[] = []
     let result = item
-    for (const [key, child] of entries) {
-      const next = walk(child, [...path, key])
-      if (next === child) continue
-      if (result === item) result = item instanceof Map ? new Map(item) : Array.isArray(item) ? item.slice() : { ...item }
-      changedKeys.push(key)
-      if (result instanceof Map) result.set(key, next)
-      else (result as Record<string | number, unknown>)[key] = next
+    if (item instanceof Map) {
+      for (const [key, child] of item.entries()) {
+        if (child === null || typeof child !== 'object' || child instanceof Set || skipObjects?.has(child)) continue
+        const next = walk(child, [...path, key as string | number])
+        if (next === child) continue
+        if (result === item) result = new Map(item)
+        changedKeys.push(key as string | number)
+        ;(result as Map<unknown, unknown>).set(key, next)
+      }
+    } else if (Array.isArray(item)) {
+      for (let index = 0; index < item.length; index++) {
+        const child = item[index]
+        if (child === null || typeof child !== 'object' || child instanceof Set || skipObjects?.has(child)) continue
+        const next = walk(child, [...path, index])
+        if (next === child) continue
+        if (result === item) result = item.slice()
+        changedKeys.push(index)
+        ;(result as unknown[])[index] = next
+      }
+    } else {
+      for (const key of Object.keys(item)) {
+        const child = (item as Record<string, unknown>)[key]
+        if (child === null || typeof child !== 'object' || child instanceof Set || skipObjects?.has(child)) continue
+        const next = walk(child, [...path, key])
+        if (next === child) continue
+        if (result === item) result = { ...item }
+        changedKeys.push(key)
+        ;(result as Record<string, unknown>)[key] = next
+      }
     }
     if (changedKeys.length > 0) changed?.set(result, changedKeys)
     seen.set(item, result)
@@ -1202,8 +1280,21 @@ function mapInterfaceValues<T>(value: T, visit: (value: LazyValues<unknown> | De
   return walk(value, []) as T
 }
 
-const retainInterface = (frame: InterfaceFrame, branches?: Map<object, readonly (string | number)[]>): InterfaceFrame => mapInterfaceValues(frame, (value, path) =>
-  new DeferredValues(value, value instanceof LazyValues ? value.deferredNames() : value.names, path), undefined, branches)
+const retainInterface = (
+  frame: InterfaceFrame,
+  branches?: Map<object, readonly (string | number)[]>,
+  skipObjects?: WeakSet<object>,
+): InterfaceFrame =>
+  mapInterfaceValues(
+    frame,
+    (value, path) =>
+      value instanceof LazyValues
+        ? new DeferredValues(value, value.deferredNames(), path, value.deferredUnreadSet())
+        : new DeferredValues(value, value.names, path, value.unread),
+    undefined,
+    branches,
+    skipObjects,
+  )
 
 function sameInterfaceInput(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
@@ -1267,6 +1358,11 @@ interface LineageMemory {
   readonly entries: Map<string, RememberedNode>
   readonly synthetic: Map<string, Map<string, RememberedInterface[]>>
   lastGraphs: WorkflowDocument['graphs'] | undefined
+  lastSchemasRef: ReadonlyMap<string, NodeSchema> | undefined
+  readonly subgraphSchemas: Map<string, NodeSchema[]>
+  equalSubgraphSchemas: WeakMap<NodeSchema, NodeSchema>
+  countedDeclarations: WeakSet<NodeSchema>
+  readonly countedSubgraphTypes: Set<string>
   readonly perGraph: Map<string, LineageGraphMemory>
   valuesOwners: WeakMap<object, readonly string[]>
   readonly idOwners: Map<string, readonly string[]>
@@ -1309,6 +1405,11 @@ export class ElaborationMemory {
         entries: new Map(),
         synthetic: new Map(),
         lastGraphs: undefined,
+        lastSchemasRef: schemas,
+        subgraphSchemas: new Map(),
+        equalSubgraphSchemas: new WeakMap(),
+        countedDeclarations: new WeakSet(),
+        countedSubgraphTypes: new Set(),
         perGraph: new Map(),
         valuesOwners: new WeakMap(),
         idOwners: new Map(),
@@ -1317,9 +1418,22 @@ export class ElaborationMemory {
     }
     this.activeState = state
     this.current = state.entries
+    if (state.lastSchemasRef !== schemas) {
+      state.lastSchemasRef = schemas
+      state.subgraphSchemas.clear()
+      state.equalSubgraphSchemas = new WeakMap()
+    }
 
     if (state.lastGraphs !== document.graphs) {
       state.synthetic.clear()
+      state.subgraphSchemas.clear()
+      state.equalSubgraphSchemas = new WeakMap()
+      for (const subgraphType of [...state.countedSubgraphTypes]) {
+        const defId = subgraphType.startsWith('#') ? subgraphType.slice(1) : undefined
+        if (defId !== undefined && state.perGraph.get(defId)?.def !== document.graphs[defId]) {
+          state.countedSubgraphTypes.delete(subgraphType)
+        }
+      }
       const addValuesOwner = (values: object, key: string): void => {
         const prev = state!.valuesOwners.get(values)
         state!.valuesOwners.set(values, prev === undefined ? [key] : [...prev, key])
@@ -1451,6 +1565,43 @@ export class ElaborationMemory {
     if (interfaceMemory === this) interfaceMemory = undefined
   }
 
+  canonicalSubgraphSchema(schema: NodeSchema): NodeSchema {
+    const state = this.activeState
+    if (state === undefined) return schema
+    const direct = state.equalSubgraphSchemas.get(schema)
+    if (direct !== undefined) return direct
+    const bucket = state.subgraphSchemas.get(schema.type)
+    if (bucket === undefined) {
+      state.subgraphSchemas.set(schema.type, [schema])
+      state.equalSubgraphSchemas.set(schema, schema)
+      return schema
+    }
+    const match = bucket.find((candidate) => candidate === schema || sameInterfaceInput(candidate, schema))
+    if (match !== undefined) {
+      state.equalSubgraphSchemas.set(schema, match)
+      return match
+    }
+    bucket.push(schema)
+    state.equalSubgraphSchemas.set(schema, schema)
+    return schema
+  }
+
+  noteDeclarationRead(countedTarget: NodeSchema, isSubgraph: boolean): boolean {
+    const state = this.activeState
+    if (state === undefined) return false
+    if (isSubgraph) {
+      if (state.countedSubgraphTypes.has(countedTarget.type)) return true
+      state.countedSubgraphTypes.add(countedTarget.type)
+      state.countedDeclarations.add(countedTarget)
+      noteWork('declarationReads')
+      return true
+    }
+    if (state.countedDeclarations.has(countedTarget)) return true
+    state.countedDeclarations.add(countedTarget)
+    noteWork('declarationReads')
+    return true
+  }
+
   evaluate(schema: NodeSchema, node: InterfaceNode, connectivity: Connectivity, options: ElaborateOptions): ElaboratedInterface {
     if (options.inputContext !== undefined) {
       this.counts.evaluated++
@@ -1557,6 +1708,12 @@ export class ElaborationMemory {
     const reads: InterfaceRead[] = []
     const byOriginAndName = new Map<string, Map<string | undefined, InterfaceRead[]>>()
     const recordCall = (origin: InterfaceRead['source'], name: string, args: readonly unknown[]): unknown => {
+      if (comparingPreparedDeclaration) {
+        const existing = byOriginAndName.get(`${origin}.${name}`)
+          ?.get(typeof args[0] === 'string' ? args[0] : undefined)
+          ?.find((read) => sameInterfaceInput(read.args, args))
+        return existing !== undefined ? existing.answer : readCurrent(origin, name, args)
+      }
       const answer = readCurrent(origin, name, args)
       const slotKey = `${origin}.${name}`
       let byFirst = byOriginAndName.get(slotKey)
@@ -1640,8 +1797,20 @@ export class ElaborationMemory {
         }
       }
     } else {
+      const rawFrame = evaluateFromNothing(false)
       const branches = new Map<object, readonly (string | number)[]>()
-      const frame = retainInterface(evaluateFromNothing(false), branches)
+      const frame = retainInterface(rawFrame, branches, prepareDeclaration(schema).ownedObjects)
+      if (this.compare) {
+        const unskippedBranches = new Map<object, readonly (string | number)[]>()
+        const unskippedFrame = retainInterface(rawFrame, unskippedBranches)
+        if (
+          !sameInterfaceInput(frame, unskippedFrame) ||
+          branches.size !== unskippedBranches.size ||
+          !sameInterfaceInput([...branches.values()], [...unskippedBranches.values()])
+        ) {
+          throw new Error(`Retained interface differs for ${schema.type}`)
+        }
+      }
       let shared: RememberedInterface | undefined
       for (const candidates of entries.values()) {
         shared = candidates.find((other) => sameInterfaceInput(frame, other.frame))
@@ -1707,6 +1876,7 @@ export function elaborateInterface(
 ): ElaboratedInterface {
   if (comparingInterface) return elaborateUnremembered(schema, node, connectivity, options)
   noteWork('interfaceRequests')
+  prepareDeclaration(schema)
   if (interfaceMemory !== undefined) return interfaceMemory.evaluate(schema, node, connectivity, options)
   if (taskMemory === undefined) {
     const memory = taskMemory = new ElaborationMemory()
@@ -1718,25 +1888,461 @@ export function elaborateInterface(
   return taskMemory.evaluate(schema, node, connectivity, options)
 }
 
+const EMPTY_OPTION_ROWS: readonly OptionRow[] = []
+const ASSET_FACT_LIST = ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes', 'clip_count', 'frame_sizes'] as const
+type AssetFactItem = (typeof ASSET_FACT_LIST)[number]
+type BaseFactSpec =
+  | { readonly fact: 'linked_list' | 'selected_variant' | 'list_count'; readonly target: string }
+  | { readonly fact: AssetFactItem; readonly target: string }
+
+interface PreparedScopeInfo {
+  readonly names: ScopeNames
+  readonly scopeFalse: FormulaScope
+  readonly scopeTrue: FormulaScope
+  readonly valueNames: readonly string[]
+  readonly valueSet: ReadonlySet<string>
+  readonly fileDigestNames: readonly string[]
+  readonly fileDigestSet: ReadonlySet<string>
+  readonly groupNames: readonly string[]
+  readonly baseFactNames: readonly string[]
+  readonly baseFactSet: ReadonlySet<string>
+  readonly baseFactMap: ReadonlyMap<string, BaseFactSpec>
+}
+
+class PreparedScopeNode {
+  readonly children = new WeakMap<readonly OptionRow[], PreparedScopeNode>()
+  private info: PreparedScopeInfo | undefined
+  private readonly formulasFalse = new Map<string, Formula | FormulaRefused>()
+  private readonly formulasTrue = new Map<string, Formula | FormulaRefused>()
+
+  constructor(
+    private readonly frames: readonly (readonly OptionRow[])[],
+    private readonly tables: ReadonlyMap<string, FormulaTableValue>,
+    private readonly derived: ReadonlyMap<string, string>,
+    private readonly scopeNamesCache: WeakMap<readonly OptionRow[], ScopeNames>,
+  ) {}
+
+  ensure(): PreparedScopeInfo {
+    if (this.info !== undefined) return this.info
+    const names = framesNamesOf(this.frames, this.scopeNamesCache)
+    const scopeFalse: FormulaScope = {
+      names: names.names,
+      inputs: names.inputs,
+      assets: names.assets,
+      typeChoices: names.typeChoices,
+      tables: this.tables,
+      derived: this.derived,
+      inMember: false,
+    }
+    const scopeTrue: FormulaScope = { ...scopeFalse, inMember: true }
+    const valueNames: string[] = []
+    const groupNames: string[] = []
+    for (const [name, kind] of names.names) {
+      if (kind === 'group') groupNames.push(name)
+      else if (kind !== 'opaque') valueNames.push(name)
+    }
+    const valueSet = new Set(valueNames)
+    const fileDigestSet = new Set([...names.assets, ...names.inputs])
+    const fileDigestNames = [...fileDigestSet]
+    const baseFactNames: string[] = []
+    const baseFactMap = new Map<string, BaseFactSpec>()
+    const recordFact = (key: string, spec: BaseFactSpec): void => {
+      if (!baseFactMap.has(key)) baseFactNames.push(key)
+      baseFactMap.set(key, spec)
+    }
+    for (const target of names.inputs) recordFact(`linked_list(${target})`, { fact: 'linked_list', target })
+    for (const target of names.typeChoices) recordFact(`selected_variant(${target})`, { fact: 'selected_variant', target })
+    for (const target of names.inputs) recordFact(`list_count(${target})`, { fact: 'list_count', target })
+    for (const target of fileDigestNames) {
+      for (const fact of ASSET_FACT_LIST) recordFact(`${fact}(${target})`, { fact, target })
+    }
+    const baseFactSet = new Set(baseFactNames)
+    return this.info = {
+      names,
+      scopeFalse,
+      scopeTrue,
+      valueNames,
+      valueSet,
+      fileDigestNames,
+      fileDigestSet,
+      groupNames,
+      baseFactNames,
+      baseFactSet,
+      baseFactMap,
+    }
+  }
+
+  parse(text: string, inMember: boolean): Formula {
+    const info = this.ensure()
+    const cache = inMember ? this.formulasTrue : this.formulasFalse
+    let compiled = cache.get(text)
+    if (compiled === undefined) {
+      try {
+        compiled = Formula.parse(text, inMember ? info.scopeTrue : info.scopeFalse)
+      } catch (error) {
+        if (error instanceof FormulaRefused) {
+          cache.set(text, error)
+          throw error
+        }
+        throw error
+      }
+      cache.set(text, compiled)
+    }
+    if (compiled instanceof FormulaRefused) throw compiled
+    return compiled
+  }
+}
+
+interface PreparedChoiceOption {
+  readonly option: ChoiceSpec['options'][number]
+  readonly liveRows: readonly OptionRow[]
+  readonly liveNames: ScopeNames
+  readonly hidden: ReadonlySet<string>
+}
+
+interface PreparedChoice {
+  readonly keys: readonly string[]
+  readonly keySet: ReadonlySet<string>
+  readonly switched: boolean
+  readonly selectorType: TypeExpr
+  readonly selectorWidget: WidgetSpec
+  readonly shared: ReadonlyMap<string, BodyRow>
+  readonly every: readonly OptionRow[]
+  readonly everyNames: ScopeNames
+  readonly optionsByKey: ReadonlyMap<string, PreparedChoiceOption>
+}
+
+interface PreparedDeclaration {
+  readonly ownedObjects: WeakSet<object>
+  readonly tables: ReadonlyMap<string, FormulaTableValue>
+  readonly derived: ReadonlyMap<string, string>
+  readonly reservedIds: readonly string[]
+  readonly topInputsById: ReadonlyMap<string, InputSpec>
+  readonly scopeNamesCache: WeakMap<readonly OptionRow[], ScopeNames>
+  readonly declaredKeys: WeakMap<ChoiceSpec, readonly string[]>
+  readonly topScopeNode: PreparedScopeNode
+  getScopeRows(list: readonly OptionRow[]): readonly OptionRow[]
+  getScopeNames(list: readonly OptionRow[]): ScopeNames
+  getChoice(row: ChoiceSpec): PreparedChoice
+  applyUse(shared: BodyRow, use: UseSpec): BodyRow
+  groupHoldsOutput(row: GroupSpec): boolean
+  getTypeChoiceRows(row: TypeChoiceSpec, variantKey: string | undefined, includeBase: boolean): readonly BodyRow[]
+  getOuterFrames(outer: OuterScope): readonly FormulaFrame[]
+  getScopeNode(frames: readonly { readonly rows: readonly OptionRow[] }[]): PreparedScopeNode
+}
+
+const preparedDeclarations = new WeakMap<NodeSchema, PreparedDeclaration>()
+const countedDeclarations = new WeakSet<NodeSchema>()
+let comparingPreparedDeclaration = false
+
+function markDeclarationOwned(root: unknown, ownedObjects: WeakSet<object>): void {
+  const walk = (item: unknown): void => {
+    if (item === null || typeof item !== 'object' || ownedObjects.has(item)) return
+    ownedObjects.add(item)
+    if (Array.isArray(item)) {
+      for (const child of item) walk(child)
+      return
+    }
+    if (item instanceof Map || item instanceof Set) return
+    for (const key of Object.keys(item)) {
+      if (key === 'source') continue
+      walk((item as Record<string, unknown>)[key])
+    }
+  }
+  walk(root)
+}
+
+function buildPreparedDeclaration(schema: NodeSchema): PreparedDeclaration {
+  const ownedObjects = new WeakSet<object>()
+  markDeclarationOwned(schema, ownedObjects)
+  const tables = formulaTablesOf(schema.tables)
+  const derived = new Map(Object.entries(schema.derived ?? {}))
+  const scopeRowsCache = new WeakMap<readonly OptionRow[], readonly OptionRow[]>()
+  const scopeNamesCache = new WeakMap<readonly OptionRow[], ScopeNames>()
+  const declaredKeys = new WeakMap<ChoiceSpec, readonly string[]>()
+  const choicesCache = new WeakMap<ChoiceSpec, PreparedChoice>()
+  const appliedUses = new WeakMap<BodyRow, WeakMap<UseSpec, BodyRow>>()
+  const groupOutputs = new WeakMap<GroupSpec, boolean>()
+  const typeChoiceRows = new WeakMap<TypeChoiceSpec, Map<string, readonly BodyRow[]>>()
+  const outerFramesCache = new WeakMap<OuterScope, readonly FormulaFrame[]>()
+
+  const getScopeRows = (list: readonly OptionRow[]): readonly OptionRow[] => {
+    let rows = scopeRowsCache.get(list)
+    if (rows === undefined) {
+      rows = scopeRowsOf(list)
+      scopeRowsCache.set(list, rows)
+    }
+    return rows
+  }
+  const getScopeNames = (list: readonly OptionRow[]): ScopeNames => scopeNamesOf(list, scopeNamesCache)
+
+  const getChoice = (row: ChoiceSpec): PreparedChoice => {
+    let prepared = choicesCache.get(row)
+    if (prepared !== undefined) return prepared
+    const keys = row.options.map((option) => option.key)
+    const keySet = new Set(keys)
+    const startKey = row.required ? row.default ?? keys[0] : undefined
+    const switched = isSwitchChoice(row)
+    const optionLabel = (optionKey: string): string => row.options.find((option) => option.key === optionKey)?.label ?? optionKey
+    const selectorType: TypeExpr = { kind: 'concrete', name: switched ? 'BOOLEAN' : 'COMBO' }
+    const selectorWidget: WidgetSpec = switched
+      ? { widgetType: 'BOOLEAN', options: { labelOn: optionLabel('on'), labelOff: optionLabel('off') }, default: startKey === 'on' }
+      : {
+          widgetType: 'COMBO',
+          options: {
+            options: row.options.map((option) =>
+              option.label !== undefined || option.info !== undefined
+                ? {
+                    value: option.key,
+                    ...(option.label !== undefined ? { label: option.label } : {}),
+                    ...(option.info !== undefined ? { info: option.info } : {}),
+                  }
+                : option.key,
+            ),
+          },
+          ...(startKey !== undefined ? { default: startKey } : {}),
+        }
+    markDeclarationOwned(selectorType, ownedObjects)
+    markDeclarationOwned(selectorWidget, ownedObjects)
+    const shared = new Map(row.shared.filter((item) => item.kind !== 'row').map((item) => [(item as { id: string }).id, item]))
+    const every = choiceScopeRows(row)
+    const everyNames = getScopeNames(every)
+    const optionsByKey = new Map<string, PreparedChoiceOption>()
+    for (const option of row.options) {
+      const liveRows = optionRows(row, option.key)
+      const liveNames = getScopeNames(liveRows)
+      const hidden = new Set<string>()
+      for (const name of everyNames.names.keys()) {
+        if (!liveNames.names.has(name)) hidden.add(name)
+      }
+      optionsByKey.set(option.key, { option, liveRows, liveNames, hidden })
+    }
+    prepared = { keys, keySet, switched, selectorType, selectorWidget, shared, every, everyNames, optionsByKey }
+    choicesCache.set(row, prepared)
+    return prepared
+  }
+
+  const applyUsePrepared = (shared: BodyRow, use: UseSpec): BodyRow => {
+    let byUse = appliedUses.get(shared)
+    if (byUse === undefined) appliedUses.set(shared, byUse = new WeakMap())
+    let placed = byUse.get(use)
+    if (placed === undefined) {
+      placed = applyUse(shared, use)
+      markDeclarationOwned(placed, ownedObjects)
+      if (shared.kind === 'choice' && placed.kind === 'choice') {
+        declaredKeys.set(placed, shared.options.map((option) => option.key))
+      }
+      byUse.set(use, placed)
+    }
+    return placed
+  }
+
+  const groupHoldsOutput = (row: GroupSpec): boolean => {
+    let cached = groupOutputs.get(row)
+    if (cached !== undefined) return cached
+    const holds = (item: OptionRow): boolean => {
+      switch (item.kind) {
+        case 'output': return true
+        case 'section': case 'row': return item.rows.some(holds)
+        case 'group': return memberRowsOf(item).some(holds)
+        case 'choice': return getChoice(item).every.some(holds)
+        case 'typeChoice': return [...item.rows, ...(item.variants ?? []).flatMap((variant) => variant.rows)].some(holds)
+        case 'described': return item.kinds.some((kind) => kind.kind === 'output')
+        default: return false
+      }
+    }
+    cached = memberRowsOf(row).some(holds)
+    groupOutputs.set(row, cached)
+    return cached
+  }
+
+  const getTypeChoiceRows = (row: TypeChoiceSpec, variantKey: string | undefined, includeBase: boolean): readonly BodyRow[] => {
+    let byKey = typeChoiceRows.get(row)
+    if (byKey === undefined) typeChoiceRows.set(row, byKey = new Map())
+    const cacheKey = `${includeBase ? '1' : '0'}:${variantKey ?? ''}`
+    let list = byKey.get(cacheKey)
+    if (list === undefined) {
+      const variantRows = variantKey === undefined ? [] : row.variants?.find((item) => item.key === variantKey)?.rows ?? []
+      list = includeBase ? [...row.rows, ...variantRows] : [...variantRows]
+      byKey.set(cacheKey, list)
+    }
+    return list
+  }
+
+  const getOuterFrames = (outer: OuterScope): readonly FormulaFrame[] => {
+    let frames = outerFramesCache.get(outer)
+    if (frames === undefined) {
+      frames = outer.frames.map((frame) => ({
+        prefix: '',
+        rows: frame.rows,
+        outer: frame.names,
+        ...(outer.nodeType !== undefined ? { nodeType: outer.nodeType } : {}),
+      }))
+      outerFramesCache.set(outer, frames)
+    }
+    return frames
+  }
+
+  const rootTrie = new PreparedScopeNode([], tables, derived, scopeNamesCache)
+  const getScopeNode = (frames: readonly { readonly rows: readonly OptionRow[] }[]): PreparedScopeNode => {
+    let current = rootTrie
+    const path: (readonly OptionRow[])[] = []
+    for (const frame of frames) {
+      path.push(frame.rows)
+      let child = current.children.get(frame.rows)
+      if (child === undefined) {
+        child = new PreparedScopeNode([...path], tables, derived, scopeNamesCache)
+        current.children.set(frame.rows, child)
+      }
+      current = child
+    }
+    return current
+  }
+
+  const topRows = getScopeRows(schema.body)
+  const reservedIds: string[] = []
+  const topInputsById = new Map<string, InputSpec>()
+  for (const row of topRows) {
+    if (row.kind === 'group' || row.kind === 'choice' || row.kind === 'typeChoice' || row.kind === 'described' || row.kind === 'state') {
+      reservedIds.push(row.id)
+    } else if (row.kind === 'input') {
+      topInputsById.set(row.id, row)
+    }
+  }
+  const topScopeNode = getScopeNode([{ rows: schema.body }])
+  topScopeNode.ensure()
+
+  const prewarmRows = (list: readonly OptionRow[]): void => {
+    for (const row of getScopeRows(list)) {
+      if (row.kind === 'choice') {
+        const choice = getChoice(row)
+        prewarmRows(choice.every)
+      } else if (row.kind === 'group') {
+        groupHoldsOutput(row)
+        if (row.member !== undefined) prewarmRows(row.member)
+      } else if (row.kind === 'typeChoice') {
+        prewarmRows(row.rows)
+        for (const variant of row.variants ?? []) prewarmRows(variant.rows)
+      }
+    }
+  }
+  prewarmRows(schema.body)
+  for (const rule of schema.validate ?? []) {
+    try { topScopeNode.parse(rule.check.formula, false) } catch (error) { if (!(error instanceof FormulaRefused)) throw error }
+    if (isFormulaSpec(rule.message)) {
+      try { topScopeNode.parse(rule.message.formula, false) } catch (error) { if (!(error instanceof FormulaRefused)) throw error }
+    }
+  }
+  if (isFormulaSpec(schema.titleSuffix)) {
+    try { topScopeNode.parse(schema.titleSuffix.formula, false) } catch (error) { if (!(error instanceof FormulaRefused)) throw error }
+  }
+
+  return {
+    ownedObjects,
+    tables,
+    derived,
+    reservedIds,
+    topInputsById,
+    scopeNamesCache,
+    declaredKeys,
+    topScopeNode,
+    getScopeRows,
+    getScopeNames,
+    getChoice,
+    applyUse: applyUsePrepared,
+    groupHoldsOutput,
+    getTypeChoiceRows,
+    getOuterFrames,
+    getScopeNode,
+  }
+}
+
+function recordDeclarationRead(rawSchema: NodeSchema): NodeSchema {
+  const isSubgraph = rawSchema.source === 'subgraph'
+  const schema = interfaceMemory !== undefined && isSubgraph
+    ? interfaceMemory.canonicalSubgraphSchema(rawSchema)
+    : rawSchema
+  const baseDeclaration = primitiveBaseDeclarationOf(schema)
+  const countedTarget = baseDeclaration ?? schema
+  if (!comparingInterface && !comparingPreparedDeclaration && !isUncountedCheck()) {
+    const handledByMemory = interfaceMemory?.noteDeclarationRead(countedTarget, isSubgraph) ?? false
+    if (!handledByMemory && !countedDeclarations.has(countedTarget)) {
+      countedDeclarations.add(countedTarget)
+      noteWork('declarationReads')
+    }
+  }
+  return schema
+}
+
+function prepareDeclaration(rawSchema: NodeSchema): PreparedDeclaration {
+  const schema = recordDeclarationRead(rawSchema)
+  const baseDeclaration = primitiveBaseDeclarationOf(schema)
+  if (baseDeclaration !== undefined) prepareDeclaration(baseDeclaration)
+  let prepared = preparedDeclarations.get(schema)
+  if (prepared === undefined) {
+    prepared = buildPreparedDeclaration(schema)
+    preparedDeclarations.set(schema, prepared)
+  }
+  return prepared
+}
+
 function elaborateUnremembered(
   schema: NodeSchema,
   node: InterfaceNode,
   connectivity: Connectivity,
   options: ElaborateOptions,
 ): ElaboratedInterface {
+  if (!comparingInterface) noteWork('interfacesFromNothing')
+  const prepared = prepareDeclaration(schema)
+  const result = elaborateWithPrepared(schema, node, connectivity, options, prepared)
+  if (
+    !comparingPreparedDeclaration &&
+    !comparingInterface &&
+    typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' &&
+    __DINKSTER_COMPARE_INTERFACES__
+  ) {
+    const wasComparing = comparingPreparedDeclaration
+    comparingPreparedDeclaration = true
+    try {
+      const freshContexts = options.formulaContexts === undefined ? undefined : new Map<string, FormulaContext>()
+      const freshOptions: ElaborateOptions = freshContexts === undefined
+        ? options
+        : Object.create(options, {
+            formulaContexts: { value: freshContexts, enumerable: true, configurable: true, writable: true },
+          })
+      const fresh = uncounted(() => elaborateWithPrepared(schema, node, connectivity, freshOptions, undefined))
+      if (
+        !sameInterfaceInput(result, fresh) ||
+        (freshContexts !== undefined && !sameInterfaceInput(options.formulaContexts, freshContexts))
+      ) {
+        throw new Error(`Prepared declaration interface differs for ${schema.type}`)
+      }
+    } finally {
+      comparingPreparedDeclaration = wasComparing
+    }
+  }
+  return result
+}
+
+function elaborateWithPrepared(
+  schema: NodeSchema,
+  node: InterfaceNode,
+  connectivity: Connectivity,
+  options: ElaborateOptions,
+  prepared: PreparedDeclaration | undefined,
+): ElaboratedInterface {
   // A formula may read a choice the walk has not reached yet, such as a led
   // choice declared later. Such a read takes the key the previous pass
   // settled, and the passes repeat until every key read is the key settled,
   // so declaration order does not change the result.
-  if (!comparingInterface) noteWork('interfacesFromNothing')
-  const first = settle(schema, node, connectivity, options)
+  const first = settle(schema, node, connectivity, options, prepared)
   // A problem elaboration itself finds on a hidden row shows that row: once
   // more with it among the problem rows. Hidden rows are elaborated either
   // way, so that pass finds the same problems.
   const known = options.problemRows ?? new Set<string>()
   const found = [...first.problems].filter((path) => !known.has(path))
   if (!first.hid || found.length === 0) return first.elaborated
-  return settle(schema, node, connectivity, { ...options, problemRows: new Set([...known, ...found]) }).elaborated
+  return settle(schema, node, connectivity, { ...options, problemRows: new Set([...known, ...found]) }, prepared).elaborated
 }
 
 function settle(
@@ -1744,6 +2350,7 @@ function settle(
   node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs' | 'region'>,
   connectivity: Connectivity,
   options: ElaborateOptions,
+  prepared: PreparedDeclaration | undefined,
 ): { readonly elaborated: ElaboratedInterface; readonly problems: ReadonlySet<string>; readonly hid: boolean } {
   // The values in use of automatic fields settle the same way as the keys: a
   // count or a leader reads the values the previous pass worked out.
@@ -1751,7 +2358,7 @@ function settle(
   let inUse: ReadonlyMap<string, Json | Unknown> = new Map()
   let lookups: ReadonlyMap<string, ReadonlySet<LookupSite>> = new Map()
   for (let pass = 1; ; pass++) {
-    const result = elaboratePass(schema, node, connectivity, options, settled, inUse, lookups)
+    const result = elaboratePass(schema, node, connectivity, options, settled, inUse, lookups, prepared)
     const unsettled = [...result.early].filter((path) => (result.chosen.get(path) ?? null) !== (settled.get(path) ?? null))
     if (unsettled.length === 0 && (sameInUse(result.inUse, inUse) || pass === MAX_CHOICE_PASSES)) return result
     if (pass === MAX_CHOICE_PASSES) {
@@ -1778,6 +2385,7 @@ function elaboratePass(
   settled: ReadonlyMap<string, string | null>,
   previousInUse: ReadonlyMap<string, Json | Unknown>,
   previousLookups: ReadonlyMap<string, ReadonlySet<LookupSite>>,
+  prepared?: PreparedDeclaration,
 ): {
   readonly elaborated: ElaboratedInterface
   readonly chosen: ReadonlyMap<string, string | null>
@@ -1824,10 +2432,16 @@ function elaboratePass(
     return true
   }
   const readState = new Set<string>()
-  const tables = formulaTablesOf(schema.tables)
-  const derived = new Map(Object.entries(schema.derived ?? {}))
+  const tables = prepared !== undefined ? prepared.tables : formulaTablesOf(schema.tables)
+  const derived = prepared !== undefined ? prepared.derived : new Map(Object.entries(schema.derived ?? {}))
+  const getScopeRows = (list: readonly OptionRow[]): readonly OptionRow[] =>
+    prepared !== undefined ? prepared.getScopeRows(list) : scopeRowsOf(list)
   /** Choice keys this elaboration settled, which formulas read before the run stores them. */
   const chosen = new Map<string, string | null>()
+  let chosenRevision = 0
+  let cachedDefaultsRevision = -1
+  let cachedDefaults = new Map<string, unknown>()
+  let cachedGroups = new Map<string, GroupSpec>()
   /** Choices a formula read before the walk settled them. */
   const early = new Set<string>()
   /** The key of a choice the walk has not settled: the stored one, else the previous pass's. */
@@ -1839,7 +2453,7 @@ function elaboratePass(
     return settled.get(path)
   }
   /** Every key of the shared choice a Use narrowed with `only`, by the narrowed row. */
-  const declaredKeys = new WeakMap<ChoiceSpec, readonly string[]>()
+  const declaredKeys = prepared !== undefined ? prepared.declaredKeys : new WeakMap<ChoiceSpec, readonly string[]>()
   /** Choices already reported for a stored key their place does not offer, by diagnostic index. */
   const unknownChoices = new Map<string, { readonly index: number; readonly dormant: boolean }>()
   let depth = 0
@@ -2086,14 +2700,25 @@ function elaboratePass(
    */
   const unchosen = (rows: readonly OptionRow[], prefix: string): Set<string> => {
     const hidden = new Set<string>()
-    for (const row of scopeRowsOf(rows)) {
+    for (const row of getScopeRows(rows)) {
       if (row.kind === 'choice') {
         const path = prefix + row.id
         const key = chosen.has(path) ? chosen.get(path) : unsettledKey(path)
-        const live = key === undefined || key === null ? [] : optionRows(row, key)
-        const kept = scopeNamesOf(live).names
-        for (const name of scopeNamesOf(choiceScopeRows(row)).names.keys()) if (!kept.has(name)) hidden.add(`${row.id}.${name}`)
-        for (const name of unchosen(live, `${path}.`)) hidden.add(`${row.id}.${name}`)
+        if (prepared !== undefined) {
+          const choice = prepared.getChoice(row)
+          const selectedOption = key === undefined || key === null ? undefined : choice.optionsByKey.get(key)
+          if (selectedOption === undefined) {
+            for (const name of choice.everyNames.names.keys()) hidden.add(`${row.id}.${name}`)
+          } else {
+            for (const name of selectedOption.hidden) hidden.add(`${row.id}.${name}`)
+            for (const name of unchosen(selectedOption.liveRows, `${path}.`)) hidden.add(`${row.id}.${name}`)
+          }
+        } else {
+          const live = key === undefined || key === null ? [] : optionRows(row, key)
+          const kept = scopeNamesOf(live).names
+          for (const name of scopeNamesOf(choiceScopeRows(row)).names.keys()) if (!kept.has(name)) hidden.add(`${row.id}.${name}`)
+          for (const name of unchosen(live, `${path}.`)) hidden.add(`${row.id}.${name}`)
+        }
       } else if (row.kind === 'typeChoice') {
         for (const name of unchosen(row.rows, `${prefix}${row.id}.`)) hidden.add(`${row.id}.${name}`)
       }
@@ -2110,7 +2735,7 @@ function elaboratePass(
     for (const row of list) {
       if (row.kind === 'use') {
         const target = shared?.get(row.id)
-        if (target !== undefined) defaultsUnder([applyUse(target, row)], prefix, found, groups)
+        if (target !== undefined) defaultsUnder([prepared !== undefined ? prepared.applyUse(target, row) : applyUse(target, row)], prefix, found, groups)
       } else if (row.kind === 'section' || row.kind === 'row') {
         defaultsUnder(row.rows, prefix, found, groups, shared)
       } else if (row.kind === 'input') {
@@ -2120,15 +2745,29 @@ function elaboratePass(
       } else if (row.kind === 'choice') {
         const path = prefix + row.id
         const key = chosen.has(path) ? chosen.get(path) : unsettledKey(path)
-        const option = row.options.find((item) => item.key === key)
-        if (option !== undefined) {
-          defaultsUnder(option.rows, `${path}.`, found, groups,
-            new Map(row.shared.filter((item) => item.kind !== 'row').map((item) => [(item as { id: string }).id, item])))
+        if (prepared !== undefined) {
+          const choice = prepared.getChoice(row)
+          const selectedOption = key === undefined || key === null ? undefined : choice.optionsByKey.get(key)
+          if (selectedOption !== undefined) {
+            defaultsUnder(selectedOption.option.rows, `${path}.`, found, groups, choice.shared)
+          }
+        } else {
+          const option = row.options.find((item) => item.key === key)
+          if (option !== undefined) {
+            defaultsUnder(option.rows, `${path}.`, found, groups,
+              new Map(row.shared.filter((item) => item.kind !== 'row').map((item) => [(item as { id: string }).id, item])))
+          }
         }
       } else if (row.kind === 'typeChoice') {
         const path = prefix + row.id
-        const variant = row.variants?.find((item) => item.key === stateOf(path)?.selected)
-        defaultsUnder([...row.rows, ...(variant?.rows ?? [])], `${path}.`, found, groups)
+        const selectedKey = stateOf(path)?.selected
+        if (prepared !== undefined) {
+          const variantExists = selectedKey !== undefined && row.variants?.some((item) => item.key === selectedKey) === true
+          defaultsUnder(prepared.getTypeChoiceRows(row, variantExists ? selectedKey : undefined, true), `${path}.`, found, groups)
+        } else {
+          const variant = row.variants?.find((item) => item.key === selectedKey)
+          defaultsUnder([...row.rows, ...(variant?.rows ?? [])], `${path}.`, found, groups)
+        }
       } else if (row.kind === 'group') {
         const path = prefix + row.id
         groups.set(path, row)
@@ -2145,7 +2784,7 @@ function elaboratePass(
    * under options not chosen, and the names a forwarded construct fixes to a
    * definition's value instead of a row.
    */
-  const scopeNames = new WeakMap<readonly OptionRow[], ReturnType<typeof framesNamesOf>>()
+  const scopeNames = prepared !== undefined ? prepared.scopeNamesCache : new WeakMap<readonly OptionRow[], ReturnType<typeof framesNamesOf>>()
   const namesAt = (scope: Scope): {
     readonly where: Map<string, string>
     readonly unknown: Set<string>
@@ -2158,7 +2797,7 @@ function elaboratePass(
       if (frame.outer !== undefined) {
         // A name outside a forwarded construct: a row of this node, or the
         // definition's fixed value, or unknown when the inner scope cannot say.
-        for (const name of framesNamesOf([frame.rows], scopeNames).names.keys()) {
+        for (const name of (prepared !== undefined ? prepared.getScopeNames(frame.rows) : framesNamesOf([frame.rows], scopeNames)).names.keys()) {
           const meaning = frame.outer[name]
           fixed.delete(name)
           if (meaning === undefined) unknown.add(name)
@@ -2174,7 +2813,7 @@ function elaboratePass(
       }
       const hidden = unchosen(frame.rows, frame.prefix)
       for (const name of frame.hidden ?? []) hidden.add(name)
-      for (const name of framesNamesOf([frame.rows], scopeNames).names.keys()) {
+      for (const name of (prepared !== undefined ? prepared.getScopeNames(frame.rows) : framesNamesOf([frame.rows], scopeNames)).names.keys()) {
         where.set(name, frame.prefix + name)
         fixed.delete(name)
         if (hidden.has(name)) unknown.add(name)
@@ -2255,33 +2894,228 @@ function elaboratePass(
     return { writes: resolve(widget.writes), reads: resolve(widget.reads) }
   }
 
-  const formulaScopeOf = (scope: Scope) => {
+  type ResolvedFormulaScope = FormulaScope & {
+    readonly inputs: ReadonlySet<string>
+    readonly assets: ReadonlySet<string>
+    readonly typeChoices: ReadonlySet<string>
+  }
+
+  const formulaScopeOf = (scope: Scope): ResolvedFormulaScope => {
+    const inMember = scope.formulaFrames.some((frame) => frame.index !== undefined)
+    if (prepared !== undefined) {
+      const info = prepared.getScopeNode(scope.formulaFrames).ensure()
+      return (inMember ? info.scopeTrue : info.scopeFalse) as ResolvedFormulaScope
+    }
     const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows), scopeNames)
     return {
       names: names.names, inputs: names.inputs, assets: names.assets, typeChoices: names.typeChoices,
-      tables, derived, inMember: scope.formulaFrames.some((frame) => frame.index !== undefined),
-    } satisfies FormulaScope
+      tables, derived, inMember,
+    }
   }
 
   /** Actions copy group maps; other consumers resolve inherited groups only when a formula reads them. */
   const contextOf = (scope: Scope, eagerGroups = false, required?: {
-    readonly scope: ReturnType<typeof formulaScopeOf>; readonly names: ReadonlySet<string>
+    readonly scope: ResolvedFormulaScope
+    readonly names: ReadonlySet<string>
+    readonly scopeNode?: PreparedScopeNode | undefined
   }): FormulaContext => {
+    const scopeNode = required?.scopeNode ?? (prepared !== undefined ? prepared.getScopeNode(scope.formulaFrames) : undefined)
+    const scopeInfo = scopeNode?.ensure()
     const names = required?.scope ?? formulaScopeOf(scope)
-    const needed = (name: string): boolean => required === undefined || required.names.has(name)
     const { where, unknown, fixed } = namesAt(scope)
-    const defaults = new Map<string, unknown>()
-    const groups = new Map<string, GroupSpec>()
-    defaultsUnder(schema.body, '', defaults, groups)
+    let baseDefaults: Map<string, unknown>
+    let groups: Map<string, GroupSpec>
+    if (prepared !== undefined) {
+      if (cachedDefaultsRevision !== chosenRevision) {
+        cachedDefaults = new Map<string, unknown>()
+        cachedGroups = new Map<string, GroupSpec>()
+        defaultsUnder(schema.body, '', cachedDefaults, cachedGroups)
+        cachedDefaultsRevision = chosenRevision
+      }
+      baseDefaults = cachedDefaults
+      groups = cachedGroups
+    } else {
+      baseDefaults = new Map<string, unknown>()
+      groups = new Map<string, GroupSpec>()
+      defaultsUnder(schema.body, '', baseDefaults, groups)
+    }
+    let defaults: ReadonlyMap<string, unknown> = baseDefaults
+    let mutableDefaults: Map<string, unknown> | undefined
     for (const frame of scope.formulaFrames) {
       // A member the node shows but does not store reads its own rows' defaults.
-      for (const row of scopeRowsOf(frame.rows)) {
+      for (const row of getScopeRows(frame.rows)) {
         if (row.kind !== 'input' && row.kind !== 'state') continue
         const path = frame.prefix + row.id
-        if (!defaults.has(path)) defaults.set(path, row.kind === 'input' ? (row.unavailable === undefined ? readWhenUnset(row) : undefined) : row.default)
+        if (!defaults.has(path)) {
+          if (mutableDefaults === undefined) defaults = mutableDefaults = new Map(baseDefaults)
+          mutableDefaults.set(path, row.kind === 'input' ? (row.unavailable === undefined ? readWhenUnset(row) : undefined) : row.default)
+        }
       }
     }
-    const member = [...scope.formulaFrames].reverse().find((frame) => frame.index !== undefined)
+    let member: FormulaFrame | undefined
+    for (let index = scope.formulaFrames.length - 1; index >= 0; index--) {
+      if (scope.formulaFrames[index]!.index !== undefined) {
+        member = scope.formulaFrames[index]
+        break
+      }
+    }
+    const valueOf = (name: string) => {
+      if (unknown.has(name)) return undefined
+      const reference = fixed.get(name)
+      const constant = reference === undefined ? undefined : readFixedValue(reference)
+      const path = where.get(name)
+      const value = constant !== undefined ? (constant.linked === true ? undefined : constant.value)
+        : path === undefined ? undefined : linked(path) ? options.incomingValue?.(path)
+          : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
+      return value
+    }
+    const readAssetFact = (name: string, fact: AssetFactItem): FormulaValue | undefined => {
+      const value = valueOf(name)
+      const path = where.get(name)
+      const reference = fixed.get(name)
+      if (unknown.has(name)) return undefined
+      const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
+      if (path !== undefined && reference === undefined && !linked(path) && value == null && held === undefined) readEmpty = path
+      if (fact === 'sizes') return held?.sizes
+      if (fact === 'clip_count') return held?.clipCount !== undefined && Number.isSafeInteger(held.clipCount) && held.clipCount >= 0
+        ? BigInt(held.clipCount) : undefined
+      if (fact === 'frame_sizes') return held?.frameSizes?.every(size => Number.isSafeInteger(size) && size >= 0)
+        ? held.frameSizes.map(size => BigInt(size)) : undefined
+      if (fact === 'kind' && held?.kind !== undefined) return held.kind
+      if (fact !== 'filename' && fact !== 'kind') {
+        const numeric = (held ?? (isAssetRefValue(value) ? options.fileFacts?.(value.digest) : undefined))?.[fact]
+        if (numeric === undefined && held?.pending?.includes(fact)) readFactPending = true
+        else if (numeric === undefined || !Number.isFinite(numeric)) readFactUnavailable = true
+        if (numeric === undefined || !Number.isFinite(numeric)) return undefined
+        return fact === 'width' || fact === 'height' || fact === 'frames'
+          ? Number.isSafeInteger(numeric) ? BigInt(numeric) : undefined : numeric
+      }
+      if (!isAssetRefValue(value)) return undefined
+      if (fact === 'filename') return value.name.split(/[\\/]/).at(-1)
+      if (value.mediaType === '') return undefined
+      const kind = /^(image|video|audio|model|text)\//.exec(value.mediaType)?.[1]
+      return kind === 'model' ? '3d' : kind ?? 'file'
+    }
+    const registerGroupFacts = (factsMap: LazyValues<FormulaValue>, sizesMap: LazyValues<number>, keysMap: LazyValues<readonly string[]>, name: string, path: string): void => {
+      const members = membersFor(path)
+      sizesMap.set(name, members.length)
+      keysMap.set(name, members)
+      for (const fact of ['sizes', 'kind'] as const) factsMap.setLazy(`${fact}(${name})`, () => {
+        const group = groups.get(path)
+        if (group?.value?.kind !== 'input') return undefined
+        const ordered: string[] = []
+        let mediaKind: string | undefined
+        for (const [index, key] of members.entries()) {
+          const memberPath = `${path}.${key}`
+          const optional = group.value.optional || (group.optionalAfterMinimum && index >= group.minMembers)
+          if (optional && !linked(memberPath) && (node.values[memberPath] ?? defaults.get(memberPath)) == null) continue
+          const held = options.inputFacts?.(memberPath)
+          if (held?.kind === undefined || held.sizes === undefined) return undefined
+          if (mediaKind !== undefined && mediaKind !== held.kind) return undefined
+          mediaKind = held.kind
+          ordered.push(...held.sizes)
+        }
+        return fact === 'sizes' ? ordered : mediaKind
+      })
+    }
+
+    if (scopeInfo !== undefined && required === undefined && fixed.size === 0) {
+      const values = new LazyValues(undefined, undefined, {
+        list: scopeInfo.valueNames,
+        names: scopeInfo.valueSet,
+        read: (name) => {
+          if (unknown.has(name)) return UNKNOWN
+          const kind = names.names.get(name)!
+          const path = where.get(name)!
+          if (kind.endsWith('[]')) {
+            const dot = path.lastIndexOf('.')
+            const group = path.slice(0, dot)
+            const row = path.slice(dot + 1)
+            const list: (bigint | number | boolean | string | null)[] = []
+            for (const key of membersFor(group)) {
+              const value = valueFor(`${group}.${key}.${row}`, kind.slice(0, -2) as FormulaNameKind, defaults.get(`${group}.${key}.${row}`))
+              if (value === UNKNOWN || Array.isArray(value)) return UNKNOWN
+              list.push(value as bigint | number | boolean | string | null)
+            }
+            return list
+          }
+          return valueFor(path, kind, defaults.get(path))
+        },
+      })
+      const wired = new LazyValues<boolean>()
+      const linkedTypes = new LazyValues<string | null>()
+      for (const name of names.inputs) {
+        if (unknown.has(name)) {
+          wired.set(name, false)
+        } else if (!names.names.get(name)?.endsWith('[]')) {
+          const path = where.get(name)!
+          const isWired = linked(path)
+          wired.set(name, isWired)
+          if (isWired) linkedTypes.setLazy(name, () => options.incomingType?.(path) ?? null)
+        }
+      }
+      const facts = new LazyValues<FormulaValue>(undefined, undefined, {
+        list: scopeInfo.baseFactNames,
+        names: scopeInfo.baseFactSet,
+        read: (key) => {
+          const spec = scopeInfo.baseFactMap.get(key)
+          if (spec === undefined) return undefined
+          const target = spec.target
+          if (spec.fact === 'linked_list') {
+            const path = where.get(target)
+            if (unknown.has(target)) return false
+            if (path === undefined) return undefined
+            if (!linked(path)) return false
+            const cardinality = options.incomingCardinality?.(path)
+            return cardinality === undefined || cardinality === 'unknown' ? undefined : cardinality === 'list'
+          }
+          if (spec.fact === 'selected_variant') {
+            const path = where.get(target)
+            return path === undefined ? undefined : selectedVariant(path, scope)
+          }
+          if (spec.fact === 'list_count') {
+            const path = where.get(target)
+            if (path === undefined || unknown.has(target)) return undefined
+            const count = options.listCountOf?.(path)
+            return count === undefined ? undefined : BigInt(count)
+          }
+          return readAssetFact(target, spec.fact)
+        },
+      })
+      const sizes = new LazyValues<number>()
+      const keys = new LazyValues<readonly string[]>()
+      for (const name of scopeInfo.groupNames) {
+        if (!unknown.has(name)) registerGroupFacts(facts, sizes, keys, name, where.get(name)!)
+      }
+      const fixedValues = new LazyValues<{ readonly value: unknown; readonly linked?: true }>()
+      const fileFactDigests = new LazyValues<string>(undefined, undefined, {
+        list: scopeInfo.fileDigestNames,
+        names: scopeInfo.fileDigestSet,
+        read: (name) => {
+          const value = valueOf(name)
+          return isAssetRefValue(value) ? value.digest : undefined
+        },
+      })
+      return {
+        scope: names,
+        values: {
+          values,
+          linked: wired,
+          linkedTypes,
+          facts,
+          groupSizes: sizes,
+          groupKeys: keys,
+          memberIndex: member?.index ?? null,
+          memberKey: member?.key ?? null,
+        },
+        fixed: fixedValues,
+        unknown,
+        fileFactDigests,
+        paths: where,
+        ...(scope.ghost ? { ghost: true as const } : {}),
+      }
+    }
+
     const values = new LazyValues()
     const wired = new LazyValues<boolean>()
     const linkedTypes = new LazyValues<string | null>()
@@ -2289,6 +3123,118 @@ function elaboratePass(
     const sizes = new LazyValues<number>()
     const keys = new LazyValues<readonly string[]>()
     const fixedValues = new LazyValues<{ readonly value: unknown; readonly linked?: true }>()
+    const fileFactDigests = new LazyValues<string>()
+
+    if (scopeInfo !== undefined && required !== undefined) {
+      for (const name of required.names) {
+        if (names.inputs.has(name)) {
+          facts.setLazy(`linked_list(${name})`, () => {
+            const path = where.get(name)
+            if (unknown.has(name)) return false
+            const reference = fixed.get(name)
+            if (reference !== undefined) {
+              if (fixedValue(reference)?.linked !== true) return false
+              const cardinality = 'source' in reference ? options.incomingCardinality?.(reference.path, reference.source) : undefined
+              return cardinality === undefined || cardinality === 'unknown' ? undefined : cardinality === 'list'
+            }
+            if (path === undefined) return undefined
+            if (!linked(path)) return false
+            const cardinality = options.incomingCardinality?.(path)
+            return cardinality === undefined || cardinality === 'unknown' ? undefined : cardinality === 'list'
+          })
+          facts.setLazy(`list_count(${name})`, () => {
+            const path = where.get(name)
+            if (path === undefined || unknown.has(name) || fixed.has(name)) return undefined
+            const count = options.listCountOf?.(path)
+            return count === undefined ? undefined : BigInt(count)
+          })
+        }
+        if (names.typeChoices.has(name)) {
+          facts.setLazy(`selected_variant(${name})`, () => {
+            const path = where.get(name)
+            return path === undefined || fixed.has(name) ? undefined : selectedVariant(path, scope)
+          })
+        }
+        const reference = fixed.get(name)
+        if (reference !== undefined) {
+          fixedValues.setLazy(name, () => {
+            const constant = readFixedValue(reference)
+            return constant === undefined ? undefined : { value: constant.value, ...(constant.linked === true ? { linked: true as const } : {}) }
+          })
+        }
+        if (scopeInfo.fileDigestSet.has(name)) {
+          fileFactDigests.setLazy(name, () => {
+            const value = valueOf(name)
+            return isAssetRefValue(value) ? value.digest : undefined
+          })
+          for (const fact of ASSET_FACT_LIST) facts.setLazy(`${fact}(${name})`, () => readAssetFact(name, fact))
+        }
+        const kind = names.names.get(name)
+        if (kind === undefined) continue
+        const path = where.get(name)!
+        if (reference !== undefined) {
+          if (kind === 'group') {
+            if (eagerGroups) {
+              const members = readFixedValue(reference)?.groupKeys
+              if (members !== undefined) {
+                sizes.set(name, members.length)
+                keys.set(name, members)
+              }
+            } else {
+              sizes.setLazy(name, () => readFixedValue(reference)?.groupKeys?.length)
+              keys.setLazy(name, () => readFixedValue(reference)?.groupKeys)
+            }
+          }
+          if (kind !== 'opaque' && kind !== 'group' && !kind.endsWith('[]')) values.setLazy(name, () => {
+            const constant = readFixedValue(reference)
+            return constant === undefined || constant.unknown === true || constant.linked === true || constant.pending === true ? UNKNOWN : formulaValueOf(constant.value, kind)
+          })
+          if (names.inputs.has(name)) wired.setLazy(name, () => fixedValue(reference)?.linked === true)
+        } else if (unknown.has(name)) {
+          if (kind !== 'opaque' && kind !== 'group') values.setLazy(name, () => UNKNOWN)
+          if (names.inputs.has(name)) wired.set(name, false)
+        } else if (kind === 'group') {
+          registerGroupFacts(facts, sizes, keys, name, path)
+        } else if (kind.endsWith('[]')) {
+          const dot = path.lastIndexOf('.')
+          const group = path.slice(0, dot)
+          const row = path.slice(dot + 1)
+          values.setLazy(name, () => {
+            const list: (bigint | number | boolean | string | null)[] = []
+            for (const key of membersFor(group)) {
+              const value = valueFor(`${group}.${key}.${row}`, kind.slice(0, -2) as FormulaNameKind, defaults.get(`${group}.${key}.${row}`))
+              if (value === UNKNOWN || Array.isArray(value)) return UNKNOWN
+              list.push(value as bigint | number | boolean | string | null)
+            }
+            return list
+          })
+        } else {
+          if (kind !== 'opaque') values.setLazy(name, () => valueFor(path, kind, defaults.get(path)))
+          if (names.inputs.has(name)) wired.set(name, linked(path))
+          if (names.inputs.has(name) && linked(path)) linkedTypes.setLazy(name, () => options.incomingType?.(path) ?? null)
+        }
+      }
+      return {
+        scope: names,
+        values: {
+          values,
+          linked: wired,
+          linkedTypes,
+          facts,
+          groupSizes: sizes,
+          groupKeys: keys,
+          memberIndex: member?.index ?? null,
+          memberKey: member?.key ?? null,
+        },
+        fixed: fixedValues,
+        unknown,
+        fileFactDigests,
+        paths: where,
+        ...(scope.ghost ? { ghost: true as const } : {}),
+      }
+    }
+
+    const needed = (name: string): boolean => required === undefined || required.names.has(name)
     for (const name of names.inputs) if (needed(name)) facts.setLazy(`linked_list(${name})`, () => {
       const path = where.get(name)
       if (unknown.has(name)) return false
@@ -2317,48 +3263,12 @@ function elaboratePass(
       const count = options.listCountOf?.(path)
       return count === undefined ? undefined : BigInt(count)
     })
-    const valueOf = (name: string) => {
-      if (unknown.has(name)) return undefined
-      const reference = fixed.get(name)
-      const constant = reference === undefined ? undefined : readFixedValue(reference)
-      const path = where.get(name)
-      const value = constant !== undefined ? (constant.linked === true ? undefined : constant.value)
-        : path === undefined ? undefined : linked(path) ? options.incomingValue?.(path)
-          : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
-      return value
-    }
-    const fileFactDigests = new LazyValues<string>()
-    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) fileFactDigests.setLazy(name, () => {
+    const assetOrInputs = scopeInfo !== undefined ? scopeInfo.fileDigestNames : new Set([...names.assets, ...names.inputs])
+    for (const name of assetOrInputs) if (needed(name)) fileFactDigests.setLazy(name, () => {
       const value = valueOf(name)
       return isAssetRefValue(value) ? value.digest : undefined
     })
-    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes', 'clip_count', 'frame_sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
-      const value = valueOf(name)
-      const path = where.get(name)
-      const reference = fixed.get(name)
-      if (unknown.has(name)) return undefined
-      const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
-      if (path !== undefined && reference === undefined && !linked(path) && value == null && held === undefined) readEmpty = path
-      if (fact === 'sizes') return held?.sizes
-      if (fact === 'clip_count') return held?.clipCount !== undefined && Number.isSafeInteger(held.clipCount) && held.clipCount >= 0
-        ? BigInt(held.clipCount) : undefined
-      if (fact === 'frame_sizes') return held?.frameSizes?.every(size => Number.isSafeInteger(size) && size >= 0)
-        ? held.frameSizes.map(size => BigInt(size)) : undefined
-      if (fact === 'kind' && held?.kind !== undefined) return held.kind
-      if (fact !== 'filename' && fact !== 'kind') {
-        const numeric = (held ?? (isAssetRefValue(value) ? options.fileFacts?.(value.digest) : undefined))?.[fact]
-        if (numeric === undefined && held?.pending?.includes(fact)) readFactPending = true
-        else if (numeric === undefined || !Number.isFinite(numeric)) readFactUnavailable = true
-        if (numeric === undefined || !Number.isFinite(numeric)) return undefined
-        return fact === 'width' || fact === 'height' || fact === 'frames'
-          ? Number.isSafeInteger(numeric) ? BigInt(numeric) : undefined : numeric
-      }
-      if (!isAssetRefValue(value)) return undefined
-      if (fact === 'filename') return value.name.split(/[\\/]/).at(-1)
-      if (value.mediaType === '') return undefined
-      const kind = /^(image|video|audio|model|text)\//.exec(value.mediaType)?.[1]
-      return kind === 'model' ? '3d' : kind ?? 'file'
-    })
+    for (const name of assetOrInputs) if (needed(name)) for (const fact of ASSET_FACT_LIST) facts.setLazy(`${fact}(${name})`, () => readAssetFact(name, fact))
     for (const [name, kind] of names.names) {
       if (!needed(name)) continue
       const path = where.get(name)!
@@ -2386,26 +3296,7 @@ function elaboratePass(
         if (kind !== 'opaque' && kind !== 'group') values.setLazy(name, () => UNKNOWN)
         if (names.inputs.has(name)) wired.set(name, false)
       } else if (kind === 'group') {
-        const members = membersFor(path)
-        sizes.set(name, members.length)
-        keys.set(name, members)
-        for (const fact of ['sizes', 'kind'] as const) facts.setLazy(`${fact}(${name})`, () => {
-          const group = groups.get(path)
-          if (group?.value?.kind !== 'input') return undefined
-          const ordered: string[] = []
-          let mediaKind: string | undefined
-          for (const [index, key] of members.entries()) {
-            const memberPath = `${path}.${key}`
-            const optional = group.value.optional || (group.optionalAfterMinimum && index >= group.minMembers)
-            if (optional && !linked(memberPath) && (node.values[memberPath] ?? defaults.get(memberPath)) == null) continue
-            const held = options.inputFacts?.(memberPath)
-            if (held?.kind === undefined || held.sizes === undefined) return undefined
-            if (mediaKind !== undefined && mediaKind !== held.kind) return undefined
-            mediaKind = held.kind
-            ordered.push(...held.sizes)
-          }
-          return fact === 'sizes' ? ordered : mediaKind
-        })
+        registerGroupFacts(facts, sizes, keys, name, path)
       } else if (kind.endsWith('[]')) {
         const dot = path.lastIndexOf('.')
         const group = path.slice(0, dot)
@@ -2447,9 +3338,13 @@ function elaboratePass(
 
   const evaluate = (text: string, scope: Scope, onRead?: (path: string) => void): ReturnType<Formula['evaluate']> => {
     try {
-      const formulaScope = formulaScopeOf(scope)
-      const formula = Formula.parse(text, formulaScope)
-      const context = contextOf(scope, false, { scope: formulaScope, names: formula.uses().names })
+      const inMember = scope.formulaFrames.some((frame) => frame.index !== undefined)
+      const scopeNode = prepared !== undefined ? prepared.getScopeNode(scope.formulaFrames) : undefined
+      const formulaScope = scopeNode !== undefined
+        ? ((inMember ? scopeNode.ensure().scopeTrue : scopeNode.ensure().scopeFalse) as ResolvedFormulaScope)
+        : formulaScopeOf(scope)
+      const formula = scopeNode !== undefined ? scopeNode.parse(text, inMember) : Formula.parse(text, formulaScope)
+      const context = contextOf(scope, false, { scope: formulaScope, names: formula.uses().names, scopeNode })
       return formula.evaluate(onRead === undefined ? context.values : {
         ...context.values,
         onRead: (name, fact) => {
@@ -2473,7 +3368,10 @@ function elaboratePass(
   const fileArgument = (argument: LookupSpec['args'][number], scope: Scope): { readonly value: Json | Unknown; readonly path?: string } | undefined => {
     if (typeof argument !== 'string') return undefined
     const name = argument
-    if (!framesNamesOf(scope.formulaFrames.map((frame) => frame.rows), scopeNames).assets.has(name)) return undefined
+    const assets = prepared !== undefined
+      ? prepared.getScopeNode(scope.formulaFrames).ensure().names.assets
+      : framesNamesOf(scope.formulaFrames.map((frame) => frame.rows), scopeNames).assets
+    if (!assets.has(name)) return undefined
     const { where, unknown, fixed } = namesAt(scope)
     const reference = fixed.get(name)
     if (reference !== undefined) {
@@ -2517,19 +3415,24 @@ function elaboratePass(
    * that is unknown or wired, by flattened id. Its text when none resolves.
    */
   const waitingFor = (text: string, scope: Scope): string => {
-    const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows), scopeNames)
+    const inMember = scope.formulaFrames.some((frame) => frame.index !== undefined)
     const { where, unknown } = namesAt(scope)
     let reads: readonly string[] = []
     try {
-      reads = [...Formula.parse(text, {
-        names: names.names,
-        inputs: names.inputs,
-        assets: names.assets,
-        typeChoices: names.typeChoices,
-        tables,
-        derived,
-        inMember: scope.formulaFrames.some((frame) => frame.index !== undefined),
-      }).uses().names]
+      if (prepared !== undefined) {
+        reads = [...prepared.getScopeNode(scope.formulaFrames).parse(text, inMember).uses().names]
+      } else {
+        const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows), scopeNames)
+        reads = [...Formula.parse(text, {
+          names: names.names,
+          inputs: names.inputs,
+          assets: names.assets,
+          typeChoices: names.typeChoices,
+          tables,
+          derived,
+          inMember,
+        }).uses().names]
+      }
     } catch (error) {
       if (!(error instanceof FormulaRefused)) throw error
     }
@@ -2726,7 +3629,18 @@ function elaboratePass(
   const hintedWidget = (widget: WidgetSpec, scope: Scope): WidgetSpec => {
     const auto = widget.autoValue === undefined ? undefined : evaluate(widget.autoValue.formula, scope)
     const autoValue = auto?.kind === 'value' ? jsonOf(auto.value) : undefined
+    const hasAutoValue = typeof autoValue === 'number' && Number.isFinite(autoValue) && autoValue > 0
     const percent = isNumberWidget(widget) && widget.options['unit'] === '%'
+    if (
+      !percent &&
+      !hasAutoValue &&
+      widget.placeholder === undefined &&
+      widget.chain === undefined &&
+      widget.element === undefined &&
+      widget.representations === undefined
+    ) {
+      return widget
+    }
     const minimum = limitOf(widget.options['min']), maximum = limitOf(widget.options['max'])
     const min = Math.min(100, Math.max(0, Number(minimum ?? 0)))
     const max = Math.max(min, Math.min(100, Number(maximum ?? 100)))
@@ -2907,8 +3821,12 @@ function elaboratePass(
       if (raw.kind === 'use') {
         const shared = scope.shared?.get(raw.id)
         if (shared === undefined) continue
-        row = applyUse(shared, raw as UseSpec)
-        if (shared.kind === 'choice' && row.kind === 'choice') declaredKeys.set(row, shared.options.map((option) => option.key))
+        if (prepared !== undefined) {
+          row = prepared.applyUse(shared, raw as UseSpec)
+        } else {
+          row = applyUse(shared, raw as UseSpec)
+          if (shared.kind === 'choice' && row.kind === 'choice') declaredKeys.set(row, shared.options.map((option) => option.key))
+        }
       } else {
         row = raw
       }
@@ -2918,7 +3836,9 @@ function elaboratePass(
 
   /** The formula scope of a construct a subgraph node shows whole: its inner node's. */
   const outerFrames = (outer: OuterScope): readonly FormulaFrame[] =>
-    outer.frames.map((frame) => ({ prefix: '', rows: frame.rows, outer: frame.names, ...(outer.nodeType !== undefined ? { nodeType: outer.nodeType } : {}) }))
+    prepared !== undefined
+      ? prepared.getOuterFrames(outer)
+      : outer.frames.map((frame) => ({ prefix: '', rows: frame.rows, outer: frame.names, ...(outer.nodeType !== undefined ? { nodeType: outer.nodeType } : {}) }))
 
   /** Inside a construct a subgraph node shows whole, whose defaults are the definition's values. */
   const shownWhole = (scope: Scope): boolean => scope.formulaFrames.some((frame) => frame.outer !== undefined)
@@ -3339,17 +4259,19 @@ function elaboratePass(
       mirrorMembers[path] = [...keys]
     }
 
-    const holdsOutput = memberRowsOf(row).some(function holds(item: OptionRow): boolean {
-      switch (item.kind) {
-        case 'output': return true
-        case 'section': case 'row': return item.rows.some(holds)
-        case 'group': return memberRowsOf(item).some(holds)
-        case 'choice': return choiceScopeRows(item).some(holds)
-        case 'typeChoice': return [...item.rows, ...(item.variants ?? []).flatMap((variant) => variant.rows)].some(holds)
-        case 'described': return item.kinds.some((kind) => kind.kind === 'output')
-        default: return false
-      }
-    })
+    const holdsOutput = prepared !== undefined
+      ? prepared.groupHoldsOutput(row)
+      : memberRowsOf(row).some(function holds(item: OptionRow): boolean {
+          switch (item.kind) {
+            case 'output': return true
+            case 'section': case 'row': return item.rows.some(holds)
+            case 'group': return memberRowsOf(item).some(holds)
+            case 'choice': return choiceScopeRows(item).some(holds)
+            case 'typeChoice': return [...item.rows, ...(item.variants ?? []).flatMap((variant) => variant.rows)].some(holds)
+            case 'described': return item.kinds.some((kind) => kind.kind === 'output')
+            default: return false
+          }
+        })
     // The worker rechecks the interface without evaluating count formulas.
     // Record every active group's keys, including output-only counted members.
     const countedOutputs = typeof grows === 'object' && 'count' in grows && holdsOutput
@@ -3408,19 +4330,20 @@ function elaboratePass(
         const valueScope: Scope = {
           ...memberScope,
           prefix: `${path}.`,
-          formulaFrames: [...scope.formulaFrames, { prefix: `${path}.`, rows: [], index: position, key }],
+          formulaFrames: [...scope.formulaFrames, { prefix: `${path}.`, rows: EMPTY_OPTION_ROWS, index: position, key }],
         }
         if (row.value.kind === 'input') emitInput({ ...row.value, id: key }, `${path}.${key}`, valueScope, label)
         else emitOutput({ ...row.value, id: key }, `${path}.${key}`, valueScope, label)
       } else {
         const prefix = `${path}.${key}.`
-        const fill = (boxes: readonly string[], inMemberBox: boolean): void => rows(row.member ?? [], {
+        const memberRowsList = row.member ?? EMPTY_OPTION_ROWS
+        const fill = (boxes: readonly string[], inMemberBox: boolean): void => rows(memberRowsList, {
           ...memberScope,
           prefix,
           labelPrefix: label,
           inMemberBox,
           boxes,
-          formulaFrames: [...scope.formulaFrames, { prefix, rows: row.member ?? [], index: position, key }],
+          formulaFrames: [...scope.formulaFrames, { prefix, rows: memberRowsList, index: position, key }],
         })
         // A member of more than one drawn row gets a box of its own.
         if (memberRows > 1) {
@@ -3544,7 +4467,7 @@ function elaboratePass(
 
   const readingChoices = new Set<string>()
   const choiceKey = (row: ChoiceSpec, path: string, scope: Scope): string | undefined => {
-    const keys = row.options.map((option) => option.key)
+    const keys = prepared !== undefined ? prepared.getChoice(row).keys : row.options.map((option) => option.key)
     const hypothetical = options.hypotheticalChoices?.[path]
     if (hypothetical !== undefined && keys.includes(hypothetical)) return hypothetical
     if (row.leader === undefined) {
@@ -3565,7 +4488,8 @@ function elaboratePass(
   }
 
   const choiceBody = (row: ChoiceSpec, path: string, scope: Scope): void => {
-    const keys = row.options.map((option) => option.key)
+    const preparedChoice = prepared?.getChoice(row)
+    const keys = preparedChoice !== undefined ? preparedChoice.keys : row.options.map((option) => option.key)
     const storedKey = row.leader === undefined ? stateOf(path)?.selected : undefined
     const key = choiceKey(row, path, scope)
     // Set when an option that is not chosen reads a stored key it does not
@@ -3608,7 +4532,11 @@ function elaboratePass(
     if (row.leader !== undefined) scope = { ...scope,
       countConditions: [...scope.countConditions ?? [], { formula: row.leader, context: contextOf(scope), value: key ?? null }] }
     if (scope.countConditions !== undefined) countPathConditions[path] = scope.countConditions
-    if (!startOfPlace) chosen.set(path, key ?? null)
+    if (!startOfPlace) {
+      const nextChosen = key ?? null
+      if (!chosen.has(path) || chosen.get(path) !== nextChosen) chosenRevision++
+      chosen.set(path, nextChosen)
+    }
     const inRun = !scope.ghost && !scope.dormant
     if (inRun && scope.kept === undefined) formulaDefaults.set(path, key ?? null)
     if (key !== undefined && inRun) choices[path] = key
@@ -3617,24 +4545,28 @@ function elaboratePass(
     if (row.leader === undefined && scope.kept === undefined) {
       const label = labelOf(row.displayName, row.id, scope)
       const tooltip = answer(row.tooltip, scope, 'string')
-      const startKey = row.required ? row.default ?? keys[0] : undefined
-      const switched = isSwitchChoice(row)
-      const optionLabel = (key: string): string => row.options.find((option) => option.key === key)?.label ?? key
-      const widget: WidgetSpec = switched
-        ? { widgetType: 'BOOLEAN', options: { labelOn: optionLabel('on'), labelOff: optionLabel('off') }, default: startKey === 'on' }
-        : {
-            widgetType: 'COMBO',
-            options: {
-              options: row.options.map((option) => option.label !== undefined || option.info !== undefined
-                ? { value: option.key, ...(option.label !== undefined ? { label: option.label } : {}), ...(option.info !== undefined ? { info: option.info } : {}) }
-                : option.key),
-            },
-            ...(startKey !== undefined ? { default: startKey } : {}),
-          }
+      const switched = preparedChoice !== undefined ? preparedChoice.switched : isSwitchChoice(row)
+      const widget: WidgetSpec = preparedChoice !== undefined
+        ? preparedChoice.selectorWidget
+        : (() => {
+            const startKey = row.required ? row.default ?? keys[0] : undefined
+            const optionLabel = (optionKey: string): string => row.options.find((option) => option.key === optionKey)?.label ?? optionKey
+            return switched
+              ? { widgetType: 'BOOLEAN', options: { labelOn: optionLabel('on'), labelOff: optionLabel('off') }, default: startKey === 'on' }
+              : {
+                  widgetType: 'COMBO',
+                  options: {
+                    options: row.options.map((option) => option.label !== undefined || option.info !== undefined
+                      ? { value: option.key, ...(option.label !== undefined ? { label: option.label } : {}), ...(option.info !== undefined ? { info: option.info } : {}) }
+                      : option.key),
+                  },
+                  ...(startKey !== undefined ? { default: startKey } : {}),
+                }
+          })()
       const selector: InputSpec = {
         kind: 'input',
         id: row.id,
-        type: { kind: 'concrete', name: switched ? 'BOOLEAN' : 'COMBO' },
+        type: preparedChoice !== undefined ? preparedChoice.selectorType : { kind: 'concrete', name: switched ? 'BOOLEAN' : 'COMBO' },
         optional: !row.required,
         displayName: label,
         socketless: true,
@@ -3667,16 +4599,24 @@ function elaboratePass(
         ...boxed(scope),
       })
     }
-    const shared = new Map(row.shared.filter((item) => item.kind !== 'row').map((item) => [(item as { id: string }).id, item]))
-    const every = choiceScopeRows(row)
+    const shared = preparedChoice !== undefined
+      ? preparedChoice.shared
+      : new Map(row.shared.filter((item) => item.kind !== 'row').map((item) => [(item as { id: string }).id, item]))
+    const every = preparedChoice !== undefined ? preparedChoice.every : choiceScopeRows(row)
     for (const option of row.options) {
       const active = option.key === key
       if (!active && !census) continue
       // The option's formulas read the other options' rows as unknown.
-      const kept = scopeNamesOf(optionRows(row, option.key)).names
+      let hiddenNames: ReadonlySet<string>
+      if (preparedChoice !== undefined) {
+        hiddenNames = preparedChoice.optionsByKey.get(option.key)!.hidden
+      } else {
+        const kept = scopeNamesOf(optionRows(row, option.key)).names
+        hiddenNames = new Set([...scopeNamesOf(every).names.keys()].filter((name) => !kept.has(name)))
+      }
       const frame: FormulaFrame = {
         prefix: `${path}.`, rows: every,
-        hidden: new Set([...scopeNamesOf(every).names.keys()].filter((name) => !kept.has(name))),
+        hidden: hiddenNames,
       }
       const fill = (boxes: readonly string[]): void => rows(option.rows, {
         ...scope,
@@ -3746,12 +4686,12 @@ function elaboratePass(
     const placed = (list: readonly OptionRow[], shared: ReadonlyMap<string, BodyRow>): BodyRow[] => list.flatMap((row): BodyRow[] => {
       if (row.kind === 'use') {
         const target = shared.get(row.id)
-        return target === undefined ? [] : [applyUse(target, row)]
+        return target === undefined ? [] : [prepared !== undefined ? prepared.applyUse(target, row) : applyUse(target, row)]
       }
       return row.kind === 'section' || row.kind === 'row' ? placed(row.rows, shared) : [row]
     })
     const walk = (list: readonly OptionRow[], scope: Scope, parts: readonly string[]): string | undefined => {
-      for (const row of scopeRowsOf(list)) {
+      for (const row of getScopeRows(list)) {
         if (!('id' in row) || row.id !== parts[0]) continue
         const here = scope.prefix + row.id
         if (row.kind === 'typeChoice') {
@@ -3815,7 +4755,9 @@ function elaboratePass(
         origin: { kind: 'dependent', construct: path, ...(variant !== undefined ? { variant } : {}) },
         formulaFrames: [...scope.formulaFrames, {
           prefix: `${path}.`,
-          rows: [...row.rows, ...(row.variants?.find((item) => item.key === variant)?.rows ?? [])],
+          rows: prepared !== undefined
+            ? prepared.getTypeChoiceRows(row, variant, true)
+            : [...row.rows, ...(row.variants?.find((item) => item.key === variant)?.rows ?? [])],
         }],
       })
     }
@@ -3954,10 +4896,12 @@ function elaboratePass(
    * included: a column of a group's members reads each member's field.
    */
   const fieldsRead = (text: string): string[] => {
-    const names = framesNamesOf([schema.body])
+    const names = prepared !== undefined ? prepared.topScopeNode.ensure().names : framesNamesOf([schema.body])
     let read: ReadonlySet<string>
     try {
-      read = Formula.parse(text, { names: names.names, inputs: names.inputs, assets: names.assets, typeChoices: names.typeChoices, tables, derived }).uses().names
+      read = prepared !== undefined
+        ? prepared.topScopeNode.parse(text, false).uses().names
+        : Formula.parse(text, { names: names.names, inputs: names.inputs, assets: names.assets, typeChoices: names.typeChoices, tables, derived }).uses().names
     } catch (error) {
       if (error instanceof FormulaRefused) return []
       throw error
@@ -4009,9 +4953,11 @@ function elaboratePass(
 
   const additionalType = schema.additionalInputs
   // A box or a state of the top scope owns its id and the ids under it.
-  const reserved = scopeRowsOf(schema.body)
-    .filter((row) => row.kind === 'group' || row.kind === 'choice' || row.kind === 'typeChoice' || row.kind === 'described' || row.kind === 'state')
-    .map((row) => (row as { id: string }).id)
+  const reserved = prepared !== undefined
+    ? prepared.reservedIds
+    : scopeRowsOf(schema.body)
+        .filter((row) => row.kind === 'group' || row.kind === 'choice' || row.kind === 'typeChoice' || row.kind === 'described' || row.kind === 'state')
+        .map((row) => (row as { id: string }).id)
   for (const id of node.additionalInputs ?? []) {
     if (halted) break
     if (additionalType === undefined) {
@@ -4170,7 +5116,11 @@ function elaboratePass(
       const input = items.find((item) => item.kind === 'input' && item.spec.id === type.input)
       const element = type.element ?? (input?.kind === 'input' ? input.spec.type : undefined)
       const selector = typeof type.index === 'string' ? type.index : undefined
-      const spec = selector === undefined ? undefined : scopeRowsOf(schema.body).find((row) => row.kind === 'input' && row.id === selector)
+      const spec = selector === undefined
+        ? undefined
+        : prepared !== undefined
+          ? prepared.topInputsById.get(selector)
+          : scopeRowsOf(schema.body).find((row) => row.kind === 'input' && row.id === selector)
       const index = selector === undefined
         ? type.index
         : Object.hasOwn(node.values, selector) ? node.values[selector] : (spec?.kind === 'input' ? readWhenUnset(spec) : undefined)

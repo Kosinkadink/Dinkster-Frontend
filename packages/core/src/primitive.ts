@@ -174,7 +174,9 @@ export function withPrimitiveValue(schema: NodeSchema, shape: PrimitiveShape, ef
   let valued = known.get(key)
   if (valued === undefined) {
     if (known.size >= VALUED_SCHEMAS_PER_DECLARATION) known.delete(known.keys().next().value!)
-    known.set(key, valued = primitiveWithValue(schema, shape, effective))
+    valued = primitiveWithValue(schema, shape, effective)
+    primitiveBaseDeclarations.set(valued, primitiveBaseDeclarations.get(schema) ?? schema)
+    known.set(key, valued)
   }
   if (byEffective === undefined) valuedSchemasByEffective.set(schema, byEffective = new WeakMap())
   byEffective.set(effective, valued)
@@ -182,6 +184,12 @@ export function withPrimitiveValue(schema: NodeSchema, shape: PrimitiveShape, ef
 }
 
 const valuedSchemas = new WeakMap<NodeSchema, Map<string, NodeSchema>>()
+const primitiveBaseDeclarations = new WeakMap<NodeSchema, NodeSchema>()
+
+/** Base node-type declaration behind a consumer-narrowed primitive schema, if any. */
+export function primitiveBaseDeclarationOf(schema: NodeSchema): NodeSchema | undefined {
+  return primitiveBaseDeclarations.get(schema)
+}
 const valuedSchemasByEffective = new WeakMap<NodeSchema, WeakMap<EffectivePrimitiveSpec, NodeSchema>>()
 const VALUED_SCHEMAS_PER_DECLARATION = 256
 
