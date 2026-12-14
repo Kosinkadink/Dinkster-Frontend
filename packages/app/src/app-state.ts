@@ -5697,6 +5697,7 @@ export class AppState {
     const packProblemsOwner = Symbol(`pack-problems:${id}`)
     let refreshDiagnostics = (): void => {}
     let compositionRequest = 0
+    let compositionSettled = false
     let remoteChoiceSchemaGeneration = 0
     let principalGeneration = 0
     const invalidateRemoteChoices = (): void => {
@@ -5777,19 +5778,27 @@ export class AppState {
               refreshForEpoch?.(e.epoch)
               return
             case 'compositionProgress':
+              compositionSettled = false
               this.log('info', label, `composing packs ${e.done}/${e.total}${e.phase ? ` (${e.phase})` : ''}`)
               base.composition.set({ done: e.done, total: e.total, ...(e.phase ? { phase: e.phase } : {}) })
               return
-            case 'compositionComplete':
+            case 'compositionComplete': {
               this.log(
                 e.failed.length > 0 ? 'warn' : 'info',
                 label,
                 `pack composition complete (epoch ${e.epoch})${e.failed.length > 0 ? `; failed: ${e.failed.join(', ')}` : ''}`,
               )
+              compositionSettled = true
               base.composition.set(undefined)
+              const currentSupervisor = base.supervisor.get()
+              if (currentSupervisor?.progress !== undefined) {
+                const { progress: _progress, ...settledSupervisor } = currentSupervisor
+                base.supervisor.set(settledSupervisor)
+              }
               refreshForEpoch?.(e.epoch)
               base.refreshDiagnostics()
               return
+            }
             case 'packFailed':
               compositionRequest += 1
               this.log('warn', label, `pack "${e.pack}" failed to load: ${e.error}`)
@@ -5906,6 +5915,10 @@ export class AppState {
       let freshGen = 0 // server life the held registry is known to satisfy
       let attemptGen = 0 // server life the most recent fetch was issued under
       let diagnosticsRequest = 0
+      const isComposing = (): boolean =>
+        base.composition.get() !== undefined ||
+        (!compositionSettled &&
+          (base.supervisor.get()?.state === 'starting' || base.supervisor.get()?.progress !== undefined))
       const requestDiagnostics = (gen: number): void => {
         const request = ++diagnosticsRequest
         void connection.fetchDiagnostics().then((diagnostics) => {
@@ -5953,7 +5966,7 @@ export class AppState {
             attemptGen = gen
             request = {}
             this.schemaRequests.set(nativeBackend, request)
-            base.schemaState.set({ status: 'loading' })
+            if (registry.get() === undefined) base.schemaState.set({ status: 'loading' })
             this.loadComfyTranslations(nativeBackend, () => gen === staleGen)
             await migrateBrowserProjects(connection, globalThis.localStorage, undefined, () => current() && gen === staleGen)
             if (gen < staleGen) continue
@@ -6024,14 +6037,14 @@ export class AppState {
             // (a follow-up failing under the current life never retries).
             if (this.disposed || !this.backends.get().includes(nativeBackend)) return
             if (attemptGen < staleGen) {
-              startRefresh('reconnect')
+              if (registry.get() === undefined || !isComposing()) startRefresh('reconnect')
               return
             }
             if (!current()) return
             if (e instanceof EngineNotReadyError || isLibraryPauseError(e)) {
               // A ready notification can arrive before an older partial read
               // settles. Consume that notification once instead of losing it.
-              if (refreshPending) {
+              if (refreshPending && !isComposing()) {
                 startRefresh('readiness notification')
                 return
               }
@@ -6062,10 +6075,6 @@ export class AppState {
         return refreshing
       }
       const refreshForEpoch = (epoch: number): void => {
-        // Intermediate pack epochs cannot answer a catalog read. The completion
-        // event carries the final epoch; keep the last complete surface until then.
-        if (base.composition.get() !== undefined) return
-        if (freshGen >= staleGen && (registry.get()?.epoch ?? 0) >= epoch) return
         // The ping itself retires choice authority. Do not wait for schema
         // refetch success: a failed refetch must not leave old choices live.
         if (epoch > targetEpoch) {
@@ -6073,6 +6082,10 @@ export class AppState {
           this.invalidateWorkerCatalog(nativeBackend)
         }
         targetEpoch = Math.max(targetEpoch, epoch)
+        // Intermediate pack epochs cannot answer a catalog read. The completion
+        // event carries the final epoch; keep the last complete surface until then.
+        if (isComposing()) return
+        if (freshGen >= staleGen && (registry.get()?.epoch ?? 0) >= epoch) return
         startRefresh(`schema change (epoch ${epoch})`)
       }
       const refreshOnConnect = (): void => {
@@ -6083,6 +6096,8 @@ export class AppState {
         }
         connectedOnce = true
         staleGen += 1
+        targetEpoch = 0
+        compositionSettled = false
         // Retire startup/manual results even when a coalesced refresh is
         // already in flight; its next loop owns the new server's health.
         this.schemaRequests.delete(nativeBackend)
@@ -6105,10 +6120,12 @@ export class AppState {
         base.invalidateRemoteChoices()
         // A new server life may answer differently: ask again what is shown.
         lookups.invalidate()
+        if (held !== undefined && isComposing()) return
         startRefresh('reconnect')
       }
       const handleStatusChange = (status: ConnectionStatus): void => {
         if (status !== 'connected') {
+          compositionSettled = false
           base.composition.set(undefined)
           this.projectNeedsChecks.get(nativeBackend)?.abort()
           this.clearProjectNeedsFailure(nativeBackend)
@@ -6122,8 +6139,10 @@ export class AppState {
         } else {
           if (status !== 'connecting') this.startingBackends.delete(nativeBackend)
           staleGen += 1
+          targetEpoch = 0
           base.templatesEnabled.set(false)
           this.invalidateWorkerCatalog(nativeBackend)
+          if (this.supervisorPolls.has(nativeBackend.id)) this.superviseBackend(nativeBackend)
         }
       }
       const prepareHydration: PrepareExecutionHydration = (ref) => this.prepareExecutionHydration(nativeBackend)(ref)

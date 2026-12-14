@@ -597,6 +597,38 @@ describe('composition narration and pack failures', () => {
     expect(fetch).toHaveBeenCalledTimes(3)
   })
 
+  it('requests the node table once at composition_complete across ten schema_changed messages during startup composition', async () => {
+    const held = reg(backend, 11)
+    backend.registry.set(held)
+    backend.schemaState.set({ status: 'ready' })
+    const states: string[] = []
+    const unsub = backend.schemaState.subscribe((state) => states.push(state.status))
+    const fetchSpy = vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(reg(backend, 11))
+    try {
+      backend.supervisor.set({
+        protocol: 1,
+        state: 'ready',
+        progress: { done: 0, total: 10, phase: 'packs' },
+      })
+      ;(backend.connection.status as unknown as { set(value: string): void }).set('connected')
+      for (let done = 1; done <= 10; done += 1) {
+        push(backend, { type: 'schema_changed', epoch: done + 1 })
+        push(backend, { type: 'composition_progress', done, total: 10, phase: 'packs' })
+        await flush()
+      }
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(states).not.toContain('loading')
+      push(backend, { type: 'composition_complete', epoch: 11 })
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1))
+      await flush()
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(backend.registry.get()?.epoch).toBe(11)
+      expect(states).not.toContain('loading')
+    } finally {
+      unsub()
+    }
+  })
+
   it('publishes the completed catalog when composition finishes during a partial catalog read', async () => {
     backend.registry.set(reg(backend, 1))
     let rejectPartial!: (error: Error) => void
