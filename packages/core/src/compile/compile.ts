@@ -356,7 +356,7 @@ export function documentPrimitiveResolver(
     }
     const firstWireOf = (part: WorkflowPart): object | undefined =>
       part.graphs[0]?.links[0] ?? part.graphs[0]?.nets[0]
-    const appendKeptPart = (existing: readonly KeptFedPart[] | undefined, kept: KeptFedPart): readonly KeptFedPart[] => {
+    const appendKeptPart = (existing: readonly KeptFedPart[] | undefined, kept: KeptFedPart): KeptFedPart[] => {
       const list = existing ?? []
       const sameRole = list.filter((item) => item.asked.hasRoles === kept.asked.hasRoles).slice(-3)
       const otherRole = list.filter((item) => item.asked.hasRoles !== kept.asked.hasRoles).slice(-4)
