@@ -199,6 +199,8 @@ test('fresh ResizeImageMaskNode selects, round-trips, and submits effective wire
     })
     if (!outcome.ok) throw new Error(`setup batch failed: ${JSON.stringify(outcome.diagnostics)}`)
   })
+  await expect.poll(() => page.evaluate((id) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id), resizeId)).toBe(true)
   await expect.poll(() => rowIds(page)).toEqual(expect.arrayContaining([
     'resize_type',
     'resize_type.width',
