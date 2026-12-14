@@ -1,16 +1,39 @@
-import { applyOpsToDocument, ElaborationMemory, ownedDocument, type Json, type JsonObject, type NodeSchema, type WirePatchOp, type WorkflowDocument } from '@dinkster/core'
+import {
+  applyOpsToDocument,
+  ElaborationMemory,
+  ownedDocument,
+  type HistorySnapshot,
+  type HistorySnapshotRecord,
+  type Json,
+  type JsonObject,
+  type NodeSchema,
+  type WirePatchOp,
+  type WorkflowDocument,
+} from '@dinkster/core'
 
 export interface WorkflowWorkerInput {
   readonly document: WorkflowDocument | undefined
   readonly schemas: ReadonlyMap<string, NodeSchema>
   /** The document before the edit that made `document`. It crosses as its difference from `document`, so the worker's copy shares every unchanged node with it. */
   readonly beforeEdit?: WorkflowDocument
+  readonly history?: HistorySnapshot
+}
+
+export interface HistorySnapshotPatch {
+  readonly revision: number
+  readonly undoOffset: number
+  readonly undoKeep: number
+  readonly undoAdd: readonly HistorySnapshotRecord[]
+  readonly redoOffset: number
+  readonly redoKeep: number
+  readonly redoAdd: readonly HistorySnapshotRecord[]
 }
 
 export interface WorkflowWorkerSnapshot<Input extends WorkflowWorkerInput> {
   readonly releaseLineage?: string
-  readonly input: Partial<Omit<Input, 'document' | 'schemas' | 'beforeEdit'>>
+  readonly input: Partial<Omit<Input, 'document' | 'schemas' | 'beforeEdit' | 'history'>>
   readonly beforeEdit?: readonly WirePatchOp[]
+  readonly history?: { readonly value: HistorySnapshot } | { readonly patch: HistorySnapshotPatch }
   readonly removedInputKeys?: readonly string[]
   readonly lineage?: string
   readonly document: { readonly value: WorkflowDocument | undefined } | { readonly patch: readonly WirePatchOp[] }
@@ -64,9 +87,54 @@ function documentPatch(before: WorkflowDocument, after: WorkflowDocument): reado
   return patch
 }
 
-function retainLineageDocument(map: Map<string, WorkflowDocument>, lineage: string, doc: WorkflowDocument): string | undefined {
+function sameHistoryRecord(left: HistorySnapshotRecord, right: HistorySnapshotRecord): boolean {
+  return left.forward === right.forward && left.inverse === right.inverse && left.historyGroup === right.historyGroup
+}
+
+function diffHistoryStack(
+  before: readonly HistorySnapshotRecord[],
+  after: readonly HistorySnapshotRecord[],
+): { readonly offset: number; readonly keep: number; readonly add: readonly HistorySnapshotRecord[] } {
+  if (before.length === 0 || after.length === 0) {
+    return { offset: 0, keep: 0, add: after }
+  }
+  const first = after[0]!
+  let offset = 0
+  while (offset < before.length && !sameHistoryRecord(before[offset]!, first)) offset++
+  if (offset >= before.length) {
+    return { offset: 0, keep: 0, add: after }
+  }
+  let keep = 0
+  const maxKeep = Math.min(before.length - offset, after.length)
+  while (keep < maxKeep && sameHistoryRecord(before[offset + keep]!, after[keep]!)) keep++
+  return { offset, keep, add: after.slice(keep) }
+}
+
+function historyPatch(before: HistorySnapshot, after: HistorySnapshot): HistorySnapshotPatch {
+  const undo = diffHistoryStack(before.undo, after.undo)
+  const redo = diffHistoryStack(before.redo, after.redo)
+  return {
+    revision: after.revision,
+    undoOffset: undo.offset,
+    undoKeep: undo.keep,
+    undoAdd: undo.add,
+    redoOffset: redo.offset,
+    redoKeep: redo.keep,
+    redoAdd: redo.add,
+  }
+}
+
+function applyHistoryPatch(base: HistorySnapshot, patch: HistorySnapshotPatch): HistorySnapshot {
+  return {
+    revision: patch.revision,
+    undo: [...base.undo.slice(patch.undoOffset, patch.undoOffset + patch.undoKeep), ...patch.undoAdd],
+    redo: [...base.redo.slice(patch.redoOffset, patch.redoOffset + patch.redoKeep), ...patch.redoAdd],
+  }
+}
+
+function retainLineageEntry<T>(map: Map<string, T>, lineage: string, entry: T): string | undefined {
   map.delete(lineage)
-  map.set(lineage, doc)
+  map.set(lineage, entry)
   if (map.size > MAX_RETAINED_LINEAGES) {
     const oldest = map.keys().next().value
     if (oldest !== undefined) map.delete(oldest)
@@ -77,24 +145,34 @@ function retainLineageDocument(map: Map<string, WorkflowDocument>, lineage: stri
 /** One ordered transport stream per worker, shared by all of that worker's view slots. */
 export class WorkflowWorkerSender {
   private readonly documents = new Map<string, WorkflowDocument>()
+  private readonly histories = new Map<string, HistorySnapshot>()
   private readonly retainedInput = new Map<string, unknown>()
   private schemas: ReadonlyMap<string, NodeSchema> = new Map()
   private initialized = false
 
   release(port: Pick<Worker, 'postMessage'>, lineage: string): void {
     this.documents.delete(lineage)
+    this.histories.delete(lineage)
     this.retainedInput.clear()
     port.postMessage({ id: 0, releaseLineage: lineage })
   }
 
   send<Input extends WorkflowWorkerInput>(port: Pick<Worker, 'postMessage'>, id: number, source: Input,
     answers?: ReadonlyMap<string, unknown>): void {
-    const { document, schemas, beforeEdit, ...rawInput } = source
+    const { document, schemas, beforeEdit, history, ...rawInput } = source
     const lineage = document?.lineage
     const previous = lineage !== undefined ? this.documents.get(lineage) : undefined
     const replace = !this.initialized || document === undefined || previous === undefined
     const patch = replace ? undefined : documentPatch(previous, document)
     const replaceRoot = !replace && patch!.length === 1 && patch![0]!.op === 'replace' && patch![0]!.path.length === 0
+
+    const historyKey = lineage ?? ''
+    const previousHistory = this.initialized ? this.histories.get(historyKey) : undefined
+    const sentHistory: WorkflowWorkerSnapshot<Input>['history'] = history === undefined
+      ? undefined
+      : previousHistory === undefined
+        ? { value: history }
+        : { patch: historyPatch(previousHistory, history) }
 
     const input: Record<string, unknown> = {}
     for (const [key, value] of Object.entries(rawInput)) {
@@ -105,6 +183,10 @@ export class WorkflowWorkerSender {
     const removedInputKeys: string[] = []
     for (const key of this.retainedInput.keys()) {
       if (!Object.hasOwn(rawInput, key)) removedInputKeys.push(key)
+    }
+    if (history === undefined && this.histories.has(historyKey)) {
+      this.histories.delete(historyKey)
+      removedInputKeys.push('history')
     }
 
     const changedSchemas = new Map<string, NodeSchema>()
@@ -117,8 +199,9 @@ export class WorkflowWorkerSender {
     }
 
     const snapshot: WorkflowWorkerSnapshot<Input> = {
-      input: input as Partial<Omit<Input, 'document' | 'schemas' | 'beforeEdit'>>,
+      input: input as Partial<Omit<Input, 'document' | 'schemas' | 'beforeEdit' | 'history'>>,
       ...(beforeEdit === undefined || document === undefined ? {} : { beforeEdit: documentPatch(document, beforeEdit) }),
+      ...(sentHistory === undefined ? {} : { history: sentHistory }),
       ...(removedInputKeys.length > 0 ? { removedInputKeys } : {}),
       ...(lineage !== undefined ? { lineage } : {}),
       document: replace || replaceRoot ? { value: document } : { patch: patch! },
@@ -126,7 +209,8 @@ export class WorkflowWorkerSender {
       removedSchemas,
     }
     port.postMessage({ id, ...snapshot, ...(answers === undefined ? {} : { answers }) })
-    if (document !== undefined && lineage !== undefined) retainLineageDocument(this.documents, lineage, document)
+    if (document !== undefined && lineage !== undefined) retainLineageEntry(this.documents, lineage, document)
+    if (history !== undefined) retainLineageEntry(this.histories, historyKey, history)
     this.retainedInput.clear()
     for (const [key, value] of Object.entries(rawInput)) this.retainedInput.set(key, value)
     this.schemas = schemas
@@ -142,8 +226,10 @@ export class WorkflowWorkerReceiver {
   constructor(private readonly ownDocuments = false) {}
 
   private readonly documents = new Map<string, WorkflowDocument>()
+  private readonly histories = new Map<string, HistorySnapshot>()
   private readonly retainedInput = new Map<string, unknown>()
   private lastDocument: WorkflowDocument | undefined
+  private lastHistory: HistorySnapshot | undefined
   private schemas: ReadonlyMap<string, NodeSchema> = new Map()
   private readonly interfaces = new ElaborationMemory()
 
@@ -153,8 +239,12 @@ export class WorkflowWorkerReceiver {
 
   release(lineage: string, pending = new Map<number, { readonly input: WorkflowWorkerInput }>()): number[] {
     this.documents.delete(lineage)
+    this.histories.delete(lineage)
     this.retainedInput.clear()
-    if (this.lastDocument?.lineage === lineage) this.lastDocument = undefined
+    if (this.lastDocument?.lineage === lineage) {
+      this.lastDocument = undefined
+      this.lastHistory = undefined
+    }
     this.interfaces.release(lineage)
     const cancelled: number[] = []
     for (const [id, task] of pending) if (task.input.document?.lineage === lineage) {
@@ -178,13 +268,32 @@ export class WorkflowWorkerReceiver {
       ? snapshot.document.value === undefined || !this.ownDocuments ? snapshot.document.value : ownedDocument(snapshot.document.value)
       : applyOpsToDocument(base!, snapshot.document.patch)
     if (document !== undefined && lineage !== undefined) {
-      const removed = retainLineageDocument(this.documents, lineage, document)
-      if (removed !== undefined) this.interfaces.release(removed)
+      const removed = retainLineageEntry(this.documents, lineage, document)
+      if (removed !== undefined) {
+        this.interfaces.release(removed)
+        this.histories.delete(removed)
+      }
     }
     this.lastDocument = document
 
+    const historyKey = lineage ?? ''
+    if (snapshot.removedInputKeys?.includes('history')) {
+      this.histories.delete(historyKey)
+      this.lastHistory = undefined
+    }
+    let history = (lineage !== undefined ? this.histories.get(lineage) : undefined) ?? this.lastHistory
+    if (snapshot.history !== undefined) {
+      history = 'value' in snapshot.history
+        ? snapshot.history.value
+        : applyHistoryPatch(history!, snapshot.history.patch)
+      retainLineageEntry(this.histories, historyKey, history)
+      this.lastHistory = history
+    }
+
     if (snapshot.removedInputKeys !== undefined) {
-      for (const key of snapshot.removedInputKeys) this.retainedInput.delete(key)
+      for (const key of snapshot.removedInputKeys) {
+        if (key !== 'history') this.retainedInput.delete(key)
+      }
     }
     for (const [key, value] of Object.entries(snapshot.input)) {
       this.retainedInput.set(key, value)
@@ -198,7 +307,11 @@ export class WorkflowWorkerReceiver {
       schemas = updated
     }
     this.schemas = schemas
-    return { ...Object.fromEntries(this.retainedInput), document, schemas,
+    return {
+      ...Object.fromEntries(this.retainedInput),
+      document,
+      schemas,
+      ...(history === undefined ? {} : { history }),
       ...(snapshot.beforeEdit === undefined || document === undefined ? {} : { beforeEdit: this.patched(document, snapshot.beforeEdit) }),
     } as unknown as Input
   }

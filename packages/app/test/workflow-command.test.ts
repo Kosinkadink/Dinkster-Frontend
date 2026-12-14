@@ -338,3 +338,42 @@ it('measures only changed items that can fit inside a group when updating group 
   const docAfterOut = applyOps(docAfterIn as unknown as Json, movedOut.forward) as unknown as WorkflowDocument
   expect(docAfterOut.view.graphs.root!.groupMembership!.nodes).toEqual({})
 })
+
+it('sends only incremental history changes across worker snapshots once initialized', () => {
+  const node = (id: string) => ({ id, type: 'plain', values: { amount: 1 } })
+  const store = new DocumentStore(loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'incremental-history', root: 'root',
+    graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 3, nodes: { a: node('a'), b: node('b') }, links: {}, nets: {}, reroutes: {} } },
+    view: { graphs: {} },
+  }).document!, coreCommandRegistry())
+  expect(store.dispatch({ command: 'node.setTitle', params: { graphId: 'root', nodeId: 'a', title: 'Initial' } }).ok).toBe(true)
+
+  const sender = new WorkflowWorkerSender()
+  const receiver = new WorkflowWorkerReceiver()
+  type Input = { document: WorkflowDocument; schemas: ReadonlyMap<string, NodeSchema>; history: ReturnType<DocumentStore['historySnapshot']> }
+  let lastWire: WorkflowWorkerSnapshot<Input> | undefined
+  const cross = (): Input => {
+    const input: Input = { document: store.doc, schemas: new Map(), history: store.historySnapshot() }
+    sender.send({ postMessage: (message: WorkflowWorkerSnapshot<Input>) => { lastWire = structuredClone(message) } }, 1, input)
+    return receiver.receive(lastWire!)
+  }
+
+  const first = cross()
+  expect(lastWire?.history && 'value' in lastWire.history).toBe(true)
+  expect(first.history).toEqual(store.historySnapshot())
+
+  expect(store.dispatch({ command: 'node.setTitle', params: { graphId: 'root', nodeId: 'b', title: 'Second' } }).ok).toBe(true)
+  const second = cross()
+  expect(lastWire?.history && 'patch' in lastWire.history).toBe(true)
+  if (lastWire?.history && 'patch' in lastWire.history) {
+    expect(lastWire.history.patch.undoKeep).toBe(1)
+    expect(lastWire.history.patch.undoAdd).toHaveLength(1)
+  }
+  expect(second.history).toEqual(store.historySnapshot())
+  // Unchanged earlier history record keeps object identity on the worker.
+  expect(second.history.undo[0]).toBe(first.history.undo[0])
+
+  expect(store.undo()).toBe(true)
+  const afterUndo = cross()
+  expect(afterUndo.history).toEqual(store.historySnapshot())
+  expect(afterUndo.history.undo[0]).toBe(first.history.undo[0])
+})

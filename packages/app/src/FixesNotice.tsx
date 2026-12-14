@@ -41,13 +41,25 @@ export function FixesNotice(props: { app: AppState; tab: Tab }) {
   const message = useAppMessage()
   const strings = useFixesNoticeStrings()
   const notices = useSignal(props.app.adjustmentNotices)
-  const document = createMemo(() => useSignal(props.tab.store.document))
   const notice = () => notices().get(props.tab.id)
-  const registry = createMemo(() => useSignal(props.app.backendForTab(props.tab).registry))
+  const shownNotice = createMemo(() => {
+    const current = notice()
+    return current === undefined || current.dismissed ? undefined : current
+  })
+  const isShown = createMemo(() => shownNotice() !== undefined)
+  const document = createMemo(() => isShown() ? useSignal(props.tab.store.document) : undefined)
+  const registry = createMemo(() => isShown() ? useSignal(props.app.backendForTab(props.tab).registry) : undefined)
   const extensionRevision = useSignal(props.app.extensionRevision)
+  const emptySchemaState = {
+    schemas: new Map<string, NodeSchema>(),
+    editorRoles: new Map<string, NodeSchema>(),
+    schemasAvailable: false,
+    typeAcceptance: undefined as ReturnType<NonNullable<import('@dinkster/core').SchemaResolver['typeAcceptance']>>,
+  }
   const schemas = createMemo(() => {
+    if (!isShown()) return emptySchemaState
     extensionRevision()
-    const backend = registry()()
+    const backend = registry()?.()
     const virtual = [...props.app.virtualNodeKinds.values()].map((kind) => kind.schema)
     const merged = new Map([...backend?.schemas ?? [], ...[...props.app.virtualNodeKinds].map(([id, kind]) => [id, kind.schema] as const)])
     const editorRoles = new Map<string, NodeSchema>()
@@ -56,7 +68,12 @@ export function FixesNotice(props: { app: AppState; tab: Tab }) {
       const resolved = schemaForEditorRole(virtual, schema.editorRole) ?? backend?.resolve.forEditorRole?.(schema.editorRole)
       if (resolved !== undefined) editorRoles.set(schema.editorRole, resolved)
     }
-    return { schemas: merged, editorRoles }
+    return {
+      schemas: merged,
+      editorRoles,
+      schemasAvailable: backend !== undefined,
+      typeAcceptance: backend?.resolve.typeAcceptance?.(),
+    }
   })
   const [tick, setTick] = createSignal(0)
   const worker = new WorkflowViewWorker(
@@ -66,14 +83,14 @@ export function FixesNotice(props: { app: AppState; tab: Tab }) {
   let previousNotice: AdjustmentNotice | undefined
   let noticeGeneration = 0
   const state = createMemo(() => {
+    const current = shownNotice()
+    if (current === undefined) { worker.dispose(); return undefined }
     tick()
-    const current = notice()
-    if (current === undefined || current.dismissed) { worker.dispose(); return undefined }
+    const doc = document()?.() ?? props.tab.store.doc
     if (previousNotice !== current) { previousNotice = current; noticeGeneration++ }
     const result = worker.snapshot('notice', {
-      document: document()(), history: props.tab.store.historySnapshot(), notice: current, revision: props.tab.store.revision,
-      ...schemas(), schemasAvailable: registry()() !== undefined,
-      typeAcceptance: registry()()?.resolve.typeAcceptance?.(),
+      document: doc, history: props.tab.store.historySnapshot(), notice: current, revision: props.tab.store.revision,
+      ...schemas(),
     }, `${props.tab.id}:${noticeGeneration}:${props.tab.store.revision}`)
     return { state: result.result ?? 'ready', pending: result.pending || result.result === undefined }
   })
