@@ -10,7 +10,7 @@
  * never a declared range. Once the selected frontend is loaded at its own
  * address, Shell reuses it for that installation's compatible projects.
  */
-import { DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
+import { DINKSTER_SCHEMA_WIRE_VERSION } from "@dinkster/core";
 import {
   classifySupervisorBody,
   classifySupervisorError,
@@ -20,147 +20,175 @@ import {
   type SupervisorProbe,
   type SupervisorProgress,
   type SupervisorStatus,
-} from '@dinkster/client'
-import { PROJECT_URL_PARAM, validProjectId } from './projects.js'
+} from "@dinkster/client";
+import { PROJECT_URL_PARAM, validProjectId } from "./projects.js";
 
 export type ShellView =
-  | { readonly kind: 'projects'; readonly newProject: boolean; readonly installationRoot?: string }
-  | { readonly kind: 'editor'; readonly projectId: string }
+  | {
+      readonly kind: "projects";
+      readonly newProject: boolean;
+      readonly installationRoot?: string;
+    }
+  | { readonly kind: "editor"; readonly projectId: string };
 
 export interface InstallationFrontend {
   /** The schema wire version the installation's engine speaks; null when unknown. */
-  readonly wire: number | null
+  readonly wire: number | null;
   /** How it chose a frontend of its own (folder, dev, git, version), or null. */
-  readonly selected: string | null
+  readonly selected: string | null;
   /** Whether it has a frontend the installation frontend address can serve. */
-  readonly available: boolean
+  readonly available: boolean;
 }
 
 export interface ProjectInstallation {
-  readonly root: string
-  readonly engine: string
-  readonly name?: string
-  readonly installationId?: string
+  readonly root: string;
+  readonly engine: string;
+  readonly name?: string;
+  readonly installationId?: string;
 }
 
 /** The always-on process's status fields the shell reads. */
 export interface HomeStatus {
-  readonly role: 'home'
-  readonly homeId?: string
-  readonly state: string
-  readonly detail?: string
-  readonly progress?: SupervisorProgress | undefined
-  readonly libraryPause?: 'updating' | 'moving'
-  readonly installationFrontend?: string
-  readonly openFolder?: boolean
-  readonly projectsFolder?: string
-  readonly updating?: boolean
-  readonly frontendBuild?: string
-  readonly open?: ProjectInstallation
+  readonly role: "home";
+  readonly homeId?: string;
+  readonly state: string;
+  readonly detail?: string;
+  readonly progress?: SupervisorProgress | undefined;
+  readonly libraryPause?: "updating" | "moving";
+  readonly installationFrontend?: string;
+  readonly openFolder?: boolean;
+  readonly projectsFolder?: string;
+  readonly updating?: boolean;
+  readonly frontendBuild?: string;
+  readonly open?: ProjectInstallation;
 }
 
 export interface SupervisorStatusSnapshot {
-  readonly home: HomeStatus | undefined
-  readonly probe: SupervisorProbe
-  readonly raw: Readonly<Record<string, unknown>> | undefined
+  readonly home: HomeStatus | undefined;
+  readonly probe: SupervisorProbe;
+  readonly raw: Readonly<Record<string, unknown>> | undefined;
 }
 
 export type OpenPath =
-  | { readonly kind: 'here' }
-  | { readonly kind: 'own'; readonly reason: 'older' | 'development' }
-  | { readonly kind: 'unavailable' }
+  | { readonly kind: "here" }
+  | { readonly kind: "own"; readonly reason: "older" | "development" }
+  | { readonly kind: "unavailable" };
 
-const NEW_PROJECT_PARAM = 'newProject'
-const INSTALLATION_PARAM = 'installation'
-const OPEN_SOCKET_POLL_MS = 5_000
-const CLOSED_SOCKET_POLL_MS = 1_000
+const NEW_PROJECT_PARAM = "newProject";
+const INSTALLATION_PARAM = "installation";
+const OPEN_SOCKET_POLL_MS = 5_000;
+const CLOSED_SOCKET_POLL_MS = 1_000;
 
-export function canonicalStatusOrigin(baseUrl = ''): string {
-  const trimmed = baseUrl.trim().replace(/\/+$/, '')
-  if (trimmed === '') return ''
-  if (typeof globalThis.location?.origin === 'string' && trimmed === globalThis.location.origin) return ''
-  return trimmed
+export function canonicalStatusOrigin(baseUrl = ""): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, "");
+  if (trimmed === "") return "";
+  if (
+    typeof globalThis.location?.origin === "string" &&
+    trimmed === globalThis.location.origin
+  )
+    return "";
+  return trimmed;
 }
 
 interface StatusSubscriber {
-  readonly listener: (snapshot: SupervisorStatusSnapshot) => void
-  readonly watchAlways: boolean
-  readonly passive: boolean
+  readonly listener: (snapshot: SupervisorStatusSnapshot) => void;
+  readonly watchAlways: boolean;
+  readonly passive: boolean;
 }
 
 interface StatusPoller {
-  readonly origin: string
-  readonly subscribers: Set<StatusSubscriber>
-  readonly openSockets: Set<object>
-  latest: SupervisorStatusSnapshot | undefined
-  inFlight: Promise<SupervisorStatusSnapshot> | undefined
-  timer: ReturnType<typeof setTimeout> | undefined
-  timerMs: number | undefined
-  focusInstalled: boolean
-  readonly onFocus: () => void
+  readonly origin: string;
+  readonly subscribers: Set<StatusSubscriber>;
+  readonly openSockets: Set<object>;
+  latest: SupervisorStatusSnapshot | undefined;
+  inFlight: Promise<SupervisorStatusSnapshot> | undefined;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  timerMs: number | undefined;
+  focusInstalled: boolean;
+  readonly onFocus: () => void;
 }
 
-const defaultPollers = new Map<string, StatusPoller>()
-const pollersByFetch = new WeakMap<Function, Map<string, StatusPoller>>()
+const defaultPollers = new Map<string, StatusPoller>();
+const pollersByFetch = new WeakMap<Function, Map<string, StatusPoller>>();
 
 function currentPollers(): Map<string, StatusPoller> {
-  const fn = typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined
-  if (fn === undefined) return defaultPollers
-  let map = pollersByFetch.get(fn)
+  const fn =
+    typeof globalThis.fetch === "function" ? globalThis.fetch : undefined;
+  if (fn === undefined) return defaultPollers;
+  let map = pollersByFetch.get(fn);
   if (map === undefined) {
-    map = new Map()
-    pollersByFetch.set(fn, map)
+    map = new Map();
+    pollersByFetch.set(fn, map);
   }
-  return map
+  return map;
 }
 
 function hasActiveSubscriber(poller: StatusPoller): boolean {
   for (const sub of poller.subscribers) {
-    if (!sub.passive) return true
+    if (!sub.passive) return true;
   }
-  return false
+  return false;
 }
 
 function pollIntervalMs(poller: StatusPoller): number {
-  return poller.openSockets.size > 0 ? OPEN_SOCKET_POLL_MS : CLOSED_SOCKET_POLL_MS
+  const probe = poller.latest?.probe;
+  const statusReady =
+    probe === undefined ||
+    probe.kind === "absent" ||
+    (probe.kind === "status" &&
+      probe.status.state === "ready" &&
+      probe.status.progress === undefined &&
+      probe.status.libraryPause === undefined);
+  return poller.openSockets.size > 0 && statusReady
+    ? OPEN_SOCKET_POLL_MS
+    : CLOSED_SOCKET_POLL_MS;
 }
 
 function shouldKeepPolling(poller: StatusPoller): boolean {
-  if (!hasActiveSubscriber(poller)) return false
+  if (!hasActiveSubscriber(poller)) return false;
   for (const sub of poller.subscribers) {
-    if (!sub.passive && sub.watchAlways) return true
+    if (!sub.passive && sub.watchAlways) return true;
   }
-  return poller.latest?.probe.kind !== 'absent'
+  return poller.latest?.probe.kind !== "absent";
 }
 
 function schedulePoller(poller: StatusPoller, forceReschedule = false): void {
   if (!shouldKeepPolling(poller)) {
     if (poller.timer !== undefined) {
-      clearTimeout(poller.timer)
-      poller.timer = undefined
-      poller.timerMs = undefined
+      clearTimeout(poller.timer);
+      poller.timer = undefined;
+      poller.timerMs = undefined;
     }
-    return
+    return;
   }
-  const ms = pollIntervalMs(poller)
-  if (poller.timer !== undefined && (!forceReschedule || poller.timerMs === ms)) return
-  if (poller.timer !== undefined) clearTimeout(poller.timer)
-  const pollers = currentPollers()
-  poller.timerMs = ms
+  const ms = pollIntervalMs(poller);
+  if (poller.timer !== undefined && (!forceReschedule || poller.timerMs === ms))
+    return;
+  if (poller.timer !== undefined) clearTimeout(poller.timer);
+  const pollers = currentPollers();
+  poller.timerMs = ms;
   poller.timer = setTimeout(() => {
-    poller.timer = undefined
-    poller.timerMs = undefined
-    if (pollers !== currentPollers() || pollers.get(poller.origin) !== poller || !shouldKeepPolling(poller)) return
-    void requestSupervisorSnapshot(poller.origin, undefined, true).finally(() => {
-      if (currentPollers().get(poller.origin) === poller) schedulePoller(poller)
-    })
-  }, ms)
+    poller.timer = undefined;
+    poller.timerMs = undefined;
+    if (
+      pollers !== currentPollers() ||
+      pollers.get(poller.origin) !== poller ||
+      !shouldKeepPolling(poller)
+    )
+      return;
+    void requestSupervisorSnapshot(poller.origin, undefined, true).finally(
+      () => {
+        if (currentPollers().get(poller.origin) === poller)
+          schedulePoller(poller);
+      },
+    );
+  }, ms);
 }
 
 function getOrCreatePoller(origin: string): StatusPoller {
-  const pollers = currentPollers()
-  const existing = pollers.get(origin)
-  if (existing !== undefined) return existing
+  const pollers = currentPollers();
+  const existing = pollers.get(origin);
+  if (existing !== undefined) return existing;
   const created: StatusPoller = {
     origin,
     subscribers: new Set(),
@@ -171,57 +199,72 @@ function getOrCreatePoller(origin: string): StatusPoller {
     timerMs: undefined,
     focusInstalled: false,
     onFocus: () => {
-      if (currentPollers().get(origin) !== created || !hasActiveSubscriber(created)) return
-      void requestSupervisorSnapshot(origin, undefined, true)
+      if (
+        currentPollers().get(origin) !== created ||
+        !hasActiveSubscriber(created)
+      )
+        return;
+      void requestSupervisorSnapshot(origin, undefined, true);
     },
-  }
-  pollers.set(origin, created)
-  return created
+  };
+  pollers.set(origin, created);
+  return created;
 }
 
 function cleanupPollerIfUnused(poller: StatusPoller): void {
   if (!hasActiveSubscriber(poller)) {
     if (poller.timer !== undefined) {
-      clearTimeout(poller.timer)
-      poller.timer = undefined
-      poller.timerMs = undefined
+      clearTimeout(poller.timer);
+      poller.timer = undefined;
+      poller.timerMs = undefined;
     }
     if (poller.focusInstalled) {
-      globalThis.window?.removeEventListener('focus', poller.onFocus)
-      poller.focusInstalled = false
+      globalThis.window?.removeEventListener("focus", poller.onFocus);
+      poller.focusInstalled = false;
     }
   }
-  if (poller.subscribers.size > 0) return
-  const pollers = currentPollers()
+  if (poller.subscribers.size > 0) return;
+  const pollers = currentPollers();
   if (poller.openSockets.size === 0 && pollers.get(poller.origin) === poller) {
-    pollers.delete(poller.origin)
+    pollers.delete(poller.origin);
   }
 }
 
-async function fetchSupervisorSnapshot(origin: string, signal?: AbortSignal): Promise<SupervisorStatusSnapshot> {
-  let response: Response
+async function fetchSupervisorSnapshot(
+  origin: string,
+  signal?: AbortSignal,
+): Promise<SupervisorStatusSnapshot> {
+  let response: Response;
   try {
     response = await fetchRequest(`${origin}/supervisor/status`, {
-      cache: 'no-store',
+      cache: "no-store",
       ...(signal ? { signal } : {}),
-    })
+    });
   } catch (error) {
-    return { home: undefined, probe: classifySupervisorError(error), raw: undefined }
+    return {
+      home: undefined,
+      probe: classifySupervisorError(error),
+      raw: undefined,
+    };
   }
   if (!response.ok) {
-    const probe = await classifySupervisorResponse(response)
-    return { home: undefined, probe, raw: undefined }
+    const probe = await classifySupervisorResponse(response);
+    return { home: undefined, probe, raw: undefined };
   }
   try {
-    const raw: unknown = await response.json()
-    const record = typeof raw === 'object' && raw !== null && !Array.isArray(raw)
-      ? (raw as Readonly<Record<string, unknown>>)
-      : undefined
-    const home = record?.['role'] === 'home' ? (record as unknown as HomeStatus) : undefined
-    const probe = classifySupervisorBody(raw)
-    return { home, probe, raw: record }
+    const raw: unknown = await response.json();
+    const record =
+      typeof raw === "object" && raw !== null && !Array.isArray(raw)
+        ? (raw as Readonly<Record<string, unknown>>)
+        : undefined;
+    const home =
+      record?.["role"] === "home"
+        ? (record as unknown as HomeStatus)
+        : undefined;
+    const probe = classifySupervisorBody(raw);
+    return { home, probe, raw: record };
   } catch {
-    return { home: undefined, probe: { kind: 'absent' }, raw: undefined }
+    return { home: undefined, probe: { kind: "absent" }, raw: undefined };
   }
 }
 
@@ -231,146 +274,174 @@ function recordSnapshot(
   snapshot: SupervisorStatusSnapshot,
   notify: boolean,
 ): void {
-  const poller = pollers.get(origin)
-  if (poller === undefined) return
-  poller.latest = snapshot
+  const poller = pollers.get(origin);
+  if (poller === undefined) return;
+  poller.latest = snapshot;
   if (notify) {
     for (const sub of [...poller.subscribers]) {
-      sub.listener(snapshot)
+      sub.listener(snapshot);
     }
   } else {
     for (const sub of [...poller.subscribers]) {
-      if (sub.passive) sub.listener(snapshot)
+      if (sub.passive) sub.listener(snapshot);
     }
   }
-  schedulePoller(poller)
+  schedulePoller(poller, true);
 }
 
 async function requestSupervisorSnapshot(
-  baseUrl = '',
+  baseUrl = "",
   signal?: AbortSignal,
   notify = false,
 ): Promise<SupervisorStatusSnapshot> {
-  const origin = canonicalStatusOrigin(baseUrl)
-  const pollers = currentPollers()
-  const poller = pollers.get(origin)
+  const origin = canonicalStatusOrigin(baseUrl);
+  const pollers = currentPollers();
+  const poller = pollers.get(origin);
   if (!signal && poller?.inFlight !== undefined) {
     if (notify) {
       return poller.inFlight.then((snapshot) => {
-        recordSnapshot(pollers, origin, snapshot, true)
-        return snapshot
-      })
+        recordSnapshot(pollers, origin, snapshot, true);
+        return snapshot;
+      });
     }
-    return poller.inFlight
+    return poller.inFlight;
   }
   const task = fetchSupervisorSnapshot(origin, signal).then((snapshot) => {
-    recordSnapshot(pollers, origin, snapshot, notify)
-    return snapshot
-  })
+    recordSnapshot(pollers, origin, snapshot, notify);
+    return snapshot;
+  });
   if (!signal && poller !== undefined) {
     const tracked = task.finally(() => {
-      if (poller.inFlight === tracked) poller.inFlight = undefined
-    })
-    poller.inFlight = tracked
-    return tracked
+      if (poller.inFlight === tracked) poller.inFlight = undefined;
+    });
+    poller.inFlight = tracked;
+    return tracked;
   }
-  return task
+  return task;
 }
 
-export function setSupervisorSocketOpen(baseUrl: string, token: object, open: boolean): void {
-  const origin = canonicalStatusOrigin(baseUrl)
-  const existing = currentPollers().get(origin)
-  if (!open && existing === undefined) return
-  const poller = existing ?? getOrCreatePoller(origin)
-  const hadOpen = poller.openSockets.size > 0
-  if (open) poller.openSockets.add(token)
-  else poller.openSockets.delete(token)
-  const hasOpen = poller.openSockets.size > 0
+export function setSupervisorSocketOpen(
+  baseUrl: string,
+  token: object,
+  open: boolean,
+): void {
+  const origin = canonicalStatusOrigin(baseUrl);
+  const existing = currentPollers().get(origin);
+  if (!open && existing === undefined) return;
+  const poller = existing ?? getOrCreatePoller(origin);
+  const hadOpen = poller.openSockets.size > 0;
+  if (open) poller.openSockets.add(token);
+  else poller.openSockets.delete(token);
+  const hasOpen = poller.openSockets.size > 0;
   if (hadOpen !== hasOpen) {
-    schedulePoller(poller, true)
+    schedulePoller(poller, true);
   }
-  cleanupPollerIfUnused(poller)
+  cleanupPollerIfUnused(poller);
 }
 
 export function subscribeSupervisorStatus(
   baseUrl: string,
   listener: (snapshot: SupervisorStatusSnapshot) => void,
-  options?: { readonly seedHome?: HomeStatus; readonly watchAlways?: boolean; readonly passive?: boolean },
+  options?: {
+    readonly seedHome?: HomeStatus;
+    readonly watchAlways?: boolean;
+    readonly passive?: boolean;
+  },
 ): () => void {
-  const origin = canonicalStatusOrigin(baseUrl)
-  const poller = getOrCreatePoller(origin)
+  const origin = canonicalStatusOrigin(baseUrl);
+  const poller = getOrCreatePoller(origin);
   if (options?.seedHome !== undefined && poller.latest === undefined) {
-    const seededStatus = { protocol: 1, ...options.seedHome } as unknown as SupervisorStatus
+    const seededStatus = {
+      protocol: 1,
+      ...options.seedHome,
+    } as unknown as SupervisorStatus;
     poller.latest = {
       home: options.seedHome,
-      probe: { kind: 'status', status: seededStatus },
+      probe: { kind: "status", status: seededStatus },
       raw: options.seedHome as unknown as Readonly<Record<string, unknown>>,
-    }
+    };
   }
-  const passive = options?.passive === true
+  const passive = options?.passive === true;
   const subscriber: StatusSubscriber = {
     listener,
     watchAlways: options?.watchAlways === true,
     passive,
-  }
-  poller.subscribers.add(subscriber)
+  };
+  poller.subscribers.add(subscriber);
   if (passive) {
     return () => {
-      poller.subscribers.delete(subscriber)
-      cleanupPollerIfUnused(poller)
-    }
+      poller.subscribers.delete(subscriber);
+      cleanupPollerIfUnused(poller);
+    };
   }
-  if (origin === '' && !poller.focusInstalled && globalThis.window !== undefined) {
+  if (
+    origin === "" &&
+    !poller.focusInstalled &&
+    globalThis.window !== undefined
+  ) {
     // Only the shared status reader listens to window focus, checking status at most once per focus.
-    globalThis.window.addEventListener('focus', poller.onFocus)
-    poller.focusInstalled = true
+    globalThis.window.addEventListener("focus", poller.onFocus);
+    poller.focusInstalled = true;
   }
   if (poller.latest !== undefined) {
-    const current = poller.latest
+    const current = poller.latest;
     if (!options?.seedHome) {
       queueMicrotask(() => {
-        if (poller.subscribers.has(subscriber)) listener(current)
-      })
+        if (poller.subscribers.has(subscriber)) listener(current);
+      });
     }
-    schedulePoller(poller)
+    schedulePoller(poller, true);
   } else {
     void requestSupervisorSnapshot(origin, undefined, true).finally(() => {
-      if (currentPollers().get(origin) === poller) schedulePoller(poller)
-    })
+      if (currentPollers().get(origin) === poller) schedulePoller(poller);
+    });
   }
   return () => {
-    poller.subscribers.delete(subscriber)
-    cleanupPollerIfUnused(poller)
-  }
+    poller.subscribers.delete(subscriber);
+    cleanupPollerIfUnused(poller);
+  };
 }
 
-export async function readSupervisorStatusRecord(baseUrl = ''): Promise<Readonly<Record<string, unknown>>> {
-  const origin = canonicalStatusOrigin(baseUrl)
-  const poller = currentPollers().get(origin)
-  if (poller !== undefined && hasActiveSubscriber(poller) && poller.latest?.raw !== undefined) {
-    return poller.latest.raw
+export async function readSupervisorStatusRecord(
+  baseUrl = "",
+): Promise<Readonly<Record<string, unknown>>> {
+  const origin = canonicalStatusOrigin(baseUrl);
+  const poller = currentPollers().get(origin);
+  if (
+    poller !== undefined &&
+    hasActiveSubscriber(poller) &&
+    poller.latest?.raw !== undefined
+  ) {
+    return poller.latest.raw;
   }
-  const snapshot = await requestSupervisorSnapshot(origin)
-  return snapshot.raw ?? {}
+  const snapshot = await requestSupervisorSnapshot(origin);
+  return snapshot.raw ?? {};
 }
 
 export function viewFromUrl(url: URL): ShellView {
-  const project = url.searchParams.get(PROJECT_URL_PARAM)
-  if (project !== null && validProjectId(project)) return { kind: 'editor', projectId: project }
-  const installationRoot = url.searchParams.get(INSTALLATION_PARAM)
-  return { kind: 'projects', newProject: url.searchParams.has(NEW_PROJECT_PARAM), ...(installationRoot ? { installationRoot } : {}) }
+  const project = url.searchParams.get(PROJECT_URL_PARAM);
+  if (project !== null && validProjectId(project))
+    return { kind: "editor", projectId: project };
+  const installationRoot = url.searchParams.get(INSTALLATION_PARAM);
+  return {
+    kind: "projects",
+    newProject: url.searchParams.has(NEW_PROJECT_PARAM),
+    ...(installationRoot ? { installationRoot } : {}),
+  };
 }
 
 /** The address of a view, keeping the current address's other parameters. */
 export function urlForView(current: URL, view: ShellView): URL {
-  const url = new URL(current.href)
-  url.searchParams.delete(PROJECT_URL_PARAM)
-  url.searchParams.delete(NEW_PROJECT_PARAM)
-  url.searchParams.delete(INSTALLATION_PARAM)
-  if (view.kind === 'editor') url.searchParams.set(PROJECT_URL_PARAM, view.projectId)
-  else if (view.installationRoot) url.searchParams.set(INSTALLATION_PARAM, view.installationRoot)
-  else if (view.newProject) url.searchParams.set(NEW_PROJECT_PARAM, '')
-  return url
+  const url = new URL(current.href);
+  url.searchParams.delete(PROJECT_URL_PARAM);
+  url.searchParams.delete(NEW_PROJECT_PARAM);
+  url.searchParams.delete(INSTALLATION_PARAM);
+  if (view.kind === "editor")
+    url.searchParams.set(PROJECT_URL_PARAM, view.projectId);
+  else if (view.installationRoot)
+    url.searchParams.set(INSTALLATION_PARAM, view.installationRoot);
+  else if (view.newProject) url.searchParams.set(NEW_PROJECT_PARAM, "");
+  return url;
 }
 
 /** How a project on an installation with these facts opens from this build. */
@@ -379,32 +450,48 @@ export function openPath(
   wire: number = DINKSTER_SCHEMA_WIRE_VERSION,
 ): OpenPath {
   // An installation the process cannot describe opens here; its engine says the rest.
-  if (facts === undefined) return { kind: 'here' }
-  if (facts.selected === null && facts.wire === wire) return { kind: 'here' }
-  if (!facts.available) return { kind: 'unavailable' }
-  return { kind: 'own', reason: facts.selected === null ? 'older' : 'development' }
+  if (facts === undefined) return { kind: "here" };
+  if (facts.selected === null && facts.wire === wire) return { kind: "here" };
+  if (!facts.available) return { kind: "unavailable" };
+  return {
+    kind: "own",
+    reason: facts.selected === null ? "older" : "development",
+  };
 }
 
 /** The status of the always-on process serving this page, or undefined when none does. */
-export async function readHomeStatus(signal?: AbortSignal, baseUrl = ''): Promise<HomeStatus | undefined> {
-  const snapshot = await requestSupervisorSnapshot(baseUrl, signal)
-  return snapshot.home
+export async function readHomeStatus(
+  signal?: AbortSignal,
+  baseUrl = "",
+): Promise<HomeStatus | undefined> {
+  const snapshot = await requestSupervisorSnapshot(baseUrl, signal);
+  return snapshot.home;
 }
 
-export async function readInstallationFrontends(): Promise<ReadonlyMap<string, InstallationFrontend>> {
-  const response = await fetchRequest('/supervisor/installations', { cache: 'no-store' })
-  if (!response.ok) throw await requestFailure(response)
+export async function readInstallationFrontends(): Promise<
+  ReadonlyMap<string, InstallationFrontend>
+> {
+  const response = await fetchRequest("/supervisor/installations", {
+    cache: "no-store",
+  });
+  if (!response.ok) throw await requestFailure(response);
   const body = (await response.json()) as {
-    installations: readonly { root: string; frontend: InstallationFrontend }[]
-  }
-  return new Map(body.installations.map((row) => [row.root, row.frontend]))
+    installations: readonly { root: string; frontend: InstallationFrontend }[];
+  };
+  return new Map(body.installations.map((row) => [row.root, row.frontend]));
 }
 
-export async function readProjectInstallation(project: string): Promise<ProjectInstallation | undefined> {
-  const response = await fetchRequest(`/supervisor/projects/${encodeURIComponent(project)}/installation`, { cache: 'no-store' })
-  if (!response.ok) throw await requestFailure(response)
-  const { root } = await response.json() as { root: string | null }
-  if (root === null) return undefined
-  if (typeof root !== 'string' || !root) throw new Error('Malformed project installation')
-  return { root, engine: 'main' }
+export async function readProjectInstallation(
+  project: string,
+): Promise<ProjectInstallation | undefined> {
+  const response = await fetchRequest(
+    `/supervisor/projects/${encodeURIComponent(project)}/installation`,
+    { cache: "no-store" },
+  );
+  if (!response.ok) throw await requestFailure(response);
+  const { root } = (await response.json()) as { root: string | null };
+  if (root === null) return undefined;
+  if (typeof root !== "string" || !root)
+    throw new Error("Malformed project installation");
+  return { root, engine: "main" };
 }

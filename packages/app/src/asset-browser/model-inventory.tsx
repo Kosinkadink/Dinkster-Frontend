@@ -454,6 +454,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
     );
     onCleanup(() => controller?.abort());
     untrack(() => {
+      invalidateModelSettingsStore(connection, { notify: false });
       void load(connection);
     });
   });
