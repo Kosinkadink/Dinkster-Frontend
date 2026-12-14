@@ -1114,7 +1114,7 @@ function prepareNodes(def: GraphDef, resolve: SchemaResolver, options: SolveOpti
             const node = def.nodes[id]!
             const before = prior!.nodes.get(id)
             const schema = uncounted(() => options.resolveNode === undefined ? resolve(node.type) : options.resolveNode(node))
-            if (before === undefined || before.node !== node || before.schema !== schema) {
+            if (before === undefined || before.node !== node || schema === undefined || (!prior!.derivedNodes!.has(id) && before.schema !== schema)) {
               throw new Error(`Kept port tables of untouched node '${id}' lost schema or node identity`)
             }
             if (uncounted(() => preparedText(prepareNode(schema, node, connectivityOf(id), options, { asked: false, reads: [] }, undefined))) !== preparedText(before)) {

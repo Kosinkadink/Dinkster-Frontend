@@ -58,6 +58,8 @@ export class WorkflowThread {
   private readonly resetListeners = new Set<() => void>()
   private readonly frames = new Map<number, number>()
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>()
+  private deferredFrame: number | undefined
+  private deferredTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(private readonly spawn: () => Worker) {}
 
@@ -88,7 +90,12 @@ export class WorkflowThread {
     this.pending.set(id, task)
     const worker = this.ensureWorker()
     if (worker !== undefined) {
-      this.dispatchTask(id, task)
+      if (priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) {
+        this.clearDeferredFlush()
+        this.dispatchTask(id, task)
+      } else {
+        this.scheduleDeferredFlush()
+      }
     }
     return id
   }
@@ -99,6 +106,9 @@ export class WorkflowThread {
     this.pending.delete(id)
     if (task.sent && this.worker !== undefined) {
       this.worker.postMessage({ id, cancel: true })
+    }
+    if (task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) {
+      this.scheduleDeferredFlush()
     }
   }
 
@@ -196,6 +206,61 @@ export class WorkflowThread {
     })
   }
 
+  private hasDisplayedTaskInFlight(): boolean {
+    for (const task of this.pending.values()) {
+      if (task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) return true
+    }
+    return false
+  }
+
+  private hasUnsentDeferredTasks(): boolean {
+    for (const task of this.pending.values()) {
+      if (!task.sent && task.priority > WORKFLOW_PRIORITY_DISPLAYED_SCENE) return true
+    }
+    return false
+  }
+
+  private clearDeferredFlush(): void {
+    if (this.deferredFrame !== undefined) {
+      cancelAnimationFrame(this.deferredFrame)
+      this.deferredFrame = undefined
+    }
+    if (this.deferredTimer !== undefined) {
+      clearTimeout(this.deferredTimer)
+      this.deferredTimer = undefined
+    }
+  }
+
+  private scheduleDeferredFlush(): void {
+    if (this.disposed || !this.hasUnsentDeferredTasks() || this.hasDisplayedTaskInFlight()) return
+    if (this.deferredFrame !== undefined || this.deferredTimer !== undefined) return
+    if (typeof requestAnimationFrame === 'undefined') {
+      this.deferredTimer = setTimeout(() => {
+        this.deferredTimer = undefined
+        this.flushDeferredTasks()
+      }, 0)
+    } else {
+      this.deferredFrame = requestAnimationFrame(() => {
+        this.deferredFrame = undefined
+        this.deferredTimer = setTimeout(() => {
+          this.deferredTimer = undefined
+          this.flushDeferredTasks()
+        }, 0)
+      })
+    }
+  }
+
+  private flushDeferredTasks(): void {
+    if (this.disposed || this.worker === undefined || this.hasDisplayedTaskInFlight()) return
+    const unsent = [...this.pending.entries()]
+      .filter(([, task]) => !task.sent)
+      .sort(([idA, a], [idB, b]) => (a.priority - b.priority) || (idA - idB))
+    for (const [id, task] of unsent) {
+      if (this.hasDisplayedTaskInFlight()) return
+      this.dispatchTask(id, task)
+    }
+  }
+
   private dispatchTask(id: number, task: PendingTask): void {
     if (this.worker === undefined) return
     task.sent = true
@@ -249,6 +314,7 @@ export class WorkflowThread {
       } else {
         task.callbacks.onResult(data.id, data.result, data.dependencies)
       }
+      this.scheduleDeferredFlush()
     }
     worker.onerror = () => {
       if (this.worker !== worker) return
@@ -274,8 +340,11 @@ export class WorkflowThread {
         const nextWorker = this.ensureWorker()
         if (nextWorker !== undefined) {
           for (const [id, task] of this.pending) {
-            if (!task.sent) this.dispatchTask(id, task)
+            if (!task.sent && task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) {
+              this.dispatchTask(id, task)
+            }
           }
+          this.scheduleDeferredFlush()
         }
       }
     }
@@ -289,6 +358,7 @@ export class WorkflowThread {
 
   dispose(): void {
     this.disposed = true
+    this.clearDeferredFlush()
     for (const frame of this.frames.values()) cancelAnimationFrame(frame)
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.frames.clear()
