@@ -9396,6 +9396,14 @@ export function CanvasHost(props: {
                 ),
               };
         },
+        numberChainClosed: (node, row) => {
+          const tab = activeTab();
+          if (tab === undefined || isReadOnlyTab(tab)) return undefined;
+          const owner = row.familyOwner;
+          const stored = tab.store.doc.graphs[owner?.graphId ?? node.source?.graphId ?? scene.graphId]
+            ?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id];
+          return stored === undefined ? undefined : stored.numberChains?.[owner?.valueKey ?? row.valueKey] !== undefined;
+        },
         onSelectionChange: (nodes, links, reroutes, groups) => {
           if (!pruningSelection) {
             selectionIntentVersion++;
