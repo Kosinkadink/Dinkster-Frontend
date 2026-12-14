@@ -1,4 +1,5 @@
 import type { NodeSchema, WorkflowDocument } from '@dinkster/core'
+import { checkBuildAsset404 } from './shell-route.js'
 import { WorkflowWorkerSender } from './workflow-worker-snapshot.js'
 
 interface ViewInput {
@@ -154,6 +155,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
         }
         worker.onerror = () => {
           if (this.worker !== worker) return
+          if (!this.workerReady) checkBuildAsset404()
           worker.onmessage = null
           worker.onerror = null
           worker.terminate()

@@ -13,6 +13,7 @@ import type { HomeRecovery } from './home-recovery.js'
 export function EngineRunControl(props: {
   readonly status: SupervisorStatus
   readonly recovery?: ReturnType<HomeRecovery['state']> | undefined
+  readonly updating?: boolean | undefined
   readonly catalogPending?: boolean
   readonly baseUrl: string
   readonly onRestart: () => Promise<void>
@@ -94,6 +95,9 @@ export function EngineRunControl(props: {
       }}
     >
       <Switch fallback={props.children}>
+        <Match when={props.updating === true}>
+          {props.children}
+        </Match>
         <Match when={props.recovery === 'failed'}>
           <span class="engine-run-starting" role="status">{message('shell.engine.notRespondingControl')}</span>
         </Match>

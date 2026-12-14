@@ -602,9 +602,30 @@ export function App(props: {
     locale()
     return t(key, params)
   }
+  let holdingUpdateCatalog = false
+  const localUpdating = createMemo((): boolean => {
+    backendsTick()
+    if (!homeRecovery) return false
+    if (homeRecovery.updating()) {
+      holdingUpdateCatalog = true
+      return true
+    }
+    if (!holdingUpdateCatalog) return false
+    const localBackend = backends()[0]
+    if (localBackend === undefined || app.isOlderPage()) {
+      holdingUpdateCatalog = false
+      return false
+    }
+    const schemaStatus = localBackend.schemaState.get().status
+    if (localBackend.connection.status.get() === 'connected' && (schemaStatus === 'ready' || schemaStatus === 'error')) {
+      holdingUpdateCatalog = false
+      return false
+    }
+    return true
+  })
   const recoveryProblemsOwner = Symbol('engine-recovery')
   createEffect(() => {
-    app.replaceProblems(recoveryProblemsOwner, homeRecovery?.state() === 'failed'
+    app.replaceProblems(recoveryProblemsOwner, homeRecovery?.state() === 'failed' && !localUpdating()
       ? [diag('error', 'command', 'engine.notResponding', message('shell.status.notAnsweringSentence'))]
       : [])
   })
@@ -3652,20 +3673,21 @@ export function App(props: {
                       owner={{ id: tab().id, title: tab().title, lineage: tab().store.doc.lineage }}
                       executions={paneWorkflowExecutions()}
                       missingAssets={paneMissingAssets()}
-                      canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined &&
-                        (app.backendForTab(tab()).id !== 'local' || !homeRecovery || homeRecovery.state() === 'ready'))}
-                      blockedReason={(backendsTick(), app.engineOffReason(tab(), message))}
+                      canQueue={(backendsTick(), !app.isOlderPage(tab()) && app.registryForTab(tab()) !== undefined &&
+                        (app.backendForTab(tab()).id !== 'local' || (!localUpdating() && (!homeRecovery || homeRecovery.state() === 'ready'))))}
+                      blockedReason={(backendsTick(), app.engineOffReason(tab(), message, app.backendForTab(tab()).id === 'local' && localUpdating()))}
                       runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined
                         ? app.backendForTab(tab()).supervisor.get() ?? (app.backendForTab(tab()).id === 'local' && homeRecovery
                           ? { protocol: 1 as const, state: 'starting' as const } : undefined) : undefined)} fallback={runButton()}>
                         {(status) => <EngineRunControl status={status()} baseUrl={app.backendForTab(tab()).baseUrl}
                           recovery={app.backendForTab(tab()).id === 'local' ? homeRecovery?.state() : undefined}
-                          catalogPending={(backendsTick(), app.backendForTab(tab()).schemaState.get().status !== 'ready')}
+                          updating={app.backendForTab(tab()).id === 'local' && localUpdating()}
+                          catalogPending={(backendsTick(), !app.isOlderPage(tab()) && app.backendForTab(tab()).schemaState.get().status !== 'ready')}
                           onOpenInstallation={props.shell && status().role === 'home' && status().open && app.backendForTab(tab()).baseUrl === ''
                             ? () => props.shell!.showProjects({ installationRoot: status().open!.root }) : undefined}
                           onRestart={async () => { await app.restartEngine(app.backendForTab(tab())) }}>{runButton()}</EngineRunControl>}
                       </Show>}
-                      hideRunList={engineGate(tab())?.state === 'failed'}
+                      hideRunList={(app.backendForTab(tab()).id !== 'local' || !localUpdating()) && engineGate(tab())?.state === 'failed'}
                       onQueue={tab().execution === undefined ? () => { void app.queue(tab()) } : undefined}
                       onOpenExecution={(ref) => { void app.openExecutionView(ref) }}
                     />
@@ -4090,6 +4112,7 @@ export function App(props: {
       <Show when={!panelDrag()?.started && tabDrag() === undefined ? tooltip() : undefined}>{(tip) => <ShellTooltip tip={tip()} />}</Show>
       <StatusBar app={app} backend={activeBackend} tab={activeTab} problems={problemsIndicator}
         recovery={homeRecovery}
+        updating={localUpdating}
         setupStatus={setupStatus}
         visible={statusBarVisible} placement={placementStatus}
         context={() => {

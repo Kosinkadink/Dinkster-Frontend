@@ -2,13 +2,15 @@
 .status-items { display: flex; align-items: center; gap: var(--dinkster-space-8); width: 100%; min-width: 0; white-space: nowrap; }
 .status-item.product-button { flex: none; min-height: 0; padding: 0 var(--dinkster-space-4); gap: var(--dinkster-space-4); color: var(--dinkster-text-secondary); font-size: inherit; line-height: inherit; }
 .status-adjusted { flex: none; display: inline-flex; }
+.status-new-version { flex: none; display: inline-flex; align-items: center; gap: var(--dinkster-space-4); padding: 0 var(--dinkster-space-4); color: var(--dinkster-text-secondary); }
+.status-new-version .dinkster-button { min-height: 0; height: 18px; margin-left: calc(var(--dinkster-space-4) / 2); padding: 0 var(--dinkster-space-8); font-size: inherit; line-height: 1; }
 .status-item .dinkster-icon { width: var(--dinkster-space-12); height: var(--dinkster-space-12); }
 .status-connection-dot { width: var(--dinkster-space-8); height: var(--dinkster-space-8); border-radius: 50%; background: var(--dinkster-success-foreground); }
 .status-connection:not([data-state='connected'], [data-state='no-engine']) { color: var(--dinkster-warning-foreground); }
 .status-connection:not([data-state='connected'], [data-state='no-engine']) .status-connection-dot { background: var(--dinkster-warning-foreground); }
 .status-connection[data-state='failed'] { color: var(--dinkster-danger-foreground); }
 .status-connection[data-state='failed'] .status-connection-dot { background: var(--dinkster-danger-foreground); }
-.status-connection[data-recovery] { color: var(--dinkster-text-secondary); }
+.status-connection:is([data-recovery], [data-state='updating']) { color: var(--dinkster-text-secondary); }
 .status-connection[data-state='no-engine'] .status-connection-dot { background: var(--dinkster-text-muted); }
 .status-problems[data-severity='error'] { color: var(--dinkster-danger-foreground); }
 .status-problems[data-severity='warning'] { color: var(--dinkster-warning-foreground); }

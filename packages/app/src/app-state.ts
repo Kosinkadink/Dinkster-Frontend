@@ -15,6 +15,7 @@ import { shapePairEdit } from './shape-pair-edit.js'
 import { regionsSwitchEdit } from './regions-edit.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
 import { createLibraryErrorTracker, isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from './home-recovery.js'
+import { buildAssetMissing, installBuildAssetFailureListeners } from './shell-route.js'
 import { failureMessage, failureReason, ProjectNeedsCheckError, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
@@ -211,6 +212,7 @@ import {
   DinksterConnection,
   RequestFailure,
   EngineNotReadyError,
+  SchemaVersionMismatchError,
   PackInstallError,
   ExecutionStore,
   createScopedClient,
@@ -5385,6 +5387,29 @@ export class AppState {
     return () => { this.tabViewFlushers.delete(flush) }
   }
 
+  private readonly olderPageBackends = createSignal<ReadonlySet<Backend>>(new Set())
+
+  isOlderPage(tab?: Tab): boolean {
+    const backend = tab !== undefined ? this.backendForTab(tab) : this.backends.get()[0]
+    if (backend !== undefined && this.olderPageBackends.get().has(backend)) return true
+    return (backend === undefined || backend.id === 'local') && buildAssetMissing()
+  }
+
+  async prepareForReload(): Promise<void> {
+    this.flushPersistTabs(true)
+    await Promise.allSettled([...this.saveChains.values(), this.workspaceOperationSubmission])
+    const deadline = Date.now() + 3000
+    while (
+      Date.now() < deadline &&
+      (this.pendingPersistencePreparations > 0 ||
+        this.pendingPersistedTabsCommits > 0 ||
+        this.queuedPersistedTabsCommit !== undefined)
+    ) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 25))
+    }
+    this.flushPersistTabs(true)
+  }
+
   /** Write any pending (debounced) tab snapshot immediately. */
   flushPersistTabs(forceStage = false): void {
     if (!this.disposed) this.persistPendingEdits()
@@ -5949,6 +5974,11 @@ export class AppState {
             const layered = fresh === publishedBase && publishedRegistry !== undefined &&
               publishedExtraSchemasRevision === this.extraSchemasRevision
               ? publishedRegistry : this.layerExtraSchemas(fresh)
+            if (this.olderPageBackends.get().has(nativeBackend)) {
+              const next = new Set(this.olderPageBackends.get())
+              next.delete(nativeBackend)
+              this.olderPageBackends.set(next)
+            }
             publishedBase = fresh
             publishedRegistry = layered
             publishedExtraSchemasRevision = this.extraSchemasRevision
@@ -6008,6 +6038,18 @@ export class AppState {
               const reason = e instanceof EngineNotReadyError ? e.state : 'library paused'
               this.log('info', label, `engine not ready (${reason}); deferring /api/nodes refresh`)
               return
+            }
+            if (e instanceof SchemaVersionMismatchError && e.hasVersionHeader) {
+              if (!this.olderPageBackends.get().has(nativeBackend)) {
+                const next = new Set(this.olderPageBackends.get())
+                next.add(nativeBackend)
+                this.olderPageBackends.set(next)
+                this.backendsTick.update((value) => value + 1)
+              }
+              if (registry.get() !== undefined) {
+                base.schemaState.set({ status: 'ready' })
+                return
+              }
             }
             // Not a workflow problem: the Engine panel and status bar say it.
             base.schemaState.set({ status: 'error', ...schemaLoadFailure(e) })
@@ -6516,7 +6558,10 @@ export class AppState {
   }
 
   /** Why what the engine answers is off for this tab: no engine is open, or its real node table has not arrived. */
-  engineOffReason(tab: Tab, message: (key: string) => string): string | undefined {
+  engineOffReason(tab: Tab, message: (key: string) => string, updating = false): string | undefined {
+    installBuildAssetFailureListeners()
+    if (this.isOlderPage(tab)) return message('shell.run.olderPage')
+    if (updating) return message('shell.status.updating')
     const backend = this.backendForTab(tab)
     const supervisor = backend.supervisor.get()
     if (supervisor?.state === 'failed') return message('shell.engine.failed')
