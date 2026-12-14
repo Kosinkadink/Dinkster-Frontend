@@ -11,7 +11,7 @@ import Plus from 'lucide-solid/icons/plus'
 import Upload from 'lucide-solid/icons/upload'
 import Lock from 'lucide-solid/icons/lock'
 import Trash2 from 'lucide-solid/icons/trash-2'
-import { createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductInlineProblem, ProductList, ProductListRow, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSelect, ProductToast, type ProductMenuItem } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, subscribeStoreKey, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductInlineProblem, ProductList, ProductListRow, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSelect, ProductToast, type ProductMenuItem } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { PanelPage } from './PanelPage.js'
 import { useSignal } from './solid-adapter.js'
@@ -22,6 +22,8 @@ import { MountFolderForm } from './MountFolderForm.js'
 import { failureMessage, folderFailureMessage, folderWriteFailureMessage } from './request-failure.js'
 import { FolderPath } from './FolderPath.js'
 import { normalizedPath, placeLabel } from './storage-places.js'
+import { invalidateMountsStore } from './data-invalidation.js'
+import { engineMountLocationsRead, engineMountSettingsRead } from './engine-reads.js'
 import { DeleteFolderDialog } from './DeleteFolderDialog.js'
 import Ban from 'lucide-solid/icons/ban'
 import Boxes from 'lucide-solid/icons/boxes'
@@ -144,7 +146,7 @@ export function StorageFolders(props: {
     const owner = generation
     const current = () => owner === generation && request === settingsSeq
     try {
-      const next = await props.connection.fetchMountSettings()
+      const next = await engineMountSettingsRead(props.connection)()
       if (!current()) return settingsPage.value()
       for (const mount of next.mounts) {
         const previous = loggedMounts.get(mount.id)
@@ -162,7 +164,7 @@ export function StorageFolders(props: {
     const request = ++locationsSeq
     const owner = generation
     const current = () => owner === generation && request === locationsSeq
-    const next = await props.connection.fetchMountLocations()
+    const next = await engineMountLocationsRead(props.connection)()
     return current() ? next : locationsPage.value()
   }
   const readModels = async () => {
@@ -233,7 +235,12 @@ export function StorageFolders(props: {
     setFromModels(false)
     setLeaving(undefined)
     setDeleting(undefined)
-    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection, true); void load() }))
+    const baseSettings = engineMountSettingsRead(connection)
+    onCleanup(
+      subscribeStoreKey(baseSettings.retained.owner, baseSettings.retained.key, () => {
+        if (visible()) void load()
+      }),
+    )
     onCleanup(() => { generation++; cancelReads(); clearDrawnOrder() })
     untrack(() => { void load() })
   })
@@ -249,7 +256,10 @@ export function StorageFolders(props: {
     const back = nested()
     setFromModels(false)
     setEditing(back ? 'models' : undefined)
-    if (page !== 'order') void load()
+    if (page !== 'order') {
+      invalidateMountsStore(props.connection, { notify: false })
+      void load()
+    }
   }
   const perform = async (action: () => Promise<unknown>, notify = true) => {
     if (busy()) return
@@ -261,6 +271,8 @@ export function StorageFolders(props: {
     invalidatePageReads(props.connection)
     try {
       await action()
+      invalidateMountsStore(props.connection, { notify: false })
+      invalidatePageReads(props.connection)
       if (owner !== generation) return
       clearDrawnOrder()
       setLeaving(undefined)
@@ -269,6 +281,8 @@ export function StorageFolders(props: {
     } catch (cause) {
       if (owner === generation) {
         if (cause instanceof RequestFailure && cause.status === 409) {
+          invalidateMountsStore(props.connection, { notify: false })
+          invalidatePageReads(props.connection)
           setError(message('storagePanel.settingsChanged'))
           await load()
         } else if (leaving()) {
@@ -416,6 +430,8 @@ export function StorageFolders(props: {
       if (!replacement()) return
       await connection.selectOutputMount(replacement())
       if (owner !== generation) return
+      invalidateMountsStore(connection, { notify: false })
+      invalidatePageReads(connection)
       await load()
       if (owner !== generation) return
       if (settingsPage.error()) throw settingsPage.error()
@@ -918,9 +934,9 @@ export function StorageFolders(props: {
           <Show when={editor() === 'order'}>{orderPage()}</Show>
           <Show when={editor() === 'model'}><ModelSettings variant="storage" connection={props.connection} backendUrl={props.backendUrl} editLocation={editModel()} onFailure={props.onFailure} onCancel={() => close('model')} onChanged={() => close('model')} /></Show>
           <Show when={editor() === 'add-model'}><ModelSettings variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onChanged={() => close('add-model')} /></Show>
-          <Show when={editor() === 'models'}><ModelSettings connection={props.connection} providerConnection={props.connection} visibilityConnection={props.connection} backendUrl={props.backendUrl} focusHiddenModels={props.focus?.hiddenModels === true} onChanged={() => { void load() }}
+          <Show when={editor() === 'models'}><ModelSettings connection={props.connection} providerConnection={props.connection} visibilityConnection={props.connection} backendUrl={props.backendUrl} focusHiddenModels={props.focus?.hiddenModels === true} onChanged={() => { invalidateMountsStore(props.connection, { notify: false }); void load() }}
             onAddFolder={() => { setFromModels(true); setEditing('add-model') }} onEditFolder={(id) => { setFromModels(true); setEditModel(id); setEditing('model') }} /></Show>
-          <Show when={editor() === 'folders'}><MountFolderForm variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onGranted={() => { setEditing(undefined); void load() }} /></Show>
+          <Show when={editor() === 'folders'}><MountFolderForm variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onGranted={() => { setEditing(undefined); invalidateMountsStore(props.connection, { notify: false }); void load() }} /></Show>
         </PanelPage>}
       </Show>
     </Show>
@@ -931,6 +947,8 @@ export function StorageFolders(props: {
         const name = selection().name
         const trackingOnly = selection().trackingOnly
         setDeleting(undefined)
+        invalidateMountsStore(props.connection, { notify: false })
+        invalidatePageReads(props.connection)
         await load()
         if (owner !== generation) return
         setNotification({ message: message(result.removed ? trackingOnly ? 'storagePanel.forget.done' : 'storagePanel.delete.done' : 'storagePanel.delete.remaining', {

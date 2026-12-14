@@ -10,6 +10,7 @@
 
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Index, Switch, Match, untrack, type JSX } from 'solid-js'
 import { classifyLibraryChange, fetchRequest, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from '@dinkster/client'
+import { engineMountSettingsRead } from './engine-reads.js'
 import {
   autoSpecialization,
   frameCrossing,
@@ -9910,7 +9911,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const valueKey = p.loader.input.id
         let folder: { readonly mount: string; readonly name: string } | undefined
         if (p.loader.input.widget?.place === true) {
-          const mount = (await connection.fetchMountSettings()).importMount
+          const mount = (await engineMountSettingsRead(connection)()).importMount
           if (!drop.live()) return
           if (mount === undefined) { dropRefused(name, message('fileDrop.noImportFolder')); return }
           const now = new Date()

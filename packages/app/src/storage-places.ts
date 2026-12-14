@@ -1,5 +1,6 @@
 import type { DinksterConnection, MountSettings } from '@dinkster/client'
 import { retainedPageRead } from '@dinkster/ui'
+import { engineMountSettingsRead } from './engine-reads.js'
 
 /** Stored names the engine creates; they read as words. A name the person gave is shown as given. */
 export const placeWords = ['models', 'output', 'imports', 'input', 'downloads'] as const
@@ -18,8 +19,11 @@ export const normalizedPath = (value: string) => value.replaceAll('\\', '/').rep
  * folders. Each model folder is also listed as one mount per model kind, and may share its folder
  * with a plain mount; neither is a save place.
  */
-export async function fetchSavePlaces(connection: Pick<DinksterConnection, 'fetchMountSettings' | 'fetchModelSettings'>): Promise<MountSettings> {
-  const [settings, models] = await Promise.all([connection.fetchMountSettings(), connection.fetchModelSettings()])
+export async function fetchSavePlaces(
+  connection: Pick<DinksterConnection, 'fetchMountSettings' | 'fetchModelSettings'> &
+    Partial<Pick<DinksterConnection, 'baseUrl' | 'project' | 'mountSettingsEtag' | 'onMountsChanged' | 'principalGeneration' | 'usesSharedTransport'>>,
+): Promise<MountSettings> {
+  const [settings, models] = await Promise.all([engineMountSettingsRead(connection)(), connection.fetchModelSettings()])
   const modelMounts = new Set(models.locations.flatMap((location) => location.mounts))
   const modelFolders = new Set(models.locations.map((location) => normalizedPath(location.path)))
   return { ...settings, mounts: settings.mounts.filter((mount) => mount.source !== 'shared-models' && !modelMounts.has(mount.id)

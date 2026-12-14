@@ -1,14 +1,23 @@
 import { asConnectionId, type DinksterNodesPayload } from '@dinkster/core'
 import {
   buildDinksterRegistry,
+  DinksterConnection,
   fetchRequest,
   requestFailure,
-  type DinksterConnection,
   type LibraryProject,
+  type MountDescriptor,
+  type MountLocations,
+  type MountSettings,
   type SchemaRegistry,
 } from '@dinkster/client'
 import { inspectStoreEntries, sharedPageRead, versionedPageRead } from '@dinkster/ui'
-import { dataStoreOwner, parseStoreDomain, storeKey, type StoreTarget } from './data-invalidation.js'
+import {
+  dataStoreOwner,
+  ensureStoreInvalidation,
+  parseStoreDomain,
+  storeKey,
+  type StoreTarget,
+} from './data-invalidation.js'
 
 type Entity = 'fetchRuntimeSettings' | 'fetchModelSettings' | 'fetchLibraryStorage' |
   'fetchModelProvider' | 'fetchPrincipals' | 'fetchDelegations' | 'fetchModelLicenseSettings'
@@ -219,5 +228,128 @@ export function engineProjectRead(
       etag: connection.projectEtag?.(projectId) ?? context.etag,
       version: project.revision,
     }
+  })
+}
+
+/** Versioned `/api/mounts` read keyed per backend origin and project. */
+export function engineMountSettingsRead(
+  connection: Pick<DinksterConnection, 'fetchMountSettings'> &
+    Partial<
+      Pick<
+        DinksterConnection,
+        | 'baseUrl'
+        | 'project'
+        | 'mountSettingsEtag'
+        | 'onMountsChanged'
+        | 'principalGeneration'
+        | 'usesSharedTransport'
+      >
+    >,
+) {
+  ensureStoreInvalidation(connection)
+  const owner = dataStoreOwner(connection)
+  const key =
+    connection.usesSharedTransport === true
+      ? storeKey('mounts', connection.project ?? null)
+      : storeKey('mounts', connection.project ?? null, connection.principalGeneration?.get() ?? 0)
+  return versionedPageRead<MountSettings>(owner, key, async (context) => {
+    const settings =
+      context.etag !== undefined && context.previousValue !== undefined
+        ? await connection.fetchMountSettings({
+            ifNoneMatch: context.etag,
+            cached: context.previousValue,
+          })
+        : await connection.fetchMountSettings()
+    return {
+      kind: 'fresh',
+      value: settings,
+      etag: connection.mountSettingsEtag ?? context.etag,
+      version: settings.revision,
+    }
+  })
+}
+
+/** Versioned `/api/mounts/locations` read keyed per backend origin and project. */
+export function engineMountLocationsRead(
+  connection: Pick<DinksterConnection, 'fetchMountLocations'> &
+    Partial<
+      Pick<
+        DinksterConnection,
+        | 'baseUrl'
+        | 'project'
+        | 'mountLocationsEtag'
+        | 'onMountsChanged'
+        | 'principalGeneration'
+        | 'usesSharedTransport'
+      >
+    >,
+) {
+  ensureStoreInvalidation(connection)
+  const owner = dataStoreOwner(connection)
+  const key =
+    connection.usesSharedTransport === true
+      ? storeKey('mount-locations', connection.project ?? null)
+      : storeKey(
+          'mount-locations',
+          connection.project ?? null,
+          connection.principalGeneration?.get() ?? 0,
+        )
+  return versionedPageRead<MountLocations>(owner, key, async (context) => {
+    const locations =
+      context.etag !== undefined && context.previousValue !== undefined
+        ? await connection.fetchMountLocations({
+            ifNoneMatch: context.etag,
+            cached: context.previousValue,
+          })
+        : await connection.fetchMountLocations()
+    return {
+      kind: 'fresh',
+      value: locations,
+      etag: connection.mountLocationsEtag ?? context.etag,
+    }
+  })
+}
+
+/** Versioned mount-descriptor list sharing `engineMountSettingsRead` unless a test stubs `listMounts`. */
+export function engineMountsListRead(
+  connection: Pick<DinksterConnection, 'listMounts'> &
+    Partial<
+      Pick<
+        DinksterConnection,
+        | 'baseUrl'
+        | 'project'
+        | 'fetchMountSettings'
+        | 'mountSettingsEtag'
+        | 'onMountsChanged'
+        | 'principalGeneration'
+        | 'usesSharedTransport'
+      >
+    >,
+) {
+  ensureStoreInvalidation(connection)
+  const hasCustomListMounts =
+    typeof connection.fetchMountSettings !== 'function' ||
+    connection.listMounts !== DinksterConnection.prototype.listMounts
+  if (!hasCustomListMounts) {
+    const settingsRead = engineMountSettingsRead(
+      connection as Pick<DinksterConnection, 'fetchMountSettings'> & typeof connection,
+    )
+    return Object.assign(async (): Promise<readonly MountDescriptor[]> => {
+      return (await settingsRead()).mounts
+    }, { retained: settingsRead.retained })
+  }
+  const owner = dataStoreOwner(connection)
+  const key =
+    connection.usesSharedTransport === true
+      ? storeKey('mounts', 'list', connection.project ?? null)
+      : storeKey(
+          'mounts',
+          'list',
+          connection.project ?? null,
+          connection.principalGeneration?.get() ?? 0,
+        )
+  return versionedPageRead<readonly MountDescriptor[]>(owner, key, async () => {
+    const mounts = await connection.listMounts()
+    return { kind: 'fresh', value: mounts }
   })
 }

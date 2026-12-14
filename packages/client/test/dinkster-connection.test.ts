@@ -1162,45 +1162,6 @@ describe('mount listing decode', () => {
     expect(connection.mountError.get()).toBe('The engine reported an error.')
   })
 
-  it('shares in-flight and recent mount listings across callers and invalidates on mounts_changed', async () => {
-    let finish!: (response: Response) => void
-    let heldSignal: AbortSignal | null | undefined
-    let socket!: WebSocketLike
-    const firstPayload = { mounts: [{ id: 'alpha', mode: 'read', state: 'ready' }], mountChangesAllowed: true }
-    const secondPayload = { mounts: [{ id: 'beta', mode: 'read', state: 'ready' }], mountChangesAllowed: true }
-    const fetchFn = vi.fn<FetchLike>()
-      .mockImplementationOnce((_url, init) => new Promise((resolve) => { finish = resolve; heldSignal = init?.signal }))
-      .mockResolvedValueOnce(jsonResponse(200, secondPayload))
-    const connection = new DinksterConnection({
-      id: C0, baseUrl: '', clientId: 'test',
-      webSocketFactory: () => {
-        socket = { binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null, send() {}, close() {} }
-        return socket
-      },
-      fetchFn,
-    })
-    connection.connect()
-    socket.onopen?.({})
-    const a = connection.fetchMountSettings()
-    socket.onmessage?.({ data: JSON.stringify({ type: 'mounts_changed', progressOnly: true }) })
-    const b = connection.fetchMountSettings()
-    expect(heldSignal?.aborted).toBe(false)
-    expect(fetchFn).toHaveBeenCalledTimes(1)
-    finish(jsonResponse(200, firstPayload))
-    await expect(Promise.all([a, b])).resolves.toEqual([firstPayload, firstPayload])
-    // A subsequent read within the recent window reuses the cached snapshot.
-    await expect(connection.fetchMountSettings()).resolves.toEqual(firstPayload)
-    expect(fetchFn).toHaveBeenCalledTimes(1)
-    // A live mounts_changed frame invalidates the cache so the next read refreshes.
-    const ping = vi.fn()
-    connection.onMountsChanged(ping)
-    socket.onmessage?.({ data: JSON.stringify({ type: 'mounts_changed' }) })
-    expect(ping).toHaveBeenCalledTimes(1)
-    await expect(connection.fetchMountSettings()).resolves.toEqual(secondPayload)
-    expect(fetchFn).toHaveBeenCalledTimes(2)
-    connection.disconnect()
-  })
-
   it('batches asset location lookups via POST /api/mounts/locations and routes model_downloads_changed', async () => {
     const digestA = `blake3:${'a'.repeat(64)}`
     const digestB = `blake3:${'b'.repeat(64)}`

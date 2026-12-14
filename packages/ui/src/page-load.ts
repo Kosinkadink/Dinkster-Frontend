@@ -52,6 +52,7 @@ interface RetainedEntry {
   request: object
   pending?: Promise<unknown>
   pendingGeneration?: number
+  refreshAfterPending?: boolean
   retainOnFailure?: true
 }
 
@@ -298,6 +299,14 @@ export function versionedPageRead<T>(
       if (current.pending === pending) {
         delete current.pending
         delete current.pendingGeneration
+        if (current.refreshAfterPending === true) {
+          delete current.refreshAfterPending
+          if (retained.get(owner)?.get(key) === current) {
+            current.generation += 1
+            current.valid = false
+            notifyStoreWatchers(owner, key)
+          }
+        }
       }
     })
     current.pending = pending
@@ -358,6 +367,7 @@ export function invalidateStoreKeys(
   options?: {
     readonly dropValues?: boolean
     readonly clearVersion?: boolean
+    readonly keepInFlight?: boolean
     readonly notify?: boolean
   },
 ): void {
@@ -372,10 +382,19 @@ export function invalidateStoreKeys(
       valid: entry.valid === true && entry.answer !== undefined,
     }
     if (match && !match(key, snapshot)) continue
+    if (
+      options?.keepInFlight === true &&
+      !options.dropValues &&
+      entry.pending !== undefined
+    ) {
+      entry.refreshAfterPending = true
+      continue
+    }
     entry.generation += 1
     entry.request = {}
     delete entry.pending
     delete entry.pendingGeneration
+    delete entry.refreshAfterPending
     if (options?.dropValues) {
       values.delete(key)
     } else {

@@ -2281,6 +2281,7 @@ export class DinksterConnection {
   private readonly liveTerminalListeners = new Set<(execution: ExecutionRef) => void>()
   private readonly memoryListeners = new Set<(status: MemoryStatus) => void>()
   private readonly mountListeners = new Set<(progressOnly?: boolean) => void>()
+  private readonly mountWriteListeners = new Set<() => void>()
   private readonly modelDownloadListeners = new Set<() => void>()
   private readonly libraryListeners = new Set<(kinds: readonly string[] | undefined) => void>()
   private readonly lookupListeners = new Set<(functions: readonly string[]) => void>()
@@ -2338,17 +2339,8 @@ export class DinksterConnection {
   private readonly folderReads = new Map<string, { readonly controller: AbortController; readonly promise: Promise<unknown> }>()
   private mountRequestGeneration = 0
   private newestMountFetch: { generation: number; promise: Promise<MountSettings> } | undefined
-  private mountSettingsInFlight: {
-    readonly key: string
-    readonly generation: number
-    readonly promise: Promise<MountSettings>
-  } | undefined
-  private mountSettingsCache: {
-    readonly key: string
-    readonly fetchedAt: number
-    readonly value: MountSettings
-  } | undefined
-  private mountLocationsRead: { readonly key: string; readonly promise: Promise<MountLocations>; settledAt: number | undefined } | undefined
+  private lastMountSettingsEtag: string | undefined
+  private lastMountLocationsEtag: string | undefined
 
   constructor(config: DinksterConnectionConfig) {
     this.id = config.id
@@ -2473,13 +2465,17 @@ export class DinksterConnection {
     return () => this.modelDownloadListeners.delete(listener)
   }
 
-  /** Drop cached and in-flight mount snapshots so the next read fetches fresh mount state. */
+  /** Subscribe to local mount and model-folder write invalidations on this connection. */
+  onMountWriteInvalidated(listener: () => void): () => void {
+    this.mountWriteListeners.add(listener)
+    return () => this.mountWriteListeners.delete(listener)
+  }
+
+  /** Drop in-flight folder metadata reads so the next read fetches fresh mount state. */
   invalidateMountSettings(): void {
-    this.mountSettingsCache = undefined
-    this.mountSettingsInFlight = undefined
-    this.mountLocationsRead = undefined
     for (const read of this.folderReads.values()) read.controller.abort()
     this.folderReads.clear()
+    for (const listener of [...this.mountWriteListeners]) listener()
   }
 
   private readFolderMetadata<T>(key: string, read: (signal: AbortSignal) => Promise<T>, fresh = false): Promise<T> {
@@ -2517,8 +2513,6 @@ export class DinksterConnection {
     if (live && !(raw instanceof ArrayBuffer) && (raw.type === 'mounts_changed' || raw.type === 'library_changed')) {
       if (raw.type === 'mounts_changed') {
         const progressOnly = raw['progressOnly'] === true
-        if (progressOnly) this.mountSettingsCache = undefined
-        else this.invalidateMountSettings()
         for (const listener of [...this.mountListeners]) listener(progressOnly)
       } else {
         const kinds = raw['kinds']
@@ -4477,69 +4471,74 @@ export class DinksterConnection {
     })
   }
 
-  private mountSettingsCacheKey(): string {
-    return `${this.project ?? 'default'}\0${this.principalGeneration.get()}`
+  get mountSettingsEtag(): string | undefined {
+    return this.lastMountSettingsEtag
   }
 
-  async fetchMountSettings(options: { readonly fresh?: boolean } = {}): Promise<MountSettings> {
+  get mountLocationsEtag(): string | undefined {
+    return this.lastMountLocationsEtag
+  }
+
+  async fetchMountSettings(
+    options: {
+      readonly fresh?: boolean
+      readonly ifNoneMatch?: string | undefined
+      readonly cached?: MountSettings | undefined
+    } = {},
+  ): Promise<MountSettings> {
     const principal = this.principalRequests.signal
-    const cacheKey = this.mountSettingsCacheKey()
-    if (!options.fresh) {
-      const cached = this.mountSettingsCache
-      if (cached !== undefined && cached.key === cacheKey && Date.now() - cached.fetchedAt < 5_000) {
-        principal.throwIfAborted()
-        return cached.value
-      }
-      const inFlight = this.mountSettingsInFlight
-      if (inFlight !== undefined && inFlight.key === cacheKey) {
-        return inFlight.promise
-      }
-    }
     const generation = ++this.mountRequestGeneration
-    const rawPromise = this.readFolderMetadata('mount-settings', (signal) => this.readMountSettings(signal), true)
+    const rawPromise = this.readFolderMetadata(
+      'mount-settings',
+      (signal) => this.readMountSettings(signal, options),
+      options.fresh === true,
+    )
     this.newestMountFetch = { generation, promise: rawPromise }
     // Every consumer must see the newest snapshot, including callers whose
     // earlier response arrives after another consumer has refreshed mounts.
-    const resolvedPromise = (async (): Promise<MountSettings> => {
-      let current = { generation, promise: rawPromise }
-      for (;;) {
-        const newest = (): { generation: number; promise: Promise<MountSettings> } =>
-          this.newestMountFetch ?? current
-        try {
-          const settings = await current.promise
-          principal.throwIfAborted()
-          if (newest().generation === current.generation) {
-            this.mountErrors.set(undefined)
-            const hasActiveScans = settings.mounts.some((mount) => mount.state === 'pending' || mount.state === 'scanning')
-            if (!hasActiveScans && this.mountSettingsCacheKey() === cacheKey) {
-              this.mountSettingsCache = { key: cacheKey, fetchedAt: Date.now(), value: settings }
-            }
-            return settings
-          }
-        } catch (error) {
-          principal.throwIfAborted()
-          if (newest().generation === current.generation) {
-            if (!(error instanceof DOMException && error.name === 'AbortError')) {
-              this.mountErrors.set(requestFailureReason(error) ?? 'Folders could not be loaded.')
-            }
-            throw error
-          }
-        } finally {
-          if (this.mountSettingsInFlight?.generation === generation) {
-            this.mountSettingsInFlight = undefined
-          }
+    let current = { generation, promise: rawPromise }
+    for (;;) {
+      const newest = (): { generation: number; promise: Promise<MountSettings> } =>
+        this.newestMountFetch ?? current
+      try {
+        const settings = await current.promise
+        principal.throwIfAborted()
+        if (newest().generation === current.generation) {
+          this.mountErrors.set(undefined)
+          return settings
         }
-        current = newest()
+      } catch (error) {
+        principal.throwIfAborted()
+        if (newest().generation === current.generation) {
+          if (!(error instanceof DOMException && error.name === 'AbortError')) {
+            this.mountErrors.set(requestFailureReason(error) ?? 'Folders could not be loaded.')
+          }
+          throw error
+        }
       }
-    })()
-    this.mountSettingsInFlight = { key: cacheKey, generation, promise: resolvedPromise }
-    return resolvedPromise
+      current = newest()
+    }
   }
 
-  private async readMountSettings(signal: AbortSignal): Promise<MountSettings> {
+  private async readMountSettings(
+    signal: AbortSignal,
+    options?: {
+      readonly ifNoneMatch?: string | undefined
+      readonly cached?: MountSettings | undefined
+    },
+  ): Promise<MountSettings> {
     const query = this.project && this.project !== 'default' ? `?${new URLSearchParams({ project: this.project })}` : ''
-    const res = await this.fetchFn(`${this.baseUrl}/api/mounts${query}`, { signal })
+    const conditional = options?.ifNoneMatch !== undefined && options.cached !== undefined
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts${query}`, {
+      signal,
+      ...(conditional ? { headers: { 'If-None-Match': options.ifNoneMatch! } } : {}),
+    })
+    if (conditional && res.status === 304) {
+      this.lastMountSettingsEtag = res.headers.get('etag') ?? options.ifNoneMatch ?? this.lastMountSettingsEtag
+      return options.cached!
+    }
     if (!res.ok) throw await requestFailure(res)
+    this.lastMountSettingsEtag = res.headers.get('etag') ?? undefined
     const payload = await res.json() as { mounts?: unknown; importMount?: unknown; revision?: unknown; outputMount?: unknown; activeOutputMount?: unknown; mountChangesAllowed?: unknown; restartRequired?: unknown; pendingRemovals?: unknown }
     // Compatibility: a response without the field (older backend) decodes
     // as false - read-only; a present non-boolean is a protocol error.
@@ -4690,25 +4689,34 @@ export class DinksterConnection {
     return { removed: true, remainingFiles: 0 }
   }
 
-  async fetchMountLocations(): Promise<MountLocations> {
-    const key = this.mountSettingsCacheKey()
-    const previous = this.mountLocationsRead
-    if (previous?.key === key && (previous.settledAt === undefined || Date.now() - previous.settledAt < 5_000)) return previous.promise
-    const read = {
-      key, settledAt: undefined as number | undefined,
-      promise: this.readFolderMetadata('mount-locations', (signal) => this.readMountLocations(signal), true),
-    }
-    this.mountLocationsRead = read
-    void read.promise.then(() => { read.settledAt = Date.now() }, () => {
-      if (this.mountLocationsRead === read) this.mountLocationsRead = undefined
-    })
-    return read.promise
+  async fetchMountLocations(options?: {
+    readonly ifNoneMatch?: string | undefined
+    readonly cached?: MountLocations | undefined
+  }): Promise<MountLocations> {
+    return this.readFolderMetadata('mount-locations', (signal) =>
+      this.readMountLocations(signal, options),
+    )
   }
 
-  private async readMountLocations(signal: AbortSignal): Promise<MountLocations> {
+  private async readMountLocations(
+    signal: AbortSignal,
+    options?: {
+      readonly ifNoneMatch?: string | undefined
+      readonly cached?: MountLocations | undefined
+    },
+  ): Promise<MountLocations> {
     const query = this.project && this.project !== 'default' ? `?${new URLSearchParams({ project: this.project })}` : ''
-    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations${query}`, { signal })
+    const conditional = options?.ifNoneMatch !== undefined && options.cached !== undefined
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations${query}`, {
+      signal,
+      ...(conditional ? { headers: { 'If-None-Match': options.ifNoneMatch! } } : {}),
+    })
+    if (conditional && res.status === 304) {
+      this.lastMountLocationsEtag = res.headers.get('etag') ?? options.ifNoneMatch ?? this.lastMountLocationsEtag
+      return options.cached!
+    }
     if (!res.ok) throw await requestFailure(res)
+    this.lastMountLocationsEtag = res.headers.get('etag') ?? undefined
     const payload = await res.json() as { mounts?: unknown; activeMounts?: unknown; importMount?: unknown }
     if (!Array.isArray(payload.mounts)) throw new Error('GET /api/mounts/locations: malformed response')
     if (payload.importMount !== undefined && payload.importMount !== null &&

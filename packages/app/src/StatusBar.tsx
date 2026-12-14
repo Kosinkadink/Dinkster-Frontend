@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
-import { noEngineOpen, type MemoryStatus } from '@dinkster/client'
+import { noEngineOpen, type MemoryStatus, type MountSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { ProductFixesCount, ProductRunActivity, ProductRunIcon, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, ProductFixesCount, ProductRunActivity, ProductRunIcon, ProductScrollbar } from '@dinkster/ui'
 import Workflow from 'lucide-solid/icons/workflow'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import Download from 'lucide-solid/icons/download'
@@ -21,6 +21,7 @@ import type { PanelIndicator } from './panels.js'
 import { useSignal } from './solid-adapter.js'
 import type { SetupStatus } from './SetupForm.js'
 import type { HomeRecovery } from './home-recovery.js'
+import { engineMountSettingsRead } from './engine-reads.js'
 
 interface BackgroundTask { readonly key: string; readonly backend: string; readonly text: string }
 
@@ -36,31 +37,32 @@ function BackendTasks(props: { readonly app: AppState; readonly backend: Backend
       : task.size > 0 ? message('shell.status.download', { name: task.name, ...formatByteProgress(task.received, task.size) })
         : message('shell.status.downloadReceived', { name: task.name, received: formatByteSize(task.received) }),
   }))
-  const [scans, setScans] = createSignal<readonly BackgroundTask[]>([])
+  const mountsPage = createPageLoad<MountSettings>()
   createEffect(() => {
-    if (connection() !== 'connected') { setScans([]); return }
-    let live = true
-    let scanRequest = 0
-    const refreshScans = async () => {
-      const request = ++scanRequest
-      try {
-        const { mounts } = await props.backend.connection.fetchMountSettings()
-        if (live && request === scanRequest) setScans(mounts.filter((mount) => mount.state === 'pending' || mount.state === 'scanning').map((mount) => ({
-          key: mount.id, backend: props.backend.label,
-          text: mount.scanProgress?.waitingForRun ? message('shell.status.readingWaiting', { name: mount.id })
-            : mount.scanProgress === undefined ? message('shell.status.reading', { name: mount.id })
-              : message('shell.status.readingProgress', { name: mount.id, done: mount.scanProgress.filesDone, total: mount.scanProgress.filesTotal }),
-        })))
-      } catch {
-        if (live && request === scanRequest) setScans([])
-      }
+    if (connection() !== 'connected') return
+    void props.app.modelDownloadsFor(props.backend).refresh()
+    if (props.backend.protocol === 'dinkster') {
+      void mountsPage.load(engineMountSettingsRead(props.backend.connection), { loading: false })
     }
-    onCleanup(props.backend.connection.onMountsChanged(() => { void refreshScans() }))
-    void Promise.all([
-      props.app.modelDownloadsFor(props.backend).refresh(),
-      refreshScans(),
-    ])
-    onCleanup(() => { live = false })
+  })
+  const scans = createMemo((): readonly BackgroundTask[] => {
+    if (connection() !== 'connected' || mountsPage.error() !== undefined) return []
+    const mounts = mountsPage.value()?.mounts ?? []
+    return mounts
+      .filter((mount) => mount.state === 'pending' || mount.state === 'scanning')
+      .map((mount) => ({
+        key: mount.id,
+        backend: props.backend.label,
+        text: mount.scanProgress?.waitingForRun
+          ? message('shell.status.readingWaiting', { name: mount.id })
+          : mount.scanProgress === undefined
+            ? message('shell.status.reading', { name: mount.id })
+            : message('shell.status.readingProgress', {
+                name: mount.id,
+                done: mount.scanProgress.filesDone,
+                total: mount.scanProgress.filesTotal,
+              }),
+      }))
   })
   createEffect(() => {
     const progress = connection() === 'connected' ? supervisor()?.progress ?? composition() : undefined
