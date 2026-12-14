@@ -7233,13 +7233,16 @@ export class AppState {
     const repReg = this.replacementRegistryFor(registry, tab)
     const reachableTypes = new Set<string>()
     const queue: string[] = []
+    const enqueueType = (type: string | undefined): void => {
+      if (type !== undefined && !type.startsWith('#') && !reachableTypes.has(type)) {
+        reachableTypes.add(type)
+        queue.push(type)
+      }
+    }
     for (const graph of Object.values(document.graphs)) {
       for (const node of Object.values(graph.nodes)) {
         if (node.type.startsWith('#')) continue
-        if (!reachableTypes.has(node.type)) {
-          reachableTypes.add(node.type)
-          queue.push(node.type)
-        }
+        enqueueType(node.type)
         const meta = node.ext?.['importer.comfyTranslation']
         const translated = meta !== null && typeof meta === 'object' && !Array.isArray(meta)
           ? (meta as JsonObject)['sourceClass'] : undefined
@@ -7247,30 +7250,23 @@ export class AppState {
         const snapped = snap !== null && typeof snap === 'object' && !Array.isArray(snap)
           ? (snap as JsonObject)['type'] : undefined
         const sourceClass = translated ?? snapped
-        if (typeof sourceClass === 'string' && !reachableTypes.has(sourceClass)) {
-          reachableTypes.add(sourceClass)
-          queue.push(sourceClass)
-        }
+        if (typeof sourceClass === 'string') enqueueType(sourceClass)
       }
     }
+    let needsJoinCatalog = false
     while (queue.length > 0) {
       const currentType = queue.shift()!
       for (const rule of repReg.registry.rulesFor(currentType)) {
-        const ownerType = repReg.ruleOwners.get(rule)
-        if (ownerType !== undefined && !reachableTypes.has(ownerType)) reachableTypes.add(ownerType)
+        enqueueType(repReg.ruleOwners.get(rule))
         for (const candidate of rule.cases) {
-          if (!reachableTypes.has(candidate.to)) {
-            reachableTypes.add(candidate.to)
-            queue.push(candidate.to)
-          }
-          for (const helper of Object.values(candidate.nodes ?? {})) {
-            if (!reachableTypes.has(helper.type)) {
-              reachableTypes.add(helper.type)
-              queue.push(helper.type)
-            }
-          }
+          enqueueType(candidate.to)
+          for (const helper of Object.values(candidate.nodes ?? {})) enqueueType(helper.type)
+          if (candidate.joins !== undefined && candidate.joins.length > 0) needsJoinCatalog = true
         }
       }
+    }
+    if (needsJoinCatalog) {
+      for (const type of registry.schemas.keys()) enqueueType(type)
     }
     const schemas = usedSchemasForDocument(
       document,
