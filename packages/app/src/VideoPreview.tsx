@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import { containRect, type NodePreview } from '@dinkster/canvas'
-import { fetchRequest } from '@dinkster/client'
+import { fetchMediaBlob } from '@dinkster/client'
 import { CanvasItemStrip, formatMediaClock, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -139,9 +139,10 @@ export function VideoPreview(props: {
     setBusy(true)
     void (async () => {
       try {
-        const response = await fetchRequest(fallback, { signal: controller.signal })
-        if (!response.ok) throw new Error('Video rendition unavailable')
-        const blob = await response.blob()
+        const { blob } = await fetchMediaBlob(fallback, {
+          signal: controller.signal,
+          errorMessage: 'Video rendition unavailable',
+        })
         if (controller.signal.aborted) return
         // A local blob permits seeking even when the rendition endpoint has no byte ranges.
         fallbackUrl = URL.createObjectURL(blob)

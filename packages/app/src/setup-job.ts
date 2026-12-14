@@ -1,6 +1,10 @@
 import { createEffect, createSignal, onCleanup } from 'solid-js'
 import { createPageLoad } from '@dinkster/ui'
-import { fetchRequest, RequestFailure, requestFailure } from '@dinkster/client'
+import {
+  fetchSupervisorActiveSetupJob,
+  RequestFailure,
+  requestSupervisorSetup,
+} from '@dinkster/client'
 import { t } from '@dinkster/core'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 
@@ -107,14 +111,8 @@ export const setupJobActive = (job: SetupJob | null | undefined): boolean =>
 
 /** Registration can precede completion; a listed installation may still be setting up. */
 export async function setupInProgress(): Promise<boolean> {
-  try {
-    const response = await fetchRequest('/supervisor/setup/active', { cache: 'no-store' })
-    if (!response.ok) return false
-    const job = (await response.json()).activeJob as SetupJob | null
-    return (!job?.operation || job.operation === 'setup') && setupJobActive(job)
-  } catch {
-    return false
-  }
+  const job = await fetchSupervisorActiveSetupJob<SetupJob>()
+  return Boolean(job && (!job.operation || job.operation === 'setup') && setupJobActive(job))
 }
 
 /** The same process-owned job is discovered by either first-run screen. */
@@ -143,13 +141,9 @@ export function createSetupController(options: {
     const abort = new AbortController()
     requests.add(abort)
     try {
-      const response = await fetchRequest(`/supervisor/setup${path}`, { ...init, cache: 'no-store', signal: abort.signal })
-      if (!response.ok) {
-        const body = await response.clone().json().catch(() => undefined)
-        throw new SetupRequestError(body?.error ?? 'connection-failed', await requestFailure(response))
-      }
-      const body = await response.json()
-      return body as T
+      const outcome = await requestSupervisorSetup<T>(path, { ...init, signal: abort.signal })
+      if (!outcome.ok) throw new SetupRequestError(outcome.code, outcome.failure)
+      return outcome.body
     } finally {
       requests.delete(abort)
     }

@@ -158,6 +158,30 @@ async function managementRequest(
   }
 }
 
+/** POST /api/sessions/{sessionId}/actors -> bind actor identity to principal. */
+export async function bindCollabSessionActor(
+  baseUrl: string,
+  sessionId: string,
+  actorId: string,
+  fetchFn: FetchLike = defaultFetch,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly mismatch: boolean; readonly failure: RequestFailure }> {
+  const response = await requestFetch(fetchFn)(
+    `${baseUrl}/api/sessions/${encodeURIComponent(sessionId)}/actors`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actorId }),
+    },
+  )
+  if (response.ok) return { ok: true }
+  const body = (await response.clone().json().catch(() => null)) as { error?: string } | null
+  return {
+    ok: false,
+    mismatch: response.status === 409 && body?.error === 'actor-principal-mismatch',
+    failure: await requestFailure(response),
+  }
+}
+
 /** POST /api/sessions -> 201 descriptor. snapshot = the document at revision 0. */
 export async function createCollabSession(
   baseUrl: string,

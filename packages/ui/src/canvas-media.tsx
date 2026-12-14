@@ -273,10 +273,20 @@ export function CanvasMediaSurface(props: {
   </div>
 }
 
+export type CanvasMediaBlobLoader = (url: string, signal: AbortSignal) => Promise<Blob>
+
+let defaultCanvasMediaBlobLoader: CanvasMediaBlobLoader | undefined
+
+/** Wire the canonical `@dinkster/client` media blob loader so `@dinkster/ui` performs no direct network I/O. */
+export function setCanvasMediaBlobLoader(loader: CanvasMediaBlobLoader | undefined): void {
+  defaultCanvasMediaBlobLoader = loader
+}
+
 /** Draws only the upstream kept pixels and frames, without creating a new file. */
 export function CanvasMediaPicture(props: {
   src: string; video: boolean; sourceBox: CanvasCropBox
   fallbackSrc?: string | undefined
+  loadFallbackBlob?: CanvasMediaBlobLoader | undefined
   /** Use the player's pixels instead of creating a second playback element. */
   picture?: (() => { readonly image: HTMLVideoElement | HTMLImageElement; readonly sourceBox: CanvasCropBox; readonly revision: number } | undefined) | undefined
   frames?: readonly number[] | undefined; sourceFps?: number | undefined; fps?: number | undefined
@@ -294,16 +304,14 @@ export function CanvasMediaPicture(props: {
   let retry: () => boolean = () => false
   createEffect(() => {
     const source = props.src, fallback = props.video ? props.fallbackSrc : undefined
+    const loader = props.loadFallbackBlob ?? defaultCanvasMediaBlobLoader
     const controller = new AbortController()
     let url: string | undefined, requested = false
     setPlaybackSrc(source)
     retry = () => {
-      if (!fallback || requested) return false
+      if (!fallback || !loader || requested) return false
       requested = true
-      // @dinkster/ui has no dependency on @dinkster/client and reads media fallback URLs directly.
-      void fetch(fallback, { signal: controller.signal }).then(async (response) => {
-        if (!response.ok) throw new Error('Video rendition unavailable')
-        const blob = await response.blob()
+      void loader(fallback, controller.signal).then((blob) => {
         if (controller.signal.aborted) return
         // The rendition endpoint has no byte ranges; a local blob permits seeking.
         url = URL.createObjectURL(blob)

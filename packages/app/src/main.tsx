@@ -1,7 +1,8 @@
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
 import { syntheticWorkflow } from '@dinkster/core'
-import { uuidv4 } from '@dinkster/client'
+import { fetchMediaBlob, uuidv4 } from '@dinkster/client'
+import { setCanvasMediaBlobLoader } from '@dinkster/ui'
 import { App } from './App.js'
 import { projectsPage, Shell, type ShellNavigation } from './Shell.js'
 import { readHomeStatus, readInstallationFrontends, readProjectInstallation, type HomeStatus } from './shell-route.js'
@@ -18,6 +19,10 @@ import '@dinkster/ui/styles.css'
 // worker/channel/lock name. It must be fixed before AppState (or anything
 // that touches storage) constructs. Under the always-on process the shell
 // sets it again before each editor it mounts.
+setCanvasMediaBlobLoader((url, signal) =>
+  fetchMediaBlob(url, { signal, errorMessage: 'Video rendition unavailable' }).then((r) => r.blob),
+)
+
 initializeProjectScope(projectIdFromSearch(globalThis.location?.search ?? ''))
 
 // Show a minimal centered indicator while fonts and window context load.

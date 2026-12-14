@@ -5,7 +5,7 @@ import {
   createPageLoad, ProductButton, ProductDialog, ProductPageLoad, ProductPanelMessage, ProductSelect, ProductTable, ProductTableNote,
 } from '@dinkster/ui'
 import { activeLocale } from '@dinkster/core'
-import { fetchRequest, RequestFailure, requestFailure } from '@dinkster/client'
+import { RequestFailure, requestSupervisorJson } from '@dinkster/client'
 import type { SetupJob } from '../setup-job.js'
 import { setupJobActive } from '../setup-job.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
@@ -37,15 +37,17 @@ interface PlanRefusals {
 
 async function request<T>(path: string, init?: RequestInit, onRefusal?: (refused: PlanRefusals) => void): Promise<T> {
   try {
-    const response = await fetchRequest(`/supervisor/${path}`, { ...init, cache: 'no-store' })
-    if (!response.ok) {
-      if (onRefusal && response.status === 409) {
-        const body = await response.clone().json().catch(() => undefined)
-        if (typeof body?.refusal?.code === 'string' || body?.refusals) onRefusal(body)
-      }
-      throw await requestFailure(response, true, { logDetail: true })
-    }
-    return await response.json()
+    return await requestSupervisorJson<T>(path, init, {
+      logDetail: true,
+      ...(onRefusal === undefined
+        ? {}
+        : {
+            onConflictBody: (raw) => {
+              const body = raw as PlanRefusals | undefined
+              if (typeof body?.refusal?.code === 'string' || body?.refusals) onRefusal(body)
+            },
+          }),
+    })
   } catch (failure) {
     throw new Error(failureMessage(failure), { cause: failure })
   }

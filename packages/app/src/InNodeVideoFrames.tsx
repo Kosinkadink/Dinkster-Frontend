@@ -1,5 +1,5 @@
 import type { WidgetParts } from '@dinkster/core'
-import { fetchRequest, requestWithDeadline } from '@dinkster/client'
+import { fetchMediaBlob, requestWithDeadline } from '@dinkster/client'
 import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, parseTypedLiteralWire, type Json } from '@dinkster/core'
 import { CanvasEditorButtons, CanvasEditorControls, CanvasEditorLine, CanvasEditorNote, CanvasEditorPicture } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
@@ -71,11 +71,11 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: {
       if (signal.aborted) throw error
       video.removeAttribute('src'); video.load()
       return { count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
-        const response = await requestWithDeadline((signal) => fetchRequest(
-          `${backend.connection.assetUrl(chosen.asset.digest)}/video?frame=${media.frames![index]!}`, { signal },
-        ), undefined, signal)
-        if (!response.ok) throw new Error('The video frame could not be read')
-        const image = await createImageBitmap(await response.blob())
+        const { blob } = await fetchMediaBlob(
+          `${backend.connection.assetUrl(chosen.asset.digest)}/video?frame=${media.frames![index]!}`,
+          { signal, withDeadline: true, errorMessage: 'The video frame could not be read' },
+        )
+        const image = await createImageBitmap(blob)
         try {
           if (signal.aborted) return undefined
           const scaleX = image.width / facts.width!, scaleY = image.height / facts.height!

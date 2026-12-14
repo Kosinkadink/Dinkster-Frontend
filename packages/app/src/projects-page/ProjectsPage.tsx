@@ -51,7 +51,10 @@ import {
 } from "@dinkster/widgets";
 import {
   DinksterConnection,
-  fetchRequest,
+  RequestFailure,
+  fetchSupervisorInstallations,
+  openSupervisorProjectFolder,
+  putSupervisorProjectInstallation,
   requestFailure,
   uuidv4,
   type AssetAvailability,
@@ -451,15 +454,10 @@ export function processSource(
       return (await readProjectInstallation(project))?.root ?? null;
     },
     async selectInstallation(project, root) {
-      const response = await fetchRequest(
-        `/supervisor/projects/${encodeURIComponent(project.id)}/installation`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ root, revision: project.revision }),
-        },
-      );
-      if (!response.ok) throw await requestFailure(response);
+      await putSupervisorProjectInstallation(project.id, {
+        root,
+        revision: project.revision,
+      });
       invalidateProjectsStore(connection, project.id);
       invalidatePageReads(connection);
       return engineProjectRead(connection, project.id)();
@@ -482,11 +480,15 @@ export function processSource(
       return records;
     },
     async workflowDocument(digest) {
-      const response = await fetchRequest(
-        `/api/assets/${encodeURIComponent(digest)}`,
-      );
-      if (!response.ok) throw await requestFailure(response);
-      return loadDocument(await response.json()).document;
+      const text = await connection.fetchAssetText(digest);
+      if (text === undefined) {
+        throw new RequestFailure(
+          "GET",
+          `/api/assets/${encodeURIComponent(digest)}`,
+          404,
+        );
+      }
+      return loadDocument(JSON.parse(text)).document;
     },
     provisionalNodesRead(project, installationKey) {
       return engineProvisionalNodesRead(connection, installationKey, project);
@@ -508,29 +510,13 @@ export function processSource(
     outputAvailability: (digests) =>
       connection.checkAssetAvailability(digests, { scope: "local" }),
     async usage(project) {
-      const response = await fetchRequest(
-        `/api/projects/${encodeURIComponent(project)}/usage`,
-        { cache: "no-store" },
-      );
-      if (!response.ok) throw await requestFailure(response);
-      const body = (await response.json()) as {
-        outputs?: unknown;
-        bytes?: unknown;
-      };
-      return typeof body.outputs === "number" && typeof body.bytes === "number"
-        ? { outputs: body.outputs, bytes: body.bytes }
-        : undefined;
+      return connection.fetchProjectUsage(project);
     },
     async installations() {
       const [status, rows] = (await Promise.all([
         readSupervisorStatusRecord().catch(() => ({})),
         // A list the process cannot give fails the read, so the page never takes it for "no installations".
-        fetchRequest("/supervisor/installations", { cache: "no-store" }).then(
-          async (response) => {
-            if (!response.ok) throw await requestFailure(response);
-            return response.json();
-          },
-        ),
+        fetchSupervisorInstallations().then((r) => r.data ?? {}),
       ])) as [
         {
           homeId?: string;
@@ -615,11 +601,7 @@ export function processSource(
       };
     },
     async openFolder(project) {
-      const response = await fetchRequest(
-        `/supervisor/projects/${encodeURIComponent(project)}/folder`,
-        { method: "POST" },
-      );
-      if (!response.ok) throw await requestFailure(response);
+      await openSupervisorProjectFolder(project);
     },
   };
 }

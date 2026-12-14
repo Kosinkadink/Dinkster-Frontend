@@ -15,7 +15,10 @@ import {
   classifySupervisorBody,
   classifySupervisorError,
   classifySupervisorResponse,
-  fetchRequest,
+  fetchSupervisorInstallations,
+  fetchSupervisorProjectInstallation,
+  fetchSupervisorStatusResponse,
+  probeOriginHead,
   requestFailure,
   type SupervisorProbe,
   type SupervisorProgress,
@@ -55,7 +58,7 @@ export function checkBuildAsset404(candidateUrl?: string): void {
     !parsed.pathname.startsWith("/assets/")
   )
     return;
-  void fetchRequest(parsed.href, { method: "HEAD", cache: "no-store" })
+  void probeOriginHead(parsed.href)
     .then((response) => {
       if (response.status === 404) setBuildAssetMissing(true);
     })
@@ -326,8 +329,7 @@ async function fetchSupervisorSnapshot(
 ): Promise<SupervisorStatusSnapshot> {
   let response: Response;
   try {
-    response = await fetchRequest(`${origin}/supervisor/status`, {
-      cache: "no-store",
+    response = await fetchSupervisorStatusResponse(origin, {
       ...(origin === ""
         ? { headers: { "X-Dinkster-Build": FRONTEND_BUILD } }
         : {}),
@@ -564,28 +566,16 @@ export async function readHomeStatus(
 export async function readInstallationFrontends(): Promise<
   ReadonlyMap<string, InstallationFrontend>
 > {
-  const response = await fetchRequest("/supervisor/installations", {
-    cache: "no-store",
-  });
-  if (!response.ok) throw await requestFailure(response);
-  const body = (await response.json()) as {
+  const { data } = await fetchSupervisorInstallations<{
     installations: readonly { root: string; frontend: InstallationFrontend }[];
-  };
-  return new Map(body.installations.map((row) => [row.root, row.frontend]));
+  }>();
+  return new Map((data?.installations ?? []).map((row) => [row.root, row.frontend]));
 }
 
 export async function readProjectInstallation(
   project: string,
 ): Promise<ProjectInstallation | undefined> {
-  const response = await fetchRequest(
-    `/supervisor/projects/${encodeURIComponent(project)}/installation`,
-    { cache: "no-store" },
-  );
-  if (!response.ok) throw await requestFailure(response);
-  const { root, installationId } = (await response.json()) as {
-    root: string | null;
-    installationId?: unknown;
-  };
+  const { root, installationId } = await fetchSupervisorProjectInstallation(project);
   if (root === null) return undefined;
   if (typeof root !== "string" || !root)
     throw new Error("Malformed project installation");

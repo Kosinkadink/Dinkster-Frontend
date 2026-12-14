@@ -27,7 +27,7 @@ import {
 } from "solid-js";
 import {
   classifyLibraryChange,
-  fetchRequest,
+  fetchMediaBlob,
   type ExecutionLogEntry,
   type ExecutionState,
   type LookupClient,
@@ -21492,14 +21492,11 @@ export function CanvasHost(props: {
                         },
                       ),
                       resolvePlayback: async (signal: AbortSignal) => {
-                        const response = await fetchRequest(renditionUrl, {
+                        const { blob } = await fetchMediaBlob(renditionUrl, {
                           signal,
+                          errorMessage: (status) =>
+                            `Incoming video request failed (${status})`,
                         });
-                        if (!response.ok)
-                          throw new Error(
-                            `Incoming video request failed (${response.status})`,
-                          );
-                        const blob = await response.blob();
                         signal.throwIfAborted();
                         if (blob.size > 32 * 1024 * 1024)
                           throw new Error(

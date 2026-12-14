@@ -4354,6 +4354,28 @@ export class DinksterConnection {
     }
   }
 
+  /** Conditional `/api/nodes/provisional` read supporting `If-None-Match` (304) and explicit project scoping. */
+  async fetchProvisionalSchemasConditional(options?: {
+    readonly project?: string | undefined;
+    readonly ifNoneMatch?: string | undefined;
+    readonly swallowErrors?: boolean | undefined;
+  }): Promise<
+    | { readonly kind: "not-modified"; readonly etag?: string | undefined }
+    | { readonly kind: "absent" }
+    | {
+        readonly kind: "fresh";
+        readonly payload: DinksterNodesPayload;
+        readonly etag?: string | undefined;
+      }
+  > {
+    return fetchProvisionalNodesPayload(this.baseUrl, {
+      project: options?.project ?? this.project,
+      ifNoneMatch: options?.ifNoneMatch,
+      swallowErrors: options?.swallowErrors,
+      fetchFn: this.fetchFn,
+    });
+  }
+
   private readonly replacementRulesByHash = new Map<
     string,
     Promise<DecodedReplacementRules>
@@ -8456,6 +8478,25 @@ export class DinksterConnection {
     return project;
   }
 
+  /** `GET /api/projects/{id}/usage` returning project output counts and byte totals. */
+  async fetchProjectUsage(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<{ readonly outputs: number; readonly bytes: number } | undefined> {
+    const res = await this.fetchFn(
+      `${this.baseUrl}/api/projects/${encodeURIComponent(id)}/usage`,
+      { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
+    );
+    if (!res.ok) throw await requestFailure(res);
+    const body = (await res.json()) as {
+      outputs?: unknown;
+      bytes?: unknown;
+    };
+    return typeof body.outputs === "number" && typeof body.bytes === "number"
+      ? { outputs: body.outputs, bytes: body.bytes }
+      : undefined;
+  }
+
   async projectNeeds(id: string, signal?: AbortSignal): Promise<ProjectNeeds> {
     const res = await this.fetchFn(
       `${this.baseUrl}/api/projects/${encodeURIComponent(id)}/needs`,
@@ -9549,4 +9590,92 @@ async function sha256Digest(bytes: ArrayBuffer): Promise<string> {
   if (subtle === undefined) return `sha256:${sha256Hex(new Uint8Array(bytes))}`;
   const digest = await subtle.digest("SHA-256", bytes);
   return `sha256:${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/**
+ * Fire-and-forget `POST /api/projects/{projectId}/opened` keepalive beacon.
+ * Outlives page unload and intentionally bypasses failure reporting so a
+ * navigation race never surfaces an engine error.
+ */
+export function recordProjectOpened(
+  projectId: string,
+  options?: {
+    readonly baseUrl?: string | undefined;
+    readonly fetchFn?: typeof fetch | undefined;
+  },
+): void {
+  const base = (options?.baseUrl ?? "").replace(/\/$/, "");
+  void (options?.fetchFn ?? fetch)(
+    `${base}/api/projects/${encodeURIComponent(projectId)}/opened`,
+    { method: "POST", keepalive: true },
+  ).catch(() => undefined);
+}
+
+/**
+ * Conditional `/api/nodes/provisional` read against `baseUrl`, honoring
+ * `If-None-Match` (304 Not Modified) and returning ETag + raw payload.
+ */
+export async function fetchProvisionalNodesPayload(
+  baseUrl: string,
+  options?: {
+    readonly project?: string | undefined;
+    readonly ifNoneMatch?: string | undefined;
+    readonly swallowErrors?: boolean | undefined;
+    readonly fetchFn?: FetchLike | undefined;
+  },
+): Promise<
+  | { readonly kind: "not-modified"; readonly etag?: string | undefined }
+  | { readonly kind: "absent" }
+  | {
+      readonly kind: "fresh";
+      readonly payload: DinksterNodesPayload;
+      readonly etag?: string | undefined;
+    }
+> {
+  const transport =
+    options?.fetchFn === undefined
+      ? fetchRequest
+      : requestFetch(options.fetchFn);
+  const query =
+    options?.project === undefined
+      ? ""
+      : `?${new URLSearchParams({ project: options.project })}`;
+  let response: Response;
+  try {
+    response = await transport(`${baseUrl}/api/nodes/provisional${query}`, {
+      ...(options?.ifNoneMatch !== undefined
+        ? { headers: { "If-None-Match": options.ifNoneMatch } }
+        : {}),
+    });
+  } catch (error) {
+    if (options?.swallowErrors) return { kind: "absent" };
+    throw error;
+  }
+  if (response.status === 404) return { kind: "absent" };
+  if (response.status === 304) {
+    return {
+      kind: "not-modified",
+      etag: response.headers.get("etag") ?? options?.ifNoneMatch,
+    };
+  }
+  if (!response.ok) {
+    if (options?.swallowErrors) return { kind: "absent" };
+    throw await requestFailure(response);
+  }
+  const etag = response.headers.get("etag") ?? undefined;
+  let raw: unknown;
+  try {
+    raw = await response.json();
+  } catch (error) {
+    if (options?.swallowErrors) return { kind: "absent" };
+    throw error;
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { kind: "absent" };
+  }
+  return {
+    kind: "fresh",
+    payload: raw as DinksterNodesPayload,
+    etag,
+  };
 }

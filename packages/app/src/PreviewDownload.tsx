@@ -1,7 +1,7 @@
 import { Show, createEffect, createSignal, on, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
 import { desktopSaveBridge } from './desktop-bridge.js'
-import { requestFetch, requestFailure } from '@dinkster/client'
+import { fetchMediaBlob } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
 import { createActionFailure, ProductIcon } from '@dinkster/ui'
 import type { LucideIcon } from 'lucide-solid'
@@ -38,11 +38,9 @@ export function PreviewDownload(props: {
     request = controller
     setBusy(true)
     try {
-      const blob = download.load ? await download.load(controller.signal) : await (async () => {
-        const response = await requestFetch(fetch)(download.src, { signal: controller.signal })
-        if (!response.ok) throw await requestFailure(response)
-        return response.blob()
-      })()
+      const blob = download.load
+        ? await download.load(controller.signal)
+        : (await fetchMediaBlob(download.src, { signal: controller.signal, useRequestFailure: true })).blob
       if (controller.signal.aborted) return
       if (native) {
         const bytes = new Uint8Array(await blob.arrayBuffer())

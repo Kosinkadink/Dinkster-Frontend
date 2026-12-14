@@ -1,6 +1,6 @@
 import type { NodePreview } from '@dinkster/canvas'
 import type { DinksterValuesClient, RenditionOptions, RenditionResult } from '@dinkster/client'
-import { fetchRequest, RequestFailure, requestFetch } from '@dinkster/client'
+import { fetchMediaBlob, fetchVideoFrameRendition, RequestFailure } from '@dinkster/client'
 import type { NodeViewState } from '@dinkster/core'
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js'
 import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
@@ -427,12 +427,13 @@ export function createVideoTransport(options: {
     element.onerror = () => {
       if (source.fallbackSrc === undefined || fallback !== undefined || playable !== undefined) { failed(element.error); return }
       fallback = ''
-      void fetchRequest(source.fallbackSrc, { signal: controller.signal }).then(async (response) => {
-        if (!response.ok) throw new Error('Video rendition unavailable')
-        const blob = await response.blob()
+      void fetchMediaBlob(source.fallbackSrc, {
+        signal: controller.signal,
+        errorMessage: 'Video rendition unavailable',
+      }).then(({ blob }) => {
         if (closed || playable !== undefined) return
         fallback = URL.createObjectURL(blob); loading = true; element.src = fallback; element.load()
-      }).catch((cause) => { if (playable === undefined) failed(cause) })
+      }).catch((cause: unknown) => { if (playable === undefined) failed(cause) })
     }
     request = element.requestVideoFrameCallback?.(present)
     element.src = source.src
@@ -519,17 +520,10 @@ export function fileVideoInspection(
       if (kind !== 'frame' || source === undefined) return {
         available: false, status: 406, reason: 'unadvertised-rendition', error: 'This saved-file rendition is not available',
       }
-      const url = `${source.url}${source.url.includes('?') ? '&' : '?'}frame=${encodeURIComponent(options.frame ?? 0)}`
-      const response = await requestFetch(source.fetch ?? fetch)(url, options.signal === undefined ? undefined : { signal: options.signal })
-      if (!response.ok) return { available: false, status: response.status, reason: 'http-error', error: 'Video frame unavailable' }
-      const index = response.headers.get('X-Dinkster-Frame-Index'), time = response.headers.get('X-Dinkster-Frame-Time')
-      if (response.headers.get('Content-Type')?.split(';')[0] !== 'image/png' || index === null || time === null
-        || index.trim() === '' || time.trim() === ''
-        || !Number.isSafeInteger(Number(index)) || Number(index) < 0 || !Number.isFinite(Number(time)) || Number(time) < 0) {
-        return { available: false, status: 502, reason: 'malformed-response', error: 'Video frame timing unavailable' }
-      }
-      return { available: true, bytes: await response.arrayBuffer(), mime: 'image/png', kind: 'frame',
-        fingerprint: response.headers.get('ETag') ?? '', frameIndex: Number(index), frameTime: Number(time) }
+      return fetchVideoFrameRendition(source.url, options.frame ?? 0, {
+        signal: options.signal,
+        fetchFn: source.fetch,
+      })
     },
     select: async () => { throw new Error('A saved file is one video') },
   }

@@ -88,7 +88,7 @@ import {
   type WorkflowDocument,
   inputsOf,
 } from '@dinkster/core'
-import { fetchRequest, imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, type ExecutionState } from '@dinkster/client'
+import { fetchMediaBlob, imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, type ExecutionState } from '@dinkster/client'
 import { pictureDescriptorFacts } from './video-frames.js'
 import { mediaBeforeRun, mediaPassThroughOf, type MediaBeforeRun } from './media-before-run.js'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay, type LiveRecipe } from './companion-display.js'
@@ -787,7 +787,8 @@ function regionsBackground(
   if (src === undefined || decoded?.width === undefined || decoded.height === undefined) return undefined
   return {
     width: decoded.width, height: decoded.height,
-    picture: async (_index: number, signal: AbortSignal) => URL.createObjectURL(await (await fetchRequest(src, { signal })).blob()),
+    picture: async (_index: number, signal: AbortSignal) =>
+      URL.createObjectURL((await fetchMediaBlob(src, { signal })).blob),
   }
 }
 

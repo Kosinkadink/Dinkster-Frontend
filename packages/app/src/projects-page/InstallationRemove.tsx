@@ -3,7 +3,7 @@ import Trash2 from 'lucide-solid/icons/trash-2'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Eye from 'lucide-solid/icons/eye'
 import { formatByteSize } from '@dinkster/core'
-import { fetchRequest, requestFailure } from '@dinkster/client'
+import { requestSupervisorJson } from '@dinkster/client'
 import {
   createPageLoad, ProductButton, ProductDialog, ProductErrorBanner,
   ProductPageLoad, ProductPanel, ProductPath, ProductProjectSection,
@@ -35,12 +35,15 @@ export function InstallationRemove(props: {
     setInvalid(true)
     setError(undefined)
     try {
-      const response = await fetchRequest('/supervisor/installations/remove/plan', {
-        method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ root: props.root }),
-      })
-      if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
-      const result = await response.json() as { plan: RemovalPlan }
+      const result = await requestSupervisorJson<{ plan: RemovalPlan }>(
+        'installations/remove/plan',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ root: props.root }),
+        },
+        { logDetail: true },
+      )
       await props.jobs.refresh()
       setInvalid(false)
       return result.plan

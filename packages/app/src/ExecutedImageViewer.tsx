@@ -1,5 +1,5 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
-import { fetchRequest, type ConnectionStatus, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
+import { fetchMediaBlob, fetchMediaBytes, probeMediaStatus, type ConnectionStatus, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
 import { documentIdentityOf, documentResolver } from '@dinkster/core'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
@@ -110,10 +110,14 @@ export function ViewerImage(props: {
     const load = async () => {
       if (controller.signal.aborted) return
       const result = image.load === undefined
-        ? await fetchRequest(image.url, { signal: controller.signal }).then(async (response) => {
-            if (!response.ok) throw new Error(`Image unavailable: ${response.status}`)
-            return { available: true as const, bytes: await response.arrayBuffer(), mime: response.headers.get('content-type') ?? image.mediaType }
-          })
+        ? await fetchMediaBytes(image.url, {
+            signal: controller.signal,
+            errorMessage: (status) => `Image unavailable: ${status}`,
+          }).then(({ bytes, contentType }) => ({
+            available: true as const,
+            bytes,
+            mime: contentType ?? image.mediaType,
+          }))
         : await image.load(controller.signal)
       if (controller.signal.aborted) return
       if (!result.available) { props.onError(`${result.reason}: ${result.error}`); return }
@@ -178,9 +182,11 @@ function ViewerMedia(props: {
     const facts = kind() === 'video' && item.digest !== undefined && props.videoFacts !== undefined
       ? props.videoFacts(item.digest).catch(() => undefined)
       : Promise.resolve(undefined)
-    void fetchRequest(item.url, { signal: controller.signal }).then(async (response) => {
-      if (!response.ok) throw new Error(`Media unavailable: ${response.status}`)
-      const blob = new Blob([await response.arrayBuffer()], { type: item.mediaType })
+    void fetchMediaBlob(item.url, {
+      signal: controller.signal,
+      mediaType: item.mediaType,
+      errorMessage: (status) => `Media unavailable: ${status}`,
+    }).then(async ({ blob }) => {
       const known = await facts
       const videoInspection = fileVideoInspection(known,
         kind() === 'video' && item.digest !== undefined ? { url: `${item.url}/video` } : undefined)
@@ -384,7 +390,7 @@ export async function restoreViewerTabs(host: ViewerTabHost, videoFactsFor: (bac
   await Promise.all(readSavedViewerTabs().map(async (saved) => {
     const shown = saved.results[saved.index]
     if (shown === undefined || host.descriptor(saved.pageId) !== undefined) return
-    const status = await fetchRequest(shown.url, { method: 'HEAD', expectedStatuses: [404, 410] }).then((response) => response.status, () => undefined)
+    const status = await probeMediaStatus(shown.url, { expectedStatuses: [404, 410] })
     if (status === 404 || status === 410) {
       writeSavedViewerTabs((tabs) => tabs.filter((tab) => tab.pageId !== saved.pageId))
       return
@@ -408,9 +414,12 @@ async function pictureBlob(image: ExecutedImage, signal?: AbortSignal): Promise<
     if (!result.available) throw new Error(result.error)
     return new Blob([result.bytes], { type: result.mime })
   }
-  const response = await fetchRequest(image.url, signal === undefined ? undefined : { signal })
-  if (!response.ok) throw new Error(`Image unavailable: ${response.status}`)
-  return new Blob([await response.arrayBuffer()], { type: image.mediaType })
+  const { blob } = await fetchMediaBlob(image.url, {
+    ...(signal === undefined ? {} : { signal }),
+    mediaType: image.mediaType,
+    errorMessage: (status) => `Image unavailable: ${status}`,
+  })
+  return blob
 }
 
 /** The clipboard takes pictures as PNG only. */

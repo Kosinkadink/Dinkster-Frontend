@@ -28,7 +28,9 @@ import {
 import { asConnectionId, DINKSTER_SCHEMA_WIRE_VERSION } from "@dinkster/core";
 import {
   DinksterConnection,
-  fetchRequest,
+  probeNoCorsOrigin,
+  recordProjectOpened,
+  selectSupervisorEngine,
   RequestFailure,
   requestFailure,
   requestFailureReason,
@@ -133,28 +135,8 @@ const nameOf = (installation: ShellInstallation): string =>
 const detailOf = (error: unknown): string => requestFailureReason(error) ?? "";
 /** Records that a project opened; a failure never touches the open. Survives leaving the page. */
 const recordOpened = (projectId: string): void => {
-  // Keepalive beacon outlives page unload and must not report an engine failure.
-  void fetch(`/api/projects/${encodeURIComponent(projectId)}/opened`, {
-    method: "POST",
-    keepalive: true,
-  }).catch(() => undefined);
+  recordProjectOpened(projectId);
 };
-
-async function postJson(
-  path: string,
-  body: unknown,
-): Promise<HomeStatus & { message?: string; error?: string }> {
-  const response = await fetchRequest(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) throw await requestFailure(response);
-  return (await response.json()) as HomeStatus & {
-    message?: string;
-    error?: string;
-  };
-}
 
 export function Shell(props: {
   readonly home: HomeStatus;
@@ -183,10 +165,12 @@ export function Shell(props: {
   const registerEngine = async (
     installation: ProjectInstallation,
     wanted = () => true,
-  ): Promise<Awaited<ReturnType<typeof postJson>>> => {
+  ): Promise<HomeStatus & { message?: string; error?: string }> => {
     if (!registrationDenied) {
       try {
-        return await postJson("/supervisor/engine", installation);
+        return await selectSupervisorEngine<
+          HomeStatus & { message?: string; error?: string }
+        >(installation);
       } catch (error) {
         if (
           !(error instanceof RequestFailure) ||
@@ -517,13 +501,8 @@ export function Shell(props: {
           status?.state === "ready" &&
           status.installationFrontend !== undefined
         ) {
-          // Opaque no-cors probe answers with status 0, which fetchRequest treats as a failure.
-          const answered = await fetch(status.installationFrontend + "/", {
-            mode: "no-cors",
-            cache: "no-store",
-          }).then(
-            () => true,
-            () => false,
+          const answered = await probeNoCorsOrigin(
+            status.installationFrontend + "/",
           );
           if (answered) break;
         }
