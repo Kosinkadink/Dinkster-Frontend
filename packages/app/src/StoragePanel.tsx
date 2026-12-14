@@ -2014,6 +2014,8 @@ export function StorageFolders(props: {
     color: () => string | undefined,
   ) => {
     const place = (): Place => ({ mount: mount() });
+    const id = createMemo(() => mount().id);
+    const name = createMemo(() => placeName(place()));
     const size = () => placeBytes(place());
     return (
       <Show
@@ -2084,7 +2086,7 @@ export function StorageFolders(props: {
         }
       >
         <li class="dinkster-row" data-mount-id={mount().id}>
-          {removalQuestion(mount().id, false, placeName(place()))}
+          {removalQuestion(id(), false, name())}
         </li>
       </Show>
     );
