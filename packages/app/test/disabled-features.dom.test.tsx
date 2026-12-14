@@ -120,11 +120,9 @@ it('retains the loaded Library page and the Assets models search through dock re
   await vi.waitFor(() => expect(library().querySelector('[data-testid="library-source-tabs"] input[value="boards"]')).not.toBeNull())
 
   if (backend.protocol !== 'dinkster') throw new Error('Expected native backend')
-  const location = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'always-on' as const }
-  vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({
-    settings: { version: 1, downloadLocation: null, locations: [location] },
-    locations: [{ ...location, mounts: ['models'], enabled: true, active: true }],
-    revision: 'one', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+  vi.spyOn(backend.connection, 'fetchModelInventory').mockResolvedValue({
+    locations: [{ id: 'models', mounts: ['models'], mountPaths: { models: '' }, enabled: true }],
+    project: 'default', hiddenModels: [],
   })
   vi.mocked(backend.connection.listMounts).mockResolvedValue([{ id: 'models', mode: 'read', state: 'ready' }])
   vi.spyOn(backend.connection, 'listMountEntries').mockResolvedValue({ entries: [{

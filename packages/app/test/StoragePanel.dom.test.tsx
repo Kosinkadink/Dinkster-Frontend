@@ -10,7 +10,7 @@ import { folderFailureMessage } from '../src/request-failure.js'
 import chinese from '../src/locales/zh.json'
 
 const disposers: (() => void)[] = []
-afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
+afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); delete window.dinksterDesktop; vi.restoreAllMocks() })
 
 it('inspects only visible Storage and coalesces events behind the current inspection', async () => {
   const [visible, setVisible] = createSignal(false)
@@ -686,7 +686,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
 })
 
 it.each([true, false])('adds a model folder from Model management with download destination enabled: %s, and returns there', async (download) => {
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ places: [] }))
+  window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: false }), chooseDirectory: async () => '/archive/models' }
   const existing = { id: 'models', path: '/existing/models', mode: 'readwrite' as const, visibility: 'default-on' as const }
   let state: ModelSettingsState = {
     settings: { version: 1, locations: [existing], downloadLocation: 'models' },
@@ -717,8 +717,10 @@ it.each([true, false])('adds a model folder from Model management with download 
   expect(root.querySelector('[aria-label="Back to Model management"]')).not.toBeNull()
   await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')).not.toBeNull())
   const folderLabel = [...root.querySelectorAll('label')].find((label) => label.textContent === 'Folder')!
-  const folder = root.querySelector<HTMLInputElement>(`#${folderLabel.htmlFor}`)!
-  folder.value = '/archive/models'; folder.dispatchEvent(new Event('input', { bubbles: true }))
+  const folder = root.querySelector<HTMLElement>(`#${folderLabel.htmlFor}`)!
+  await vi.waitFor(() => expect(button('Choose')?.disabled).toBe(false))
+  button('Choose')!.click()
+  await vi.waitFor(() => expect(folder.textContent).toContain('/archive/models'))
   const usedBy = root.querySelector<HTMLButtonElement>('[role="combobox"]')!
   expect(usedBy.textContent).toContain('Every project')
   usedBy.click()
@@ -729,7 +731,7 @@ it.each([true, false])('adds a model folder from Model management with download 
   if (download) toggle.click()
   root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('This folder cannot be reached'))
-  expect(folder.value).toBe('/archive/models')
+  expect(folder.textContent).toContain('/archive/models')
   expect(usedBy.textContent).toContain('Opt in - projects must enable')
   expect(toggle.getAttribute('aria-checked')).toBe(String(download))
   refused = false
@@ -741,7 +743,7 @@ it.each([true, false])('adds a model folder from Model management with download 
 })
 
 it.each([true, false])('keeps a refused mount form and adds with saving allowed: %s', async (writable) => {
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ places: [] }))
+  window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: false }), chooseDirectory: async () => '/archive/plates' }
   const mounts: MountDescriptor[] = []
   let refused = true
   const connection = {
@@ -766,14 +768,18 @@ it.each([true, false])('keeps a refused mount form and adds with saving allowed:
   expect(root.querySelector('h2')?.textContent).toBe('Add a mount')
   await vi.waitFor(() => expect([...root.querySelectorAll('label')].some((row) => row.textContent === 'Folder')).toBe(true))
   const field = (label: string) => root.querySelector<HTMLInputElement>(`#${[...root.querySelectorAll('label')].find((row) => row.textContent === label)!.htmlFor}`)!
-  const folder = field('Folder'); folder.value = '/archive/plates'; folder.dispatchEvent(new Event('input', { bubbles: true }))
+  const folder = field('Folder')
+  const choose = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Choose folder')!
+  await vi.waitFor(() => expect(choose()?.disabled).toBe(false))
+  choose().click()
+  await vi.waitFor(() => expect(folder.textContent).toContain('/archive/plates'))
   const name = field('Name'); name.value = 'footage'; name.dispatchEvent(new Event('input', { bubbles: true }))
   const saving = root.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Allow saving to this folder"]')!
   expect(saving.getAttribute('aria-checked')).toBe('true')
   if (!writable) saving.click()
   root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('This folder cannot be reached'))
-  expect(folder.value).toBe('/archive/plates')
+  expect(folder.textContent).toContain('/archive/plates')
   expect(name.value).toBe('footage')
   expect(saving.getAttribute('aria-checked')).toBe(String(writable))
   refused = false

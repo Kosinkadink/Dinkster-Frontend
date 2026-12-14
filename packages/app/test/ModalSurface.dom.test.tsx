@@ -26,11 +26,9 @@ const assetLocationMethods = {
   onLibraryChanged: () => () => {},
 }
 
-/** Model settings with one enabled model folder per mount, named as the mount. */
-const modelSettings = (mounts: readonly string[]) => async () => ({
-  locations: mounts.map((id) => ({ id, path: `/models/${id}`, mode: 'read', visibility: 'always-on', enabled: true, active: true, mounts: [id] })),
-  settings: { version: 1, downloadLocation: null, locations: [] }, revision: '1', project: 'default',
-  changesAllowed: false, restartRequired: false, pendingRemovals: [],
+const modelInventory = (mounts: readonly string[]) => async () => ({
+  locations: mounts.map((id) => ({ id, enabled: true, mounts: [id], mountPaths: { [id]: '' } })),
+  project: 'default', hiddenModels: [],
 })
 
 /** Opens the chooser's Options menu and returns its item with this label. */
@@ -457,7 +455,7 @@ describe('ASSET widget modal integration', () => {
         }
       }),
       assetUrl: vi.fn((digest: string) => `/api/assets/${digest}`),
-      fetchModelSettings: vi.fn(modelSettings(['left', 'right'])),
+      fetchModelInventory: vi.fn(modelInventory(['left', 'right'])),
       principalGeneration: createCoreSignal(0),
     }
     const ed: WidgetEditorState = {
@@ -925,7 +923,7 @@ describe('ASSET widget modal integration', () => {
       vi.spyOn(app.connection, 'checkAssetAvailability').mockResolvedValue([])
       vi.spyOn(app.connection, 'fetchAssetLocations').mockResolvedValue([])
       vi.spyOn(app.connection, 'fetchAssetLocationDetails').mockResolvedValue([])
-      vi.spyOn(app.connection, 'fetchModelSettings').mockImplementation(modelSettings(['models']) as unknown as typeof app.connection.fetchModelSettings)
+      vi.spyOn(app.connection, 'fetchModelInventory').mockImplementation(modelInventory(['models']))
       const dispatch = vi.spyOn(app, 'dispatchEditTo')
       const root = document.createElement('div'); document.body.append(root)
       const mountPicker = () => render(() => <WidgetEditor app={app} ed={{ tab, graphId: 'g0',
@@ -1130,7 +1128,7 @@ describe('ASSET widget modal integration', () => {
       listMounts: vi.fn().mockResolvedValue([]),
       guessAssets: vi.fn().mockResolvedValue([]),
       listAssetSelections: vi.fn().mockResolvedValue([{ name: 'pixel_space', shape: 'literal' }, { name: 'taesd', shape: 'pair' }]),
-      fetchModelSettings: modelSettings([]),
+      fetchModelInventory: modelInventory([]),
       principalGeneration: createCoreSignal(0),
     }
     const ed: WidgetEditorState = {
