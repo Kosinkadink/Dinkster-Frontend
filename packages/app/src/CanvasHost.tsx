@@ -232,7 +232,9 @@ import { sameExecutionDocument, WorkflowViewWorker } from './workflow-view-worke
 import { workflowScenes as buildWorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
 import { canRetainCompanionDisplay, displayCompanionSources } from './display-companion-sources.js'
-import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
+import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection,
+  deriveProblemProjectionKept,
+  type KeptProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
 import { NodeProblemBox } from './NodeProblemBox.js'
 import { wireDescription } from './wire-description.js'
@@ -3308,7 +3310,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   /** Current graph's document problem content, keyed independently of runtime errors. */
   let nodeProblems: NodeProblemMap = {}
-  let problemProjection: { readonly key: readonly unknown[]; readonly diagnostics: readonly Diagnostic[]; readonly result: ReturnType<typeof deriveProblemProjection> } | undefined
+  let problemProjection: KeptProblemProjection | undefined
   /** Nodes whose run problems lost their color (scene-overlays lastRunNodes), and each node's last answer. */
   let lastRunNodes: ReadonlySet<string> = new Set()
   const runStanding = new RunStandingMemory()
@@ -8201,27 +8203,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(tab.execution && exec?.artifact !== undefined ? { artifact: exec.artifact.diagnostics } : {}),
         ...(exec === undefined ? {} : { execution: executionProblemDiagnostics(exec) }),
       })
-      // Several background answers refresh these overlays after one edit. The markers are worked out over every node,
-      // so they are worked out again only when a problem, the workflow, the view or the picture's nodes differ.
-      const projectionKey = [tab.store.doc, gid, JSON.stringify(viewInstancePath(tab) ?? null), scene.nodes, activeLocale.get().tag]
-      const sameProjection = problemProjection !== undefined && problemProjection.key.every((value, index) => value === projectionKey[index]) &&
-        problemProjection.diagnostics.length === currentDiagnostics.length &&
-        problemProjection.diagnostics.every((diagnostic, index) => diagnostic === currentDiagnostics[index])
+      // Several background answers refresh these overlays after one edit; unchanged nodes reuse their kept markers.
       let sceneNodes: Map<string, SceneNode> | undefined
-      const projectedProblems = sameProjection ? problemProjection!.result : deriveProblemProjection({
+      const projected = deriveProblemProjectionKept({
         diagnostics: currentDiagnostics,
         document: tab.store.doc,
         graphId: gid,
         instancePath: viewInstancePath(tab),
         visibleNodes: scene.nodes,
+        locale: activeLocale.get().tag,
         portSideOf: (nodeId, port) => {
           sceneNodes ??= new Map([...scene.nodes].reverse().map((node) => [node.id, node]))
           const pins = sceneNodes.get(nodeId)?.layout.pins ?? []
           if (pins.some((pin) => pin.direction === 'in' && pin.address.port === port)) return 'input'
           return pins.some((pin) => pin.direction === 'out' && pin.address.port === port) ? 'output' : undefined
         },
-      })
-      problemProjection = { key: projectionKey, diagnostics: currentDiagnostics, result: projectedProblems }
+      }, problemProjection)
+      problemProjection = projected.keep
+      const projectedProblems = projected.projection
       nodeProblems = projectedProblems.nodes
 
       let previewDef = occurrenceValuesDef(tab.store.doc.graphs[gid], scene)

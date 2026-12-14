@@ -80,9 +80,19 @@ export function isObsoleteLayoutDiagnostic(diagnostic: Diagnostic): boolean {
   ].includes(diagnostic.code)
 }
 
+const cachedExecutionDiagnostics = new WeakMap<ExecutionState, {
+  readonly errors: ExecutionState['errors']
+  readonly warnings: ExecutionState['warnings']
+  readonly diagnostics: readonly Diagnostic[]
+}>()
+
 /** Run problems share occurrence attribution without making a warning a failed run. */
 export function executionProblemDiagnostics(execution: ExecutionState): readonly Diagnostic[] {
-  return [...execution.errors, ...(execution.warnings ?? []).flatMap((entry) => {
+  const cached = cachedExecutionDiagnostics.get(execution)
+  if (cached !== undefined && cached.errors === execution.errors && cached.warnings === execution.warnings) {
+    return cached.diagnostics
+  }
+  const diagnostics: readonly Diagnostic[] = [...execution.errors, ...(execution.warnings ?? []).flatMap((entry) => {
     if (entry.runtimeNodeId === undefined || entry.code === undefined) return []
     const source = execution.artifact?.provenance.toSource[entry.runtimeNodeId]
     return [diag('warning', 'runtime', `runtime.${entry.code}`, entry.message, {
@@ -90,6 +100,8 @@ export function executionProblemDiagnostics(execution: ExecutionState): readonly
       data: { runtimeId: entry.runtimeNodeId },
     })]
   })]
+  cachedExecutionDiagnostics.set(execution, { errors: execution.errors, warnings: execution.warnings, diagnostics })
+  return diagnostics
 }
 
 /** Editing and Run checks share a cause, not necessarily a diagnostic code or display sentence. */
@@ -521,6 +533,380 @@ export function deriveProblemProjection(args: {
     }
   }
   return { nodes, rows }
+}
+
+export interface VisibleProjectionNode {
+  readonly id: string
+  readonly source?: { readonly graphId: string; readonly nodeId: string; readonly instancePath: readonly string[] }
+}
+
+export interface KeptProblemProjection {
+  readonly graphId: string
+  readonly instancePathKey: string
+  readonly locale: string
+  readonly document: WorkflowDocument | undefined
+  readonly visibleNodeById: ReadonlyMap<string, VisibleProjectionNode>
+  readonly hasSourcedNodes: boolean
+  readonly diagnosticsList: readonly Diagnostic[]
+  readonly diagnosticsSet: ReadonlySet<Diagnostic>
+  readonly sceneIdsByDiagnostic: ReadonlyMap<Diagnostic, readonly string[]>
+  readonly rollupSceneIds: ReadonlySet<string>
+  readonly boundTwice: boolean
+  readonly notInstalledKey: string
+  readonly projection: ProblemProjection
+}
+
+function globalSuppressionFlags(diagnostics: readonly Diagnostic[]): { readonly boundTwice: boolean; readonly notInstalledKey: string } {
+  let boundTwice = false
+  let notInstalled: Set<string> | undefined
+  for (const d of diagnostics) {
+    if (d.code === 'boundary.duplicateBind') boundTwice = true
+    else if (d.code === 'compile.schema.unknown') {
+      notInstalled ??= new Set()
+      notInstalled.add(String(d.data?.['nodeType']))
+    }
+  }
+  const notInstalledKey = notInstalled === undefined ? '' : JSON.stringify([...notInstalled].sort())
+  return { boundTwice, notInstalledKey }
+}
+
+function isDirectGraphDiagnostic(diagnostic: Diagnostic, graphId: string): boolean {
+  if (diagnostic.code.startsWith('boundary.') || diagnostic.code === 'compile.input.skipped') return false
+  if (diagnostic.anchor?.occurrence !== undefined && diagnostic.anchor.occurrence.instancePath.length > 0) return false
+  for (const ref of diagnostic.refs ?? []) {
+    if (ref.graphId !== undefined && ref.graphId !== graphId) return false
+  }
+  return true
+}
+
+function directGraphSceneTargets(
+  diagnostic: Diagnostic,
+  document: WorkflowDocument,
+  graphId: string,
+): readonly string[] {
+  const out = new Set<string>()
+  for (const target of diagnosticNodeTargets(diagnostic, document)) {
+    if (target.source === 'ref') {
+      if (target.graphId === graphId && (target.instancePath === undefined || target.instancePath.length === 0)) {
+        out.add(target.nodeId)
+      }
+    } else if (target.source === 'occurrence') {
+      if (target.graphId === graphId && target.instancePath?.length === 0) {
+        out.add(target.nodeId)
+      }
+    } else if (target.source === 'port' && document.graphs[graphId]?.nodes[target.nodeId] !== undefined) {
+      out.add(target.nodeId)
+    }
+  }
+  return [...out]
+}
+
+function sameSubgraphDefinitionsAndUses(before: WorkflowDocument, after: WorkflowDocument, graphId: string): boolean {
+  if (before === after || before.graphs === after.graphs) return before.root === after.root
+  if (before.root !== after.root) return false
+  const beforeGraphIds = Object.keys(before.graphs)
+  const afterGraphIds = Object.keys(after.graphs)
+  if (beforeGraphIds.length !== afterGraphIds.length) return false
+  for (let i = 0; i < beforeGraphIds.length; i++) {
+    const id = beforeGraphIds[i]!
+    if (afterGraphIds[i] !== id) return false
+    if (id !== graphId && before.graphs[id] !== after.graphs[id]) return false
+  }
+  const beforeGraph = before.graphs[graphId]
+  const afterGraph = after.graphs[graphId]
+  if (beforeGraph === undefined || afterGraph === undefined || beforeGraph.boundary !== afterGraph.boundary) return false
+  if (beforeGraph.nodes === afterGraph.nodes) return true
+  for (const [id, node] of Object.entries(beforeGraph.nodes)) {
+    const isSub = subgraphDefIdOf(node.type) !== undefined
+    const next = afterGraph.nodes[id]
+    const nextIsSub = next !== undefined && subgraphDefIdOf(next.type) !== undefined
+    if (isSub !== nextIsSub || (isSub && node.type !== next!.type)) return false
+  }
+  for (const [id, node] of Object.entries(afterGraph.nodes)) {
+    if (!Object.hasOwn(beforeGraph.nodes, id) && subgraphDefIdOf(node.type) !== undefined) return false
+  }
+  return true
+}
+
+function buildFullKeptProblemProjection(args: {
+  readonly diagnostics: readonly Diagnostic[]
+  readonly document?: WorkflowDocument
+  readonly graphId: string
+  readonly instancePath: readonly string[] | undefined
+  readonly visibleNodes?: readonly VisibleProjectionNode[]
+  readonly portSideOf?: PortSideOf
+  readonly locale?: string
+}): { readonly projection: ProblemProjection; readonly keep: KeptProblemProjection } {
+  const projection = deriveProblemProjection(args)
+  const visibleNodeById = new Map<string, VisibleProjectionNode>()
+  let hasSourcedNodes = false
+  for (const node of args.visibleNodes ?? []) {
+    if (!visibleNodeById.has(node.id)) visibleNodeById.set(node.id, node)
+    if (node.source !== undefined) hasSourcedNodes = true
+  }
+  const diagnosticsSet = new Set(args.diagnostics)
+  const sceneIdsByDiagnostic = new Map<Diagnostic, readonly string[]>()
+  const rollupSceneIds = new Set<string>()
+  const groups = args.document === undefined || (args.instancePath === undefined) ? []
+    : (args.diagnostics.some((d) => !isDirectGraphDiagnostic(d, args.graphId))
+      ? groupNodeProblems(args.diagnostics, args.document, args.graphId, args.instancePath, false)
+      : [])
+  const groupLines = new Map<Diagnostic, { readonly group: NodeProblemGroup; readonly line: NodeProblemLine }[]>()
+  for (const group of groups) {
+    for (const line of group.lines) {
+      let list = groupLines.get(line.diagnostic)
+      if (list === undefined) groupLines.set(line.diagnostic, (list = []))
+      list.push({ group, line })
+    }
+  }
+  for (const diagnostic of args.diagnostics) {
+    if (diagnostic.severity === 'info' || isObsoleteLayoutDiagnostic(diagnostic)) continue
+    if (args.document !== undefined && (args.instancePath?.length ?? 0) === 0 && !hasSourcedNodes &&
+        isDirectGraphDiagnostic(diagnostic, args.graphId)) {
+      sceneIdsByDiagnostic.set(diagnostic, directGraphSceneTargets(diagnostic, args.document, args.graphId))
+      continue
+    }
+    const touched = new Set<string>()
+    for (const target of diagnosticNodeTargets(diagnostic, args.document)) {
+      if (target.source === 'ref' && target.graphId === args.graphId) touched.add(target.nodeId)
+      else if (target.source === 'occurrence' && (args.document === undefined || target.graphId === args.graphId)) touched.add(target.nodeId)
+      else if (target.source === 'port' && args.document?.graphs[args.graphId]?.nodes[target.nodeId] !== undefined) touched.add(target.nodeId)
+    }
+    if (args.document !== undefined && args.instancePath !== undefined) {
+      for (const { group } of groupLines.get(diagnostic) ?? []) {
+        const path = group.instancePath
+        if (path !== undefined && path.length > args.instancePath.length &&
+            args.instancePath.every((id, index) => id === path[index])) {
+          const anc = path[args.instancePath.length]!
+          if (args.document.graphs[args.graphId]?.nodes[anc] !== undefined) {
+            touched.add(anc)
+            rollupSceneIds.add(anc)
+          }
+        }
+      }
+    }
+    sceneIdsByDiagnostic.set(diagnostic, [...touched])
+  }
+  const { boundTwice, notInstalledKey } = globalSuppressionFlags(args.diagnostics)
+  return {
+    projection,
+    keep: {
+      graphId: args.graphId,
+      instancePathKey: JSON.stringify(args.instancePath ?? null),
+      locale: args.locale ?? '',
+      document: args.document,
+      visibleNodeById,
+      hasSourcedNodes,
+      diagnosticsList: args.diagnostics,
+      diagnosticsSet,
+      sceneIdsByDiagnostic,
+      rollupSceneIds,
+      boundTwice,
+      notInstalledKey,
+      projection,
+    },
+  }
+}
+
+/**
+ * Recompute per-node problem markers only for nodes whose diagnostics changed
+ * (`!==`) or that the edit touched, reusing kept markers for all other nodes.
+ * Test builds also compute the whole projection and throw on any difference.
+ */
+export function deriveProblemProjectionKept(
+  args: {
+    readonly diagnostics: readonly Diagnostic[]
+    readonly document?: WorkflowDocument
+    readonly graphId: string
+    readonly instancePath: readonly string[] | undefined
+    readonly visibleNodes?: readonly VisibleProjectionNode[]
+    readonly portSideOf?: PortSideOf
+    readonly locale?: string
+  },
+  prior: KeptProblemProjection | undefined,
+): { readonly projection: ProblemProjection; readonly keep: KeptProblemProjection } {
+  const verify = (out: { readonly projection: ProblemProjection; readonly keep: KeptProblemProjection }) => {
+    if (comparingGroups && prior !== undefined) {
+      const expected = deriveProblemProjection(args)
+      if (!structuralEqual(out.projection, expected)) {
+        throw new Error(`Incremental problem projection differs for graph '${args.graphId}'`)
+      }
+    }
+    return out
+  }
+
+  const instancePathKey = JSON.stringify(args.instancePath ?? null)
+  const locale = args.locale ?? ''
+  if (prior === undefined ||
+      prior.graphId !== args.graphId ||
+      prior.instancePathKey !== instancePathKey ||
+      prior.locale !== locale ||
+      (args.instancePath?.length ?? 0) > 0 ||
+      prior.hasSourcedNodes ||
+      prior.document === undefined ||
+      args.document === undefined ||
+      !sameSubgraphDefinitionsAndUses(prior.document, args.document, args.graphId)) {
+    return verify(buildFullKeptProblemProjection(args))
+  }
+
+  const visibleNodeById = new Map<string, VisibleProjectionNode>()
+  for (const node of args.visibleNodes ?? []) {
+    if (node.source !== undefined) return verify(buildFullKeptProblemProjection(args))
+    if (!visibleNodeById.has(node.id)) visibleNodeById.set(node.id, node)
+  }
+
+  if (prior.document === args.document &&
+      prior.visibleNodeById.size === visibleNodeById.size &&
+      prior.diagnosticsList.length === args.diagnostics.length &&
+      args.diagnostics.every((d, i) => d === prior.diagnosticsList[i]) &&
+      [...visibleNodeById].every(([id, node]) => prior.visibleNodeById.get(id) === node)) {
+    return { projection: prior.projection, keep: prior }
+  }
+
+  const { boundTwice, notInstalledKey } = globalSuppressionFlags(args.diagnostics)
+  if (boundTwice !== prior.boundTwice || notInstalledKey !== prior.notInstalledKey) {
+    return verify(buildFullKeptProblemProjection(args))
+  }
+
+  const currentSet = new Set<Diagnostic>()
+  const currentFirstIndex = new Map<Diagnostic, number>()
+  const addedDiagnostics: Diagnostic[] = []
+  for (let i = 0; i < args.diagnostics.length; i++) {
+    const d = args.diagnostics[i]!
+    if (!currentSet.has(d)) {
+      currentSet.add(d)
+      currentFirstIndex.set(d, i)
+      if (!prior.diagnosticsSet.has(d)) addedDiagnostics.push(d)
+    }
+  }
+  const removedDiagnostics: Diagnostic[] = []
+  for (const d of prior.diagnosticsList) {
+    if (!currentSet.has(d)) removedDiagnostics.push(d)
+  }
+
+  for (const d of addedDiagnostics) {
+    if (d.severity !== 'info' && !isObsoleteLayoutDiagnostic(d) && !isDirectGraphDiagnostic(d, args.graphId)) {
+      return verify(buildFullKeptProblemProjection(args))
+    }
+  }
+  for (const d of removedDiagnostics) {
+    if (d.severity !== 'info' && !isObsoleteLayoutDiagnostic(d) && !isDirectGraphDiagnostic(d, args.graphId)) {
+      return verify(buildFullKeptProblemProjection(args))
+    }
+  }
+
+  const dirtySceneIds = new Set<string>()
+  const beforeNodes = prior.document.graphs[args.graphId]?.nodes ?? {}
+  const afterNodes = args.document.graphs[args.graphId]?.nodes ?? {}
+  if (beforeNodes !== afterNodes) {
+    for (const [id, node] of Object.entries(afterNodes)) {
+      if (beforeNodes[id] !== node) dirtySceneIds.add(id)
+    }
+    for (const id of Object.keys(beforeNodes)) {
+      if (!Object.hasOwn(afterNodes, id)) dirtySceneIds.add(id)
+    }
+  }
+  for (const [id, node] of visibleNodeById) {
+    if (prior.visibleNodeById.get(id) !== node) dirtySceneIds.add(id)
+  }
+  for (const id of prior.visibleNodeById.keys()) {
+    if (!visibleNodeById.has(id)) dirtySceneIds.add(id)
+  }
+
+  for (const d of removedDiagnostics) {
+    for (const sceneId of prior.sceneIdsByDiagnostic.get(d) ?? []) dirtySceneIds.add(sceneId)
+  }
+
+  const nextSceneIdsByDiagnostic = new Map<Diagnostic, readonly string[]>()
+  for (const [d, targets] of prior.sceneIdsByDiagnostic) {
+    if (currentSet.has(d)) nextSceneIdsByDiagnostic.set(d, targets)
+  }
+  for (const d of addedDiagnostics) {
+    if (d.severity === 'info' || isObsoleteLayoutDiagnostic(d)) continue
+    const targets = directGraphSceneTargets(d, args.document, args.graphId)
+    nextSceneIdsByDiagnostic.set(d, targets)
+    for (const sceneId of targets) dirtySceneIds.add(sceneId)
+  }
+
+  // If surviving diagnostics on a clean node with multiple lines swapped order, recompute that node.
+  for (const [sceneId, nodeLines] of Object.entries(prior.projection.nodes)) {
+    if (dirtySceneIds.has(sceneId) || nodeLines.length < 2) continue
+    let lastErrorIdx = -1
+    let lastWarningIdx = -1
+    for (const line of nodeLines) {
+      const idx = currentFirstIndex.get(line.diagnostic) ?? -1
+      if (line.kind === 'error') {
+        if (idx < lastErrorIdx) { dirtySceneIds.add(sceneId); break }
+        lastErrorIdx = idx
+      } else {
+        if (idx < lastWarningIdx) { dirtySceneIds.add(sceneId); break }
+        lastWarningIdx = idx
+      }
+    }
+  }
+
+  for (const sceneId of dirtySceneIds) {
+    if (prior.rollupSceneIds.has(sceneId)) {
+      return verify(buildFullKeptProblemProjection(args))
+    }
+  }
+
+  const nextNodes: Record<string, readonly NodeProblemLine[]> = {}
+  const nextRows: Record<string, Record<string, NodeProblemKind>> = {}
+  for (const [sceneId, nodeLines] of Object.entries(prior.projection.nodes)) {
+    if (!dirtySceneIds.has(sceneId)) nextNodes[sceneId] = nodeLines
+  }
+  for (const [sceneId, nodeRows] of Object.entries(prior.projection.rows)) {
+    if (!dirtySceneIds.has(sceneId)) nextRows[sceneId] = nodeRows
+  }
+
+  if (dirtySceneIds.size > 0) {
+    const dirtyDiagnostics = args.diagnostics.filter((d) => {
+      const targets = nextSceneIdsByDiagnostic.get(d)
+      return targets !== undefined && targets.some((id) => dirtySceneIds.has(id))
+    })
+    if (dirtyDiagnostics.length > 0) {
+      const dirtyVisibleNodes: VisibleProjectionNode[] = []
+      for (const id of dirtySceneIds) {
+        const v = visibleNodeById.get(id)
+        if (v !== undefined) dirtyVisibleNodes.push(v)
+      }
+      const sub = deriveProblemProjection({
+        diagnostics: dirtyDiagnostics,
+        document: args.document,
+        graphId: args.graphId,
+        instancePath: args.instancePath,
+        visibleNodes: dirtyVisibleNodes,
+        ...(args.portSideOf === undefined ? {} : { portSideOf: args.portSideOf }),
+      })
+      for (const sceneId of dirtySceneIds) {
+        const subLines = sub.nodes[sceneId]
+        if (subLines !== undefined) nextNodes[sceneId] = subLines
+        const subRows = sub.rows[sceneId]
+        if (subRows !== undefined) nextRows[sceneId] = { ...subRows }
+      }
+    }
+  }
+
+  const projection: ProblemProjection = { nodes: nextNodes, rows: nextRows }
+  return verify({
+    projection,
+    keep: {
+      graphId: args.graphId,
+      instancePathKey,
+      locale,
+      document: args.document,
+      visibleNodeById,
+      hasSourcedNodes: false,
+      diagnosticsList: args.diagnostics,
+      diagnosticsSet: currentSet,
+      sceneIdsByDiagnostic: nextSceneIdsByDiagnostic,
+      rollupSceneIds: prior.rollupSceneIds,
+      boundTwice,
+      notInstalledKey,
+      projection,
+    },
+  })
 }
 
 /** Backward-compatible node-only view of the shared problem projection. */
@@ -1029,7 +1415,7 @@ const comparingGroups = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' &
  * Grouping never reads a node's values, title or place, so an edit of
  * those leaves the groups as they were.
  */
-function sameProblemPlaces(a: WorkflowDocument, b: WorkflowDocument): boolean {
+export function sameProblemPlaces(a: WorkflowDocument, b: WorkflowDocument): boolean {
   if (a === b || a.graphs === b.graphs) return a.root === b.root
   if (a.root !== b.root) return false
   const ids = Object.keys(a.graphs)
