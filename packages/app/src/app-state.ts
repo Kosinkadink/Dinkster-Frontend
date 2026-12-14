@@ -5309,6 +5309,7 @@ export class AppState {
       return tab?.store.doc.lineage === notice.tab.store.doc.lineage ? [{ ...notice, tab }] : []
     }))
     this.workflowThreads.retainLineages(new Set(this.tabs.get().map((tab) => tab.store.doc.lineage)))
+    if (live.size === 0) this.workflowCommandWorker.dispose()
     for (const [id, watcher] of this.persistWatchers) {
       if (live.get(id) === watcher.tab) continue // same session, still good
       watcher.unsubscribe()
@@ -6635,23 +6636,51 @@ export class AppState {
   readonly problemFixes = new ProblemFixes(this)
   private readonly keptNumberFixes = new WeakMap<DocumentSession, Map<string, Pick<StoredNumberFix, 'before' | 'stamp' | 'owner'>>>()
 
+  private editorRoleSchemasFor(resolve: SchemaResolver): readonly NodeSchema[] {
+    const found: NodeSchema[] = []
+    for (const kind of this.virtualNodeKinds.values()) {
+      if (kind.schema.editorRole !== undefined) {
+        const schema = resolve.forEditorRole?.(kind.schema.editorRole) ?? kind.schema
+        found.push(schema)
+      }
+    }
+    return found
+  }
+
   async scanTabProblemsInBackground(tab: Tab, document = tab.store.doc,
-    options: NonNullable<Parameters<AppState['scanTabProblemFixes']>[2]> & { readonly numbersOnly?: boolean } = {}): Promise<WorkflowProblems> {
+    options: NonNullable<Parameters<AppState['scanTabProblemFixes']>[2]> & {
+      readonly numbersOnly?: boolean
+      readonly signal?: AbortSignal
+      readonly slot?: string
+    } = {}): Promise<WorkflowProblems> {
     const registry = this.registryForTab(tab)
     if (registry === undefined) return { fixes: [], saveTargets: [], companions: new Map() }
     const backend = this.backendForTab(tab)
     const resolve = options.resolve ?? registry.resolve
-    const types = new Set([...registry.schemas.keys(), ...Object.values(document.graphs).flatMap((graph) =>
-      Object.values(graph.nodes).map((node) => node.type).filter((type) => subgraphDefIdOf(type) === undefined))])
-    const schemas = new Map([...types].flatMap((type) => {
-      const schema = resolve(type)
-      return schema === undefined ? [] : [[type, schema] as const]
-    }))
-    const result = await this.workflowCommandWorker.scan({ document, schemas, locale: activeLocale.get().tag, numbersOnly: options.numbersOnly ?? false,
-      typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.() }, {
-      lookupAnswers: isReadOnlyTab(tab) ? undefined : options.lookupAnswers ?? lookupAnswersOf({ entry: backend.lookups.snapshot() }),
-      fileFacts: isReadOnlyTab(tab) ? undefined : options.fileFacts ?? backend.fileFacts.snapshot(),
-    })
+    const schemas = usedSchemasForDocument(
+      document,
+      (type) => resolve(type) ?? this.virtualNodeSchema(type),
+      undefined,
+      this.editorRoleSchemasFor(resolve),
+    )
+    const result = await this.workflowThreads.scanProblems(
+      {
+        document,
+        schemas,
+        locale: activeLocale.get().tag,
+        numbersOnly: options.numbersOnly ?? false,
+        typeDisplayNames: resolve.typeDisplayNames,
+        typeAcceptance: resolve.typeAcceptance?.(),
+      },
+      {
+        lookupAnswers: isReadOnlyTab(tab) ? undefined : options.lookupAnswers ?? lookupAnswersOf({ entry: backend.lookups.snapshot() }),
+        fileFacts: isReadOnlyTab(tab) ? undefined : options.fileFacts ?? backend.fileFacts.snapshot(),
+      },
+      {
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        ...(options.slot === undefined ? {} : { slot: options.slot }),
+      },
+    )
     return isReadOnlyTab(tab) ? { ...result, fixes: [], saveTargets: [] }
       : { ...result, fixes: this.filterKeptNumberFixes(tab, result.fixes, document, options.keptOnly, false) }
   }

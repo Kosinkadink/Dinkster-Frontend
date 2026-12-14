@@ -101,6 +101,7 @@ export class ProblemFixes {
     readonly generation: number
     readonly fileGeneration: number
     readonly notices: ReturnType<AppState['adjustmentNotices']['get']>
+    readonly controller: AbortController
     pending: boolean
     result: WorkflowProblems
   }>()
@@ -144,10 +145,12 @@ export class ProblemFixes {
       previous.document = store.doc
       return previous.result
     }
-    const entry = { document: store.doc, registry, backend, generation, fileGeneration, notices, pending: true,
+    previous?.controller.abort()
+    const controller = new AbortController()
+    const entry = { document: store.doc, registry, backend, generation, fileGeneration, notices, controller, pending: true,
       result: previous?.backend === backend ? previous.result : { fixes: [], saveTargets: [], companions: new Map() } }
     this.scans.set(store, entry)
-    void this.app.scanTabProblemsInBackground(tab).then((result) => {
+    void this.app.scanTabProblemsInBackground(tab, store.doc, { signal: controller.signal, slot: 'problems:background' }).then((result) => {
       if (this.scans.get(store) !== entry || tab.store !== store || !sameExecutionDocument(store.doc, entry.document) ||
           this.app.registryForTab(tab) !== registry || this.app.backendForTab(tab) !== backend || backend.lookupGeneration.get() !== generation ||
           backend.fileFacts.generation.get() !== fileGeneration || this.app.adjustmentNotices.get() !== notices ||
@@ -156,7 +159,10 @@ export class ProblemFixes {
       entry.pending = false
       entry.result = result
       this.changed.update((value) => value + 1)
-    }).catch((error: unknown) => console.warn('Workflow problem check failed', error))
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted || (error instanceof Error && error.message === 'Workflow closed')) return
+      console.warn('Workflow problem check failed', error)
+    })
     return entry.result
   }
 

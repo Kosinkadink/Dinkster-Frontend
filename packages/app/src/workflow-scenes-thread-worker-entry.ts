@@ -1,8 +1,10 @@
 import { replacementInputType, type ReplacementSocket } from '@dinkster/canvas'
-import { registerCatalog } from '@dinkster/core'
+import { lookupArgsJson } from '@dinkster/client'
+import { registerCatalog, setLocale, type ActionViewHost } from '@dinkster/core'
+import { scanWorkflowProblems, type ProblemScanKeep } from './workflow-problem-scan.js'
 import { workflowScenes, type WorkflowSceneKeeps, type WorkflowScenesInput } from './workflow-scenes.js'
 import { WorkflowSceneSender } from './workflow-scene-transfer.js'
-import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, type WorkflowTaskKind } from './workflow-thread.js'
+import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, type WorkflowProblemTaskInput, type WorkflowTaskKind } from './workflow-thread.js'
 import type { ViewRead } from './workflow-view-worker.js'
 import { WorkflowThreadReceiver, type WorkflowThreadSnapshot, type WorkflowWorkerInput } from './workflow-worker-snapshot.js'
 import english from './locales/en.json'
@@ -33,6 +35,7 @@ const WIDGET_MEASURE_METHODS = new Set(['widgetMeasure', 'representations', 'una
 const sceneSenders = new Map<string, WorkflowSceneSender>()
 const builtBySlot = new Map<string, { readonly id: number; readonly result: ReturnType<typeof workflowScenes> }>()
 let keptScenes: WorkflowSceneKeeps['prior'] = new Map()
+const scanKeeps = new Map<boolean, ProblemScanKeep>()
 let nextSeq = 0
 let drainScheduled = false
 
@@ -144,12 +147,52 @@ function executeTask(task: QueuedTask): void {
       }
       return
     }
+    if (task.kind === 'problems') {
+      const input = task.input as WorkflowProblemTaskInput
+      const missing = new Map<string, ViewRead>()
+      const requested = new Map<string, ViewRead>()
+      const read = (query: ViewRead): unknown => {
+        requested.set(query.key, query)
+        if (!task.answers.has(query.key)) missing.set(query.key, query)
+        return task.answers.get(query.key)
+      }
+      setLocale(input.locale)
+      const numbersKey = input.numbersOnly === true
+      let nextKeep: ProblemScanKeep | undefined
+      const scanKeeping = {
+        prior: scanKeeps.get(numbersKey),
+        out: (keep: ProblemScanKeep) => { nextKeep = keep },
+      }
+      const result = scanWorkflowProblems(input, {
+        lookupAnswers: (lookup, args) => read({
+          key: lookupArgsJson(['lookup', lookup, args], true),
+          method: 'lookup',
+          args: [lookup, args],
+        }) as ReturnType<NonNullable<ActionViewHost['lookupAnswers']>>,
+        fileFacts: (digest) => read({
+          key: JSON.stringify(['file', [digest]]),
+          method: 'file',
+          args: [digest],
+        }) as ReturnType<NonNullable<ActionViewHost['fileFacts']>>,
+      }, scanKeeping)
+      if (missing.size > 0) {
+        task.waitingForReads = true
+        self.postMessage({ id: task.id, reads: [...missing.values()] })
+      } else {
+        if (nextKeep !== undefined) scanKeeps.set(numbersKey, nextKeep)
+        removeTask(task.id)
+        self.postMessage({ id: task.id, result, dependencies: [...requested.values()] })
+      }
+      return
+    }
     removeTask(task.id)
     self.postMessage({ id: task.id, error: `Unsupported workflow task kind: ${task.kind}` })
   } catch (error) {
     if (task.kind === 'scenes') {
       sceneSenders.delete(task.slot)
       keptScenes = new Map()
+    } else if (task.kind === 'problems') {
+      scanKeeps.clear()
     }
     removeTask(task.id)
     self.postMessage({ id: task.id, error: error instanceof Error ? error.message : String(error) })
@@ -203,7 +246,11 @@ self.onmessage = ({ data }: MessageEvent<{
       }
       const previousId = slotTaskIds.get(data.slot)
       if (previousId !== undefined && previousId !== data.id) {
+        const superseded = tasks.get(previousId)
         tasks.delete(previousId)
+        if (superseded?.kind === 'problems') {
+          self.postMessage({ id: previousId, error: 'Superseded by newer problem scan' })
+        }
       }
       const task: QueuedTask = {
         id: data.id,

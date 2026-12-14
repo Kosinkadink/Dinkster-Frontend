@@ -1,6 +1,7 @@
-import type { WorkflowWorkerInput } from './workflow-worker-snapshot.js'
-import { WorkflowThreadSender } from './workflow-worker-snapshot.js'
+import type { ActionViewHost } from '@dinkster/core'
+import { scanWorkflowProblems, type WorkflowProblemInput, type WorkflowProblems } from './workflow-problem-scan.js'
 import type { ViewRead } from './workflow-view-worker.js'
+import { WorkflowThreadSender, type WorkflowWorkerInput } from './workflow-worker-snapshot.js'
 
 export const WORKFLOW_PRIORITY_DISPLAYED_SCENE = 0
 export const WORKFLOW_PRIORITY_OTHER_SCENES = 1
@@ -20,6 +21,8 @@ export type WorkflowTaskKind =
   | 'displayCompanion'
   | 'dependencies'
   | 'replacements'
+
+export type WorkflowProblemTaskInput = WorkflowProblemInput & { readonly locale: string }
 
 export interface WorkflowThreadCallbacks<Result> {
   readonly read?: ((query: ViewRead) => unknown) | undefined
@@ -42,14 +45,17 @@ interface PendingTask {
 /** One persistent background worker dedicated to a single open workflow lineage. */
 export class WorkflowThread {
   private worker: Worker | undefined
-  private workerReady = false
   private sender = new WorkflowThreadSender()
   private nextId = 0
   private nextAsk = 0
+  private nextProblemSeq = 0
+  private problemDependencies: readonly ViewRead[] | undefined
   private disposed = false
   private readonly pending = new Map<number, PendingTask>()
   private readonly asks = new Map<number, (answer: unknown) => void>()
   private readonly resetListeners = new Set<() => void>()
+  private readonly frames = new Map<number, number>()
+  private readonly timers = new Map<number, ReturnType<typeof setTimeout>>()
 
   constructor(private readonly spawn: () => Worker) {}
 
@@ -78,8 +84,8 @@ export class WorkflowThread {
       retried: false,
     }
     this.pending.set(id, task)
-    this.ensureWorker()
-    if (this.workerReady && this.worker !== undefined) {
+    const worker = this.ensureWorker()
+    if (worker !== undefined) {
       this.dispatchTask(id, task)
     }
     return id
@@ -89,13 +95,13 @@ export class WorkflowThread {
     const task = this.pending.get(id)
     if (task === undefined) return
     this.pending.delete(id)
-    if (task.sent && this.workerReady && this.worker !== undefined) {
+    if (task.sent && this.worker !== undefined) {
       this.worker.postMessage({ id, cancel: true })
     }
   }
 
   ask(completedId: number, slot: string, question: unknown): Promise<unknown> {
-    if (!this.workerReady || this.worker === undefined) return Promise.resolve(undefined)
+    if (this.worker === undefined) return Promise.resolve(undefined)
     const ask = ++this.nextAsk
     this.worker.postMessage({ id: completedId, slot, ask, question })
     return new Promise((resolve) => {
@@ -103,8 +109,93 @@ export class WorkflowThread {
     })
   }
 
+  scanProblems(
+    input: WorkflowProblemTaskInput,
+    reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>,
+    options?: { readonly signal?: AbortSignal; readonly slot?: string },
+  ): Promise<WorkflowProblems> {
+    if (options?.signal?.aborted) {
+      return Promise.reject(new DOMException('Aborted', 'AbortError'))
+    }
+    const scheduleKey = ++this.nextProblemSeq
+    const slot = options?.slot ?? `problems:req:${scheduleKey}`
+    const read = (query: ViewRead): unknown =>
+      query.method === 'file'
+        ? reads.fileFacts?.(...query.args as Parameters<NonNullable<ActionViewHost['fileFacts']>>)
+        : reads.lookupAnswers?.(...query.args as Parameters<NonNullable<ActionViewHost['lookupAnswers']>>)
+
+    return new Promise<WorkflowProblems>((resolve, reject) => {
+      let submittedId: number | undefined
+      let settled = false
+      const cleanupSchedule = (): void => {
+        const frame = this.frames.get(scheduleKey)
+        if (frame !== undefined) {
+          cancelAnimationFrame(frame)
+          this.frames.delete(scheduleKey)
+        }
+        const timer = this.timers.get(scheduleKey)
+        if (timer !== undefined) {
+          clearTimeout(timer)
+          this.timers.delete(scheduleKey)
+        }
+      }
+      const onAbort = (): void => {
+        if (settled) return
+        settled = true
+        cleanupSchedule()
+        if (submittedId !== undefined) this.cancel(submittedId)
+        reject(new DOMException('Aborted', 'AbortError'))
+      }
+      options?.signal?.addEventListener('abort', onAbort, { once: true })
+
+      const finish = (fn: () => void): void => {
+        if (settled) return
+        settled = true
+        options?.signal?.removeEventListener('abort', onAbort)
+        fn()
+      }
+
+      const send = (): void => {
+        this.timers.delete(scheduleKey)
+        if (settled || this.disposed) {
+          finish(() => reject(new Error('Workflow closed')))
+          return
+        }
+        const answers = this.problemDependencies === undefined
+          ? undefined
+          : new Map(this.problemDependencies.map((query) => [query.key, read(query)]))
+        submittedId = this.submit<WorkflowProblemTaskInput, WorkflowProblems>(
+          slot,
+          'problems',
+          WORKFLOW_PRIORITY_PROBLEMS,
+          input,
+          answers,
+          {
+            read,
+            onResult: (_id, result, dependencies) => {
+              if (dependencies !== undefined) this.problemDependencies = dependencies
+              finish(() => resolve(result))
+            },
+            onError: (_id, error) => {
+              finish(() => reject(new Error(error)))
+            },
+          },
+        )
+      }
+
+      if (typeof requestAnimationFrame === 'undefined') {
+        send()
+      } else {
+        this.frames.set(scheduleKey, requestAnimationFrame(() => {
+          this.frames.delete(scheduleKey)
+          this.timers.set(scheduleKey, setTimeout(send, 0))
+        }))
+      }
+    })
+  }
+
   private dispatchTask(id: number, task: PendingTask): void {
-    if (this.worker === undefined || !this.workerReady) return
+    if (this.worker === undefined) return
     task.sent = true
     this.sender.send(
       this.worker,
@@ -119,8 +210,9 @@ export class WorkflowThread {
     task.initialAnswers = undefined
   }
 
-  private ensureWorker(): void {
-    if (this.worker !== undefined || this.disposed) return
+  private ensureWorker(): Worker | undefined {
+    if (this.disposed) return undefined
+    if (this.worker !== undefined) return this.worker
     const worker = this.spawn()
     this.worker = worker
     worker.onmessage = ({ data }: MessageEvent<{
@@ -139,13 +231,7 @@ export class WorkflowThread {
         this.asks.delete(data.ask)
         return
       }
-      if (data.ready) {
-        this.workerReady = true
-        for (const [id, task] of this.pending) {
-          if (!task.sent) this.dispatchTask(id, task)
-        }
-        return
-      }
+      if (data.ready) return
       const task = this.pending.get(data.id)
       if (task === undefined) return
       if (data.reads !== undefined) {
@@ -168,7 +254,6 @@ export class WorkflowThread {
       worker.onerror = null
       worker.terminate()
       this.worker = undefined
-      this.workerReady = false
       this.sender = new WorkflowThreadSender()
       this.dropAsks()
       for (const listener of this.resetListeners) listener()
@@ -183,8 +268,16 @@ export class WorkflowThread {
           task.callbacks.onError(id, 'Workflow worker crashed', false)
         }
       }
-      if (this.pending.size > 0) this.ensureWorker()
+      if (this.pending.size > 0) {
+        const nextWorker = this.ensureWorker()
+        if (nextWorker !== undefined) {
+          for (const [id, task] of this.pending) {
+            if (!task.sent) this.dispatchTask(id, task)
+          }
+        }
+      }
     }
+    return worker
   }
 
   private dropAsks(): void {
@@ -194,13 +287,16 @@ export class WorkflowThread {
 
   dispose(): void {
     this.disposed = true
+    for (const frame of this.frames.values()) cancelAnimationFrame(frame)
+    for (const timer of this.timers.values()) clearTimeout(timer)
+    this.frames.clear()
+    this.timers.clear()
     if (this.worker !== undefined) {
       this.worker.onmessage = null
       this.worker.onerror = null
       this.worker.terminate()
     }
     this.worker = undefined
-    this.workerReady = false
     this.sender = new WorkflowThreadSender()
     this.dropAsks()
     this.resetListeners.clear()
@@ -234,6 +330,17 @@ export class WorkflowThreadPool {
 
   hasThread(lineage: string): boolean {
     return this.threads.has(lineage)
+  }
+
+  scanProblems(
+    input: WorkflowProblemTaskInput,
+    reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>,
+    options?: { readonly signal?: AbortSignal; readonly slot?: string },
+  ): Promise<WorkflowProblems> {
+    if (typeof Worker === 'undefined') {
+      return Promise.resolve().then(() => scanWorkflowProblems(input, reads))
+    }
+    return this.threadFor(input.document.lineage).scanProblems(input, reads, options)
   }
 
   onReleaseLineage(listener: (lineage: string) => void): () => void {
