@@ -240,6 +240,10 @@ test('pointermove with buttons zero over a valid input commits once and ignores 
     }))
   }, to)
   await page.mouse.up()
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
 
   const links = Object.values((await activeDoc(page)).graphs['g0']!.links)
   expect(links).toHaveLength(1)
