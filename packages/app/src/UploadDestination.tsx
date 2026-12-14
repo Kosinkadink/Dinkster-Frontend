@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createUniqueId, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import type { DinksterConnection, MountLocations, MountSettings } from '@dinkster/client'
-import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductCheckbox as SharedCheckbox, ProductField as SharedField, ProductInlineProblem, ProductPanel, ProductPath, ProductButton, ProductSwitch, ProductTextInput as SharedTextInput } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductCheckbox as SharedCheckbox, ProductField as SharedField, ProductInlineProblem, ProductPanel, ProductPath, ProductButton, ProductSwitch, ProductTextInput as SharedTextInput } from '@dinkster/ui'
 import { ProductTextInput } from './ProductControls.js'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -9,6 +9,7 @@ import type { UploadDestinationChoice } from './upload-destination.js'
 import { pageLoadFailure } from './request-failure.js'
 import Pencil from 'lucide-solid/icons/pencil'
 import { useSignal } from './solid-adapter.js'
+import { engineMountLocationsRead, engineMountSettingsRead } from './engine-reads.js'
 
 export function UploadDestination(props: {
   readonly connection: Pick<DinksterConnection, 'fetchMountSettings' | 'fetchMountLocations' | 'onMountsChanged' | 'principalGeneration'>
@@ -33,24 +34,38 @@ export function UploadDestination(props: {
   const principal = createMemo(() => useSignal(props.connection.principalGeneration))
   const read = createMemo(() => {
     const connection = props.connection
-    const key = JSON.stringify(['upload-destination', principal()()])
+    principal()()
+    const baseSettings = engineMountSettingsRead(connection)
+    const baseLocations = engineMountLocationsRead(connection)
     return {
-      settings: retainedPageRead(connection, `${key}:settings`, async () => {
-        try { return await connection.fetchMountSettings() }
-        catch (cause) { throw pageLoadFailure(cause, message('folders.choiceFailed')) }
-      }),
-      locations: retainedPageRead(connection, `${key}:locations`, async () => {
-        try { return await connection.fetchMountLocations() }
-        catch (cause) { throw pageLoadFailure(cause, message('folders.choiceFailed')) }
-      }),
+      settings: Object.assign(
+        async () => {
+          try {
+            return await baseSettings()
+          } catch (cause) {
+            throw pageLoadFailure(cause, message('folders.choiceFailed'))
+          }
+        },
+        { retained: baseSettings.retained, versioned: true as const },
+      ),
+      locations: Object.assign(
+        async () => {
+          try {
+            return await baseLocations()
+          } catch (cause) {
+            throw pageLoadFailure(cause, message('folders.choiceFailed'))
+          }
+        },
+        { retained: baseLocations.retained, versioned: true as const },
+      ),
     }
   })
   createEffect(() => {
-    const connection = props.connection
     const request = read()
-    const load = () => { void page.load(request.settings); void paths.load(request.locations) }
-    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection, true); load() }))
-    untrack(load)
+    untrack(() => {
+      void page.load(request.settings)
+      void paths.load(request.locations)
+    })
   })
   const writable = () => {
     const known = settings()?.mounts.filter((mount) => mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError) ?? []

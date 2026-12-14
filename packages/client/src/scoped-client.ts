@@ -9,7 +9,7 @@
  */
 
 import type { Json, ScopedClient } from '@dinkster/core'
-import { RequestFailure, requestFetch, requestFailure } from './request-failure.js'
+import { fetchRequest, RequestFailure, requestFetch, requestFailure } from './request-failure.js'
 
 export interface ScopedClientConfig {
   /** HTTP base, no trailing slash. '' = same origin (dev proxy). */
@@ -171,7 +171,7 @@ async function readBoundedRemoteChoicesBody(response: Response): Promise<Uint8Ar
 }
 
 export function createScopedClient(config: ScopedClientConfig): RefreshableScopedClient {
-  const fetchFn = requestFetch(config.fetchFn ?? ((url: string, init?: RequestInit) => fetch(url, init)))
+  const fetchFn = config.fetchFn === undefined ? fetchRequest : requestFetch(config.fetchFn)
   const ttl = config.ttlMs ?? DEFAULT_TTL_MS
   const clock = config.clock ?? Date.now
   const sleep = config.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))

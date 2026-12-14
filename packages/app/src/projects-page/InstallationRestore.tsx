@@ -5,14 +5,12 @@ import {
   createPageLoad, ProductButton, ProductDialog, ProductPageLoad, ProductPanelMessage, ProductSelect, ProductTable, ProductTableNote,
 } from '@dinkster/ui'
 import { activeLocale } from '@dinkster/core'
-import { RequestFailure, requestFailure, requestFetch } from '@dinkster/client'
+import { fetchRequest, RequestFailure, requestFailure } from '@dinkster/client'
 import type { SetupJob } from '../setup-job.js'
 import { setupJobActive } from '../setup-job.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
 import { useSignal } from '../solid-adapter.js'
-
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
 export interface InstallationRefusal {
   readonly code: string
@@ -190,10 +188,6 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
     if ((!setupJobActive(job) && !(unresolved() && discoveryAttempts > 0)) || page.pending() || changing()) return
     const timer = setTimeout(() => { void refresh() }, 750)
     onCleanup(() => clearTimeout(timer))
-  })
-  onMount(() => {
-    globalThis.addEventListener('focus', refresh)
-    onCleanup(() => globalThis.removeEventListener('focus', refresh))
   })
   onCleanup(() => { disposed = true })
   void refresh()

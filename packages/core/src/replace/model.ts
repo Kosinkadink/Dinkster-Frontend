@@ -39,6 +39,15 @@ export type ReplacementPredicate =
   | { readonly kind: 'valuePresent'; readonly input: string }
   /** Stored value deep-equals `value` (absent key never matches). */
   | { readonly kind: 'valueEquals'; readonly input: string; readonly value: Json }
+  /** Some input `prefix + k` with `first <= k <= count` is not connected. */
+  | {
+      readonly kind: 'indexedInputUnconnected'
+      readonly prefix: string
+      readonly first: number
+      readonly countInput: string
+      readonly max: number
+      readonly defaultCount?: number
+    }
   | { readonly kind: 'not'; readonly of: ReplacementPredicate }
   | { readonly kind: 'all'; readonly of: readonly ReplacementPredicate[] }
   | { readonly kind: 'any'; readonly of: readonly ReplacementPredicate[] }
@@ -98,6 +107,16 @@ export type InputFamilyMapping =
     }
   /** Populate an ordered target family from ordinary static source inputs. */
   | { readonly kind: 'members'; readonly members: readonly InputFamilyMember[] }
+  /** Populate `count` numbered target members by copy from numbered source inputs. */
+  | {
+      readonly kind: 'indexed'
+      readonly memberPrefix: string
+      readonly memberFirst: number
+      readonly memberInput: string
+      readonly sourcePrefix: string
+      readonly sourceFirst: number
+      readonly count: number
+    }
   /**
    * One target member per item of the list stored in a static source input,
    * in list order. `member` names the template input that takes each item in
@@ -149,6 +168,18 @@ export interface IndexedInputChain {
   readonly capacity: number
 }
 
+export interface ReplacementNotice {
+  readonly when: ReplacementPredicate
+  readonly text: string
+  readonly inputs?: readonly string[]
+}
+
+export interface DiscardInputRange {
+  readonly prefix: string
+  readonly first: number
+  readonly last: number
+}
+
 export interface ReplacementCase {
   /** Guard; omitted means 'always'. First matching case wins. */
   readonly when?: ReplacementPredicate
@@ -156,10 +187,14 @@ export interface ReplacementCase {
   readonly warning?: string
   /** Discarded inputs explained by the warning; omitted means none. */
   readonly warningInputs?: readonly string[]
+  /** Conditional loss notices combined in list order when this case matches. */
+  readonly notices?: readonly ReplacementNotice[]
   /** Exact source pass-through outputs not produced by the target. */
   readonly joins?: readonly ReplacementJoin[]
   /** Source connections intentionally ignored by this case; still shown for review. */
   readonly discardInputs?: readonly string[]
+  /** Inclusive indexed ranges `prefix + first` .. `prefix + last` of discarded inputs. */
+  readonly discardInputRanges?: readonly DiscardInputRange[]
   /** Target node type. */
   readonly to: string
   /** Helper nodes keyed by case-local structural id. */
@@ -254,6 +289,17 @@ const isPredicate = (v: unknown): v is ReplacementPredicate => {
       return typeof v.output === 'string' && v.output.length > 0
     case 'valueEquals':
       return typeof v.input === 'string' && v.input.length > 0 && 'value' in v
+    case 'indexedInputUnconnected':
+      return (
+        (v.defaultCount === undefined
+          ? hasExactKeys(v, ['kind', 'prefix', 'first', 'countInput', 'max'])
+          : hasExactKeys(v, ['kind', 'prefix', 'first', 'countInput', 'max', 'defaultCount'])) &&
+        typeof v.prefix === 'string' && STRUCTURAL_ID.test(v.prefix) &&
+        typeof v.countInput === 'string' && v.countInput.length > 0 &&
+        typeof v.first === 'number' && Number.isInteger(v.first) && v.first >= 1 &&
+        typeof v.max === 'number' && Number.isInteger(v.max) && v.max >= v.first && v.max <= 10000 &&
+        (v.defaultCount === undefined || (typeof v.defaultCount === 'number' && Number.isInteger(v.defaultCount)))
+      )
     case 'not':
       return isPredicate(v.of)
     case 'all':
@@ -298,6 +344,36 @@ const isMapping = (v: unknown): v is MappingSource => {
 const STRUCTURAL_ID = /^[A-Za-z0-9_-]+$/
 const isDynamicPath = (value: string): boolean =>
   value.split('.').every((segment) => STRUCTURAL_ID.test(segment))
+
+export const expandInputFamilyMembers = (
+  mapping: Extract<InputFamilyMapping, { readonly kind: 'members' | 'indexed' }>,
+): readonly InputFamilyMember[] =>
+  mapping.kind === 'members'
+    ? mapping.members
+    : Array.from({ length: mapping.count }, (_, index) => ({
+        suffix: `${mapping.memberPrefix}${mapping.memberFirst + index}`,
+        inputs: {
+          [mapping.memberInput]: {
+            kind: 'copy' as const,
+            input: `${mapping.sourcePrefix}${mapping.sourceFirst + index}`,
+          },
+        },
+      }))
+
+export const expandDiscardInputs = (
+  candidate: Pick<ReplacementCase, 'discardInputs' | 'discardInputRanges'>,
+): readonly string[] => {
+  if (candidate.discardInputRanges === undefined || candidate.discardInputRanges.length === 0) {
+    return candidate.discardInputs ?? []
+  }
+  const expanded = [...(candidate.discardInputs ?? [])]
+  for (const range of candidate.discardInputRanges) {
+    for (let index = range.first; index <= range.last; index++) {
+      expanded.push(`${range.prefix}${index}`)
+    }
+  }
+  return expanded
+}
 
 const isInputFamilyMapping = (v: unknown): v is InputFamilyMapping => {
   if (!isObj(v)) return false
@@ -345,6 +421,18 @@ const isInputFamilyMapping = (v: unknown): v is InputFamilyMapping => {
     return (v.member === undefined ? hasExactKeys(v, ['kind', 'input']) : hasExactKeys(v, ['kind', 'input', 'member'])) &&
       typeof v.input === 'string' && STRUCTURAL_ID.test(v.input) &&
       (v.member === undefined || (typeof v.member === 'string' && STRUCTURAL_ID.test(v.member)))
+  }
+  if (v.kind === 'indexed') {
+    return (
+      hasExactKeys(v, ['kind', 'memberPrefix', 'memberFirst', 'memberInput', 'sourcePrefix', 'sourceFirst', 'count']) &&
+      typeof v.memberPrefix === 'string' && (v.memberPrefix === '' || STRUCTURAL_ID.test(v.memberPrefix)) &&
+      typeof v.memberFirst === 'number' && Number.isInteger(v.memberFirst) && v.memberFirst >= 0 &&
+      STRUCTURAL_ID.test(`${v.memberPrefix}${v.memberFirst}`) &&
+      typeof v.memberInput === 'string' && STRUCTURAL_ID.test(v.memberInput) &&
+      typeof v.sourcePrefix === 'string' && STRUCTURAL_ID.test(v.sourcePrefix) &&
+      typeof v.sourceFirst === 'number' && Number.isInteger(v.sourceFirst) && v.sourceFirst >= 0 &&
+      typeof v.count === 'number' && Number.isInteger(v.count) && v.count >= 1 && v.count <= 10000
+    )
   }
   return false
 }
@@ -448,9 +536,27 @@ const isIndexedInputChain = (v: unknown): v is IndexedInputChain =>
   v.minCount >= 2 && v.maxCount >= v.minCount && v.maxCount <= 1000 &&
   typeof v.capacity === 'number' && Number.isInteger(v.capacity) && v.capacity >= 2 && v.capacity <= 512
 
+const isDiscardInputRange = (v: unknown): v is DiscardInputRange =>
+  isObj(v) &&
+  hasExactKeys(v, ['prefix', 'first', 'last']) &&
+  typeof v.prefix === 'string' && STRUCTURAL_ID.test(v.prefix) &&
+  typeof v.first === 'number' && Number.isInteger(v.first) && v.first >= 0 &&
+  typeof v.last === 'number' && Number.isInteger(v.last) && v.last >= v.first && v.last - v.first <= 10000
+
+const isReplacementNotice = (v: unknown, discardedSet: ReadonlySet<string>): v is ReplacementNotice =>
+  isObj(v) &&
+  (v.inputs === undefined ? hasExactKeys(v, ['when', 'text']) : hasExactKeys(v, ['when', 'text', 'inputs'])) &&
+  isPredicate(v.when) &&
+  typeof v.text === 'string' && v.text.length > 0 &&
+  (v.inputs === undefined || (
+    Array.isArray(v.inputs) &&
+    v.inputs.every((id) => typeof id === 'string' && id.split('.').every((part) => STRUCTURAL_ID.test(part)) && discardedSet.has(id)) &&
+    new Set(v.inputs).size === v.inputs.length
+  ))
+
 const isCase = (v: unknown): v is ReplacementCase => {
   if (!isObj(v)) return false
-  const allowed = new Set(['when', 'warning', 'warningInputs', 'joins', 'discardInputs', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies', 'indexedInputs'])
+  const allowed = new Set(['when', 'warning', 'warningInputs', 'notices', 'joins', 'discardInputs', 'discardInputRanges', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies', 'indexedInputs'])
   if (Object.keys(v).some((key) => !allowed.has(key))) return false
   if (v.indexedInputs !== undefined && (
     !isIndexedInputChain(v.indexedInputs) ||
@@ -466,11 +572,22 @@ const isCase = (v: unknown): v is ReplacementCase => {
     v.discardInputs.every((id) => typeof id === 'string' && id.split('.').every((part) => STRUCTURAL_ID.test(part))) &&
     new Set(v.discardInputs).size === v.discardInputs.length
   )) return false
+  if (v.discardInputRanges !== undefined && !(
+    Array.isArray(v.discardInputRanges) && v.discardInputRanges.every(isDiscardInputRange)
+  )) return false
+  const allDiscards = expandDiscardInputs({
+    ...(v.discardInputs !== undefined ? { discardInputs: v.discardInputs as readonly string[] } : {}),
+    ...(v.discardInputRanges !== undefined ? { discardInputRanges: v.discardInputRanges as readonly DiscardInputRange[] } : {}),
+  })
+  const discardedSet = new Set(allDiscards)
+  if (discardedSet.size !== allDiscards.length) return false
   if (v.warningInputs !== undefined && !(
     Array.isArray(v.warningInputs) &&
-    v.warningInputs.every((id) => typeof id === 'string' &&
-      (v.discardInputs as readonly string[] | undefined)?.includes(id)) &&
+    v.warningInputs.every((id) => typeof id === 'string' && discardedSet.has(id)) &&
     new Set(v.warningInputs).size === v.warningInputs.length
+  )) return false
+  if (v.notices !== undefined && !(
+    Array.isArray(v.notices) && v.notices.every((notice) => isReplacementNotice(notice, discardedSet))
   )) return false
   if (
     v.nodes !== undefined &&
@@ -497,8 +614,7 @@ const isCase = (v: unknown): v is ReplacementCase => {
   if (v.inputs !== undefined && !(isObj(v.inputs) && Object.values(v.inputs).every(isMapping)))
     return false
   if (v.inputs !== undefined && Object.values(v.inputs as Readonly<Record<string, MappingSource>>).some(
-    (mapping) => (mapping.kind === 'copy' || mapping.kind === 'link') &&
-      (v.discardInputs as readonly string[] | undefined)?.includes(mapping.input),
+    (mapping) => (mapping.kind === 'copy' || mapping.kind === 'link') && discardedSet.has(mapping.input),
   )) return false
   if (
     v.inputFamilies !== undefined &&
@@ -506,7 +622,14 @@ const isCase = (v: unknown): v is ReplacementCase => {
       isObj(v.inputFamilies) &&
       Object.entries(v.inputFamilies).every(
         ([family, mapping]) =>
-          isFamilyAddress(family, localIds, helpersEnabled) && isInputFamilyMapping(mapping),
+          isFamilyAddress(family, localIds, helpersEnabled) &&
+          isInputFamilyMapping(mapping) &&
+          ((mapping.kind !== 'members' && mapping.kind !== 'indexed') ||
+            !expandInputFamilyMembers(mapping).some((member) =>
+              Object.values(member.inputs).some(
+                (source) => (source.kind === 'copy' || source.kind === 'link') && discardedSet.has(source.input),
+              ),
+            )),
       )
     )
   )

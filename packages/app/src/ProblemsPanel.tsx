@@ -8,7 +8,9 @@ import type { LucideIcon } from 'lucide-solid'
 import { asNodeId, canonicalJson, diag, diagnosticBlocksExecution, documentResolver, messageName, messageParts, subgraphDefIdOf, tNames, type Diagnostic, type ImportedNodePackResolution, type MessageName, type NodeSchema } from '@dinkster/core'
 import { problemBoxLineKey, problemBoxLines } from './problem-box.js'
 import { problemFields } from './problem-fields.js'
+import { WORKFLOW_PRIORITY_READERS } from './workflow-thread.js'
 import { sameExecutionDocument, WorkflowViewWorker } from './workflow-view-worker.js'
+import { usedSchemasForMap } from './workflow-worker-snapshot.js'
 import { problemBoxViewLines } from './NodeProblemBox.js'
 import { PackInstallError, RequestFailure, type CompatSkip, type PackInferenceUnavailable, type PackInstallPlan, type PackPreparationProgress } from '@dinkster/client'
 import { currentGraphId, diagnosticFocusTarget, isReadOnlyTab, viewInstancePath, type AppState, type DiagnosticFocusRequest, type ProjectNeedsReview, type ProjectPackInstallationReview } from './app-state.js'
@@ -288,7 +290,14 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       actions: entry.data?.['checking'] === true ? [] : [{ id: 'check-project-needs', label: message('problemFix.checkAgain'), icon: RotateCw }],
     })),
   }]
+  const [documentTick, setDocumentTick] = createSignal(0)
+  createEffect(() => {
+    const tab = tabs().find((candidate) => candidate.id === activeTabId())
+    const unsub = tab?.store.document?.subscribe(() => setDocumentTick((tick) => tick + 1))
+    if (unsub !== undefined) onCleanup(unsub)
+  })
   const groups = createMemo(() => {
+    documentTick()
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) return []
     const categories = new Map<string | undefined, Diagnostic[]>()
@@ -324,16 +333,23 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     return group === undefined || line === undefined ? undefined : { key: group.key, lineKey: problemBoxLineKey(line) }
   })
   const [fieldTick, setFieldTick] = createSignal(0)
-  const fieldWorker = new WorkflowViewWorker(() => new Worker(new URL('./problem-fields-worker-entry.ts', import.meta.url), { type: 'module' }),
-    problemFields, () => setFieldTick((tick) => tick + 1), { executionOnly: true })
+  const fieldWorker = new WorkflowViewWorker(undefined,
+    problemFields, () => setFieldTick((tick) => tick + 1), {
+      executionOnly: true,
+      ...(props.app.workflowThreads === undefined ? {} : {
+        thread: { pool: props.app.workflowThreads, kind: 'problemFields', priority: WORKFLOW_PRIORITY_READERS },
+      }),
+    })
   onCleanup(() => fieldWorker.dispose())
   const emptySchemas = new Map<string, NodeSchema>()
   const fields = createMemo(() => {
+    documentTick()
     fieldTick()
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) { fieldWorker.dispose(); return undefined }
     const registry = props.app.registryForTab(tab)
-    const input = { document: tab.store.doc, schemas: registry?.schemas ?? emptySchemas,
+    const input = { document: tab.store.doc, schemas: usedSchemasForMap(tab.store.doc, registry?.schemas ?? emptySchemas, props.app.virtualNodeSchemas?.()),
+      authoritativeSchemas: registry !== undefined,
       typeAcceptance: registry?.resolve.typeAcceptance?.(), groups: groups().map(({ members: _members, ...group }) => ({
         ...group,
         lines: group.lines.map((line) => {
@@ -347,6 +363,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     return snapshot
   })
   const blocks = createMemo(() => {
+    documentTick()
     modelDownloadsChanged()
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) return []

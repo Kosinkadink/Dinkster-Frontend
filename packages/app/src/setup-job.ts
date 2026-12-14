@@ -1,10 +1,8 @@
 import { createEffect, createSignal, onCleanup } from 'solid-js'
 import { createPageLoad } from '@dinkster/ui'
-import { RequestFailure, requestFetch, requestFailure } from '@dinkster/client'
+import { fetchRequest, RequestFailure, requestFailure } from '@dinkster/client'
 import { t } from '@dinkster/core'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
-
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
 export interface SetupProblem {
   readonly code: string

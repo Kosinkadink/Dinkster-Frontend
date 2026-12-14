@@ -315,7 +315,8 @@ const nodeReplace: CommandDefinition = {
             return [err('replace.stale', `node.replace: target schema for '${guard.nodeId}' changed since planning`)]
           let hash = schemaHashes.get(schema)
           if (hash === undefined) {
-            hash = fnv1a64(canonicalJson(schema))
+            const { replacements: _replacements, importRules: _importRules, ...targetSurface } = schema
+            hash = fnv1a64(canonicalJson(targetSurface))
             schemaHashes.set(schema, hash)
           }
           if (hash !== guard.schemaHash)

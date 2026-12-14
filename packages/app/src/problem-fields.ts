@@ -11,6 +11,7 @@ import { listInputActions, type ListInputRepair } from './list-input-repairs.js'
 export interface ProblemFieldsInput {
   readonly document: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly authoritativeSchemas?: boolean
   readonly typeAcceptance?: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
   readonly groups: readonly NodeProblemGroup[]
 }

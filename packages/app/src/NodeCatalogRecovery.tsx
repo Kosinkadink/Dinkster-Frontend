@@ -7,6 +7,8 @@ import type { AppState, Backend } from './app-state.js'
 import { activeProjectId } from './projects.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
+import { invalidateProjectsStore } from './data-invalidation.js'
+import { engineProjectRead } from './engine-reads.js'
 
 export function NodeCatalogRecovery(props: {
   readonly app: AppState
@@ -39,14 +41,16 @@ export function NodeCatalogRecovery(props: {
     setBusy(true)
     setError(undefined)
     try {
-      const project = await props.backend.connection.getProject(projectId, controller.signal)
+      const project = await engineProjectRead(props.backend.connection, projectId)()
       if (!current()) return
       try {
         await props.backend.connection.enableAllInstalledProjectPacks(projectId, project.revision, controller.signal)
+        invalidateProjectsStore(props.backend.connection, projectId)
       } catch (cause) {
         if (!(cause instanceof ProjectRevisionConflictError)) throw cause
         if (!current()) return
-        await props.backend.connection.getProject(projectId, controller.signal)
+        invalidateProjectsStore(props.backend.connection, projectId)
+        await engineProjectRead(props.backend.connection, projectId)()
         await page.load(read)
         if (current()) setError(message('catalog.projectChanged'))
         return

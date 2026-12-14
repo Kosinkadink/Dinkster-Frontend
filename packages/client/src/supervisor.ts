@@ -19,7 +19,7 @@
  * grows additively, so unknown fields pass through unread.
  */
 import type { FetchLike } from './connection-contract.js'
-import { requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
+import { fetchRequest, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
 
 export type SupervisorState = 'starting' | 'ready' | 'failed' | 'stopped'
 export type LibraryPause = 'updating' | 'moving'
@@ -49,8 +49,19 @@ export interface SupervisorStatus {
    * the installation whose engine is open, if any.
    */
   readonly role?: 'home'
+  readonly homeId?: string
   readonly installations?: number
-  readonly open?: { readonly root: string; readonly engine: string }
+  readonly installationFrontend?: string
+  readonly openFolder?: boolean
+  readonly projectsFolder?: string
+  readonly updating?: boolean
+  readonly frontendBuild?: string
+  readonly open?: {
+    readonly root: string
+    readonly engine: string
+    readonly name?: string
+    readonly installationId?: string
+  }
 }
 
 /** The always-on process answers and no installation's engine is open. */
@@ -96,7 +107,13 @@ export const parseSupervisorStatus = (raw: unknown): SupervisorStatus | undefine
     engine?: unknown
     progress?: unknown
     role?: unknown
+    homeId?: unknown
     installations?: unknown
+    installationFrontend?: unknown
+    openFolder?: unknown
+    projectsFolder?: unknown
+    updating?: unknown
+    frontendBuild?: unknown
     open?: unknown
   }
   if (typeof s.protocol !== 'number') return undefined
@@ -113,7 +130,7 @@ export const parseSupervisorStatus = (raw: unknown): SupervisorStatus | undefine
       : undefined
   const progress = parseProgress(s.progress)
   const reason = s.reason as { code?: unknown; detail?: unknown } | null | undefined
-  const open = s.open as { root?: unknown; engine?: unknown } | null | undefined
+  const open = s.open as { root?: unknown; engine?: unknown; name?: unknown; installationId?: unknown } | null | undefined
   return {
     protocol: s.protocol,
     state: s.state as SupervisorState,
@@ -126,27 +143,38 @@ export const parseSupervisorStatus = (raw: unknown): SupervisorStatus | undefine
     ...(engine !== undefined ? { engine } : {}),
     ...(progress !== undefined ? { progress } : {}),
     ...(s.role === 'home' ? { role: 'home' as const } : {}),
+    ...(typeof s.homeId === 'string' ? { homeId: s.homeId } : {}),
     ...(typeof s.installations === 'number' ? { installations: s.installations } : {}),
+    ...(typeof s.installationFrontend === 'string' ? { installationFrontend: s.installationFrontend } : {}),
+    ...(typeof s.openFolder === 'boolean' ? { openFolder: s.openFolder } : {}),
+    ...(typeof s.projectsFolder === 'string' ? { projectsFolder: s.projectsFolder } : {}),
+    ...(typeof s.updating === 'boolean' ? { updating: s.updating } : {}),
+    ...(typeof s.frontendBuild === 'string' ? { frontendBuild: s.frontendBuild } : {}),
     ...(typeof open === 'object' && open !== null && typeof open.root === 'string' && typeof open.engine === 'string'
-      ? { open: { root: open.root, engine: open.engine } }
+      ? {
+          open: {
+            root: open.root,
+            engine: open.engine,
+            ...(typeof open.name === 'string' ? { name: open.name } : {}),
+            ...(typeof open.installationId === 'string' ? { installationId: open.installationId } : {}),
+          },
+        }
       : {}),
   }
 }
 
+export function classifySupervisorBody(raw: unknown): SupervisorProbe {
+  const status = parseSupervisorStatus(raw)
+  // A 200 whose body is not a supervisor status is some OTHER responder
+  // (SPA fallback, unrelated service): conclusively not a supervisor.
+  return status ? { kind: 'status', status } : { kind: 'absent' }
+}
+
 /**
- * GET /supervisor/status. Never throws: every failure mode maps into the
- * probe union so a poll loop is a plain switch.
+ * Classify a supervisor status response or transport error into the trichotomous
+ * probe outcome without issuing HTTP requests directly.
  */
-export async function probeSupervisorStatus(
-  baseUrl: string,
-  fetchFn: FetchLike = (url, init) => fetch(url, init),
-): Promise<SupervisorProbe> {
-  let res: Response
-  try {
-    res = await requestFetch(fetchFn)(`${baseUrl}/supervisor/status`)
-  } catch (e) {
-    return { kind: 'unreachable', error: requestFailureReason(e) ?? 'The engine status could not be loaded.' }
-  }
+export async function classifySupervisorResponse(res: Response): Promise<SupervisorProbe> {
   // Only a conclusive miss reads as "no supervisor": 404/410 (standalone
   // dinkster-serve). A 5xx/auth failure is a supervisor that could not answer -
   // treating it as absence would stop the poll loop for good on a transient
@@ -156,13 +184,14 @@ export async function probeSupervisorStatus(
     return { kind: 'unreachable', error: requestFailureReason(await requestFailure(res)) ?? 'The engine status could not be loaded.' }
   }
   try {
-    const status = parseSupervisorStatus(await res.json())
-    // A 200 whose body is not a supervisor status is some OTHER responder
-    // (SPA fallback, unrelated service): conclusively not a supervisor.
-    return status ? { kind: 'status', status } : { kind: 'absent' }
+    return classifySupervisorBody(await res.json())
   } catch {
     return { kind: 'absent' }
   }
+}
+
+export function classifySupervisorError(error: unknown): SupervisorProbe {
+  return { kind: 'unreachable', error: requestFailureReason(error) ?? 'The engine status could not be loaded.' }
 }
 
 /**
@@ -171,7 +200,7 @@ export async function probeSupervisorStatus(
  */
 export async function restartSupervisorEngine(
   baseUrl: string,
-  fetchFn: FetchLike = (url, init) => fetch(url, init),
+  fetchFn: FetchLike = fetchRequest,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const res = await requestFetch(fetchFn)(`${baseUrl}/supervisor/engine/restart`, { method: 'POST' })
@@ -195,7 +224,7 @@ export async function restartSupervisorEngine(
 /** Read the open installation's real engine log; never substitute status or client logs. */
 export async function fetchSupervisorEngineLog(
   baseUrl: string,
-  fetchFn: FetchLike = (url, init) => fetch(url, init),
+  fetchFn: FetchLike = fetchRequest,
 ): Promise<
   | { readonly ok: true; readonly available: boolean; readonly text: string; readonly truncated: boolean }
   | { readonly ok: false; readonly error: string }

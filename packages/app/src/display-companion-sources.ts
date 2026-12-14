@@ -15,6 +15,7 @@ export interface DisplayCompanionInput {
   readonly def: GraphDef | undefined
   readonly instancePath: readonly string[] | undefined
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly authoritativeSchemas?: boolean
   /** Undefined for in-place frames, whose sources do not use outer scene rows. */
   readonly automaticValues: ReadonlyMap<string, ReadonlyMap<string, Json>> | undefined
   readonly mirrorPreviews?: boolean

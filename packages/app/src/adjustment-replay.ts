@@ -1,7 +1,7 @@
 import {
   boundaryItems, buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, elaborateInterface,
   elabInputsOf, elabOutputsOf, isPortEndpoint, jsonSameValue, occurrenceDynamicView, replayHistoryOps,
-  resolveOccurrenceLinkEndpoint, type GraphDef, type HistorySnapshot, type Json, type JsonObject, type NodeSchema,
+  resolveOccurrenceLinkEndpoint, type GraphDef, type HistorySnapshot, type HistorySnapshotRecord, type Json, type JsonObject, type NodeSchema,
   type LinkEndpoint, type NodeId, type PatchOp, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 import type { Adjustment, AdjustmentNotice, AdjustmentNoticeState } from './app-state.js'
@@ -12,6 +12,7 @@ export interface AdjustmentNoticeInput {
   readonly notice: AdjustmentNotice
   readonly revision: number
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly authoritativeSchemas?: boolean
   readonly editorRoles: ReadonlyMap<string, NodeSchema>
   readonly schemasAvailable: boolean
   readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
@@ -93,20 +94,43 @@ export const adjustmentKeys = (op: PatchOp, kind: Adjustment['kind']): readonly 
   return opNodeKeys(op)
 }
 
+interface CachedNoticeRecords {
+  readonly inverseTemplate: readonly { readonly op: PatchOp; readonly keys: readonly string[] }[]
+  readonly recorded: readonly PatchOp[]
+  readonly matchesRecord: WeakMap<HistorySnapshotRecord, boolean>
+}
+const cachedNoticeRecords = new WeakMap<AdjustmentNotice, CachedNoticeRecords>()
+
+function prepareNoticeRecords(notice: AdjustmentNotice): CachedNoticeRecords {
+  const existing = cachedNoticeRecords.get(notice)
+  if (existing !== undefined) return existing
+  const split = (ops: readonly PatchOp[], index: number) => notice.recordKinds[index] === 'removedChoice' ? splitDynamicOps(ops) : ops
+  const inverseTemplate = notice.records.map((record, index) => split(record.inverse, index).map((op) => ({ op,
+    keys: adjustmentKeys(op, notice.recordKinds[index]!).map((key) => notice.recordKinds[index] === 'numberOutsideLimits' ? `${index}:${key}` : key),
+  }))).reverse().flat()
+  const recorded = notice.records.flatMap((record, index) =>
+    [...record.forward, ...record.inverse, ...split(record.forward, index), ...split(record.inverse, index)])
+  const prepared: CachedNoticeRecords = { inverseTemplate, recorded, matchesRecord: new WeakMap() }
+  cachedNoticeRecords.set(notice, prepared)
+  return prepared
+}
+
 /** Replay only recorded changes, preserving later personal edits and refusing foreign edits. */
 export function adjustmentUndoReplay(document: WorkflowDocument, history: HistorySnapshot, notice: AdjustmentNotice):
   { readonly ops: readonly PatchOp[]; readonly kept: number; readonly restored: WorkflowDocument } | undefined {
-  const split = (ops: readonly PatchOp[], index: number) => notice.recordKinds[index] === 'removedChoice' ? splitDynamicOps(ops) : ops
-  const inverse = notice.records.map((record, index) => split(record.inverse, index).map((op) => ({ op,
-    keys: adjustmentKeys(op, notice.recordKinds[index]!).map((key) => notice.recordKinds[index] === 'numberOutsideLimits' ? `${index}:${key}` : key),
-  }))).reverse().flat()
+  const prepared = prepareNoticeRecords(notice)
+  const inverse = [...prepared.inverseTemplate]
   // Compare whole forward records: a user's edit can equal a later correction's inverse.
-  const numericOwn = history.undo.filter((record) => !notice.records.some((candidate) =>
-    jsonSameValue(record.forward as unknown as Json, candidate.forward as unknown as Json)))
-    .flatMap((record) => record.forward)
-  const recorded = notice.records.flatMap((record, index) =>
-    [...record.forward, ...record.inverse, ...split(record.forward, index), ...split(record.inverse, index)])
-  const own = numericOwn.filter((op) => !recorded.some((candidate) => jsonSameValue(op as unknown as Json, candidate as unknown as Json)))
+  const isNoticeRecord = (record: HistorySnapshotRecord): boolean => {
+    const cached = prepared.matchesRecord.get(record)
+    if (cached !== undefined) return cached
+    const matched = notice.records.some((candidate) =>
+      record.forward === candidate.forward || jsonSameValue(record.forward as unknown as Json, candidate.forward as unknown as Json))
+    prepared.matchesRecord.set(record, matched)
+    return matched
+  }
+  const numericOwn = history.undo.filter((record) => !isNoticeRecord(record)).flatMap((record) => record.forward)
+  const own = numericOwn.filter((op) => !prepared.recorded.some((candidate) => jsonSameValue(op as unknown as Json, candidate as unknown as Json)))
   const kept = new Set<string>()
   for (;;) {
     const ops = inverse.filter((entry) => !entry.keys.some((key) => kept.has(key))).map((entry) => entry.op)

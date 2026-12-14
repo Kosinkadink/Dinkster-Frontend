@@ -6,6 +6,7 @@ import { createPageLoad, retainedPageRead, invalidatePageReads, ProductPageLoad,
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
+import { invalidateProjectsStore } from './data-invalidation.js'
 
 type AccountProjectConnection = Pick<DinksterConnection, 'getProject' | 'accountStatus' | 'accountProjects' | 'setProjectAccountLink' | 'principalGeneration'>
 
@@ -75,6 +76,7 @@ export function ProjectAccountLink(props: {
     const connection = props.connection
     setSaving(true)
     setError(false)
+    invalidateProjectsStore(connection, record.id)
     invalidatePageReads(connection)
     try {
       const current = await connection.getProject(record.id, controller.signal)
@@ -85,6 +87,7 @@ export function ProjectAccountLink(props: {
         throw new Error('Project changed')
       }
       const saved = await connection.setProjectAccountLink(record.id, accountProject, record.revision, controller.signal)
+      invalidateProjectsStore(connection, record.id)
       invalidatePageReads(connection)
       if (!controller.signal.aborted) props.onSaved(saved)
     } catch {

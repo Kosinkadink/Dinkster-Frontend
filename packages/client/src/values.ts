@@ -23,7 +23,7 @@
 
 import { parseAssetTypeId } from '@dinkster/core'
 import type { FetchLike } from './connection-contract.js'
-import { RequestFailure, requestFetch, requestFailureReason } from './request-failure.js'
+import { fetchRequest, RequestFailure, requestFetch, requestFailureReason } from './request-failure.js'
 import { parseResultAssetOffer, type ResultAssetOffer } from './result-asset-offer.js'
 
 // ---------------------------------------------------------------------------
@@ -386,7 +386,7 @@ export class DinksterValuesClient {
   constructor(opts: { baseUrl: string; clientId: string; fetchFn?: FetchLike; lifetime?: AbortSignal }) {
     this.baseUrl = opts.baseUrl
     this.clientId = opts.clientId
-    this.fetchFn = requestFetch(opts.fetchFn ?? ((url, init) => fetch(url, init)))
+    this.fetchFn = opts.fetchFn === undefined ? fetchRequest : requestFetch(opts.fetchFn)
     this.lifetime = opts.lifetime
   }
 

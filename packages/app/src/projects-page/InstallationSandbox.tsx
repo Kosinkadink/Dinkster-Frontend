@@ -7,14 +7,12 @@ import {
   ProductField, ProductList, ProductListRow, ProductNotice, ProductPageLoad, ProductPageRefreshProblem, ProductPanel,
   ProductProjectSection, ProductSwitch, ProductTable, ProductTextInput, ProductToast,
 } from '@dinkster/ui'
-import { requestFailure, requestFetch } from '@dinkster/client'
+import { fetchRequest, requestFailure } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { SandboxRemediation, sandboxRemediationCommands } from '../SandboxRemediation.js'
 import Globe from 'lucide-solid/icons/globe'
 import Trash2 from 'lucide-solid/icons/trash-2'
-
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
 interface Address {
   readonly address: string

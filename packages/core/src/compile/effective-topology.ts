@@ -10,6 +10,8 @@ import {
   type BoundaryRouteLeg,
   type ExtData,
   type GraphDef,
+  type LinkData,
+  type NamedNetData,
   type OccurrenceLinkEndpoint,
   type ParentDeliveryIdentity,
   type WorkflowDocument,
@@ -38,6 +40,7 @@ import { documentNodeResolver } from './compile.js'
 import { occurrenceDynamicView } from './occurrence-view.js'
 import { boundaryOutputCandidates, innerConstructAddress, matchBoundaryItem } from './crossing.js'
 import { boundaryItems } from '../format/document.js'
+import { oncePerGraph } from '../once-per-graph.js'
 
 /** The stop wire is owned by one use of the body, never its shared definition. */
 export function regionUntilSource(document: WorkflowDocument, owner: OccurrenceRef): LinkEndpoint | undefined {
@@ -382,6 +385,29 @@ function projectedEndpoints(
   return out
 }
 
+interface NodeDeliveries {
+  readonly links: LinkData[]
+  readonly sinks: (readonly [NamedNetData, PortRef])[]
+}
+
+/** The links and net sinks that start or end at each node's ports, in graph order. */
+const deliveriesByNode = oncePerGraph((graph: GraphDef) => {
+  const byNode = new Map<string, NodeDeliveries>()
+  const of = (node: string): NodeDeliveries => {
+    let entry = byNode.get(node)
+    if (entry === undefined) byNode.set(node, entry = { links: [], sinks: [] })
+    return entry
+  }
+  for (const link of Object.values(graph.links)) {
+    const nodes = new Set([link.from, link.to].flatMap((end) => isPortEndpoint(end) ? [end.node] : []))
+    for (const node of nodes) of(node).links.push(link)
+  }
+  for (const net of Object.values(graph.nets)) for (const sink of net.sinks) {
+    for (const node of new Set([net.source.node, sink.node])) of(node).sinks.push([net, sink])
+  }
+  return byNode
+}, (byNode) => (node: string): NodeDeliveries | undefined => byNode.get(node))
+
 function buildEffectiveOccurrenceTopology(
   document: WorkflowDocument,
   resolver: SchemaResolver,
@@ -463,7 +489,9 @@ function buildEffectiveOccurrenceTopology(
     }
   }
   if (at.parentPath.length === 0) {
-    for (const link of Object.values(at.parentGraph.links)) {
+    // Only a wire at the subgraph node's own ports projects into its body.
+    const own = deliveriesByNode(at.parentGraph)(owner.node)
+    for (const link of own?.links ?? []) {
       const from = resolved(at.parentGraph.id, at.parentPath, link.from, { kind: 'parent', endpoint: link.from })
       const to = resolved(at.parentGraph.id, at.parentPath, link.to, { kind: 'parent', endpoint: link.to })
       project(
@@ -472,7 +500,7 @@ function buildEffectiveOccurrenceTopology(
         from, to, [],
       )
     }
-    for (const net of Object.values(at.parentGraph.nets)) for (const sink of net.sinks) {
+    for (const [net, sink] of own?.sinks ?? []) {
       const from = resolved(at.parentGraph.id, at.parentPath, net.source, { kind: 'parent', endpoint: net.source })
       const to = resolved(at.parentGraph.id, at.parentPath, sink, { kind: 'parent', endpoint: sink })
       project(

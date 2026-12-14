@@ -746,6 +746,53 @@ describe('addBackend / removeBackend', () => {
     setLocale('en')
   })
 
+  it('keeps the localized schema registry in place when a schema refresh returns an unchanged registry', async () => {
+    const digest = (character: string): string => `sha256:${character.repeat(64)}`
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/nodes')) return new Response(JSON.stringify({
+        schemaVersion: 1,
+        dinkster: { version: 'locale-test', schemaWire: 2 },
+        packs: { demo: { displayName: 'Demo', locales: { en: digest('a') } } },
+        nodes: {
+          'demo.localized': {
+            schemaVersion: 2,
+            displayName: 'RAW pack node',
+            pack: 'demo',
+            body: [],
+          },
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json', ETag: '"locale-etag-1"' } })
+      return new Response(JSON.stringify({
+        nodes: { 'demo.localized': { displayName: 'English pack node' } },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    setLocale('en')
+    const backend = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
+    if (backend?.protocol !== 'dinkster') throw new Error('native backend rejected')
+
+    app.setTabTarget(app.activeTab()!.id, backend.id)
+    await app.refreshBackendSchemas(backend)
+    await vi.waitFor(() => expect(backend.registry.get()?.resolve('demo.localized')?.displayName)
+      .toBe('English pack node'))
+
+    const initialLocalized = backend.registry.get()
+    const seenDisplayNames: (string | undefined)[] = []
+    const unsubscribe = backend.registry.subscribe((next) => {
+      seenDisplayNames.push(next?.resolve('demo.localized')?.displayName)
+    })
+    const scanSpy = vi.spyOn(app, 'scanTabProblemFixes')
+    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(backend.connection.currentRegistry!)
+
+    await app.refreshBackendSchemas(backend)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    unsubscribe()
+
+    expect(seenDisplayNames).toEqual([])
+    expect(backend.registry.get()).toBe(initialLocalized)
+    expect(scanSpy).not.toHaveBeenCalled()
+  })
+
 
 
   it('loads workers only for placement-capable schemas and rejects stale catalog responses', async () => {

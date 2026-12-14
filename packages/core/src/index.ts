@@ -1,5 +1,6 @@
 export * from './ids.js'
 export * from './work-counts.js'
+export * from './wire-groups.js'
 export { predictAllocatedId } from './commands/alloc.js'
 export * from './occurrences.js'
 export * from './reactive/signal.js'
