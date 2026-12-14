@@ -7351,6 +7351,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const continuesFrozenView = tab.replacesFrozenTabId !== undefined && !transferredFrozenViews.has(tab.id) &&
         sceneKey === `${tab.replacesFrozenTabId}:${graphId}`
       if (sceneViewportOwner?.tabId !== tab.id || sceneViewportOwner.graphId !== graphId) {
+        // Only the first visit inherits the frozen view, even if its scene is still pending when it is left.
+        const previousTab = tabs().find((candidate) => candidate.id === sceneViewportOwner?.tabId)
+        if (previousTab?.replacesFrozenTabId !== undefined) transferredFrozenViews.add(previousTab.id)
         flushViewport()
         sceneViewportOwner = { tabId: tab.id, graphId }
         const saved = props.app.graphViewport(tab.id, graphId)
