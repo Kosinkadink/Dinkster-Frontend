@@ -3168,7 +3168,10 @@ function mergePersistedTabs(
   };
 }
 
-function loadPersistedTabStates(storageKey = scopedStorageKey): {
+function loadPersistedTabStates(
+  storageKey = scopedStorageKey,
+  explicitStorage?: RecoveryStorage,
+): {
   readonly states: readonly PersistedTabs[];
   readonly candidates: readonly {
     readonly key: string;
@@ -3180,7 +3183,7 @@ function loadPersistedTabStates(storageKey = scopedStorageKey): {
   const candidates: { key: string; raw: string }[] = [];
   const documentCandidates: PersistedDocumentCandidate[] = [];
   try {
-    const storage = recoveryStorage(storageKey(TABS_KEY));
+    const storage = explicitStorage ?? recoveryStorage(storageKey(TABS_KEY));
     if (!storage) return { states, candidates, documentCandidates };
     const canonical = parsePersistedTabs(storage.getItem(storageKey(TABS_KEY)));
     if (canonical) states.push(canonical);
@@ -3214,9 +3217,11 @@ function loadPersistedTabStates(storageKey = scopedStorageKey): {
 export function projectUnsavedWorkflowCount(
   projectId: string,
   personId: string,
+  explicitStorage?: RecoveryStorage,
 ): number {
-  const recovery = loadPersistedTabStates((key) =>
-    scopedStorageKey(key, { projectId, personId }),
+  const recovery = loadPersistedTabStates(
+    (key) => scopedStorageKey(key, { projectId, personId }),
+    explicitStorage,
   );
   const persisted = mergePersistedTabs(
     recovery.states,

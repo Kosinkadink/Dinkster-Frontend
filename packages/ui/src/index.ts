@@ -57,3 +57,4 @@ export * from "./tooltip-controller.js";
 export * from "./tooltip.js";
 export * from "./tab-scroll.js";
 export * from "./dock-tabs.js";
+export * from "./virtual-list.js";

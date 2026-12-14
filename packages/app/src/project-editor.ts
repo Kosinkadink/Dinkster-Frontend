@@ -1,7 +1,7 @@
-import { asConnectionId } from '@dinkster/core'
-import { DinksterConnection } from '@dinkster/client'
+import type { DinksterConnection } from '@dinkster/client'
 import { AppState } from './app-state.js'
 import { DEFAULT_PROJECT_ID, initializeProjectScope, migrateBrowserProjects, scopedStorageKey } from './projects.js'
+import { sharedShellSession } from './shell-session.js'
 import { prepareRecoveryStorage } from './workflow-recovery-storage.js'
 
 export async function createAppState(): Promise<AppState> {
@@ -11,14 +11,17 @@ export async function createAppState(): Promise<AppState> {
   return new AppState()
 }
 
-export async function recoverBrowserProjectId(projectId: string): Promise<string> {
-  const connection = new DinksterConnection({ id: asConnectionId('project-opening'), baseUrl: '', clientId: 'project-opening' })
+export async function recoverBrowserProjectId(
+  projectId: string,
+  connection: DinksterConnection = sharedShellSession().connection,
+): Promise<string> {
   const retired = await migrateBrowserProjects(connection)
   return retired.includes(projectId) ? DEFAULT_PROJECT_ID : projectId
 }
 
-export async function currentProjectPerson(): Promise<string> {
-  const connection = new DinksterConnection({ id: asConnectionId('project-opening'), baseUrl: '', clientId: 'project-opening' })
+export async function currentProjectPerson(
+  connection: DinksterConnection = sharedShellSession().connection,
+): Promise<string> {
   const principal = (await connection.fetchPrincipals()).find((candidate) => candidate.self)
   if (principal === undefined) throw new Error('The current person could not be identified')
   return principal.principalId

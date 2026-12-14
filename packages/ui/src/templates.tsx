@@ -15,6 +15,7 @@ import type { createPageLoad } from './page-load.js'
 import { ProductPanelMessage } from './messages.js'
 import { ProductScrollbar } from './scroll.js'
 import { ProductImage } from './image.js'
+import { createVirtualWindow } from './virtual-list.js'
 
 /** One template on the Templates page. */
 export interface ProductTemplateEntry {
@@ -99,7 +100,30 @@ export function ProductTemplateTiles(props: {
   onOpen: (id: string) => void
   drawing: (entry: ProductTemplateEntry) => JSX.Element
 }) {
-  let list!: HTMLUListElement
+  let list: HTMLUListElement | undefined
+  const [listRef, setListRef] = createSignal<HTMLUListElement>()
+  const [columns, setColumns] = createSignal(3)
+  const measureColumns = () => {
+    if (!list) return 1
+    const tiles = [...list.querySelectorAll<HTMLElement>('[role="option"]')]
+    const top = tiles[0]?.offsetTop
+    const detected = Math.max(
+      1,
+      tiles.filter((tile) => tile.offsetTop === top).length,
+    )
+    setColumns(detected)
+    return detected
+  }
+  const windowSlice = createVirtualWindow({
+    count: () => props.templates.length,
+    scrollElement: listRef,
+    rowHeight: 220,
+    columns,
+    overscanRows: 4,
+    threshold: 64,
+    pinnedIndex: () =>
+      props.templates.findIndex((template) => template.id === props.selected),
+  })
   const move = (event: KeyboardEvent) => {
     const templates = props.templates
     const index = templates.findIndex(
@@ -110,21 +134,16 @@ export function ProductTemplateTiles(props: {
       props.onOpen(templates[index].id)
       return
     }
-    const tiles = [...list.querySelectorAll<HTMLElement>('[role="option"]')]
-    const top = tiles[0]?.offsetTop
-    const columns = Math.max(
-      1,
-      tiles.filter((tile) => tile.offsetTop === top).length,
-    )
+    const cols = measureColumns()
     const next =
       event.key === 'ArrowRight'
         ? index + 1
         : event.key === 'ArrowLeft'
           ? index - 1
           : event.key === 'ArrowDown'
-            ? index + columns
+            ? index + cols
             : event.key === 'ArrowUp'
-              ? index - columns
+              ? index - cols
               : event.key === 'Home'
                 ? 0
                 : event.key === 'End'
@@ -132,10 +151,15 @@ export function ProductTemplateTiles(props: {
                   : undefined
     if (next === undefined) return
     event.preventDefault()
-    const target = templates[Math.min(templates.length - 1, Math.max(0, next))]
+    const targetIndex = Math.min(templates.length - 1, Math.max(0, next))
+    const target = templates[targetIndex]
     if (!target) return
     props.onSelect(target.id)
-    tiles[templates.indexOf(target)]?.focus()
+    queueMicrotask(() => {
+      list
+        ?.querySelector<HTMLElement>(`[data-template-index="${targetIndex}"]`)
+        ?.focus()
+    })
   }
   const focusable = (id: string, index: number) =>
     props.templates.some((template) => template.id === props.selected)
@@ -144,30 +168,57 @@ export function ProductTemplateTiles(props: {
   return (
     <>
     <ul
-      ref={list}
+      ref={(el) => {
+        list = el
+        setListRef(el)
+      }}
       class="dinkster-template-tiles"
       role="listbox"
       aria-label={props.label}
       onKeyDown={move}
     >
-      <For each={props.templates}>
-        {(template, index) => (
-          <li
-            class="dinkster-template-tile"
-            role="option"
-            aria-selected={template.id === props.selected}
-            tabindex={focusable(template.id, index()) ? 0 : -1}
-            onClick={() => props.onSelect(template.id)}
-            onDblClick={() => props.onOpen(template.id)}
-          >
-            <TemplatePicture entry={template} drawing={props.drawing} marks />
-            <span class="dinkster-template-caption">
-              <span class="dinkster-template-name">{template.name}</span>
-              <span class="dinkster-template-family">{template.family}</span>
-            </span>
-          </li>
-        )}
+      <Show when={windowSlice().active && windowSlice().topSpace > 0}>
+        <li
+          role="presentation"
+          aria-hidden="true"
+          style={{
+            'grid-column': '1 / -1',
+            height: `${windowSlice().topSpace}px`,
+          }}
+        />
+      </Show>
+      <For each={props.templates.slice(windowSlice().start, windowSlice().end)}>
+        {(template, offset) => {
+          const index = () => windowSlice().start + offset()
+          return (
+            <li
+              class="dinkster-template-tile"
+              role="option"
+              data-template-index={index()}
+              aria-selected={template.id === props.selected}
+              tabindex={focusable(template.id, index()) ? 0 : -1}
+              onClick={() => props.onSelect(template.id)}
+              onDblClick={() => props.onOpen(template.id)}
+            >
+              <TemplatePicture entry={template} drawing={props.drawing} marks />
+              <span class="dinkster-template-caption">
+                <span class="dinkster-template-name">{template.name}</span>
+                <span class="dinkster-template-family">{template.family}</span>
+              </span>
+            </li>
+          )
+        }}
       </For>
+      <Show when={windowSlice().active && windowSlice().bottomSpace > 0}>
+        <li
+          role="presentation"
+          aria-hidden="true"
+          style={{
+            'grid-column': '1 / -1',
+            height: `${windowSlice().bottomSpace}px`,
+          }}
+        />
+      </Show>
     </ul>
     <ProductScrollbar target={() => list} />
     </>

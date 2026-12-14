@@ -34,6 +34,37 @@ export interface SettingDefinition<T = unknown> {
 interface SettingsEnvelope { readonly v: 1; readonly values: Readonly<Record<string, unknown>> }
 export const SETTINGS_STORAGE_KEY = 'dinkster.settings'
 
+type SettingsStorageLike = Pick<Storage, 'getItem' | 'setItem'>
+const siblingRegistries = new WeakMap<SettingsStorageLike, Set<WeakRef<SettingsRegistry>>>()
+
+function trackSettingsRegistry(storage: SettingsStorageLike | undefined, registry: SettingsRegistry): void {
+  if (!storage) return
+  let set = siblingRegistries.get(storage)
+  if (!set) {
+    set = new Set()
+    siblingRegistries.set(storage, set)
+  }
+  set.add(new WeakRef(registry))
+}
+
+function notifySiblingSettingsRegistries(
+  storage: SettingsStorageLike | undefined,
+  sender: SettingsRegistry,
+  key: string,
+): void {
+  if (!storage) return
+  const set = siblingRegistries.get(storage)
+  if (!set) return
+  for (const ref of set) {
+    const target = ref.deref()
+    if (!target) {
+      set.delete(ref)
+      continue
+    }
+    if (target !== sender) target.refreshFromStorage(key)
+  }
+}
+
 export class SettingsRegistry {
   private readonly definitions = new Map<string, SettingDefinition>()
   private values: Record<string, unknown> = {}
@@ -49,6 +80,7 @@ export class SettingsRegistry {
   ) {
     this.values = this.load(SETTINGS_STORAGE_KEY)
     this.projectValues = projectStorageKey === SETTINGS_STORAGE_KEY ? this.values : this.load(projectStorageKey)
+    trackSettingsRegistry(this.storage, this)
   }
 
   private load(key: string): Record<string, unknown> {
@@ -174,6 +206,7 @@ export class SettingsRegistry {
       if (value === undefined) delete stored[id]
       else stored[id] = value
       this.storage?.setItem(key, JSON.stringify({ v: 1, values: stored }))
+      notifySiblingSettingsRegistries(this.storage, this, key)
     } catch {
       // Full/private storage leaves the in-memory setting usable.
     }

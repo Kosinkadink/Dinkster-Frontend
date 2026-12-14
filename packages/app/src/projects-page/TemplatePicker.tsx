@@ -76,10 +76,24 @@ export function TemplatePicker(props: {
     }
     return body
   }
+  let catalogGeneration = 0
+  const ensureDocument = (id: string) => {
+    if (documents().has(id)) return
+    const entry = props.catalog.entries.find((item) => item.id === id)
+    if (!entry) return
+    const gen = catalogGeneration
+    void document(entry).then((body) => {
+      if (live && gen === catalogGeneration && body) {
+        setDocuments((previous) => previous.get(entry.id) === body ? previous : new Map([...previous, [entry.id, body]]))
+      }
+    }).catch(() => { /* Choosing reports an unavailable document. */ })
+  }
   createEffect(() => {
     const entries = props.catalog.entries
+    catalogGeneration += 1
     const abort = new AbortController()
     onCleanup(() => abort.abort())
+    bodies.clear()
     setDocuments(new Map())
     setPictures(new Map())
     for (const entry of entries) {
@@ -88,13 +102,13 @@ export function TemplatePicker(props: {
           if (!abort.signal.aborted) setPictures((previous) => new Map([...previous, [entry.id, url]]))
         }).catch(() => { /* A missing picture falls back to the workflow. */ })
       }
-      void document(entry).then((body) => {
-        if (!abort.signal.aborted && body) setDocuments((previous) => new Map([...previous, [entry.id, body]]))
-      }).catch(() => { /* Choosing reports an unavailable document. */ })
     }
   })
   const tile = (entry: CollectionEntry): ProductTemplateEntry => ({ id: entry.id, name: entry.title, family: family(entry), picture: entry.thumbUrl ?? pictures().get(entry.id) })
-  const drawing = (entry: ProductTemplateEntry) => <Show when={documents().get(entry.id)} keyed>{(body) => props.drawing(body, props.catalog.resolve)}</Show>
+  const drawing = (entry: ProductTemplateEntry) => {
+    createEffect(() => { ensureDocument(entry.id) })
+    return <Show when={documents().get(entry.id)} keyed>{(body) => props.drawing(body, props.catalog.resolve)}</Show>
+  }
   const choose = async (entry: CollectionEntry) => {
     if (pending()) return
     setPending(true)

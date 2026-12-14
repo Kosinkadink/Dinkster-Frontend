@@ -25,9 +25,8 @@ import {
   type Accessor,
   type JSX,
 } from "solid-js";
-import { asConnectionId, DINKSTER_SCHEMA_WIRE_VERSION } from "@dinkster/core";
+import { DINKSTER_SCHEMA_WIRE_VERSION } from "@dinkster/core";
 import {
-  DinksterConnection,
   probeNoCorsOrigin,
   recordProjectOpened,
   selectSupervisorEngine,
@@ -35,6 +34,7 @@ import {
   requestFailure,
   requestFailureReason,
 } from "@dinkster/client";
+import { sharedShellSession, type ShellSession } from "./shell-session.js";
 import { activeProjectId, clearProjectBrowserState } from "./projects.js";
 import { ProductToast } from "@dinkster/ui";
 import {
@@ -85,6 +85,7 @@ export interface ProjectOpening {
 }
 
 export interface ShellNavigation {
+  readonly session?: ShellSession;
   readonly recovery?: HomeRecovery;
   readonly view: Accessor<ShellView>;
   readonly opening: Accessor<ProjectOpening | undefined>;
@@ -140,6 +141,7 @@ const recordOpened = (projectId: string): void => {
 
 export function Shell(props: {
   readonly home: HomeStatus;
+  readonly session?: ShellSession;
   readonly page: ProjectsPageComponent;
   readonly mountEditor: MountEditor;
   readonly initialProject?: {
@@ -152,6 +154,7 @@ export function Shell(props: {
   readonly navigate?: (url: string) => void;
 }): JSX.Element {
   const message = useAppMessage();
+  const session = props.session ?? sharedShellSession();
   const loadedInstallation =
     props.home.installationFrontend !== undefined &&
     new URL(props.home.installationFrontend).origin === location.origin
@@ -554,13 +557,10 @@ export function Shell(props: {
       }
       if (starting && initialProjectName === undefined) {
         // Home serves the library now; during engine startup it may refuse project reads.
-        const connection = new DinksterConnection({
-          id: asConnectionId("project-opening"),
-          baseUrl: "",
-          clientId: "project-opening",
-        });
         initialProjectName = (
-          await recovery.read(() => engineProjectRead(connection, projectId)())
+          await recovery.read(() =>
+            engineProjectRead(session.connection, projectId)(),
+          )
         ).name;
         if (run !== attempt) return;
       }
@@ -753,6 +753,7 @@ export function Shell(props: {
   };
 
   const navigation: ShellNavigation = {
+    session,
     recovery,
     view,
     opening,

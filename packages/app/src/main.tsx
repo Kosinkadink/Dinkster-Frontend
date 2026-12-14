@@ -10,7 +10,8 @@ import { AppState, isReadOnlyTab } from './app-state.js'
 import { createAppState, currentProjectPerson, recoverBrowserProjectId, restoreProjectEditor } from './project-editor.js'
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
 import { desktopBridge } from './desktop-bridge.js'
-import { bindLocale, bindPersistedLocale } from './locale.js'
+import { bindLocale } from './locale.js'
+import { sharedShellSession } from './shell-session.js'
 import { initializeProjectScope, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
 import type { CanvasTestHandles } from './test-bridge.js'
 import '@dinkster/ui/styles.css'
@@ -79,9 +80,10 @@ declare global {
 }
 
 async function bootstrap(): Promise<void> {
+  const shellSession = sharedShellSession()
   let project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
   try {
-    const recovered = await recoverBrowserProjectId(projectIdFromSearch(location.search))
+    const recovered = await recoverBrowserProjectId(projectIdFromSearch(location.search), shellSession.connection)
     if (validProjectId(project) && recovered !== project) {
       const url = new URL(location.href)
       url.searchParams.set(PROJECT_URL_PARAM, recovered)
@@ -115,9 +117,9 @@ async function bootstrap(): Promise<void> {
     const [initialProject, frontends] = home.libraryPause !== undefined
       ? [undefined, undefined]
       : await Promise.all([installationRead, frontendsRead])
-    // The projects page shares the editor's language.
-    bindPersistedLocale(globalThis.localStorage, document.documentElement, navigator.language, desktopLocale)
-    render(() => <Shell home={home} page={projectsPage!}
+    // The projects page shares the editor's language via the unified ShellSession.
+    bindLocale(shellSession.settings, document.documentElement, navigator.language, desktopLocale)
+    render(() => <Shell home={home} session={shellSession} page={projectsPage!}
       {...(initialProject !== undefined ? { initialProject } : {})}
       {...(frontends !== undefined ? { initialFrontends: frontends } : {})}
       onContentReady={hideBoot} mountEditor={async (projectId, host, shell, projectName, onFrame, currentHome) => {

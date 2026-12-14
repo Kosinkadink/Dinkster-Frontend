@@ -627,6 +627,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
           listOnly
           hideCount
           pagination="scroll"
+          virtualize
           groupPacks={sourceId() === "packs"}
           pageSize={sourceId() === "packs" ? Number.MAX_SAFE_INTEGER : 24}
           searchLabel={message("library.search", {
