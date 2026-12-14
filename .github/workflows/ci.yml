@@ -25,21 +25,11 @@ env:
   DINKSTER_REF: 386f9ee51f1cce3249dd31781bf58777a48e2a4b
 
 jobs:
-  fast:
-    name: format, lint, types and unit subset
-    needs: [visual, native-startup, unit-tests]
-    if: always()
+  fast-checks:
+    name: fast checks (format, lint, types)
     runs-on: ${{ fromJSON(vars.CI_RUNNERS)[((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || inputs.simulate-fork) && 'forkLinux' || 'linux'] }}
     timeout-minutes: 10
     steps:
-      - name: Require product screenshots
-        run: test '${{ needs.visual.result }}' = success
-      - name: Require native startup on ready pull requests
-        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-        run: test '${{ needs.native-startup.result }}' = success
-      - name: Require every kept unit test on ready pull requests
-        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-        run: test '${{ needs.unit-tests.result }}' = success
       - uses: actions/checkout@v4
         with:
           clean: true
@@ -71,6 +61,7 @@ jobs:
 
   unit-tests:
     name: every kept unit test
+    needs: fast-checks
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ${{ fromJSON(vars.CI_RUNNERS)[github.event.pull_request.head.repo.full_name != github.repository && 'forkLinux' || 'linux'] }}
     timeout-minutes: 10
@@ -97,6 +88,7 @@ jobs:
 
   native-startup:
     name: native startup
+    needs: fast-checks
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ${{ fromJSON(vars.CI_RUNNERS)[github.event.pull_request.head.repo.full_name != github.repository && 'forkLinux' || 'linux'] }}
     timeout-minutes: 20
@@ -151,6 +143,7 @@ jobs:
 
   visual:
     name: product screenshots
+    needs: fast-checks
     runs-on: ${{ fromJSON(vars.CI_RUNNERS)[((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || inputs.simulate-fork) && 'forkLinux' || 'linux'] }}
     timeout-minutes: 15
     steps:
@@ -193,6 +186,24 @@ jobs:
             packages/site/test-results/
           retention-days: 7
           if-no-files-found: ignore
+
+  fast:
+    name: format, lint, types and unit subset
+    needs: [fast-checks, visual, native-startup, unit-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require fast checks
+        run: test '${{ needs.fast-checks.result }}' = success
+      - name: Require product screenshots
+        run: test '${{ needs.visual.result }}' = success
+      - name: Require native startup on ready pull requests
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        run: test '${{ needs.native-startup.result }}' = success
+      - name: Require every kept unit test on ready pull requests
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        run: test '${{ needs.unit-tests.result }}' = success
 
   bundle:
     name: Publish the tested frontend bundle

@@ -59,6 +59,7 @@ export class WorkflowThread {
   private readonly slotDecoded = new Map<string, unknown>()
   private readonly asks = new Map<number, (answer: unknown) => void>()
   private readonly resetListeners = new Set<() => void>()
+  private readonly idleListeners = new Set<() => void>()
   private readonly frames = new Map<number, number>()
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>()
   private deferredFrame: number | undefined
@@ -116,6 +117,32 @@ export class WorkflowThread {
     if (task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) {
       this.scheduleDeferredFlush()
     }
+    this.notifyIdleListeners()
+  }
+
+  isSettled(maxPriority = WORKFLOW_PRIORITY_DISPLAYED_SCENE): boolean {
+    if (this.disposed) return true
+    for (const task of this.pending.values()) {
+      if (!task.cancelled && task.priority <= maxPriority) return false
+    }
+    return true
+  }
+
+  whenSettled(maxPriority = WORKFLOW_PRIORITY_DISPLAYED_SCENE): Promise<void> {
+    if (this.isSettled(maxPriority)) return Promise.resolve()
+    return new Promise((resolve) => {
+      const check = (): void => {
+        if (!this.isSettled(maxPriority)) return
+        this.idleListeners.delete(check)
+        resolve()
+      }
+      this.idleListeners.add(check)
+    })
+  }
+
+  private notifyIdleListeners(): void {
+    if (this.idleListeners.size === 0) return
+    for (const listener of [...this.idleListeners]) listener()
   }
 
   ask(completedId: number, slot: string, question: unknown): Promise<unknown> {
@@ -311,6 +338,7 @@ export class WorkflowThread {
       if (data.cancelled) {
         this.pending.delete(data.id)
         this.scheduleDeferredFlush()
+        this.notifyIdleListeners()
         return
       }
       if (data.reads !== undefined) {
@@ -336,6 +364,7 @@ export class WorkflowThread {
         }
       }
       this.scheduleDeferredFlush()
+      this.notifyIdleListeners()
     }
     worker.onerror = () => {
       if (this.worker !== worker) return
@@ -369,6 +398,7 @@ export class WorkflowThread {
           this.scheduleDeferredFlush()
         }
       }
+      this.notifyIdleListeners()
     }
     return worker
   }
@@ -400,6 +430,8 @@ export class WorkflowThread {
     for (const [id, task] of remaining) {
       if (!task.cancelled) task.callbacks.onError(id, 'Workflow closed', false)
     }
+    this.notifyIdleListeners()
+    this.idleListeners.clear()
   }
 }
 
@@ -425,6 +457,14 @@ export class WorkflowThreadPool {
 
   hasThread(lineage: string): boolean {
     return this.threads.has(lineage)
+  }
+
+  isSettled(lineage: string, maxPriority = WORKFLOW_PRIORITY_DISPLAYED_SCENE): boolean {
+    return this.threads.get(lineage)?.isSettled(maxPriority) ?? true
+  }
+
+  whenSettled(lineage: string, maxPriority = WORKFLOW_PRIORITY_DISPLAYED_SCENE): Promise<void> {
+    return this.threads.get(lineage)?.whenSettled(maxPriority) ?? Promise.resolve()
   }
 
   scanProblems(

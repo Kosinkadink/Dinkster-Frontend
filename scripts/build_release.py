@@ -80,8 +80,6 @@ def build(
         "callback.html",
         "about.html",
         "about.js",
-        "desktop-library.html",
-        "desktop-library.js",
         "desktop-chrome.js",
         "desktop-chrome.json",
         "account-view.js",

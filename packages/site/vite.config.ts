@@ -16,8 +16,6 @@ export default defineConfig(({ isSsrBuild }) => ({
         authorization: 'src/authorization.tsx',
         admin: 'src/admin.tsx',
         about: 'src/about.tsx',
-        'desktop-library': 'src/desktop-library.tsx',
-        'desktop-environments': 'src/desktop-environments.tsx',
       },
       preserveEntrySignatures: 'strict',
       output: {
