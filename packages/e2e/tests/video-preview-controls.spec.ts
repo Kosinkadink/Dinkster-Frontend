@@ -246,7 +246,9 @@ for (const appView of [false, true]) for (const unknown of [false, true]) test(`
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
   const readout = controls.getByTestId('video-timing')
   if (unknown) {
-    await expect(readout).toHaveText(/^\d+:\d{2} \/ \d+:\d{2}$/)
+    await expect.poll(() => page.evaluate(() => Array.from(document.querySelectorAll('video'), (video) => video.duration)))
+      .toEqual([0.01])
+    await expect(readout).toHaveText('0:00.0 / 0:00.0')
     await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
     const slider = controls.getByRole('slider', { name: 'Video position' })
     await expect(slider).toBeEnabled()
