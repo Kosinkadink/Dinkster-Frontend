@@ -1,10 +1,5 @@
 import { afterEach, beforeEach, expect, vi } from 'vitest'
 import type { watchSharedClasses } from '../../e2e/shared-classes.js'
-import { resetSupervisorStatusPollersForTests } from '../src/shell-route.js'
-
-afterEach(() => {
-  resetSupervisorStatusPollersForTests()
-})
 
 export let classes: ReturnType<typeof watchSharedClasses>
 if (typeof document !== 'undefined') {
