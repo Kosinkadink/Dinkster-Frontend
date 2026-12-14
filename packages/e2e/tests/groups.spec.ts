@@ -624,7 +624,7 @@ test('color preset and delete via the group menu; undo restores the colored grou
 
   await page.mouse.click(...xy(header), { button: 'right' })
   await menuItem(page, 'core.group.color').hover()
-  await expect(menuItem(page, 'core.group.color.blue')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.group.color.blue')).toHaveAttribute('data-checked', '')
   await menuItem(page, 'core.group.delete').click()
   expect(Object.keys(await groupsInDoc(page))).toHaveLength(0)
 
