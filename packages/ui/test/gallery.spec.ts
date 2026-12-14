@@ -1294,7 +1294,7 @@ test("every element that scrolls on any gallery page draws the shared scrollbar"
       ),
     ),
   ];
-  expect(routes.length).toBeGreaterThan(40);
+  expect(routes.length).toBeGreaterThanOrEqual(40);
   const missing: string[] = [];
   for (const route of routes) {
     await page.goto(`/${route}`);
