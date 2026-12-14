@@ -60,6 +60,8 @@ import {
   type TypeExpr,
 } from '../schema/model.js'
 import {
+  expandDiscardInputs,
+  expandInputFamilyMembers,
   isConcreteTypeId,
   isSameTypeMigration,
   SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY,
@@ -393,6 +395,15 @@ export const evaluatePredicate = (p: ReplacementPredicate, s: SourceState): bool
       return storedSourceValue(s, p.input) !== undefined
     case 'valueEquals':
       return deepEquals(storedSourceValue(s, p.input), p.value)
+    case 'indexedInputUnconnected': {
+      const raw = storedSourceValue(s, p.countInput)
+      const count = raw === undefined ? p.defaultCount : raw
+      if (typeof count !== 'number' || !Number.isInteger(count) || count < p.first || count > p.max) return false
+      for (let index = p.first; index <= count; index++) {
+        if (!isConnected(s, `${p.prefix}${index}`)) return true
+      }
+      return false
+    }
     case 'not':
       return !evaluatePredicate(p.of, s)
     case 'all':
@@ -406,6 +417,8 @@ const comparedPredicateInputs = (predicate: ReplacementPredicate): readonly stri
   switch (predicate.kind) {
     case 'valueEquals':
       return [predicate.input]
+    case 'indexedInputUnconnected':
+      return [predicate.countInput]
     case 'not':
       return comparedPredicateInputs(predicate.of)
     case 'all':
@@ -436,6 +449,7 @@ function replacementCaseDecline(rule: ReplacementRule, state: SourceState): Repl
       case 'inputConnected':
       case 'inputControlled':
       case 'inputTypeNotIn': return [predicate.input]
+      case 'indexedInputUnconnected': return [predicate.countInput]
       default: return []
     }
   }
@@ -873,6 +887,54 @@ function planReplacementForCase(
   // Only the selected case can establish ordinary conditional output addresses.
   state = sourceStateOf(def, node, mappedOutputs)
 
+  if (
+    matched.discardInputRanges !== undefined ||
+    matched.notices !== undefined ||
+    Object.values(matched.inputFamilies ?? {}).some((mapping) => mapping.kind === 'indexed')
+  ) {
+    const expandedDiscards = expandDiscardInputs(matched)
+    const texts = matched.warning ? [matched.warning] : []
+    const warningInputs = [...(matched.warningInputs ?? [])]
+    const seenWarningInputs = new Set(warningInputs)
+    for (const notice of matched.notices ?? []) {
+      if (evaluatePredicate(notice.when, state)) {
+        texts.push(notice.text)
+        for (const input of notice.inputs ?? []) {
+          if (!seenWarningInputs.has(input)) {
+            seenWarningInputs.add(input)
+            warningInputs.push(input)
+          }
+        }
+      }
+    }
+    const inputFamilies = matched.inputFamilies === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(matched.inputFamilies).map(([familyId, mapping]) => [
+            familyId,
+            mapping.kind === 'indexed'
+              ? { kind: 'members' as const, members: expandInputFamilyMembers(mapping) }
+              : mapping,
+          ]),
+        )
+    const {
+      discardInputs: _discardInputs,
+      discardInputRanges: _discardInputRanges,
+      notices: _notices,
+      warning: _warning,
+      warningInputs: _warningInputs,
+      inputFamilies: _inputFamilies,
+      ...baseCase
+    } = matched
+    matched = {
+      ...baseCase,
+      ...(expandedDiscards.length > 0 ? { discardInputs: expandedDiscards } : {}),
+      ...(texts.length > 0 ? { warning: texts.join(' ') } : {}),
+      ...(warningInputs.length > 0 ? { warningInputs } : {}),
+      ...(inputFamilies !== undefined ? { inputFamilies } : {}),
+    }
+  }
+
   if (matched.indexedInputs !== undefined) {
     const chain = matched.indexedInputs
     const count = Object.hasOwn(node.values, chain.countInput) ? node.values[chain.countInput] : chain.minCount
@@ -1214,7 +1276,7 @@ function planReplacementForCase(
       spread = { items: items.slice(0, limit), input: takes.id }
       members = Array.from({ length: Math.max(spread.items.length, targetFamily.group.minMembers) }, (_, index) => memberKeyAt(targetFamily.group.keys, index) ?? '')
     } else {
-      members = mapping.members.map((member) => member.suffix)
+      members = expandInputFamilyMembers(mapping).map((member) => member.suffix)
     }
 
     const sourceMembers = members
@@ -1702,7 +1764,7 @@ function planReplacementForCase(
         if (item !== undefined) targetValues[familyInputPath(targetFamily, member, spread!.input)] = item
       }
     } else {
-      for (const member of mapping.members)
+      for (const member of expandInputFamilyMembers(mapping))
         applyFamilyMember(
           familyAddress,
           targetFamily,
@@ -1713,9 +1775,10 @@ function planReplacementForCase(
     }
   }
 
-  const selectingInputs = new Set(rule.cases.flatMap((candidate) =>
-    candidate.when === undefined ? [] : comparedPredicateInputs(candidate.when),
-  ))
+  const selectingInputs = new Set(rule.cases.flatMap((candidate) => [
+    ...(candidate.when === undefined ? [] : comparedPredicateInputs(candidate.when)),
+    ...(candidate.notices ?? []).flatMap((notice) => comparedPredicateInputs(notice.when)),
+  ]))
   let decline: ReplacementPlanResult['decline']
   for (const input of selectingInputs) {
     const wired = isConnected(state, input) && !consumedConnections.has(input)
