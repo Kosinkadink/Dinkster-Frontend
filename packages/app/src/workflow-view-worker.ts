@@ -68,7 +68,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   private readonly executionOnly: boolean
   private readonly immediate: boolean
   private readonly threadBinding: WorkflowViewThreadBinding | undefined
-  private readonly unsubscribePoolRelease: (() => void) | undefined
+  private unsubscribePoolRelease: (() => void) | undefined
   private readonly resetUnsubscribes = new Map<WorkflowThread, () => void>()
   private received: Result | undefined
   private nextAsk = 0
@@ -101,7 +101,14 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       this.release(key)
       return { result: undefined, pending: true, completion: Promise.resolve() }
     }
-    if (typeof Worker === 'undefined') return { result: this.evaluate(input, read), resultInput: input, pending: false, completion: Promise.resolve() }
+    if (typeof Worker === 'undefined' || (this.threadBinding !== undefined && input.document === undefined)) {
+      return { result: this.evaluate(input, read), resultInput: input, pending: false, completion: Promise.resolve() }
+    }
+    if (this.threadBinding !== undefined && this.unsubscribePoolRelease === undefined) {
+      this.unsubscribePoolRelease = this.threadBinding.pool.onReleaseLineage((released) => {
+        this.releaseLineageSlots(released)
+      })
+    }
     const lineage = input.document?.lineage
     if (this.threadBinding !== undefined && lineage !== undefined) {
       this.activeLineageByViewKey.set(key, lineage)
@@ -471,6 +478,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   dispose(): void {
     if (this.threadBinding !== undefined) {
       this.unsubscribePoolRelease?.()
+      this.unsubscribePoolRelease = undefined
       for (const unsubscribe of this.resetUnsubscribes.values()) unsubscribe()
       this.resetUnsubscribes.clear()
       for (const slot of this.slots.values()) {

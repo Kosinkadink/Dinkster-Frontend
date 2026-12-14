@@ -270,7 +270,7 @@ import { beginRecoveryCheckpoint, completeRecoveryCheckpoint, incompleteRecovery
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowCommandResult, WorkflowEditAnalysis } from './workflow-command.js'
-import { WORKFLOW_PRIORITY_COMPILES, WORKFLOW_PRIORITY_DISPLAYED_SCENE, WorkflowThreadPool } from './workflow-thread.js'
+import { WORKFLOW_PRIORITY_COMPILES, WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from './workflow-thread.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
 import { usedSchemasForDocument, usedSchemasForMap } from './workflow-worker-snapshot.js'
 import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowReplacements } from './workflow-replacements.js'
@@ -4785,16 +4785,20 @@ export class AppState {
     readonly controller: AbortController
   }>()
 
+  readonly workflowThreads = new WorkflowThreadPool()
   private readonly emptyDependencySchemas = new Map<string, NodeSchema>()
   readonly workflowDependenciesChanged = createSignal(0)
   private readonly workflowDependenciesWorker = new WorkflowViewWorker<WorkflowDependenciesInput, WorkflowDependencies>(
-    () => new Worker(new URL('./workflow-dependencies-worker-entry.ts', import.meta.url), { type: 'module' }),
+    () => { throw new Error('Workflow dependencies run on the workflow thread') },
     workflowDependencies, () => {
       if (!this.disposed) {
         for (const tab of this.tabs.get()) void this.refreshWorkflowAssets(tab)
         this.workflowDependenciesChanged.update((version) => version + 1)
       }
-    }, { executionOnly: true })
+    }, {
+      executionOnly: true,
+      thread: { pool: this.workflowThreads, kind: 'dependencies', priority: WORKFLOW_PRIORITY_READERS },
+    })
 
   private refreshWorkflowModels(tab: Tab, models: readonly WorkflowNamedAssetOccurrence[]): void {
     const backend = this.backendForTab(tab)
@@ -5139,7 +5143,7 @@ export class AppState {
       return previous.completion
     }
     const snapshot = this.workflowDependenciesWorker.snapshot(tab.id, { document,
-      schemas: registry?.schemas ?? this.emptyDependencySchemas,
+      schemas: usedSchemasForMap(document, registry?.schemas ?? this.emptyDependencySchemas, this.virtualNodeSchemas()),
       typeDisplayNames: registry?.resolve.typeDisplayNames, typeAcceptance: registry?.resolve.typeAcceptance?.(),
       lookupEntries: backend.lookups.snapshotEntries(),
     }, JSON.stringify([backend.id, generation]))
@@ -6589,6 +6593,7 @@ export class AppState {
     version: number
     translations: readonly ComfyTranslation[]
     extraRules: readonly { readonly layer: 'pack' | 'core'; readonly rule: ReplacementRule }[]
+    readonly ruleOwners: ReadonlyMap<ReplacementRule, string>
   }>()
 
   registerReplacementRule(layer: 'pack' | 'core', rule: ReplacementRule): readonly Diagnostic[] {
@@ -6608,6 +6613,10 @@ export class AppState {
     if (cached?.version === this.extraRulesVersion && cached.translations === translations) return cached
     const registry = createReplacementRegistry()
     const diagnostics = [...registerSchemaRules(registry, reg.schemas.values())]
+    const ruleOwners = new Map<ReplacementRule, string>()
+    for (const schema of reg.schemas.values()) {
+      for (const rule of schema.replacements ?? []) ruleOwners.set(rule, schema.type)
+    }
     const installed = new Set([...reg.schemas.values()].flatMap((schema) =>
       [...(schema.replacements ?? []), ...(schema.importRules ?? [])].map((rule) => rule.from)))
     const extraRules = [...this.extraRules, ...translations.flatMap((record) =>
@@ -6615,7 +6624,7 @@ export class AppState {
         : [{ layer: 'pack' as const, rule: { ...record.rule, from: record.source ?? record.rule.from } }])]
     for (const { layer, rule } of extraRules) diagnostics.push(...registry.register(layer, rule))
     this.reportProblems(GLOBAL_PROBLEMS_OWNER, diagnostics)
-    const result = { registry, version: this.extraRulesVersion, translations, extraRules }
+    const result = { registry, version: this.extraRulesVersion, translations, extraRules, ruleOwners }
     this.replacementRegistries.set(reg, result)
     return result
   }
@@ -7180,8 +7189,9 @@ export class AppState {
   }
 
   private readonly replacementWorker = new WorkflowViewWorker<WorkflowReplacementsInput, WorkflowReplacements>(
-    () => new Worker(new URL('./workflow-replacements-worker-entry.ts', import.meta.url), { type: 'module' }),
+    () => { throw new Error('Workflow replacements run on the workflow thread') },
     workflowReplacements, () => {},
+    { thread: { pool: this.workflowThreads, kind: 'replacements', priority: WORKFLOW_PRIORITY_READERS, keepAllProvidedSchemas: true } },
   )
   private nextReplacementScan = 0
   private readonly deferredImportedRecoveries = new WeakMap<DocumentSession, {
@@ -7220,15 +7230,57 @@ export class AppState {
       if (node === undefined || registry.resolve(node.type) !== undefined ||
         node.ext?.['importer.comfyTranslation'] === undefined && node.ext?.['importer.inputs'] === undefined) deferred.nodes.delete(key)
     }
-    const types = new Set([...registry.schemas.keys(), ...Object.values(document.graphs).flatMap((graph) =>
-      Object.values(graph.nodes).map((node) => node.type).filter((type) => subgraphDefIdOf(type) === undefined))])
-    const schemas = new Map([...types].flatMap((type) => {
-      const schema = registry.resolve(type)
-      return schema === undefined ? [] : [[type, schema] as const]
-    }))
+    const repReg = this.replacementRegistryFor(registry, tab)
+    const reachableTypes = new Set<string>()
+    const queue: string[] = []
+    for (const graph of Object.values(document.graphs)) {
+      for (const node of Object.values(graph.nodes)) {
+        if (node.type.startsWith('#')) continue
+        if (!reachableTypes.has(node.type)) {
+          reachableTypes.add(node.type)
+          queue.push(node.type)
+        }
+        const meta = node.ext?.['importer.comfyTranslation']
+        const translated = meta !== null && typeof meta === 'object' && !Array.isArray(meta)
+          ? (meta as JsonObject)['sourceClass'] : undefined
+        const snap = node.ext?.['importer.inputs']
+        const snapped = snap !== null && typeof snap === 'object' && !Array.isArray(snap)
+          ? (snap as JsonObject)['type'] : undefined
+        const sourceClass = translated ?? snapped
+        if (typeof sourceClass === 'string' && !reachableTypes.has(sourceClass)) {
+          reachableTypes.add(sourceClass)
+          queue.push(sourceClass)
+        }
+      }
+    }
+    while (queue.length > 0) {
+      const currentType = queue.shift()!
+      for (const rule of repReg.registry.rulesFor(currentType)) {
+        const ownerType = repReg.ruleOwners.get(rule)
+        if (ownerType !== undefined && !reachableTypes.has(ownerType)) reachableTypes.add(ownerType)
+        for (const candidate of rule.cases) {
+          if (!reachableTypes.has(candidate.to)) {
+            reachableTypes.add(candidate.to)
+            queue.push(candidate.to)
+          }
+          for (const helper of Object.values(candidate.nodes ?? {})) {
+            if (!reachableTypes.has(helper.type)) {
+              reachableTypes.add(helper.type)
+              queue.push(helper.type)
+            }
+          }
+        }
+      }
+    }
+    const schemas = usedSchemasForDocument(
+      document,
+      (type) => registry.resolve(type) ?? this.virtualNodeSchema(type),
+      reachableTypes,
+      this.editorRoleSchemasFor(registry.resolve),
+    )
     const input: WorkflowReplacementsInput = { document, schemas,
       ...(onlyNodes === undefined ? {} : { onlyNodes: new Set([...onlyNodes].filter((key) => deferred.nodes.has(key))) }),
-      extraRules: this.replacementRegistryFor(registry, tab).extraRules, actor: store.allocationActor,
+      extraRules: repReg.extraRules, actor: store.allocationActor,
       typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.() }
     const key = `replacement-${++this.nextReplacementScan}`
     const pending = this.replacementWorker.snapshot(key, input, '')
@@ -8664,20 +8716,44 @@ export class AppState {
       lookupAnswers = lookupAnswersOf({ entry: backend.lookups.snapshot() })
       fileFacts = backend.fileFacts.snapshot()
       const resolve: SchemaResolver = registry?.resolve ?? (() => undefined)
-      const types = new Set([...(registry?.schemas.keys() ?? []),
-        ...Object.values(document.graphs).flatMap((graph) => Object.values(graph.nodes)
-          .map((node) => node.type).filter((type) => subgraphDefIdOf(type) === undefined))])
-      const schemas = new Map([...types].flatMap((type) => {
-        const schema = resolve(type)
-        return schema === undefined ? [] : [[type, schema] as const]
-      }))
       const previous = completing === undefined ? beforeEdit
         : applyOps(document as unknown as Json, completing.inverse) as unknown as WorkflowDocument
+      const completionCommands = origin !== 'settlement'
+        ? undefined
+        : companions.flatMap((companion) => companion(tab, invocation, document) ?? [])
+      const extraCommandTypes = new Set<string>()
+      const collectCommandTypes = (value: unknown): void => {
+        if (typeof value === 'string') {
+          if (!value.startsWith('#') && resolve(value) !== undefined) extraCommandTypes.add(value)
+          return
+        }
+        if (value === null || typeof value !== 'object') return
+        if (Array.isArray(value)) {
+          for (const item of value) collectCommandTypes(item)
+          return
+        }
+        for (const child of Object.values(value)) collectCommandTypes(child)
+      }
+      collectCommandTypes(command)
+      collectCommandTypes(completionCommands)
+      if (previous !== undefined && previous.graphs !== document.graphs) {
+        for (const graph of Object.values(previous.graphs)) {
+          for (const node of Object.values(graph.nodes)) {
+            if (!node.type.startsWith('#')) extraCommandTypes.add(node.type)
+          }
+        }
+      }
+      const schemas = usedSchemasForDocument(
+        document,
+        (type) => resolve(type) ?? this.virtualNodeSchema(type),
+        extraCommandTypes,
+        this.editorRoleSchemasFor(resolve),
+      )
       const groupGeometry = this.canvasBridge.get()?.groupGeometry?.(document, stack.at(-1) ?? document.root)
       const dropScene = command.command === 'node.drop'
         ? this.canvasBridge.get()?.acceptedScene?.(document, stack.at(-1) ?? document.root) : undefined
       return { document, ...(previous === undefined ? {} : { beforeEdit: previous }),
-        ...(origin !== 'settlement' ? {} : { completionCommands: companions.flatMap((companion) => companion(tab, invocation, document) ?? []) }),
+        ...(completionCommands === undefined ? {} : { completionCommands }),
         schemas, virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])), invocation: command,
         typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.(),
         locale, seedControllerEnabled, moveNodesAsideForSubgraphs,
@@ -11426,7 +11502,6 @@ export class AppState {
     })
   }
 
-  readonly workflowThreads = new WorkflowThreadPool()
   private readonly importGeometryWorker = new WorkflowViewWorker<WorkflowScenesInput, WorkflowScenes>(
     () => { throw new Error('Import geometry runs on the workflow thread') },
     workflowScenes, () => {}, {
@@ -12466,10 +12541,13 @@ export class AppState {
 
   /** One full would-run projection per execution document and compile target. */
   private readonly scopeClosureWorker = new WorkflowViewWorker<ComparisonCompileInput, ScopeClosure | null>(
-    () => new Worker(new URL('./scope-closure-worker-entry.ts', import.meta.url), { type: 'module' }),
+    () => { throw new Error('Scope closure runs on the workflow thread') },
     fullScopeClosure,
     () => { if (!this.disposed) this.comparisonCompilesChanged.update((version) => version + 1) },
-    { executionOnly: true },
+    {
+      executionOnly: true,
+      thread: { pool: this.workflowThreads, kind: 'scopeClosure', priority: WORKFLOW_PRIORITY_READERS },
+    },
   )
   private readonly scopeClosureExecutions = new WeakMap<Tab, { readonly execution: ExecutionState | undefined; readonly generation: number }>()
   private scopeClosures = new WeakMap<
@@ -12567,11 +12645,14 @@ export class AppState {
     readonly read: (query: ViewRead) => unknown
   }>()
   private readonly selectionScopesWorker = new WorkflowViewWorker<SelectionScopesInput, Omit<SelectionExecutionScopes, 'analysis'>>(
-    () => new Worker(new URL('./selection-scopes-worker-entry.ts', import.meta.url), { type: 'module' }),
+    () => { throw new Error('Selection scopes run on the workflow thread') },
     (input, read) => {
       const { analysis: _analysis, ...result } = selectionExecutionScopes(input, read) ?? { analysis: undefined }
       return result
-    }, () => { if (!this.disposed) this.selectionScopesChanged.update((version) => version + 1) }, { executionOnly: true })
+    }, () => { if (!this.disposed) this.selectionScopesChanged.update((version) => version + 1) }, {
+      executionOnly: true,
+      thread: { pool: this.workflowThreads, kind: 'selectionScopes', priority: WORKFLOW_PRIORITY_READERS },
+    })
 
   private selectionScopesInput(tab: Tab, nodeIds: readonly string[], document = tab.store.doc, beforeEdit?: WorkflowDocument): SelectionScopesInput | undefined {
     if (this.workflowCatalogPending(tab)) return undefined
@@ -12581,7 +12662,7 @@ export class AppState {
     const backend = this.backendForTab(tab)
     const execution = tab.execution === undefined && backend.protocol === 'dinkster' ? this.executionForTab(tab) : undefined
     const ran = execution?.status === 'completed' ? this.lastRunInput(execution) : undefined
-    const virtualSchemas = this.virtualSchemas()
+    const virtualSchemas = this.virtualNodeSchemas()
     return { document, schemas: usedSchemasForMap(document, registry.schemas, virtualSchemas, beforeEdit),
       virtualSchemas,
       typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.(),
@@ -12598,7 +12679,7 @@ export class AppState {
    * everything but the document is the same object.
    */
   private virtualSchemaMap: { readonly revision: number; readonly schemas: ReadonlyMap<string, NodeSchema> } | undefined
-  private virtualSchemas(): ReadonlyMap<string, NodeSchema> {
+  virtualNodeSchemas(): ReadonlyMap<string, NodeSchema> {
     const revision = this.extensionRevision.get()
     if (this.virtualSchemaMap?.revision !== revision) {
       this.virtualSchemaMap = { revision, schemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])) }

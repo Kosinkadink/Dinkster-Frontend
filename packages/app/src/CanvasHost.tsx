@@ -228,9 +228,9 @@ import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './e
 import type { RowBox } from './editors/row-placement.js'
 import type { ExecutedImagePreview, SceneOverlayModel } from './scene-overlays.js'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
-import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_OTHER_SCENES } from './workflow-thread.js'
+import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_OTHER_SCENES, WORKFLOW_PRIORITY_READERS } from './workflow-thread.js'
 import { sameExecutionDocument, WorkflowViewWorker } from './workflow-view-worker.js'
-import { usedSchemasForDocument } from './workflow-worker-snapshot.js'
+import { usedSchemasForDocument, usedSchemasForMap } from './workflow-worker-snapshot.js'
 import { workflowScenes as buildWorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
 import { canRetainCompanionDisplay, displayCompanionSources } from './display-companion-sources.js'
@@ -8113,8 +8113,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // states/badges/previews to scene nodes, so it must always see the scene
     // that is actually installed in the renderer.
     const displayCompanionWorker = new WorkflowViewWorker(
-      () => new Worker(new URL('./display-companion-worker-entry.ts', import.meta.url), { type: 'module' }), displayCompanionSources,
-      () => untrack(() => refreshSceneOverlays(activeTab())), { executionOnly: true })
+      () => { throw new Error('Display companions run on the workflow thread') }, displayCompanionSources,
+      () => untrack(() => refreshSceneOverlays(activeTab())), {
+        executionOnly: true,
+        thread: { pool: props.app.workflowThreads, kind: 'displayCompanion', priority: WORKFLOW_PRIORITY_READERS },
+      })
     onCleanup(() => displayCompanionWorker.dispose())
     /** The fields of every picture that the last run could not work out and gave their default. */
     const lastRunAutomaticNow = (tab: Tab): { readonly lastRun: readonly Diagnostic[]; readonly lastRunKey: string } => {
@@ -8281,7 +8284,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             document: tab.store.doc,
             def,
             instancePath: path,
-            schemas: reg?.schemas ?? emptyCompanionSchemas,
+            schemas: usedSchemasForMap(tab.store.doc, reg?.schemas ?? emptyCompanionSchemas, props.app.virtualNodeSchemas()),
             automaticValues: defaults ? automaticValuesOf(scene).values : undefined,
             mirrorPreviews: mirrorsOn,
             hasExecution: exec !== undefined,

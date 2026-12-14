@@ -94,7 +94,11 @@ function sameHistoryRecord(left: HistorySnapshotRecord, right: HistorySnapshotRe
 function diffHistoryStack(
   before: readonly HistorySnapshotRecord[],
   after: readonly HistorySnapshotRecord[],
-): { readonly offset: number; readonly keep: number; readonly add: readonly HistorySnapshotRecord[] } {
+): {
+  readonly offset: number
+  readonly keep: number
+  readonly add: readonly HistorySnapshotRecord[]
+} {
   if (before.length === 0 || after.length === 0) {
     return { offset: 0, keep: 0, add: after }
   }
@@ -208,7 +212,11 @@ export class WorkflowWorkerSender {
       schemas: changedSchemas,
       removedSchemas,
     }
-    port.postMessage({ id, ...snapshot, ...(answers === undefined ? {} : { answers }) })
+    port.postMessage({
+      id,
+      ...snapshot,
+      ...(answers === undefined ? {} : { answers }),
+    })
     if (document !== undefined && lineage !== undefined) retainLineageEntry(this.documents, lineage, document)
     if (history !== undefined) retainLineageEntry(this.histories, historyKey, history)
     this.retainedInput.clear()
@@ -498,7 +506,11 @@ export class WorkflowThreadSender {
       schemas: changedSchemas,
       removedSchemas,
     }
-    port.postMessage({ id, ...snapshot, ...(answers === undefined ? {} : { answers }) })
+    port.postMessage({
+      id,
+      ...snapshot,
+      ...(answers === undefined ? {} : { answers }),
+    })
     if (document !== undefined) this.lastDocument = document
     if (history !== undefined) {
       this.lastHistory = history

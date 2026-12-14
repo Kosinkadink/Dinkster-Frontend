@@ -77,6 +77,7 @@ import {
   elabInputsOf,
   elabOutputsOf,
   elaborateInterface,
+  unrememberedComparison,
   type ElaborateOptions,
   missingInputValue,
   ruleProblemRefs,
@@ -88,7 +89,7 @@ import {
   type ElaboratedOutput,
   type PortAddress,
 } from '../schema/elaborate.js'
-import { solveGraphTypes } from '../schema/solve.js'
+import { solveElaboratedNodeTypes, solveGraphTypes, type SolveResult } from '../schema/solve.js'
 import { constructsOf } from '../schema/body.js'
 import { boundaryOutputCandidates, innerConstructAddress, matchBoundaryItem, outerConstructAddress, projectConstructs, projectEditableOptions } from './crossing.js'
 import { assetTypeId, inputsOf, outputsOf, canonicalTypeIdOf, effectiveAbsentPolicy, isAssetRefDestinationTypeId, isAssetSourceTypeId, isAssetWidgetInput, listTypeId, parseListTypeId, resolveWidgetRepresentation, scopeRowsOf, typeExprFromTypeId, type InputSpec, selectedMember, type NodeSchema, type NodeSelectorSpec, type TypeExpr, type WidgetSpec } from '../schema/model.js'
@@ -3877,7 +3878,15 @@ function compileImpl(
   }
   const validationContext = new Map<string, DinksterGraphValidationNode>()
   const nativeTypes = new Map<string, TypeExpr>()
+  const nativeSolves = new Map<string, SolveResult>()
   const resolvingNativeTypes = new Set<string>()
+  const hasNativeTypeDependency = (type: TypeExpr): boolean => {
+    if (type.kind === 'variable' || type.kind === 'tuple_element' || type.kind === 'record_field') return true
+    if (type.kind === 'record' && type.templateId !== undefined) return true
+    if (type.kind === 'tuple') return type.elements.some(hasNativeTypeDependency)
+    if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') return hasNativeTypeDependency(type.element)
+    return false
+  }
   const nativeInputType = (fn: FlatNode, key: string): TypeExpr | undefined => {
     const value = fn.inputs[key]
     const stamped = value === undefined ? undefined : parseTypedLiteralWire(value)
@@ -3917,19 +3926,52 @@ function compileImpl(
       const role = region.node.region?.outputRoles?.[output.address.port]
       type = inner === undefined ? undefined : role?.kind === 'flatten' || role?.kind === 'last' || role?.kind === 'state' ? inner : { kind: 'list', element: inner }
     } else {
-      const items = [
-        ...fn.elab.inputs.map((input, i) => ({ kind: 'input' as const, id: `input_${i}`, type: input.spec.type, optional: input.spec.optional, ...(input.spec.acceptsList ? { acceptsList: input.spec.acceptsList } : {}) })),
-        ...fn.elab.outputs.map((item, i) => ({ kind: 'output' as const, id: `output_${i}`, type: item.spec.type })),
-      ]
-      const schema = { ...resolveNode(fn.graphId, fn.node)!, body: items }
-      const projectedInputs = fn.elab.inputs.flatMap((input, i) => {
-        const type = nativeInputType(fn, input.address.port)
-        return type ? [{ type, to: { node: fn.node.id, port: `input_${i}` as PortRef['port'] } }] : []
-      })
-      const graph = { ...doc.graphs[fn.graphId]!, nodes: { [fn.node.id]: fn.node }, links: {}, nets: {}, reroutes: {} }
-      const nativeResolve: SchemaResolver = Object.assign(() => schema,
-        resolve.typeAcceptance === undefined ? {} : { typeAcceptance: resolve.typeAcceptance })
-      type = solveGraphTypes(graph, nativeResolve, { projectedInputs }).portTypeOf(fn.node.id, 'output', `output_${fn.elab.outputs.indexOf(output)}`)
+      const solveSyntheticReference = (): SolveResult => {
+        const items = [
+          ...fn.elab.inputs.map((input, i) => ({ kind: 'input' as const, id: `input_${i}`, type: input.spec.type, optional: input.spec.optional, ...(input.spec.acceptsList ? { acceptsList: input.spec.acceptsList } : {}) })),
+          ...fn.elab.outputs.map((item, i) => ({ kind: 'output' as const, id: `output_${i}`, type: item.spec.type })),
+        ]
+        const schema = { ...resolveNode(fn.graphId, fn.node)!, body: items }
+        const projectedInputs = fn.elab.inputs.flatMap((input, i) => {
+          const inputType = nativeInputType(fn, input.address.port)
+          return inputType ? [{ type: inputType, to: { node: fn.node.id, port: `input_${i}` as PortRef['port'] } }] : []
+        })
+        const graph = { ...doc.graphs[fn.graphId]!, nodes: { [fn.node.id]: fn.node }, links: {}, nets: {}, reroutes: {} }
+        const nativeResolve: SchemaResolver = Object.assign(() => schema,
+          resolve.typeAcceptance === undefined ? {} : { typeAcceptance: resolve.typeAcceptance })
+        return solveGraphTypes(graph, nativeResolve, { projectedInputs })
+      }
+      const solveNativeNode = (): SolveResult => {
+        const existing = nativeSolves.get(runtimeId)
+        if (existing !== undefined) return existing
+        const projectedInputs = fn.elab.inputs.flatMap((input, i) => {
+          const inputType = nativeInputType(fn, input.address.port)
+          return inputType ? [{ type: inputType, to: { node: fn.node.id, port: `input_${i}` as PortRef['port'] } }] : []
+        })
+        const solved = solveElaboratedNodeTypes(
+          doc.graphs[fn.graphId]!,
+          fn.node,
+          resolveNode(fn.graphId, fn.node)!,
+          fn.elab.inputs,
+          fn.elab.outputs,
+          projectedInputs,
+          resolve.typeAcceptance,
+        )
+        nativeSolves.set(runtimeId, solved)
+        return solved
+      }
+      const outputKey = `output_${fn.elab.outputs.indexOf(output)}`
+      type = !hasNativeTypeDependency(output.spec.type)
+        ? output.spec.type
+        : solveNativeNode().portTypeOf(fn.node.id, 'output', outputKey)
+      if (typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__) {
+        const checked = unrememberedComparison(() =>
+          solveSyntheticReference().portTypeOf(fn.node.id, 'output', outputKey),
+        )
+        if (JSON.stringify(checked) !== JSON.stringify(type)) {
+          throw new Error(`Native output type differs for ${fn.node.type}:${output.address.port}`)
+        }
+      }
     }
     resolvingNativeTypes.delete(key)
     if (type) nativeTypes.set(key, type)

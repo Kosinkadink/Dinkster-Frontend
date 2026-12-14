@@ -7,9 +7,18 @@ import {
   type CommandInvocation, type DinksterNodesPayload, type JsonObject, type NodeSchema, type WorkCounts, type WorkflowDocument,
 } from '@dinkster/core'
 import { scanWorkflowProblems, type ProblemScanKeep } from '../src/workflow-problem-scan.js'
-import { availabilityStands, comparisonCompile, liveRecipe, type ComparisonCompileInput, type KeptLiveRecipe, type LiveRecipeInput } from '../src/selection-execution-scopes.js'
+import { availabilityStands, comparisonCompile, fullScopeClosure, liveRecipe, type ComparisonCompileInput, type KeptLiveRecipe, type LiveRecipeInput, type ScopeClosure, type SentLiveRecipe } from '../src/selection-execution-scopes.js'
+import { displayCompanionSources, type DisplayCompanionInput, type DisplayCompanionResult } from '../src/display-companion-sources.js'
+import { problemFields, type ProblemFields, type ProblemFieldsInput } from '../src/problem-fields.js'
+import { workflowDependencies, type WorkflowDependencies, type WorkflowDependenciesInput } from '../src/workflow-asset-locations.js'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
-import { workflowScenes, type WorkflowSceneKeeps, type WorkflowScenesInput } from '../src/workflow-scenes.js'
+import { workflowReplacements, type WorkflowReplacements, type WorkflowReplacementsInput } from '../src/workflow-replacements.js'
+import { receiveWorkflowScenes } from '../src/workflow-scene-transfer.js'
+import { workflowScenes, type WorkflowSceneKeeps, type WorkflowScenes, type WorkflowScenesInput } from '../src/workflow-scenes.js'
+import { WORKFLOW_PRIORITY_COMPILES, WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_OTHER_SCENES, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from '../src/workflow-thread.js'
+import { WorkflowThreadServer, type WorkflowThreadInboundMessage } from '../src/workflow-thread-server.js'
+import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
+import { usedSchemasForMap } from '../src/workflow-worker-snapshot.js'
 
 const fixture = (path: string): unknown => JSON.parse(readFileSync(new URL(`../../core/${path}`, import.meta.url), 'utf8'))
 const catalog = fixture('fixtures/recorded-edits-catalog.json') as DinksterNodesPayload
@@ -399,5 +408,358 @@ describe('the live compile after an edit', () => {
     const small = countsAt(100)
     expect(countsAt(2000)).toEqual(small)
     expect(small[0]!.interfaceRequests).toBeGreaterThan(0)
+  })
+})
+
+function createInProcessWorkflowPool() {
+  const servers: WorkflowThreadServer[] = []
+  const sentDeclarationsByLineage = new Map<string, Set<string>>()
+  const previousWorker = globalThis.Worker
+  class LocalThreadWorker {
+    onmessage: ((event: MessageEvent) => void) | null = null
+    onerror: ((event: Event) => void) | null = null
+    private readonly channel = new MessageChannel()
+    private readonly server: WorkflowThreadServer
+
+    constructor() {
+      this.server = new WorkflowThreadServer((reply) => {
+        this.channel.port2.postMessage(reply)
+      })
+      servers.push(this.server)
+      this.channel.port1.onmessage = (event) => {
+        this.onmessage?.(event as unknown as MessageEvent)
+      }
+      this.channel.port2.onmessage = (event) => {
+        this.server.handleMessage(event.data as WorkflowThreadInboundMessage)
+      }
+    }
+
+    postMessage(message: WorkflowThreadInboundMessage): void {
+      if (message.lineage !== undefined && message.schemas !== undefined && message.schemas.size > 0) {
+        let seen = sentDeclarationsByLineage.get(message.lineage)
+        if (seen === undefined) sentDeclarationsByLineage.set(message.lineage, (seen = new Set()))
+        for (const type of message.schemas.keys()) seen.add(type)
+      }
+      this.channel.port1.postMessage(message)
+    }
+
+    terminate(): void {
+      this.server.dispose()
+      this.channel.port1.close()
+      this.channel.port2.close()
+    }
+  }
+  ;(globalThis as { Worker?: unknown }).Worker = LocalThreadWorker
+  const pool = new WorkflowThreadPool(() => new LocalThreadWorker() as unknown as Worker)
+  const displayedScenes = new WorkflowViewWorker<WorkflowScenesInput, WorkflowScenes>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    workflowScenes,
+    () => {},
+    {
+      immediate: true,
+      receiveResult: receiveWorkflowScenes,
+      thread: {
+        pool,
+        kind: 'scenes',
+        priority: WORKFLOW_PRIORITY_DISPLAYED_SCENE,
+      },
+    },
+  )
+  const otherScenes = new WorkflowViewWorker<WorkflowScenesInput, WorkflowScenes>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    workflowScenes,
+    () => {},
+    {
+      receiveResult: receiveWorkflowScenes,
+      thread: {
+        pool,
+        kind: 'scenes',
+        priority: WORKFLOW_PRIORITY_OTHER_SCENES,
+      },
+    },
+  )
+  const liveCompiles = new WorkflowViewWorker<LiveRecipeInput, SentLiveRecipe>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    (input, read) => liveRecipe(input, undefined, read).result,
+    () => {},
+    {
+      executionOnly: true,
+      thread: {
+        pool,
+        kind: 'liveRecipe',
+        priority: WORKFLOW_PRIORITY_COMPILES,
+      },
+    },
+  )
+  const closures = new WorkflowViewWorker<ComparisonCompileInput, ScopeClosure | null>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    fullScopeClosure,
+    () => {},
+    {
+      executionOnly: true,
+      thread: {
+        pool,
+        kind: 'scopeClosure',
+        priority: WORKFLOW_PRIORITY_READERS,
+      },
+    },
+  )
+  const companions = new WorkflowViewWorker<DisplayCompanionInput, DisplayCompanionResult>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    displayCompanionSources,
+    () => {},
+    {
+      executionOnly: true,
+      thread: {
+        pool,
+        kind: 'displayCompanion',
+        priority: WORKFLOW_PRIORITY_READERS,
+      },
+    },
+  )
+  const dependencies = new WorkflowViewWorker<WorkflowDependenciesInput, WorkflowDependencies>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    workflowDependencies,
+    () => {},
+    {
+      executionOnly: true,
+      thread: {
+        pool,
+        kind: 'dependencies',
+        priority: WORKFLOW_PRIORITY_READERS,
+      },
+    },
+  )
+  const fields = new WorkflowViewWorker<ProblemFieldsInput, ReadonlyMap<string, ProblemFields>>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    problemFields,
+    () => {},
+    {
+      executionOnly: true,
+      thread: {
+        pool,
+        kind: 'problemFields',
+        priority: WORKFLOW_PRIORITY_READERS,
+      },
+    },
+  )
+  const replacements = new WorkflowViewWorker<WorkflowReplacementsInput, WorkflowReplacements>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    workflowReplacements,
+    () => {},
+    {
+      thread: {
+        pool,
+        kind: 'replacements',
+        priority: WORKFLOW_PRIORITY_READERS,
+        keepAllProvidedSchemas: true,
+      },
+    },
+  )
+  const measureRead = (query: { method: string; args: readonly unknown[] }): unknown =>
+    query.method === 'measure' ? String(query.args[0]).length * 7 : undefined
+  const serveAllOpenQuestions = async (document: WorkflowDocument, sig: string): Promise<void> => {
+    const used = usedSchemasForMap(document, schemas)
+    const connection = asConnectionId('test')
+    const compileBase: ComparisonCompileInput = {
+      document,
+      schemas: used,
+      virtualSchemas: new Map(),
+      typeDisplayNames: undefined,
+      typeAcceptance,
+      revision: 0,
+      connection,
+      schemaHash: 'test',
+      locale: 'en-US',
+      graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'],
+      heldFacts: false,
+      graphStack: [document.root],
+      path: [],
+    }
+    const pDisplayed = displayedScenes.snapshot(
+      'displayed',
+      {
+        document,
+        schemas: used,
+        typeDisplayNames: undefined,
+        typeAcceptance,
+        locale: 'en-US',
+        seedControllerEnabled: true,
+        schemasPending: false,
+        live: false,
+        widgetMeasureKey: 'test',
+        onlyCurrent: true,
+        current: { path: [], graphId: document.root, presentation: {} },
+      },
+      sig,
+      measureRead,
+    ).completion
+    const hasSubgraphs = Object.keys(document.graphs).length > 1
+    const pOther = hasSubgraphs
+      ? otherScenes.snapshot(
+          'workflow',
+          {
+            document,
+            schemas: used,
+            typeDisplayNames: undefined,
+            typeAcceptance,
+            locale: 'en-US',
+            seedControllerEnabled: true,
+            schemasPending: false,
+            live: false,
+            widgetMeasureKey: 'test',
+            current: { path: [], graphId: document.root },
+          },
+          sig,
+          measureRead,
+        ).completion
+      : Promise.resolve()
+    const pProblems = pool.scanProblems(
+      {
+        document,
+        schemas: used,
+        locale: 'en-US',
+        typeDisplayNames: undefined,
+        typeAcceptance,
+      },
+      { lookupAnswers: () => undefined, fileFacts: () => undefined },
+    )
+    const pLive = liveCompiles.snapshot('live', { ...compileBase, signature: sig }, sig).completion
+    const pClosure = closures.snapshot('closure', compileBase, sig).completion
+    const pCompanions = companions.snapshot(
+      'companions',
+      {
+        document,
+        def: document.graphs[document.root],
+        instancePath: [],
+        schemas: used,
+        automaticValues: undefined,
+      },
+      sig,
+    ).completion
+    const pDeps = dependencies.snapshot(
+      'deps',
+      {
+        document,
+        schemas: used,
+        typeDisplayNames: undefined,
+        typeAcceptance,
+        lookupEntries: new Map(),
+      },
+      sig,
+    ).completion
+    const pFields = fields.snapshot(
+      'fields',
+      {
+        document,
+        schemas: used,
+        typeAcceptance,
+        groups: [],
+      },
+      sig,
+    ).completion
+    const pReplacements = replacements.snapshot(
+      'replacements',
+      {
+        document,
+        schemas: used,
+        extraRules: [],
+        typeDisplayNames: undefined,
+        typeAcceptance,
+      },
+      sig,
+    ).completion
+    await Promise.all([
+      pDisplayed,
+      pOther,
+      pProblems,
+      pLive,
+      pClosure,
+      pCompanions,
+      pDeps,
+      pFields,
+      pReplacements,
+    ])
+  }
+  const dispose = (): void => {
+    displayedScenes.dispose()
+    otherScenes.dispose()
+    liveCompiles.dispose()
+    closures.dispose()
+    companions.dispose()
+    dependencies.dispose()
+    fields.dispose()
+    replacements.dispose()
+    pool.dispose()
+    ;(globalThis as { Worker?: unknown }).Worker = previousWorker
+  }
+  return { pool, sentDeclarationsByLineage, serveAllOpenQuestions, dispose }
+}
+
+describe.each([
+  ['generated, 100 nodes', () => generated(100), 100],
+  ['generated, 500 nodes', () => generated(500), 500],
+  ['generated, 2,000 nodes', () => generated(2000), 2000],
+] as const)('from-nothing computations at open across the workflow thread: %s', (_name, make, nodes) => {
+  it(
+    'computes each node interface once per question and sends only used declarations',
+    { timeout: 180_000 },
+    async () => {
+      const document = new DocumentStore(make(), coreCommandRegistry()).doc
+      const harness = createInProcessWorkflowPool()
+      try {
+        const { counts } = await countWorkUntilDone(() => harness.serveAllOpenQuestions(document, 'open'))
+        expect(counts.interfacesFromNothing).toBe(nodes * 2)
+        const usedTypes = new Set(
+          Object.values(document.graphs).flatMap((g) => Object.values(g.nodes).map((n) => n.type)),
+        )
+        expect(harness.sentDeclarationsByLineage.get(document.lineage)?.size).toBe(usedTypes.size)
+      } finally {
+        harness.dispose()
+      }
+    },
+  )
+})
+
+describe.each([
+  ['generated, 100 nodes', () => generated(100)],
+  ['generated, 500 nodes', () => generated(500)],
+  ['generated, 2,000 nodes', () => generated(2000)],
+  ['imported MiniMax H3 animation workflow', imported],
+] as const)('switching back to an open workflow tab: %s', (_name, make) => {
+  it('does 0 from-nothing computations when returning from another tab', { timeout: 180_000 }, async () => {
+    const first = new DocumentStore(make(), coreCommandRegistry()).doc
+    const second = new DocumentStore(
+      {
+        ...generated(100),
+        lineage: `${first.lineage}-other` as WorkflowDocument['lineage'],
+      },
+      coreCommandRegistry(),
+    ).doc
+    const harness = createInProcessWorkflowPool()
+    try {
+      await harness.serveAllOpenQuestions(first, 'tab-1-open')
+      await harness.serveAllOpenQuestions(second, 'tab-2-open')
+      const { counts } = await countWorkUntilDone(() => harness.serveAllOpenQuestions(first, 'tab-1-return'))
+      expect(counts.interfacesFromNothing).toBe(0)
+    } finally {
+      harness.dispose()
+    }
   })
 })

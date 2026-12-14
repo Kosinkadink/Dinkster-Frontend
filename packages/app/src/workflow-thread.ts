@@ -22,7 +22,9 @@ export type WorkflowTaskKind =
   | 'dependencies'
   | 'replacements'
 
-export type WorkflowProblemTaskInput = WorkflowProblemInput & { readonly locale: string }
+export type WorkflowProblemTaskInput = WorkflowProblemInput & {
+  readonly locale: string
+}
 
 export interface WorkflowThreadCallbacks<Result> {
   readonly read?: ((query: ViewRead) => unknown) | undefined

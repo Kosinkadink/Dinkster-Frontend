@@ -71,6 +71,7 @@ import {
   elabInputsOf,
   elabOutputsOf,
   elaborateInterface,
+  EMPTY_CONNECTIVITY,
   type Connectivity,
   type ElaborateOptions,
   type ElaboratedInput,
@@ -598,6 +599,79 @@ interface PortTypes {
  * a wire. With `kept`, a group none of whose nodes or wires changed keeps
  * its solve.
  */
+/**
+ * Solve one node's output types directly from its already-elaborated inputs and outputs
+ * without building and elaborating a synthetic declaration.
+ */
+export function solveElaboratedNodeTypes(
+  parentGraph: GraphDef,
+  node: NodeData,
+  baseSchema: NodeSchema,
+  elaboratedInputs: readonly ElaboratedInput[],
+  elaboratedOutputs: readonly ElaboratedOutput[],
+  projectedInputs: NonNullable<SolveOptions['projectedInputs']>,
+  typeAcceptance?: SchemaResolver['typeAcceptance'],
+): SolveResult {
+  const inputs = new Map<string, TypeExpr>()
+  const outputs = new Map<string, TypeExpr>()
+  const inputLabels = new Map<string, string>()
+  let outputLabels: Map<string, string> | undefined
+  let wholeListInputs: Map<string, true | string> | undefined
+  let failInputs: Set<string> | undefined
+  elaboratedInputs.forEach((input, i) => {
+    const key = `input_${i}`
+    inputs.set(key, input.spec.type)
+    inputLabels.set(key, key)
+    if (input.spec.acceptsList) (wholeListInputs ??= new Map()).set(key, input.spec.acceptsList)
+    if (!input.spec.optional) (failInputs ??= new Set()).add(key)
+  })
+  elaboratedOutputs.forEach((item, i) => {
+    const key = `output_${i}`
+    outputs.set(key, item.spec.type)
+    ;(outputLabels ??= new Map()).set(key, key)
+  })
+  const syntheticInputs = elaboratedInputs.map((input, i) => ({
+    ...input,
+    address: { ...input.address, port: `input_${i}` },
+    apiName: `input_${i}`,
+  }))
+  const emptyElaborated = {
+    items: syntheticInputs,
+    inputs: syntheticInputs,
+    outputs: [],
+    widgets: [],
+    submissionValues: [],
+    constructs: [],
+    groups: [],
+    diagnostics: [],
+  } as unknown as ElaboratedInterface
+  const entry: PreparedNode = {
+    node,
+    schema: baseSchema,
+    mark: { asked: false, reads: [] },
+    elaborated: emptyElaborated,
+    inputs,
+    outputs,
+    slots: [],
+    inputLabels,
+    outputLabels,
+    fileRows: undefined,
+    wholeListInputs,
+    failInputs,
+    knownOutputs: undefined,
+    optionalOutputs: undefined,
+    inactiveOutputs: [],
+    countInputs: new Map(),
+    countOutputs: new Map(),
+  }
+  const graph: GraphDef = { ...parentGraph, nodes: { [node.id]: node }, links: {}, nets: {}, reroutes: {} }
+  const nativeResolve: SchemaResolver = Object.assign(() => baseSchema,
+    typeAcceptance === undefined ? {} : { typeAcceptance })
+  const options: SolveOptions = { projectedInputs }
+  noteWork('typeSolves')
+  return solvePreparedGraphTypes(graph, nativeResolve, options, tablesOf([entry], () => EMPTY_CONNECTIVITY, options))
+}
+
 export function solveGraphTypes(
   def: GraphDef,
   resolve: SchemaResolver,

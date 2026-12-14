@@ -28,7 +28,7 @@ import { diag, type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { boundaryItems, type DynamicPortState, type GraphDef, type Json, type NodeData, type WorkflowDocument } from '../format/document.js'
 import { outerConstructAddress, projectConstructs } from '../compile/crossing.js'
 import { activeLocale, t } from '../i18n/index.js'
-import { noteWork } from '../work-counts.js'
+import { noteWork, uncounted } from '../work-counts.js'
 import { oncePerGraph } from '../once-per-graph.js'
 import { formatReadOnlyValue } from '../value-display.js'
 import { asPortId, isExactWidgetTapRef, isPortEndpoint, portAddressKey, type DynamicMemberId, type NodeId } from '../ids.js'
@@ -1238,6 +1238,17 @@ let taskMemory: ElaborationMemory | undefined
 let comparingInterface = false
 declare const __DINKSTER_COMPARE_INTERFACES__: boolean
 
+/** Run a comparison check without counting work or recording in ElaborationMemory. */
+export function unrememberedComparison<T>(check: () => T): T {
+  const wasComparing = comparingInterface
+  comparingInterface = true
+  try {
+    return uncounted(check)
+  } finally {
+    comparingInterface = wasComparing
+  }
+}
+
 // Callers can pass wider solver options. Only this contract affects elaboration;
 // requiring every key here keeps new options part of dependency validation.
 const interfaceOptions: Record<keyof ElaborateOptions, true> = {
@@ -1254,6 +1265,7 @@ interface LineageGraphMemory {
 
 interface LineageMemory {
   readonly entries: Map<string, RememberedNode>
+  readonly synthetic: Map<string, Map<string, RememberedInterface[]>>
   lastGraphs: WorkflowDocument['graphs'] | undefined
   readonly perGraph: Map<string, LineageGraphMemory>
   valuesOwners: WeakMap<object, readonly string[]>
@@ -1295,6 +1307,7 @@ export class ElaborationMemory {
     if (state === undefined) {
       state = {
         entries: new Map(),
+        synthetic: new Map(),
         lastGraphs: undefined,
         perGraph: new Map(),
         valuesOwners: new WeakMap(),
@@ -1306,6 +1319,7 @@ export class ElaborationMemory {
     this.current = state.entries
 
     if (state.lastGraphs !== document.graphs) {
+      state.synthetic.clear()
       const addValuesOwner = (values: object, key: string): void => {
         const prev = state!.valuesOwners.get(values)
         state!.valuesOwners.set(values, prev === undefined ? [key] : [...prev, key])
@@ -1447,15 +1461,28 @@ export class ElaborationMemory {
     const iOwners = node.id === undefined ? undefined : this.activeState?.idOwners.get(node.id)
     let owner = (vOwners?.length === 1 ? vOwners[0] : undefined) ?? (iOwners?.length === 1 ? iOwners[0] : undefined)
     let questions = owner === undefined ? undefined : this.current?.get(owner)?.questions
+    let isSynthetic = false
     if (questions === undefined) {
-      let transient = this.unowned.get(node.values)
-      if (transient === undefined) {
-        transient = { key: `unowned:${++this.nextUnowned}`, questions: new Map() }
-        this.unowned.set(node.values, transient)
-      }
+      isSynthetic = true
       this.counts.unowned++
-      owner = transient.key
-      questions = transient.questions
+      if (this.activeState !== undefined) {
+        const syntheticKey = JSON.stringify([node.id ?? '', schema.type])
+        let syntheticQuestions = this.activeState.synthetic.get(syntheticKey)
+        if (syntheticQuestions === undefined) {
+          syntheticQuestions = new Map()
+          this.activeState.synthetic.set(syntheticKey, syntheticQuestions)
+        }
+        owner = `synthetic:${syntheticKey}`
+        questions = syntheticQuestions
+      } else {
+        let transient = this.unowned.get(node.values)
+        if (transient === undefined) {
+          transient = { key: `unowned:${++this.nextUnowned}`, questions: new Map() }
+          this.unowned.set(node.values, transient)
+        }
+        owner = transient.key
+        questions = transient.questions
+      }
     }
     const problemKey = options.problemRows !== undefined && options.problemRows.size > 0 ? [...options.problemRows].sort() : null
     const hypothetical = options.hypotheticalChoices !== undefined && Object.keys(options.hypotheticalChoices).length > 0
@@ -1483,7 +1510,7 @@ export class ElaborationMemory {
     }
     this.reading.add(request)
     try {
-      return this.remember(questions, schema, node, connectivity, options, plain, key, request)
+      return this.remember(questions, schema, node, connectivity, options, plain, key, request, isSynthetic)
     } finally {
       this.reading.delete(request)
     }
@@ -1491,7 +1518,7 @@ export class ElaborationMemory {
 
   private remember(entries: Map<string, RememberedInterface[]>, schema: NodeSchema,
     node: InterfaceNode, connectivity: Connectivity, options: ElaborateOptions, plain: Record<string, unknown>, key: string,
-    request: string): ElaboratedInterface {
+    request: string, isSynthetic: boolean): ElaboratedInterface {
     const storedNode = interfaceStateOf(node)
     const readCurrent = (origin: InterfaceRead['source'], name: string, args: readonly unknown[]): unknown => {
       if (origin === 'connectivity') {
@@ -1587,16 +1614,17 @@ export class ElaborationMemory {
       return recorded as ElaborateOptions
     }
     let fresh: InterfaceFrame | undefined
-    const freshValue = <T>(read: () => T): T => {
-      // Reference calculations must not inherit cached answers from nested nodes.
+    const compareValue = <T>(read: () => T): T => {
+      // Reference calculations must not inherit cached answers or add work counts.
       const wasComparing = comparingInterface
-      comparingInterface ||= this.compare
+      comparingInterface = true
       try { return read() } finally { comparingInterface = wasComparing }
     }
-    const fromNothing = (): InterfaceFrame => {
+    const evaluateFromNothing = (asComparison: boolean): InterfaceFrame => {
       if (fresh !== undefined) return fresh
       const contexts = new Map<string, FormulaContext>()
-      const result = freshValue(() => elaborateUnremembered(schema, node, recordedConnectivity, buildRecordedOptions(contexts)))
+      const compute = () => elaborateUnremembered(schema, node, recordedConnectivity, buildRecordedOptions(contexts))
+      const result = asComparison ? compareValue(compute) : compute()
       this.counts.evaluated++
       return fresh = { result, contexts }
     }
@@ -1606,14 +1634,14 @@ export class ElaborationMemory {
       this.counts.hits++
       if (this.compare) {
         this.counts.compared++
-        const direct = freshValue(() => elaborateUnremembered(schema, node, connectivity, options))
-        if (!sameInterfaceInput(entry.frame.result, direct) || !sameInterfaceInput(entry.frame, fromNothing())) {
+        const direct = compareValue(() => elaborateUnremembered(schema, node, connectivity, options))
+        if (!sameInterfaceInput(entry.frame.result, direct) || !sameInterfaceInput(entry.frame, evaluateFromNothing(true))) {
           throw new Error(`Remembered interface differs for ${schema.type}`)
         }
       }
     } else {
       const branches = new Map<object, readonly (string | number)[]>()
-      const frame = retainInterface(fromNothing(), branches)
+      const frame = retainInterface(evaluateFromNothing(false), branches)
       let shared: RememberedInterface | undefined
       for (const candidates of entries.values()) {
         shared = candidates.find((other) => sameInterfaceInput(frame, other.frame))
@@ -1626,9 +1654,11 @@ export class ElaborationMemory {
         (rootKeys?.includes('result') ? new Map([...usedBranches, [usedFrame, ['result']]]) : new Map())
       entry = { schema, node: structuredClone(storedNode), options: plain, reads: [...reads], frame: usedFrame,
         branches: usedBranches, resultBranches, deferred: new Map() }
-      const kept = (bucket ?? []).filter((candidate) => matchesSchema(candidate) && sameInterfaceInput(candidate.node, storedNode))
+      const kept = isSynthetic
+        ? [...(bucket ?? [])]
+        : (bucket ?? []).filter((candidate) => sameInterfaceInput(candidate.node, storedNode))
       kept.unshift(entry)
-      if (kept.length > 4) kept.length = 4
+      if (kept.length > 8) kept.length = 8
       entries.set(key, kept)
     }
     const activeBranches = options.formulaContexts === undefined ? entry.resultBranches : entry.branches
@@ -1642,11 +1672,12 @@ export class ElaborationMemory {
           const remembered = entry.deferred.get(deferred)?.get(name)
           const reusable = remembered !== undefined && readsMatch(remembered.reads)
           if (reusable && !this.compare) return remembered.answer
-          const answer = freshValue(() => {
-            let current: unknown = fromNothing()
+          const evalDeferred = () => {
+            let current: unknown = evaluateFromNothing(reusable && this.compare)
             for (const step of deferred.path) current = current instanceof Map ? current.get(step) : (current as Record<string, unknown>)[step]
             return (current as ReadonlyMap<string, unknown>).get(name)
-          })
+          }
+          const answer = reusable && this.compare ? compareValue(evalDeferred) : evalDeferred()
           if (reusable && !sameInterfaceInput(remembered.answer, answer)) throw new Error(`Remembered formula value differs for ${schema.type}: ${name}`)
           let answers = entry.deferred.get(deferred)
           if (answers === undefined) entry.deferred.set(deferred, answers = new Map())
