@@ -461,36 +461,32 @@ export class WorkflowThreadSender {
     }
 
     const changedSchemas = new Map<string, NodeSchema>()
-    if (keepAllProvidedSchemas) {
-      for (const [type, schema] of schemas) {
-        if (this.sentSchemas.get(type) !== schema) {
-          changedSchemas.set(type, schema)
-          this.sentSchemas.set(type, schema)
-        }
+    const recordSchema = (type: string, schema: NodeSchema): void => {
+      const sent = this.sentSchemas.get(type)
+      if (sent === schema) return
+      if (sent !== undefined && JSON.stringify(sent) === JSON.stringify(schema)) {
+        this.sentSchemas.set(type, schema)
+        return
       }
+      changedSchemas.set(type, schema)
+      this.sentSchemas.set(type, schema)
+    }
+    if (keepAllProvidedSchemas) {
+      for (const [type, schema] of schemas) recordSchema(type, schema)
     } else {
       const usedTypes = collectUsedTypes(document, beforeEdit)
       for (const type of usedTypes) {
         const schema = schemas.get(type)
-        if (schema !== undefined && this.sentSchemas.get(type) !== schema) {
-          changedSchemas.set(type, schema)
-          this.sentSchemas.set(type, schema)
-        }
+        if (schema !== undefined) recordSchema(type, schema)
       }
       for (const [type, schema] of schemas) {
-        if (schema.editorRole !== undefined && this.sentSchemas.get(type) !== schema) {
-          changedSchemas.set(type, schema)
-          this.sentSchemas.set(type, schema)
-        }
+        if (schema.editorRole !== undefined) recordSchema(type, schema)
       }
     }
     const removedSchemas: string[] = []
     for (const [type, sent] of [...this.sentSchemas]) {
       const current = schemas.get(type)
-      if (current !== undefined && current !== sent) {
-        changedSchemas.set(type, current)
-        this.sentSchemas.set(type, current)
-      }
+      if (current !== undefined && current !== sent) recordSchema(type, current)
     }
 
     const snapshot: WorkflowThreadSnapshot<Input> = {

@@ -6649,8 +6649,11 @@ export class AppState {
     const found: NodeSchema[] = []
     for (const kind of this.virtualNodeKinds.values()) {
       if (kind.schema.editorRole !== undefined) {
-        const schema = resolve.forEditorRole?.(kind.schema.editorRole) ?? kind.schema
-        found.push(schema)
+        found.push(kind.schema)
+        const backendRole = resolve.forEditorRole?.(kind.schema.editorRole)
+        if (backendRole !== undefined && !this.virtualNodeKinds.has(backendRole.type)) {
+          found.push(backendRole)
+        }
       }
     }
     return found
@@ -6668,7 +6671,7 @@ export class AppState {
     const resolve = options.resolve ?? registry.resolve
     const schemas = usedSchemasForDocument(
       document,
-      (type) => resolve(type) ?? this.virtualNodeSchema(type),
+      (type) => this.virtualNodeSchema(type) ?? resolve(type),
       undefined,
       this.editorRoleSchemasFor(resolve),
     )
@@ -7270,7 +7273,7 @@ export class AppState {
     }
     const schemas = usedSchemasForDocument(
       document,
-      (type) => registry.resolve(type) ?? this.virtualNodeSchema(type),
+      (type) => this.virtualNodeSchema(type) ?? registry.resolve(type),
       reachableTypes,
       this.editorRoleSchemasFor(registry.resolve),
     )
@@ -8741,7 +8744,7 @@ export class AppState {
       }
       const schemas = usedSchemasForDocument(
         document,
-        (type) => resolve(type) ?? this.virtualNodeSchema(type),
+        (type) => this.virtualNodeSchema(type) ?? resolve(type),
         extraCommandTypes,
         this.editorRoleSchemasFor(resolve),
       )
