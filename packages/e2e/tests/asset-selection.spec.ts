@@ -67,14 +67,22 @@ test('asset chooser gaps and preview resize and remember their sizes across wind
   const initialHeight = await pictureHeight()
   const expectGripBelowPicture = async () => {
     const bounds = (await picture.boundingBox())!
-    expect((await previewHandle.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height)
+    const handle = (await previewHandle.boundingBox())!
+    const gripHeight = await previewHandle.evaluate((element) => parseFloat(getComputedStyle(element, '::before').height))
+    expect(handle.y + (handle.height - gripHeight) / 2).toBeGreaterThanOrEqual(bounds.y + bounds.height)
   }
   await expectGripBelowPicture()
-  const handleBox = (await previewHandle.boundingBox())!
-  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2 + 180)
-  await page.mouse.up()
+  for (const [offset, delta, height] of [[-3, 80, 80], [7, 100, 180]] as const) {
+    const handleBox = (await previewHandle.boundingBox())!
+    const x = handleBox.x + handleBox.width / 2
+    const y = handleBox.y + handleBox.height / 2 + offset
+    await page.mouse.move(x, y)
+    await expect(previewHandle).toHaveCSS('cursor', 'ns-resize')
+    await page.mouse.down()
+    await page.mouse.move(x, y + delta)
+    await page.mouse.up()
+    expect(await pictureHeight()).toBeCloseTo(initialHeight + height, 0)
+  }
   expect(await pictureHeight()).toBeCloseTo(initialHeight + 180, 0)
   await expect(reset).toBeVisible()
   await expectGripBelowPicture()
@@ -420,7 +428,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     mountsFail = true
     previewFails = true
     await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).disconnect())
-    await expect(editor.locator('.asset-chooser-files').getByRole('status')).toHaveText('The backend is not connected.')
+    await expect(editor.locator('.asset-chooser-files').getByRole('status')).toHaveText('The engine is not connected.')
     await expect(editor.getByRole('alert')).toHaveCount(0)
     await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
     await expect(editor).not.toContainText('Could not load')

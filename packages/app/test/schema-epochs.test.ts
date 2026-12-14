@@ -555,6 +555,48 @@ describe('reconnect capability invalidation', () => {
 })
 
 describe('composition narration and pack failures', () => {
+  it('keeps the completed catalog and import metadata until all packs finish composing', async () => {
+    const held = reg(backend, 1)
+    const imported = translations('0.0.1')
+    backend.registry.set(held)
+    backend.comfyTranslations.set(imported)
+    backend.comfyTranslationsUnavailable.set(false)
+    let composing = true
+    const fetch = vi.spyOn(backend.connection, 'fetchSchemas').mockImplementation(async () => {
+      if (composing) throw new EngineNotReadyError('starting')
+      return reg(backend, 4)
+    })
+    push(backend, { type: 'composition_progress', done: 0, total: 3, phase: 'packs' })
+    for (let epoch = 2; epoch <= 4; epoch += 1) {
+      push(backend, { type: 'schema_changed', epoch })
+      push(backend, { type: 'composition_progress', done: epoch - 1, total: 3, phase: 'packs' })
+      await flush()
+      expect(backend.registry.get()).toBe(held)
+      expect(backend.comfyTranslations.get()).toBe(imported)
+      expect(backend.comfyTranslationsUnavailable.get()).toBe(false)
+    }
+    expect(fetch).not.toHaveBeenCalled()
+    expect(nativeConnection().fetchComfyTranslations).not.toHaveBeenCalled()
+    composing = false
+    push(backend, { type: 'composition_complete', epoch: 4 })
+    await vi.waitFor(() => expect(backend.schemaState.get().status).toBe('ready'))
+    expect(backend.registry.get()?.epoch).toBe(4)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(nativeConnection().fetchComfyTranslations).toHaveBeenCalledTimes(1)
+
+    // A lost completion from an older connection must not suppress later changes.
+    push(backend, { type: 'composition_progress', done: 0, total: 3, phase: 'packs' })
+    const status = backend.connection.status as unknown as { set(value: string): void }
+    status.set('reconnecting')
+    status.set('connected')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    await flush()
+    fetch.mockResolvedValue(reg(backend, 5))
+    push(backend, { type: 'schema_changed', epoch: 5 })
+    await vi.waitFor(() => expect(backend.registry.get()?.epoch).toBe(5))
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
   it('publishes the completed catalog when composition finishes during a partial catalog read', async () => {
     backend.registry.set(reg(backend, 1))
     let rejectPartial!: (error: Error) => void

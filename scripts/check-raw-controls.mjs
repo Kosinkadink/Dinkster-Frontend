@@ -17,7 +17,6 @@ export async function checkRawControls(args) {
   const controls = new Set(['button', 'input', 'select', 'textarea'])
   const primitiveFiles = new Set([
     'packages/app/src/ProductControls.tsx',
-    'packages/app/src/ProductNumberInput.tsx',
     'packages/app/src/ProductSelect.tsx',
   ])
 

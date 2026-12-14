@@ -12,6 +12,7 @@
 
 import {
   companionText,
+  CONVERSION_REVIEW_BADGE,
   DEPRECATED_BADGE,
   EXECUTION_BLOCKED_BADGE,
   executionExpandedBadge,
@@ -1341,7 +1342,10 @@ export function deriveSceneOverlays(args: {
       const occurrences = defId === undefined || subgraphOccurrences === undefined ? 1 : subgraphOccurrences.get(defId) ?? 0
       list.push(subgraphBadge(occurrences))
     }
-    else if (args.reviewReplacements === true && (args.replacementNodes?.has(n.id) || s !== undefined && isDeprecated(s))) list.push(DEPRECATED_BADGE)
+    else if (args.reviewReplacements === true) {
+      if (args.replacementNodes?.has(n.id)) list.push(CONVERSION_REVIEW_BADGE)
+      else if (s !== undefined && isDeprecated(s)) list.push(DEPRECATED_BADGE)
+    }
     const iterationLabel = regionIterationLabels[n.id]
     if (iterationLabel !== undefined && exec !== undefined) {
       const runtimeId = regionRuntimeIdForNode(n, {
@@ -1363,6 +1367,7 @@ export function deriveSceneOverlays(args: {
   // resolve kicks decodes for
   // misses (the host's preview tick re-derives when one lands).
   const previews: Record<string, NodePreview> = {}
+  const pendingCompanionPreviews = new Set<string>()
   const previewSources: Record<string, PreviewSource> = {}
   const executedImages: Record<string, ExecutedImagePreview> = {}
   const selectedInputPreviews: Record<string, SelectedInputPreview> = {}
@@ -1503,6 +1508,7 @@ export function deriveSceneOverlays(args: {
     if (mirrorsOn && viewedSnapshot.pending && !args.frozen && n.previewCapable && surface.preview === undefined &&
         (previewInput === undefined || wired)) {
       previews[n.id] = { status: 'loading' }
+      pendingCompanionPreviews.add(n.id)
       continue
     }
     if (anyKindInput !== undefined && (surface.preview === undefined ||
@@ -1612,7 +1618,7 @@ export function deriveSceneOverlays(args: {
       if (n === undefined) continue
       if (n.isSubgraph) continue
       const existing = previews[n.id]
-      if (existing !== undefined && existing.state !== 'cached') continue
+      if (existing !== undefined && existing.state !== 'cached' && !pendingCompanionPreviews.has(n.id)) continue
       const binding = bindings.get(n.id)
       if (binding === undefined || binding.images.length !== 1) continue
       const driverNode = binding.images[0]!.driver.node

@@ -68,6 +68,8 @@ import {
   ProductConfirmation,
   ProductConfirmationDialog,
   ProductDialog,
+  ProductModalSurface,
+  focusOnArrival,
   ProductErrorBanner,
   ProductField,
   ProductForm,
@@ -97,6 +99,8 @@ import {
   ProductSegmented,
   ProductScrollbar,
   ProductSelect,
+  ProductSlider,
+  ProductNumberInput,
   ProductShell,
   ProductSpinner,
   ProductStringsProvider,
@@ -255,6 +259,8 @@ function Gallery() {
   const [dialog, setDialog] = createSignal(false)
   const [confirmationCase, setConfirmationCase] = createSignal<'one' | 'several' | 'safe' | 'folder' | 'tracking' | 'working' | 'failed'>('one')
   const [wideDialog, setWideDialog] = createSignal(false)
+  const [modalSurface, setModalSurface] = createSignal<'ordinary' | 'bare' | 'blocked' | 'late'>()
+  const [modalControlReady, setModalControlReady] = createSignal(false)
   const [pending, setPending] = createSignal(false)
   const [fail, setFail] = createSignal(false)
   const [invalid, setInvalid] = createSignal(false)
@@ -269,6 +275,10 @@ function Gallery() {
   const [formMount, setFormMount] = createSignal('input')
   const [formFolder, setFormFolder] = createSignal('reference/')
   const [formRemember, setFormRemember] = createSignal(false)
+  const [sliderValue, setSliderValue] = createSignal(0.35)
+  const [numberValue, setNumberValue] = createSignal('12')
+  const [savedNumber, setSavedNumber] = createSignal('4')
+  const [finishNumberSave, setFinishNumberSave] = createSignal<(() => void)>()
   const [serverOpen, setServerOpen] = createSignal(false)
   const [progressOpen, setProgressOpen] = createSignal(false)
   const [storageOpen, setStorageOpen] = createSignal(false)
@@ -841,7 +851,7 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#context-menus'}>
-              <Section title="Context menus" components="ContextMenu">
+              <Section title="Context menus" components="ProductCascadingMenu">
                 <ContextMenuGallery />
               </Section>
             </Match>
@@ -862,6 +872,18 @@ function Gallery() {
                 <ProductField label="Search pictures" description={searchQuery() ? `Matching: ${searchQuery()}` : 'All pictures'}>
                   {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear picture search" placeholder="Search pictures" value={searchQuery()} onInput={(event) => setSearchQuery(event.currentTarget.value)} />}
                 </ProductField>
+                <ProductField label="Toolbar search">
+                  {(attributes) => <ProductSearchInput {...attributes} density="panel" clearLabel="Clear toolbar search" placeholder="Search pictures" value={searchQuery()} onInput={(event) => setSearchQuery(event.currentTarget.value)} />}
+                </ProductField>
+                <ProductField label="Empty search">
+                  {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear empty search" placeholder="Search pictures" />}
+                </ProductField>
+                <ProductField label="Unavailable search">
+                  {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear unavailable search" value="Portrait" disabled />}
+                </ProductField>
+                <ProductField label="Read-only search">
+                  {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear read-only search" value="Portrait" readOnly />}
+                </ProductField>
               </Section>
             </Match>
             <Match when={route() === '#tooltips'}>
@@ -876,8 +898,9 @@ function Gallery() {
                 components="ProductButton"
               >
                 <p class="dinkster-description">
-                  Variant samples only. A real screen has at most one solid main
-                  action; removals open a confirmation first.
+                  Variant samples only. A page, form or window has at most one
+                  bright filled main button, which finishes its job. Removals
+                  open a confirmation first.
                 </p>
                 <For each={['add', 'remove', 'neutral'] as ProductRole[]}>
                   {(intent) => {
@@ -1185,6 +1208,41 @@ function Gallery() {
                   disabled
                   checked
                 />
+              </Section>
+              <Section title="Sliders" components="ProductSlider">
+                <ProductField label="Amount" description="The arrow keys move one step; Home and End select the ends.">
+                  {(attributes) => <ProductSlider id={attributes.id} ariaLabel="Amount" ariaDescribedBy={attributes['aria-describedby']}
+                    value={sliderValue()} min={0} max={1} step={0.01} onInput={setSliderValue} />}
+                </ProductField>
+                <ProductField label="Unavailable amount">
+                  {(attributes) => <ProductSlider id={attributes.id} ariaLabel="Unavailable amount"
+                    value={0.65} min={0} max={1} step={0.01} disabled onInput={() => {}} />}
+                </ProductField>
+              </Section>
+              <Section title="Number fields" components="ProductNumberInput">
+                <ProductField label="Duration">
+                  {(attributes) => <ProductNumberInput id={attributes.id} ariaLabel="Duration"
+                    value={numberValue()} min={1} max={300} integer unit="s" onCommit={setNumberValue} />}
+                </ProductField>
+                <ProductField label="Unavailable duration">
+                  {(attributes) => <ProductNumberInput id={attributes.id} ariaLabel="Unavailable duration"
+                    value={12} unit="s" disabled />}
+                </ProductField>
+                <ProductField label="Invalid duration" error="Enter a duration between 1 and 300 seconds.">
+                  {(attributes) => <ProductNumberInput id={attributes.id} ariaLabel="Invalid duration"
+                    ariaDescribedBy={attributes['aria-describedby']} ariaInvalid value="outside the range" />}
+                </ProductField>
+                <ProductField label="Amount to save" description="Change the value and press Enter. Finish save completes the pending request.">
+                  {(attributes) => <ProductNumberInput id={attributes.id} ariaLabel="Amount to save"
+                    ariaDescribedBy={attributes['aria-describedby']} value={savedNumber()} min={0} max={20} integer
+                    onCommitAsync={async (raw, stillWanted) => {
+                      await new Promise<void>((resolve) => setFinishNumberSave(() => resolve))
+                      if (stillWanted()) setSavedNumber(raw)
+                      setFinishNumberSave(undefined)
+                      return true
+                    }} />}
+                </ProductField>
+                <ProductButton disabled={!finishNumberSave()} onClick={() => finishNumberSave()?.()}>Finish save</ProductButton>
               </Section>
             </Match>
             <Match when={route() === '#secrets'}><SecretsGallery /></Match>
@@ -1767,11 +1825,11 @@ function Gallery() {
                 </div>
               </Section>
               <Section title="Copy feedback" components="ProductCopyButton">
-                <p>A refused copy changes only its own label for two seconds. Icon-only controls keep the copy icon and show their label without hover.</p>
+                <p>Copy keeps its word and ordinary width. For two seconds, its icon shows a check on success or an error mark on refusal, with a Could not copy tooltip.</p>
                 <div class="dinkster-actions">
                   <ProductCopyButton fill="outline" label="Copy path" copy={() => Promise.reject(new Error('Clipboard refused'))} />
-                  <ProductCopyButton fill="outline" label="Copy image" iconOnly checkOnSuccess copiedLabel="Copied" copy={() => Promise.reject(new Error('Clipboard refused'))} />
-                  <ProductCopyButton fill="outline" label="Copy value" iconOnly checkOnSuccess copiedLabel="Copied" copy={() => Promise.resolve()} />
+                  <ProductCopyButton fill="outline" label="Copy image" iconOnly copy={() => Promise.reject(new Error('Clipboard refused'))} />
+                  <ProductCopyButton fill="outline" label="Copy value" iconOnly copy={() => Promise.resolve()} />
                 </div>
               </Section>
               <Section title="Recovery codes" components="ProductCodeBlock">
@@ -1891,6 +1949,13 @@ function Gallery() {
                   />
                 </ProductStringsProvider>
               </Section>
+              <Section title="App modal surface" components="ProductModalSurface">
+                <For each={['ordinary', 'bare', 'blocked', 'late'] as const}>{(kind) =>
+                  <ProductButton onClick={() => { setModalControlReady(false); setModalSurface(kind) }}>
+                    {kind === 'ordinary' ? 'Open ordinary modal' : kind === 'bare' ? 'Open bare modal' : kind === 'blocked' ? 'Open blocked modal' : 'Open late-content modal'}
+                  </ProductButton>
+                }</For>
+              </Section>
             </Match>
           </Switch>
         </Show>
@@ -1904,6 +1969,24 @@ function Gallery() {
         notification={toast()}
         onDismiss={() => setToast(undefined)}
       />
+      <Show when={modalSurface()} keyed>{(kind) =>
+        <ProductModalSurface title={kind === 'ordinary' ? 'Ordinary modal' : kind === 'bare' ? 'Bare modal' : kind === 'blocked' ? 'Blocked modal' : 'Late-content modal'}
+          modalId={`gallery-${kind}`} bare={kind === 'bare'} dismissBlocked={kind === 'blocked'}
+          focusArrives={kind === 'late'} onRequestClose={() => setModalSurface(undefined)}>
+          <div class="dinkster-gallery-modal-body dinkster-stack">
+            <Show when={kind === 'bare'}><h2 class="dinkster-heading">Bare modal</h2></Show>
+            <p class="dinkster-description">{kind === 'bare' ? 'The content supplies its own heading and close action.' : kind === 'blocked' ? 'Escape, the backdrop and the header close button cannot dismiss this modal.' : kind === 'late' ? 'The dialog holds focus until its first field arrives, unless you move focus.' : 'Escape, the backdrop and the header close button dismiss this modal.'}</p>
+            <Show when={kind === 'late'} fallback={
+              <ProductField label="Name">{(attributes) => <ProductTextInput id={attributes.id} value="Portrait" />}</ProductField>
+            }>
+              <Show when={modalControlReady()} fallback={<ProductButton onClick={() => setModalControlReady(true)}>Load field</ProductButton>}>
+                <ProductField label="Arrived name">{(attributes) => <ProductTextInput id={attributes.id} ref={focusOnArrival} value="Portrait" />}</ProductField>
+              </Show>
+            </Show>
+            <ProductButton onClick={() => setModalSurface(undefined)}>{kind === 'blocked' ? 'Finish' : 'Close modal'}</ProductButton>
+          </div>
+        </ProductModalSurface>
+      }</Show>
       <Show when={dialog()}>
         <ProductConfirmationDialog
           title={confirmationCase() === 'several' ? 'Close 3 other tabs?' : confirmationCase() === 'safe' ? 'Show "strength" on Portrait fix?' : confirmationCase() === 'folder' ? 'Delete folder "archive"?' : confirmationCase() === 'tracking' ? 'Remove "archive" from list?' : 'Remove "Studio B"?'}

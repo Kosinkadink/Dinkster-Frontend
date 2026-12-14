@@ -8,7 +8,6 @@ import {
   type Component,
 } from 'solid-js'
 import {
-  formatWidgetValue,
   isCanonicalUnsafeInteger,
   jsonSameValue,
   numericStepConstraints,
@@ -20,7 +19,7 @@ import Check from 'lucide-solid/icons/check'
 import X from 'lucide-solid/icons/x'
 import { ProductFieldError, ProductShortcutText, useProductSpellcheck, ProductScrollbar } from '@dinkster/ui'
 import { floatKind, floatSliderView, intKind } from '@dinkster/widgets'
-import { ProductSlider } from '../ProductSlider.js'
+import { ProductSlider } from '@dinkster/ui'
 import { ProductButton } from '../ProductControls.js'
 import { ColorWidgetEditor } from './ColorWidgetEditor.js'
 import { InRowFieldImplementation } from './InRowFieldEditor.js'
@@ -63,7 +62,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     return schema?.mirror?.kind !== 'expression' || ed.target.valueKey !== 'expression'
   }
   const initialText = list ? JSON.stringify(ed.initial ?? [])
-    : numeric ? formatWidgetValue(ed.initial, ed.spec!, false) : String(ed.initial ?? '')
+    : String(ed.initial ?? '')
   const [draft, setDraft] = createSignal(initialText)
   const slider = ed.spec !== undefined && ed.spec.widgetType === floatKind.type && floatSliderView.isCompatible(ed.spec)
     && (ed.viewId ?? floatKind.defaultView(ed.spec)) === 'core.slider'
@@ -130,6 +129,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   const commit = (field: TextControl, closeOnInvalid = false, skipUnchanged = false): Promise<boolean> => {
     if (!live) return Promise.resolve(false)
     if (text && field.value === shown) { props.close(); return Promise.resolve(true) }
+    if (numeric && field.value === initialText) { props.close(); return Promise.resolve(true) }
     if (props.commitPending()) return Promise.resolve(false)
     setError(undefined)
     const value = parse(field.value)

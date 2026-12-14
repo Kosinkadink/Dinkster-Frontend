@@ -2,7 +2,6 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack }
 import type { LucideIcon } from 'lucide-solid'
 import Check from 'lucide-solid/icons/check'
 import Folder from 'lucide-solid/icons/folder'
-import Search from 'lucide-solid/icons/search'
 import type { DinksterConnection, LibraryProject, LibraryRecord } from '@dinkster/client'
 import { createActionFailure, createPageLoad, retainedPageRead, ProductPageLoad, ProductButton, ProductIcon, ProductList, ProductListRow, ProductSearchInput, ProductScrollbar } from '@dinkster/ui'
 import { ProductSelect } from './ProductSelect.js'
@@ -146,7 +145,6 @@ export function ProjectImportDialog(props: {
         selectedLabel={<span class="project-import-project"><ProductIcon icon={Folder} /><span>{projects()?.find((project) => project.id === projectId())?.name}</span></span>}
         onSelect={(option) => { setSelected(option.value); setQuery('') }} />
       <div class="project-import-search">
-        <ProductIcon icon={Search} />
         <ProductSearchInput clearLabel={message('common.clearSearch')} aria-label={props.kind.searchLabel} placeholder={props.kind.searchLabel} value={query()}
           onInput={(event) => setQuery(event.currentTarget.value)} />
       </div>

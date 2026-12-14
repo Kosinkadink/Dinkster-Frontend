@@ -148,7 +148,7 @@ test('applies-scoped filter mirrors estimate covered operations and abstain outs
   // (noise): the gate fails closed and the node keeps NO preview at all.
   await expect.poll(() => previewOf('src')).toEqual({ state: null, width: 2, height: 2 })
   await expect.poll(() => previewOf('covered')).toEqual({ state: 'estimate', width: 2, height: 2 })
-  expect(await previewOf('uncovered')).toBeUndefined()
+  await expect.poll(() => previewOf('uncovered')).toBeUndefined()
   await page.screenshot({ path: testInfo.outputPath('filter-estimate-applies-gate.png'), animations: 'disabled' })
 
   expect(pageErrors).toEqual([])

@@ -107,6 +107,11 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('canvas menu Add Group creates a view-only rectangle; undo removes it', async ({ page }) => {
+  // Startup replacements must finish before measuring a view-only edit.
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   const semanticBefore = await page.evaluate(() =>
     JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs),
   )
@@ -198,6 +203,10 @@ test('NW group resize moves only the frame, commits once, and undo restores', as
   const before = await revision(page)
   const from = await groupPoint(page, id, 'nw')
   await drag(page, from, { x: from.x - 80, y: from.y - 50 })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
 
   expect(await revision(page)).toBe(before + 1)
   const resized = (await groupsInDoc(page))[id]!.bounds
@@ -615,7 +624,7 @@ test('color preset and delete via the group menu; undo restores the colored grou
 
   await page.mouse.click(...xy(header), { button: 'right' })
   await menuItem(page, 'core.group.color').hover()
-  await expect(menuItem(page, 'core.group.color.blue')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.group.color.blue')).toHaveAttribute('data-checked', '')
   await menuItem(page, 'core.group.delete').click()
   expect(Object.keys(await groupsInDoc(page))).toHaveLength(0)
 

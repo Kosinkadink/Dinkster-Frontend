@@ -31,7 +31,7 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
       snapshots.activate(task.input)
       for (const [key, answer] of data.answers ?? []) {
         task.answers.set(key, answer)
-        if (key.startsWith('["measure",')) {
+        if (key.startsWith('["measure",') && typeof answer === 'number') {
           if (measureAnswers.size >= 16384) measureAnswers.clear()
           measureAnswers.set(key, answer)
         }

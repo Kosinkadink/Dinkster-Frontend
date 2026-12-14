@@ -140,7 +140,7 @@ test('places a node in a fresh workflow before its first scene is ready', async 
   } finally {
     release()
   }
-  await expect(page.getByText('1 nodes, 1 selected', { exact: true })).toBeVisible()
+  await expect(page.getByText('1 node, 1 selected', { exact: true })).toBeVisible()
 })
 
 test('new file nodes choose the first compatible file in the placement undo step and allow empty catalogs', async ({ page }) => {
@@ -626,7 +626,7 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   await input.press('Enter')
   await expect(palette).toHaveCount(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
-  await page.mouse.move(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2)
+  await page.mouse.move(canvasBox.x + 20, canvasBox.y + 400)
   await expect(canvas).toHaveAttribute('data-placement-ghost', 'visible')
   await page.keyboard.press('Escape')
   await expect(canvas).not.toHaveAttribute('data-placement-ghost', 'visible')

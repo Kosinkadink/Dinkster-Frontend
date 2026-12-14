@@ -111,7 +111,7 @@ test('a sandbox refusal opens its installation without changing settings and hid
   await expect(popover.getByRole('button')).toHaveText(['Restart engine', 'Show log'])
 })
 
-test('project opening distinguishes unanswered Dinkster from an installation start failure', async ({ page }) => {
+test('project opening retains its failure, retry and log actions across engine start failures', async ({ page }) => {
   const project = { id: 'scene-outage', name: 'Mountain lanterns', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false }
   const root = '/installs/nightly'
   let failure: 'start' | 'installation' = 'start'
@@ -137,9 +137,9 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
   for (const stage of ['start', 'installation'] as const) {
     failure = stage
     await page.getByTestId('projects-open').click()
-    const sentence = stage === 'installation' ? 'nightly did not start' : 'Dinkster is not answering'
+    const sentence = `Could not open ${project.name}.`
     await expect(page.locator('[role="option"][data-state="failed"]')).toContainText(sentence)
-    await expect(page.getByRole('alert').filter({ hasText: project.name })).toContainText(`Mountain lanterns could not open. ${sentence}.`)
+    await expect(page.getByRole('alert').filter({ hasText: project.name })).toContainText(sentence)
     await expect(page.getByTestId('projects-open')).toHaveText('Retry')
     const showLog = page.getByRole('button', { name: 'Show log', exact: true })
     if (stage === 'installation') {
@@ -543,6 +543,8 @@ test('editor setup stays actionable above canvas controls while short windows sc
     expect(box.y + box.height).toBeLessThanOrEqual(controls.y)
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await page.mouse.wheel(0, 1000)
+    // Observe asynchronous wheel delivery before positioning the action.
+    await expect.poll(() => page.locator('.editor-first-run-setup').evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
     await form.getByRole('button', { name: 'Set up', exact: true }).evaluate((button) => button.scrollIntoView({ block: 'center' }))
     await expect(form.getByRole('button', { name: 'Set up', exact: true })).toBeInViewport()
     await form.getByRole('button', { name: 'Set up', exact: true }).click({ trial: true })

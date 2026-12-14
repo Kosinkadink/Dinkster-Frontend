@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { activeLocale, assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
-import { ProductFullPath, ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductPath, ProductProgress, ProductSelect, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
+import { ProductFullPath, ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductPath, ProductProgress, ProductSearchInput, ProductSelect, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
@@ -38,12 +38,11 @@ import type { AssetBrowserItem } from '../asset-browser/types.js'
 import { CollectionPanel, type CollectionPanelState } from '../CollectionPanel.js'
 import type { CollectionViewMode } from '../collections.js'
 import { assetGuessCandidateToRef } from '../dialog-requests.js'
-import { SearchInput, SearchState } from '../SearchSurface.js'
 import { WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
 import { AssetSelectionEditor } from './AssetSelectionEditor.js'
 import { ImagePlacePicker } from './ImagePlacePicker.js'
 import { activeProjectId } from '../projects.js'
-import { ModalSurface } from '../ModalSurface.js'
+import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { useAppMessage, useModelKindLabel } from '../locale.js'
 import { tabDocumentUnchanged } from '../widget-editor-anchor.js'
 import { AssetQuickList, assetQuickListAllowed, assetSelectionHoldsFile, type AssetQuickListProps } from './AssetQuickList.js'
@@ -357,7 +356,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
       clearAssetPreview()
-      setAssetError('Asset previews require a native Dinkster backend')
+      setAssetError('Asset previews require a native Dinkster engine')
       return
     }
     const request = ++assetPreviewRequest
@@ -446,7 +445,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       if (!online || ed.spec?.widgetType !== 'ASSET') return
       const backend = props.backend()
       if (backend.protocol !== 'dinkster') {
-        setAssetSourcesError('Asset browsing requires a native Dinkster backend')
+        setAssetSourcesError('Asset browsing requires a native Dinkster engine')
         return
       }
       const asset = assetSelection()[0]
@@ -474,7 +473,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     if (ed.spec?.widgetType !== 'ASSET') return false
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
-      setAssetError('Asset uploads require a native Dinkster backend')
+      setAssetError('Asset uploads require a native Dinkster engine')
       return false
     }
     if (!props.current()) return false
@@ -587,7 +586,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     if (unresolvedAsset === undefined || assetMatchPending()) return
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
-      setAssetMatchError('Retry matching requires a native Dinkster backend')
+      setAssetMatchError('Retry matching requires a native Dinkster engine')
       return
     }
     setAssetMatchPending(true)
@@ -987,10 +986,12 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     <Show when={connected()} fallback={<ProductEmptyState title={message('choiceList.backendOffline')} />}>
     <div class="collection-toolbar">
       <span class="collection-search-field">
-        <SearchInput value={modelQuery()} placeholder={message('assets.chooser.searchModels', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')) })}
-          ariaLabel={message('assets.chooser.searchModels', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')) })}
-          controls={modelResultsId} describedBy="" busy={models?.loading() ?? false} variant="toolbar" testId="asset-models-search"
-          onClear={() => setModelQuery('')} onInput={(event) => setModelQuery(event.currentTarget.value)} onKeyDown={() => {}} />
+        <ProductSearchInput value={modelQuery()} placeholder={message('assets.chooser.searchModels', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')) })}
+          aria-label={message('assets.chooser.searchModels', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')) })}
+          clearLabel={`Clear ${message('assets.chooser.searchModels', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')) }).toLocaleLowerCase()}`}
+          density="panel" data-testid="asset-models-search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-haspopup="listbox"
+          aria-controls={modelResultsId} aria-busy={models?.loading() ?? false} autocomplete="off"
+          onInput={(event) => setModelQuery(event.currentTarget.value)} />
       </span>
       <AssetOptionsMenu sort={modelSort()} onSort={setModelSort} more={[
         { label: message('assets.models.refresh'), icon: RotateCw, disabled: models?.loading() ?? true, onSelect: () => { void models?.load() } },
@@ -1062,7 +1063,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             <ProductNotice tone="error" testId="asset-match-error">{text()}</ProductNotice>
           )}</Show>
           <Show when={!assetMatchPending() && assetMatchCandidates().length === 0 && assetMatchError() === undefined}>
-            <SearchState kind="empty" title="No exact local matches" detail="Refresh or search the assets below." />
+            <ProductPanelMessage tone="empty" message="No exact local matches. Refresh or search the assets below." />
           </Show>
           <div class="asset-match-candidates">
             <Show when={assetMatchCandidates().length > 0}>
@@ -1243,7 +1244,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
         />
       </div></Show>
       <Show when={sourceVisited()}><div class="asset-editor-mode" hidden={browseFiles()}>
-        <Show when={props.backend().connection} fallback={<ProductNotice tone="error">Source selections require a native Dinkster backend.</ProductNotice>}>
+        <Show when={props.backend().connection} fallback={<ProductNotice tone="error">Source selections require a native Dinkster engine.</ProductNotice>}>
           {(connection) =>
           <AssetSelectionEditor
             connection={connection()}

@@ -17,7 +17,7 @@ import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
 import type { NodePreview } from '@dinkster/canvas'
 import { resolveNodeOccurrence } from './problem-display.js'
-import { ModalSurface } from './ModalSurface.js'
+import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { executedImageLabel, isPlayableMedia, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
 import { VideoPreview } from './VideoPreview.js'
 import { AudioTransport } from './AudioTransport.js'
@@ -58,7 +58,7 @@ export function executionOutputProvenance(
   const snapshot = artifact?.snapshot
   return {
     backendId: String(execution.ref.connection),
-    backendLabel: backend?.label ?? 'Removed backend',
+    backendLabel: backend?.label ?? 'Removed machine',
     backendAvailable: backend?.connection.status.get() === 'connected',
     showBackend,
     workflowName: execution.workflowName ?? (snapshot && snapshot.graphs[snapshot.root]?.name),
@@ -873,8 +873,7 @@ export function ViewerBody(props: ViewerResults & {
             ]} />
           </Show>
           <Show when={current() !== undefined && kind() === 'picture' && canCopyPictures() ? current() : undefined}>{(image) => (
-            <ProductCopyButton fill="outline" iconOnly checkOnSuccess
-              label={message('viewer.copy')} copiedLabel={message('viewer.copied')}
+            <ProductCopyButton fill="outline" iconOnly label={message('viewer.copy')}
               copy={() => copy(image())} />
           )}</Show>
           <Show when={current() === undefined ? undefined : download(current()!)} keyed>{(file) => (
@@ -984,9 +983,9 @@ export function ExecutedImageViewer(props: ViewerResults & {
       title={message('viewer.title')}
       modalId="execution-images"
       testId="output-viewer"
-      style={{
-        width: `calc(100vw / ${pageZoom} - 16px)`,
-        height: `calc(100vh / ${pageZoom} - 16px)`,
+      ref={(element) => {
+        element.style.width = `calc(100vw / ${pageZoom} - 16px)`
+        element.style.height = `calc(100vh / ${pageZoom} - 16px)`
       }}
       onRequestClose={props.onRequestClose}
     >

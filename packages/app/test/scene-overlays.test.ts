@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { buildScene, defaultTokens, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
+import { buildScene, defaultTokens, CONVERSION_REVIEW_BADGE, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
 import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { ExecutionStore } from '@dinkster/client'
@@ -8,6 +8,7 @@ import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } fr
 import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { lastRunListCounts } from '../src/companion-display.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
+import { canRetainCompanionDisplay, type DisplayCompanionInput } from '../src/display-companion-sources.js'
 import { receiveWorkflowScenes, WorkflowSceneSender } from '../src/workflow-scene-transfer.js'
 import type { WorkflowScenes } from '../src/workflow-scenes.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
@@ -350,6 +351,19 @@ describe('represented output previews', () => {
     expect(pending.previews['loader']?.status).toBe('loading')
     expect(pending.previewSources['loader']).toBeUndefined()
     expect(pending.selectedInputPreviews['loader']).toBeUndefined()
+    const document = boundarySample(1)
+    const previous: DisplayCompanionInput = { document, def: representedBase().def,
+      instancePath: [], schemas: new Map(), automaticValues: undefined, mirrorPreviews: true }
+    const refreshed = { ...previous, schemas: new Map<string, NodeSchema>() }
+    const retained = deriveSceneOverlays({ ...representedBase(), companionSources: () => ({
+      sources: new Map(), pending: !canRetainCompanionDisplay(previous, refreshed),
+    }) })
+    expect(retained.previews['loader']).toEqual({ ...decoded, count: 1, state: 'estimate' })
+    expect(canRetainCompanionDisplay(undefined, refreshed)).toBe(false)
+    expect(canRetainCompanionDisplay(previous, { ...refreshed, document: { ...document, graphs: { ...document.graphs } } })).toBe(false)
+    expect(canRetainCompanionDisplay(previous, { ...refreshed, def: { ...previous.def!, nodes: {} } })).toBe(false)
+    expect(canRetainCompanionDisplay(previous, { ...refreshed, instancePath: ['other'] })).toBe(false)
+    expect(canRetainCompanionDisplay(previous, { ...refreshed, mirrorPreviews: false })).toBe(false)
     // An edit elsewhere leaves the last answer in place until the next one arrives.
     const held = deriveSceneOverlays({ ...representedBase(),
       companionSources: () => ({ sources: new Map(), media: new Map(), pending: true }),
@@ -1947,7 +1961,7 @@ describe('deriveSceneOverlays', () => {
     expect(m.badges['s']).toContain(SUBGRAPH_BADGE)
     if (reviewReplacements) {
       expect(m.badges['old']).toContain(DEPRECATED_BADGE)
-      expect(m.badges['swap']).toContain(DEPRECATED_BADGE)
+      expect(m.badges['swap']).toContain(CONVERSION_REVIEW_BADGE)
     } else {
       expect(m.badges['old']).toBeUndefined()
       expect(m.badges['swap']).toBeUndefined()
@@ -2815,6 +2829,8 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       expect(view.snapshot('shown', latest, '2')).toMatchObject({ pending: false, result: 'latest' })
       expect(view.snapshot('other', { ...input, document: otherDocument }, '1').result).toBe('other')
       const superseded = view.snapshot('shown', input, '3')
+      expect(superseded.resultInput).toBe(latest)
+      expect(superseded.pending).toBe(true)
       const reused = view.snapshot('shown', latest, '2')
       expect(workers[0]!.stopped).toBe(true)
       expect(reused).toMatchObject({ pending: false, result: 'latest' })

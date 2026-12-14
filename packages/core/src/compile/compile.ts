@@ -2668,18 +2668,18 @@ function compileImpl(
     if (emitRegions && type.kind === 'union' && type.names.length === 2 &&
       type.names.includes('FLOAT') && type.names.includes('INT') && input.spec.widget !== undefined) {
       if (emitTypedLiterals) return typedLiteralWire('FLOAT', value) as Json
-      sink.push(diag('error', 'compile', 'compile.value.numericUnionUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the numeric widget type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
+      sink.push(diag('error', 'compile', 'compile.value.numericUnionUnsupported', `${fn.node.type}.${input.spec.id}: engine cannot preserve the numeric widget type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
       return undefined
     }
     if (canonicalTypeIdOf(input.spec.type) === 'INT' && isCanonicalUnsafeInteger(value)) {
       if (emitDecimalInts) return decimalIntegerWire(value)
-      sink.push(diag('error', 'compile', 'compile.value.decimalIntUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve this large integer`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
+      sink.push(diag('error', 'compile', 'compile.value.decimalIntUnsupported', `${fn.node.type}.${input.spec.id}: engine cannot preserve this large integer`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
       return undefined
     }
     const sourceType = assetSourceTypeOf(input, value) ?? boundLiteralTypeOf(fn, input, value)
     if (sourceType === undefined) return value
     if (emitTypedLiterals) return typedLiteralWire(sourceType, value) as Json
-    sink.push(diag('error', 'compile', 'compile.value.assetSourceUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the asset source type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
+    sink.push(diag('error', 'compile', 'compile.value.assetSourceUnsupported', `${fn.node.type}.${input.spec.id}: engine cannot preserve the asset source type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
     return undefined
   }
 
@@ -2787,7 +2787,7 @@ function compileImpl(
       const region = regionOfPath(sourcePath)
       if (input.input.spec.seed !== true || !region || queryingSources) return value
       if (!options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_SEED_FIELDS)) {
-        sink.push(diag('error', 'compile', 'compile.seedFields.unsupported', 'This backend cannot bind seed field taps inside a repeating frame.', { anchor: anchorOf(path, nodeId) }))
+        sink.push(diag('error', 'compile', 'compile.seedFields.unsupported', 'This engine cannot bind seed field taps inside a repeating frame.', { anchor: anchorOf(path, nodeId) }))
         return value
       }
       const key = JSON.stringify([input.runtimeId, input.inputId])
@@ -3204,7 +3204,7 @@ function compileImpl(
               recordSuccessfulDelivery(dst)
               continue
             }
-            diags.push(diag('error', 'compile', 'compile.tap.nonConcreteTarget', `${consumer.node.type}.${dst.input.spec.id}: literal type cannot be resolved on this backend`, { anchor: { occurrence: consumer.occ, port: { node: consumer.occ.node, port: dst.input.address.port } as PortRef } }))
+            diags.push(diag('error', 'compile', 'compile.tap.nonConcreteTarget', `${consumer.node.type}.${dst.input.spec.id}: literal type cannot be resolved on this engine`, { anchor: { occurrence: consumer.occ, port: { node: consumer.occ.node, port: dst.input.address.port } as PortRef } }))
             continue
           }
           consumer.inputs[dst.inputId] = baked.value
@@ -3478,7 +3478,7 @@ function compileImpl(
         'error',
         'compile',
         'compile.region.backendUnsupported',
-        'this backend does not advertise first-class region execution support',
+        'this engine does not advertise first-class region execution support',
         { anchor: { occurrence: region.occ } },
       ))
     }
@@ -3729,7 +3729,7 @@ function compileImpl(
       if (v !== undefined && fn.node.additionalInputs?.includes(input.address.port) &&
         canonicalTypeIdOf(input.spec.type) === undefined && !fn.linkedInputs.has(input.spec.id) && !isAbsentInputWire(v) &&
         (parseTypedLiteralWire(v) === undefined || !emitTypedLiterals)) {
-        diags.push(diag('error', 'compile', 'compile.value.additionalInputType', `${fn.node.type}.${input.spec.id}: additional input literals require an explicit type and backend typed-literal support`, { anchor: { occurrence: fn.occ } }))
+        diags.push(diag('error', 'compile', 'compile.value.additionalInputType', `${fn.node.type}.${input.spec.id}: additional input literals require an explicit type and engine typed-literal support`, { anchor: { occurrence: fn.occ } }))
         continue
       }
       if (v !== undefined) {

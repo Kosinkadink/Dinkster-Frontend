@@ -10,6 +10,7 @@ const stylesheet = resolve(repository, 'packages/ui/styles.css')
 const primitiveTags = new Map(
   [
     ['controls.tsx', new Set(['button', 'input', 'textarea'])],
+    ['number-input.tsx', new Set(['button', 'input'])],
     ['color-input.tsx', new Set(['button'])],
     ['select.tsx', new Set(['button', 'input'])],
     ['canvas-field.tsx', new Set(['button', 'input'])],
@@ -22,6 +23,7 @@ const primitiveTags = new Map(
     ['dock-tabs.tsx', new Set(['button'])],
     ['resize.tsx', new Set(['button'])],
     ['messages.tsx', new Set(['dialog'])],
+    ['modal-surface.tsx', new Set(['dialog', 'button'])],
     ['search.tsx', new Set(['button', 'input'])],
   ].map(([file, tags]) => [resolve(repository, 'packages/ui/src', file), tags]),
 )
@@ -151,6 +153,24 @@ export async function checkDesignSystem(args = []) {
     for (const target of imports) await readAppStyles(target)
   }
   await readAppStyles(resolve(appStylesRoot, 'app.css'))
+  const filledSurfaces = new Set()
+  for (const tree of [css, ...appStyles.values()]) {
+    tree.walkRules((rule) => {
+      if (
+        !rule.nodes.some(
+          (node) =>
+            node.type === 'decl' &&
+            /^(?:background|background-color)$/u.test(node.prop) &&
+            /^var\(--dinkster-surface-[\w-]+\)$/u.test(node.value),
+        )
+      )
+        return
+      for (const selector of rule.selectors) {
+        if (/^\.[\w-]+(?:\[[^\]]+\])*$/u.test(selector))
+          filledSurfaces.add(selector)
+      }
+    })
+  }
   const checkDeclarations = (tree, path, fontsOnly = false) => {
     const nodeWidget =
       fontsOnly &&
@@ -169,6 +189,24 @@ export async function checkDesignSystem(args = []) {
       const property = declaration.prop.toLowerCase()
       const value = declaration.value
       const line = declaration.source.start.line
+      if (
+        /^(?:border|outline)$/u.test(property) &&
+        !/^(?:none|0(?:px)?(?:\s.*)?)$/u.test(value) &&
+        !/\b(?:transparent|none|hidden)\b/u.test(value) &&
+        declaration.parent.type === 'rule' &&
+        declaration.parent.selectors.some(
+          (selector) =>
+            /[\s>]fieldset(?:\[[^\]]+\])?$/u.test(selector) &&
+            [...filledSurfaces].some((surface) =>
+              selector.startsWith(`${surface} `),
+            ),
+        )
+      )
+        report(
+          path,
+          line,
+          'Fieldsets inside filled surfaces must be borderless; use a heading and plain rows',
+        )
       if (
         colorProperty.test(property) &&
         !/-(?:width|style)$/u.test(property) &&
@@ -423,14 +461,23 @@ export async function checkDesignSystem(args = []) {
     const visitShortcut = (node) => {
       if (
         ts.isStringLiteralLike(node) &&
-        /(?:^|\/)(?:SuggestionSurface|ProductTabs)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
+        (![
+          'ContextMenu',
+          'ProductSlider',
+          'ProductNumberInput',
+          'ModalSurface',
+        ].includes(node.text) ||
+          ts.isImportDeclaration(node.parent) ||
+          ts.isExportDeclaration(node.parent) ||
+          ts.isCallExpression(node.parent)) &&
+        /(?:^|\/)(?:SuggestionSurface|ProductTabs|SearchSurface|ContextMenu|ProductSlider|ProductNumberInput|ModalSurface)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
           node.text,
         )
       )
         report(
           path,
           line(node),
-          'App-local SuggestionSurface and ProductTabs were removed; use ProductSuggestions or ProductTabs from @dinkster/ui',
+          'App-local SuggestionSurface, ProductTabs, SearchSurface, ContextMenu, ProductSlider, ProductNumberInput and ModalSurface were removed; use ProductSuggestions, ProductTabs, ProductSearchInput, ProductCascadingMenu, ProductSlider, ProductNumberInput or ProductModalSurface from @dinkster/ui',
         )
       if (
         shortcutsOnly &&

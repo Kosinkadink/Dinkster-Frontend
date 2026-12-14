@@ -219,8 +219,7 @@ test('type menus are independent, keyboard complete, and mutation free', async (
 nativeTest('long type menus scroll below their button without covering the palette search', async ({ page }, testInfo) => {
   for (const height of [640, 950]) {
     await page.setViewportSize({ width: 1440, height })
-    const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
-    await page.mouse.dblclick(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2)
+    await page.getByTestId('graph-canvas').dblclick({ position: { x: 80, y: 120 } })
     const palette = page.getByTestId('node-palette')
     const search = page.getByTestId('palette-search')
     const trigger = palette.getByRole('button', { name: 'Inputs', exact: true })
@@ -249,6 +248,10 @@ nativeTest('long type menus scroll below their button without covering the palet
 
 test('backdrop pointerdown dismisses without reaching or panning the canvas', async ({ page }) => {
   const canvas = page.getByTestId('graph-canvas')
+  // Observe the initial scene fit before measuring whether dismissal pans.
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort(),
+  )).toEqual(['n0', 'n1'])
   const viewportBefore = await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())
   const selectionBefore = await canvas.getAttribute('data-selection')
   await openPalette(page)

@@ -18,7 +18,7 @@ import { buildSettingsSearchIndex, querySettingsIndex, searchableSettingsDefinit
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
 import { productFieldIds } from './ProductForm.js'
-import { ProductNumberInput } from './ProductNumberInput.js'
+import { ProductNumberInput } from '@dinkster/ui'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
 import { MachineTrustSettings } from './MachineTrustSettings.js'
 import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductPageLoad, ProductButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
@@ -331,7 +331,7 @@ function EngineSettingsPage(props: {
 }) {
   return <For each={props.backends}>{(backend, index) => <>
       <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label}
-        categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={props.onCopyId} />
+        categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} onCopyId={props.onCopyId} />
       <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label} reserve={index() < props.backends.length - 1} />
     </>}</For>
 }

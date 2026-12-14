@@ -1054,6 +1054,8 @@ export interface WorkflowDocument {
    * the semantic hash.
    */
   readonly previews?: PreviewMode
+  /** Opt-in reduced picture/mask storage; absent means full precision. */
+  readonly imageStorageFloat16?: boolean
   readonly meta?: {
     readonly title?: string
     readonly description?: string

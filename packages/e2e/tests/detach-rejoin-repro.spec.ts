@@ -164,6 +164,10 @@ test('repeated detach and rejoin preserves foreign edits and remains editable', 
   ).toBe(true)
   await expect.poll(() => nodes(page, id)).toEqual(beforeUndo)
   await expect(page.getByTestId('workflow-session-recovery')).toHaveCount(0)
+  const dragNodeId = Object.keys(beforeUndo)[0]!
+  await expect.poll(() => page.evaluate((nodeId) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === nodeId),
+  dragNodeId)).toBe(true)
   const drag = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     renderer.setViewport({ x: 100, y: 180, scale: 1 })
@@ -219,7 +223,8 @@ test('a stopped session keeps its workflow visible and opens an editable copy wi
     if (!result.ok) throw new Error('The missing-model value was refused')
     await app.settleWorkflow(tab)
   })
-  await expect(page.getByTestId('missing-models-banner')).toBeVisible()
+  await expect(page.getByTestId('run-missing-assets')).toHaveText('1 model missing')
+  await expect(page.getByTestId('missing-models-banner')).toHaveCount(0)
   const original = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!

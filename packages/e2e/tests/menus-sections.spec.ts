@@ -182,7 +182,7 @@ test('right-click on a node opens the menu; mode item commits and undoes', async
   await expect(menu(page)).toBeVisible()
   await openSubmenu(page, 'core.node.mode')
   // Current mode is checked.
-  await expect(menuItem(page, 'core.node.mode.active')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.node.mode.active')).toHaveAttribute('data-checked', '')
 
   await menuItem(page, 'core.node.mode.muted').click()
   await expect(menu(page)).not.toBeVisible()
@@ -232,9 +232,18 @@ test('rename a node with instant original-name provenance, equal-name clear, and
 })
 
 test('menu delete removes the node + links in ONE undo step', async ({ page }) => {
+  // Startup replacements are separate from the delete being measured.
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
   const before = await revision(page)
   await menuItem(page, 'core.node.delete').click()
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
 
   expect(await revision(page)).toBe(before + 1)
   const after = await activeDoc(page)
@@ -305,12 +314,16 @@ test('Escape and outside click dismiss the menu without acting', async ({ page }
 test('keyboard: arrows enter and leave cascading panels, Enter invokes the active leaf', {
   annotation: { type: 'mock-legacy-discovery' },
 }, async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
   await expect(menu(page)).toBeVisible()
   // Availability can make the preceding run action disabled, so point at
   // Mode before proving keyboard traversal inside and back out of its tier.
   await menuItem(page, 'core.node.mode').hover()
-  await expect(menuItem(page, 'core.node.mode')).toHaveClass(/active/)
+  await expect(menuItem(page, 'core.node.mode')).toHaveAttribute('data-active', '')
   const composite = page.locator('.context-menu-cascade')
   await expect(page.locator('[role="menu"]')).toHaveCount(1)
   await page.keyboard.press('ArrowRight')
@@ -321,7 +334,7 @@ test('keyboard: arrows enter and leave cascading panels, Enter invokes the activ
   await expect(menuItem(page, 'core.node.mode')).toHaveAttribute('aria-controls', await submenu.getAttribute('id') ?? '')
   await expect(composite).toHaveAttribute('aria-activedescendant', await menuItem(page, 'core.node.mode.active').getAttribute('id') ?? '')
   await page.keyboard.press('ArrowDown')
-  await expect(menuItem(page, 'core.node.mode.muted')).toHaveClass(/active/)
+  await expect(menuItem(page, 'core.node.mode.muted')).toHaveAttribute('data-active', '')
   const activeId = await composite.getAttribute('aria-activedescendant')
   expect(activeId).toBe(await menuItem(page, 'core.node.mode.muted').getAttribute('id'))
   expect(await page.locator(`#${activeId}`).count()).toBe(1)
@@ -362,7 +375,7 @@ test('node color menu tints the selected nodes and Default clears in one undo st
   const before = await revision(page)
   await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
   await openSubmenu(page, 'core.node.color')
-  await expect(menuItem(page, 'core.node.color.default')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.node.color.default')).toHaveAttribute('data-checked', '')
   await menuItem(page, 'core.node.color.blue').click()
   await expect.poll(() => revision(page)).toBe(before + 1)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
@@ -371,7 +384,7 @@ test('node color menu tints the selected nodes and Default clears in one undo st
 
   await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
   await openSubmenu(page, 'core.node.color')
-  await expect(menuItem(page, 'core.node.color.blue')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.node.color.blue')).toHaveAttribute('data-checked', '')
   await menuItem(page, 'core.node.color.default').click()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.id === 'n0' || node.id === 'n1')
@@ -443,6 +456,10 @@ documentTest('row-opened submenus align their first row and move only to stay in
 test('oversized root and child menus stay in a short viewport, flip left, and retain scroll identity', {
   annotation: { type: 'mock-legacy-discovery' },
 }, async ({ page }, testInfo) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   const needs = page.getByRole('dialog', { name: 'Project needs', exact: true })
   if (await needs.isVisible()) await needs.getByRole('button', { name: 'Close', exact: true }).click()
   // Dismiss the seed's migration notice before it can cover short-viewport controls.
@@ -712,7 +729,12 @@ documentTest('right-click on the section strip offers Collapse/Expand', async ({
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')), { button: 'right' })
   await expect(menuItem(page, 'core.section.toggle')).toContainText('Collapse section')
   await menuItem(page, 'core.section.toggle').click()
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   expect((await sectionState(page, 's0')).viewSections).toEqual({ adv: { collapsed: true } })
+  await expect.poll(async () => (await sectionState(page, 's0')).rowKinds).toEqual(['ports', 'section'])
 
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')), { button: 'right' })
   await expect(menuItem(page, 'core.section.toggle')).toContainText('Expand section')

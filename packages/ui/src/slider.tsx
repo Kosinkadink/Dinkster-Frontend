@@ -5,9 +5,10 @@ export function ProductSlider(props: {
   readonly min: number
   readonly max: number
   readonly step?: number
+  readonly id?: string
   readonly ariaLabel?: string
   readonly ariaLabelledBy?: string
-  readonly class?: string
+  readonly ariaDescribedBy?: string | undefined
   readonly disabled?: boolean
   /** Home and End can select a boundary even when its value is unchanged. */
   readonly repeatBoundaryInput?: boolean
@@ -18,6 +19,8 @@ export function ProductSlider(props: {
   const [pointerFocus, setPointerFocus] = createSignal(false)
   let track: HTMLDivElement | undefined
   let rail: HTMLSpanElement | undefined
+  let fill: HTMLSpanElement | undefined
+  let thumb: HTMLSpanElement | undefined
   let dragging = false
   let dragStartValue = props.value
 
@@ -74,15 +77,23 @@ export function ProductSlider(props: {
   }
   const percent = (): number => props.max > props.min ? ((value() - props.min) / (props.max - props.min)) * 100 : 0
 
+  createEffect(() => {
+    const position = `${percent()}%`
+    if (fill) fill.style.width = position
+    if (thumb) thumb.style.left = position
+  })
+
   return (
     <div
       ref={track}
-      class={`product-slider${props.class ? ` ${props.class}` : ''}`}
-      classList={{ disabled: props.disabled === true }}
+      class="product-slider"
+      id={props.id}
+      data-disabled={props.disabled === true ? '' : undefined}
       role="slider"
       tabindex={props.disabled ? undefined : 0}
       aria-label={props.ariaLabel}
       aria-labelledby={props.ariaLabelledBy}
+      aria-describedby={props.ariaDescribedBy}
       aria-valuemin={props.min}
       aria-valuemax={props.max}
       aria-valuenow={value()}
@@ -114,8 +125,8 @@ export function ProductSlider(props: {
       }}
     >
       <span ref={rail} class="product-slider-rail" aria-hidden="true">
-        <span class="product-slider-fill" style={{ width: `${percent()}%` }} />
-        <span class="product-slider-thumb" style={{ left: `${percent()}%` }} />
+        <span ref={fill} class="product-slider-fill" />
+        <span ref={thumb} class="product-slider-thumb" />
       </span>
     </div>
   )

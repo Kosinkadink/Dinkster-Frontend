@@ -131,7 +131,7 @@ test('Crop shows the incoming run picture and region size without reviving a cha
     }, variant)
     const editor = page.locator('.node-editor-space-overlay[data-node-id="crop"]')
     await expect(editor).toContainText('No picture chosen yet')
-    await expect(editor).toContainText('Not known before a run')
+    await expect(editor.locator('.dinkster-canvas-editor-controls')).toHaveText('')
     const before = (await editor.boundingBox())!
     await page.evaluate(async () => {
       const app = window.__dinksterTest!.app

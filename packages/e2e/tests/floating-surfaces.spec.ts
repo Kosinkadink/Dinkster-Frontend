@@ -197,7 +197,7 @@ test('menus and selects share contained semantic chrome, and a choice row list s
     await expect(cascade).toBeFocused()
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('ArrowDown')
-    await expect(page.locator('[data-item-id="core.node.mode.muted"]')).toHaveClass(/active/)
+    await expect(page.locator('[data-item-id="core.node.mode.muted"]')).toHaveAttribute('data-active', '')
     await page.keyboard.press('Escape')
     await expect(rootMenu).not.toBeVisible()
   }

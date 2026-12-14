@@ -646,9 +646,9 @@ test('backend add error and Resources rows at desktop and compact widths', async
     await page.setViewportSize({ width, height })
     await openDock(page, 'backends-sidebar-toggle')
     const backends = page.getByTestId('backends-panel')
-    await expect(page.getByRole('heading', { name: 'Backends', exact: true })).toBeVisible()
-    await expect(backends).toHaveAccessibleName('Backends')
-    if (!await backends.getByTestId('backend-url-input').isVisible()) await backends.getByRole('button', { name: 'Add backend', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Machines', exact: true })).toBeVisible()
+    await expect(backends).toHaveAccessibleName('Machines')
+    if (!await backends.getByTestId('backend-url-input').isVisible()) await backends.getByRole('button', { name: 'Add machine', exact: true }).click()
     await backends.getByTestId('backend-url-input').fill('http://127.0.0.1:1')
     await backends.getByTestId('backend-add').click()
     await expect(backends.locator('#backend-add-error')).toHaveText('Nothing answered at this address.')
@@ -1140,6 +1140,10 @@ test('A reopened workflow draws from the kept node definitions until the real on
   await expect(rename).toBeFocused()
   await expect(rename).toHaveValue('Retained draft')
   const localTab = await page.evaluateHandle(() => window.__dinksterTest!.app.activeTab()!)
+  await page.waitForFunction(() => {
+    const host = window as unknown as { releaseRenamePromotion?: () => void }
+    return typeof host.releaseRenamePromotion === 'function'
+  })
   await page.evaluate(() => {
     const host = window as unknown as { releaseRenamePromotion: () => void }
     host.releaseRenamePromotion()
@@ -1951,7 +1955,7 @@ test('Backend destinations stay reachable when the connection notice and actions
     }))
     if (width < 1440) {
       expect(actions.y).toBeGreaterThanOrEqual(message.y + message.height)
-      expect(actions.x + actions.width).toBeCloseTo(line.x + line.width, 0)
+      expect(actions.x).toBeCloseTo(line.x, 0)
     } else {
       expect(actions.y).toBeLessThan(message.y + message.height)
       expect(actions.x).toBeGreaterThanOrEqual(message.x + message.width)
@@ -2014,7 +2018,7 @@ test('Saved connection rows retain actions, credential editing and connection fa
         expect(bounds!.x).toBeGreaterThanOrEqual(area!.x)
         expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(area!.x + area!.width)
       }
-      const selectedAddress = await row.locator('code.backend-address').evaluate((address) => {
+      const selectedAddress = await row.locator('.dinkster-facts code').evaluate((address) => {
         const selection = window.getSelection()!
         const range = document.createRange()
         range.selectNodeContents(address)
@@ -2046,7 +2050,7 @@ test('Saved connection rows retain actions, credential editing and connection fa
   await expect(fixture.getByRole('alert')).toContainText('Studio render server')
   await expect(row.getByTestId('profile-connect')).toBeEnabled()
   await capture('failed')
-  await fixture.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await fixture.getByRole('button', { name: 'Add machine', exact: true }).click()
   await fixture.getByTestId('backend-url-input').fill('file:///invalid-server')
   await fixture.getByTestId('backend-add').click()
   await expect(fixture.locator('#backend-add-error')).toHaveText('Enter an address that starts with http:// or https://, with no user name or password in it.')

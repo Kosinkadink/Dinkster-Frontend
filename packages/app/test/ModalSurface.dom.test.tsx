@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, DinksterConnection, RequestFailure } from '@dinkster/client'
 import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema, type Signal } from '@dinkster/core'
 import type { AppState, Tab } from '../src/app-state.js'
-import { focusOnArrival, ModalSurface } from '../src/ModalSurface.js'
+import { focusOnArrival, ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
 import { createAssetFieldImports } from '../src/asset-field-imports.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
@@ -963,7 +963,7 @@ describe('ASSET widget modal integration', () => {
           })))
         } else {
           if (scenario === 'disconnected' || scenario === 'disposed')
-            await vi.waitFor(() => expect(root.querySelector('.asset-chooser-files')?.textContent).toBe('The backend is not connected.'))
+            await vi.waitFor(() => expect(root.querySelector('.asset-chooser-files')?.textContent).toBe('The engine is not connected.'))
           else expect(root.querySelector('[data-testid="asset-error"]')?.textContent)
               .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
           expect(dispatch).not.toHaveBeenCalled()

@@ -5,7 +5,7 @@
  * lineage id, NEVER "the active tab".
  */
 
-import { BlueprintIcon, invalidatePageReads, retainedPageValue, sharedPageRead } from '@dinkster/ui'
+import { BlueprintIcon, invalidatePageReads, retainPageValue, retainedPageValue, sharedPageRead } from '@dinkster/ui'
 import { classifyLibraryChange } from '@dinkster/client'
 import { gte, valid as validVersion } from '@renovatebot/pep440'
 import { desktopSaveBridge } from './desktop-bridge.js'
@@ -1357,6 +1357,7 @@ export interface DiagnosticFocusRequest {
   readonly focusRow?: string
   readonly openField?: string
   readonly openAssetInput?: string
+  readonly openConversionReview?: boolean
   readonly missingAssetDigest?: string
   /** The problem Show on canvas picked; the node's box opens on its line. */
   readonly diagnostic?: Diagnostic
@@ -4765,6 +4766,7 @@ export class AppState {
     readonly status: ConnectionStatus
     readonly controller: AbortController
     completion: Promise<void>
+    retryMissing: (() => void) | undefined
   }>()
   private readonly workflowAssetLocations = new WeakMap<DocumentSession, Map<string, AssetLocationHint>>()
   private workflowOpenIntent = 0
@@ -5113,7 +5115,8 @@ export class AppState {
       return previous.completion
     }
     previous?.controller.abort()
-    const check = { backend, registry, generation, document, unresolvedFiles, wiredOccurrences, signature, status, controller: new AbortController(), completion: Promise.resolve() }
+    const check = { backend, registry, generation, document, unresolvedFiles, wiredOccurrences, signature, status, controller: new AbortController(), completion: Promise.resolve(),
+      retryMissing: undefined as (() => void) | undefined }
     this.workflowAssetChecks.set(tab.store, check)
     const isCurrent = (): boolean => !this.disposed && !check.controller.signal.aborted &&
       this.workflowAssetChecks.get(tab.store) === check && this.tabs.get().includes(tab) &&
@@ -5131,7 +5134,9 @@ export class AppState {
     const read = sharedPageRead(backend.connection,
       JSON.stringify(['asset-presence', backend.connection.principalGeneration.get(), 'local', digests]),
       () => backend.connection.checkAssetAvailability(digests, { scope: 'local', signal: AbortSignal.timeout(5000) }), () => !this.workflowCatalogPending(tab))
+    let latestRows = retainedPageValue(read)
     const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {
+      latestRows = rows
       const missing = new Set(rows.filter((row) => row.status === 'missing').map((row) => row.digest))
       publish(occurrences.filter(({ asset }) => missing.has(asset.digest)).map((occurrence) => {
         const { graph, node, input, index, asset } = occurrence
@@ -5160,6 +5165,31 @@ export class AppState {
         `Could not check workflow asset presence on ${backend.label}. No files were acquired.`)])
     }
     if (status !== 'connected') return check.completion
+    let retrying = true
+    let retryRequested = false
+    const finishPresenceRead = (): void => {
+      retrying = false
+      if (!retryRequested) return
+      retryRequested = false
+      check.retryMissing?.()
+    }
+    check.retryMissing = () => {
+      if (!isCurrent()) return
+      if (retrying) { retryRequested = true; return }
+      const missing = latestRows?.filter((row) => row.status === 'missing').map((row) => row.digest) ?? []
+      if (missing.length === 0) return
+      retrying = true
+      void requestWithDeadline((signal) => backend.connection.checkAssetAvailability(missing, { scope: 'local', signal }),
+        undefined, check.controller.signal).then((answers) => {
+        if (!isCurrent()) return
+        const byDigest = new Map(answers.map((answer) => [answer.digest, answer]))
+        const rows = latestRows!.map((row) => byDigest.get(row.digest) ?? row)
+        retainPageValue(read.retained, rows)
+        publishRows(rows)
+      }).catch(() => {
+        // An unanswered scan observation leaves the last presence answer visible.
+      }).finally(finishPresenceRead)
+    }
     const signal = AbortSignal.any([check.controller.signal, AbortSignal.timeout(5000)])
     const observation = read().then(async (rows) => {
       if (!isCurrent()) return
@@ -5185,7 +5215,7 @@ export class AppState {
             recordLocations(digest, paths)
           }).catch(() => undefined))) // Operator location access is optional; presence remains authoritative.
       }
-    }, unchecked)
+    }, unchecked).finally(finishPresenceRead)
     // Cancellation also settles saves when a transport ignores its signal.
     check.completion = new Promise<void>((resolve) => {
       signal.addEventListener('abort', () => resolve(), { once: true })
@@ -5806,6 +5836,10 @@ export class AppState {
         keepSchemas: (payload) => void keepSchemas(baseUrl, project, payload),
       })
       const fileFacts = new FileFacts((digest, signal) => connection.fetchAssetMetadata(digest, { scope: LIBRARY_SCOPE, signal }))
+      const availableFileDigests = async (digests: readonly string[], signal: AbortSignal): Promise<readonly string[]> => {
+        const assets = await connection.checkAssetAvailability(digests, { scope: LIBRARY_SCOPE, signal })
+        return assets.filter((asset) => asset.status === 'available').map((asset) => asset.digest)
+      }
       let previousFileFacts: ElaborateOptions['fileFacts'] = () => undefined
       const disposeFileFacts = fileFacts.generation.subscribe(() => queueMicrotask(() => {
         if (this.disposed || !this.backends.get().includes(nativeBackend)) return
@@ -5983,6 +6017,9 @@ export class AppState {
         return refreshing
       }
       const refreshForEpoch = (epoch: number): void => {
+        // Intermediate pack epochs cannot answer a catalog read. The completion
+        // event carries the final epoch; keep the last complete surface until then.
+        if (base.composition.get() !== undefined) return
         if (freshGen >= staleGen && (registry.get()?.epoch ?? 0) >= epoch) return
         // The ping itself retires choice authority. Do not wait for schema
         // refetch success: a failed refetch must not leave old choices live.
@@ -6027,14 +6064,16 @@ export class AppState {
       }
       const handleStatusChange = (status: ConnectionStatus): void => {
         if (status !== 'connected') {
+          base.composition.set(undefined)
           this.projectNeedsChecks.get(nativeBackend)?.abort()
           this.clearProjectNeedsFailure(nativeBackend)
         }
-        fileFacts.reset(status === 'connected', true)
+        fileFacts.setActive(status === 'connected')
         this.problemFixes.invalidateMounts(nativeBackend)
         this.assetConnectionGenerations.set(connection, (this.assetConnectionGenerations.get(connection) ?? 0) + 1)
         if (status === 'connected') {
           refreshOnConnect()
+          void fileFacts.retryAvailable(availableFileDigests)
         } else {
           if (status !== 'connecting') this.startingBackends.delete(nativeBackend)
           staleGen += 1
@@ -6085,8 +6124,8 @@ export class AppState {
       const disposeMountHealth = connection.mountError.subscribe(() => this.backendsTick.update((v) => v + 1))
       const disposeLookupChanges = connection.onLookupsChanged((functions) => lookups.invalidate(functions))
       const invalidateFiles = (additionsOnly = false): void => {
-        if (additionsOnly) fileFacts.retryUnknown()
-        else fileFacts.reset(undefined, true)
+        if (additionsOnly) void fileFacts.retryAvailable(availableFileDigests)
+        else void fileFacts.recheckAvailability(availableFileDigests)
         if (!additionsOnly) this.problemFixes.invalidateMounts(nativeBackend)
         lookups.filesChanged()
         for (const tab of this.tabs.get()) {
@@ -6098,7 +6137,10 @@ export class AppState {
       }
       const disposeLookupFiles = connection.onMountsChanged((progressOnly) => {
         if (progressOnly) {
-          fileFacts.retryUnknown()
+          for (const check of this.workflowAssetChecks.values()) {
+            if (check.backend === nativeBackend) check.retryMissing?.()
+          }
+          void fileFacts.retryAvailable(availableFileDigests)
           return
         }
         invalidatePageReads(connection, true)
@@ -6107,6 +6149,7 @@ export class AppState {
       const disposeLibraryChanges = connection.onLibraryChanged((kinds) => {
         invalidatePageReads(connection, true)
         if (classifyLibraryChange(kinds) === 'additions') invalidateFiles(true)
+        else if (classifyLibraryChange(kinds) === 'authority') fileFacts.reset(undefined, true)
       })
       let catalogPrefix = this.settings.get<string>('search.registryUrl')
       const disposeCatalogSetting = this.settings.changed.subscribe(() => {
@@ -6177,14 +6220,14 @@ export class AppState {
     const id = asConnectionId(trimmed || 'local')
     if (this.backends.get().some((b) => b.id === id)) {
       this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-        diag('error', 'schema', 'backend.duplicate', `backend '${trimmed}' is already connected`),
+        diag('error', 'schema', 'backend.duplicate', `machine '${trimmed}' is already connected`),
       ])
       return undefined
     }
     const entry = this.createBackend(id, label?.trim() || trimmed, trimmed, protocol)
     this.retiredBackends.delete(id) // re-adding revives the live entry
     this.backends.update((list) => [...list, entry])
-    this.log('info', 'Backends', `backend added: ${entry.label}`)
+    this.log('info', 'Machines', `machine added: ${entry.label}`)
     this.backendsTick.update((v) => v + 1)
     if (persist) this.persistBackendAdd(entry)
     if (start) void this.startBackend(entry)
@@ -6223,12 +6266,12 @@ export class AppState {
     } catch (e) {
       // The live probe never throws, but an injected discovery can; keep
       // the named-problem contract instead of an unhandled rejection.
-      return reject(diag('error', 'schema', 'backend.discovery-failed', failureMessage(e, 'The backend could not be found.')))
+      return reject(diag('error', 'schema', 'backend.discovery-failed', failureMessage(e, 'The machine could not be found.')))
     }
     if (found.kind === 'dinkster') {
       const duplicate = this.backends.get().find((backend) => canonicalBackendUrl(backend.baseUrl) === trimmed)
       if (duplicate && !options?.reuseExisting) {
-        return reject(diag('error', 'schema', 'backend.duplicate', `backend '${trimmed}' is already in the list`, { data: { name: duplicate.label } }))
+        return reject(diag('error', 'schema', 'backend.duplicate', `machine '${trimmed}' is already in the list`, { data: { name: duplicate.label } }))
       }
       if (duplicate) {
         if ((options?.start ?? true) && duplicate.connection.status.get() === 'disconnected') void this.startBackend(duplicate)
@@ -6300,7 +6343,7 @@ export class AppState {
     this.supervisorPolls.get(id)?.()
     entry.connection.disconnect()
     entry.dispose()
-    this.log('info', 'Backends', `backend removed: ${entry.label}`)
+    this.log('info', 'Machines', `machine removed: ${entry.label}`)
     // Kept for URL resolution only: historical executions of a removed
     // backend still render their output/preview images through ITS /view.
     this.retiredBackends.set(id, entry)
@@ -6427,7 +6470,7 @@ export class AppState {
   backendForTab(tab: Tab): Backend {
     if (tab.boardCard) {
       const backend = this.backends.get().find((candidate) => candidate.baseUrl === tab.boardCard!.entry.baseUrl)
-      if (!backend) throw new Error('This Board\'s backend is unavailable')
+      if (!backend) throw new Error('This Board\'s machine is unavailable')
       return backend
     }
     const fallback = this.backends.get()[0]!
@@ -9101,7 +9144,7 @@ export class AppState {
     const intent = ++this.workflowOpenIntent
     const title = lowestFreeName('Untitled', [...records.map((record) => record.name),
       ...this.tabs.get().filter((tab) => !isReadOnlyTab(tab)).map((tab) => tab.title)])
-    if (backend !== undefined && !this.backends.get().includes(backend)) throw new Error('The backend is no longer connected')
+    if (backend !== undefined && !this.backends.get().includes(backend)) throw new Error('The machine is no longer connected')
     const prepared = await this.prepareDocumentOpen(emptyWorkflowJson(), title, backend)
     if (!prepared.ok) throw new Error('internal empty workflow did not validate')
     if (this.disposed || activeProjectId() !== project || intent !== this.workflowOpenIntent)
@@ -9404,7 +9447,7 @@ export class AppState {
     const backend = this.backends.get().find((entry) => entry.baseUrl === baseUrl && entry.protocol === 'dinkster')
     if (backend === undefined || this.disposed) {
       session.close()
-      throw new Error('Shared workflow backend is unavailable')
+      throw new Error('Shared workflow machine is unavailable')
     }
     this.dropCollabFor(owner) // re-adopting over a shared tab closes the old session
     if (prior !== undefined) {
@@ -10433,7 +10476,7 @@ export class AppState {
   async openRecentDocument(entry: RecentDocument): Promise<boolean> {
     const backend = this.backends.get().find((backend) => backend.baseUrl === entry.baseUrl && backend.protocol === 'dinkster')
     if (!backend) {
-      this.showTransientStatus('The backend for this document is not connected.', { tone: 'error', persistent: true })
+      this.showTransientStatus('The machine for this document is not connected.', { tone: 'error', persistent: true })
       return false
     }
     if (entry.kind === 'workflow') return this.openFromLibrary(entry.recordId, backend.id)
@@ -10704,7 +10747,7 @@ export class AppState {
     const backend = this.backends.get().find((b) => b.id === owner)
     if (backend !== undefined && backend.protocol === 'dinkster') return backend
     this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-      diag('error', 'validation', 'library.ownerGone', 'the backend this entry came from is no longer connected'),
+      diag('error', 'validation', 'library.ownerGone', 'the machine this entry came from is no longer connected'),
     ])
     return undefined
   }
@@ -10723,7 +10766,7 @@ export class AppState {
   private ownerStillLive(backend: Backend): boolean {
     if (this.backends.get().includes(backend)) return true
     this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-      diag('error', 'validation', 'library.ownerGone', 'the backend this entry came from is no longer connected'),
+      diag('error', 'validation', 'library.ownerGone', 'the machine this entry came from is no longer connected'),
     ])
     return false
   }
@@ -10786,7 +10829,7 @@ export class AppState {
     const backend = this.backendForTab(tab)
     return backend.protocol === 'dinkster'
       ? undefined
-      : `Save requires a Dinkster backend; ${backend.label} is ${backend.connection.status.get()} and uses the ComfyUI protocol`
+      : `Save requires a Dinkster engine; ${backend.label} is ${backend.connection.status.get()} and uses the ComfyUI protocol`
   }
 
   private async saveWorkflowNow(tabId: string): Promise<boolean> {
@@ -10912,7 +10955,7 @@ export class AppState {
     if (!tab) return false
     const backend = this.backendForTab(tab)
     if (backend.protocol !== 'dinkster') {
-      this.showTransientStatus(`Saving a blueprint requires a Dinkster backend; ${backend.label} uses the ComfyUI protocol`)
+      this.showTransientStatus(`Saving a blueprint requires a Dinkster engine; ${backend.label} uses the ComfyUI protocol`)
       return false
     }
     const built = blueprintFromSubgraph(this.stampedDocumentOf(tab), graphId, nodeId,
@@ -11228,7 +11271,7 @@ export class AppState {
    */
   async clearRunHistory(owner: string): Promise<number> {
     const backend = this.ownedLibraryBackend(owner)
-    if (!backend) throw new Error('The backend is no longer available.')
+    if (!backend) throw new Error('The machine is no longer available.')
     try {
       const deleted = await backend.connection.clearHistory({ scope: LIBRARY_SCOPE })
       clearExecutionResults(backend.id)
@@ -13051,7 +13094,7 @@ export class AppState {
       const current = (): void => {
         signal.throwIfAborted()
         if (!owner.current()) {
-          throw new Error('Workflow or backend changed while capturing; queue again.')
+          throw new Error('Workflow or machine changed while capturing; queue again.')
         }
       }
       for (const { owner, width, height } of captures) {
@@ -13300,7 +13343,7 @@ export class AppState {
       throw new Error('A card in this section is already running.')
     const backend = this.backends.get().find((backend) => backend.baseUrl === entry.baseUrl)
     const registry = backend?.registry.get()
-    if (!registry) throw new Error('This Board\'s backend is unavailable')
+    if (!registry) throw new Error('This Board\'s machine is unavailable')
     const controller = new AbortController()
     const project = activeProjectId()
     const current = () => !this.disposed && !controller.signal.aborted && activeProjectId() === project &&
@@ -13474,7 +13517,7 @@ export class AppState {
     if (!this.boards.entries.get().includes(entry) || backend?.protocol !== 'dinkster' ||
       backend.baseUrl !== entry.baseUrl || !workspaceRecord(origin) ||
       origin['board'] !== entry.id || typeof origin['card'] !== 'string')
-      throw new Error('Run does not belong to this Board and backend')
+      throw new Error('Run does not belong to this Board and machine')
     const job = execution?.jobRef
     if (!job || !execution.artifactsHydrated ||
       !['completed', 'error', 'interrupted', 'cancelled'].includes(execution.status)) return []
@@ -13486,7 +13529,7 @@ export class AppState {
     })))
     signal.throwIfAborted()
     if (!this.boards.entries.get().includes(entry) || this.backendFor(ref.connection) !== backend)
-      throw new Error('Run does not belong to this Board and backend')
+      throw new Error('Run does not belong to this Board and machine')
     return this.boards.placeMedia(entry.id, {
       project: activeProjectId(), baseUrl: backend.baseUrl,
       run: { job, card: origin['card'], places: this.boardResultPlaces(entry, execution),
@@ -13510,7 +13553,7 @@ export class AppState {
     const registry = backend?.registry.get()
     const card = entry.session.doc.items[cardId]
     if (!backend || !registry || !card || (card.kind !== 'workflow' && card.kind !== 'blueprint'))
-      throw new Error('This card or its backend is unavailable')
+      throw new Error('This card or its machine is unavailable')
     const project = activeProjectId()
     const controller = new AbortController()
     const principal = backend.connection.principalGeneration.get()
@@ -13810,7 +13853,7 @@ export class AppState {
         }, result.artifact, lease.signal)
         capturedDocument = capture === undefined ? compiledDocument : await capture
         if (tab.store.doc !== capturedDocument || this.backendForTab(tab) !== captureBackend || captureBackend.registry.get() !== captureRegistry) {
-          throw new Error('Workflow or backend changed while capturing; queue again.')
+          throw new Error('Workflow or machine changed while capturing; queue again.')
         }
       } catch (error) {
         if (!lease.signal.aborted && this.tabs.get().includes(tab)) {

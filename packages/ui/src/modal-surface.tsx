@@ -1,6 +1,5 @@
 import { onCleanup, onMount, Show, type JSX } from 'solid-js'
 import X from 'lucide-solid/icons/x'
-import { Icon } from './Icon.js'
 
 /**
  * Focus a control that mounts after its ModalSurface opened, unless the user
@@ -17,7 +16,7 @@ export function focusOnArrival(control: HTMLElement): void {
  * Product modal primitive. Native showModal supplies focus containment,
  * Escape handling, background inertness, and opener-focus restoration.
  */
-export function ModalSurface(props: {
+export function ProductModalSurface(props: {
   readonly title: string
   readonly ariaLabel?: string
   readonly describedBy?: string
@@ -25,7 +24,7 @@ export function ModalSurface(props: {
   readonly testId?: string
   readonly closeLabel?: string
   readonly dismissBlocked?: boolean
-  readonly style?: JSX.CSSProperties
+  readonly ref?: (element: HTMLDialogElement) => void
   readonly onRequestClose: () => void
   readonly onBackdropPointerDown?: (event: PointerEvent) => void
   readonly onKeyDown?: JSX.EventHandler<HTMLDialogElement, KeyboardEvent>
@@ -61,13 +60,12 @@ export function ModalSurface(props: {
   return (
     <dialog
       class="modal-surface"
-      ref={dialogEl}
+      ref={(element) => { dialogEl = element; props.ref?.(element) }}
       aria-modal="true"
       aria-label={props.ariaLabel ?? props.title}
       aria-describedby={props.describedBy}
       data-modal={props.modalId}
       data-testid={props.testId ?? 'modal-surface'}
-      style={props.style}
       tabIndex={props.focusArrives ? -1 : undefined}
       onKeyDown={props.onKeyDown}
       onClose={requestClose}
@@ -97,7 +95,7 @@ export function ModalSurface(props: {
           disabled={props.dismissBlocked}
           onClick={requestClose}
         >
-          <Icon icon={X} />
+          <X aria-hidden="true" size="1em" stroke-width={2} />
         </button>
       </header></Show>
       <div class="modal-content">{props.children}</div>

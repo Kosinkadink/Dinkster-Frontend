@@ -403,8 +403,8 @@ it('renders backend targeting, review state and live shared-session tooltip hint
   const target = host.querySelector<HTMLButtonElement>('[data-testid="tab-target"]')!
   expect(target.tagName).toBe('BUTTON')
   expect(target.getAttribute('role')).toBe('combobox')
-  expect(target.getAttribute('aria-label')).toBe('Backend this tab queues to')
-  expect(target.getAttribute('data-tooltip-label')).toBe('Backend this tab queues to')
+  expect(target.getAttribute('aria-label')).toBe('Machine this tab queues to')
+  expect(target.getAttribute('data-tooltip-label')).toBe('Machine this tab queues to')
   expect(target.hasAttribute('title')).toBe(false)
   target.click()
   const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) => item.textContent === 'Rendered backend')!
@@ -428,12 +428,12 @@ it('renders backend targeting, review state and live shared-session tooltip hint
 
   const backends = host.querySelector<HTMLButtonElement>('[data-testid="backends-sidebar-toggle"]')!
   expect(backends.getAttribute('aria-pressed')).toBe('false')
-  expect(backends.getAttribute('data-tooltip-label')).toBe('Backends\nManage backend connections')
+  expect(backends.getAttribute('data-tooltip-label')).toBe('Machines\nManage machine connections')
   backends.click()
   expect(backends.getAttribute('aria-pressed')).toBe('true')
-  expect(backends.getAttribute('data-tooltip-label')).toBe('Backends\nManage backend connections')
+  expect(backends.getAttribute('data-tooltip-label')).toBe('Machines\nManage machine connections')
   backends.click()
-  expect(backends.getAttribute('data-tooltip-label')).toBe('Backends\nManage backend connections')
+  expect(backends.getAttribute('data-tooltip-label')).toBe('Machines\nManage machine connections')
 
   const status = createSignal<SharedSessionStatus>('live')
   app.collabTabs.set(new Map([[app.activeTab()!.id, { session: { status } } as unknown as CollabTabState]]))

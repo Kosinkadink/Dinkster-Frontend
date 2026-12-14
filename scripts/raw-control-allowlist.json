@@ -79,12 +79,6 @@
       "issue": 382
     },
     {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/ContextMenu.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
       "kind": "rawControl",
       "path": "packages/app/src/ContextPanel.tsx",
       "count": 1,
@@ -99,7 +93,7 @@
     {
       "kind": "inlineStyle",
       "path": "packages/app/src/ExecutedImageViewer.tsx",
-      "count": 5,
+      "count": 3,
       "issue": 382
     },
     {
@@ -128,18 +122,6 @@
     },
     {
       "kind": "rawControl",
-      "path": "packages/app/src/ModalSurface.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/ModalSurface.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
       "path": "packages/app/src/NamePrompt.tsx",
       "count": 1,
       "issue": 382
@@ -163,12 +145,6 @@
       "issue": 382
     },
     {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/ProductSlider.tsx",
-      "count": 2,
-      "issue": 382
-    },
-    {
       "kind": "rawControl",
       "path": "packages/app/src/ProductTabs.tsx",
       "count": 1,
@@ -177,12 +153,6 @@
     {
       "kind": "rawControl",
       "path": "packages/app/src/RegionIterationInspector.tsx",
-      "count": 3,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/SearchSurface.tsx",
       "count": 3,
       "issue": 382
     },

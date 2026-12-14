@@ -110,6 +110,7 @@ test('minimap shows slot digits at saved cameras behind the marker toggle', asyn
   await setViewport(page, { x: 0, y: 0, scale: 1 })
   const before = await minimapSnap(page)
   await page.keyboard.press('Shift+Digit2')
+  await expect.poll(() => minimapSnap(page)).not.toBe(before)
   const withMarker = await minimapSnap(page)
   expect(withMarker).not.toBe(before) // the marker chip painted
 
