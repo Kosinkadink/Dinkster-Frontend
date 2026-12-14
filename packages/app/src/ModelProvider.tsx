@@ -5,7 +5,7 @@ import LogOut from 'lucide-solid/icons/log-out'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import KeyRound from 'lucide-solid/icons/key-round'
 import Save from 'lucide-solid/icons/save'
-import type { DinksterConnection, ModelProviderSignIn, ModelProviderStatus } from '@dinkster/client'
+import { createSerialMutation, type DinksterConnection, type ModelProviderSignIn, type ModelProviderStatus } from '@dinkster/client'
 import { createPageLoad, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductPageAnswer, ProductReservedControl, ProductButton, ProductConfirmation, ProductField, ProductLink, ProductNotice, ProductTextInput, useProductStrings } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
@@ -28,6 +28,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
   const [forgetting, setForgetting] = createSignal(false)
   const [error, setError] = createSignal(false)
   let generation = 0
+  const mutation = createSerialMutation()
   let timer: ReturnType<typeof setTimeout> | undefined
   let active: ModelProviderSignIn | undefined
   let connection: ModelProviderConnection
@@ -94,16 +95,18 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     const target = connection
     invalidatePageReads(target)
     setBusy(true); setError(false)
-    try {
-      const value = await action()
-      if (owner !== generation) return
-      await page.load(async () => value, { cache: engineRead(target, 'fetchModelProvider').retained })
-      if (owner !== generation) return
-      setForgetting(false); setFallback(false); props.onChanged?.()
-    } catch {
-      if (owner === generation) setError(true)
-    }
-    finally { if (owner === generation) setBusy(false) }
+    await mutation.run(async () => {
+      try {
+        const value = await action()
+        if (owner !== generation) return
+        await page.load(async () => value, { cache: engineRead(target, 'fetchModelProvider').retained })
+        if (owner !== generation) return
+        setForgetting(false); setFallback(false); props.onChanged?.()
+      } catch {
+        if (owner === generation) setError(true)
+      }
+      finally { if (owner === generation) setBusy(false) }
+    })
   }
   const refresh = () => { if (!busy() && !active) void page.load(() => readStatus(), { cache: engineRead(connection, 'fetchModelProvider').retained }) }
   const signIn = async () => {

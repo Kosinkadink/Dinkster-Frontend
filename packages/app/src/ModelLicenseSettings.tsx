@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import Save from 'lucide-solid/icons/save'
 import { invalidatePageReads, ProductButton, ProductErrorBanner, ProductField, ProductSelect, ProductToast } from '@dinkster/ui'
-import type { DinksterConnection, ModelLicenseAction, ModelLicenseCategory, ModelLicenseSettings as Settings } from '@dinkster/client'
+import { createSerialMutation, type DinksterConnection, type ModelLicenseAction, type ModelLicenseCategory, type ModelLicenseSettings as Settings } from '@dinkster/client'
 import { useAppMessage } from './locale.js'
 import { engineRead } from './engine-reads.js'
 
@@ -13,6 +13,7 @@ export function ModelLicenseSettings(props: { readonly connection: Pick<Dinkster
   const [error, setError] = createSignal(false)
   const [toast, setToast] = createSignal<{ message: string }>()
   let generation = 0
+  const mutation = createSerialMutation()
   createEffect(() => {
     const connection = props.connection
     const load = () => {
@@ -38,12 +39,14 @@ export function ModelLicenseSettings(props: { readonly connection: Pick<Dinkster
     const connection = props.connection
     setBusy(true); setError(false)
     invalidatePageReads(connection)
-    try {
-      const result = await connection.updateModelLicenseSettings({ ...current, rules })
-      invalidatePageReads(connection)
-      if (owner === generation) { setSaved(result); setDraft(result.rules); setToast({ message: message('modelLicenses.saved') }) }
-    } catch { if (owner === generation) setError(true) }
-    finally { if (owner === generation) setBusy(false) }
+    await mutation.run(async () => {
+      try {
+        const result = await connection.updateModelLicenseSettings({ ...current, rules })
+        invalidatePageReads(connection)
+        if (owner === generation) { setSaved(result); setDraft(result.rules); setToast({ message: message('modelLicenses.saved') }) }
+      } catch { if (owner === generation) setError(true) }
+      finally { if (owner === generation) setBusy(false) }
+    })
   }
   const categories: readonly ModelLicenseCategory[] = ['commercial', 'non-commercial', 'unknown']
   const actions: readonly ModelLicenseAction[] = ['allow', 'refuse']
