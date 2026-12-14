@@ -1,5 +1,9 @@
+import { setImmediate } from 'node:timers/promises'
 import { afterEach, beforeEach, expect, vi } from 'vitest'
 import type { watchSharedClasses } from '../../e2e/shared-classes.js'
+
+// CPU-only cases must let Vitest receive task-update acknowledgements between tests.
+afterEach(() => setImmediate())
 
 export let classes: ReturnType<typeof watchSharedClasses>
 if (typeof document !== 'undefined') {

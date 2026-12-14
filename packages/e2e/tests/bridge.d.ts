@@ -535,7 +535,7 @@ interface DinksterTestBridge {
         lookups: Pick<import('@dinkster/client').LookupClient, 'request'>
         lookupGeneration: { update(fn: (value: number) => number): void }
         connection: Pick<import('@dinkster/client').DinksterConnection,
-          'fetchMountSettings' | 'fetchMountLocations' | 'fetchModelSettings' | 'retryMount' | 'principalGeneration'> & {
+          'fetchMountSettings' | 'fetchMountLocations' | 'fetchModelSettings' | 'updateProjectFolders' | 'retryMount' | 'principalGeneration'> & {
           status: { get(): string }
           accountStatus(): Promise<unknown>
           ingest(event: Readonly<Record<string, unknown>> & { type: string }): void

@@ -1280,7 +1280,7 @@ export function ProjectsView(props: {
           project.id === (chosen() ?? props.shell.selectedProjectId()),
       ) ?? live()?.[0],
   );
-  const selectedId = () => selected()?.id;
+  const selectedId = createMemo(() => selected()?.id);
 
   const when = (at: number) => {
     locale();
@@ -2339,7 +2339,7 @@ export function ProjectsView(props: {
           {(connection) => (
             <ProjectAccountLink
               connection={connection}
-              projectId={project().id}
+              projectId={selectedId()!}
               onSignIn={props.onSignIn}
               onClose={closeDialog}
               onSaved={(saved) => {
