@@ -569,6 +569,11 @@ export class WorkflowThreadReceiver {
   private lastHistory: HistorySnapshot | undefined
   private sharedTypeAcceptance: unknown = undefined
   private sharedTypeDisplayNames: unknown = undefined
+  private cachedVirtualPair: {
+    readonly raw: ReadonlyMap<string, NodeSchema>
+    readonly schemas: ReadonlyMap<string, NodeSchema>
+    readonly aligned: ReadonlyMap<string, NodeSchema>
+  } | undefined
   private readonly retainedInputs = new Map<string, Map<string, unknown>>()
   private schemas: ReadonlyMap<string, NodeSchema> = new Map()
   private readonly interfaces = new ElaborationMemory()
@@ -642,6 +647,19 @@ export class WorkflowThreadReceiver {
     }
     if (slotRetained.get('__hasTypeDisplayNames') !== undefined) {
       plainInput['typeDisplayNames'] = slotRetained.get('__hasTypeDisplayNames') === true ? this.sharedTypeDisplayNames : undefined
+    }
+    const rawVirtual = plainInput['virtualSchemas']
+    if (rawVirtual instanceof Map) {
+      if (this.cachedVirtualPair?.raw === rawVirtual && this.cachedVirtualPair.schemas === schemas) {
+        plainInput['virtualSchemas'] = this.cachedVirtualPair.aligned
+      } else {
+        const aligned = new Map<string, NodeSchema>()
+        for (const [type, vSchema] of rawVirtual as ReadonlyMap<string, NodeSchema>) {
+          aligned.set(type, schemas.get(type) ?? vSchema)
+        }
+        this.cachedVirtualPair = { raw: rawVirtual, schemas, aligned }
+        plainInput['virtualSchemas'] = aligned
+      }
     }
 
     return {
