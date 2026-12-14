@@ -169,6 +169,10 @@ import {
 import { sharedShellSession, type ShellSession } from "../shell-session.js";
 import { peekRecoveryStorage } from "../workflow-recovery-storage.js";
 import { scopedStorageKey } from "../projects.js";
+import {
+  readProjectPageFlag,
+  writeProjectPageFlag,
+} from "../scoped-browser-storage.js";
 import { ProductModalSurface as ModalSurface } from "@dinkster/ui";
 import { SettingsDialog, type SettingsViewState } from "../SettingsDialog.js";
 import {
@@ -309,30 +313,6 @@ export interface ProjectsPageShell {
 }
 
 const OUTPUT_LIMIT = 6;
-
-/** Per-project page choices live under the project's own storage prefix, beside its editor settings. */
-function pageKey(project: string, name: string): string {
-  return project === DEFAULT_PROJECT_ID
-    ? `dinkster.projectsPage.${name}`
-    : `dinkster.p.${project}.projectsPage.${name}`;
-}
-
-function readFlag(key: string): boolean {
-  try {
-    return globalThis.localStorage?.getItem(key) === "true";
-  } catch {
-    return false;
-  }
-}
-
-function writeFlag(key: string, value: boolean): void {
-  try {
-    if (value) globalThis.localStorage?.setItem(key, "true");
-    else globalThis.localStorage?.removeItem(key);
-  } catch {
-    // Storage that refuses writes keeps the choice for this page only.
-  }
-}
 
 function folderName(root: string): string {
   return (
@@ -1380,10 +1360,10 @@ export function ProjectsView(props: {
 
   const outputsHidden = (project: string) => {
     hiddenChange();
-    return readFlag(pageKey(project, "outputsHidden"));
+    return readProjectPageFlag(project, "outputsHidden");
   };
   const toggleOutputs = (project: string) => {
-    writeFlag(pageKey(project, "outputsHidden"), !outputsHidden(project));
+    writeProjectPageFlag(project, "outputsHidden", !outputsHidden(project));
     setHiddenChange((n) => n + 1);
   };
 

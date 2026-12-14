@@ -1,4 +1,11 @@
-import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
+import {
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  type Accessor,
+} from 'solid-js'
 
 export interface VirtualWindow {
   readonly active: boolean
@@ -6,6 +13,41 @@ export interface VirtualWindow {
   readonly end: number
   readonly topSpace: number
   readonly bottomSpace: number
+}
+
+export function VirtualSpacer(props: {
+  readonly space: number
+  readonly as?: 'div' | 'li' | undefined
+  readonly gridSpanAll?: boolean | undefined
+}) {
+  return (
+    <Show when={props.space > 0}>
+      {props.as === 'li' ? (
+        <li
+          class="dinkster-virtual-spacer"
+          data-grid-span={props.gridSpanAll ? 'all' : undefined}
+          role="presentation"
+          aria-hidden="true"
+          ref={(el) => {
+            createEffect(() => {
+              el.style.height = `${props.space}px`
+            })
+          }}
+        />
+      ) : (
+        <div
+          class="dinkster-virtual-spacer"
+          role="presentation"
+          aria-hidden="true"
+          ref={(el) => {
+            createEffect(() => {
+              el.style.height = `${props.space}px`
+            })
+          }}
+        />
+      )}
+    </Show>
+  )
 }
 
 export function createVirtualWindow(options: {

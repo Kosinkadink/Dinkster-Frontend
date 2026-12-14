@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { activeLocale, formatDate } from '@dinkster/core'
-import { copyText, createVirtualWindow, ProductCopyButton, ProductLogRow, ProductScrollbar } from '@dinkster/ui'
+import { VirtualSpacer, copyText, createVirtualWindow, ProductCopyButton, ProductLogRow, ProductScrollbar } from '@dinkster/ui'
 import { ArrowDownToLine, CircleX } from 'lucide-solid'
 import type { AppLogEntry } from './app-state.js'
 import { useAppMessage } from './locale.js'
@@ -147,8 +147,8 @@ export function ActivityLog(props: ActivityLogProps) {
           when={entries().length > 0}
           fallback={<ProductEmptyState class="activity-log-empty" testId="activity-log-empty" title={message('activityLog.empty.title')} />}
         >
-          <Show when={logWindow().active && logWindow().topSpace > 0}>
-            <div role="presentation" aria-hidden="true" style={{ height: `${logWindow().topSpace}px` }} />
+          <Show when={logWindow().active}>
+            <VirtualSpacer space={logWindow().topSpace} />
           </Show>
           <For each={entries().slice(logWindow().start, logWindow().end)}>
             {(entry, offset) => {
@@ -165,8 +165,8 @@ export function ActivityLog(props: ActivityLogProps) {
             </>)
             }}
           </For>
-          <Show when={logWindow().active && logWindow().bottomSpace > 0}>
-            <div role="presentation" aria-hidden="true" style={{ height: `${logWindow().bottomSpace}px` }} />
+          <Show when={logWindow().active}>
+            <VirtualSpacer space={logWindow().bottomSpace} />
           </Show>
         </Show>
       </div>

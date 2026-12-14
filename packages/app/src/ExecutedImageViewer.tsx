@@ -29,7 +29,8 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { assetPlaceLabel } from './asset-browser/control-bar.js'
 import { ProductButton as SharedProductButton, ProductCopyButton, ProductIcon, ProductIconButton, ProductImage, ProductImageUnavailable, ProductMenu, ProductScrollbar } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
-import { activeProjectId, scopedStorageKey } from './projects.js'
+import { activeProjectId } from './projects.js'
+import { readScopedJsonArray, writeScopedJsonArray } from './scoped-browser-storage.js'
 import { failureMessage } from './request-failure.js'
 import type { PageTabDescriptor } from './page-tabs.js'
 import type { WorkflowTabItem } from './WorkflowTabs.js'
@@ -276,25 +277,16 @@ interface SavedViewerTab {
 
 /** Larger result sets keep their tab for the session only. */
 const SAVED_RESULTS_LIMIT = 500
-const viewerTabsKey = (): string => scopedStorageKey('dinkster.viewerTabs')
+const isSavedViewerTab = (entry: unknown): entry is SavedViewerTab =>
+  typeof (entry as SavedViewerTab | null)?.pageId === 'string' &&
+  Array.isArray((entry as SavedViewerTab | null)?.results)
 
 function readSavedViewerTabs(): SavedViewerTab[] {
-  try {
-    const value: unknown = JSON.parse(globalThis.localStorage?.getItem(viewerTabsKey()) ?? '[]')
-    return Array.isArray(value)
-      ? value.filter((entry): entry is SavedViewerTab => typeof entry?.pageId === 'string' && Array.isArray(entry.results))
-      : []
-  } catch {
-    return []
-  }
+  return readScopedJsonArray('dinkster.viewerTabs', isSavedViewerTab)
 }
 
 function writeSavedViewerTabs(update: (tabs: SavedViewerTab[]) => SavedViewerTab[]): void {
-  try {
-    globalThis.localStorage?.setItem(viewerTabsKey(), JSON.stringify(update(readSavedViewerTabs())))
-  } catch {
-    // Without browser storage the tab still works; it ends with the session.
-  }
+  writeScopedJsonArray('dinkster.viewerTabs', isSavedViewerTab, update)
 }
 
 /**

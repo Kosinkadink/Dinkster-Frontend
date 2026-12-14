@@ -15,7 +15,7 @@ import type { createPageLoad } from './page-load.js'
 import { ProductPanelMessage } from './messages.js'
 import { ProductScrollbar } from './scroll.js'
 import { ProductImage } from './image.js'
-import { createVirtualWindow } from './virtual-list.js'
+import { VirtualSpacer, createVirtualWindow } from './virtual-list.js'
 
 /** One template on the Templates page. */
 export interface ProductTemplateEntry {
@@ -177,15 +177,8 @@ export function ProductTemplateTiles(props: {
       aria-label={props.label}
       onKeyDown={move}
     >
-      <Show when={windowSlice().active && windowSlice().topSpace > 0}>
-        <li
-          role="presentation"
-          aria-hidden="true"
-          style={{
-            'grid-column': '1 / -1',
-            height: `${windowSlice().topSpace}px`,
-          }}
-        />
+      <Show when={windowSlice().active}>
+        <VirtualSpacer as="li" gridSpanAll space={windowSlice().topSpace} />
       </Show>
       <For each={props.templates.slice(windowSlice().start, windowSlice().end)}>
         {(template, offset) => {
@@ -209,15 +202,8 @@ export function ProductTemplateTiles(props: {
           )
         }}
       </For>
-      <Show when={windowSlice().active && windowSlice().bottomSpace > 0}>
-        <li
-          role="presentation"
-          aria-hidden="true"
-          style={{
-            'grid-column': '1 / -1',
-            height: `${windowSlice().bottomSpace}px`,
-          }}
-        />
+      <Show when={windowSlice().active}>
+        <VirtualSpacer as="li" gridSpanAll space={windowSlice().bottomSpace} />
       </Show>
     </ul>
     <ProductScrollbar target={() => list} />
