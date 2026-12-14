@@ -272,6 +272,10 @@ test('mouse pointercancel over empty after a rewire drag disconnects', async ({ 
 })
 
 test('node-body drop replaces an occupied compatible input', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   // The fixture's n1.input is occupied. Dropping the same producer on the
   // body exercises the occupied fallback and link.connect replacement path.
   await drag(page, await pinPoint(page, 'n0', 'out', 'IMAGE'), await nodeBodyPoint(page, 'n1'))
