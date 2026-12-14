@@ -202,8 +202,23 @@ test('a cross-group tab opens a stable full-width slot and commits that position
   await second.getByTestId('new-tab').click()
   await page.getByRole('menuitem', { name: 'Blank workflow', exact: true }).click()
   const source = tabIn(second, 'Untitled')
-  const sourceBox = (await source.boundingBox())!
-  const destination = (await tabIn(first, 'Basic').boundingBox())!
+  await expect(source).toBeVisible()
+  await expect(tabIn(first, 'Basic')).toBeVisible()
+  // Session publication can replace tab elements between handle lookup and measurement.
+  const geometry = await page.evaluate(() => {
+    const box = (groupId: string, title: string) => {
+      const element = Array.from(document.querySelectorAll(`[data-group-id="${groupId}"] .tab`))
+        .find((tab) => tab.querySelector('.tab-title')?.textContent === title)
+      if (!element?.isConnected || element.getClientRects().length === 0) return null
+      const { x, y, width, height } = element.getBoundingClientRect()
+      return width > 0 && height > 0 ? { x, y, width, height } : null
+    }
+    const sourceBox = box('group-2', 'Untitled')
+    const destination = box('group-1', 'Basic')
+    return sourceBox && destination ? { sourceBox, destination } : null
+  })
+  expect(geometry).not.toBeNull()
+  const { sourceBox, destination } = geometry!
   const point = { x: destination.x + destination.width * 0.75, y: destination.y + destination.height / 2 }
   const from = await center(page, `[id=${JSON.stringify(await source.locator('.tab-select').getAttribute('id'))}]`)
   await page.mouse.move(from.x, from.y)
