@@ -1,5 +1,6 @@
 import { expect, nativeTest as test, selectProductOption, waitForWorkspaceReady, type Page } from './fixtures.js'
 import type { DinksterConnection } from '@dinkster/client'
+import type { LayoutRow } from '@dinkster/canvas'
 
 test.use({ hasTouch: true })
 
@@ -664,7 +665,7 @@ test.describe('multi-select on list-of-asset declarations', () => {
       expect(seeded).toBe(true)
       await expect.poll(() => page.evaluate(() => {
         const row = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'asset')
-          ?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'image')
+          ?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'image') as LayoutRow | undefined
         return row?.kind === 'widget' ? row.type : undefined
       })).toEqual({ kind: 'concrete', name: 'comfy.IMAGE' })
     })
