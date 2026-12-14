@@ -122,9 +122,11 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   })
   const [install, setInstall] = createSignal<PackInstallReview>()
   const [progress, setProgress] = createSignal<PackPreparationProgress>()
+  const [documentTick, setDocumentTick] = createSignal(0)
   let preparationController: AbortController | undefined
   let expiry: ReturnType<typeof setTimeout> | undefined
   createEffect(() => {
+    documentTick()
     activeTabId()
     tabs()
     props.importedNodes?.()
@@ -290,7 +292,6 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       actions: entry.data?.['checking'] === true ? [] : [{ id: 'check-project-needs', label: message('problemFix.checkAgain'), icon: RotateCw }],
     })),
   }]
-  const [documentTick, setDocumentTick] = createSignal(0)
   createEffect(() => {
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     const unsub = tab?.store.document?.subscribe(() => setDocumentTick((tick) => tick + 1))
