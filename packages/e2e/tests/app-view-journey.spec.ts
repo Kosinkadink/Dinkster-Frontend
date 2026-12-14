@@ -46,18 +46,21 @@ async function selectAppView(page: Page): Promise<void> {
 }
 
 async function canvasPoint(page: Page, target: 'prompt' | 'steps' | 'preview'): Promise<{ x: number; y: number }> {
-  return page.evaluate((kind) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'widgets')!
+  const point = await page.waitForFunction((kind) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'widgets')
+    if (node === undefined) return undefined
     const viewport = window.__dinksterTest!.renderer!.getViewport()
     const bounds = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const local = kind === 'preview'
-      ? node.layout.preview!
-      : node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === kind)!
+      ? node.layout.preview
+      : node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === kind)
+    if (local === undefined) return undefined
     return {
       x: bounds.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
       y: bounds.top + (node.y + local.y + local.height / 2) * viewport.scale + viewport.y,
     }
-  }, target)
+  }, target, { timeout: 5000 })
+  return (await point.jsonValue())!
 }
 
 async function exposeInput(page: Page, inputId: 'prompt' | 'steps'): Promise<void> {
