@@ -32,6 +32,7 @@ test('status readings follow workflow state and open their explanatory panels', 
     const app = window.__dinksterTest!.app
     app.backends.get()[0]!.connection.status.get()
     const tab = await app.createWorkflow()
+    await app.settleWorkflow(tab)
     await app.renameTab(tab.id, 'Portrait')
   })
   const capture = async (name: string) => {
@@ -62,6 +63,7 @@ test('status readings follow workflow state and open their explanatory panels', 
     app.store.apply({ kind: 'nodeStates', execution: ref, timestamp: 102, snapshot: true,
       nodes: { first: { state: 'done' }, second: { state: 'running', value: 0.5 } } } as never)
     const foreignTab = await app.createWorkflow()
+    await app.settleWorkflow(foreignTab)
     await app.renameTab(foreignTab.id, 'Landscape')
     const foreign = { ...artifact, snapshot: foreignTab.store.doc }
     app.store.register({ connection: ref.connection, prompt: 'foreign-queued' }, foreign as never, 104)
