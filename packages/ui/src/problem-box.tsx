@@ -153,6 +153,7 @@ export function ProblemLines(props: {
   readonly lines: readonly ProblemBoxViewLine[]
   readonly availableWidth?: () => number
   readonly compact?: boolean
+  readonly actionsBeside?: boolean
   readonly leading?: () => JSX.Element
   readonly highlighted?: string | undefined
   readonly onPointLine?: ((line: ProblemBoxViewLine | undefined) => void) | undefined
@@ -163,7 +164,7 @@ export function ProblemLines(props: {
         {(key) => {
           const line = () => props.lines.find((candidate) => candidate.key === key)!
           let element!: HTMLDivElement
-          if (!props.compact) createMessageLayout(() => element, props.availableWidth)
+          if (!props.compact && !props.actionsBeside) createMessageLayout(() => element, props.availableWidth)
           return <div
             ref={element}
             class="problem-box-line"
