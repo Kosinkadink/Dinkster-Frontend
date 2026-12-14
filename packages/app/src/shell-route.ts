@@ -85,6 +85,7 @@ export function canonicalStatusOrigin(baseUrl = ''): string {
 interface StatusSubscriber {
   readonly listener: (snapshot: SupervisorStatusSnapshot) => void
   readonly watchAlways: boolean
+  readonly passive: boolean
 }
 
 interface StatusPoller {
@@ -99,16 +100,35 @@ interface StatusPoller {
   readonly onFocus: () => void
 }
 
-const pollers = new Map<string, StatusPoller>()
+const defaultPollers = new Map<string, StatusPoller>()
+const pollersByFetch = new WeakMap<Function, Map<string, StatusPoller>>()
+
+function currentPollers(): Map<string, StatusPoller> {
+  const fn = typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined
+  if (fn === undefined) return defaultPollers
+  let map = pollersByFetch.get(fn)
+  if (map === undefined) {
+    map = new Map()
+    pollersByFetch.set(fn, map)
+  }
+  return map
+}
+
+function hasActiveSubscriber(poller: StatusPoller): boolean {
+  for (const sub of poller.subscribers) {
+    if (!sub.passive) return true
+  }
+  return false
+}
 
 function pollIntervalMs(poller: StatusPoller): number {
   return poller.openSockets.size > 0 ? OPEN_SOCKET_POLL_MS : CLOSED_SOCKET_POLL_MS
 }
 
 function shouldKeepPolling(poller: StatusPoller): boolean {
-  if (poller.subscribers.size === 0) return false
+  if (!hasActiveSubscriber(poller)) return false
   for (const sub of poller.subscribers) {
-    if (sub.watchAlways) return true
+    if (!sub.passive && sub.watchAlways) return true
   }
   return poller.latest?.probe.kind !== 'absent'
 }
@@ -125,18 +145,20 @@ function schedulePoller(poller: StatusPoller, forceReschedule = false): void {
   const ms = pollIntervalMs(poller)
   if (poller.timer !== undefined && (!forceReschedule || poller.timerMs === ms)) return
   if (poller.timer !== undefined) clearTimeout(poller.timer)
+  const pollers = currentPollers()
   poller.timerMs = ms
   poller.timer = setTimeout(() => {
     poller.timer = undefined
     poller.timerMs = undefined
-    if (!shouldKeepPolling(poller)) return
+    if (pollers !== currentPollers() || pollers.get(poller.origin) !== poller || !shouldKeepPolling(poller)) return
     void requestSupervisorSnapshot(poller.origin, undefined, true).finally(() => {
-      if (pollers.get(poller.origin) === poller) schedulePoller(poller)
+      if (currentPollers().get(poller.origin) === poller) schedulePoller(poller)
     })
   }, ms)
 }
 
 function getOrCreatePoller(origin: string): StatusPoller {
+  const pollers = currentPollers()
   const existing = pollers.get(origin)
   if (existing !== undefined) return existing
   const created: StatusPoller = {
@@ -149,7 +171,7 @@ function getOrCreatePoller(origin: string): StatusPoller {
     timerMs: undefined,
     focusInstalled: false,
     onFocus: () => {
-      if (pollers.get(origin) !== created || created.subscribers.size === 0) return
+      if (currentPollers().get(origin) !== created || !hasActiveSubscriber(created)) return
       void requestSupervisorSnapshot(origin, undefined, true)
     },
   }
@@ -158,16 +180,19 @@ function getOrCreatePoller(origin: string): StatusPoller {
 }
 
 function cleanupPollerIfUnused(poller: StatusPoller): void {
+  if (!hasActiveSubscriber(poller)) {
+    if (poller.timer !== undefined) {
+      clearTimeout(poller.timer)
+      poller.timer = undefined
+      poller.timerMs = undefined
+    }
+    if (poller.focusInstalled) {
+      globalThis.window?.removeEventListener('focus', poller.onFocus)
+      poller.focusInstalled = false
+    }
+  }
   if (poller.subscribers.size > 0) return
-  if (poller.timer !== undefined) {
-    clearTimeout(poller.timer)
-    poller.timer = undefined
-    poller.timerMs = undefined
-  }
-  if (poller.focusInstalled) {
-    globalThis.window?.removeEventListener('focus', poller.onFocus)
-    poller.focusInstalled = false
-  }
+  const pollers = currentPollers()
   if (poller.openSockets.size === 0 && pollers.get(poller.origin) === poller) {
     pollers.delete(poller.origin)
   }
@@ -200,13 +225,22 @@ async function fetchSupervisorSnapshot(origin: string, signal?: AbortSignal): Pr
   }
 }
 
-function recordSnapshot(origin: string, snapshot: SupervisorStatusSnapshot, notify: boolean): void {
+function recordSnapshot(
+  pollers: Map<string, StatusPoller>,
+  origin: string,
+  snapshot: SupervisorStatusSnapshot,
+  notify: boolean,
+): void {
   const poller = pollers.get(origin)
   if (poller === undefined) return
   poller.latest = snapshot
   if (notify) {
     for (const sub of [...poller.subscribers]) {
       sub.listener(snapshot)
+    }
+  } else {
+    for (const sub of [...poller.subscribers]) {
+      if (sub.passive) sub.listener(snapshot)
     }
   }
   schedulePoller(poller)
@@ -218,18 +252,19 @@ async function requestSupervisorSnapshot(
   notify = false,
 ): Promise<SupervisorStatusSnapshot> {
   const origin = canonicalStatusOrigin(baseUrl)
+  const pollers = currentPollers()
   const poller = pollers.get(origin)
   if (!signal && poller?.inFlight !== undefined) {
     if (notify) {
       return poller.inFlight.then((snapshot) => {
-        recordSnapshot(origin, snapshot, true)
+        recordSnapshot(pollers, origin, snapshot, true)
         return snapshot
       })
     }
     return poller.inFlight
   }
   const task = fetchSupervisorSnapshot(origin, signal).then((snapshot) => {
-    recordSnapshot(origin, snapshot, notify)
+    recordSnapshot(pollers, origin, snapshot, notify)
     return snapshot
   })
   if (!signal && poller !== undefined) {
@@ -244,7 +279,7 @@ async function requestSupervisorSnapshot(
 
 export function setSupervisorSocketOpen(baseUrl: string, token: object, open: boolean): void {
   const origin = canonicalStatusOrigin(baseUrl)
-  const existing = pollers.get(origin)
+  const existing = currentPollers().get(origin)
   if (!open && existing === undefined) return
   const poller = existing ?? getOrCreatePoller(origin)
   const hadOpen = poller.openSockets.size > 0
@@ -260,7 +295,7 @@ export function setSupervisorSocketOpen(baseUrl: string, token: object, open: bo
 export function subscribeSupervisorStatus(
   baseUrl: string,
   listener: (snapshot: SupervisorStatusSnapshot) => void,
-  options?: { readonly seedHome?: HomeStatus; readonly watchAlways?: boolean },
+  options?: { readonly seedHome?: HomeStatus; readonly watchAlways?: boolean; readonly passive?: boolean },
 ): () => void {
   const origin = canonicalStatusOrigin(baseUrl)
   const poller = getOrCreatePoller(origin)
@@ -272,11 +307,19 @@ export function subscribeSupervisorStatus(
       raw: options.seedHome as unknown as Readonly<Record<string, unknown>>,
     }
   }
+  const passive = options?.passive === true
   const subscriber: StatusSubscriber = {
     listener,
     watchAlways: options?.watchAlways === true,
+    passive,
   }
   poller.subscribers.add(subscriber)
+  if (passive) {
+    return () => {
+      poller.subscribers.delete(subscriber)
+      cleanupPollerIfUnused(poller)
+    }
+  }
   if (origin === '' && !poller.focusInstalled && globalThis.window !== undefined) {
     // Only the shared status reader listens to window focus, checking status at most once per focus.
     globalThis.window.addEventListener('focus', poller.onFocus)
@@ -292,7 +335,7 @@ export function subscribeSupervisorStatus(
     schedulePoller(poller)
   } else {
     void requestSupervisorSnapshot(origin, undefined, true).finally(() => {
-      if (pollers.get(origin) === poller) schedulePoller(poller)
+      if (currentPollers().get(origin) === poller) schedulePoller(poller)
     })
   }
   return () => {
@@ -303,8 +346,8 @@ export function subscribeSupervisorStatus(
 
 export async function readSupervisorStatusRecord(baseUrl = ''): Promise<Readonly<Record<string, unknown>>> {
   const origin = canonicalStatusOrigin(baseUrl)
-  const poller = pollers.get(origin)
-  if (poller !== undefined && poller.subscribers.size > 0 && poller.latest?.raw !== undefined) {
+  const poller = currentPollers().get(origin)
+  if (poller !== undefined && hasActiveSubscriber(poller) && poller.latest?.raw !== undefined) {
     return poller.latest.raw
   }
   const snapshot = await requestSupervisorSnapshot(origin)

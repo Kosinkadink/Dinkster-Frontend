@@ -1,8 +1,22 @@
-import type { DinksterConnection, LibraryProject } from '@dinkster/client'
-import { sharedPageRead } from '@dinkster/ui'
+import { asConnectionId, type DinksterNodesPayload } from '@dinkster/core'
+import {
+  buildDinksterRegistry,
+  fetchRequest,
+  requestFailure,
+  type DinksterConnection,
+  type LibraryProject,
+  type SchemaRegistry,
+} from '@dinkster/client'
+import { inspectStoreEntries, sharedPageRead, versionedPageRead } from '@dinkster/ui'
+import { dataStoreOwner, parseStoreDomain, storeKey, type StoreTarget } from './data-invalidation.js'
 
 type Entity = 'fetchRuntimeSettings' | 'fetchModelSettings' | 'fetchLibraryStorage' |
   'fetchModelProvider' | 'fetchPrincipals' | 'fetchDelegations' | 'fetchModelLicenseSettings'
+
+export interface ProvisionalNodesEntry {
+  readonly payload: DinksterNodesPayload
+  readonly registry: SchemaRegistry
+}
 
 /** A connection owns its project; principal changes and writes discard its prior authority. */
 export function engineRead<K extends Entity>(
@@ -12,6 +26,123 @@ export function engineRead<K extends Entity>(
   return sharedPageRead<Awaited<ReturnType<DinksterConnection[K]>>>(connection,
     JSON.stringify(['engine-entity', method, connection.principalGeneration?.get() ?? 0]),
     () => connection[method]() as Promise<Awaited<ReturnType<DinksterConnection[K]>>>)
+}
+
+/** Versioned `/api/nodes` read keyed per backend origin and project. */
+export function engineSchemasRead(
+  connection: Pick<DinksterConnection, 'fetchSchemas'> &
+    Partial<Pick<DinksterConnection, 'baseUrl' | 'project' | 'schemasEtag' | 'usesSharedTransport'>>,
+) {
+  const owner = dataStoreOwner(connection)
+  const key = storeKey('nodes', connection.project ?? null)
+  return versionedPageRead<SchemaRegistry>(owner, key, async (context) => {
+    const options =
+      context.etag !== undefined || context.previousValue !== undefined
+        ? {
+            ...(context.etag !== undefined ? { ifNoneMatch: context.etag } : {}),
+            ...(context.previousValue !== undefined ? { cached: context.previousValue } : {}),
+          }
+        : undefined
+    const registry =
+      options === undefined
+        ? await connection.fetchSchemas()
+        : await connection.fetchSchemas(options)
+    return {
+      kind: 'fresh',
+      value: registry,
+      etag: connection.schemasEtag ?? context.etag,
+      version: registry.epoch,
+    }
+  })
+}
+
+/** Versioned `/api/nodes/provisional` read keyed per backend origin and installation. */
+export function engineProvisionalNodesRead(
+  target: (StoreTarget & { fetchProvisionalSchemas?: () => Promise<DinksterNodesPayload | undefined> }) | string,
+  installationKey: string,
+  project?: string | undefined,
+  options?: { readonly swallowErrors?: boolean },
+) {
+  const owner = dataStoreOwner(target)
+  const key = storeKey('provisional-nodes', installationKey)
+  const baseUrl = typeof target === 'string' ? target : (target.baseUrl ?? '')
+  return versionedPageRead<ProvisionalNodesEntry | null>(owner, key, async (context) => {
+    if (
+      typeof target !== 'string' &&
+      target.usesSharedTransport === false &&
+      typeof target.fetchProvisionalSchemas === 'function'
+    ) {
+      const payload = await target.fetchProvisionalSchemas()
+      if (payload === undefined) return { kind: 'fresh', value: null }
+      const registry = buildDinksterRegistry(asConnectionId('provisional-nodes'), payload)
+      return { kind: 'fresh', value: { payload, registry }, version: registry.epoch }
+    }
+    const query = project === undefined ? '' : `?${new URLSearchParams({ project })}`
+    let response: Response
+    try {
+      response = await fetchRequest(`${baseUrl}/api/nodes/provisional${query}`, {
+        ...(Object.keys(context.ifNoneMatchHeaders).length > 0
+          ? { headers: context.ifNoneMatchHeaders }
+          : {}),
+      })
+    } catch (error) {
+      if (options?.swallowErrors) return { kind: 'fresh', value: null }
+      throw error
+    }
+    if (response.status === 404) {
+      return { kind: 'fresh', value: null }
+    }
+    if (response.status === 304 && context.previousValue !== undefined) {
+      return {
+        kind: 'not-modified',
+        etag: response.headers.get('etag') ?? context.etag,
+      }
+    }
+    if (!response.ok) {
+      if (options?.swallowErrors) return { kind: 'fresh', value: null }
+      throw await requestFailure(response)
+    }
+    const etag = response.headers.get('etag') ?? undefined
+    if (etag !== undefined && context.etag === etag && context.previousValue !== undefined) {
+      return { kind: 'not-modified', etag }
+    }
+    if (etag !== undefined) {
+      for (const [otherKey, snapshot] of inspectStoreEntries(owner)) {
+        if (
+          parseStoreDomain(otherKey) === 'provisional-nodes' &&
+          snapshot.etag === etag &&
+          snapshot.value !== null &&
+          snapshot.value !== undefined
+        ) {
+          const shared = snapshot.value as ProvisionalNodesEntry
+          return {
+            kind: 'fresh',
+            value: shared,
+            etag,
+            version: shared.registry.epoch,
+          }
+        }
+      }
+    }
+    let raw: unknown
+    try {
+      raw = await response.json()
+    } catch (error) {
+      if (options?.swallowErrors) return { kind: 'fresh', value: null }
+      throw error
+    }
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      return { kind: 'fresh', value: null }
+    }
+    const payload = raw as DinksterNodesPayload
+    const registry = buildDinksterRegistry(asConnectionId('provisional-nodes'), payload)
+    return {
+      kind: 'fresh',
+      value: { payload, registry },
+      etag,
+      version: registry.epoch,
+    }
+  })
 }
 
 /** Screens share discovery; filtering and ordering belong to their own views. */

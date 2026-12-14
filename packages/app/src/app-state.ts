@@ -15,6 +15,14 @@ import { shapePairEdit } from './shape-pair-edit.js'
 import { regionsSwitchEdit } from './regions-edit.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
 import { createLibraryErrorTracker, isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from './home-recovery.js'
+import {
+  attachConnectionInvalidation,
+  invalidateOnCompositionComplete,
+  invalidateOnConnectionLifecycle,
+  invalidateOnSchemaChanged,
+  invalidateStoreDomains,
+} from './data-invalidation.js'
+import { engineProvisionalNodesRead, engineSchemasRead } from './engine-reads.js'
 import { failureMessage, failureReason, ProjectNeedsCheckError, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
@@ -5746,6 +5754,7 @@ export class AppState {
             }
             case 'schemaChanged':
               this.log('info', label, `schema surface changed (epoch ${e.epoch})`)
+              invalidateOnSchemaChanged(connection, e.epoch)
               refreshForEpoch?.(e.epoch)
               return
             case 'compositionProgress':
@@ -5759,6 +5768,7 @@ export class AppState {
                 `pack composition complete (epoch ${e.epoch})${e.failed.length > 0 ? `; failed: ${e.failed.join(', ')}` : ''}`,
               )
               base.composition.set(undefined)
+              invalidateOnCompositionComplete(connection, e.epoch)
               refreshForEpoch?.(e.epoch)
               base.refreshDiagnostics()
               return
@@ -5835,6 +5845,8 @@ export class AppState {
         registryStaticUrl: () => this.settings.get<string>('search.registryUrl'),
         keepSchemas: (payload) => void keepSchemas(baseUrl, project, payload),
       })
+      invalidateOnConnectionLifecycle(connection, 'connect')
+      const disposeDataInvalidation = attachConnectionInvalidation(connection)
       const fileFacts = new FileFacts((digest, signal) => connection.fetchAssetMetadata(digest, { scope: LIBRARY_SCOPE, signal }))
       const availableFileDigests = async (digests: readonly string[], signal: AbortSignal): Promise<readonly string[]> => {
         const assets = await connection.checkAssetAvailability(digests, { scope: LIBRARY_SCOPE, signal })
@@ -5930,7 +5942,7 @@ export class AppState {
             await migrateBrowserProjects(connection, globalThis.localStorage, undefined, () => current() && gen === staleGen)
             if (gen < staleGen) continue
             if (!current()) return targetEpoch
-            const fresh = await connection.fetchSchemas()
+            const fresh = await engineSchemasRead(connection)()
             // A reconnect landed mid-fetch: this response may belong to the
             // PREVIOUS server life. Never commit it - committing would
             // restore capabilities the strip below just invalidated - loop
@@ -5967,6 +5979,7 @@ export class AppState {
               void this.checkProjectNeeds(nativeBackend, undefined, undefined, true)
               return targetEpoch
             }
+            invalidateOnSchemaChanged(connection, targetEpoch)
           }
         }
         refreshing = run().then(
@@ -6033,10 +6046,12 @@ export class AppState {
       const refreshOnConnect = (): void => {
         if (!connectedOnce && this.startingBackends.has(nativeBackend)) {
           connectedOnce = true
+          invalidateOnConnectionLifecycle(connection, 'connect')
           if (registry.get() === undefined) void startRefresh('startup')
           return
         }
         connectedOnce = true
+        invalidateOnConnectionLifecycle(connection, 'reconnect')
         staleGen += 1
         // Retire startup/manual results even when a coalesced refresh is
         // already in flight; its next loop owns the new server's health.
@@ -6085,13 +6100,15 @@ export class AppState {
       const disposeConnection = wire(
         connection,
         () => reconcileDinksterExecutions(connection, this.store, prepareHydration),
-        () => startRefresh('collection resume'),
+        () => {
+          invalidateStoreDomains(connection, ['nodes'])
+          void startRefresh('collection resume')
+        },
         refreshForEpoch,
         handleStatusChange,
       )
       const disposePrincipal = connection.principalGeneration.subscribe((generation) => {
         principalGeneration = generation
-        invalidatePageReads(connection)
         this.releaseModelDownloads(nativeBackend)
         this.schemaRequests.delete(nativeBackend)
         handleStatusChange('disconnected')
@@ -6143,11 +6160,9 @@ export class AppState {
           void fileFacts.retryAvailable(availableFileDigests)
           return
         }
-        invalidatePageReads(connection, true)
         invalidateFiles()
       })
       const disposeLibraryChanges = connection.onLibraryChanged((kinds) => {
-        invalidatePageReads(connection, true)
         if (classifyLibraryChange(kinds) === 'additions') invalidateFiles(true)
         else if (classifyLibraryChange(kinds) === 'authority') fileFacts.reset(undefined, true)
       })
@@ -6157,6 +6172,7 @@ export class AppState {
         if (prefix === catalogPrefix) return
         catalogPrefix = prefix
         staleGen += 1
+        invalidateStoreDomains(connection, ['nodes'])
         base.comfyTranslations.set([])
         base.comfyTranslationsUnavailable.set(true)
         if (registry.get() !== undefined) startRefresh('registry static prefix changed')
@@ -6193,6 +6209,7 @@ export class AppState {
           disposeLookupChanges()
           disposeLookupFiles()
           disposeConnection()
+          disposeDataInvalidation()
           disposeFileFacts()
           fileFacts.reset(false)
           scopedClient.dispose()
@@ -11574,7 +11591,13 @@ export class AppState {
       const provisional = (async () => {
         await started
         if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend) || backend.registry.get() !== undefined) return undefined
-        return backend.connection.fetchProvisionalSchemas()
+        const entry = await engineProvisionalNodesRead(
+          backend.connection,
+          project !== undefined ? `project:${project}` : '__default__',
+          project,
+          { swallowErrors: true },
+        )()
+        return entry?.payload
       })()
       const browser = await readKeptSchemas(backend.baseUrl, project)
       await readyToBuild
@@ -11815,6 +11838,7 @@ export class AppState {
   /** Retry one live backend's schema request without changing its connection. */
   async refreshBackendSchemas(backend: Backend): Promise<void> {
     if (!this.backends.get().includes(backend)) return
+    if (backend.protocol === 'dinkster') invalidateStoreDomains(backend.connection, ['nodes'])
     await this.loadBackendSchemas(backend)
   }
 
@@ -11939,7 +11963,9 @@ export class AppState {
       void this.loadComfyTranslations(backend, current)
       await migrateBrowserProjects(backend.connection, globalThis.localStorage, undefined, current)
       if (!current()) return
-      const registry = await backend.connection.fetchSchemas()
+      const registry = backend.protocol === 'dinkster'
+        ? await engineSchemasRead(backend.connection)()
+        : await backend.connection.fetchSchemas()
       if (!current()) return
       await this.prepareExtensionWorld(backend, registry)
       if (!current()) return
@@ -12001,6 +12027,7 @@ export class AppState {
           // The 503 gate or a library pause may have deferred schema loading;
           // the engine answering healthy without a pause retries it.
           if (backend.registry.get() === undefined || backend.schemaState.get().status !== 'ready') {
+            invalidateStoreDomains(backend.connection, ['nodes'])
             void this.schemaRefreshes.get(backend)?.()
           }
         },

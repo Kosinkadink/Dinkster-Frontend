@@ -2265,9 +2265,9 @@ export { uuidv4 } from '@dinkster/core'
 
 export class DinksterConnection {
   readonly id: ConnectionId
-  private readonly baseUrl: string
+  readonly baseUrl: string
   private readonly clientId: string
-  private readonly project: string | undefined
+  readonly project: string | undefined
   private readonly keepSchemas: ((payload: DinksterNodesPayload) => void) | undefined
   private readonly fetchFn: FetchLike
   private readonly browserUploadProgress: boolean
@@ -2296,8 +2296,10 @@ export class DinksterConnection {
   private registry: SchemaRegistry | undefined
   private schemaBody: string | undefined
   private decodedSchemas: SchemaRegistry | undefined
+  private lastSchemasEtag: string | undefined
   private schemaRequestGeneration = 0
   private newestSchemaFetch: { generation: number; promise: Promise<SchemaRegistry> } | undefined
+  readonly usesSharedTransport: boolean
   private localUploadSupported = false
   private localUploadSession: string | undefined
   private localUploadCapability: { readonly value: string; readonly expires: number } | undefined
@@ -2360,6 +2362,7 @@ export class DinksterConnection {
       : fetchFn
     // XHR cannot enforce redirect:error or replace a caller's transport.
     this.browserUploadProgress = config.fetchFn === undefined && config.token === undefined && config.actorKind === undefined
+    this.usesSharedTransport = this.browserUploadProgress
     this.fetchFn = async (url, init) => {
       const principal = this.principalRequests.signal
       const signal = init?.signal === undefined || init.signal === null
@@ -2621,9 +2624,18 @@ export class DinksterConnection {
     return this.localUploadAttempt
   }
 
-  async fetchSchemas(): Promise<SchemaRegistry> {
+  get schemasEtag(): string | undefined {
+    return this.lastSchemasEtag
+  }
+
+  async fetchSchemas(options?: {
+    readonly ifNoneMatch?: string | undefined
+    readonly cached?: SchemaRegistry | undefined
+  }): Promise<SchemaRegistry> {
     const generation = ++this.schemaRequestGeneration
-    const promise = requestWithDeadline((signal) => this.fetchSchemasPass(generation, signal))
+    const promise = requestWithDeadline((signal) =>
+      this.fetchSchemasPass(generation, signal, 3, false, options),
+    )
     this.newestSchemaFetch = { generation, promise }
     // A superseded invocation must hand back the registry the connection
     // actually committed, not its own stale decode: follow the newest fetch
@@ -2653,10 +2665,34 @@ export class DinksterConnection {
     signal: AbortSignal,
     pairingAttempts = 3,
     localityAttempted = false,
+    options?: {
+      readonly ifNoneMatch?: string | undefined
+      readonly cached?: SchemaRegistry | undefined
+    },
   ): Promise<SchemaRegistry> {
     if (!localityAttempted && this.localUploadSupported) await this.proveLocalUpload()
     const query = this.project === undefined ? '' : `?${new URLSearchParams({ project: this.project })}`
-    const res = await this.fetchFn(`${this.baseUrl}/api/nodes${query}`, { signal, headers: this.localUploadHeaders() })
+    const conditionalHeaders = !localityAttempted && options?.ifNoneMatch !== undefined
+      ? { 'If-None-Match': options.ifNoneMatch }
+      : {}
+    const res = await this.fetchFn(`${this.baseUrl}/api/nodes${query}`, {
+      signal,
+      headers: { ...this.localUploadHeaders(), ...conditionalHeaders },
+    })
+    if (res.status === 304) {
+      const held = this.decodedSchemas ?? options?.cached
+      if (held !== undefined) {
+        if (generation === this.schemaRequestGeneration) {
+          this.registry = held
+          this.decodedSchemas = held
+          this.lastSchemasEtag = res.headers.get('etag') ?? options?.ifNoneMatch ?? this.lastSchemasEtag
+          const pair = held.extensionSnapshotPair
+          if (pair) this.extensionSnapshots.set(pair.digest, pair.snapshot)
+        }
+        return held
+      }
+      return this.fetchSchemasPass(generation, signal, pairingAttempts, localityAttempted)
+    }
     if (res.status === 503) {
       // A supervisor gates every proxied route with 503 engine-not-ready
       // until the engine answers healthy. Surface that as its own error so
@@ -2665,12 +2701,14 @@ export class DinksterConnection {
       if (gate) throw new EngineNotReadyError(gate.state)
     }
     if (!res.ok) throw await requestFailure(res)
+    const etag = res.headers.get('etag') ?? undefined
     const body = await res.text()
     signal.throwIfAborted()
     if (body === this.schemaBody && this.decodedSchemas !== undefined) {
       const registry = this.decodedSchemas
       if (generation === this.schemaRequestGeneration) {
         this.registry = registry
+        if (etag !== undefined) this.lastSchemasEtag = etag
         const pair = registry.extensionSnapshotPair
         if (pair) this.extensionSnapshots.set(pair.digest, pair.snapshot)
       }
@@ -2749,6 +2787,7 @@ export class DinksterConnection {
       this.registry = registry
       this.schemaBody = body
       this.decodedSchemas = registry
+      this.lastSchemasEtag = etag
       if (extensionSnapshotPair) this.extensionSnapshots.set(extensionSnapshotPair.digest, extensionSnapshotPair.snapshot)
       const persistentHeader = payload.dinkster as Record<string, unknown> | undefined
       this.keepSchemas?.(persistentHeader?.['uploadLimitsPartial'] === true
