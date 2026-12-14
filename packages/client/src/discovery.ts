@@ -20,34 +20,26 @@
  *
  * Framework-free; fetch and timeout are injectable. Never throws.
  */
-import type { FetchLike } from "./connection-contract.js";
-import { parseEngineNotReady, parseSupervisorStatus } from "./supervisor.js";
-import {
-  fetchRequest,
-  requestFetch,
-  requestFailureReason,
-} from "./request-failure.js";
+import type { FetchLike } from './connection-contract.js'
+import { parseEngineNotReady, parseSupervisorStatus } from './supervisor.js'
+import { fetchRequest, requestFetch, requestFailureReason } from './request-failure.js'
 
 export type BackendDiscovery =
-  | { readonly kind: "dinkster"; readonly supervised: boolean }
-  | {
-      readonly kind: "unrecognized";
-      readonly detail: string;
-      readonly status?: number;
-    }
-  | { readonly kind: "unreachable"; readonly detail: string };
+  | { readonly kind: 'dinkster'; readonly supervised: boolean }
+  | { readonly kind: 'unrecognized'; readonly detail: string; readonly status?: number }
+  | { readonly kind: 'unreachable'; readonly detail: string }
 
 export interface DiscoveryOptions {
-  readonly fetchFn?: FetchLike;
+  readonly fetchFn?: FetchLike
   /** Per-probe timeout in ms (default 4000). */
-  readonly timeoutMs?: number;
+  readonly timeoutMs?: number
 }
 
 /** One probe answer, or undefined when the request itself failed. */
 interface ProbeAnswer {
-  readonly status: number;
-  readonly contentType: string;
-  readonly body: unknown;
+  readonly status: number
+  readonly contentType: string
+  readonly body: unknown
 }
 
 const probe = async (
@@ -56,36 +48,31 @@ const probe = async (
   timeoutMs: number,
 ): Promise<ProbeAnswer | { readonly error: string }> => {
   try {
-    const res = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs) });
-    const contentType = res.headers.get("content-type") ?? "";
-    let body: unknown;
+    const res = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs) })
+    const contentType = res.headers.get('content-type') ?? ''
+    let body: unknown
     try {
-      body = await res.json();
+      body = await res.json()
     } catch {
-      body = undefined; // non-JSON body: the shape checks below reject it
+      body = undefined // non-JSON body: the shape checks below reject it
     }
-    return { status: res.status, contentType, body };
+    return { status: res.status, contentType, body }
   } catch (e) {
-    return { error: requestFailureReason(e) ?? "The engine did not answer." };
+    return { error: requestFailureReason(e) ?? 'The engine did not answer.' }
   }
-};
+}
 
 /** Native /api/nodes 200 shape: an object carrying a nodes table and/or the
  * dinkster identity header. An SPA's HTML (json-parse failure -> undefined)
  * and arbitrary JSON both fail this. */
 const looksLikeNativeNodes = (body: unknown): boolean => {
-  if (typeof body !== "object" || body === null || Array.isArray(body))
-    return false;
-  const b = body as { nodes?: unknown; dinkster?: unknown };
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return false
+  const b = body as { nodes?: unknown; dinkster?: unknown }
   return (
-    (typeof b.nodes === "object" &&
-      b.nodes !== null &&
-      !Array.isArray(b.nodes)) ||
-    (typeof b.dinkster === "object" &&
-      b.dinkster !== null &&
-      !Array.isArray(b.dinkster))
-  );
-};
+    (typeof b.nodes === 'object' && b.nodes !== null && !Array.isArray(b.nodes)) ||
+    (typeof b.dinkster === 'object' && b.dinkster !== null && !Array.isArray(b.dinkster))
+  )
+}
 
 /**
  * Identify the protocol a server at `baseUrl` speaks. `baseUrl` is either
@@ -96,73 +83,59 @@ export async function discoverBackend(
   baseUrl: string,
   options: DiscoveryOptions = {},
 ): Promise<BackendDiscovery> {
-  const fetchFn =
-    options.fetchFn === undefined
-      ? fetchRequest
-      : requestFetch(options.fetchFn);
-  const timeoutMs = options.timeoutMs ?? 4000;
-  const base = baseUrl.replace(/\/+$/, "");
-  let sawServer = false;
-  let lastError = "";
-  let htmlFallthrough = false;
+  const fetchFn = options.fetchFn === undefined ? fetchRequest : requestFetch(options.fetchFn)
+  const timeoutMs = options.timeoutMs ?? 4000
+  const base = baseUrl.replace(/\/+$/, '')
+  let sawServer = false
+  let lastError = ''
+  let htmlFallthrough = false
 
-  const note = (
-    answer: ProbeAnswer | { error: string },
-  ): ProbeAnswer | undefined => {
-    if ("error" in answer) {
-      lastError = answer.error;
-      return undefined;
+  const note = (answer: ProbeAnswer | { error: string }): ProbeAnswer | undefined => {
+    if ('error' in answer) {
+      lastError = answer.error
+      return undefined
     }
-    sawServer = true;
-    if (answer.contentType.includes("text/html")) htmlFallthrough = true;
-    return answer;
-  };
+    sawServer = true
+    if (answer.contentType.includes('text/html')) htmlFallthrough = true
+    return answer
+  }
 
   const [supAnswer, nodesAnswer] = await Promise.all([
     probe(fetchFn, `${base}/supervisor/status`, timeoutMs),
     probe(fetchFn, `${base}/api/nodes`, timeoutMs),
-  ]);
+  ])
 
-  const sup = note(supAnswer);
-  const nodes = note(nodesAnswer);
+  const sup = note(supAnswer)
+  const nodes = note(nodesAnswer)
 
   // 1. Supervisor?
   if (sup && sup.status === 200 && parseSupervisorStatus(sup.body)) {
-    return { kind: "dinkster", supervised: true };
+    return { kind: 'dinkster', supervised: true }
   }
 
   // 2. Native engine?
   if (nodes) {
     if (nodes.status === 200 && looksLikeNativeNodes(nodes.body)) {
-      return { kind: "dinkster", supervised: false };
+      return { kind: 'dinkster', supervised: false }
     }
     if (nodes.status === 503 && parseEngineNotReady(nodes.body)) {
-      return { kind: "dinkster", supervised: true };
+      return { kind: 'dinkster', supervised: true }
     }
   }
 
   if (sawServer) {
     // Access refusal is conclusive even when the other route is absent.
     // Otherwise the catalog's answer takes precedence over the optional supervisor.
-    const refused = [nodes, sup].find(
-      (answer) => answer?.status === 401 || answer?.status === 403,
-    );
-    const status = (refused ?? nodes ?? sup)!.status;
-    const replies = [
-      sup && `/supervisor/status: ${sup.status}`,
-      nodes && `/api/nodes: ${nodes.status}`,
-    ]
-      .filter(Boolean)
-      .join("; ");
+    const refused = [nodes, sup].find((answer) => answer?.status === 401 || answer?.status === 403)
+    const status = (refused ?? nodes ?? sup)!.status
+    const replies = [sup && `/supervisor/status: ${sup.status}`, nodes && `/api/nodes: ${nodes.status}`].filter(Boolean).join('; ')
     return {
-      kind: "unrecognized",
+      kind: 'unrecognized',
       status,
-      detail: `${
-        htmlFallthrough
-          ? "server answered with HTML, not a backend protocol (is this URL routed to the app instead of a backend?)"
-          : "server answered but did not identify a Dinkster engine or supervisor"
-      } (${replies})`,
-    };
+      detail: `${htmlFallthrough
+        ? 'server answered with HTML, not a backend protocol (is this URL routed to the app instead of a backend?)'
+        : 'server answered but did not identify a Dinkster engine or supervisor'} (${replies})`,
+    }
   }
-  return { kind: "unreachable", detail: lastError || "no response" };
+  return { kind: 'unreachable', detail: lastError || 'no response' }
 }

@@ -176,6 +176,7 @@ interface StatusPoller {
 
 const defaultPollers = new Map<string, StatusPoller>();
 const pollersByFetch = new WeakMap<Function, Map<string, StatusPoller>>();
+const trackedPollerMaps = new Set<Map<string, StatusPoller>>([defaultPollers]);
 
 function currentPollers(): Map<string, StatusPoller> {
   const fn =
@@ -185,8 +186,30 @@ function currentPollers(): Map<string, StatusPoller> {
   if (map === undefined) {
     map = new Map();
     pollersByFetch.set(fn, map);
+    trackedPollerMaps.add(map);
   }
   return map;
+}
+
+export function resetSupervisorStatusPollersForTests(): void {
+  for (const map of trackedPollerMaps) {
+    for (const poller of map.values()) {
+      if (poller.timer !== undefined) {
+        clearTimeout(poller.timer);
+        poller.timer = undefined;
+        poller.timerMs = undefined;
+      }
+      if (poller.focusInstalled) {
+        globalThis.window?.removeEventListener("focus", poller.onFocus);
+        poller.focusInstalled = false;
+      }
+      poller.subscribers.clear();
+      poller.openSockets.clear();
+    }
+    map.clear();
+  }
+  trackedPollerMaps.clear();
+  trackedPollerMaps.add(defaultPollers);
 }
 
 function hasActiveSubscriber(poller: StatusPoller): boolean {
@@ -249,6 +272,7 @@ function schedulePoller(poller: StatusPoller, forceReschedule = false): void {
       },
     );
   }, ms);
+  if (typeof poller.timer === "object") poller.timer.unref?.();
 }
 
 function getOrCreatePoller(origin: string): StatusPoller {

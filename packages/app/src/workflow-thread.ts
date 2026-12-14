@@ -1,87 +1,74 @@
-import type { ActionViewHost } from "@dinkster/core";
-import {
-  scanWorkflowProblems,
-  type WorkflowProblemInput,
-  type WorkflowProblems,
-} from "./workflow-problem-scan.js";
-import type { ViewRead } from "./workflow-view-worker.js";
-import {
-  WorkflowThreadSender,
-  type WorkflowWorkerInput,
-} from "./workflow-worker-snapshot.js";
+import type { ActionViewHost } from '@dinkster/core'
+import { scanWorkflowProblems, type WorkflowProblemInput, type WorkflowProblems } from './workflow-problem-scan.js'
+import type { ViewRead } from './workflow-view-worker.js'
+import { WorkflowThreadSender, type WorkflowWorkerInput } from './workflow-worker-snapshot.js'
 
-export const WORKFLOW_PRIORITY_DISPLAYED_SCENE = 0;
-export const WORKFLOW_PRIORITY_OTHER_SCENES = 1;
-export const WORKFLOW_PRIORITY_PROBLEMS = 2;
-export const WORKFLOW_PRIORITY_COMPILES = 3;
-export const WORKFLOW_PRIORITY_READERS = 4;
+export const WORKFLOW_PRIORITY_DISPLAYED_SCENE = 0
+export const WORKFLOW_PRIORITY_OTHER_SCENES = 1
+export const WORKFLOW_PRIORITY_PROBLEMS = 2
+export const WORKFLOW_PRIORITY_COMPILES = 3
+export const WORKFLOW_PRIORITY_READERS = 4
 
 export type WorkflowTaskKind =
-  | "scenes"
-  | "problems"
-  | "liveRecipe"
-  | "availabilityStands"
-  | "scopeClosure"
-  | "selectionScopes"
-  | "adjustmentNotice"
-  | "problemFields"
-  | "displayCompanion"
-  | "dependencies"
-  | "replacements";
+  | 'scenes'
+  | 'problems'
+  | 'liveRecipe'
+  | 'availabilityStands'
+  | 'scopeClosure'
+  | 'selectionScopes'
+  | 'adjustmentNotice'
+  | 'problemFields'
+  | 'displayCompanion'
+  | 'dependencies'
+  | 'replacements'
 
 export type WorkflowProblemTaskInput = WorkflowProblemInput & {
-  readonly locale: string;
-};
+  readonly locale: string
+}
 
 export interface WorkflowThreadCallbacks<Result> {
-  readonly read?: ((query: ViewRead) => unknown) | undefined;
-  readonly decodeResult?:
-    | ((previous: Result | undefined, raw: unknown) => Result)
-    | undefined;
-  readonly onResult: (
-    id: number,
-    result: Result,
-    dependencies: readonly ViewRead[] | undefined,
-  ) => void;
-  readonly onError: (id: number, error: string, canRetry: boolean) => void;
-  readonly keepAllProvidedSchemas?: boolean;
+  readonly read?: ((query: ViewRead) => unknown) | undefined
+  readonly decodeResult?: ((previous: Result | undefined, raw: unknown) => Result) | undefined
+  readonly onResult: (id: number, result: Result, dependencies: readonly ViewRead[] | undefined) => void
+  readonly onError: (id: number, error: string, canRetry: boolean) => void
+  readonly keepAllProvidedSchemas?: boolean
 }
 
 interface PendingTask {
-  readonly slot: string;
-  readonly kind: WorkflowTaskKind;
-  readonly priority: number;
-  input: WorkflowWorkerInput;
-  initialAnswers: ReadonlyMap<string, unknown> | undefined;
-  readonly callbacks: WorkflowThreadCallbacks<unknown>;
-  sent: boolean;
-  cancelled: boolean;
-  retried: boolean;
+  readonly slot: string
+  readonly kind: WorkflowTaskKind
+  readonly priority: number
+  input: WorkflowWorkerInput
+  initialAnswers: ReadonlyMap<string, unknown> | undefined
+  readonly callbacks: WorkflowThreadCallbacks<unknown>
+  sent: boolean
+  cancelled: boolean
+  retried: boolean
 }
 
 /** One persistent background worker dedicated to a single open workflow lineage. */
 export class WorkflowThread {
-  private worker: Worker | undefined;
-  private sender = new WorkflowThreadSender();
-  private nextId = 0;
-  private nextAsk = 0;
-  private nextProblemSeq = 0;
-  private problemDependencies: readonly ViewRead[] | undefined;
-  private disposed = false;
-  private readonly pending = new Map<number, PendingTask>();
-  private readonly slotDecoded = new Map<string, unknown>();
-  private readonly asks = new Map<number, (answer: unknown) => void>();
-  private readonly resetListeners = new Set<() => void>();
-  private readonly frames = new Map<number, number>();
-  private readonly timers = new Map<number, ReturnType<typeof setTimeout>>();
-  private deferredFrame: number | undefined;
-  private deferredTimer: ReturnType<typeof setTimeout> | undefined;
+  private worker: Worker | undefined
+  private sender = new WorkflowThreadSender()
+  private nextId = 0
+  private nextAsk = 0
+  private nextProblemSeq = 0
+  private problemDependencies: readonly ViewRead[] | undefined
+  private disposed = false
+  private readonly pending = new Map<number, PendingTask>()
+  private readonly slotDecoded = new Map<string, unknown>()
+  private readonly asks = new Map<number, (answer: unknown) => void>()
+  private readonly resetListeners = new Set<() => void>()
+  private readonly frames = new Map<number, number>()
+  private readonly timers = new Map<number, ReturnType<typeof setTimeout>>()
+  private deferredFrame: number | undefined
+  private deferredTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(private readonly spawn: () => Worker) {}
 
   onReset(listener: () => void): () => void {
-    this.resetListeners.add(listener);
-    return () => this.resetListeners.delete(listener);
+    this.resetListeners.add(listener)
+    return () => this.resetListeners.delete(listener)
   }
 
   submit<Input extends WorkflowWorkerInput, Result>(
@@ -92,7 +79,7 @@ export class WorkflowThread {
     initialAnswers: ReadonlyMap<string, unknown> | undefined,
     callbacks: WorkflowThreadCallbacks<Result>,
   ): number {
-    const id = ++this.nextId;
+    const id = ++this.nextId
     const task: PendingTask = {
       slot,
       kind,
@@ -103,221 +90,186 @@ export class WorkflowThread {
       sent: false,
       cancelled: false,
       retried: false,
-    };
-    this.pending.set(id, task);
-    const worker = this.ensureWorker();
+    }
+    this.pending.set(id, task)
+    const worker = this.ensureWorker()
     if (worker !== undefined) {
       if (priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) {
-        this.clearDeferredFlush();
-        this.dispatchTask(id, task);
+        this.clearDeferredFlush()
+        this.dispatchTask(id, task)
       } else {
-        this.scheduleDeferredFlush();
+        this.scheduleDeferredFlush()
       }
     }
-    return id;
+    return id
   }
 
   cancel(id: number): void {
-    const task = this.pending.get(id);
-    if (task === undefined || task.cancelled) return;
+    const task = this.pending.get(id)
+    if (task === undefined || task.cancelled) return
     if (!task.sent || this.worker === undefined) {
-      this.pending.delete(id);
+      this.pending.delete(id)
     } else {
-      task.cancelled = true;
-      this.worker.postMessage({ id, cancel: true });
+      task.cancelled = true
+      this.worker.postMessage({ id, cancel: true })
     }
     if (task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) {
-      this.scheduleDeferredFlush();
+      this.scheduleDeferredFlush()
     }
   }
 
   ask(completedId: number, slot: string, question: unknown): Promise<unknown> {
-    if (this.worker === undefined) return Promise.resolve(undefined);
-    const ask = ++this.nextAsk;
-    this.worker.postMessage({ id: completedId, slot, ask, question });
+    if (this.worker === undefined) return Promise.resolve(undefined)
+    const ask = ++this.nextAsk
+    this.worker.postMessage({ id: completedId, slot, ask, question })
     return new Promise((resolve) => {
-      this.asks.set(ask, resolve);
-    });
+      this.asks.set(ask, resolve)
+    })
   }
 
   scanProblems(
     input: WorkflowProblemTaskInput,
-    reads: Pick<ActionViewHost, "lookupAnswers" | "fileFacts">,
+    reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>,
     options?: { readonly signal?: AbortSignal; readonly slot?: string },
   ): Promise<WorkflowProblems> {
     if (options?.signal?.aborted) {
-      return Promise.reject(new DOMException("Aborted", "AbortError"));
+      return Promise.reject(new DOMException('Aborted', 'AbortError'))
     }
-    const scheduleKey = ++this.nextProblemSeq;
-    const slot = options?.slot ?? `problems:req:${scheduleKey}`;
+    const scheduleKey = ++this.nextProblemSeq
+    const slot = options?.slot ?? `problems:req:${scheduleKey}`
     const read = (query: ViewRead): unknown =>
-      query.method === "file"
-        ? reads.fileFacts?.(
-            ...(query.args as Parameters<
-              NonNullable<ActionViewHost["fileFacts"]>
-            >),
-          )
-        : reads.lookupAnswers?.(
-            ...(query.args as Parameters<
-              NonNullable<ActionViewHost["lookupAnswers"]>
-            >),
-          );
+      query.method === 'file'
+        ? reads.fileFacts?.(...query.args as Parameters<NonNullable<ActionViewHost['fileFacts']>>)
+        : reads.lookupAnswers?.(...query.args as Parameters<NonNullable<ActionViewHost['lookupAnswers']>>)
 
     return new Promise<WorkflowProblems>((resolve, reject) => {
-      let submittedId: number | undefined;
-      let settled = false;
+      let submittedId: number | undefined
+      let settled = false
       const cleanupSchedule = (): void => {
-        const frame = this.frames.get(scheduleKey);
+        const frame = this.frames.get(scheduleKey)
         if (frame !== undefined) {
-          cancelAnimationFrame(frame);
-          this.frames.delete(scheduleKey);
+          cancelAnimationFrame(frame)
+          this.frames.delete(scheduleKey)
         }
-        const timer = this.timers.get(scheduleKey);
+        const timer = this.timers.get(scheduleKey)
         if (timer !== undefined) {
-          clearTimeout(timer);
-          this.timers.delete(scheduleKey);
+          clearTimeout(timer)
+          this.timers.delete(scheduleKey)
         }
-      };
+      }
       const onAbort = (): void => {
-        if (settled) return;
-        settled = true;
-        cleanupSchedule();
-        if (submittedId !== undefined) this.cancel(submittedId);
-        reject(new DOMException("Aborted", "AbortError"));
-      };
-      options?.signal?.addEventListener("abort", onAbort, { once: true });
+        if (settled) return
+        settled = true
+        cleanupSchedule()
+        if (submittedId !== undefined) this.cancel(submittedId)
+        reject(new DOMException('Aborted', 'AbortError'))
+      }
+      options?.signal?.addEventListener('abort', onAbort, { once: true })
 
       const finish = (fn: () => void): void => {
-        if (settled) return;
-        settled = true;
-        options?.signal?.removeEventListener("abort", onAbort);
-        fn();
-      };
+        if (settled) return
+        settled = true
+        options?.signal?.removeEventListener('abort', onAbort)
+        fn()
+      }
 
       const send = (): void => {
-        this.timers.delete(scheduleKey);
+        this.timers.delete(scheduleKey)
         if (settled || this.disposed) {
-          finish(() => reject(new Error("Workflow closed")));
-          return;
+          finish(() => reject(new Error('Workflow closed')))
+          return
         }
-        const answers =
-          this.problemDependencies === undefined
-            ? undefined
-            : new Map(
-                this.problemDependencies.map((query) => [
-                  query.key,
-                  read(query),
-                ]),
-              );
+        const answers = this.problemDependencies === undefined
+          ? undefined
+          : new Map(this.problemDependencies.map((query) => [query.key, read(query)]))
         submittedId = this.submit<WorkflowProblemTaskInput, WorkflowProblems>(
           slot,
-          "problems",
+          'problems',
           WORKFLOW_PRIORITY_PROBLEMS,
           input,
           answers,
           {
             read,
             onResult: (_id, result, dependencies) => {
-              if (dependencies !== undefined)
-                this.problemDependencies = dependencies;
-              finish(() => resolve(result));
+              if (dependencies !== undefined) this.problemDependencies = dependencies
+              finish(() => resolve(result))
             },
             onError: (_id, error) => {
-              finish(() => reject(new Error(error)));
+              finish(() => reject(new Error(error)))
             },
           },
-        );
-      };
-
-      if (typeof requestAnimationFrame === "undefined") {
-        send();
-      } else {
-        this.frames.set(
-          scheduleKey,
-          requestAnimationFrame(() => {
-            this.frames.delete(scheduleKey);
-            this.timers.set(scheduleKey, setTimeout(send, 0));
-          }),
-        );
+        )
       }
-    });
+
+      if (typeof requestAnimationFrame === 'undefined') {
+        send()
+      } else {
+        this.frames.set(scheduleKey, requestAnimationFrame(() => {
+          this.frames.delete(scheduleKey)
+          this.timers.set(scheduleKey, setTimeout(send, 0))
+        }))
+      }
+    })
   }
 
   private hasDisplayedTaskInFlight(): boolean {
     for (const task of this.pending.values()) {
-      if (!task.cancelled && task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE)
-        return true;
+      if (!task.cancelled && task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) return true
     }
-    return false;
+    return false
   }
 
   private hasUnsentDeferredTasks(): boolean {
     for (const task of this.pending.values()) {
-      if (
-        !task.sent &&
-        !task.cancelled &&
-        task.priority > WORKFLOW_PRIORITY_DISPLAYED_SCENE
-      )
-        return true;
+      if (!task.sent && !task.cancelled && task.priority > WORKFLOW_PRIORITY_DISPLAYED_SCENE) return true
     }
-    return false;
+    return false
   }
 
   private clearDeferredFlush(): void {
     if (this.deferredFrame !== undefined) {
-      cancelAnimationFrame(this.deferredFrame);
-      this.deferredFrame = undefined;
+      cancelAnimationFrame(this.deferredFrame)
+      this.deferredFrame = undefined
     }
     if (this.deferredTimer !== undefined) {
-      clearTimeout(this.deferredTimer);
-      this.deferredTimer = undefined;
+      clearTimeout(this.deferredTimer)
+      this.deferredTimer = undefined
     }
   }
 
   private scheduleDeferredFlush(): void {
-    if (
-      this.disposed ||
-      !this.hasUnsentDeferredTasks() ||
-      this.hasDisplayedTaskInFlight()
-    )
-      return;
-    if (this.deferredFrame !== undefined || this.deferredTimer !== undefined)
-      return;
-    if (typeof requestAnimationFrame === "undefined") {
+    if (this.disposed || !this.hasUnsentDeferredTasks() || this.hasDisplayedTaskInFlight()) return
+    if (this.deferredFrame !== undefined || this.deferredTimer !== undefined) return
+    if (typeof requestAnimationFrame === 'undefined') {
       this.deferredTimer = setTimeout(() => {
-        this.deferredTimer = undefined;
-        this.flushDeferredTasks();
-      }, 0);
+        this.deferredTimer = undefined
+        this.flushDeferredTasks()
+      }, 0)
     } else {
       this.deferredFrame = requestAnimationFrame(() => {
-        this.deferredFrame = undefined;
+        this.deferredFrame = undefined
         this.deferredTimer = setTimeout(() => {
-          this.deferredTimer = undefined;
-          this.flushDeferredTasks();
-        }, 0);
-      });
+          this.deferredTimer = undefined
+          this.flushDeferredTasks()
+        }, 0)
+      })
     }
   }
 
   private flushDeferredTasks(): void {
-    if (
-      this.disposed ||
-      this.worker === undefined ||
-      this.hasDisplayedTaskInFlight()
-    )
-      return;
+    if (this.disposed || this.worker === undefined || this.hasDisplayedTaskInFlight()) return
     const unsent = [...this.pending.entries()]
       .filter(([, task]) => !task.sent && !task.cancelled)
-      .sort(([idA, a], [idB, b]) => a.priority - b.priority || idA - idB);
+      .sort(([idA, a], [idB, b]) => (a.priority - b.priority) || (idA - idB))
     for (const [id, task] of unsent) {
-      if (this.hasDisplayedTaskInFlight()) return;
-      this.dispatchTask(id, task);
+      if (this.hasDisplayedTaskInFlight()) return
+      this.dispatchTask(id, task)
     }
   }
 
   private dispatchTask(id: number, task: PendingTask): void {
-    if (this.worker === undefined) return;
-    task.sent = true;
+    if (this.worker === undefined) return
+    task.sent = true
     this.sender.send(
       this.worker,
       id,
@@ -327,227 +279,197 @@ export class WorkflowThread {
       task.input,
       task.initialAnswers,
       task.callbacks.keepAllProvidedSchemas === true,
-    );
-    task.initialAnswers = undefined;
+    )
+    task.initialAnswers = undefined
   }
 
   private ensureWorker(): Worker | undefined {
-    if (this.disposed) return undefined;
-    if (this.worker !== undefined) return this.worker;
-    const worker = this.spawn();
-    this.worker = worker;
-    worker.onmessage = ({
-      data,
-    }: MessageEvent<{
-      id: number;
-      result?: unknown;
-      error?: string;
-      cancelled?: boolean;
-      reads?: readonly ViewRead[];
-      dependencies?: readonly ViewRead[];
-      ready?: boolean;
-      ask?: number;
-      answer?: unknown;
+    if (this.disposed) return undefined
+    if (this.worker !== undefined) return this.worker
+    const worker = this.spawn()
+    this.worker = worker
+    worker.onmessage = ({ data }: MessageEvent<{
+      id: number
+      result?: unknown
+      error?: string
+      cancelled?: boolean
+      reads?: readonly ViewRead[]
+      dependencies?: readonly ViewRead[]
+      ready?: boolean
+      ask?: number
+      answer?: unknown
     }>) => {
-      if (this.worker !== worker) return;
+      if (this.worker !== worker) return
       if (data.ask !== undefined) {
-        this.asks.get(data.ask)?.(data.answer);
-        this.asks.delete(data.ask);
-        return;
+        this.asks.get(data.ask)?.(data.answer)
+        this.asks.delete(data.ask)
+        return
       }
-      if (data.ready) return;
-      const task = this.pending.get(data.id);
-      if (task === undefined) return;
+      if (data.ready) return
+      const task = this.pending.get(data.id)
+      if (task === undefined) return
       if (data.cancelled) {
-        this.pending.delete(data.id);
-        this.scheduleDeferredFlush();
-        return;
+        this.pending.delete(data.id)
+        this.scheduleDeferredFlush()
+        return
       }
       if (data.reads !== undefined) {
-        if (task.cancelled) return;
-        const answers = new Map(
-          data.reads.map((query) => [query.key, task.callbacks.read?.(query)]),
-        );
-        if (
-          this.worker === worker &&
-          this.pending.get(data.id) === task &&
-          !task.cancelled
-        ) {
-          worker.postMessage({ id: data.id, answers });
+        if (task.cancelled) return
+        const answers = new Map(data.reads.map((query) => [query.key, task.callbacks.read?.(query)]))
+        if (this.worker === worker && this.pending.get(data.id) === task && !task.cancelled) {
+          worker.postMessage({ id: data.id, answers })
         }
-        return;
+        return
       }
-      this.pending.delete(data.id);
+      this.pending.delete(data.id)
       if (data.error !== undefined && data.result === undefined) {
-        if (task.kind === "scenes") this.slotDecoded.delete(task.slot);
-        if (!task.cancelled) task.callbacks.onError(data.id, data.error, false);
+        if (task.kind === 'scenes') this.slotDecoded.delete(task.slot)
+        if (!task.cancelled) task.callbacks.onError(data.id, data.error, false)
       } else {
-        let decoded = data.result;
-        if (
-          decoded !== undefined &&
-          task.callbacks.decodeResult !== undefined
-        ) {
-          decoded = task.callbacks.decodeResult(
-            this.slotDecoded.get(task.slot),
-            decoded,
-          );
-          this.slotDecoded.set(task.slot, decoded);
+        let decoded = data.result
+        if (decoded !== undefined && task.callbacks.decodeResult !== undefined) {
+          decoded = task.callbacks.decodeResult(this.slotDecoded.get(task.slot), decoded)
+          this.slotDecoded.set(task.slot, decoded)
         }
         if (!task.cancelled) {
-          task.callbacks.onResult(data.id, decoded, data.dependencies);
+          task.callbacks.onResult(data.id, decoded, data.dependencies)
         }
       }
-      this.scheduleDeferredFlush();
-    };
+      this.scheduleDeferredFlush()
+    }
     worker.onerror = () => {
-      if (this.worker !== worker) return;
-      worker.onmessage = null;
-      worker.onerror = null;
-      worker.terminate();
-      this.worker = undefined;
-      this.sender = new WorkflowThreadSender();
-      this.slotDecoded.clear();
-      this.dropAsks();
-      for (const listener of this.resetListeners) listener();
-      const interrupted = [...this.pending.entries()].filter(
-        ([, task]) => !task.cancelled,
-      );
-      this.pending.clear();
+      if (this.worker !== worker) return
+      worker.onmessage = null
+      worker.onerror = null
+      worker.terminate()
+      this.worker = undefined
+      this.sender = new WorkflowThreadSender()
+      this.slotDecoded.clear()
+      this.dropAsks()
+      for (const listener of this.resetListeners) listener()
+      const interrupted = [...this.pending.entries()].filter(([, task]) => !task.cancelled)
+      this.pending.clear()
       for (const [id, task] of interrupted) {
         if (!task.retried) {
-          task.retried = true;
-          task.sent = false;
-          this.pending.set(id, task);
+          task.retried = true
+          task.sent = false
+          this.pending.set(id, task)
         } else {
-          task.callbacks.onError(id, "Workflow worker crashed", false);
+          task.callbacks.onError(id, 'Workflow worker crashed', false)
         }
       }
       if (this.pending.size > 0) {
-        const nextWorker = this.ensureWorker();
+        const nextWorker = this.ensureWorker()
         if (nextWorker !== undefined) {
           for (const [id, task] of this.pending) {
-            if (
-              !task.sent &&
-              task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE
-            ) {
-              this.dispatchTask(id, task);
+            if (!task.sent && task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) {
+              this.dispatchTask(id, task)
             }
           }
-          this.scheduleDeferredFlush();
+          this.scheduleDeferredFlush()
         }
       }
-    };
-    return worker;
+    }
+    return worker
   }
 
   private dropAsks(): void {
-    for (const resolve of this.asks.values()) resolve(undefined);
-    this.asks.clear();
+    for (const resolve of this.asks.values()) resolve(undefined)
+    this.asks.clear()
   }
 
   dispose(): void {
-    this.disposed = true;
-    this.clearDeferredFlush();
-    for (const frame of this.frames.values()) cancelAnimationFrame(frame);
-    for (const timer of this.timers.values()) clearTimeout(timer);
-    this.frames.clear();
-    this.timers.clear();
+    this.disposed = true
+    this.clearDeferredFlush()
+    for (const frame of this.frames.values()) cancelAnimationFrame(frame)
+    for (const timer of this.timers.values()) clearTimeout(timer)
+    this.frames.clear()
+    this.timers.clear()
     if (this.worker !== undefined) {
-      this.worker.onmessage = null;
-      this.worker.onerror = null;
-      this.worker.terminate();
+      this.worker.onmessage = null
+      this.worker.onerror = null
+      this.worker.terminate()
     }
-    this.worker = undefined;
-    this.sender = new WorkflowThreadSender();
-    this.slotDecoded.clear();
-    this.dropAsks();
-    this.resetListeners.clear();
-    const remaining = [...this.pending.entries()];
-    this.pending.clear();
+    this.worker = undefined
+    this.sender = new WorkflowThreadSender()
+    this.slotDecoded.clear()
+    this.dropAsks()
+    this.resetListeners.clear()
+    const remaining = [...this.pending.entries()]
+    this.pending.clear()
     for (const [id, task] of remaining) {
-      if (!task.cancelled) task.callbacks.onError(id, "Workflow closed", false);
+      if (!task.cancelled) task.callbacks.onError(id, 'Workflow closed', false)
     }
   }
 }
 
 /** Manages one persistent WorkflowThread per open workflow lineage. */
 export class WorkflowThreadPool {
-  private readonly threads = new Map<string, WorkflowThread>();
-  private readonly pinnedLineages = new Map<string, number>();
-  private readonly releaseListeners = new Set<(lineage: string) => void>();
+  private readonly threads = new Map<string, WorkflowThread>()
+  private readonly pinnedLineages = new Map<string, number>()
+  private readonly releaseListeners = new Set<(lineage: string) => void>()
 
   constructor(
     private readonly spawn: () => Worker = () =>
-      new Worker(
-        new URL("./workflow-scenes-thread-worker-entry.ts", import.meta.url),
-        { type: "module" },
-      ),
+      new Worker(new URL('./workflow-scenes-thread-worker-entry.ts', import.meta.url), { type: 'module' }),
   ) {}
 
   threadFor(lineage: string): WorkflowThread {
-    let thread = this.threads.get(lineage);
+    let thread = this.threads.get(lineage)
     if (thread === undefined) {
-      thread = new WorkflowThread(this.spawn);
-      this.threads.set(lineage, thread);
+      thread = new WorkflowThread(this.spawn)
+      this.threads.set(lineage, thread)
     }
-    return thread;
+    return thread
   }
 
   hasThread(lineage: string): boolean {
-    return this.threads.has(lineage);
+    return this.threads.has(lineage)
   }
 
   scanProblems(
     input: WorkflowProblemTaskInput,
-    reads: Pick<ActionViewHost, "lookupAnswers" | "fileFacts">,
+    reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>,
     options?: { readonly signal?: AbortSignal; readonly slot?: string },
   ): Promise<WorkflowProblems> {
-    if (typeof Worker === "undefined") {
-      return Promise.resolve().then(() => scanWorkflowProblems(input, reads));
+    if (typeof Worker === 'undefined') {
+      return Promise.resolve().then(() => scanWorkflowProblems(input, reads))
     }
-    return this.threadFor(input.document.lineage).scanProblems(
-      input,
-      reads,
-      options,
-    );
+    return this.threadFor(input.document.lineage).scanProblems(input, reads, options)
   }
 
   onReleaseLineage(listener: (lineage: string) => void): () => void {
-    this.releaseListeners.add(listener);
-    return () => this.releaseListeners.delete(listener);
+    this.releaseListeners.add(listener)
+    return () => this.releaseListeners.delete(listener)
   }
 
   pinLineage(lineage: string): void {
-    this.pinnedLineages.set(
-      lineage,
-      (this.pinnedLineages.get(lineage) ?? 0) + 1,
-    );
+    this.pinnedLineages.set(lineage, (this.pinnedLineages.get(lineage) ?? 0) + 1)
   }
 
   unpinLineage(lineage: string, activeLineages: ReadonlySet<string>): void {
-    const count = this.pinnedLineages.get(lineage) ?? 0;
-    if (count <= 1) this.pinnedLineages.delete(lineage);
-    else this.pinnedLineages.set(lineage, count - 1);
-    this.retainLineages(activeLineages);
+    const count = this.pinnedLineages.get(lineage) ?? 0
+    if (count <= 1) this.pinnedLineages.delete(lineage)
+    else this.pinnedLineages.set(lineage, count - 1)
+    this.retainLineages(activeLineages)
   }
 
   retainLineages(activeLineages: ReadonlySet<string>): void {
     for (const [lineage, thread] of [...this.threads]) {
-      if (activeLineages.has(lineage) || this.pinnedLineages.has(lineage))
-        continue;
-      this.threads.delete(lineage);
-      thread.dispose();
-      for (const listener of this.releaseListeners) listener(lineage);
+      if (activeLineages.has(lineage) || this.pinnedLineages.has(lineage)) continue
+      this.threads.delete(lineage)
+      thread.dispose()
+      for (const listener of this.releaseListeners) listener(lineage)
     }
   }
 
   dispose(): void {
-    this.pinnedLineages.clear();
-    const entries = [...this.threads.entries()];
-    this.threads.clear();
+    this.pinnedLineages.clear()
+    const entries = [...this.threads.entries()]
+    this.threads.clear()
     for (const [lineage, thread] of entries) {
-      thread.dispose();
-      for (const listener of this.releaseListeners) listener(lineage);
+      thread.dispose()
+      for (const listener of this.releaseListeners) listener(lineage)
     }
   }
 }

@@ -18,60 +18,55 @@
  * All optional fields are omitted-when-unknown, never null. The protocol
  * grows additively, so unknown fields pass through unread.
  */
-import type { FetchLike } from "./connection-contract.js";
-import {
-  fetchRequest,
-  requestFetch,
-  requestFailure,
-  requestFailureReason,
-} from "./request-failure.js";
+import type { FetchLike } from './connection-contract.js'
+import { fetchRequest, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
 
-export type SupervisorState = "starting" | "ready" | "failed" | "stopped";
-export type LibraryPause = "updating" | "moving";
+export type SupervisorState = 'starting' | 'ready' | 'failed' | 'stopped'
+export type LibraryPause = 'updating' | 'moving'
 
 export interface SupervisorProgress {
-  readonly done: number;
-  readonly total: number;
-  readonly phase?: string;
+  readonly done: number
+  readonly total: number
+  readonly phase?: string
 }
 
 export interface SupervisorStatus {
-  readonly protocol: number;
-  readonly state: SupervisorState;
-  readonly detail?: string;
-  readonly libraryPause?: LibraryPause;
-  readonly reason?: { readonly code: string; readonly detail?: string };
-  readonly engine?: { readonly pid?: number; readonly exitCode?: number };
+  readonly protocol: number
+  readonly state: SupervisorState
+  readonly detail?: string
+  readonly libraryPause?: LibraryPause
+  readonly reason?: { readonly code: string; readonly detail?: string }
+  readonly engine?: { readonly pid?: number; readonly exitCode?: number }
   /**
    * Composition narration. Present DURING state 'ready' while packs still
    * compose (the supervisor flips ready at the engine's first healthy
    * answer); absent once composed. Never null.
    */
-  readonly progress?: SupervisorProgress;
+  readonly progress?: SupervisorProgress
   /**
    * The always-on Dinkster process answers with role 'home': it serves the
    * page with no engine, counts the installations on its machine, and names
    * the installation whose engine is open, if any.
    */
-  readonly role?: "home";
-  readonly homeId?: string;
-  readonly installations?: number;
-  readonly installationFrontend?: string;
-  readonly openFolder?: boolean;
-  readonly projectsFolder?: string;
-  readonly updating?: boolean;
-  readonly frontendBuild?: string;
+  readonly role?: 'home'
+  readonly homeId?: string
+  readonly installations?: number
+  readonly installationFrontend?: string
+  readonly openFolder?: boolean
+  readonly projectsFolder?: string
+  readonly updating?: boolean
+  readonly frontendBuild?: string
   readonly open?: {
-    readonly root: string;
-    readonly engine: string;
-    readonly name?: string;
-    readonly installationId?: string;
-  };
+    readonly root: string
+    readonly engine: string
+    readonly name?: string
+    readonly installationId?: string
+  }
 }
 
 /** The always-on process answers and no installation's engine is open. */
 export const noEngineOpen = (status: SupervisorStatus | undefined): boolean =>
-  status?.role === "home" && status.open === undefined;
+  status?.role === 'home' && status.open === undefined
 
 /**
  * One probe outcome, trichotomous on purpose:
@@ -83,175 +78,120 @@ export const noEngineOpen = (status: SupervisorStatus | undefined): boolean =>
  *   supervisor has not bound yet, or it answered a transient 5xx/auth error.
  */
 export type SupervisorProbe =
-  | { readonly kind: "status"; readonly status: SupervisorStatus }
-  | { readonly kind: "absent" }
-  | { readonly kind: "unreachable"; readonly error: string };
+  | { readonly kind: 'status'; readonly status: SupervisorStatus }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unreachable'; readonly error: string }
 
-const SUPERVISOR_STATES: readonly string[] = [
-  "starting",
-  "ready",
-  "failed",
-  "stopped",
-];
+const SUPERVISOR_STATES: readonly string[] = ['starting', 'ready', 'failed', 'stopped']
 
 const parseProgress = (raw: unknown): SupervisorProgress | undefined => {
-  if (typeof raw !== "object" || raw === null) return undefined;
-  const p = raw as { done?: unknown; total?: unknown; phase?: unknown };
-  if (typeof p.done !== "number" || typeof p.total !== "number")
-    return undefined;
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const p = raw as { done?: unknown; total?: unknown; phase?: unknown }
+  if (typeof p.done !== 'number' || typeof p.total !== 'number') return undefined
   return {
     done: p.done,
     total: p.total,
-    ...(typeof p.phase === "string" ? { phase: p.phase } : {}),
-  };
-};
+    ...(typeof p.phase === 'string' ? { phase: p.phase } : {}),
+  }
+}
 
 /** Strict-enough parse: wrong shapes degrade to undefined, never throw. */
-export const parseSupervisorStatus = (
-  raw: unknown,
-): SupervisorStatus | undefined => {
-  if (typeof raw !== "object" || raw === null) return undefined;
+export const parseSupervisorStatus = (raw: unknown): SupervisorStatus | undefined => {
+  if (typeof raw !== 'object' || raw === null) return undefined
   const s = raw as {
-    protocol?: unknown;
-    state?: unknown;
-    detail?: unknown;
-    libraryPause?: unknown;
-    reason?: unknown;
-    engine?: unknown;
-    progress?: unknown;
-    role?: unknown;
-    homeId?: unknown;
-    installations?: unknown;
-    installationFrontend?: unknown;
-    openFolder?: unknown;
-    projectsFolder?: unknown;
-    updating?: unknown;
-    frontendBuild?: unknown;
-    open?: unknown;
-  };
-  if (typeof s.protocol !== "number") return undefined;
-  if (typeof s.state !== "string" || !SUPERVISOR_STATES.includes(s.state))
-    return undefined;
+    protocol?: unknown
+    state?: unknown
+    detail?: unknown
+    libraryPause?: unknown
+    reason?: unknown
+    engine?: unknown
+    progress?: unknown
+    role?: unknown
+    homeId?: unknown
+    installations?: unknown
+    installationFrontend?: unknown
+    openFolder?: unknown
+    projectsFolder?: unknown
+    updating?: unknown
+    frontendBuild?: unknown
+    open?: unknown
+  }
+  if (typeof s.protocol !== 'number') return undefined
+  if (typeof s.state !== 'string' || !SUPERVISOR_STATES.includes(s.state)) return undefined
   const engine =
-    typeof s.engine === "object" && s.engine !== null
+    typeof s.engine === 'object' && s.engine !== null
       ? (() => {
-          const e = s.engine as { pid?: unknown; exitCode?: unknown };
+          const e = s.engine as { pid?: unknown; exitCode?: unknown }
           return {
-            ...(typeof e.pid === "number" ? { pid: e.pid } : {}),
-            ...(typeof e.exitCode === "number" ? { exitCode: e.exitCode } : {}),
-          };
+            ...(typeof e.pid === 'number' ? { pid: e.pid } : {}),
+            ...(typeof e.exitCode === 'number' ? { exitCode: e.exitCode } : {}),
+          }
         })()
-      : undefined;
-  const progress = parseProgress(s.progress);
-  const reason = s.reason as
-    | { code?: unknown; detail?: unknown }
-    | null
-    | undefined;
-  const open = s.open as
-    | {
-        root?: unknown;
-        engine?: unknown;
-        name?: unknown;
-        installationId?: unknown;
-      }
-    | null
-    | undefined;
+      : undefined
+  const progress = parseProgress(s.progress)
+  const reason = s.reason as { code?: unknown; detail?: unknown } | null | undefined
+  const open = s.open as { root?: unknown; engine?: unknown; name?: unknown; installationId?: unknown } | null | undefined
   return {
     protocol: s.protocol,
     state: s.state as SupervisorState,
-    ...(typeof s.detail === "string" ? { detail: s.detail } : {}),
-    ...(s.libraryPause === "updating" || s.libraryPause === "moving"
-      ? { libraryPause: s.libraryPause }
-      : {}),
-    ...(s.state === "failed" &&
-    typeof reason === "object" &&
-    reason !== null &&
-    typeof reason.code === "string"
-      ? {
-          reason: {
-            code: reason.code,
-            ...(typeof reason.detail === "string"
-              ? { detail: reason.detail }
-              : {}),
-          },
-        }
+    ...(typeof s.detail === 'string' ? { detail: s.detail } : {}),
+    ...(s.libraryPause === 'updating' || s.libraryPause === 'moving' ? { libraryPause: s.libraryPause } : {}),
+    ...(s.state === 'failed' && typeof reason === 'object' && reason !== null
+      && typeof reason.code === 'string'
+      ? { reason: { code: reason.code, ...(typeof reason.detail === 'string' ? { detail: reason.detail } : {}) } }
       : {}),
     ...(engine !== undefined ? { engine } : {}),
     ...(progress !== undefined ? { progress } : {}),
-    ...(s.role === "home" ? { role: "home" as const } : {}),
-    ...(typeof s.homeId === "string" ? { homeId: s.homeId } : {}),
-    ...(typeof s.installations === "number"
-      ? { installations: s.installations }
-      : {}),
-    ...(typeof s.installationFrontend === "string"
-      ? { installationFrontend: s.installationFrontend }
-      : {}),
-    ...(typeof s.openFolder === "boolean" ? { openFolder: s.openFolder } : {}),
-    ...(typeof s.projectsFolder === "string"
-      ? { projectsFolder: s.projectsFolder }
-      : {}),
-    ...(typeof s.updating === "boolean" ? { updating: s.updating } : {}),
-    ...(typeof s.frontendBuild === "string"
-      ? { frontendBuild: s.frontendBuild }
-      : {}),
-    ...(typeof open === "object" &&
-    open !== null &&
-    typeof open.root === "string" &&
-    typeof open.engine === "string"
+    ...(s.role === 'home' ? { role: 'home' as const } : {}),
+    ...(typeof s.homeId === 'string' ? { homeId: s.homeId } : {}),
+    ...(typeof s.installations === 'number' ? { installations: s.installations } : {}),
+    ...(typeof s.installationFrontend === 'string' ? { installationFrontend: s.installationFrontend } : {}),
+    ...(typeof s.openFolder === 'boolean' ? { openFolder: s.openFolder } : {}),
+    ...(typeof s.projectsFolder === 'string' ? { projectsFolder: s.projectsFolder } : {}),
+    ...(typeof s.updating === 'boolean' ? { updating: s.updating } : {}),
+    ...(typeof s.frontendBuild === 'string' ? { frontendBuild: s.frontendBuild } : {}),
+    ...(typeof open === 'object' && open !== null && typeof open.root === 'string' && typeof open.engine === 'string'
       ? {
           open: {
             root: open.root,
             engine: open.engine,
-            ...(typeof open.name === "string" ? { name: open.name } : {}),
-            ...(typeof open.installationId === "string"
-              ? { installationId: open.installationId }
-              : {}),
+            ...(typeof open.name === 'string' ? { name: open.name } : {}),
+            ...(typeof open.installationId === 'string' ? { installationId: open.installationId } : {}),
           },
         }
       : {}),
-  };
-};
+  }
+}
 
 export function classifySupervisorBody(raw: unknown): SupervisorProbe {
-  const status = parseSupervisorStatus(raw);
+  const status = parseSupervisorStatus(raw)
   // A 200 whose body is not a supervisor status is some OTHER responder
   // (SPA fallback, unrelated service): conclusively not a supervisor.
-  return status ? { kind: "status", status } : { kind: "absent" };
+  return status ? { kind: 'status', status } : { kind: 'absent' }
 }
 
 /**
  * Classify a supervisor status response or transport error into the trichotomous
  * probe outcome without issuing HTTP requests directly.
  */
-export async function classifySupervisorResponse(
-  res: Response,
-): Promise<SupervisorProbe> {
+export async function classifySupervisorResponse(res: Response): Promise<SupervisorProbe> {
   // Only a conclusive miss reads as "no supervisor": 404/410 (standalone
   // dinkster-serve). A 5xx/auth failure is a supervisor that could not answer -
   // treating it as absence would stop the poll loop for good on a transient
   // hiccup and never fire onReady (the CL1 transient-vs-absent rule).
-  if (res.status === 404 || res.status === 410) return { kind: "absent" };
+  if (res.status === 404 || res.status === 410) return { kind: 'absent' }
   if (!res.ok) {
-    return {
-      kind: "unreachable",
-      error:
-        requestFailureReason(await requestFailure(res)) ??
-        "The engine status could not be loaded.",
-    };
+    return { kind: 'unreachable', error: requestFailureReason(await requestFailure(res)) ?? 'The engine status could not be loaded.' }
   }
   try {
-    return classifySupervisorBody(await res.json());
+    return classifySupervisorBody(await res.json())
   } catch {
-    return { kind: "absent" };
+    return { kind: 'absent' }
   }
 }
 
 export function classifySupervisorError(error: unknown): SupervisorProbe {
-  return {
-    kind: "unreachable",
-    error:
-      requestFailureReason(error) ?? "The engine status could not be loaded.",
-  };
+  return { kind: 'unreachable', error: requestFailureReason(error) ?? 'The engine status could not be loaded.' }
 }
 
 /**
@@ -263,33 +203,21 @@ export async function restartSupervisorEngine(
   fetchFn: FetchLike = fetchRequest,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    const res = await requestFetch(fetchFn)(
-      `${baseUrl}/supervisor/engine/restart`,
-      { method: "POST" },
-    );
-    if (res.ok) return { ok: true };
-    let error =
-      requestFailureReason(await requestFailure(res.clone())) ??
-      "The engine could not be restarted.";
+    const res = await requestFetch(fetchFn)(`${baseUrl}/supervisor/engine/restart`, { method: 'POST' })
+    if (res.ok) return { ok: true }
+    let error = requestFailureReason(await requestFailure(res.clone())) ?? 'The engine could not be restarted.'
     try {
-      const body = (await res.json()) as {
-        error?: unknown;
-        detail?: unknown;
-        message?: unknown;
-      };
-      if (typeof body.error === "string") error = body.error;
-      if (typeof body.detail === "string") error += `: ${body.detail}`;
+      const body = (await res.json()) as { error?: unknown; detail?: unknown; message?: unknown }
+      if (typeof body.error === 'string') error = body.error
+      if (typeof body.detail === 'string') error += `: ${body.detail}`
       // The always-on process explains a refusal for people; show that alone.
-      if (typeof body.message === "string") error = body.message;
+      if (typeof body.message === 'string') error = body.message
     } catch {
       /* A non-JSON body has no human-readable message. */
     }
-    return { ok: false, error };
+    return { ok: false, error }
   } catch (e) {
-    return {
-      ok: false,
-      error: requestFailureReason(e) ?? "The engine could not be restarted.",
-    };
+    return { ok: false, error: requestFailureReason(e) ?? 'The engine could not be restarted.' }
   }
 }
 
@@ -298,52 +226,21 @@ export async function fetchSupervisorEngineLog(
   baseUrl: string,
   fetchFn: FetchLike = fetchRequest,
 ): Promise<
-  | {
-      readonly ok: true;
-      readonly available: boolean;
-      readonly text: string;
-      readonly truncated: boolean;
-    }
+  | { readonly ok: true; readonly available: boolean; readonly text: string; readonly truncated: boolean }
   | { readonly ok: false; readonly error: string }
 > {
   try {
-    const response = await requestFetch(fetchFn)(
-      `${baseUrl}/supervisor/engine/log`,
-    );
-    if (!response.ok)
-      return {
-        ok: false,
-        error:
-          requestFailureReason(await requestFailure(response, false)) ??
-          "The engine log could not be loaded.",
-      };
-    const body: unknown = await response.json();
-    if (typeof body !== "object" || body === null)
-      return { ok: false, error: "Invalid engine log response" };
-    const log = body as {
-      available?: unknown;
-      text?: unknown;
-      truncated?: unknown;
-    };
-    if (
-      typeof log.available !== "boolean" ||
-      typeof log.text !== "string" ||
-      typeof log.truncated !== "boolean"
-    ) {
-      return { ok: false, error: "Invalid engine log response" };
+    const response = await requestFetch(fetchFn)(`${baseUrl}/supervisor/engine/log`)
+    if (!response.ok) return { ok: false, error: requestFailureReason(await requestFailure(response, false)) ?? 'The engine log could not be loaded.' }
+    const body: unknown = await response.json()
+    if (typeof body !== 'object' || body === null) return { ok: false, error: 'Invalid engine log response' }
+    const log = body as { available?: unknown; text?: unknown; truncated?: unknown }
+    if (typeof log.available !== 'boolean' || typeof log.text !== 'string' || typeof log.truncated !== 'boolean') {
+      return { ok: false, error: 'Invalid engine log response' }
     }
-    return {
-      ok: true,
-      available: log.available,
-      text: log.text,
-      truncated: log.truncated,
-    };
+    return { ok: true, available: log.available, text: log.text, truncated: log.truncated }
   } catch (error) {
-    return {
-      ok: false,
-      error:
-        requestFailureReason(error) ?? "The engine log could not be loaded.",
-    };
+    return { ok: false, error: requestFailureReason(error) ?? 'The engine log could not be loaded.' }
   }
 }
 
@@ -353,20 +250,18 @@ export async function fetchSupervisorEngineLog(
  * the app can render "Dinkster is starting" rather than a connection failure.
  */
 export class EngineNotReadyError extends Error {
-  readonly state: string;
+  readonly state: string
   constructor(state: string) {
-    super(`engine not ready (supervisor state: ${state})`);
-    this.name = "EngineNotReadyError";
-    this.state = state;
+    super(`engine not ready (supervisor state: ${state})`)
+    this.name = 'EngineNotReadyError'
+    this.state = state
   }
 }
 
 /** Recognize the 503 engine-not-ready body; undefined for anything else. */
-export const parseEngineNotReady = (
-  raw: unknown,
-): { state: string } | undefined => {
-  if (typeof raw !== "object" || raw === null) return undefined;
-  const b = raw as { error?: unknown; state?: unknown };
-  if (b.error !== "engine-not-ready") return undefined;
-  return { state: typeof b.state === "string" ? b.state : "starting" };
-};
+export const parseEngineNotReady = (raw: unknown): { state: string } | undefined => {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const b = raw as { error?: unknown; state?: unknown }
+  if (b.error !== 'engine-not-ready') return undefined
+  return { state: typeof b.state === 'string' ? b.state : 'starting' }
+}
