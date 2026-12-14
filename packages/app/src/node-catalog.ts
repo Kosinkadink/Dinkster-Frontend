@@ -26,6 +26,7 @@ interface SessionSchemas {
   readonly bodies: Map<string, string>
   readonly decoded: Map<string, readonly NodeSchema[]>
   readonly pending: Map<string, Promise<readonly CatalogNode[]>>
+  readonly indexPending: Map<string, Promise<readonly CatalogPack[]>>
 }
 const sessions = new WeakMap<FetchLike, SessionSchemas>()
 const object = (value: unknown): Record<string, unknown> => {
@@ -91,7 +92,7 @@ export class RemoteNodeCatalog {
     this.fetchFn = requestFetch(transport)
     let session = sessions.get(transport)
     if (session === undefined) {
-      session = { bodies: new Map(), decoded: new Map(), pending: new Map() }
+      session = { bodies: new Map(), decoded: new Map(), pending: new Map(), indexPending: new Map() }
       sessions.set(transport, session)
     }
     this.session = session
@@ -128,17 +129,24 @@ export class RemoteNodeCatalog {
     if (reader === undefined) throw new Error('Schema catalog response has no body')
     let body = ''
     let bytes = 0
+    let done = false
     const decoder = new TextDecoder('utf-8', { fatal: true })
     try {
       while (true) {
         const chunk = await reader.read()
-        if (chunk.done) break
+        if (chunk.done) {
+          done = true
+          break
+        }
         bytes += chunk.value.byteLength
         if (bytes > MAX_BODY_BYTES) throw new Error('Schema catalog response is too large')
         body += decoder.decode(chunk.value, { stream: true })
       }
       body += decoder.decode()
-    } finally { await reader.cancel(); reader.releaseLock() }
+    } finally {
+      if (!done) await reader.cancel()
+      reader.releaseLock()
+    }
     const decoded = decode(body)
     const etag = response.headers.get('ETag')
     try { this.storage?.setItem(CACHE_PREFIX + url, JSON.stringify({ body, ...(etag === null ? {} : { etag }) })) } catch { /* Storage may be full or unavailable. */ }
@@ -199,10 +207,23 @@ export class RemoteNodeCatalog {
     return this.pending
   }
 
+  private loadIndex(): Promise<readonly CatalogPack[]> {
+    const indexUrl = `${this.baseUrl}/schemas/index.json`
+    const existing = this.session.indexPending.get(indexUrl)
+    if (existing !== undefined) return existing
+    const request = this.load(indexUrl, decodeIndex).finally(() => {
+      if (this.session.indexPending.get(indexUrl) === request) {
+        this.session.indexPending.delete(indexUrl)
+      }
+    })
+    this.session.indexPending.set(indexUrl, request)
+    return request
+  }
+
   private async refreshAll(): Promise<readonly CatalogNode[]> {
     if (this.baseUrl === '') return []
     let packs: readonly CatalogPack[]
-    try { packs = await this.load(`${this.baseUrl}/schemas/index.json`, decodeIndex) }
+    try { packs = await this.loadIndex() }
     catch { return this.cached() }
     const nodes: (readonly CatalogNode[])[] = new Array(packs.length)
     let next = 0

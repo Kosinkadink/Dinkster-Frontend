@@ -6102,6 +6102,7 @@ export class AppState {
         // already in flight; its next loop owns the new server's health.
         this.schemaRequests.delete(nativeBackend)
         base.templatesEnabled.set(false)
+        this.backendServerLives.set(nativeBackend, (this.backendServerLives.get(nativeBackend) ?? 0) + 1)
         // graphFeatures and the extension snapshot pair are load-bearing and
         // belong to one server lifetime. Strip both from every observable
         // registry SYNCHRONOUSLY, so no work inside the refresh window uses
@@ -6155,6 +6156,7 @@ export class AppState {
       )
       const disposePrincipal = connection.principalGeneration.subscribe((generation) => {
         principalGeneration = generation
+        this.backendServerLives.set(nativeBackend, (this.backendServerLives.get(nativeBackend) ?? 0) + 1)
         invalidatePageReads(connection)
         this.releaseModelDownloads(nativeBackend)
         this.schemaRequests.delete(nativeBackend)
@@ -11974,22 +11976,53 @@ export class AppState {
   /** Retry one live backend's schema request without changing its connection. */
   async refreshBackendSchemas(backend: Backend): Promise<void> {
     if (!this.backends.get().includes(backend)) return
-    await this.loadBackendSchemas(backend)
+    await this.loadBackendSchemas(backend, true)
   }
 
   /** Latest schema request per backend; older completions cannot replace it. */
   private readonly schemaRequests = new WeakMap<Backend, object>()
   private readonly schemaRefreshes = new WeakMap<Backend, () => Promise<void>>()
   private readonly startingBackends = new WeakSet<Backend>()
+  private readonly backendServerLives = new WeakMap<Backend, number>()
+  private readonly comfyTranslationLoads = new WeakMap<Backend, {
+    readonly life: number
+    readonly prefix: string
+    readonly promise: Promise<void>
+  }>()
 
   private readonly comfyTranslationRequests = new WeakMap<Backend, object>()
 
   async retryComfyTranslations(backend: Backend): Promise<void> {
     if (!this.backends.get().includes(backend) || backend.comfyTranslationsLoading.get()) return
-    await this.loadComfyTranslations(backend, () => true)
+    await this.loadComfyTranslations(backend, () => true, true)
   }
 
-  private async loadComfyTranslations(backend: Backend, generationCurrent: () => boolean): Promise<void> {
+  private loadComfyTranslations(
+    backend: Backend,
+    _generationCurrent: () => boolean,
+    force = false,
+  ): Promise<void> {
+    const life = this.backendServerLives.get(backend) ?? 0
+    const prefix = this.settings.get<string>('search.registryUrl')
+    const existing = this.comfyTranslationLoads.get(backend)
+    if (
+      !force &&
+      existing !== undefined &&
+      existing.life === life &&
+      existing.prefix === prefix &&
+      (backend.comfyTranslationsLoading.get() || !backend.comfyTranslationsUnavailable.get())
+    ) {
+      return existing.promise
+    }
+    const promise = this.runLoadComfyTranslations(
+      backend,
+      () => (this.backendServerLives.get(backend) ?? 0) === life,
+    )
+    this.comfyTranslationLoads.set(backend, { life, prefix, promise })
+    return promise
+  }
+
+  private async runLoadComfyTranslations(backend: Backend, generationCurrent: () => boolean): Promise<void> {
     const request = {}
     const prefix = this.settings.get<string>('search.registryUrl')
     this.comfyTranslationRequests.set(backend, request)
@@ -12090,7 +12123,7 @@ export class AppState {
   /** Fetch schemas (+ native diagnostics); failures land in Problems - except
    * the supervisor's engine-not-ready gate, which the supervisor poll narrates
    * (and retries on ready) instead of a scary fetch-failed problem. */
-  private async loadBackendSchemas(backend: Backend): Promise<void> {
+  private async loadBackendSchemas(backend: Backend, forceTranslations = false): Promise<void> {
     const request = {}
     const catalogPrefix = this.settings.get<string>('search.registryUrl')
     this.schemaRequests.set(backend, request)
@@ -12100,7 +12133,7 @@ export class AppState {
       !this.disposed && this.backends.get().includes(backend) && this.schemaRequests.get(backend) === request &&
       this.settings.get<string>('search.registryUrl') === catalogPrefix
     try {
-      void this.loadComfyTranslations(backend, current)
+      void this.loadComfyTranslations(backend, current, forceTranslations)
       await migrateBrowserProjects(backend.connection, globalThis.localStorage, undefined, current)
       if (!current()) return
       const registry = await backend.connection.fetchSchemas()
