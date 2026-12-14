@@ -845,6 +845,7 @@ test('switching tabs dismisses a stale menu', async ({ page }) => {
 
 documentTest('create empty subgraph drills in and one undo removes the definition and repairs navigation', async ({ page }) => {
   await page.evaluate(() => (window.__dinksterTest!.app as any).createWorkflow())
+  await waitForWorkspaceReady(page)
   await identityViewport(page)
   const canvas = page.getByTestId('graph-canvas')
   const box = await canvas.boundingBox()
