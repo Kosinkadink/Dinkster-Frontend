@@ -1,6 +1,13 @@
 import { replacementInputType, type ReplacementSocket } from '@dinkster/canvas'
 import { lookupArgsJson } from '@dinkster/client'
 import { registerCatalog, setLocale, type ActionViewHost } from '@dinkster/core'
+import {
+  availabilityStands,
+  liveRecipe,
+  type AvailabilityStandsInput,
+  type KeptLiveRecipe,
+  type LiveRecipeInput,
+} from './selection-execution-scopes.js'
 import { scanWorkflowProblems, type ProblemScanKeep } from './workflow-problem-scan.js'
 import { workflowScenes, type WorkflowSceneKeeps, type WorkflowScenesInput } from './workflow-scenes.js'
 import { WorkflowSceneSender } from './workflow-scene-transfer.js'
@@ -36,6 +43,7 @@ const sceneSenders = new Map<string, WorkflowSceneSender>()
 const builtBySlot = new Map<string, { readonly id: number; readonly result: ReturnType<typeof workflowScenes> }>()
 let keptScenes: WorkflowSceneKeeps['prior'] = new Map()
 const scanKeeps = new Map<boolean, ProblemScanKeep>()
+let keptLiveRecipe: KeptLiveRecipe | undefined
 let nextSeq = 0
 let drainScheduled = false
 
@@ -180,6 +188,43 @@ function executeTask(task: QueuedTask): void {
         self.postMessage({ id: task.id, reads: [...missing.values()] })
       } else {
         if (nextKeep !== undefined) scanKeeps.set(numbersKey, nextKeep)
+        removeTask(task.id)
+        self.postMessage({ id: task.id, result, dependencies: [...requested.values()] })
+      }
+      return
+    }
+    if (task.kind === 'liveRecipe') {
+      const input = task.input as LiveRecipeInput
+      const missing = new Map<string, ViewRead>()
+      const requested = new Map<string, ViewRead>()
+      const recipe = liveRecipe(input, keptLiveRecipe, (query) => {
+        requested.set(query.key, query)
+        if (!task.answers.has(query.key)) missing.set(query.key, query)
+        return task.answers.get(query.key)
+      })
+      if (missing.size > 0) {
+        task.waitingForReads = true
+        self.postMessage({ id: task.id, reads: [...missing.values()] })
+      } else {
+        keptLiveRecipe = recipe
+        removeTask(task.id)
+        self.postMessage({ id: task.id, result: recipe.result, dependencies: [...requested.values()] })
+      }
+      return
+    }
+    if (task.kind === 'availabilityStands') {
+      const input = task.input as AvailabilityStandsInput
+      const missing = new Map<string, ViewRead>()
+      const requested = new Map<string, ViewRead>()
+      const result = input.beforeEdit !== undefined && availabilityStands(input, input.beforeEdit, (query) => {
+        requested.set(query.key, query)
+        if (!task.answers.has(query.key)) missing.set(query.key, query)
+        return task.answers.get(query.key)
+      })
+      if (missing.size > 0) {
+        task.waitingForReads = true
+        self.postMessage({ id: task.id, reads: [...missing.values()] })
+      } else {
         removeTask(task.id)
         self.postMessage({ id: task.id, result, dependencies: [...requested.values()] })
       }

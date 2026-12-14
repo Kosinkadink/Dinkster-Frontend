@@ -270,9 +270,9 @@ import { beginRecoveryCheckpoint, completeRecoveryCheckpoint, incompleteRecovery
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowCommandResult, WorkflowEditAnalysis } from './workflow-command.js'
-import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WorkflowThreadPool } from './workflow-thread.js'
+import { WORKFLOW_PRIORITY_COMPILES, WORKFLOW_PRIORITY_DISPLAYED_SCENE, WorkflowThreadPool } from './workflow-thread.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
-import { usedSchemasForDocument } from './workflow-worker-snapshot.js'
+import { usedSchemasForDocument, usedSchemasForMap } from './workflow-worker-snapshot.js'
 import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowReplacements } from './workflow-replacements.js'
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
@@ -12293,10 +12293,13 @@ export class AppState {
 
   readonly comparisonCompilesChanged = createSignal(0)
   private readonly comparisonCompileWorker = new WorkflowViewWorker<LiveRecipeInput, SentLiveRecipe>(
-    () => new Worker(new URL('./comparison-compile-worker-entry.ts', import.meta.url), { type: 'module' }),
+    () => { throw new Error('Comparison compile runs on the workflow thread') },
     (input, read) => liveRecipe(input, undefined, read).result,
     () => { if (!this.disposed) this.comparisonCompilesChanged.update((version) => version + 1) },
-    { executionOnly: true },
+    {
+      executionOnly: true,
+      thread: { pool: this.workflowThreads, kind: 'liveRecipe', priority: WORKFLOW_PRIORITY_COMPILES },
+    },
   )
   private readonly pendingComparisonCompiles = new Map<Tab, {
     readonly document: WorkflowDocument
@@ -12311,10 +12314,13 @@ export class AppState {
 
   /** Whether the problems of nodes that cannot run are the same as for an earlier version of the workflow. */
   private readonly availabilityStandsWorker = new WorkflowViewWorker<AvailabilityStandsInput, boolean>(
-    () => new Worker(new URL('./availability-stands-worker-entry.ts', import.meta.url), { type: 'module' }),
+    () => { throw new Error('Availability checks run on the workflow thread') },
     (input, read) => input.beforeEdit !== undefined && availabilityStands(input, input.beforeEdit, read),
     () => { if (!this.disposed) this.comparisonCompilesChanged.update((version) => version + 1) },
-    { executionOnly: true },
+    {
+      executionOnly: true,
+      thread: { pool: this.workflowThreads, kind: 'availabilityStands', priority: WORKFLOW_PRIORITY_COMPILES },
+    },
   )
   private readonly availabilityDocumentTokens = new WeakMap<WorkflowDocument, number>()
   private lastAvailabilityDocumentToken = 0
@@ -12347,7 +12353,7 @@ export class AppState {
     // After an edit a worker compiles only the wired parts that changed, and the last answer stands when they compile as before.
     if (cached && cached.registry === registry && cached.connection === connection && cached.extensions === extensions &&
         cached.facts === facts && cached.execution === execution && execution === undefined && typeof Worker !== 'undefined') {
-      const input = this.selectionScopesInput(tab, [], document)
+      const input = this.selectionScopesInput(tab, [], document, cached.document)
       if (!input) return undefined
       const { nodeIds: _nodeIds, ...compileInput } = input
       const backend = this.backendForTab(tab)
@@ -12567,7 +12573,7 @@ export class AppState {
       return result
     }, () => { if (!this.disposed) this.selectionScopesChanged.update((version) => version + 1) }, { executionOnly: true })
 
-  private selectionScopesInput(tab: Tab, nodeIds: readonly string[], document = tab.store.doc): SelectionScopesInput | undefined {
+  private selectionScopesInput(tab: Tab, nodeIds: readonly string[], document = tab.store.doc, beforeEdit?: WorkflowDocument): SelectionScopesInput | undefined {
     if (this.workflowCatalogPending(tab)) return undefined
     const input = this.compileInputForTab(tab, { kind: 'full' }, false)
     const registry = this.registryForTab(tab)
@@ -12575,8 +12581,9 @@ export class AppState {
     const backend = this.backendForTab(tab)
     const execution = tab.execution === undefined && backend.protocol === 'dinkster' ? this.executionForTab(tab) : undefined
     const ran = execution?.status === 'completed' ? this.lastRunInput(execution) : undefined
-    return { document, schemas: registry.schemas,
-      virtualSchemas: this.virtualSchemas(),
+    const virtualSchemas = this.virtualSchemas()
+    return { document, schemas: usedSchemasForMap(document, registry.schemas, virtualSchemas, beforeEdit),
+      virtualSchemas,
       typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.(),
       revision: input.revision, connection: input.connection, schemaHash: input.schemaHash,
       graphFeatures: input.graphFeatures, nodeIds, locale: activeLocale.get().tag,

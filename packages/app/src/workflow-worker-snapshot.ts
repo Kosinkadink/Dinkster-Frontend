@@ -585,3 +585,62 @@ export class WorkflowThreadReceiver {
     } as unknown as Input
   }
 }
+
+const NO_VIRTUAL_SCHEMAS: ReadonlyMap<string, NodeSchema> = new Map()
+const NO_BEFORE_GRAPHS: object = {}
+const mapSchemasCache = new WeakMap<
+  WorkflowDocument['graphs'],
+  WeakMap<
+    ReadonlyMap<string, NodeSchema>,
+    WeakMap<ReadonlyMap<string, NodeSchema>, WeakMap<object, ReadonlyMap<string, NodeSchema>>>
+  >
+>()
+
+/**
+ * Memoized per-graph subset of declarations referenced by `document` (and `beforeEdit` when given),
+ * preserving Map reference identity across renders and view-only edits.
+ */
+export function usedSchemasForMap(
+  document: WorkflowDocument | undefined,
+  sourceSchemas: ReadonlyMap<string, NodeSchema>,
+  virtualSchemas: ReadonlyMap<string, NodeSchema> = NO_VIRTUAL_SCHEMAS,
+  beforeEdit?: WorkflowDocument,
+): ReadonlyMap<string, NodeSchema> {
+  if (document === undefined) return NO_VIRTUAL_SCHEMAS
+  const beforeKey: object = beforeEdit === undefined || beforeEdit.graphs === document.graphs
+    ? NO_BEFORE_GRAPHS
+    : beforeEdit.graphs
+  let bySource = mapSchemasCache.get(document.graphs)
+  if (bySource === undefined) {
+    bySource = new WeakMap()
+    mapSchemasCache.set(document.graphs, bySource)
+  }
+  let byVirtual = bySource.get(sourceSchemas)
+  if (byVirtual === undefined) {
+    byVirtual = new WeakMap()
+    bySource.set(sourceSchemas, byVirtual)
+  }
+  let byBefore = byVirtual.get(virtualSchemas)
+  if (byBefore === undefined) {
+    byBefore = new WeakMap()
+    byVirtual.set(virtualSchemas, byBefore)
+  }
+  const cached = byBefore.get(beforeKey)
+  if (cached !== undefined) return cached
+
+  const built = new Map<string, NodeSchema>()
+  for (const doc of beforeEdit === undefined || beforeEdit.graphs === document.graphs ? [document] : [document, beforeEdit]) {
+    for (const graph of Object.values(doc.graphs)) {
+      for (const node of Object.values(graph.nodes)) {
+        if (node.type.startsWith('#') || built.has(node.type)) continue
+        const schema = virtualSchemas.get(node.type) ?? sourceSchemas.get(node.type)
+        if (schema !== undefined) built.set(node.type, schema)
+      }
+    }
+  }
+  for (const [type, schema] of virtualSchemas) {
+    if (schema.editorRole !== undefined && !built.has(type)) built.set(type, schema)
+  }
+  byBefore.set(beforeKey, built)
+  return built
+}
