@@ -133,6 +133,7 @@ export async function unfoldNodeEditor(page: Page, nodeId: string, inputId: stri
     }
   }, { nodeId, inputId })
   const { x, y } = await point.jsonValue() as { x: number; y: number }
+  if (await editor.isVisible()) return editor
   await page.mouse.click(x, y)
   await expect(editor).toBeVisible()
   return editor
