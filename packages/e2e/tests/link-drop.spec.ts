@@ -679,6 +679,8 @@ test('subgraphs participate through their boundary-derived schema', async ({ pag
   // Free n1.input first (it is driven by the #g1 instance).
   await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
   await expect(page.getByTestId('node-palette')).not.toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length))
+    .toBe(0)
 
   // Fresh drag from the free IMAGE input: #g1 ("Image source") produces
   // an IMAGE through its boundary, so it must appear and auto-connect.
