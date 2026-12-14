@@ -227,7 +227,7 @@ test('compares real completed image batches in the node with independent keyboar
   expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((problem) => problem.message.includes('IMAGECOMPARE')))).toEqual([])
   await openDocument(true)
   await run()
-  editor = await unfoldNodeEditor(page, 'compare', 'comparison')
+  await expect(editor).toBeVisible()
   await expect(picture()).toHaveAttribute('data-images', '1')
   await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 255])
   await expect(editor.getByRole('button', { name: /^image b frame/ })).toHaveCount(0)
