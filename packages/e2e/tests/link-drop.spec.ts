@@ -187,8 +187,8 @@ test('node-body hover snaps the noodle and release connects the ranked input', a
   expect(overlay.ghostLink!.x2).toBeCloseTo(input.x - rect.x, 0)
   expect(overlay.ghostLink!.y2).toBeCloseTo(input.y - rect.y, 0)
   await page.mouse.up()
-  const links = Object.values((await activeDoc(page)).graphs['g0']!.links)
-  expect(links.some((l) => 'node' in l.to && l.to.node === 'n1' && l.to.port === 'input')).toBe(true)
+  await expect.poll(async () => Object.values((await activeDoc(page)).graphs['g0']!.links)
+    .some((l) => 'node' in l.to && l.to.node === 'n1' && l.to.port === 'input')).toBe(true)
 })
 
 for (const terminalEvent of ['pointercancel', 'lostpointercapture'] as const) {
@@ -213,6 +213,7 @@ for (const terminalEvent of ['pointercancel', 'lostpointercapture'] as const) {
     }, { terminalEvent, x: to.x, y: to.y })
     await page.mouse.up()
 
+    await expect.poll(async () => Object.values((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(1)
     const links = Object.values((await activeDoc(page)).graphs['g0']!.links)
     expect(links).toHaveLength(1)
     expect(links[0]).toMatchObject({
@@ -261,7 +262,7 @@ test('mouse pointercancel over empty after a rewire drag disconnects', async ({ 
     }))
   })
   await page.mouse.up()
-  expect(Object.values((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(0)
+  await expect.poll(async () => Object.values((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(0)
 })
 
 test('node-body drop replaces an occupied compatible input', async ({ page }) => {
