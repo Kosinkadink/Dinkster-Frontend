@@ -74,6 +74,7 @@ const SPIED_CONNECTION_METHODS = [
   "fetchMountLocations",
   "listMounts",
   "fetchModelSettings",
+  "fetchAssetMetadata",
 ] as const;
 
 export function dataStoreOwner(target: StoreTarget | string = ""): object {
@@ -125,7 +126,6 @@ const RECONNECT_DOMAINS: ReadonlySet<StoreDomain> = new Set([
   "mounts",
   "mount-locations",
   "model-settings",
-  "file-facts",
 ]);
 
 const HOME_RESTART_DOMAINS: ReadonlySet<StoreDomain> = new Set([
@@ -135,14 +135,12 @@ const HOME_RESTART_DOMAINS: ReadonlySet<StoreDomain> = new Set([
   "mounts",
   "mount-locations",
   "model-settings",
-  "file-facts",
 ]);
 
 const MOUNT_CHANGE_DOMAINS: ReadonlySet<StoreDomain> = new Set([
   "mounts",
   "mount-locations",
   "model-settings",
-  "file-facts",
 ]);
 
 const LIBRARY_AUTHORITY_DOMAINS: ReadonlySet<StoreDomain> = new Set([
@@ -227,17 +225,17 @@ export function invalidateOnMountsChanged(
   target: StoreTarget | string,
   progressOnly = false,
 ): void {
+  const owner = dataStoreOwner(target);
   if (progressOnly) {
-    const owner = dataStoreOwner(target);
     invalidateStoreKeys(owner, (key) => parseStoreDomain(key) === "mounts", {
       keepInFlight: true,
     });
-    invalidateStoreKeys(owner, (key, entry) => {
-      return parseStoreDomain(key) === "file-facts" && isFileFactMissing(entry);
-    });
-    return;
+  } else {
+    invalidateStoreDomains(target, MOUNT_CHANGE_DOMAINS);
   }
-  invalidateStoreDomains(target, MOUNT_CHANGE_DOMAINS);
+  invalidateStoreKeys(owner, (key, entry) => {
+    return parseStoreDomain(key) === "file-facts" && isFileFactMissing(entry);
+  });
 }
 
 export function invalidateMountsStore(
