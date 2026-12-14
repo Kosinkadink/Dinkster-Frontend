@@ -261,6 +261,7 @@ interface DinksterBridgeTab {
                 frame?: { readonly open: boolean }
                 video?: { loop: boolean; muted: boolean; autoplay: boolean }
                 sections?: Record<string, { collapsed: boolean }>
+                editors?: Record<string, { unfolded?: boolean }>
                 lines?: Record<string, { folded: boolean }>
                 views?: Record<string, string>
               }

@@ -78,8 +78,8 @@ async function capture(page: Page, name: string, projectName: string, outputPath
   }
 }
 
-async function openProof(page: Page, withLine = false) {
-  await page.evaluate(async (withLine) => {
+async function openProof(page: Page, withLine = false, withDefaults = false) {
+  await page.evaluate(async ({ withLine, withDefaults }) => {
     const image = { kind: 'concrete', name: 'IMAGE' } as const
     window.__dinksterTest!.app.registerSchemas([
       {
@@ -96,6 +96,12 @@ async function openProof(page: Page, withLine = false) {
             kind: 'input', id, type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
             widget: { widgetType: 'FLOAT', options: {}, default: index === 0 ? 3 : 7 },
           })) }] : []),
+          ...(withDefaults ? [
+            { kind: 'section', id: 'advanced', displayName: 'Advanced', collapsedByDefault: true,
+              rows: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
+                widget: { widgetType: 'FLOAT', options: {}, default: 3 } }] },
+            { kind: 'editor', id: 'picture', widget: { widgetType: 'SHAPE', options: { unfolded: true } } },
+          ] : []),
           { kind: 'output', id: 'image', displayName: 'Image', type: image, preview: true },
         ],
       },
@@ -124,12 +130,13 @@ async function openProof(page: Page, withLine = false) {
         source: { position: { x: 100, y: 180 } },
         replacement: { position: { x: 100, y: 500 } },
         target: { position: { x: 520, y: 220 }, size: { width: 360, height: 240 },
+          ...(withDefaults ? { sections: { advanced: { collapsed: false } }, editors: { picture: { unfolded: false } } } : {}),
           ...(withLine ? { lines: { first: { folded: false } } } : {}) },
-        sink: { position: { x: 850, y: 520 } },
+        sink: { position: withDefaults ? { x: 1050, y: 650 } : { x: 850, y: 520 } },
       } } } },
     }, 'Minimized nodes proof')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-  }, withLine)
+  }, { withLine, withDefaults })
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'target')?.layout.width,
   )).toBe(360)
@@ -251,6 +258,54 @@ for (const gesture of ['arrow', 'title', 'shortcut', 'preview', 'line'] as const
           return (gesture === 'line' ? node.layout.lines?.find((line) => line.key === 'first')?.folded
             : gesture === 'preview' ? node.previewFolded : node.layout.minimized) === true
         }, gesture)).toBe(false)
+      }
+    } finally {
+      await page.evaluate(() => (window as any).releaseCanvasToggleScenes())
+    }
+    await page.evaluate(async () => {
+      const app = window.__dinksterTest!.app
+      await app.settleWorkflow(app.activeTab()!)
+    })
+    await page.screenshot({ path: testInfo.outputPath('after.png'), animations: 'disabled' })
+  })
+}
+
+for (const control of ['section', 'editor'] as const) {
+  test(`${control} uses its declaration default after reset before redraw`, {
+    annotation: { type: 'hold-canvas-scenes' },
+  }, async ({ page }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await openProof(page, false, true)
+    await page.evaluate(async () => {
+      const app = window.__dinksterTest!.app
+      await app.settleWorkflow(app.activeTab()!)
+    })
+    const point = await page.evaluate((control) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes.find(node => node.id === 'target')!
+      const row = node.layout.rows.find(row => control === 'section' ? row.sectionId === 'advanced' : row.viewId === 'core.shape')!
+      const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+      const viewport = renderer.getViewport()
+      return { x: canvas.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+        y: canvas.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y }
+    }, control)
+    await page.screenshot({ path: testInfo.outputPath('before.png'), animations: 'disabled' })
+    await page.evaluate(() => { (window as any).canvasToggleScenes.held = true })
+    try {
+      const result = await page.evaluate(async (control) => {
+        const app = window.__dinksterTest!.app
+        return app.dispatchTo(app.activeTab()!, control === 'section'
+          ? { command: 'view.setSectionCollapsed', params: { graphId: 'g0', nodeId: 'target', sectionId: 'advanced', collapsed: null } }
+          : { command: 'view.setEditorUnfolded', params: { graphId: 'g0', nodeId: 'target', valueKey: 'picture', unfolded: null } })
+      }, control)
+      expect(result.ok).toBe(true)
+      await expect.poll(() => page.evaluate(() => (window as any).canvasToggleScenes.pending.length)).toBeGreaterThan(0)
+      for (const state of [false, true]) {
+        await page.mouse.click(...xy(point))
+        await expect.poll(() => page.evaluate((control) => {
+          const view = window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.target!
+          return control === 'section' ? view.sections?.advanced?.collapsed : view.editors?.picture?.unfolded
+        }, control)).toBe(state)
       }
     } finally {
       await page.evaluate(() => (window as any).releaseCanvasToggleScenes())
