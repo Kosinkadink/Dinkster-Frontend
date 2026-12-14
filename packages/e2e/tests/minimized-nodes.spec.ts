@@ -474,6 +474,8 @@ test('minimized aggregate proxies are not link sources and compact body drops st
   await openProof(page)
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['target']))
   await page.keyboard.press('Alt+c')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find(node => node.id === 'target')?.layout.minimized)).toBe(true)
 
   await drag(page, await nodePoint(page, 'replacement', 'output'), await nodePoint(page, 'target', 'body'))
   await page.evaluate(async () => {
