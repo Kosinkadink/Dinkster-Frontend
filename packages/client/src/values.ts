@@ -21,149 +21,173 @@
  *   count), inline "value" only for registered scalar types.
  */
 
-import { parseAssetTypeId } from '@dinkster/core'
-import type { FetchLike } from './connection-contract.js'
-import { RequestFailure, requestFetch, requestFailureReason } from './request-failure.js'
-import { parseResultAssetOffer, type ResultAssetOffer } from './result-asset-offer.js'
+import { parseAssetTypeId } from "@dinkster/core";
+import type { FetchLike } from "./connection-contract.js";
+import {
+  fetchRequest,
+  RequestFailure,
+  requestFetch,
+  requestFailureReason,
+} from "./request-failure.js";
+import {
+  parseResultAssetOffer,
+  type ResultAssetOffer,
+} from "./result-asset-offer.js";
 
 // ---------------------------------------------------------------------------
 // Wire shapes (decoded, normalized)
 // ---------------------------------------------------------------------------
 
 export interface ValueQuery {
-  readonly jobId: string
+  readonly jobId: string;
   /** Runtime node id exactly as events reported it ('r[3]/node' ok). */
-  readonly nodeId: string
-  readonly outputId: string
+  readonly nodeId: string;
+  readonly outputId: string;
   /** Nested-list indices, applied left to right (list<list<..>> descent). */
-  readonly element?: readonly number[]
+  readonly element?: readonly number[];
 }
 
 export interface ValuePeekOptions {
-  readonly signal?: AbortSignal
+  readonly signal?: AbortSignal;
 }
 
 export interface RenditionOptions {
   /** Exact admitted descriptor whose reader owns this request, including cache hits. */
-  readonly descriptor?: ValueDescriptor
+  readonly descriptor?: ValueDescriptor;
   /** Tensor batch index, independent of ValueQuery.element list descent. */
-  readonly batch?: number
+  readonly batch?: number;
   /** Advertised provider version, used only for local cache identity. */
-  readonly rendererVersion?: string
+  readonly rendererVersion?: string;
   /** A zero-based frame index, or a timestamp such as "1.25s". */
-  readonly frame?: number | `${number}s`
-  readonly thumbs?: number
-  readonly waveform?: { readonly width: number; readonly height: number }
-  readonly window?: { readonly start: number; readonly duration: number }
-  readonly signal?: AbortSignal
+  readonly frame?: number | `${number}s`;
+  readonly thumbs?: number;
+  readonly waveform?: { readonly width: number; readonly height: number };
+  readonly window?: { readonly start: number; readonly duration: number };
+  readonly signal?: AbortSignal;
 }
 
 export interface ValueDescriptor {
-  readonly typeId: string
+  readonly typeId: string;
   /** Immutable content identity; rendition ETags are opaque variant tags. */
-  readonly fingerprint: string
-  readonly meta?: Readonly<Record<string, unknown>>
+  readonly fingerprint: string;
+  readonly meta?: Readonly<Record<string, unknown>>;
   /** Inline scalar (same policy as event summaries): present iff registered. */
-  readonly value?: string | number | boolean
+  readonly value?: string | number | boolean;
   /** Full element count (lists only), even when elements are truncated. */
-  readonly length?: number
+  readonly length?: number;
   /** Recursive element descriptors, capped per level (64). */
-  readonly elements?: readonly ValueDescriptor[]
-  readonly elementsTruncated?: boolean
+  readonly elements?: readonly ValueDescriptor[];
+  readonly elementsTruncated?: boolean;
 }
 
 export interface RenditionInfo {
-  readonly kind: string
-  readonly mime: string
+  readonly kind: string;
+  readonly mime: string;
   /** Opaque immutable selector for this rendition implementation. */
-  readonly cacheKey?: string
-  readonly default?: boolean
-  readonly version?: string
+  readonly cacheKey?: string;
+  readonly default?: boolean;
+  readonly version?: string;
   /** Only explicitly advertised parameters are supported; absence grants none. */
-  readonly parameters?: readonly string[]
-  readonly defaults?: Readonly<Record<string, string>>
-  readonly limits?: Readonly<Record<string, number>>
+  readonly parameters?: readonly string[];
+  readonly defaults?: Readonly<Record<string, string>>;
+  readonly limits?: Readonly<Record<string, number>>;
 }
 
 /** Structured refusal: expected outcomes, not errors. Vocabulary is open. */
 export interface ValueRefusal {
-  readonly available: false
+  readonly available: false;
   /** 'unknown-job' | 'unknown-output' | 'not-retained' | 'bad-element' |
    *  'not-complete' | 'evicted' | 'no-rendition' | 'type-not-loadable' |
    *  'malformed-response' | 'http-error' | future reasons. */
-  readonly reason: string
-  readonly status: number
-  readonly error: string
+  readonly reason: string;
+  readonly status: number;
+  readonly error: string;
   /** For 'no-rendition': the kinds that ARE available. */
-  readonly renditions?: readonly RenditionInfo[]
+  readonly renditions?: readonly RenditionInfo[];
   /** Kind-only refusal declarations, without inventing MIME or capabilities. */
-  readonly renditionKinds?: readonly string[]
+  readonly renditionKinds?: readonly string[];
 }
 
 export type ValuePeekResult =
-  | { readonly available: true; readonly descriptor: ValueDescriptor; readonly renditions: readonly RenditionInfo[]; readonly resultOffer?: ResultAssetOffer }
-  | ValueRefusal
+  | {
+      readonly available: true;
+      readonly descriptor: ValueDescriptor;
+      readonly renditions: readonly RenditionInfo[];
+      readonly resultOffer?: ResultAssetOffer;
+    }
+  | ValueRefusal;
 
 export type RenditionResult =
   | {
-      readonly available: true
-      readonly bytes: ArrayBuffer
-      readonly mime: string
-      readonly kind: string
+      readonly available: true;
+      readonly bytes: ArrayBuffer;
+      readonly mime: string;
+      readonly kind: string;
       /** Exact X-Dinkster-Rendition header; absent stays absent for strict consumers. */
-      readonly reportedKind?: string
-      readonly fingerprint: string
-      readonly typeId?: string
-      readonly etag?: string
+      readonly reportedKind?: string;
+      readonly fingerprint: string;
+      readonly typeId?: string;
+      readonly etag?: string;
       /** Display-time transform metadata. Stored rendition bytes are unchanged. */
-      readonly colorTransform?: string
+      readonly colorTransform?: string;
       /** Raw response metadata; absent headers do not imply a conversion. */
-      readonly sourceTransfer?: string
-      readonly previewColorSpace?: string
+      readonly sourceTransfer?: string;
+      readonly previewColorSpace?: string;
       /** For example, 'sampled-peak'; not a claim of exhaustive peaks. */
-      readonly waveform?: string
-      readonly frameIndex?: number
-      readonly frameTime?: number
+      readonly waveform?: string;
+      readonly frameIndex?: number;
+      readonly frameTime?: number;
     }
-  | ValueRefusal
+  | ValueRefusal;
 
 // ---------------------------------------------------------------------------
 // Decode (tolerant on optional fields, strict on identity)
 // ---------------------------------------------------------------------------
 
 const rec = (v: unknown): Readonly<Record<string, unknown>> | undefined =>
-  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined
+  typeof v === "object" && v !== null && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : undefined;
 
 const scalar = (v: unknown): string | number | boolean | undefined =>
-  typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)) ? v : undefined
+  typeof v === "string" ||
+  typeof v === "boolean" ||
+  (typeof v === "number" && Number.isFinite(v))
+    ? v
+    : undefined;
 
 /** Strict on typeId/fingerprint (identity), tolerant on the rest. */
 function descriptorOf(v: unknown, depth = 0): ValueDescriptor | undefined {
-  if (depth > 32) return undefined
-  const d = rec(v)
-  if (!d) return undefined
-  const typeId = typeof d['typeId'] === 'string' ? d['typeId'] : undefined
-  const fingerprint = typeof d['fingerprint'] === 'string' ? d['fingerprint'] : undefined
-  if (typeId === undefined || fingerprint === undefined) return undefined
-  const meta = rec(d['meta'])
-  const value = scalar(d['value'])
+  if (depth > 32) return undefined;
+  const d = rec(v);
+  if (!d) return undefined;
+  const typeId = typeof d["typeId"] === "string" ? d["typeId"] : undefined;
+  const fingerprint =
+    typeof d["fingerprint"] === "string" ? d["fingerprint"] : undefined;
+  if (typeId === undefined || fingerprint === undefined) return undefined;
+  const meta = rec(d["meta"]);
+  const value = scalar(d["value"]);
   // length is the FULL list count; a negative/unsafe count or more inline
   // elements than the declared count is semantically impossible - reject the
   // descriptor rather than let consumers index past the declared list.
-  if (d['length'] !== undefined &&
-    (typeof d['length'] !== 'number' || !Number.isSafeInteger(d['length']) || d['length'] < 0)) {
-    return undefined
+  if (
+    d["length"] !== undefined &&
+    (typeof d["length"] !== "number" ||
+      !Number.isSafeInteger(d["length"]) ||
+      d["length"] < 0)
+  ) {
+    return undefined;
   }
-  const length = d['length'] as number | undefined
-  let elements: ValueDescriptor[] | undefined
-  if (Array.isArray(d['elements'])) {
-    elements = []
-    for (const raw of d['elements']) {
-      const element = descriptorOf(raw, depth + 1)
-      if (element === undefined) return undefined
-      elements.push(element)
+  const length = d["length"] as number | undefined;
+  let elements: ValueDescriptor[] | undefined;
+  if (Array.isArray(d["elements"])) {
+    elements = [];
+    for (const raw of d["elements"]) {
+      const element = descriptorOf(raw, depth + 1);
+      if (element === undefined) return undefined;
+      elements.push(element);
     }
-    if (length !== undefined && elements.length > length) return undefined
+    if (length !== undefined && elements.length > length) return undefined;
   }
   return {
     typeId,
@@ -172,66 +196,91 @@ function descriptorOf(v: unknown, depth = 0): ValueDescriptor | undefined {
     ...(value !== undefined ? { value } : {}),
     ...(length !== undefined ? { length } : {}),
     ...(elements !== undefined ? { elements } : {}),
-    ...(d['elementsTruncated'] === true ? { elementsTruncated: true } : {}),
-  }
+    ...(d["elementsTruncated"] === true ? { elementsTruncated: true } : {}),
+  };
 }
 
 function renditionsOf(v: unknown): RenditionInfo[] {
-  if (!Array.isArray(v)) return []
-  const out: RenditionInfo[] = []
+  if (!Array.isArray(v)) return [];
+  const out: RenditionInfo[] = [];
   for (const raw of v) {
-    const r = rec(raw)
-    if (!r) continue
-    const kind = typeof r['kind'] === 'string' ? r['kind'] : undefined
-    const mime = typeof r['mime'] === 'string' ? r['mime'] : undefined
-    if (kind === undefined || mime === undefined) continue
-    const cacheKey = typeof r['cacheKey'] === 'string' && r['cacheKey'] !== '' ? r['cacheKey'] : undefined
-    const version = typeof r['version'] === 'string' ? r['version'] : undefined
-    const parameters = Array.isArray(r['parameters']) && r['parameters'].every((p) => typeof p === 'string')
-      ? r['parameters'] as string[] : undefined
-    const rawDefaults = rec(r['defaults'])
-    const defaults = rawDefaults !== undefined && Object.values(rawDefaults).every((v) => typeof v === 'string')
-      ? rawDefaults as Readonly<Record<string, string>> : undefined
-    const rawLimits = rec(r['limits'])
-    const limits = rawLimits !== undefined && Object.values(rawLimits).every((v) => typeof v === 'number' && Number.isFinite(v))
-      ? rawLimits as Readonly<Record<string, number>> : undefined
+    const r = rec(raw);
+    if (!r) continue;
+    const kind = typeof r["kind"] === "string" ? r["kind"] : undefined;
+    const mime = typeof r["mime"] === "string" ? r["mime"] : undefined;
+    if (kind === undefined || mime === undefined) continue;
+    const cacheKey =
+      typeof r["cacheKey"] === "string" && r["cacheKey"] !== ""
+        ? r["cacheKey"]
+        : undefined;
+    const version = typeof r["version"] === "string" ? r["version"] : undefined;
+    const parameters =
+      Array.isArray(r["parameters"]) &&
+      r["parameters"].every((p) => typeof p === "string")
+        ? (r["parameters"] as string[])
+        : undefined;
+    const rawDefaults = rec(r["defaults"]);
+    const defaults =
+      rawDefaults !== undefined &&
+      Object.values(rawDefaults).every((v) => typeof v === "string")
+        ? (rawDefaults as Readonly<Record<string, string>>)
+        : undefined;
+    const rawLimits = rec(r["limits"]);
+    const limits =
+      rawLimits !== undefined &&
+      Object.values(rawLimits).every(
+        (v) => typeof v === "number" && Number.isFinite(v),
+      )
+        ? (rawLimits as Readonly<Record<string, number>>)
+        : undefined;
     out.push({
-      kind, mime,
+      kind,
+      mime,
       ...(cacheKey !== undefined ? { cacheKey } : {}),
-      ...(r['default'] === true ? { default: true } : {}),
+      ...(r["default"] === true ? { default: true } : {}),
       ...(version !== undefined ? { version } : {}),
       ...(parameters !== undefined ? { parameters } : {}),
       ...(defaults !== undefined ? { defaults } : {}),
       ...(limits !== undefined ? { limits } : {}),
-    })
+    });
   }
-  return out
+  return out;
 }
 
 function refusalOf(status: number, body: unknown): ValueRefusal {
-  const b = rec(body)
-  const reason = typeof b?.['reason'] === 'string'
-    ? b['reason']
-    : typeof b?.['error'] === 'string'
-      ? b['error']
-      : 'http-error'
-  const error = typeof b?.['message'] === 'string'
-    ? b['message']
-    : typeof b?.['error'] === 'string'
-      ? b['error']
-      : requestFailureReason(new RequestFailure('GET', '/api/values', status)) ?? 'The value could not be loaded.'
-  const renditions = b?.['renditions'] !== undefined ? renditionsOf(b['renditions']) : undefined
-  const rawKinds = b?.['renditions']
-  const renditionKinds = Array.isArray(rawKinds) && rawKinds.every((kind) => typeof kind === 'string')
-    ? rawKinds as string[] : undefined
+  const b = rec(body);
+  const reason =
+    typeof b?.["reason"] === "string"
+      ? b["reason"]
+      : typeof b?.["error"] === "string"
+        ? b["error"]
+        : "http-error";
+  const error =
+    typeof b?.["message"] === "string"
+      ? b["message"]
+      : typeof b?.["error"] === "string"
+        ? b["error"]
+        : (requestFailureReason(
+            new RequestFailure("GET", "/api/values", status),
+          ) ?? "The value could not be loaded.");
+  const renditions =
+    b?.["renditions"] !== undefined ? renditionsOf(b["renditions"]) : undefined;
+  const rawKinds = b?.["renditions"];
+  const renditionKinds =
+    Array.isArray(rawKinds) &&
+    rawKinds.every((kind) => typeof kind === "string")
+      ? (rawKinds as string[])
+      : undefined;
   return {
     available: false,
     reason,
     status,
     error,
-    ...(renditions !== undefined && renditions.length > 0 ? { renditions } : {}),
+    ...(renditions !== undefined && renditions.length > 0
+      ? { renditions }
+      : {}),
     ...(renditionKinds !== undefined ? { renditionKinds } : {}),
-  }
+  };
 }
 
 const localRefusal = (reason: string, error: string): ValueRefusal => ({
@@ -239,42 +288,54 @@ const localRefusal = (reason: string, error: string): ValueRefusal => ({
   reason,
   status: 0,
   error,
-})
+});
 
-const aborted = (): ValueRefusal => localRefusal('aborted', 'request aborted')
+const aborted = (): ValueRefusal => localRefusal("aborted", "request aborted");
 
-const signalAborted = (signal?: AbortSignal): boolean => signal?.aborted === true
+const signalAborted = (signal?: AbortSignal): boolean =>
+  signal?.aborted === true;
 
 const isAbort = (error: unknown, signal?: AbortSignal): boolean =>
-  signalAborted(signal) || rec(error)?.['name'] === 'AbortError'
+  signalAborted(signal) || rec(error)?.["name"] === "AbortError";
 
-const transportRefusal = (error: unknown, signal?: AbortSignal): ValueRefusal =>
+const transportRefusal = (
+  error: unknown,
+  signal?: AbortSignal,
+): ValueRefusal =>
   isAbort(error, signal)
     ? aborted()
-    : localRefusal('http-error', requestFailureReason(error) ?? 'The engine did not answer.')
+    : localRefusal(
+        "http-error",
+        requestFailureReason(error) ?? "The engine did not answer.",
+      );
 
 async function responseJson(
   response: Response,
   signal?: AbortSignal,
-): Promise<{ readonly ok: true; readonly body: unknown } | { readonly ok: false; readonly refusal: ValueRefusal }> {
-  if (signalAborted(signal)) return { ok: false, refusal: aborted() }
+): Promise<
+  | { readonly ok: true; readonly body: unknown }
+  | { readonly ok: false; readonly refusal: ValueRefusal }
+> {
+  if (signalAborted(signal)) return { ok: false, refusal: aborted() };
   try {
-    const text = await response.text()
-    if (signalAborted(signal)) return { ok: false, refusal: aborted() }
-    if (text === '') return { ok: true, body: undefined }
+    const text = await response.text();
+    if (signalAborted(signal)) return { ok: false, refusal: aborted() };
+    if (text === "") return { ok: true, body: undefined };
     try {
-      return { ok: true, body: JSON.parse(text) as unknown }
+      return { ok: true, body: JSON.parse(text) as unknown };
     } catch {
-      return { ok: true, body: undefined }
+      return { ok: true, body: undefined };
     }
   } catch (error) {
-    return { ok: false, refusal: transportRefusal(error, signal) }
+    return { ok: false, refusal: transportRefusal(error, signal) };
   }
 }
 
 /** Pick the rendition to fetch: explicit default, else the first declared. */
-export const defaultRenditionOf = (renditions: readonly RenditionInfo[]): RenditionInfo | undefined =>
-  renditions.find((r) => r.default) ?? renditions[0]
+export const defaultRenditionOf = (
+  renditions: readonly RenditionInfo[],
+): RenditionInfo | undefined =>
+  renditions.find((r) => r.default) ?? renditions[0];
 
 // ---------------------------------------------------------------------------
 // Asset references in output descriptors
@@ -283,14 +344,14 @@ export const defaultRenditionOf = (renditions: readonly RenditionInfo[]): Rendit
 /** One renderable asset an output descriptor references (CAS digest). */
 export interface ImageAssetRef {
   /** blake3:<64 hex> content digest; bytes live at GET /api/assets/{digest}. */
-  readonly digest: string
+  readonly digest: string;
   /** image/* media type recorded on the asset. */
-  readonly mediaType: string
-  readonly name?: string
+  readonly mediaType: string;
+  readonly name?: string;
 }
 
 /** CAS digest shape the backend mints; anything else never keys a fetch. */
-const CAS_DIGEST = /^blake3:[0-9a-f]{64}$/
+const CAS_DIGEST = /^blake3:[0-9a-f]{64}$/;
 
 /**
  * Image-bearing asset references in a native output descriptor. Job-result
@@ -304,40 +365,53 @@ const CAS_DIGEST = /^blake3:[0-9a-f]{64}$/
  * or absurdly deep in-memory descriptors cannot hang or overflow;
  * duplicates by digest collapse to the first occurrence.
  */
-export function imageAssetRefsOf(descriptor: unknown): readonly ImageAssetRef[] {
-  const out: ImageAssetRef[] = []
-  const seen = new Set<string>()
-  const visited = new WeakSet<object>()
-  const stack: unknown[] = [descriptor]
+export function imageAssetRefsOf(
+  descriptor: unknown,
+): readonly ImageAssetRef[] {
+  const out: ImageAssetRef[] = [];
+  const seen = new Set<string>();
+  const visited = new WeakSet<object>();
+  const stack: unknown[] = [descriptor];
   while (stack.length > 0) {
-    const d = rec(stack.pop())
-    if (!d) continue
-    if (visited.has(d)) continue
-    visited.add(d)
+    const d = rec(stack.pop());
+    if (!d) continue;
+    if (visited.has(d)) continue;
+    visited.add(d);
     // An asset envelope's typeId is the bare atom OR a typed-asset stamp
     // (asset<comfy.IMAGE> since the backend's declaration migration) - the
     // meta shape (digest/mediaType/name) is identical either way.
-    const typeId = d['typeId']
-    if (typeId === 'ASSET' || (typeof typeId === 'string' && parseAssetTypeId(typeId) !== undefined)) {
-      const meta = rec(d['meta'])
-      const digest = typeof meta?.['digest'] === 'string' ? meta['digest'] : undefined
-      const mediaType = typeof meta?.['mediaType'] === 'string' ? meta['mediaType'] : undefined
+    const typeId = d["typeId"];
+    if (
+      typeId === "ASSET" ||
+      (typeof typeId === "string" && parseAssetTypeId(typeId) !== undefined)
+    ) {
+      const meta = rec(d["meta"]);
+      const digest =
+        typeof meta?.["digest"] === "string" ? meta["digest"] : undefined;
+      const mediaType =
+        typeof meta?.["mediaType"] === "string" ? meta["mediaType"] : undefined;
       if (
         digest !== undefined &&
         CAS_DIGEST.test(digest) &&
-        mediaType?.startsWith('image/') === true &&
+        mediaType?.startsWith("image/") === true &&
         !seen.has(digest)
       ) {
-        seen.add(digest)
-        const name = typeof meta?.['name'] === 'string' ? meta['name'] : undefined
-        out.push({ digest, mediaType, ...(name !== undefined ? { name } : {}) })
+        seen.add(digest);
+        const name =
+          typeof meta?.["name"] === "string" ? meta["name"] : undefined;
+        out.push({
+          digest,
+          mediaType,
+          ...(name !== undefined ? { name } : {}),
+        });
       }
     }
-    const elements = d['elements']
+    const elements = d["elements"];
     // Reverse push keeps first-occurrence order depth-first left-to-right.
-    if (Array.isArray(elements)) for (let i = elements.length - 1; i >= 0; i--) stack.push(elements[i])
+    if (Array.isArray(elements))
+      for (let i = elements.length - 1; i >= 0; i--) stack.push(elements[i]);
   }
-  return out
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -345,109 +419,162 @@ export function imageAssetRefsOf(descriptor: unknown): readonly ImageAssetRef[] 
 // ---------------------------------------------------------------------------
 
 /** LRU cap for completed immutable rendition reads. */
-const RENDITION_CACHE_MAX = 64
-const RENDITION_CACHE_BYTES = 64 * 1024 * 1024
+const RENDITION_CACHE_MAX = 64;
+const RENDITION_CACHE_BYTES = 64 * 1024 * 1024;
 
 interface NormalizedRenditionOptions {
-  readonly batch?: string
-  readonly frame?: string
-  readonly thumbs?: string
-  readonly waveform?: string
-  readonly window?: string
-  readonly signal?: AbortSignal
+  readonly batch?: string;
+  readonly frame?: string;
+  readonly thumbs?: string;
+  readonly waveform?: string;
+  readonly window?: string;
+  readonly signal?: AbortSignal;
 }
 
-type CachedRendition = Omit<Extract<RenditionResult, { available: true }>, 'available'>
+type CachedRendition = Omit<
+  Extract<RenditionResult, { available: true }>,
+  "available"
+>;
 
 interface PeekIdentity {
-  readonly identity: string
-  readonly sequence: number
-  readonly cacheKeys: ReadonlyMap<string, string>
-  readonly defaultCacheKey?: string
+  readonly identity: string;
+  readonly sequence: number;
+  readonly cacheKeys: ReadonlyMap<string, string>;
+  readonly defaultCacheKey?: string;
 }
 
 export class DinksterValuesClient {
-  private readonly baseUrl: string
-  private readonly clientId: string
-  private readonly fetchFn: FetchLike
-  private readonly lifetime: AbortSignal | undefined
+  private readonly baseUrl: string;
+  private readonly clientId: string;
+  private readonly fetchFn: FetchLike;
+  private readonly lifetime: AbortSignal | undefined;
   /** Normalized selectors plus ETag (or advertised/legacy fallback) -> bytes. */
-  private readonly renditionCache = new Map<string, CachedRendition>()
+  private readonly renditionCache = new Map<string, CachedRendition>();
   /** Query URL and announced identity -> cache key for no-network repeats. */
-  private readonly urlCacheKey = new Map<string, string>()
-  private readonly peekIdentity = new Map<string, PeekIdentity>()
-  private readonly descriptorReaders = new WeakMap<ValueDescriptor, {
-    readonly queryUrl: string
-    readonly identity: PeekIdentity
-  }>()
-  private peekSequence = 0
-  private peekEpoch = 0
+  private readonly urlCacheKey = new Map<string, string>();
+  private readonly peekIdentity = new Map<string, PeekIdentity>();
+  private readonly descriptorReaders = new WeakMap<
+    ValueDescriptor,
+    {
+      readonly queryUrl: string;
+      readonly identity: PeekIdentity;
+    }
+  >();
+  private peekSequence = 0;
+  private peekEpoch = 0;
 
-  constructor(opts: { baseUrl: string; clientId: string; fetchFn?: FetchLike; lifetime?: AbortSignal }) {
-    this.baseUrl = opts.baseUrl
-    this.clientId = opts.clientId
-    this.fetchFn = requestFetch(opts.fetchFn ?? ((url, init) => fetch(url, init)))
-    this.lifetime = opts.lifetime
+  constructor(opts: {
+    baseUrl: string;
+    clientId: string;
+    fetchFn?: FetchLike;
+    lifetime?: AbortSignal;
+  }) {
+    this.baseUrl = opts.baseUrl;
+    this.clientId = opts.clientId;
+    this.fetchFn =
+      opts.fetchFn === undefined ? fetchRequest : requestFetch(opts.fetchFn);
+    this.lifetime = opts.lifetime;
   }
 
-  private url(query: ValueQuery, rendition?: string, options?: NormalizedRenditionOptions): string {
+  private url(
+    query: ValueQuery,
+    rendition?: string,
+    options?: NormalizedRenditionOptions,
+  ): string {
     const params = new URLSearchParams({
       clientId: this.clientId,
       jobId: query.jobId,
       nodeId: query.nodeId,
       outputId: query.outputId,
-    })
-    DinksterValuesClient.selectorParams(query, rendition, options).forEach((value, key) => params.set(key, value))
-    return `${this.baseUrl}/api/values?${params.toString()}`
+    });
+    DinksterValuesClient.selectorParams(query, rendition, options).forEach(
+      (value, key) => params.set(key, value),
+    );
+    return `${this.baseUrl}/api/values?${params.toString()}`;
   }
 
-  private static renditionOptions(options: RenditionOptions): NormalizedRenditionOptions | ValueRefusal {
-    let batch: string | undefined
+  private static renditionOptions(
+    options: RenditionOptions,
+  ): NormalizedRenditionOptions | ValueRefusal {
+    let batch: string | undefined;
     if (options.batch !== undefined) {
       if (!Number.isSafeInteger(options.batch) || options.batch < 0) {
-        return localRefusal('invalid-rendition', 'batch index must be a safe nonnegative integer')
+        return localRefusal(
+          "invalid-rendition",
+          "batch index must be a safe nonnegative integer",
+        );
       }
-      batch = String(options.batch)
+      batch = String(options.batch);
     }
-    let frame: string | undefined
-    if (typeof options.frame === 'number') {
+    let frame: string | undefined;
+    if (typeof options.frame === "number") {
       if (!Number.isSafeInteger(options.frame) || options.frame < 0) {
-        return localRefusal('invalid-rendition', 'frame index must be a safe nonnegative integer')
+        return localRefusal(
+          "invalid-rendition",
+          "frame index must be a safe nonnegative integer",
+        );
       }
-      frame = String(options.frame)
+      frame = String(options.frame);
     } else if (options.frame !== undefined) {
-      const value = options.frame.slice(0, -1)
-      const seconds = Number(value)
-      if (!options.frame.endsWith('s') || value.trim() === '' || !Number.isFinite(seconds) || seconds < 0) {
-        return localRefusal('invalid-rendition', 'frame timestamp must be a finite nonnegative number followed by s')
+      const value = options.frame.slice(0, -1);
+      const seconds = Number(value);
+      if (
+        !options.frame.endsWith("s") ||
+        value.trim() === "" ||
+        !Number.isFinite(seconds) ||
+        seconds < 0
+      ) {
+        return localRefusal(
+          "invalid-rendition",
+          "frame timestamp must be a finite nonnegative number followed by s",
+        );
       }
-      frame = `${seconds}s`
+      frame = `${seconds}s`;
     }
 
-    let thumbs: string | undefined
+    let thumbs: string | undefined;
     if (options.thumbs !== undefined) {
       if (!Number.isSafeInteger(options.thumbs) || options.thumbs <= 0) {
-        return localRefusal('invalid-rendition', 'thumbs must be a safe positive integer')
+        return localRefusal(
+          "invalid-rendition",
+          "thumbs must be a safe positive integer",
+        );
       }
-      thumbs = String(options.thumbs)
+      thumbs = String(options.thumbs);
     }
 
-    let waveform: string | undefined
+    let waveform: string | undefined;
     if (options.waveform !== undefined) {
-      const { width, height } = options.waveform
-      if (!Number.isSafeInteger(width) || width <= 0 || !Number.isSafeInteger(height) || height <= 0) {
-        return localRefusal('invalid-rendition', 'waveform dimensions must be safe positive integers')
+      const { width, height } = options.waveform;
+      if (
+        !Number.isSafeInteger(width) ||
+        width <= 0 ||
+        !Number.isSafeInteger(height) ||
+        height <= 0
+      ) {
+        return localRefusal(
+          "invalid-rendition",
+          "waveform dimensions must be safe positive integers",
+        );
       }
-      waveform = `${width}x${height}`
+      waveform = `${width}x${height}`;
     }
 
-    let window: string | undefined
+    let window: string | undefined;
     if (options.window !== undefined) {
-      const { start, duration } = options.window
-      if (!Number.isFinite(start) || start < 0 || !Number.isFinite(duration) || duration <= 0) {
-        return localRefusal('invalid-rendition', 'window start and duration must be finite, with start nonnegative and duration positive')
+      const { start, duration } = options.window;
+      if (
+        !Number.isFinite(start) ||
+        start < 0 ||
+        !Number.isFinite(duration) ||
+        duration <= 0
+      ) {
+        return localRefusal(
+          "invalid-rendition",
+          "window start and duration must be finite, with start nonnegative and duration positive",
+        );
       }
-      window = `${start},${duration}`
+      window = `${start},${duration}`;
     }
 
     return {
@@ -457,7 +584,7 @@ export class DinksterValuesClient {
       ...(waveform !== undefined ? { waveform } : {}),
       ...(window !== undefined ? { window } : {}),
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    }
+    };
   }
 
   private static selectorParams(
@@ -465,68 +592,102 @@ export class DinksterValuesClient {
     rendition?: string,
     options: NormalizedRenditionOptions = {},
   ): URLSearchParams {
-    const params = new URLSearchParams()
-    if (query.element !== undefined && query.element.length > 0) params.set('element', query.element.join(','))
-    if (rendition !== undefined) params.set('rendition', rendition)
-    if (options.batch !== undefined) params.set('batch', options.batch)
-    if (options.frame !== undefined) params.set('frame', options.frame)
-    if (options.thumbs !== undefined) params.set('thumbs', options.thumbs)
-    if (options.waveform !== undefined) params.set('waveform', options.waveform)
-    if (options.window !== undefined) params.set('window', options.window)
-    return params
+    const params = new URLSearchParams();
+    if (query.element !== undefined && query.element.length > 0)
+      params.set("element", query.element.join(","));
+    if (rendition !== undefined) params.set("rendition", rendition);
+    if (options.batch !== undefined) params.set("batch", options.batch);
+    if (options.frame !== undefined) params.set("frame", options.frame);
+    if (options.thumbs !== undefined) params.set("thumbs", options.thumbs);
+    if (options.waveform !== undefined)
+      params.set("waveform", options.waveform);
+    if (options.window !== undefined) params.set("window", options.window);
+    return params;
   }
 
   /** Client-side guard: element indices must be safe nonnegative integers. */
   private static badElement(query: ValueQuery): ValueRefusal | undefined {
-    if (query.element === undefined) return undefined
-    if (query.element.every((i) => Number.isSafeInteger(i) && i >= 0)) return undefined
+    if (query.element === undefined) return undefined;
+    if (query.element.every((i) => Number.isSafeInteger(i) && i >= 0))
+      return undefined;
     return {
       available: false,
-      reason: 'bad-element',
+      reason: "bad-element",
       status: 0,
-      error: `element indices must be safe nonnegative integers: ${query.element.join(',')}`,
-    }
+      error: `element indices must be safe nonnegative integers: ${query.element.join(",")}`,
+    };
   }
 
   /** Descriptor + declared renditions for one output (or element) of a completed job. */
-  async peek(query: ValueQuery, options: ValuePeekOptions = {}): Promise<ValuePeekResult> {
-    if (this.lifetime !== undefined) options = { ...options,
-      signal: options.signal === undefined ? this.lifetime : AbortSignal.any([this.lifetime, options.signal]) }
-    if (options.signal?.aborted === true) return aborted()
-    const bad = DinksterValuesClient.badElement(query)
-    if (bad) return bad
-    const queryUrl = this.url(query)
-    const sequence = ++this.peekSequence
-    const peekEpoch = this.peekEpoch
-    let res: Response
+  async peek(
+    query: ValueQuery,
+    options: ValuePeekOptions = {},
+  ): Promise<ValuePeekResult> {
+    if (this.lifetime !== undefined)
+      options = {
+        ...options,
+        signal:
+          options.signal === undefined
+            ? this.lifetime
+            : AbortSignal.any([this.lifetime, options.signal]),
+      };
+    if (options.signal?.aborted === true) return aborted();
+    const bad = DinksterValuesClient.badElement(query);
+    if (bad) return bad;
+    const queryUrl = this.url(query);
+    const sequence = ++this.peekSequence;
+    const peekEpoch = this.peekEpoch;
+    let res: Response;
     try {
-      res = await this.fetchFn(queryUrl, { cache: 'no-store', ...(options.signal === undefined ? {} : { signal: options.signal }) })
+      res = await this.fetchFn(queryUrl, {
+        cache: "no-store",
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      });
     } catch (error) {
-      return transportRefusal(error, options.signal)
+      return transportRefusal(error, options.signal);
     }
-    const decoded = await responseJson(res, options.signal)
-    if (!decoded.ok) return decoded.refusal
-    const body = decoded.body
-    if (!res.ok) return refusalOf(res.status, body)
-    const b = rec(body)
-    const descriptor = descriptorOf(b?.['descriptor'])
-    if (b?.['available'] !== true || descriptor === undefined) {
-      return { available: false, reason: 'malformed-response', status: res.status, error: 'unrecognized /api/values success payload' }
+    const decoded = await responseJson(res, options.signal);
+    if (!decoded.ok) return decoded.refusal;
+    const body = decoded.body;
+    if (!res.ok) return refusalOf(res.status, body);
+    const b = rec(body);
+    const descriptor = descriptorOf(b?.["descriptor"]);
+    if (b?.["available"] !== true || descriptor === undefined) {
+      return {
+        available: false,
+        reason: "malformed-response",
+        status: res.status,
+        error: "unrecognized /api/values success payload",
+      };
     }
-    const resultOffer = parseResultAssetOffer(b['resultOffer'])
-    if (Object.hasOwn(b, 'resultOffer') && (resultOffer === undefined ||
-      resultOffer.nodeId !== query.nodeId || resultOffer.outputId !== query.outputId)) {
-      return localRefusal('malformed-response', 'Value result offer does not identify the requested parent output')
+    const resultOffer = parseResultAssetOffer(b["resultOffer"]);
+    if (
+      Object.hasOwn(b, "resultOffer") &&
+      (resultOffer === undefined ||
+        resultOffer.nodeId !== query.nodeId ||
+        resultOffer.outputId !== query.outputId)
+    ) {
+      return localRefusal(
+        "malformed-response",
+        "Value result offer does not identify the requested parent output",
+      );
     }
-    const renditions = renditionsOf(b['renditions'])
-    const result: ValuePeekResult = { available: true, descriptor, renditions,
-      ...(resultOffer === undefined ? {} : { resultOffer }) }
-    if (signalAborted(options.signal)) return aborted()
-    const cacheKeys = new Map<string, string>()
+    const renditions = renditionsOf(b["renditions"]);
+    const result: ValuePeekResult = {
+      available: true,
+      descriptor,
+      renditions,
+      ...(resultOffer === undefined ? {} : { resultOffer }),
+    };
+    if (signalAborted(options.signal)) return aborted();
+    const cacheKeys = new Map<string, string>();
     for (const rendition of renditions) {
-      if (rendition.cacheKey !== undefined) cacheKeys.set(rendition.kind, rendition.cacheKey)
+      if (rendition.cacheKey !== undefined)
+        cacheKeys.set(rendition.kind, rendition.cacheKey);
     }
-    const defaultCacheKey = renditions.find((rendition) => rendition.default)?.cacheKey
+    const defaultCacheKey = renditions.find(
+      (rendition) => rendition.default,
+    )?.cacheKey;
     const identity: PeekIdentity = {
       identity: JSON.stringify([
         descriptor.fingerprint,
@@ -535,106 +696,150 @@ export class DinksterValuesClient {
       sequence,
       cacheKeys,
       ...(defaultCacheKey !== undefined ? { defaultCacheKey } : {}),
-    }
-    this.descriptorReaders.set(descriptor, { queryUrl, identity })
-    const announced = this.peekIdentity.get(queryUrl)
-    if (sequence < (announced?.sequence ?? 0)) return result
+    };
+    this.descriptorReaders.set(descriptor, { queryUrl, identity });
+    const announced = this.peekIdentity.get(queryUrl);
+    if (sequence < (announced?.sequence ?? 0)) return result;
     if (announced === undefined && peekEpoch !== this.peekEpoch) {
       // Lost ordering cannot justify an announcement or retaining bytes after success.
-      this.urlCacheKey.clear()
-      this.peekEpoch++
-      return result
+      this.urlCacheKey.clear();
+      this.peekEpoch++;
+      return result;
     }
-    this.peekIdentity.delete(queryUrl)
-    this.peekIdentity.set(queryUrl, identity)
+    this.peekIdentity.delete(queryUrl);
+    this.peekIdentity.set(queryUrl, identity);
     if (this.peekIdentity.size > RENDITION_CACHE_MAX * 4) {
-      this.peekIdentity.delete(this.peekIdentity.keys().next().value!)
+      this.peekIdentity.delete(this.peekIdentity.keys().next().value!);
       // Forget aliases too, so an evicted announcement cannot revive pre-peek bytes.
-      this.urlCacheKey.clear()
-      this.peekEpoch++
+      this.urlCacheKey.clear();
+      this.peekEpoch++;
     }
-    return result
+    return result;
   }
 
   /** Keep value reads bound to their descriptor and query identity. */
-  async read<T>(query: ValueQuery, descriptor: ValueDescriptor, consume: () => Promise<T>): Promise<T> {
-    this.lifetime?.throwIfAborted()
-    const reader = this.descriptorReaders.get(descriptor)
-    if (reader?.queryUrl !== this.url(query)) throw new Error('Read requires its value descriptor')
-    const value = await consume()
-    this.lifetime?.throwIfAborted()
-    return value
+  async read<T>(
+    query: ValueQuery,
+    descriptor: ValueDescriptor,
+    consume: () => Promise<T>,
+  ): Promise<T> {
+    this.lifetime?.throwIfAborted();
+    const reader = this.descriptorReaders.get(descriptor);
+    if (reader?.queryUrl !== this.url(query))
+      throw new Error("Read requires its value descriptor");
+    const value = await consume();
+    this.lifetime?.throwIfAborted();
+    return value;
   }
 
   /**
    * Raw rendition bytes. `kind` is a declared rendition kind or 'default'.
    * Completed reads are cached by normalized selectors and server identity.
    */
-  async rendition(query: ValueQuery, kind: string, options: RenditionOptions = {}): Promise<RenditionResult> {
-    if (this.lifetime !== undefined) options = { ...options,
-      signal: options.signal === undefined ? this.lifetime : AbortSignal.any([this.lifetime, options.signal]) }
-    if (options.signal?.aborted === true) return aborted()
-    return this.readRendition(query, kind, options)
+  async rendition(
+    query: ValueQuery,
+    kind: string,
+    options: RenditionOptions = {},
+  ): Promise<RenditionResult> {
+    if (this.lifetime !== undefined)
+      options = {
+        ...options,
+        signal:
+          options.signal === undefined
+            ? this.lifetime
+            : AbortSignal.any([this.lifetime, options.signal]),
+      };
+    if (options.signal?.aborted === true) return aborted();
+    return this.readRendition(query, kind, options);
   }
 
-  private async readRendition(query: ValueQuery, kind: string, options: RenditionOptions): Promise<RenditionResult> {
-    const bad = DinksterValuesClient.badElement(query)
-    if (bad) return bad
-    const normalized = DinksterValuesClient.renditionOptions(options)
-    if ('available' in normalized) return normalized
-    const queryUrl = this.url(query)
-    const captured = options.descriptor === undefined ? undefined : this.descriptorReaders.get(options.descriptor)
-    const announcement = captured?.queryUrl === queryUrl ? captured.identity : this.peekIdentity.get(queryUrl)
-    const announcedIdentity = announcement?.identity
-    const advertisedCacheKey = kind === 'default'
-      ? announcement?.defaultCacheKey
-      : announcement?.cacheKeys.get(kind)
-    const selector = advertisedCacheKey ?? kind
-    const peekEpoch = this.peekEpoch
-    const url = this.url(query, selector, normalized)
-    const requestKey = JSON.stringify([url, announcedIdentity, options.rendererVersion, peekEpoch])
-    const cachedKey = this.urlCacheKey.get(requestKey)
+  private async readRendition(
+    query: ValueQuery,
+    kind: string,
+    options: RenditionOptions,
+  ): Promise<RenditionResult> {
+    const bad = DinksterValuesClient.badElement(query);
+    if (bad) return bad;
+    const normalized = DinksterValuesClient.renditionOptions(options);
+    if ("available" in normalized) return normalized;
+    const queryUrl = this.url(query);
+    const captured =
+      options.descriptor === undefined
+        ? undefined
+        : this.descriptorReaders.get(options.descriptor);
+    const announcement =
+      captured?.queryUrl === queryUrl
+        ? captured.identity
+        : this.peekIdentity.get(queryUrl);
+    const announcedIdentity = announcement?.identity;
+    const advertisedCacheKey =
+      kind === "default"
+        ? announcement?.defaultCacheKey
+        : announcement?.cacheKeys.get(kind);
+    const selector = advertisedCacheKey ?? kind;
+    const peekEpoch = this.peekEpoch;
+    const url = this.url(query, selector, normalized);
+    const requestKey = JSON.stringify([
+      url,
+      announcedIdentity,
+      options.rendererVersion,
+      peekEpoch,
+    ]);
+    const cachedKey = this.urlCacheKey.get(requestKey);
     if (cachedKey !== undefined) {
-      const hit = this.renditionCache.get(cachedKey)
+      const hit = this.renditionCache.get(cachedKey);
       if (hit) {
-        this.renditionCache.delete(cachedKey)
-        this.renditionCache.set(cachedKey, hit)
-        return { available: true, ...hit }
+        this.renditionCache.delete(cachedKey);
+        this.renditionCache.set(cachedKey, hit);
+        return { available: true, ...hit };
       }
     }
-    let res: Response
+    let res: Response;
     try {
-      res = await this.fetchFn(url, normalized.signal === undefined ? undefined : { signal: normalized.signal })
+      res = await this.fetchFn(
+        url,
+        normalized.signal === undefined
+          ? undefined
+          : { signal: normalized.signal },
+      );
     } catch (error) {
-      return transportRefusal(error, normalized.signal)
+      return transportRefusal(error, normalized.signal);
     }
     if (!res.ok) {
-      const decoded = await responseJson(res, normalized.signal)
-      return decoded.ok ? refusalOf(res.status, decoded.body) : decoded.refusal
+      const decoded = await responseJson(res, normalized.signal);
+      return decoded.ok ? refusalOf(res.status, decoded.body) : decoded.refusal;
     }
-    let bytes: ArrayBuffer
+    let bytes: ArrayBuffer;
     try {
-      if (signalAborted(normalized.signal)) return aborted()
-      bytes = await res.arrayBuffer()
-      if (signalAborted(normalized.signal)) return aborted()
+      if (signalAborted(normalized.signal)) return aborted();
+      bytes = await res.arrayBuffer();
+      if (signalAborted(normalized.signal)) return aborted();
     } catch (error) {
-      return transportRefusal(error, normalized.signal)
+      return transportRefusal(error, normalized.signal);
     }
-    const mime = res.headers.get('Content-Type') ?? 'application/octet-stream'
-    const typeId = res.headers.get('X-Dinkster-Type-Id') ?? undefined
-    const fingerprint = res.headers.get('X-Dinkster-Fingerprint') ?? ''
-    const reportedKind = res.headers.get('X-Dinkster-Rendition') ?? undefined
-    const servedKind = reportedKind ?? kind
-    const etag = res.headers.get('ETag') ?? undefined
-    const colorTransform = res.headers.get('X-Dinkster-Color-Transform') ?? undefined
-    const sourceTransfer = res.headers.get('X-Dinkster-Source-Transfer') ?? undefined
-    const previewColorSpace = res.headers.get('X-Dinkster-Preview-Color-Space') ?? undefined
-    const waveform = res.headers.get('X-Dinkster-Waveform') ?? undefined
-    const frameIndex = res.headers.get('X-Dinkster-Frame-Index')
-    const frameTime = res.headers.get('X-Dinkster-Frame-Time')
-    const framePosition = frameIndex !== null && frameTime !== null &&
-      Number.isSafeInteger(Number(frameIndex)) && Number(frameIndex) >= 0 && Number.isFinite(Number(frameTime))
-      ? { frameIndex: Number(frameIndex), frameTime: Number(frameTime) } : {}
+    const mime = res.headers.get("Content-Type") ?? "application/octet-stream";
+    const typeId = res.headers.get("X-Dinkster-Type-Id") ?? undefined;
+    const fingerprint = res.headers.get("X-Dinkster-Fingerprint") ?? "";
+    const reportedKind = res.headers.get("X-Dinkster-Rendition") ?? undefined;
+    const servedKind = reportedKind ?? kind;
+    const etag = res.headers.get("ETag") ?? undefined;
+    const colorTransform =
+      res.headers.get("X-Dinkster-Color-Transform") ?? undefined;
+    const sourceTransfer =
+      res.headers.get("X-Dinkster-Source-Transfer") ?? undefined;
+    const previewColorSpace =
+      res.headers.get("X-Dinkster-Preview-Color-Space") ?? undefined;
+    const waveform = res.headers.get("X-Dinkster-Waveform") ?? undefined;
+    const frameIndex = res.headers.get("X-Dinkster-Frame-Index");
+    const frameTime = res.headers.get("X-Dinkster-Frame-Time");
+    const framePosition =
+      frameIndex !== null &&
+      frameTime !== null &&
+      Number.isSafeInteger(Number(frameIndex)) &&
+      Number(frameIndex) >= 0 &&
+      Number.isFinite(Number(frameTime))
+        ? { frameIndex: Number(frameIndex), frameTime: Number(frameTime) }
+        : {};
     const result: CachedRendition = {
       bytes,
       mime,
@@ -648,27 +853,39 @@ export class DinksterValuesClient {
       ...(previewColorSpace !== undefined ? { previewColorSpace } : {}),
       ...(waveform !== undefined ? { waveform } : {}),
       ...framePosition,
-    }
-    const identity = etag ?? advertisedCacheKey ??
-      (fingerprint === '' ? undefined : JSON.stringify([fingerprint, servedKind]))
-    if (identity !== undefined && bytes.byteLength <= RENDITION_CACHE_BYTES &&
-      peekEpoch === this.peekEpoch && announcedIdentity === this.peekIdentity.get(queryUrl)?.identity) {
-      const entryKey = JSON.stringify([requestKey, identity])
-      this.renditionCache.delete(entryKey)
-      this.renditionCache.set(entryKey, result)
-      let retainedBytes = 0
-      for (const entry of this.renditionCache.values()) retainedBytes += entry.bytes.byteLength
-      while (this.renditionCache.size > RENDITION_CACHE_MAX || retainedBytes > RENDITION_CACHE_BYTES) {
-        const oldest = this.renditionCache.keys().next().value as string
-        retainedBytes -= this.renditionCache.get(oldest)!.bytes.byteLength
-        this.renditionCache.delete(oldest)
+    };
+    const identity =
+      etag ??
+      advertisedCacheKey ??
+      (fingerprint === ""
+        ? undefined
+        : JSON.stringify([fingerprint, servedKind]));
+    if (
+      identity !== undefined &&
+      bytes.byteLength <= RENDITION_CACHE_BYTES &&
+      peekEpoch === this.peekEpoch &&
+      announcedIdentity === this.peekIdentity.get(queryUrl)?.identity
+    ) {
+      const entryKey = JSON.stringify([requestKey, identity]);
+      this.renditionCache.delete(entryKey);
+      this.renditionCache.set(entryKey, result);
+      let retainedBytes = 0;
+      for (const entry of this.renditionCache.values())
+        retainedBytes += entry.bytes.byteLength;
+      while (
+        this.renditionCache.size > RENDITION_CACHE_MAX ||
+        retainedBytes > RENDITION_CACHE_BYTES
+      ) {
+        const oldest = this.renditionCache.keys().next().value as string;
+        retainedBytes -= this.renditionCache.get(oldest)!.bytes.byteLength;
+        this.renditionCache.delete(oldest);
       }
-      this.urlCacheKey.set(requestKey, entryKey)
+      this.urlCacheKey.set(requestKey, entryKey);
       while (this.urlCacheKey.size > RENDITION_CACHE_MAX * 4) {
-        const oldest = this.urlCacheKey.keys().next().value as string
-        this.urlCacheKey.delete(oldest)
+        const oldest = this.urlCacheKey.keys().next().value as string;
+        this.urlCacheKey.delete(oldest);
       }
     }
-    return { available: true, ...result }
+    return { available: true, ...result };
   }
 }

@@ -15,9 +15,7 @@
           "id": "image",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           },
           "required": true
         },
@@ -26,9 +24,7 @@
           "id": "strength",
           "type": {
             "kind": "concrete",
-            "types": [
-              "FLOAT"
-            ]
+            "types": ["FLOAT"]
           },
           "required": false
         },
@@ -37,9 +33,7 @@
           "id": "mode",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           },
           "required": false
         },
@@ -48,9 +42,7 @@
           "id": "label",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           },
           "required": false
         },
@@ -59,9 +51,7 @@
           "id": "enabled",
           "type": {
             "kind": "concrete",
-            "types": [
-              "BOOLEAN"
-            ]
+            "types": ["BOOLEAN"]
           },
           "required": false
         },
@@ -72,9 +62,7 @@
             "kind": "list",
             "element": {
               "kind": "concrete",
-              "types": [
-                "STRING"
-              ]
+              "types": ["STRING"]
             }
           },
           "required": false
@@ -84,9 +72,7 @@
           "id": "result",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           }
         },
         {
@@ -94,9 +80,7 @@
           "id": "mask",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           }
         }
       ]
@@ -116,9 +100,7 @@
           "id": "picture",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           },
           "required": true
         },
@@ -127,9 +109,7 @@
           "id": "intensity",
           "type": {
             "kind": "concrete",
-            "types": [
-              "FLOAT"
-            ]
+            "types": ["FLOAT"]
           },
           "required": false,
           "widget": {
@@ -142,9 +122,7 @@
           "id": "quality",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           },
           "required": false
         },
@@ -153,9 +131,7 @@
           "id": "caption",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           },
           "required": false
         },
@@ -166,9 +142,7 @@
             "kind": "list",
             "element": {
               "kind": "concrete",
-              "types": [
-                "STRING"
-              ]
+              "types": ["STRING"]
             }
           },
           "required": false
@@ -178,9 +152,7 @@
           "id": "output",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           }
         },
         {
@@ -188,9 +160,7 @@
           "id": "alpha",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           }
         }
       ],
@@ -322,9 +292,7 @@
           "id": "source",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           },
           "required": true
         },
@@ -333,9 +301,7 @@
           "id": "amount",
           "type": {
             "kind": "concrete",
-            "types": [
-              "FLOAT"
-            ]
+            "types": ["FLOAT"]
           },
           "required": false
         },
@@ -344,9 +310,7 @@
           "id": "out",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           }
         }
       ]
@@ -366,9 +330,7 @@
           "id": "inputcount",
           "type": {
             "kind": "concrete",
-            "types": [
-              "INT"
-            ]
+            "types": ["INT"]
           },
           "required": true,
           "default": 2
@@ -378,9 +340,7 @@
           "id": "item_1",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           },
           "required": true
         },
@@ -389,9 +349,7 @@
           "id": "item_2",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           },
           "required": false
         },
@@ -400,9 +358,7 @@
           "id": "item_3",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           },
           "required": false
         },
@@ -411,9 +367,7 @@
           "id": "item_4",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           },
           "required": false
         },
@@ -422,9 +376,7 @@
           "id": "extra",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           },
           "required": false
         },
@@ -433,9 +385,7 @@
           "id": "result",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           }
         }
       ]
@@ -458,9 +408,7 @@
             "id": "item",
             "type": {
               "kind": "concrete",
-              "types": [
-                "STRING"
-              ]
+              "types": ["STRING"]
             },
             "required": true
           },
@@ -480,9 +428,7 @@
           "id": "output",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           }
         }
       ],
@@ -492,10 +438,7 @@
           "cases": [
             {
               "to": "fixture.indexed-modern",
-              "discardInputs": [
-                "inputcount",
-                "extra"
-              ],
+              "discardInputs": ["inputcount", "extra"],
               "discardInputRanges": [
                 {
                   "prefix": "item_",
@@ -521,9 +464,7 @@
                     "input": "extra"
                   },
                   "text": "The extra wire is not kept.",
-                  "inputs": [
-                    "extra"
-                  ]
+                  "inputs": ["extra"]
                 }
               ],
               "inputFamilies": {
