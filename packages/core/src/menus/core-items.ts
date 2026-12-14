@@ -889,12 +889,13 @@ const lineToggle: MenuContribution = {
     const target = ctx.target
     const line = target.kind === 'line' ? target : target.kind === 'widget' ? target.line : undefined
     if (line === undefined || !('nodeId' in target)) return []
+    const folded = ctx.doc.view.graphs[ctx.graphId]?.nodes[target.nodeId]?.lines?.[line.key]?.folded ?? true
     return [{
       id: 'core.line.toggle',
-      label: line.folded ? 'Unfold line' : 'Fold line',
+      label: folded ? 'Unfold line' : 'Fold line',
       action: { kind: 'command', invocation: {
         command: 'view.setLineFolded',
-        params: { graphId: ctx.graphId, nodeId: target.nodeId, lineKey: line.key, folded: !line.folded },
+        params: { graphId: ctx.graphId, nodeId: target.nodeId, lineKey: line.key, folded: !folded },
       } },
     }]
   },
@@ -907,15 +908,21 @@ const sectionToggle: MenuContribution = {
   resolve(ctx) {
     if (ctx.target.kind !== 'section') return []
     const t = ctx.target
+    const stored = ctx.doc.view.graphs[ctx.graphId]?.nodes[t.nodeId]?.sections?.[t.sectionId]?.collapsed
+    const node = ctx.doc.graphs[ctx.graphId]?.nodes[t.nodeId]
+    const schema = stored === undefined && node !== undefined ? ctx.resolve?.(node.type) : undefined
+    const section = schema === undefined ? undefined : elaborateInterface(schema, node!).items
+      .find(item => item.kind === 'section' && item.spec.id === t.sectionId)
+    const collapsed = stored ?? (schema === undefined ? t.collapsed : section?.kind === 'section' && section.spec.collapsedByDefault === true)
     return [
       {
         id: 'core.section.toggle',
-        label: t.collapsed ? 'Expand section' : 'Collapse section',
+        label: collapsed ? 'Expand section' : 'Collapse section',
         action: {
           kind: 'command',
           invocation: {
             command: 'view.setSectionCollapsed',
-            params: { graphId: ctx.graphId, nodeId: t.nodeId, sectionId: t.sectionId, collapsed: !t.collapsed },
+            params: { graphId: ctx.graphId, nodeId: t.nodeId, sectionId: t.sectionId, collapsed: !collapsed },
           },
         },
       },
