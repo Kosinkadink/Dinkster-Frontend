@@ -556,7 +556,7 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
     const y = Math.max(top, Math.min(row.y, bottom - filterHeight))
     const layout = canvasListLayout({ x: row.x, y, width, height: filterHeight },
       { x: left, y: top, width: right - left, height: bottom - top }, height(), { width: 0, height: 0 }, 1)
-    const next = { x: menu.x, y, width, rowScale,
+    const next = { x: menu.x, y: layout.rowTop, width, rowScale,
       listPlace: layout.listPlace, listMaxHeight: layout.listMaxHeight ?? height() }
     setPosition((previous) => Object.keys(next).every((key) => previous[key as keyof typeof next] === next[key as keyof typeof next]) ? previous : next)
   }

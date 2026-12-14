@@ -642,3 +642,27 @@ it('renders an editor registered at runtime for a new widget type', () => {
   expect(root.querySelector('[data-testid="runtime-widget-editor"]')?.textContent).toBe('Editing Timeline')
   unmount()
 })
+
+it('opens numeric popovers with exact stored text and preserves it on an unchanged commit', async () => {
+  const registry = createWidgetRegistry()
+  const app = { widgetRegistryForTab: () => registry, backendsTick: createSignal(0) } as unknown as AppState
+  for (const [initial, text] of [[0, '0'], [25, '25'], [0.5019607843137255, '0.5019607843137255'], [0.35000000000000003, '0.35000000000000003']] as const) {
+    let value: unknown = initial
+    let closed = false
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <WidgetEditor app={app} ed={{
+      tab: {} as Tab, graphId: 'g0', label: 'Amount',
+      target: { kind: 'local', commit: (next) => { value = next }, cancel: () => {} },
+      spec: { widgetType: 'FLOAT', options: { special: [{ value: 0, label: 'off' }] }, default: 0 },
+      multiline: false, initial,
+      rect: { x: 0, y: 0, width: 260, height: 24 },
+    }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => { closed = true }} />, root)
+    try {
+      const input = root.querySelector<HTMLInputElement>('input')!
+      expect(input.value).toBe(text)
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      await vi.waitFor(() => expect(closed).toBe(true))
+      expect(value).toBe(initial)
+    } finally { dispose(); root.remove() }
+  }
+})

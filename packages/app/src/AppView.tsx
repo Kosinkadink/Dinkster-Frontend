@@ -75,7 +75,7 @@ import { Icon } from './Icon.js'
 import { ProductButton, ProductCheckbox, ProductTextArea, ProductTextInput } from './ProductControls.js'
 import { ProductButton as SharedProductButton, ProductFieldError, ProductIcon, ProductTextArea as SharedProductTextArea, ProductScrollbar } from '@dinkster/ui'
 import { CancelExecutionButton } from './CancelExecutionButton.js'
-import { ProductNumberInput } from './ProductNumberInput.js'
+import { ProductNumberInput } from '@dinkster/ui'
 import { ProductSelect, type ProductSelectOption } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductFieldMessage, ProductNotice } from './ProductForm.js'
@@ -94,6 +94,7 @@ import {
   createPreviewLoader,
   deriveNodePreviewSurface,
   validateBrowserMediaRendition,
+  watchInputPreviewAvailability,
   type NodePreviewSurface,
 } from './node-previews.js'
 import { parseAppViewText } from './app-view-text.js'
@@ -391,7 +392,7 @@ export function ExposedParameterInput(props: {
         }} onRevert={() => props.onError(undefined)} onDraftActive={props.onDraftActive} />
     </Match>
     <Match when={spec().widgetType === 'INT' || spec().widgetType === 'FLOAT'}>
-      <ProductNumberInput class="app-view-control" testId="app-view-number"
+      <ProductNumberInput ref={(element) => element.classList.add('app-view-control')} testId="app-view-number"
         inputMode={spec().widgetType === 'INT' ? 'numeric' : 'decimal'} integer={spec().widgetType === 'INT'}
         ariaLabelledBy={props.labelId} value={numberValue()} min={numberAttr(spec(), 'min')} max={numberAttr(spec(), 'max')}
         step={numberAttr(spec(), 'step') ?? (spec().widgetType === 'INT' ? 1 : 'any')}
@@ -428,6 +429,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   let commitOwner = 0
   createEffect(() => { activeTabId(); commitOwner++ })
   const backendsTick = useSignal(props.app.backendsTick)
+  const comparisonCompilesChanged = useSignal(props.app.comparisonCompilesChanged)
   const tabTargets = useSignal(props.app.tabTargets)
   const extensionsTick = useSignal(props.app.extensions.changed)
   const settingsTick = useSignal(props.app.settings.changed)
@@ -478,6 +480,18 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     validateMediaRendition: validateBrowserMediaRendition,
   })
   onCleanup(() => previewLoader.dispose?.())
+
+  const previewConnection = createMemo(() => {
+    backendsTick(); tabTargets()
+    const tab = activeTab()
+    if (tab === undefined) return
+    const backend = props.app.backendForTab(tab)
+    return backend.protocol === 'dinkster' ? backend.connection : undefined
+  })
+  createEffect(() => {
+    const connection = previewConnection()
+    if (connection !== undefined) onCleanup(watchInputPreviewAvailability(previewLoader, connection))
+  })
 
   const frozen = (): boolean => isReadOnlyTab(activeTab())
 
@@ -650,12 +664,13 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     executions()
     previewTick()
     backendsTick()
+    comparisonCompilesChanged()
     const tab = activeTab()
     if (tab === undefined) return []
     const boundExec = props.app.executionForTab(tab)
     const live = isReadOnlyTab(tab) || boundExec?.artifact === undefined
       ? undefined
-      : props.app.compileTabCached(tab)
+      : props.app.previewComparisonCompile(tab)
     const liveArtifact = live?.ok ? live.artifact : undefined
     const retained = !isReadOnlyTab(tab) && boundExec !== undefined && props.app.overlayModeForTab(tab) === 'latest'
       ? retainProvenExecution(boundExec, props.app.executionList(), liveArtifact, [], registry()?.resolve)
@@ -2555,6 +2570,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         </div>
         <div class="app-view-actions">
           <SharedProductButton
+            data-toggle=""
             data-testid="app-view-arrange-toggle"
             aria-pressed={arrange()}
             disabled={frozen() || !activeTab()}
@@ -2588,6 +2604,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           <div class="app-layout-breakpoint-toggle" role="group" aria-label={message('appView.breakpoint.label')}>
             <ProductButton size="compact"
               type="button"
+              data-toggle=""
               data-testid="app-layout-breakpoint-desktop"
               aria-pressed={arrangeBreakpoint() === 'desktop'}
               onPointerDown={preservePortalDraftFocus}
@@ -2595,6 +2612,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             >{message('appView.breakpoint.desktop')}</ProductButton>
             <ProductButton size="compact"
               type="button"
+              data-toggle=""
               data-testid="app-layout-breakpoint-mobile"
               aria-pressed={arrangeBreakpoint() === 'mobile'}
               onPointerDown={preservePortalDraftFocus}

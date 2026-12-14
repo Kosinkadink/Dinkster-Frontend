@@ -646,9 +646,9 @@ test('backend add error and Resources rows at desktop and compact widths', async
     await page.setViewportSize({ width, height })
     await openDock(page, 'backends-sidebar-toggle')
     const backends = page.getByTestId('backends-panel')
-    await expect(page.getByRole('heading', { name: 'Backends', exact: true })).toBeVisible()
-    await expect(backends).toHaveAccessibleName('Backends')
-    if (!await backends.getByTestId('backend-url-input').isVisible()) await backends.getByRole('button', { name: 'Add backend', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Machines', exact: true })).toBeVisible()
+    await expect(backends).toHaveAccessibleName('Machines')
+    if (!await backends.getByTestId('backend-url-input').isVisible()) await backends.getByRole('button', { name: 'Add machine', exact: true }).click()
     await backends.getByTestId('backend-url-input').fill('http://127.0.0.1:1')
     await backends.getByTestId('backend-add').click()
     await expect(backends.locator('#backend-add-error')).toHaveText('Nothing answered at this address.')
@@ -797,7 +797,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
       } else if (name === 'storage') {
         await expect(state).toHaveText('No folders used by this project.')
       } else {
-        await expect(state).toHaveText(name === 'resources' ? 'Engine not connected Retry' : `Could not load ${name} Retry`)
+        await expect(state).toHaveText(name === 'resources' ? 'Engine not connected Retry' : `Could not load ${name}. Retry`)
         await expect(state.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
       }
       await page.mouse.move(width / 2, height / 2)
@@ -862,7 +862,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
     if (state === 'loading') await expect(presentation.getByRole('status')).toContainText('Loading workflows')
     if (state === 'error') {
       const error = presentation.getByRole('alert')
-      await expect(error).toHaveText('Could not load workflows Retry')
+      await expect(error).toHaveText('Could not load workflows. Retry')
       await expect(error.getByTestId('collection-retry')).toBeEnabled()
     }
     if (state === 'empty') {
@@ -905,7 +905,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await openRail(page, 'Runs')
   await chooseRunScope(page, 'all')
   const runs = page.getByTestId('runs-panel')
-  await expect(runs.getByRole('alert')).toHaveText('Could not load runs Retry')
+  await expect(runs.getByRole('alert')).toHaveText('Could not load runs. Retry')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await page.screenshot({ path: testInfo.outputPath(`runs-read-failed-${width}.png`), animations: 'disabled' })
@@ -917,7 +917,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await openDock(page, 'assets-toggle')
   await page.locator('[data-testid=asset-kind][data-kind=models]').click()
   const models = page.getByTestId('asset-models')
-  await expect(models.getByRole('alert')).toHaveText('Could not read models Retry')
+  await expect(models.getByRole('alert')).toHaveText('Could not read models. Retry')
   await page.screenshot({ path: testInfo.outputPath('models-read-failed.png'), animations: 'disabled' })
   await page.unroute('**/collection-visual/api/models/settings?*')
   await models.getByRole('button', { name: 'Retry', exact: true }).click()
@@ -1140,6 +1140,10 @@ test('A reopened workflow draws from the kept node definitions until the real on
   await expect(rename).toBeFocused()
   await expect(rename).toHaveValue('Retained draft')
   const localTab = await page.evaluateHandle(() => window.__dinksterTest!.app.activeTab()!)
+  await page.waitForFunction(() => {
+    const host = window as unknown as { releaseRenamePromotion?: () => void }
+    return typeof host.releaseRenamePromotion === 'function'
+  })
   await page.evaluate(() => {
     const host = window as unknown as { releaseRenamePromotion: () => void }
     host.releaseRenamePromotion()
@@ -1340,7 +1344,7 @@ test('Storage settings distinguish accounting policy and permission failures', a
   await page.getByTestId('settings-button').click()
   await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('link', { name: 'Storage', exact: true }).click()
   const panel = page.getByTestId('library-storage-settings')
-  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes Retry')
+  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes. Retry')
   await page.screenshot({ path: testInfo.outputPath('storage-first-failure.png') })
   state = 'ready'
   await panel.getByRole('button', { name: 'Retry', exact: true }).click()
@@ -1398,7 +1402,7 @@ test('Storage settings distinguish accounting policy and permission failures', a
   await screenshot(page, 'storage-unavailable-900')
   state = 'failed'
   await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
-  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes Retry')
+  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes. Retry')
   await expect(panel.getByText('The limit could not be read.', { exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('storage-refresh-failure.png') })
   state = 'forbidden'
@@ -1635,7 +1639,7 @@ test('Templates page presents loading error retry and empty search states', asyn
   await expect.poll(() => release !== undefined).toBe(true)
   mode = 'error'
   release?.()
-  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates Retry')
+  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates. Retry')
   await expect(gallery).not.toContainText('GET /api/templates')
   await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
   await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
@@ -1653,7 +1657,7 @@ test('Templates page presents loading error retry and empty search states', asyn
     const connection = app.backends.get().find((backend) => backend.baseUrl === '/gallery-visual')!.connection as unknown as { ingest(event: { type: string }): void }
     connection.ingest({ type: 'mounts_changed' })
   })
-  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates Retry')
+  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates. Retry')
   await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('templates-refresh-failure.png') })
   mode = 'empty'
@@ -1722,6 +1726,11 @@ test('Templates page presents loading error retry and empty search states', asyn
     await page.setViewportSize({ width, height })
     await content.evaluate(element => { element.scrollTop = 0 })
     await expect(bar).toBeVisible()
+    const rail = (await bar.boundingBox())!
+    for (const surface of await content.locator('.dinkster-template-picture, .dinkster-template-box').all()) {
+      const bounds = (await surface.boundingBox())!
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(rail.x)
+    }
     await expect(use).toBeInViewport()
     const action = (await use.boundingBox())!
     await page.screenshot({ path: testInfo.outputPath(`templates-overflow-top-${width}.png`), animations: 'disabled' })
@@ -1946,7 +1955,7 @@ test('Backend destinations stay reachable when the connection notice and actions
     }))
     if (width < 1440) {
       expect(actions.y).toBeGreaterThanOrEqual(message.y + message.height)
-      expect(actions.x + actions.width).toBeCloseTo(line.x + line.width, 0)
+      expect(actions.x).toBeCloseTo(line.x, 0)
     } else {
       expect(actions.y).toBeLessThan(message.y + message.height)
       expect(actions.x).toBeGreaterThanOrEqual(message.x + message.width)
@@ -2009,7 +2018,7 @@ test('Saved connection rows retain actions, credential editing and connection fa
         expect(bounds!.x).toBeGreaterThanOrEqual(area!.x)
         expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(area!.x + area!.width)
       }
-      const selectedAddress = await row.locator('code.backend-address').evaluate((address) => {
+      const selectedAddress = await row.locator('.dinkster-facts code').evaluate((address) => {
         const selection = window.getSelection()!
         const range = document.createRange()
         range.selectNodeContents(address)
@@ -2041,7 +2050,7 @@ test('Saved connection rows retain actions, credential editing and connection fa
   await expect(fixture.getByRole('alert')).toContainText('Studio render server')
   await expect(row.getByTestId('profile-connect')).toBeEnabled()
   await capture('failed')
-  await fixture.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await fixture.getByRole('button', { name: 'Add machine', exact: true }).click()
   await fixture.getByTestId('backend-url-input').fill('file:///invalid-server')
   await fixture.getByTestId('backend-add').click()
   await expect(fixture.locator('#backend-add-error')).toHaveText('Enter an address that starts with http:// or https://, with no user name or password in it.')

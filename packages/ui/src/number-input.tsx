@@ -2,7 +2,6 @@ import { Show, createEffect, createSignal, on, onCleanup, type JSX } from 'solid
 import { MAX_INTEGER_WIDGET_VALUE, MIN_INTEGER_WIDGET_VALUE, numericStepPrecision } from '@dinkster/core'
 import Minus from 'lucide-solid/icons/minus'
 import Plus from 'lucide-solid/icons/plus'
-import { Icon } from './Icon.js'
 
 type NumberValue = number | string | undefined
 
@@ -14,7 +13,7 @@ export function ProductNumberInput(props: {
   readonly integer?: boolean
   readonly inputMode?: 'decimal' | 'numeric'
   readonly id?: string
-  readonly class?: string
+  readonly ref?: (element: HTMLSpanElement) => void
   readonly unit?: string | undefined
   readonly testId?: string
   readonly ariaLabel?: string
@@ -226,7 +225,7 @@ export function ProductNumberInput(props: {
     : valid(raw()) ? Number(raw()) : undefined
 
   return (
-    <span class={`product-number${props.class ? ` ${props.class}` : ''}`}>
+    <span ref={props.ref} class="product-number">
       <input
         id={props.id}
         class="product-number-field"
@@ -264,8 +263,8 @@ export function ProductNumberInput(props: {
       />
       <Show when={props.unit}><span class="product-number-unit">{props.unit}</span></Show>
       <span class="product-number-steppers">
-        <button type="button" tabindex="-1" aria-label="Decrease value" disabled={props.disabled || pending()} onPointerDown={(event) => event.preventDefault()} onClick={() => step(-1)}><Icon icon={Minus} /></button>
-        <button type="button" tabindex="-1" aria-label="Increase value" disabled={props.disabled || pending()} onPointerDown={(event) => event.preventDefault()} onClick={() => step(1)}><Icon icon={Plus} /></button>
+        <button type="button" tabindex="-1" aria-label="Decrease value" disabled={props.disabled || pending()} onPointerDown={(event) => event.preventDefault()} onClick={() => step(-1)}><Minus aria-hidden="true" size="1em" stroke-width={2} /></button>
+        <button type="button" tabindex="-1" aria-label="Increase value" disabled={props.disabled || pending()} onPointerDown={(event) => event.preventDefault()} onClick={() => step(1)}><Plus aria-hidden="true" size="1em" stroke-width={2} /></button>
       </span>
     </span>
   )

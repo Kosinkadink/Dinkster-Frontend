@@ -46,6 +46,9 @@ async function pinPoint(
 
 /** Page coordinates of a reroute dot's center (assumes identity viewport). */
 async function reroutePoint(page: Page, rerouteId: string): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((rerouteId) =>
+    window.__dinksterTest!.renderer!.getScene().reroutes.some((dot) => dot.id === rerouteId),
+  rerouteId)
   return page.evaluate((rerouteId) => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()
@@ -58,6 +61,8 @@ async function reroutePoint(page: Page, rerouteId: string): Promise<{ x: number;
 
 /** Page coordinates of a scene link's midpoint (assumes identity viewport). */
 async function linkMidpoint(page: Page, linkId: string): Promise<{ x: number; y: number }> {
+  await expect.poll(() => page.evaluate((id) => window.__dinksterTest!.renderer!.getScene().links
+    .some((link) => link.id === id), linkId)).toBe(true)
   return page.evaluate((linkId) => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()
@@ -156,6 +161,10 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('clicking a link midpoint inserts ONE reroute there; undo restores the direct link', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   // The startup doc: n0 -> l2 -> n1 with no reroutes.
   const before = await rootGraph(page)
   expect(Object.keys(before.reroutes)).toHaveLength(0)
@@ -200,6 +209,10 @@ test('clicking a link midpoint inserts ONE reroute there; undo restores the dire
 })
 
 test('double-clicking a link midpoint leaves the menu open until an explicit choice', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   const before = await rootGraph(page)
   await page.mouse.dblclick(...xy(await linkMidpoint(page, 'l2')))
 

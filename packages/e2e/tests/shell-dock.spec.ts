@@ -300,7 +300,7 @@ test('left bar uses square icon-only actions and each toggle activates or closes
   await expect(dock).toHaveAttribute('data-active-panel', 'backends')
   await expect(page.getByTestId('backends-panel')).toBeVisible()
   await expect(page.getByTestId('library-overlay')).not.toBeVisible()
-  await expect(zone.getByRole('heading', { name: 'Backends', exact: true })).toBeVisible()
+  await expect(zone.getByRole('heading', { name: 'Machines', exact: true })).toBeVisible()
   await expect(page.getByTestId('library-overlay')).toHaveCount(1)
 
   // Status opens Backends idempotently; its sidebar toggle closes the zone.
@@ -471,7 +471,7 @@ test('a panel floated and docked back finishes loading and keeps reacting', asyn
   await page.getByTestId('library-toggle').click()
   await page.getByTestId('assets-toggle').click()
   await search.fill('amber')
-  await expect(docked.getByTestId('collection-search-clear')).toBeVisible()
+  await expect(docked.getByRole('button', { name: 'Clear search assets', exact: true })).toBeVisible()
   await expect(docked.getByRole('option', { name: /amber\.png/ })).toBeVisible()
 })
 
@@ -910,7 +910,7 @@ test('Back returns the left panel to Backends after Storage opens from a backend
   await page.getByTestId('backends-sidebar-toggle').click()
   await page.getByTestId('backends-panel').getByRole('button', { name: 'Storage' }).first().click()
   await expect(page.getByTestId('storage-panel')).toBeVisible()
-  await expect(page.getByTestId('navigation-back')).toHaveAccessibleName('Back to Backends')
+  await expect(page.getByTestId('navigation-back')).toHaveAccessibleName('Back to Machines')
   await expect(page.getByTestId('navigation-forward')).toBeDisabled()
 
   await page.getByTestId('navigation-back').click()

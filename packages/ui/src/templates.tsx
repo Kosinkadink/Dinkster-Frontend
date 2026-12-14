@@ -9,7 +9,6 @@ import {
 import Check from 'lucide-solid/icons/check'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import Download from 'lucide-solid/icons/download'
-import Search from 'lucide-solid/icons/search'
 import { ProductIcon, ProductButton, ProductSearchInput } from './controls.js'
 import { ProductPageAnswer, ProductPageLoad } from './page-load-content.js'
 import type { createPageLoad } from './page-load.js'
@@ -270,7 +269,7 @@ export function ProductTemplatesPage<T>(props: {
           when={templates().length > 0}
           fallback={
             props.error ?? <Show when={!props.load?.page.error()}>
-              {typeof props.empty === 'string' ? <ProductPanelMessage message={props.empty} /> : props.empty}
+              {typeof props.empty === 'string' ? <ProductPanelMessage tone="empty" message={props.empty} /> : props.empty}
             </Show>
           }
         >
@@ -349,7 +348,6 @@ export function ProductTemplatesPage<T>(props: {
         <div class="dinkster-templates-main">
           <div class="dinkster-templates-bar">
             <span class="dinkster-templates-search">
-              <ProductIcon icon={Search} />
               <ProductSearchInput
                 clearLabel={props.clearSearchLabel}
                 aria-label={props.searchLabel}

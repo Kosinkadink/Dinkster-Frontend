@@ -190,7 +190,7 @@ test('glsl mirrors paint GPU image estimates gated by execution.mirrorPreviews',
     }
   })
   await page.screenshot({ path: testInfo.outputPath('image-estimate-promotion.png'), animations: 'disabled' })
-  expect(publications.length).toBeGreaterThan(0)
+  expect(await previewOf('adjust')).toEqual({ state: 'estimate', width: 2, height: 2 })
   for (const preview of publications) expect(preview).toEqual({ state: 'estimate', width: 2, height: 2 })
 
   // The estimate's pixels are the shader's output: 8-bit inversion of the

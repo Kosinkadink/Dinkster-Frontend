@@ -52,6 +52,7 @@ export function createMessageLayout(target: () => HTMLElement, availableWidth?: 
         delete element.dataset.messageRow
         delete element.dataset.actionsBelow
         delete element.dataset.messageWrapped
+        delete element.dataset.messageOneLine
       }
       const parentStyle = getComputedStyle(parent)
       const style = getComputedStyle(element)
@@ -80,6 +81,7 @@ export function createMessageLayout(target: () => HTMLElement, availableWidth?: 
       const headingText = heading ? textLines(heading) : undefined
       const headingLines = headingText?.lines ?? 0
       const { lines, words, brokenWord } = textLines(copy, heading)
+      const oneLine = textLines(copy).lines === 1
       const below = lines > rules.messages.layout.maximumMessageLinesBesideActions
         || headingLines > rules.messages.layout.maximumHeadingLinesBesideActions
         || lines > 1 && words === lines
@@ -93,6 +95,7 @@ export function createMessageLayout(target: () => HTMLElement, availableWidth?: 
         if (disposed) return
         element.dataset.actionsBelow = String(below)
         element.dataset.messageWrapped = String(lines > 1 || headingLines > 1)
+        element.dataset.messageOneLine = String(oneLine)
         if (changed) { changed = false; schedule() }
       }
     }

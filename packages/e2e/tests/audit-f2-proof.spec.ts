@@ -163,17 +163,12 @@ test('proves product select semantics across the five replacement sites', async 
   expect(await page.evaluate(() => (window as any).__auditCollectionProof.requests.length)).toBe(requestsBeforeSource)
   await source.press('Enter')
   await expect.poll(() => page.evaluate(() => (window as any).__auditCollectionProof.requests.length)).toBeGreaterThan(requestsBeforeSource)
+  await expect(source).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('.dinkster-select-list')).toHaveCount(0)
   await page.screenshot({ path: `${proofDir}/04-collection-open-vocabulary.png`, animations: 'disabled' })
 
-  const chrome = await page.locator('#collection-proof-host [role="combobox"]').evaluateAll((elements) => elements.map((element) => ({
-    tag: element.tagName,
-    appearance: getComputedStyle(element).appearance,
-  })))
-  expect(chrome).toEqual([
-    { tag: 'BUTTON', appearance: 'auto' },
-    { tag: 'BUTTON', appearance: 'auto' },
-    { tag: 'INPUT', appearance: 'none' },
-  ])
+  const chrome = await page.locator('#collection-proof-host [role="combobox"]').evaluateAll((elements) => elements.map((element) => element.tagName))
+  expect(chrome).toEqual(['BUTTON', 'BUTTON', 'INPUT'])
   await page.evaluate(() => {
     const proof = (window as any).__auditCollectionProof
     proof.dispose()

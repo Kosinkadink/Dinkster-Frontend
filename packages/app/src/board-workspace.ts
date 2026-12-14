@@ -387,7 +387,7 @@ export class BoardWorkspace {
 
   private async saveEntry(entry: BoardEntry): Promise<void> {
     const connection = this.options.mediaConnection(entry.baseUrl)
-    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    if (!connection) throw new Error('This Board\'s machine is unavailable')
     const current = () => !this.disposed && this.entries.get().includes(entry) && this.options.mediaConnection(entry.baseUrl) === connection
     if (!current()) throw new Error('Board changed before saving')
     const snapshot = entry.session.doc
@@ -413,7 +413,7 @@ export class BoardWorkspace {
   /** Resolve saved bytes on their owning project connection before opening a Board. */
   async openSaved(recordId: string, baseUrl: string, stillWanted: () => boolean = () => true): Promise<BoardEntry> {
     const connection = this.options.mediaConnection(baseUrl)
-    if (this.disposed || !connection) throw new Error('This Board\'s backend is unavailable')
+    if (this.disposed || !connection) throw new Error('This Board\'s machine is unavailable')
     const key = JSON.stringify([baseUrl, recordId])
     const token = {}
     this.opening.set(key, token)
@@ -421,17 +421,17 @@ export class BoardWorkspace {
     const current = () => !this.disposed && stillWanted() && this.opening.get(key) === token && this.options.mediaConnection(baseUrl) === connection
     try {
       const record = await connection.getLibraryRecord(recordId, 'local')
-      if (!current()) throw new Error('Board backend changed while opening')
+      if (!current()) throw new Error('Board machine changed while opening')
       if (!record || record.mediaType !== BOARD_MEDIA_TYPE) throw new Error('Saved Board is unavailable')
       const text = await connection.fetchAssetText(record.digest)
-      if (!current()) throw new Error('Board backend changed while opening')
+      if (!current()) throw new Error('Board machine changed while opening')
       if (text === undefined) throw new Error('Saved Board bytes are unavailable')
       const loaded = loadBoard(JSON.parse(text) as unknown)
       if (!loaded.document) throw new Error(loaded.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
       if ((this.cancellations.get(loaded.document.lineage) ?? 0) > epoch) throw new Error('Board was closed while opening')
       const existing = this.entries.get().find((entry) => entry.id === loaded.document!.lineage)
       if (existing) {
-        if (existing.baseUrl !== baseUrl) throw new Error('This Board is already open on another backend')
+        if (existing.baseUrl !== baseUrl) throw new Error('This Board is already open on another machine')
         const link = this.saved.get(existing.id)
         if (link?.connection !== connection || link.record.id !== record.id)
           throw new Error('Another Board with this document identity is already open; close it before opening this record')
@@ -448,9 +448,9 @@ export class BoardWorkspace {
 
   async create(baseUrl: string): Promise<BoardEntry> {
     const connection = this.options.mediaConnection(baseUrl)
-    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    if (!connection) throw new Error('This Board\'s machine is unavailable')
     const records = await savedDocumentNames(connection, BOARD_MEDIA_TYPE)
-    if (this.options.mediaConnection(baseUrl) !== connection) throw new Error('Board backend changed')
+    if (this.options.mediaConnection(baseUrl) !== connection) throw new Error('Board machine changed')
     const document = emptyBoard()
     const unavailable = [...records.map((record) => record.name), ...this.entries.get().map((entry) => entry.title)]
     const authority = this.nameAuthority
@@ -458,7 +458,7 @@ export class BoardWorkspace {
       claim: { id: document.lineage, title: 'Untitled board', allocate: true, unavailable } })
       : lowestFreeName('Untitled board', unavailable)
     try {
-      if (this.options.mediaConnection(baseUrl) !== connection || this.nameAuthority !== authority) throw new Error('Board backend changed')
+      if (this.options.mediaConnection(baseUrl) !== connection || this.nameAuthority !== authority) throw new Error('Board machine changed')
       return this.open(document, title, baseUrl)
     } catch (error) {
       await authority?.boardNames({ entries: [], removals: [document.lineage] })
@@ -468,7 +468,7 @@ export class BoardWorkspace {
 
   private async assertNameAvailable(entry: BoardEntry, title: string): Promise<void> {
     const connection = this.options.mediaConnection(entry.baseUrl)
-    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    if (!connection) throw new Error('This Board\'s machine is unavailable')
     const records = await savedDocumentNames(connection, BOARD_MEDIA_TYPE)
     const link = this.saved.get(entry.id)
     if (records.some((record) => record.name === title &&
@@ -541,7 +541,7 @@ export class BoardWorkspace {
     const item = entry.session.doc.items[itemId]
     if (!item || !('asset' in item)) throw new Error('The selected result is no longer on this Board')
     const connection = this.options.mediaConnection(entry.baseUrl)
-    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    if (!connection) throw new Error('This Board\'s machine is unavailable')
     const current = () => !this.disposed && stillWanted() && this.entries.get().includes(entry) &&
       entry.session.doc.items[itemId] === item && this.options.mediaConnection(entry.baseUrl) === connection
     const assertCurrent = () => { if (!current()) throw new Error('Board changed while resolving the selected result') }
@@ -575,7 +575,7 @@ export class BoardWorkspace {
   ): Promise<boolean> {
     const entry = this.mediaEntry(id)
     const connection = this.options.mediaConnection(entry.baseUrl)
-    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    if (!connection) throw new Error('This Board\'s machine is unavailable')
     const current = () => !this.disposed && stillWanted() && this.entries.get().includes(entry) &&
       this.options.mediaConnection(entry.baseUrl) === connection
     const loaded = await this.cardSource(connection, kind, source, current)
@@ -599,11 +599,11 @@ export class BoardWorkspace {
   ): Promise<string> {
     const entry = this.mediaEntry(id)
     if (source.project !== this.options.project || source.baseUrl !== entry.baseUrl)
-      throw new Error('Cards must come from this Board\'s project and backend')
+      throw new Error('Cards must come from this Board\'s project and machine')
     const selection = structuredClone(source)
     const location = { ...point }
     const connection = this.options.mediaConnection(entry.baseUrl)
-    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    if (!connection) throw new Error('This Board\'s machine is unavailable')
     const origin = continuation === undefined ? undefined : entry.session.doc.items[continuation.itemId]
     const asset = continuation === undefined ? undefined : structuredClone(continuation.asset)
     if (continuation && (!origin || !('asset' in origin) || origin.asset.digest !== asset?.digest))
@@ -721,7 +721,7 @@ export class BoardWorkspace {
     const card = entry.session.doc.items[cardId]
     if (!card || (card.kind !== 'workflow' && card.kind !== 'blueprint')) throw new Error('Card is no longer on this Board')
     const connection = this.options.mediaConnection(entry.baseUrl)
-    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    if (!connection) throw new Error('This Board\'s machine is unavailable')
     const current = () => {
       const latest = entry.session.doc.items[cardId]
       return !this.disposed && stillWanted() && this.entries.get().includes(entry) &&
@@ -778,13 +778,13 @@ export class BoardWorkspace {
   }, point: { readonly x: number; readonly y: number }): Promise<readonly string[]> {
     const entry = this.mediaEntry(id)
     if (source.project !== this.options.project || source.baseUrl !== entry.baseUrl)
-      throw new Error('Media must come from this Board\'s project and backend')
+      throw new Error('Media must come from this Board\'s project and machine')
     const run = source.run === undefined ? undefined : structuredClone(source.run)
     if (run && Object.hasOwn(entry.session.doc.runs ?? {}, run.job)) return []
     const assets = structuredClone(source.assets)
     const items = run && assets.length === 0 ? [] : this.mediaItems(entry, assets, point)
     const connection = this.options.mediaConnection(entry.baseUrl)
-    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    if (!connection) throw new Error('This Board\'s machine is unavailable')
     const abort = new AbortController()
     this.importing.set(abort, id)
     try {
@@ -896,7 +896,7 @@ export class BoardWorkspace {
     })
     if (batch.length === 0) throw new Error('No media to import')
     const connection = this.options.mediaConnection(entry.baseUrl)
-    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    if (!connection) throw new Error('This Board\'s machine is unavailable')
     const target = { ...destination }
     const location = { ...point }
     const abort = new AbortController()
@@ -1010,7 +1010,7 @@ export class BoardWorkspace {
   async join(sessionId: string, stillWanted: () => boolean = () => true): Promise<BoardEntry> {
     if (this.disposed) throw new Error('Board workspace is closed')
     const baseUrl = this.options.backend()
-    if (baseUrl === undefined) throw new Error('No Dinkster backend connected')
+    if (baseUrl === undefined) throw new Error('No Dinkster machine connected')
     const existing = this.entries.get().find((entry) =>
       entry.baseUrl === baseUrl && entry.shared?.descriptor.sessionId === sessionId)
     if (existing) return existing

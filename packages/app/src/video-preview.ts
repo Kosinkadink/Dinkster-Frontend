@@ -1,6 +1,8 @@
 import type { NodePreview } from '@dinkster/canvas'
 import type { DinksterValuesClient, RenditionOptions, RenditionResult } from '@dinkster/client'
+import { RequestFailure, requestFetch } from '@dinkster/client'
 import type { NodeViewState } from '@dinkster/core'
+import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js'
 import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
 
 export type VideoPreferences = NonNullable<NodeViewState['video']>
@@ -10,6 +12,7 @@ export interface VideoPlaybackState {
   current?: {
     readonly index: number
     readonly position: number
+    readonly frame?: number
     readonly playing: boolean
     readonly level: number
     readonly preferences: VideoPreferences
@@ -30,8 +33,444 @@ export class VideoPlaybackMemory {
   }
 }
 
+export interface VideoTransportSource {
+  readonly src: string
+  readonly fallbackSrc?: string
+  readonly sourceBox: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  readonly sourceFps: number
+  readonly fps: number
+  readonly inspection?: VideoInspection
+  /** Logical incoming frame -> original file frame. Absent means identity. */
+  readonly frames?: readonly number[]
+}
+
+export interface VideoPlayableSource {
+  readonly src: string
+  /** Pixels in this playable file, which may already contain the crop. */
+  readonly sourceBox: VideoTransportSource['sourceBox']
+}
+
+export interface VideoTransportPicture {
+  readonly image: HTMLVideoElement | HTMLImageElement
+  readonly sourceBox: VideoTransportSource['sourceBox']
+  readonly revision: number
+}
+
+export interface VideoTransport {
+  readonly picture: Accessor<VideoTransportPicture | undefined>
+  readonly frame: Accessor<number>
+  readonly position: Accessor<number>
+  readonly playing: Accessor<boolean>
+  readonly volume: Accessor<number>
+  readonly muted: Accessor<boolean>
+  readonly loop: Accessor<boolean>
+  readonly ready: Accessor<boolean>
+  readonly pending: Accessor<boolean>
+  readonly atFirst: Accessor<boolean>
+  readonly atLast: Accessor<boolean>
+  readonly rangeFrameCount: Accessor<number | undefined>
+  readonly error: Accessor<unknown>
+  play(): Promise<void>
+  pause(): void
+  seek(frame: number): void
+  seekTime(time: number): void
+  step(delta: number): void
+  setVolume(level: number): void
+  setMuted(muted: boolean): void
+  setLoop(loop: boolean): void
+}
+
+/** A mounted picture's native video; only its caller-owned playback snapshot survives cleanup. */
+export function createVideoTransport(options: {
+  readonly source: Accessor<VideoTransportSource | undefined>
+  readonly playback: Accessor<VideoPlaybackState | undefined>
+  /** Incoming frame indexes or seconds, start inclusive and end exclusive. */
+  readonly range?: Accessor<{ readonly start: number; readonly end: number; readonly unit?: 'frames' | 'seconds' } | undefined>
+  readonly autoplay?: Accessor<boolean>
+  /** Full incoming timeline and matching audio, before this editor's local kept interval. */
+  readonly resolvePlayback?: (source: VideoTransportSource, signal: AbortSignal) => Promise<VideoPlayableSource>
+}): VideoTransport {
+  const source = createMemo(options.source), playback = createMemo(options.playback)
+  const [picture, setPicture] = createSignal<VideoTransportPicture>()
+  const [frame, setFrame] = createSignal(0), [playing, setPlaying] = createSignal(false)
+  const [position, setPosition] = createSignal(0)
+  const [pending, setPending] = createSignal(false)
+  const [atFirst, setAtFirst] = createSignal(true), [atLast, setAtLast] = createSignal(false)
+  const [rangeFrameCount, setRangeFrameCount] = createSignal<number>()
+  const [volume, setVolume] = createSignal(1), [muted, setMuted] = createSignal(true), [loop, setLoop] = createSignal(true)
+  const [ready, setReady] = createSignal(false), [error, setError] = createSignal<unknown>()
+  let video: HTMLVideoElement | undefined
+  let controls: { volume(value: number): void; muted(value: boolean): void; loop(value: boolean): void } | undefined
+  let remember = () => {}, seek = (_frame: number) => {}, pause = () => {}, applyRange = () => {}
+  let inspect: (selector: number | `${number}s`, delta?: number) => Promise<void> = async () => {}
+  let step = (_delta: number) => {}, seekTime = (_time: number) => {}
+  let play: () => Promise<void> = async () => { throw new Error('No video source') }
+  createEffect(on([source, playback], ([source, playback]) => {
+    setPicture(undefined); setReady(false); setPending(false); setError(undefined); setPlaying(false)
+    setRangeFrameCount(undefined)
+    if (source === undefined) return
+    const element = document.createElement('video')
+    video = element
+    const controller = new AbortController(), saved = playback?.current
+    let preferences = { ...DEFAULT_VIDEO_PREFERENCES, ...saved?.preferences }
+    let level = saved?.level ?? 1, wanted = saved?.playing ?? options.autoplay?.() ?? false, intent = 0
+    setVolume(level); setMuted(preferences.muted); setLoop(preferences.loop)
+    let playable: VideoPlayableSource | undefined, resolving: Promise<void> | undefined
+    let inspected: { index: number; time: number; image: HTMLImageElement } | undefined
+    let inspectionRequest: AbortController | undefined, inspectionUrl: string | undefined, positionRequest: AbortController | undefined
+    let timedRange: { start: number; last: number; end: number; firstIndex: number; lastIndex: number } | undefined
+    let boundsKey = '', boundsReady: Promise<void> | undefined
+    let rangeFailed = false
+    let retryInspection: (() => void) | undefined
+    const frameTimes = new Map<number | `${number}s`, Promise<{ index: number; time: number }>>()
+    let loading = true, closed = false, initialized = false, revision = 0, request: number | undefined, fallback: string | undefined
+    let boundaryTimer: ReturnType<typeof setTimeout> | undefined
+    const clearBoundary = () => { clearTimeout(boundaryTimer); boundaryTimer = undefined }
+    const readFrame = async (options: RenditionOptions) => {
+      const result = await source.inspection!.request('frame', options)
+      if (!result.available && result.reason === 'http-error')
+        throw new RequestFailure('GET', source.src, result.status)
+      return result
+    }
+    setFrame(saved?.frame ?? Math.max(0, Math.floor((saved?.position ?? 0) * source.fps)))
+    setPosition(saved?.position ?? 0)
+    const rate = () => playable === undefined ? source.sourceFps : source.fps
+    const bounds = () => {
+      if (timedRange) return { start: timedRange.firstIndex, end: timedRange.lastIndex + 1 }
+      const inspection = source.inspection
+      const count = (inspection?.frameCountKind === 'exact' ? inspection.frameCount : undefined) ?? source.frames?.length
+        ?? (inspection?.canSelectFrame ? Infinity : Number.isFinite(element.duration) ? Math.floor(element.duration * rate())
+          : element.ended ? Math.ceil(element.currentTime * rate()) : Infinity)
+      const range = options.range?.()
+      const scale = range?.unit === 'seconds' ? source.fps : 1
+      return { start: Math.max(0, Math.min(count, (range?.start ?? 0) * scale)),
+        end: Math.max(0, Math.min(count, range === undefined ? count : range.end * scale)) }
+    }
+    const clamp = (value: number) => {
+      const { start, end } = bounds()
+      return Math.max(start, Math.min(Math.max(start, end - 1), Math.floor(value)))
+    }
+    // A rounded-down boundary can decode the previous frame; seek inside its span.
+    const time = (at: number) => inspected?.index === at ? inspected.time
+      : timedRange && at === bounds().start ? timedRange.start
+      : timedRange && at === bounds().end - 1 ? timedRange.last
+      : ((playable === undefined ? source.frames?.[at] ?? at : at) + 0.5) / rate()
+    remember = () => {
+      if (playback !== undefined) playback.current = { index: saved?.index ?? 0, position: position(),
+        ...(source.inspection?.canSelectFrame && inspected === undefined ? {} : { frame: frame() }),
+        playing: wanted, level, preferences: { ...preferences } }
+    }
+    const paint = () => {
+      if (element.readyState < 2 || loading || closed) return
+      setPicture(inspected === undefined
+        ? { image: element, sourceBox: playable?.sourceBox ?? source.sourceBox, revision: ++revision }
+        : { image: inspected.image, sourceBox: { x: 0, y: 0, width: inspected.image.naturalWidth, height: inspected.image.naturalHeight }, revision: ++revision })
+    }
+    seek = (value) => {
+      const at = clamp(value)
+      setFrame(at)
+      setAtFirst(at <= bounds().start); setAtLast(at >= bounds().end - 1)
+      setPosition(source.inspection?.canSelectFrame ? time(at) : at / source.fps)
+      if (element.readyState >= 1) element.currentTime = time(at)
+      remember()
+    }
+    pause = () => { intent++; wanted = false; clearBoundary(); positionRequest?.abort(); element.pause(); setPlaying(false); remember() }
+    inspect = async (selector, delta = 0) => {
+      const inspection = source.inspection
+      if (!inspection?.canSelectFrame) {
+        seek(typeof selector === 'number' ? selector : Number(selector.slice(0, -1)) * source.fps)
+        return
+      }
+      pause()
+      inspectionRequest?.abort()
+      const pending = new AbortController()
+      inspectionRequest = pending
+      setPending(true)
+      let url: string | undefined
+      try {
+        await boundsReady
+        if (pending.signal.aborted || closed || rangeFailed) return
+        let result = await readFrame({ frame: selector, signal: pending.signal })
+        if (pending.signal.aborted || closed) return
+        if (result.available && result.frameIndex !== undefined) {
+          const at = clamp(result.frameIndex + delta)
+          if (at !== result.frameIndex) result = await readFrame({ frame: at, signal: pending.signal })
+        }
+        if (pending.signal.aborted || closed) return
+        if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
+          throw new Error('Video frame timing unavailable')
+        }
+        url = URL.createObjectURL(new Blob([result.bytes], { type: result.mime }))
+        const image = new Image()
+        image.src = url
+        await image.decode()
+        if (pending.signal.aborted || closed) return
+        inspected = { index: result.frameIndex, time: result.frameTime, image }
+        if (inspectionUrl) URL.revokeObjectURL(inspectionUrl)
+        inspectionUrl = url; url = undefined
+        retryInspection = undefined
+        setError(undefined)
+        setReady(source.frames === undefined || playable !== undefined)
+        seek(result.frameIndex); paint()
+      } catch (cause) {
+        if (!pending.signal.aborted && !closed) {
+          retryInspection = () => { boundsKey = ''; applyRange(); void inspect(selector, delta) }
+          inspectionFailed(cause)
+        }
+      } finally {
+        if (url) URL.revokeObjectURL(url)
+        if (inspectionRequest === pending && !closed) setPending(false)
+      }
+    }
+    step = (delta) => {
+      if (source.inspection?.canSelectFrame && inspected === undefined && (playable !== undefined || source.frames === undefined)) {
+        void inspect(`${element.currentTime}s`, delta)
+      } else void inspect(clamp(frame() + delta))
+    }
+    seekTime = (time) => { pause(); void inspect(`${time}s`) }
+    applyRange = () => {
+      const inspection = source.inspection
+      if (!inspection?.canSelectFrame) {
+        const { start, end } = bounds()
+        if (end <= start) pause()
+        if (frame() < start || frame() >= end) seek(frame())
+        return
+      }
+      const range = options.range?.(), duration = inspection.duration ?? element.duration
+      if (!Number.isFinite(duration)) return
+      const count = inspection.frameCountKind === 'exact' ? inspection.frameCount : undefined
+      const seconds = range?.unit === 'seconds'
+      const start = Math.max(0, Math.min(seconds ? duration : count ?? Infinity, range?.start ?? 0))
+      const end = Math.max(start, Math.min(seconds ? duration : count ?? Infinity, range?.end ?? (seconds ? duration : count ?? Infinity)))
+      const key = `${seconds}:${start}:${end}:${duration}`
+      if (key === boundsKey) return
+      const changed = boundsKey !== '', at = inspected?.index
+      const position = element.currentTime
+      if (changed) { pause(); inspectionRequest?.abort(); positionRequest?.abort() }
+      const rangeIntent = intent
+      boundsKey = key
+      rangeFailed = false
+      timedRange = undefined
+      setRangeFrameCount(undefined)
+      const frameTime = (selector: number | `${number}s`): Promise<{ index: number; time: number }> => {
+        let time = frameTimes.get(selector)
+        if (!time) {
+          time = readFrame({ frame: selector, signal: controller.signal }).then((result) => {
+            if (!result.available || result.frameTime === undefined || result.frameIndex === undefined) throw new Error('Video range timing unavailable')
+            return { index: result.frameIndex, time: result.frameTime }
+          }).catch((cause) => {
+            frameTimes.delete(selector)
+            throw cause
+          })
+          frameTimes.set(selector, time)
+        }
+        return time
+      }
+      const upper = seconds ? end : duration
+      const decodedLast = count === undefined ? frameTime(`${Math.max(0, duration - 1e-6)}s`) : undefined
+      const first = seconds ? frameTime(`${start}s`).then((first) => first.time < start ? frameTime(first.index + 1) : first) : decodedLast
+        ? decodedLast.then((last) => frameTime(Math.min(start, last.index))) : frameTime(start)
+      const last = seconds ? frameTime(`${Math.max(start, upper - 1e-6)}s`) : decodedLast
+        ? decodedLast.then((last) => frameTime(Math.min(Math.max(start, end - 1), last.index))) : frameTime(Math.max(start, end - 1))
+      const finish = seconds || end === count ? Promise.resolve(upper) : decodedLast
+        ? decodedLast.then((last) => end > last.index ? duration : frameTime(end).then((frame) => frame.time))
+        : frameTime(end).then((frame) => frame.time)
+      boundsReady = Promise.all([first, last, finish]).then(([lower, last, upper]) => {
+        if (closed || key !== boundsKey) return
+        if (lower.time >= upper || lower.index > last.index) throw new Error('Video range contains no frames')
+        timedRange = { start: lower.time, last: last.time, end: upper, firstIndex: lower.index, lastIndex: last.index }
+        setRangeFrameCount(last.index - lower.index + 1)
+        if (changed && rangeIntent === intent) void inspect(at === undefined ? `${position}s` : at)
+      }).catch((cause) => {
+        if (!closed && key === boundsKey) {
+          rangeFailed = true
+          retryInspection = () => { boundsKey = ''; applyRange(); void inspect(at ?? `${position}s`) }
+          inspectionFailed(cause)
+        }
+      })
+    }
+    const sync = (timestamp = element.currentTime) => {
+      if (closed || loading || element.seeking || inspected !== undefined || source.inspection?.canSelectFrame && timedRange === undefined) return
+      if (playable !== undefined || source.frames === undefined) {
+        // Media timestamps round to microseconds; a frame boundary must not seek back to itself.
+        const at = Math.floor((timestamp + 1e-6) * rate()), { start, end } = bounds()
+        if ((timedRange ? timestamp >= timedRange.end - 1e-6 : at >= end) || element.ended) {
+          if (preferences.loop && wanted && end > start) {
+            seek(start)
+            if (element.paused) void play().catch(() => {})
+          }
+          else { seek(Math.max(start, end - 1)); pause() }
+        } else if (timedRange ? timestamp < timedRange.start - 1e-6 : at < start) seek(start)
+        else {
+          if (!timedRange) setFrame(at)
+          setPosition(timestamp)
+          setAtFirst(timedRange ? timestamp <= timedRange.start : at <= start)
+          setAtLast(timedRange ? timestamp >= timedRange.last : at >= end - 1)
+        }
+      }
+      setPlaying(!element.paused)
+      remember()
+    }
+    const scheduleBoundary = () => {
+      clearBoundary()
+      if (closed || loading || element.paused || element.seeking || timedRange === undefined) return
+      // Sparse video frames and timeupdate events can both arrive after the audio crosses the kept end.
+      boundaryTimer = setTimeout(() => {
+        boundaryTimer = undefined
+        sync()
+        scheduleBoundary()
+      }, Math.max(1, (timedRange.end - element.currentTime) / element.playbackRate * 1000))
+    }
+    const present: VideoFrameRequestCallback = (_now, metadata) => {
+      // A decoded frame can reach the compositor before the playback clock reaches its timestamp.
+      sync(metadata.mediaTime)
+      if (!element.seeking) paint()
+      if (!closed) request = element.requestVideoFrameCallback?.(present)
+    }
+    const configure = () => {
+      element.volume = level; element.muted = preferences.muted
+      // Native looping would include the frames outside the kept interval.
+      element.loop = false
+      element.playbackRate = playable === undefined ? source.fps / source.sourceFps : 1
+    }
+    const failed = (cause: unknown) => { if (!closed) { setError(cause); pause(); setReady(false) } }
+    const inspectionFailed = (cause: unknown) => {
+      // An unanswered frame read says nothing about the pixels already shown.
+      if (cause instanceof RequestFailure && (cause.status === undefined || cause.status >= 500)) return
+      failed(cause)
+    }
+    const stopRefresh = source.inspection?.onRefresh?.(() => {
+      if (closed || !retryInspection) return
+      const retry = retryInspection
+      retryInspection = undefined
+      retry()
+    })
+    const start = async () => {
+      if (!wanted || loading || closed) return
+      try { await element.play() } catch (cause) { failed(cause); throw cause }
+    }
+    play = async () => {
+      intent++
+      wanted = true
+      inspectionRequest?.abort()
+      setPending(false)
+      if (source.frames !== undefined && playable === undefined) {
+        if (options.resolvePlayback === undefined) {
+          const cause = new Error('Mapped video needs a playable rendition with matching audio')
+          failed(cause); throw cause
+        }
+        resolving ??= options.resolvePlayback(source, controller.signal).then((result) => {
+          if (closed) return
+          playable = result; loading = true; setReady(false); setPicture(undefined)
+          element.pause(); element.src = result.src; configure(); element.load()
+        }).catch((cause) => { resolving = undefined; failed(cause); throw cause })
+        await resolving
+      }
+      if (closed) return
+      if (loading && error() !== undefined) throw error()
+      const { start: lower, end } = bounds()
+      if (end <= lower) { pause(); return }
+      setError(undefined); applyRange(); remember()
+      await boundsReady
+      if (closed || error() !== undefined) return
+      if (inspected !== undefined) {
+        element.currentTime = Math.max(timedRange?.start ?? 0, inspected.time)
+        inspected = undefined
+        paint()
+      }
+      await start()
+    }
+    element.crossOrigin = 'anonymous'; element.preload = 'auto'; configure()
+    element.onloadedmetadata = () => {
+      if (playable !== undefined) {
+        const count = source.frames?.length
+        const box = playable.sourceBox
+        // MP4 duration is quantized to milliseconds; a missing frame is not a complete timeline.
+        if (count !== undefined && (!Number.isFinite(element.duration)
+          || Math.abs(element.duration - count / source.fps) > Math.min(0.001, 0.25 / source.fps))) {
+          failed(new Error('Video rendition does not cover the incoming timeline')); return
+        }
+        if (![box.x, box.y, box.width, box.height].every(Number.isFinite) || box.x < 0 || box.y < 0
+          || box.width <= 0 || box.height <= 0 || box.x + box.width > element.videoWidth || box.y + box.height > element.videoHeight) {
+          failed(new Error('Video rendition picture is outside its returned pixels')); return
+        }
+      }
+      loading = false; seek(frame())
+      applyRange()
+      setReady(source.frames === undefined || playable !== undefined)
+      if (!initialized && source.inspection?.canSelectFrame) {
+        initialized = true
+        const resume = wanted
+        const opening = inspect(saved?.frame ?? `${saved?.position ?? 0}s`), openedAt = intent
+        void opening.then(() => { if (resume && openedAt === intent && !closed) void play().catch(() => {}) })
+        return
+      }
+      if (wanted) void play().catch(() => {})
+    }
+    element.onloadeddata = paint
+    element.onseeked = () => { sync(); paint(); scheduleBoundary() }
+    element.ontimeupdate = () => {
+      sync()
+      scheduleBoundary()
+      const inspection = source.inspection
+      if (options.range?.()?.unit !== 'frames' || !inspection?.canSelectFrame || inspected !== undefined || element.paused || element.seeking
+        || positionRequest && !positionRequest.signal.aborted) return
+      const pending = new AbortController()
+      positionRequest = pending
+      void inspection.request('frame', { frame: `${element.currentTime}s`, signal: pending.signal }).then((result) => {
+        if (!closed && !pending.signal.aborted && inspected === undefined && result.available && result.frameIndex !== undefined) setFrame(result.frameIndex)
+      }).catch(() => {}).finally(() => { if (positionRequest === pending) positionRequest = undefined })
+    }
+    element.onplay = () => { setPlaying(true); remember(); scheduleBoundary() }
+    element.onpause = () => { clearBoundary(); if (!loading && !element.ended) wanted = false; setPlaying(false); remember() }
+    element.onended = () => sync()
+    element.onerror = () => {
+      if (source.fallbackSrc === undefined || fallback !== undefined || playable !== undefined) { failed(element.error); return }
+      fallback = ''
+      void fetch(source.fallbackSrc, { signal: controller.signal }).then(async (response) => {
+        if (!response.ok) throw new Error('Video rendition unavailable')
+        const blob = await response.blob()
+        if (closed || playable !== undefined) return
+        fallback = URL.createObjectURL(blob); loading = true; element.src = fallback; element.load()
+      }).catch((cause) => { if (playable === undefined) failed(cause) })
+    }
+    request = element.requestVideoFrameCallback?.(present)
+    element.src = source.src
+    element.load()
+    const volume = (value: number) => {
+      if (value > 0) level = Math.max(0, Math.min(1, value))
+      preferences = { ...preferences, muted: value <= 0 }
+      setVolume(level); setMuted(preferences.muted); configure(); remember()
+    }
+    controls = { volume, muted: (muted) => { preferences = { ...preferences, muted }; setMuted(muted); configure(); remember() },
+      loop: (loop) => { preferences = { ...preferences, loop }; setLoop(loop); remember() } }
+    onCleanup(() => {
+      remember(); closed = true; controller.abort()
+      stopRefresh?.()
+      clearBoundary()
+      inspectionRequest?.abort()
+      positionRequest?.abort()
+      if (inspectionUrl) URL.revokeObjectURL(inspectionUrl)
+      if (request !== undefined) element.cancelVideoFrameCallback?.(request)
+      element.onloadedmetadata = null; element.onloadeddata = null; element.onseeked = null
+      element.ontimeupdate = null; element.onplay = null; element.onpause = null; element.onended = null; element.onerror = null
+      element.pause(); element.removeAttribute('src'); element.load()
+      if (fallback) URL.revokeObjectURL(fallback)
+      video = undefined
+      seek = () => {}; pause = () => {}; applyRange = () => {}; remember = () => {}
+      inspect = async () => {}; step = () => {}; seekTime = () => {}
+      controls = undefined
+    })
+  }))
+  createEffect(on(() => options.range?.(), () => applyRange()))
+  return { picture, frame, position, playing, volume, muted, loop, ready, pending, atFirst, atLast, rangeFrameCount, error, play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
+    pause: () => pause(), seek: (frame) => { void inspect(frame) }, seekTime: (time) => seekTime(time), step: (delta) => step(delta), setVolume: (level) => controls?.volume(level),
+    setMuted: (muted) => controls?.muted(muted), setLoop: (loop) => controls?.loop(loop) }
+}
+
 type PeekMedia = Awaited<ReturnType<typeof fetchPeekRendition>>
 export interface VideoInspection {
+  readonly container?: string
   readonly duration?: number
   readonly fps?: number
   /** The original video's size, before any preview rendition scaled it. */
@@ -44,6 +483,10 @@ export interface VideoInspection {
   readonly canSelectFrame: boolean
   readonly thumbnailCount?: number
   readonly notice?: string
+  /** A healthy connection or changed file availability can answer a failed read. */
+  readonly onRefresh?: (listener: () => void) => () => void
+  /** Saved originals are independent of whether an item's browser rendition plays. */
+  download?(index: number): NodePreview['download']
   request(kind: 'frame' | 'thumbs', options: RenditionOptions): Promise<RenditionResult>
   select(index: number, signal?: AbortSignal): Promise<PeekMedia & { readonly inspection: VideoInspection }>
   /** The first frame of video `index` as a still picture, for a strip of the videos in a list. */
@@ -57,19 +500,37 @@ export const videoInspectionOf = (preview: NodePreview): VideoInspection | undef
 const positive = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 
-/** A saved file's engine facts, as an inspection that steps the video element at the file's frame rate. */
+/** Saved-file inspection uses the engine's decoded frame positions when available. */
 export function fileVideoInspection(
   facts: Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> | undefined,
+  source?: { readonly url: string; readonly fetch?: (url: string, options?: RequestInit) => Promise<Response>;
+    readonly onRefresh?: (listener: () => void) => () => void },
 ): VideoInspection | undefined {
   const fps = facts?.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
-  if (fps === undefined) return undefined
+  if (fps === undefined && source === undefined) return undefined
   return {
-    fps,
+    ...(fps === undefined ? {} : { fps }),
     ...(facts?.duration === undefined ? {} : { duration: facts.duration }),
     ...(facts?.width === undefined || facts.height === undefined ? {} : { width: facts.width, height: facts.height }),
     ...(facts?.frames === undefined ? {} : { frameCount: facts.frames, frameCountKind: 'exact' }),
-    index: 0, count: 1, canSelectFrame: false,
-    request: async () => ({ available: false, status: 406, reason: 'unadvertised-rendition', error: 'A saved file has no frame pictures' }),
+    index: 0, count: 1, canSelectFrame: source !== undefined,
+    ...(source?.onRefresh === undefined ? {} : { onRefresh: source.onRefresh }),
+    request: async (kind, options) => {
+      if (kind !== 'frame' || source === undefined) return {
+        available: false, status: 406, reason: 'unadvertised-rendition', error: 'This saved-file rendition is not available',
+      }
+      const url = `${source.url}${source.url.includes('?') ? '&' : '?'}frame=${encodeURIComponent(options.frame ?? 0)}`
+      const response = await requestFetch(source.fetch ?? fetch)(url, options.signal === undefined ? undefined : { signal: options.signal })
+      if (!response.ok) return { available: false, status: response.status, reason: 'http-error', error: 'Video frame unavailable' }
+      const index = response.headers.get('X-Dinkster-Frame-Index'), time = response.headers.get('X-Dinkster-Frame-Time')
+      if (response.headers.get('Content-Type')?.split(';')[0] !== 'image/png' || index === null || time === null
+        || index.trim() === '' || time.trim() === ''
+        || !Number.isSafeInteger(Number(index)) || Number(index) < 0 || !Number.isFinite(Number(time)) || Number(time) < 0) {
+        return { available: false, status: 502, reason: 'malformed-response', error: 'Video frame timing unavailable' }
+      }
+      return { available: true, bytes: await response.arrayBuffer(), mime: 'image/png', kind: 'frame',
+        fingerprint: response.headers.get('ETag') ?? '', frameIndex: Number(index), frameTime: Number(time) }
+    },
     select: async () => { throw new Error('A saved file is one video') },
   }
 }
@@ -106,6 +567,7 @@ export async function videoInspectionFor(
   candidates: readonly PeekCandidate[],
   validate?: Parameters<typeof fetchPeekRendition>[3],
   signal?: AbortSignal,
+  downloadFor?: (nodeId: string) => NodePreview['download'],
 ): Promise<VideoInspection | undefined> {
   if (initial.video === undefined) return undefined
   signal?.throwIfAborted()
@@ -151,7 +613,12 @@ export async function videoInspectionFor(
       ? Math.min(defaultCount, limit) : undefined
     return {
       ...videoTiming(result.video?.descriptor.meta),
+      ...(typeof result.video?.descriptor.meta?.container === 'string' ? { container: result.video.descriptor.meta.container } : {}),
       index, count,
+      download: (selected) => {
+        const place = placeOf(selected)
+        return place?.element.length === 0 ? downloadFor?.(place.candidate.node) : undefined
+      },
       ...(result.video?.notice === undefined ? {} : { notice: result.video.notice }),
       canSelectFrame: capability('frame') !== undefined,
       ...(thumbnailCount === undefined ? {} : { thumbnailCount }),

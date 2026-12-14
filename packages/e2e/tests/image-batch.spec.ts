@@ -72,13 +72,16 @@ for (const kind of ['IMAGE', 'POINTS'] as const) for (const nested of kind === '
     store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   }, { descriptor, typeId })
+  if (batchSupported) await expect.poll(() => page.evaluate(() =>
+    typeof window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs['g0']?.nodes['image']?.previewHeight,
+  )).toBe('number')
   const before = await page.evaluate(() => ({
     doc: window.__dinksterTest!.app.activeTab()!.store.doc,
     outputs: [...window.__dinksterTest!.app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'image-batch-run')!.outputs,
   }))
   const pager = page.getByTestId('node-output-pager')
   if (!batchSupported) {
-    const reason = 'IMAGE batch preview unavailable: backend does not advertise the PNG batch parameter.'
+    const reason = 'IMAGE batch preview unavailable: engine does not advertise the PNG batch parameter.'
     await expect(pager.getByRole('alert')).toHaveText(reason)
     await expect(pager.getByRole('button')).toHaveCount(0)
     // The caption row paints the same reason.
@@ -255,14 +258,19 @@ test('Save Video uses its saving rate for image playback and edits the same fiel
   await expect(rate).toHaveAttribute('aria-valuenow', '8')
   await expect(pager.getByRole('link', { name: 'Download', exact: true })).toHaveAttribute('download', 'animation.webp')
   await page.clock.install()
-  await page.clock.pauseAt(new Date(Date.now() + 100))
   for (const width of [170, 208, 440]) {
+    await page.clock.resume()
     await page.evaluate(async (width) => {
       const app = window.__dinksterTest!.app
       await app.dispatchEditTo(app.activeTab()!, { command: 'view.setNodeSize', params: { graphId: 'g0', nodeId: 'save', size: { width, height: 550 } } })
     }, width)
-    await page.clock.runFor(32)
-    if (width >= 208) await expect(rate).toBeVisible()
+    await expect.poll(() => page.evaluate((width) => {
+      const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'save')!
+      return node.layout.width === Math.max(width, node.layout.minWidth)
+    }, width)).toBe(true)
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100))
+    if (width === 440) await expect(rate).toBeVisible()
+    else await expect(rate).toBeHidden()
     const index = () => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['save']!.index!)
     const before = await index()
     await pager.getByRole('button', { name: 'Play', exact: true }).click({ timeout: 3000 })

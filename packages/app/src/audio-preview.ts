@@ -45,12 +45,12 @@ export function audioPreview(values: PeekValues, query: ValueQuery, descriptor: 
       const request = async (kind: 'waveform' | 'window'): Promise<ArrayBuffer | undefined> => {
         const info = kind === 'waveform' ? waveform?.info : window?.info
         if (!info) {
-          diagnostics.push(`Audio ${kind} unavailable: backend does not advertise usable parameters, defaults, limits and version`)
+          diagnostics.push(`Audio ${kind} unavailable: engine does not advertise usable parameters, defaults, limits and version`)
           return undefined
         }
         const batchSupported = info.parameters!.includes('batch')
         if (!batchSupported && batch !== 0) {
-          diagnostics.push(`Audio ${kind} unavailable: backend does not advertise batch selection`)
+          diagnostics.push(`Audio ${kind} unavailable: engine does not advertise batch selection`)
           return undefined
         }
         const result = await values.rendition(query, kind, {

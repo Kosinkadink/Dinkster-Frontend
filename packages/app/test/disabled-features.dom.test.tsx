@@ -176,6 +176,10 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
   const host = document.createElement('div')
   document.body.append(host)
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
   window.dinksterDesktop = {
     fileCapabilities: async () => ({ nativeFolderChoice: false, reveal: true }),
     chooseDirectory: async () => undefined,
@@ -188,9 +192,16 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   const select = (name: string) => [...host.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')].find((row) => row.textContent?.includes(name))!
   await vi.waitFor(() => expect(select(first.name)).toBeDefined())
   select(first.name).click()
-  const copyAction = () => [...host.querySelectorAll<HTMLButtonElement>('[data-testid="asset-file-location"] button')].find((button) => button.textContent === 'Copy path')
-  await vi.waitFor(() => expect(copyAction()).toBeDefined())
-  copyAction()!.click()
+  const locationPath = () => host.querySelector<HTMLButtonElement>('.asset-file-location-path .dinkster-path-field > button')
+  const copyLocation = async () => {
+    host.querySelector<HTMLDetailsElement>('[data-testid="asset-rail-details"] details')!.open = true
+    locationPath()!.click()
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"][data-path] button')).not.toBeNull())
+    document.querySelector<HTMLButtonElement>('[role="dialog"][data-path] button')!.click()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  }
+  await vi.waitFor(() => expect(locationPath()).not.toBeNull())
+  await copyLocation()
   await vi.waitFor(() => expect(copy).toHaveBeenLastCalledWith('/old/output/old.bin'))
   select(delayed.name).click()
   await vi.waitFor(() => expect(old.connection.fetchAssetLocationDetails).toHaveBeenCalledWith(delayed.digest))
@@ -201,13 +212,14 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   expect(select(first.name)).toBeUndefined()
   expect(host.querySelector('[data-testid="asset-file-location"]')).toBeNull()
   select(current.name).click()
-  await vi.waitFor(() => expect(copyAction()).toBeDefined())
+  await vi.waitFor(() => expect(locationPath()).not.toBeNull())
   resolveOld([{ storage: 'vault', path: '/old/output/delayed.bin' }])
   await pending
   await Promise.resolve()
   const locations = host.querySelector('[data-testid="asset-file-location"]')!
   expect(locations.textContent).not.toContain('/old/')
-  copyAction()!.click()
+  expect(host.querySelector('[data-testid="asset-rail-details"]')!.textContent).not.toContain('/old/')
+  await copyLocation()
   await vi.waitFor(() => expect(copy).toHaveBeenLastCalledWith('/next/output/current.bin'))
   ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Show in folder')!.click()
   await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith('http://next.test:9000/', { digest: current.digest, scope: 'local', project: 'default' }, { storage: 'vault' }))
@@ -391,8 +403,8 @@ it('renders backend targeting, review state and live shared-session tooltip hint
   const target = host.querySelector<HTMLButtonElement>('[data-testid="tab-target"]')!
   expect(target.tagName).toBe('BUTTON')
   expect(target.getAttribute('role')).toBe('combobox')
-  expect(target.getAttribute('aria-label')).toBe('Backend this tab queues to')
-  expect(target.getAttribute('data-tooltip-label')).toBe('Backend this tab queues to')
+  expect(target.getAttribute('aria-label')).toBe('Machine this tab queues to')
+  expect(target.getAttribute('data-tooltip-label')).toBe('Machine this tab queues to')
   expect(target.hasAttribute('title')).toBe(false)
   target.click()
   const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) => item.textContent === 'Rendered backend')!
@@ -416,12 +428,12 @@ it('renders backend targeting, review state and live shared-session tooltip hint
 
   const backends = host.querySelector<HTMLButtonElement>('[data-testid="backends-sidebar-toggle"]')!
   expect(backends.getAttribute('aria-pressed')).toBe('false')
-  expect(backends.getAttribute('data-tooltip-label')).toBe('Backends\nManage backend connections')
+  expect(backends.getAttribute('data-tooltip-label')).toBe('Machines\nManage machine connections')
   backends.click()
   expect(backends.getAttribute('aria-pressed')).toBe('true')
-  expect(backends.getAttribute('data-tooltip-label')).toBe('Backends\nManage backend connections')
+  expect(backends.getAttribute('data-tooltip-label')).toBe('Machines\nManage machine connections')
   backends.click()
-  expect(backends.getAttribute('data-tooltip-label')).toBe('Backends\nManage backend connections')
+  expect(backends.getAttribute('data-tooltip-label')).toBe('Machines\nManage machine connections')
 
   const status = createSignal<SharedSessionStatus>('live')
   app.collabTabs.set(new Map([[app.activeTab()!.id, { session: { status } } as unknown as CollabTabState]]))

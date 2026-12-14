@@ -15,6 +15,37 @@ const SELECTION_DEFAULTS: Record<string, string> = {
 }
 
 describe('Dinkster schema wire', () => {
+  it('keeps nodes with engine precision requirements in the executable catalog', () => {
+    const input = { kind: 'input', id: 'image', type: concrete('IMAGE') }
+    const choice = { kind: 'typeChoice', id: 'source', required: true,
+      variants: [{ key: 'image', type: concrete('IMAGE'), rows: [] }] }
+    const output = { kind: 'output', id: 'result', type: concrete('IMAGE') }
+    const rows = [input, choice, output]
+    for (const row of rows) {
+      for (const precision of [
+        { preservePrecision: false },
+        { preservePrecision: true },
+        ...(row.kind === 'output' ? [] : [{ allowRoundingWhen: { format: ['png', null, 8, true] } }]),
+      ]) {
+        const parsed = parseDinksterNodes({ schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+          nodes: { Precision: { body: [{ ...row, ...precision }] } } })
+        expect(parsed.diagnostics).toEqual([])
+        expect(parsed.schemas.has('Precision')).toBe(true)
+      }
+      for (const preservePrecision of [null, 'false', 0]) {
+        expect(parseDinksterSchema('Invalid', { body: [{ ...row, preservePrecision }] }).schema).toBeUndefined()
+      }
+      expect(parseDinksterSchema('Unknown', { body: [{ ...row, unknownPrecision: false }] }).schema).toBeUndefined()
+      if (row.kind === 'output') continue
+      for (const allowRoundingWhen of [null, [], { format: [] }, { format: [undefined] },
+        { format: [{}] }, { format: [[8]] }, { format: [Infinity] }, { '': [8] }, { [row.id]: [8] }]) {
+        expect(parseDinksterSchema('Invalid', { body: [{ ...row, allowRoundingWhen }] }).schema).toBeUndefined()
+      }
+      expect(parseDinksterSchema('Conflict', { body: [{ ...row, preservePrecision: false,
+        allowRoundingWhen: { format: ['png'] } }] }).schema).toBeUndefined()
+    }
+  })
+
   it('keeps all captured catalog schemas and their recorded-edit input opt-ins', () => {
     // Captured /api/nodes response from landed engine 0389d51d and nodes 00b54273;
     // provenance: comfy-vibe-station#2246.

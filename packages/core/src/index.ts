@@ -72,6 +72,7 @@ export * from './compile/dinkster-graph.js'
 export * from './compile/occurrence-view.js'
 export { innerConstructAddress, outerConstructAddress } from './compile/crossing.js'
 export * from './compile/occurrence-solve.js'
+export { changedAroundUses, changedWorkflowParts, documentOfParts, workflowPartsWith, type ChangedAroundUses, type ChangedParts, type WorkflowPart } from './compile/workflow-parts.js'
 export * from './compile/preview-policy.js'
 export * from './compile/effective-topology.js'
 // Deliberately named (not *): applyOwnedOps is the package-internal trusted

@@ -1,6 +1,6 @@
 import type { Json, JsonObject } from '@dinkster/core'
-import { CanvasCropOverlay, CanvasEditorControls, CanvasEditorLine, CanvasEditorNumber, CanvasEditorPicture, CanvasFrameRuler, CanvasMediaPicture,
-  CanvasMediaPlayback, CanvasShapeFrame, CanvasShapePath, CanvasShapePoints, CanvasShapeTint, type CanvasCropBox, type CanvasShape, type CanvasShapePoint } from '@dinkster/ui'
+import { CANVAS_EDITOR_INSET, CanvasCropOverlay, CanvasEditorControls, CanvasEditorLine, CanvasEditorNumber, CanvasEditorPicture, CanvasFrameRuler, CanvasMediaPicture,
+  CanvasMediaPlayback, CanvasShapeFrame, CanvasShapePath, CanvasShapePoints, CanvasShapeTint, fitCanvasEditorBox, type CanvasCropBox, type CanvasShape, type CanvasShapePoint } from '@dinkster/ui'
 import { curveInterpolator, isCurveValue, type CurveValue } from '@dinkster/widgets'
 import { Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, untrack, type JSX } from 'solid-js'
 import type { MediaSpaceProps } from './InNodeMediaSpaces.js'
@@ -135,6 +135,10 @@ export function ShapeSpace(props: ShapeSpaceProps) {
     // The node puts a centred shape's left edge at x less half its width, rounded down.
     return { x: centered() ? x - Math.floor(width / 2) : x, y: centered() ? y - Math.floor(height / 2) : y, width, height }
   }
+  const editorBox = () => {
+    const current = box(), size = frame()
+    return current && size ? fitCanvasEditorBox(current, size) : undefined
+  }
   const shape = createMemo((): CanvasShape | undefined => {
     const size = frame()
     if (!size) return undefined
@@ -235,7 +239,7 @@ export function ShapeSpace(props: ShapeSpaceProps) {
     <Match when={(kind() === 'rectangle' || kind() === 'ellipse') && wired('position')}>
       <Show when={path()}>{(dots) => <CanvasShapePath frame={size()} points={dots()} current={frameIndex() % dots().length} />}</Show>
     </Match>
-    <Match when={(kind() === 'rectangle' || kind() === 'ellipse') && box()}>{(at) => <CanvasCropOverlay label={message('shapeWidget.open')} square={size()} shade={false}
+    <Match when={(kind() === 'rectangle' || kind() === 'ellipse') && editorBox()}>{(at) => <CanvasCropOverlay label={message('shapeWidget.open')} square={size()} shade={false}
       disabled={fixed('x', 'y', 'shape_width', 'shape_height')}
       box={draftBox() ?? { x: at().x / size().width, y: at().y / size().height, width: at().width / size().width, height: at().height / size().height }}
       onMove={setDraftBox} onEnd={(cancelled) => {
@@ -261,8 +265,8 @@ export function ShapeSpace(props: ShapeSpaceProps) {
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(noPicture() ? { message: message(failed() ? 'inNodeMedia.unavailable' : fromImage() ? 'inNodeMedia.noPicture' : 'inNodeMedia.notKnown') } : {})}>
       <Show when={!noPicture()}>
-        <Show when={fromImage() && props.source} fallback={<CanvasShapeFrame size={frame()!}>{picture()}</CanvasShapeFrame>}>
-          {(source) => <CanvasMediaPicture src={source().src} video={source().video} sourceBox={source().media.box}
+        <Show when={fromImage() && props.source} fallback={<CanvasShapeFrame size={frame()!} inset={CANVAS_EDITOR_INSET}>{picture()}</CanvasShapeFrame>}>
+          {(source) => <CanvasMediaPicture src={source().src} video={source().video} sourceBox={source().media.box} inset={CANVAS_EDITOR_INSET}
             frames={source().media.frames} sourceFps={source().sourceFps} fps={source().media.fps} onError={() => setFailed(true)}>
             {picture()}
           </CanvasMediaPicture>}

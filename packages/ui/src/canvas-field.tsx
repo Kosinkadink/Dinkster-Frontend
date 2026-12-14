@@ -35,11 +35,8 @@ export interface CanvasBox {
 }
 
 /**
- * Where an open row field's side part goes: beside the node on the right, on
- * the left when the right has no room, under the node when neither side has
- * room, and under the field when the canvas is zoomed out so far that the
- * field is drawn larger than its row. Under the node or the field, it goes
- * above instead when there is no room below.
+ * Facts open right of the node, then left, then above their own field.
+ * A field too close to the window's top uses the space below instead.
  */
 export type CanvasSidePlace =
   | 'right'
@@ -52,12 +49,14 @@ export type CanvasSidePlace =
 /** Where the side part goes and how it fits the visible canvas. */
 export interface CanvasSideLayout {
   readonly place: CanvasSidePlace
+  /** Facts stay measured but are unavailable when an open panel leaves no room. */
+  readonly sideHidden?: boolean
   /** The side part's top, from the field's top, at normal size. */
   readonly sideTop: number
   /** The height the side part may take before it scrolls, at normal size. */
   readonly sideMaxHeight?: number
   /** Detached side parts slide horizontally to stay on the canvas. */
-  readonly sideLeft?: number
+  readonly sideLeft?: number | undefined
   /** The visible canvas width, at normal size. */
   readonly sideMaxWidth?: number
 }
@@ -69,80 +68,38 @@ export interface CanvasSideSize {
 }
 
 /**
- * Lays out an open field's side part on the visible canvas, which never
- * moves for it. A side part is never squeezed: a place counts only when
- * the whole side part fits there. The places, in order: beside the node on
- * the right, then on the left, sliding up or down just far enough and still
- * touching the field's row; under the node; over the node; under the field;
- * over the field. Zoomed out, only the last two. When no place holds it
- * whole, it goes under or over the field, where there is more room, takes
- * the room there is and scrolls. It never covers its field and never runs
- * past an edge of the visible canvas.
- *
- * `row` and `bounds` are screen boxes; `side` is at normal size.
- * `nodeBelow` and `nodeAbove` are the distances, at normal size, from the
- * field's top down to where the side part starts under the node and up to
- * where it ends over the node; without them it never goes under or over
- * the node.
- * `edges` marks the ends of the horizontal line: a cell may join a side part only
- * at an exposed edge, never through another cell on its line.
+ * Facts sit outside the node, right first, then left. With neither side
+ * free they sit above their field, or below when the top has no room.
+ * Detached boxes slide sideways to fit without moving any node or row.
+ * Boxes and node edges are screen pixels; the returned offsets are local
+ * to the field. A caller without a node uses the field's edges.
  */
 export function canvasSideLayout(
   row: CanvasBox,
   bounds: CanvasBox,
   side: CanvasSideSize,
   scale: number,
-  nodeBelow: number | undefined,
-  nodeAbove: number | undefined,
-  edges?: { readonly left: boolean; readonly right: boolean },
+  node: { readonly left: number; readonly right: number } = { left: row.x, right: row.x + row.width },
 ): CanvasSideLayout {
-  // Zoomed in, the field and its side part scale with the canvas.
   const zoom = Math.max(1, scale)
-  const top = (bounds.y - row.y) / zoom
-  const bottom = (bounds.y + bounds.height - row.y) / zoom
-  const fieldHeight = row.height / zoom
-  const sideWidth = side.width * zoom
-  const beside: CanvasSidePlace | undefined =
-    scale < 1 || side.height > bottom - top
-      ? undefined
-      : edges?.right !== false && row.x + row.width + sideWidth <= bounds.x + bounds.width
-        ? 'right'
-        : edges?.left !== false && row.x - sideWidth >= bounds.x
-          ? 'left'
-          : undefined
-  if (beside !== undefined) {
-    // On the canvas, and still beside some of the row when the row itself
-    // is partly off the canvas.
-    const onCanvas = Math.max(top, Math.min(0, bottom - side.height))
-    const sideTop = Math.min(Math.max(onCanvas, 1 - side.height), fieldHeight - 1)
-    return { place: beside, sideTop, sideMaxHeight: Math.max(0, bottom - sideTop) }
+  const gap = canvasPaintTokens.node.editorSpace.pad
+  const right = Math.max(node.right, row.x + row.width) + gap
+  const left = Math.min(node.left, row.x) - gap - side.width * zoom
+  const place = right + side.width * zoom <= bounds.x + bounds.width ? 'right'
+    : left >= bounds.x ? 'left'
+      : row.y - gap - side.height * zoom >= bounds.y ? 'above-field' : 'below-field'
+  const height = Math.min(side.height * zoom, bounds.height)
+  const beside = place === 'right' || place === 'left'
+  const top = beside ? Math.max(bounds.y, Math.min(row.y, bounds.y + bounds.height - height))
+    : place === 'above-field' ? row.y - gap - side.height * zoom : row.y + row.height + gap
+  const x = place === 'right' ? right : place === 'left' ? left
+    : Math.max(bounds.x, Math.min(row.x, bounds.x + bounds.width - side.width * zoom))
+  return {
+    place,
+    sideLeft: (x - row.x) / zoom,
+    sideTop: (top - row.y) / zoom,
+    sideMaxHeight: Math.max(0, bounds.y + bounds.height - top) / zoom,
   }
-  if (scale >= 1 && nodeBelow !== undefined && nodeAbove !== undefined) {
-    const sideMaxWidth = bounds.width / zoom
-    const sideLeft = Math.max(
-      (bounds.x - row.x) / zoom,
-      Math.min(0, (bounds.x + bounds.width - row.x) / zoom - Math.min(side.width, sideMaxWidth)),
-    )
-    if (nodeBelow + side.height <= bottom)
-      return { place: 'below-node', sideTop: nodeBelow, sideLeft, sideMaxWidth, sideMaxHeight: bottom - nodeBelow }
-    if (-nodeAbove - side.height >= top)
-      return { place: 'above-node', sideTop: -nodeAbove - side.height, sideLeft, sideMaxWidth, sideMaxHeight: -nodeAbove - top }
-  }
-  if (fieldHeight + side.height <= bottom)
-    return { place: 'below-field', sideTop: fieldHeight, sideMaxHeight: bottom - fieldHeight }
-  if (-side.height >= top)
-    return { place: 'above-field', sideTop: -side.height, sideMaxHeight: -top }
-  // No place holds it whole: under or over the field, where there is more
-  // room, scrolling.
-  const roomBelow = Math.max(0, bottom - fieldHeight)
-  const roomAbove = Math.max(0, -top)
-  if (roomBelow >= roomAbove)
-    return {
-      place: 'below-field',
-      sideTop: fieldHeight,
-      sideMaxHeight: roomBelow,
-    }
-  return { place: 'above-field', sideTop: -roomAbove, sideMaxHeight: roomAbove }
 }
 
 /**
@@ -279,6 +236,47 @@ export interface CanvasSideFact {
 /** Where an open field's panel, such as a color picker, hangs: under the field or over it. */
 export type CanvasPanelPlace = 'below' | 'above'
 
+/** Places the field and its opened controls as one protected block. */
+export function canvasPanelLayout(
+  row: CanvasBox,
+  bounds: CanvasBox,
+  panelHeight: number,
+  side: CanvasSideSize,
+  scale: number,
+  node?: { readonly left: number; readonly right: number },
+  opening?: CanvasSideLayout & { readonly rowTop: number; readonly panelPlace: CanvasPanelPlace },
+): CanvasSideLayout & { readonly rowTop: number; readonly panelPlace: CanvasPanelPlace; readonly panelMaxHeight?: number } {
+  const zoom = Math.max(1, scale)
+  const bottom = bounds.y + bounds.height
+  const panel = Math.min(panelHeight * zoom, Math.max(0, bounds.height - row.height))
+  const panelPlace = opening?.panelPlace ?? (row.y + row.height + panel <= bottom || row.y - panel < bounds.y ? 'below' : 'above')
+  let rowTop = opening?.rowTop ?? Math.max(bounds.y + (panelPlace === 'above' ? panel : 0),
+    Math.min(row.y, bottom - row.height - (panelPlace === 'below' ? panel : 0)))
+  let column = { ...row, y: rowTop - (panelPlace === 'above' ? panel : 0), height: row.height + panel }
+  const facts = canvasSideLayout(column, bounds, side, scale, node)
+  const place = opening?.place ?? facts.place
+  const beside = place === 'right' || place === 'left'
+  const joined = place === 'below-field'
+  const gap = joined ? 0 : canvasPaintTokens.node.editorSpace.pad
+  const hidden = opening?.sideHidden ?? (side.width * zoom > bounds.width ||
+    (beside ? side.height * zoom > bounds.height : column.height + gap + side.height * zoom > bounds.height))
+  if (!opening && joined && !hidden) {
+    rowTop = Math.min(rowTop, bottom - row.height - (panelPlace === 'below' ? panel : 0) - side.height * zoom)
+    column = { ...column, y: rowTop - (panelPlace === 'above' ? panel : 0) }
+  }
+  const top = beside ? Math.max(bounds.y, Math.min(rowTop, bottom - side.height * zoom))
+    : joined ? column.y + column.height : column.y - gap - side.height * zoom
+  return {
+    place,
+    rowTop,
+    panelPlace,
+    ...(panel < panelHeight * zoom ? { panelMaxHeight: panel / zoom } : {}),
+    sideTop: opening?.sideTop ?? (top - column.y) / zoom,
+    sideLeft: joined ? undefined : opening?.sideLeft ?? facts.sideLeft!,
+    sideHidden: hidden,
+  }
+}
+
 interface CanvasRowFrameProps {
   /** Width of the row in screen pixels. */
   rowWidth: number
@@ -309,6 +307,7 @@ interface CanvasRowFrameProps {
   sideMaxWidth?: number
   /** Reserve the existing width limit when names or values can arrive later. */
   sideFullWidth?: boolean
+  sideHidden?: boolean
   side?: JSX.Element
   /** The side part's own size, before any height limit. */
   onSideSize?: (size: CanvasSideSize) => void
@@ -351,6 +350,7 @@ export function CanvasRowFrame(
   const [sideSize, setSideSize] = createSignal<{
     width: number
     height: number
+    top: number
   }>()
   // The column's top from the row's top: a panel over the row raises it.
   const columnTop = () => (props.panelPlace === 'above' ? -panelHeight() : 0)
@@ -365,6 +365,9 @@ export function CanvasRowFrame(
       panel.style.width = `${(separatePanel() ? props.panelWidth : undefined) ?? props.rowWidth}px`
       panel.style.maxHeight =
         props.panelMaxHeight === undefined ? '' : `${props.panelMaxHeight}px`
+      // Filtering must not shorten the shared outline above stationary facts.
+      panel.style.minHeight = props.place === 'below-field' && props.sideLeft === undefined && props.sideTop !== undefined
+        ? `${Math.max(0, props.sideTop - rowHeight())}px` : ''
       setPanelHeight(panel.offsetHeight)
     } else setPanelHeight(0)
     root.style.height = `${rowHeight() + (props.panelPlace === 'above' ? 0 : panelHeight())}px`
@@ -382,17 +385,19 @@ export function CanvasRowFrame(
       ? '' : `min(calc(var(--dinkster-space-32) * 8), ${props.sideMaxWidth}px)`
     side.style.minWidth = props.sideMaxWidth === undefined || !detached
       ? '' : `min(calc(var(--dinkster-space-32) * 5), ${props.sideMaxWidth}px)`
-    side.style.width = props.place === 'above-field' || props.place === 'below-field'
+    side.style.width = props.sideLeft === undefined && (props.place === 'above-field' || props.place === 'below-field')
       ? '' : opening !== undefined ? `${opening.width}px`
         : props.sideFullWidth ? 'calc(var(--dinkster-space-32) * 8)' : ''
     const size = { width: side.offsetWidth, height: side.offsetHeight }
-    const above = props.place === 'above-node' || props.place === 'above-field'
+    // Detached scalar facts already include their current height in sideTop.
+    const above = (props.sideLeft === undefined || props.panel !== undefined) &&
+      (props.place === 'above-node' || props.place === 'above-field')
     const heightAtOpen = opening === undefined ? size.height : Math.min(opening.height, props.sideMaxHeight ?? Infinity)
     const sideTop = (props.sideTop ?? 0) - (above ? size.height - heightAtOpen : 0)
     side.style.top = `${sideTop + columnTop()}px`
     const previous = sideSize()
-    if (previous?.width !== size.width || previous.height !== size.height)
-      setSideSize(size)
+    if (previous?.width !== size.width || previous.height !== size.height || previous.top !== sideTop)
+      setSideSize({ ...size, top: sideTop })
     // A side part beside a panel that reaches past the panel's bottom meets
     // it at an inside corner, which stays square.
     root.dataset.sidePast = String(
@@ -402,8 +407,7 @@ export function CanvasRowFrame(
     // its place is chosen from its whole size.
     const whole = {
       width: size.width,
-      // Text arriving later cannot choose a new place for the opening controls.
-      height: opening?.height ?? side.scrollHeight + side.offsetHeight - side.clientHeight,
+      height: side.scrollHeight + side.offsetHeight - side.clientHeight,
     }
     if (
       whole.width !== reported?.width ||
@@ -424,6 +428,7 @@ export function CanvasRowFrame(
       props.sideLeft,
       props.sideMaxWidth,
       props.sideFullWidth,
+      props.sideHidden,
       props.side,
       props.panel,
       props.panelWidth,
@@ -443,7 +448,7 @@ export function CanvasRowFrame(
   const outline = () =>
     canvasFieldOutline(
       { width: props.rowWidth, height: rowHeight() + (separatePanel() ? 0 : panelHeight()) },
-      separatePanel() ? undefined : sideSize(),
+      props.sideHidden || separatePanel() || props.sideLeft !== undefined ? undefined : sideSize(),
       props.place,
       (props.sideTop ?? 0) + (separatePanel() ? columnTop() : 0),
       4,
@@ -458,6 +463,9 @@ export function CanvasRowFrame(
       class="dinkster-canvas-field"
       data-place={props.place}
       data-side={props.side !== undefined}
+      data-detached={props.sideLeft !== undefined}
+      data-side-hidden={props.sideHidden === true}
+      data-side-joined={props.panel !== undefined && props.place === 'below-field' && props.sideLeft === undefined}
       data-panel={props.panel === undefined ? 'none' : (props.panelPlace ?? 'below')}
       data-look={props.look ?? 'original'}
       data-focus={props.focus === true}
@@ -507,6 +515,8 @@ export function CanvasRowFrame(
           }}
           class="dinkster-canvas-field-side"
           data-place={props.place}
+          inert={props.sideHidden === true}
+          aria-hidden={props.sideHidden === true}
         >
           {props.side}
         </div>
@@ -521,9 +531,9 @@ export function CanvasRowFrame(
         <Show when={separatePanel()}>
           <path class="dinkster-canvas-field-outline-path" d={canvasFieldOutline({ width: props.panelWidth!, height: panelHeight() }, undefined, 'right', 0, 4, 1)}
             transform={`translate(0 ${props.panelPlace === 'above' ? -panelHeight() : rowHeight()})`} />
-          <Show when={sideSize()}>{(size) => <path class="dinkster-canvas-field-outline-path" d={canvasFieldOutline(size(), undefined, 'right', 0, 4, 1)}
-            transform={`translate(${props.place === 'right' ? props.rowWidth : props.place === 'left' ? -size().width : (props.sideLeft ?? 0)} ${(props.sideTop ?? 0) + columnTop()})`} />}</Show>
         </Show>
+        <Show when={!props.sideHidden && (props.sideLeft !== undefined || separatePanel()) && sideSize()}>{(size) => <path class="dinkster-canvas-field-outline-path" d={canvasFieldOutline(size(), undefined, 'right', 0, 4, 1)}
+          transform={`translate(${props.sideLeft ?? (props.place === 'right' ? props.rowWidth : -size().width)} ${size().top + columnTop()})`} />}</Show>
       </svg>
     </div>
   )
@@ -659,6 +669,7 @@ export function CanvasRowField(
       {...(props.sideLeft === undefined ? {} : { sideLeft: props.sideLeft })}
       {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
       {...(props.sideFullWidth === undefined ? {} : { sideFullWidth: props.sideFullWidth })}
+      {...(props.sideHidden === undefined ? {} : { sideHidden: props.sideHidden })}
       {...(props.side === undefined ? {} : { side: props.side })}
       {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
       {...(props.ref === undefined ? {} : { ref: props.ref })}
@@ -1070,7 +1081,7 @@ export function CanvasSideRepresentation(props: CanvasSideRepresentationProps) {
     const menu = canvasListBox(box, bounds, headingSize(), scale)
     const layout = canvasListLayout(menu,
       bounds, listHeight() * scale, { width: 0, height: 0 }, 1)
-    setPosition({ x: (menu.x - origin.left) / scale, y: (menu.y - origin.top) / scale,
+    setPosition({ x: (menu.x - origin.left) / scale, y: (layout.rowTop - origin.top) / scale,
       width: menu.width / scale, scale, listPlace: layout.listPlace, listMaxHeight: (layout.listMaxHeight ?? listHeight() * scale) / scale })
   }
   createEffect(() => { void [open(), listHeight(), headingSize(), mount()]; queueMicrotask(place) })

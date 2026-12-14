@@ -12,6 +12,7 @@ interface Entry {
   readonly controller: AbortController
   readonly completion: Promise<void>
   reading: boolean
+  available: boolean
   facts?: NumericFacts
   reason?: string
 }
@@ -21,18 +22,23 @@ export class FileFacts {
   readonly generation = createSignal(0)
   private readonly entries = new Map<string, Entry>()
   private active = false
+  private availabilityRead: AbortController | undefined
+  private availabilityRequested = false
 
   constructor(private readonly fetchMetadata: (digest: string, signal: AbortSignal) => Promise<unknown>) {}
 
   /** Elaboration only reads; the host schedules requests separately. */
-  readonly read: NonNullable<ElaborateOptions['fileFacts']> = (digest) => (this.active ? this.entries.get(digest)?.facts : undefined)
+  readonly read: NonNullable<ElaborateOptions['fileFacts']> = (digest) => {
+    const entry = this.entries.get(digest)
+    return this.active && entry?.available ? entry.facts : undefined
+  }
 
   /** Display may keep immutable content facts; execution uses read and snapshot. */
   readonly displayRead: NonNullable<ElaborateOptions['fileFacts']> = (digest) =>
     this.read(digest) ?? retainedPageValue<FactsAnswer>({ retained: { owner: this, key: digest } })?.facts
 
   snapshot(): NonNullable<ElaborateOptions['fileFacts']> {
-    const facts = new Map(this.active ? [...this.entries].map(([digest, entry]) => [digest, entry.facts]) : [])
+    const facts = new Map(this.active ? [...this.entries].map(([digest, entry]) => [digest, entry.available ? entry.facts : undefined]) : [])
     return (digest) => facts.get(digest)
   }
 
@@ -63,6 +69,7 @@ export class FileFacts {
     const entry: Entry = {
       controller,
       reading: true,
+      available: true,
       completion: Promise.resolve().then(async () => {
         try {
           const answer = await sharedPageRead(this, digest, async (): Promise<FactsAnswer> => {
@@ -116,10 +123,62 @@ export class FileFacts {
     return entry.completion
   }
 
+  /** Mount changes retire permission to execute, not facts about immutable content. */
+  recheckAvailability(check: (digests: readonly string[], signal: AbortSignal) => Promise<readonly string[]>): Promise<void> {
+    this.availabilityRead?.abort()
+    this.availabilityRead = undefined
+    for (const [digest, entry] of this.entries) {
+      if (entry.reading) {
+        entry.controller.abort()
+        this.entries.delete(digest)
+      } else entry.available = false
+    }
+    invalidatePageReads(this, true)
+    this.generation.update((value) => value + 1)
+    return this.retryAvailable(check)
+  }
+
+  /** Scan answers restore held facts or retry unknown metadata after confirming bytes. */
+  async retryAvailable(check: (digests: readonly string[], signal: AbortSignal) => Promise<readonly string[]>): Promise<void> {
+    if (!this.active) return
+    if (this.availabilityRead !== undefined) {
+      this.availabilityRequested = true
+      return
+    }
+    this.availabilityRequested = false
+    const candidates = new Map([...this.entries].filter(([, entry]) => (entry.facts === undefined || !entry.available) && !entry.reading))
+    if (candidates.size === 0) return
+    const controller = new AbortController()
+    this.availabilityRead = controller
+    try {
+      const available = await requestWithDeadline((signal) => check([...candidates.keys()], signal), undefined, controller.signal)
+      if (controller.signal.aborted) return
+      const confirmed = new Set(available.filter((digest) => candidates.has(digest) && this.entries.get(digest) === candidates.get(digest)))
+      let restored = false
+      for (const digest of confirmed) {
+        const entry = candidates.get(digest)!
+        if (!entry.available && entry.facts !== undefined) {
+          entry.available = true
+          restored = true
+        }
+      }
+      this.retryUnknown(confirmed)
+      if (restored) this.generation.update((value) => value + 1)
+    } catch {
+      // An unanswered availability check does not replace the last metadata answer.
+    } finally {
+      if (this.availabilityRead === controller) {
+        this.availabilityRead = undefined
+        if (this.availabilityRequested) await this.retryAvailable(check)
+      }
+    }
+  }
+
   /** New files can satisfy failed reads without changing facts for immutable content. */
-  retryUnknown(): boolean {
+  retryUnknown(digests?: ReadonlySet<string>): boolean {
     let changed = false
     for (const [digest, entry] of this.entries) {
+      if (digests !== undefined && !digests.has(digest)) continue
       if (entry.facts !== undefined || entry.reading) continue
       entry.controller.abort()
       this.entries.delete(digest)
@@ -132,9 +191,26 @@ export class FileFacts {
     return changed
   }
 
-  /** Retire execution authority; reconnects may preserve completed display facts. */
+  /** A connection gap pauses execution reads, not immutable facts already answered. */
+  setActive(active: boolean): void {
+    if (this.active === active) return
+    this.active = active
+    this.availabilityRead?.abort()
+    this.availabilityRead = undefined
+    for (const [digest, entry] of this.entries) {
+      if (entry.facts !== undefined && !entry.reading) continue
+      entry.controller.abort()
+      this.entries.delete(digest)
+    }
+    invalidatePageReads(this, true)
+    this.generation.update((value) => value + 1)
+  }
+
+  /** Authority changes retire answers; display may retain the previous content facts. */
   reset(active = this.active, retainDisplay = false): void {
     this.active = active
+    this.availabilityRead?.abort()
+    this.availabilityRead = undefined
     for (const entry of this.entries.values()) entry.controller.abort()
     this.entries.clear()
     invalidatePageReads(this, retainDisplay)

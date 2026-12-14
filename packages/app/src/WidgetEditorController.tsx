@@ -39,7 +39,7 @@ import type { AppState, Tab } from './app-state.js'
 import { isReadOnlyTab } from './editors.js'
 import { RequestFailure } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
-import { ModalSurface } from './ModalSurface.js'
+import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { ProductNotice } from './ProductForm.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { HostUiProviderHost } from './host-ui.js'
@@ -170,6 +170,8 @@ export interface WidgetEditorState {
     readonly look: 'original' | 'flat-title'
     readonly nodeTop: number
     readonly nodeBottom: number
+    readonly nodeLeft?: number
+    readonly nodeRight?: number
     readonly sideEdges?: { readonly left: boolean; readonly right: boolean }
     readonly help?: string
     /** Deeper record choices edit the root selection and have no default of their own. */

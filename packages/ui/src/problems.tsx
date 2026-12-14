@@ -147,7 +147,7 @@ export function ProductProblems(props: {
         </div>
       }}</For>
   return <div ref={panel} class="dinkster-problems" aria-label={props.label}>
-    <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><ProductPanelMessage message={props.emptyLabel} /></Show>}>
+    <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><ProductPanelMessage tone="empty" message={props.emptyLabel} /></Show>}>
       <For each={[...groups().keys()]}>{(key) => {
         const group = () => groups().get(key)!
         const members = () => props.blocks.filter((block) => block.group === key)

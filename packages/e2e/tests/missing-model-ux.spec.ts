@@ -55,7 +55,7 @@ test('unresolved imported model is actionable, cancel-safe, mappable, undoable, 
   const originalSettings = await settingsResponse.json() as { settings: Record<string, unknown>; revision: string }
   const configured = await page.request.put('/api/models/settings', { data: {
     revision: originalSettings.revision,
-    settings: { ...originalSettings.settings, locations: [{
+    settings: { ...originalSettings.settings, downloadLocation: null, locations: [{
       id: 'audit-checkpoints', path: checkpointFolder!.path, mode: 'read', visibility: 'always-on', kind: 'model/checkpoint',
     }] },
   } })

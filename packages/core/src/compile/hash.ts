@@ -41,18 +41,29 @@ export function canonicalJson(value: unknown): string {
   return `{${entries.join(',')}}`
 }
 
-/** FNV-1a 64-bit, returned as 16 hex chars. */
+/**
+ * FNV-1a 64-bit, returned as 16 hex chars. The hash is kept as four 16-bit words in ordinary numbers, since BigInt
+ * arithmetic per byte took most of the time of hashing a whole workflow; the prime is 2^40 + 0x1b3.
+ */
 export function fnv1a64(input: string): string {
-  let hash = 0xcbf29ce484222325n
-  const prime = 0x100000001b3n
-  const mask = 0xffffffffffffffffn
+  let h0 = 0x2325, h1 = 0x8422, h2 = 0x9ce4, h3 = 0xcbf2
+  const step = (byte: number): void => {
+    h0 ^= byte
+    const t0 = h0 * 0x1b3
+    const t1 = h1 * 0x1b3 + (t0 >>> 16)
+    const t2 = h2 * 0x1b3 + (h0 << 8) + (t1 >>> 16)
+    h3 = (h3 * 0x1b3 + (h1 << 8) + (t2 >>> 16)) & 0xffff
+    h0 = t0 & 0xffff
+    h1 = t1 & 0xffff
+    h2 = t2 & 0xffff
+  }
   for (let i = 0; i < input.length; i++) {
     // XOR each UTF-16 code unit byte-wise (low then high byte).
     const code = input.charCodeAt(i)
-    hash = ((hash ^ BigInt(code & 0xff)) * prime) & mask
-    hash = ((hash ^ BigInt(code >>> 8)) * prime) & mask
+    step(code & 0xff)
+    step(code >>> 8)
   }
-  return hash.toString(16).padStart(16, '0')
+  return [h3, h2, h1, h0].map((word) => word.toString(16).padStart(4, '0')).join('')
 }
 
 /**
@@ -406,6 +417,7 @@ export function semanticHashOf(
     Object.values(graph.nodes).filter((node) => node.mode === 'bypassed').map((node) => node.type)))
   const semantic = {
     root: doc.root,
+    ...(doc.imageStorageFloat16 === true ? { imageStorageFloat16: true } : {}),
     graphs: Object.fromEntries(Object.entries(doc.graphs).map(([k, g]) => [k, semanticGraph(g, isVirtualType, bypassedTypes.has(`#${k}`))])),
     ...(Object.keys(doc.occurrenceListCounts ?? {}).length > 0
       ? { occurrenceListCounts: doc.occurrenceListCounts }

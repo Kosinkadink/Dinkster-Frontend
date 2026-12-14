@@ -170,7 +170,7 @@ it('draws a stored 3D file as a 3D file when the chooser reopens', async () => {
 
 it('shows known typed places before slow generic probes finish and reports probe failures with retry', async () => {
   setLocale('en')
-  let rejectProbe!: (e: Error) => void
+  const rejectProbes: ((e: Error) => void)[] = []
   let probeCalls = 0
   const backend = {
     id: 'test', protocol: 'dinkster', baseUrl: 'http://localhost',
@@ -179,12 +179,12 @@ it('shows known typed places before slow generic probes finish and reports probe
       principalGeneration: createSignal(0),
       listMounts: async () => [
         { id: 'audio-typed', kind: 'media/audio', state: 'ready' },
-        { id: 'generic', state: 'scanning' },
+        ...['input', 'output', 'imports'].map((id) => ({ id, state: 'scanning' })),
       ],
       listMountEntries: (mountId: string | undefined, opts?: { limit?: number }) => {
-        if (mountId === 'generic' && opts?.limit === 1) {
+        if (mountId !== 'audio-typed' && opts?.limit === 1) {
           probeCalls++
-          return new Promise((_res, rej) => { rejectProbe = rej })
+          return new Promise((_res, rej) => { rejectProbes.push(rej) })
         }
         return Promise.resolve({ entries: [
           { name: 'clip.wav', digest: `blake3:${'d'.repeat(64)}`, size: 120, mediaType: 'audio/wav', kind: 'media/audio', virtualPath: 'mounts/audio-typed/clip.wav' },
@@ -207,13 +207,21 @@ it('shows known typed places before slow generic probes finish and reports probe
       close={() => dispose()} commitValue={async () => true} setDismissBlocked={() => {}} setRequestClose={() => {}} />, root)
     expect(root.querySelector('[data-testid="asset-chooser-places"]')).not.toBeNull()
     await vi.waitFor(() => expect(root.textContent).toContain('clip.wav'))
-    expect(probeCalls).toBe(1)
-    rejectProbe(new Error('probe failed'))
-    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-chooser-places"] .dinkster-inline-problem')).not.toBeNull())
+    expect(probeCalls).toBe(3)
+    rejectProbes[0]!(new Error('probe failed'))
+    await vi.waitFor(() => expect(root.textContent).toContain('Could not check Inputs.'))
+    rejectProbes[1]!(new Error('probe failed'))
+    await vi.waitFor(() => expect(root.textContent).toContain('Could not check Inputs and Outputs.'))
+    rejectProbes[2]!(new Error('probe failed'))
+    await vi.waitFor(() => expect(root.textContent).toContain('Could not check Inputs, Outputs, and Imports.'))
+    setLocale('zh')
+    await vi.waitFor(() => expect(root.textContent).toContain('\u65e0\u6cd5\u68c0\u67e5 \u8f93\u5165\u3001\u8f93\u51fa\u548c\u5bfc\u5165'))
+    setLocale('en')
     expect(root.textContent).toContain('clip.wav')
     root.querySelector<HTMLButtonElement>('[data-testid="asset-chooser-places"] .dinkster-inline-problem button')!.click()
-    expect(probeCalls).toBe(2)
+    expect(probeCalls).toBe(6)
   } finally {
+    setLocale('en')
     dispose()
     root.remove()
   }

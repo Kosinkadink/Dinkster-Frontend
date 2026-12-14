@@ -1,5 +1,5 @@
 import { jsonSameValue, type Json, type JsonObject } from '@dinkster/core'
-import { CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaSummary, CanvasRegionControls,
+import { CANVAS_EDITOR_INSET, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaSummary, CanvasRegionControls,
   CanvasRegions, CanvasShapeFrame, type CanvasRegionFields } from '@dinkster/ui'
 import { Show, createMemo, createSignal } from 'solid-js'
 import { changeRegion, editableRegions, regionsInput, writeRegions } from './edited-regions.js'
@@ -83,8 +83,8 @@ export function RegionsSpace(props: RegionsSpaceProps) {
       {...(!frame() ? { message: message('inNodeMedia.notKnown') } : {})}>
       <Show when={frame()}>
         <Show when={props.choice('size') === 'image' && props.source && !failed()}
-          fallback={<CanvasShapeFrame size={frame()!}>{picture()}</CanvasShapeFrame>}>
-          <CanvasMediaPicture src={props.source!.src} video={false} sourceBox={props.source!.media.box} onError={() => setFailed(true)}>
+          fallback={<CanvasShapeFrame size={frame()!} inset={CANVAS_EDITOR_INSET}>{picture()}</CanvasShapeFrame>}>
+          <CanvasMediaPicture src={props.source!.src} video={false} sourceBox={props.source!.media.box} inset={CANVAS_EDITOR_INSET} onError={() => setFailed(true)}>
             {picture()}
           </CanvasMediaPicture>
         </Show>

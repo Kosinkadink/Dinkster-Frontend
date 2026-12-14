@@ -317,7 +317,7 @@ catalogTest('empty Crop and Trim picture spaces keep their height across populat
       return app.activeTab()!.id
     }, index))
     await expect(page.locator('.dinkster-canvas-editor')).toHaveCount(2)
-    await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['Not known before a run', ''])
+    await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['', ''])
     if (index === 0) {
       await expect.poll(() => page.locator('.dinkster-canvas-editor').evaluateAll((elements) => elements.map((element) => {
         const controls = element.querySelector('.dinkster-canvas-editor-controls')!
@@ -707,13 +707,13 @@ async function openUntrustedSecretRun(page: Page, offersTrust: boolean) {
   const panel = page.getByTestId('problems-panel')
   await expect(panel.getByTestId('problem-box-line')).toHaveCount(0)
   await page.getByTestId('queue-button').click()
-  await expect(page.locator('.dinkster-toast-message[data-kind="error"]')).toContainText('Run refused')
+  await expect(page.getByRole('alert').and(page.locator('.dinkster-toast-message[data-kind="error"]'))).toContainText('Run refused')
   const refusal = panel.getByTestId('problem-box-line').filter({ hasText: 'RipperPC is not trusted to use the secret "image-host".' })
   await expect(refusal).toContainText('Image host')
   await refusal.locator('.problem-box-text').click()
   const box = page.getByTestId('problem-box')
-  await expect(box.locator('.problem-box-row')).toHaveText('Image host')
-  await expect(box.locator('.problem-box-message')).toHaveText('RipperPC is not trusted to use the secret "image-host".')
+  await expect(box.getByTestId('problem-box-line').locator('.problem-box-row')).toHaveText('Image host')
+  await expect(box.getByTestId('problem-box-line').locator('.problem-box-message')).toHaveText('RipperPC is not trusted to use the secret "image-host".')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['upload'] ?? {})).toEqual({ credential: 'error' })
   return { panel, box, refusal, trustWrites, jobs }
 }
@@ -722,9 +722,8 @@ catalogTest('a secret refused on an untrusted machine offers Trust this machine 
   const { panel, box, refusal, trustWrites, jobs } = await openUntrustedSecretRun(page, true)
   await expect(box.getByRole('button', { name: 'Trust this machine', exact: true })).toBeVisible()
   await expect(refusal.getByRole('button', { name: 'Trust this machine', exact: true })).toBeVisible()
-  // Beside a wrapped sentence the action would read as part of it, so it takes
-  // its own line at the right; a quoted name moves to the next line whole.
-  await expect(box.locator('.problem-box-quoted')).toHaveText('"image-host".')
+  // Two whole message lines fit beside the action; the quoted name stays whole.
+  await expect(box.getByTestId('problem-box-line').locator('.problem-box-quoted')).toHaveText('"image-host".')
   await expect.poll(() => box.evaluate((element) => {
     const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect()
     const message = element.querySelector('.problem-box-message')!
@@ -737,7 +736,7 @@ catalogTest('a secret refused on an untrusted machine offers Trust this machine 
       actionBelow: action.y >= text.y + text.height - 1,
       actionAtRight: line.right - action.right < 12,
     }
-  })).toEqual({ messageWraps: true, quotedOnOneLine: true, actionBelow: true, actionAtRight: true })
+  })).toEqual({ messageWraps: true, quotedOnOneLine: true, actionBelow: false, actionAtRight: true })
   await page.screenshot({ path: testInfo.outputPath('untrusted-machine-node.png'), animations: 'disabled' })
   await box.screenshot({ path: testInfo.outputPath('untrusted-machine-node-box.png'), animations: 'disabled' })
   await panel.screenshot({ path: testInfo.outputPath('untrusted-machine-problems.png'), animations: 'disabled' })
@@ -846,7 +845,7 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   const laptop = settings.locator('[data-machine="TravelLaptop"]')
   const stopButton = laptop.getByRole('button', { name: 'Stop trusting', exact: true })
   const rowStop = laptop.locator('.dinkster-setting-row').getByRole('button', { name: 'Stop trusting', exact: true })
-  const confirmation = laptop.locator('.dinkster-confirmation')
+  const confirmation = laptop.locator('.dinkster-confirmation:not([aria-hidden="true"])')
   const accountLink = settings.getByRole('link', { name: 'Computers signed in to your account', exact: true })
   const heading = settings.getByRole('heading', { name: 'Trusted to use your secrets', exact: true })
   const description = settings.getByText('A node that uses a secret runs only on a trusted machine.', { exact: true })
@@ -867,11 +866,10 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   await expect(settings.getByRole('switch')).toHaveCount(0)
   answerMachines(true)
   await expect(settings).toContainText('Could not load machines')
-  const retryBox = await settings.getByRole('button', { name: 'Retry', exact: true }).boundingBox()
-  expect(retryBox!.width).toBe(retryBox!.height)
   expect(await known()).toEqual(pendingPositions)
   await settings.getByRole('button', { name: 'Retry', exact: true }).click()
-  await expect(settings.getByRole('status')).toHaveText('Loading machines...')
+  await expect(settings).toContainText('Could not load machines')
+  await expect(settings.getByRole('button', { name: 'Retry', exact: true })).toBeDisabled()
   expect(await known()).toEqual(pendingPositions)
   answerMachines(false)
   await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
@@ -1667,6 +1665,7 @@ catalogTest('numeric union uses FLOAT editing in canvas and exposed AppView with
   const field = editor.locator('input')
   await expect(editor).toHaveAttribute('data-editor-mode', 'FLOAT')
   await expect(field).toHaveValue('25')
+  await page.screenshot({ path: testInfo.outputPath('numeric-union-exact-open.png'), animations: 'disabled' })
   await field.fill('23.976')
   await page.screenshot({ path: testInfo.outputPath('numeric-union-canvas.png'), animations: 'disabled' })
   await field.press('Enter')

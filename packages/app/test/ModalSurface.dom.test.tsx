@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, DinksterConnection, RequestFailure } from '@dinkster/client'
 import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema, type Signal } from '@dinkster/core'
 import type { AppState, Tab } from '../src/app-state.js'
-import { focusOnArrival, ModalSurface } from '../src/ModalSurface.js'
+import { focusOnArrival, ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
 import { createAssetFieldImports } from '../src/asset-field-imports.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
@@ -963,7 +963,7 @@ describe('ASSET widget modal integration', () => {
           })))
         } else {
           if (scenario === 'disconnected' || scenario === 'disposed')
-            await vi.waitFor(() => expect(root.querySelector('.asset-chooser-files')?.textContent).toBe('The backend is not connected.'))
+            await vi.waitFor(() => expect(root.querySelector('.asset-chooser-files')?.textContent).toBe('The engine is not connected.'))
           else expect(root.querySelector('[data-testid="asset-error"]')?.textContent)
               .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
           expect(dispatch).not.toHaveBeenCalled()
@@ -1085,7 +1085,7 @@ describe('ASSET widget modal integration', () => {
     const mounted = catalogAssetEditor('model/checkpoint')
     const readEntries = mounted.connection.listMountEntries.getMockImplementation()!
     mounted.connection.listMountEntries.mockRejectedValue(new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable'))
-    await vi.waitFor(() => expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not read models Retry'))
+    await vi.waitFor(() => expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not read models. Retry'))
     expect(mounted.root.textContent).not.toContain('The engine reported an error')
 
     const refresh = () => optionItem(mounted.root, 'Refresh')
@@ -1103,7 +1103,7 @@ describe('ASSET widget modal integration', () => {
     })
     mounted.root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
     await modelChoices(mounted.root, 1)
-    expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load models from left Retry')
+    expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load models from left. Retry')
     expect(mounted.root.textContent).toContain('shared.safetensors')
     mounted.connection.listMountEntries.mockImplementation(readEntries)
     mounted.root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
@@ -1248,8 +1248,8 @@ describe('ASSET widget modal integration', () => {
     mounted.unmount()
   })
 
-  it('retries matching, lists complete candidates, and commits one explicit pick', async () => {
-    const mounted = unresolvedAssetEditor()
+  it.each([false, true])('keeps complete match facts and commits only Apply with multiple selection %s', async (multi) => {
+    const mounted = unresolvedAssetEditor({}, undefined, multi ? { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } } : undefined)
     const candidate = {
       digest: `blake3:${'a'.repeat(64)}`,
       name: 'held-model.safetensors',
@@ -1259,31 +1259,48 @@ describe('ASSET widget modal integration', () => {
       size: 123456,
       mediaType: 'application/x-safetensors',
     }
+    const second = { ...candidate, digest: `blake3:${'b'.repeat(64)}`, name: 'other-copy.safetensors', virtualPath: 'archive/other-copy.safetensors', size: 456789 }
     mounted.connection.guessAssets.mockResolvedValue([{ query: mounted.ed.initial as string, candidates: [
       { digest: candidate.digest, name: 'incomplete.safetensors', confidence: 'name', held: true },
       candidate,
+      ...(multi ? [second] : []),
     ] }])
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-retry-match"]')!.click()
     await new Promise<void>((resolve) => queueMicrotask(resolve))
 
-    const row = mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-match-candidate"]')!
+    const chooser = mounted.root.querySelector<HTMLButtonElement>('[aria-label="Exact local matches"]')!
     expect(mounted.connection.guessAssets).toHaveBeenCalledWith([mounted.ed.initial])
-    expect(mounted.root.querySelectorAll('[data-testid="asset-match-candidate"]')).toHaveLength(1)
+    chooser.click()
+    const row = document.querySelector<HTMLDivElement>('[role="option"]')!
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(multi ? 2 : 1)
     expect(row.textContent).toContain(candidate.name)
     expect(row.textContent).toContain(candidate.virtualPath)
-    expect(row.querySelector('.asset-match-candidate-size')?.textContent).toBe('121 KB')
-    expect(row.textContent).toContain(candidate.digest)
+    expect(row.textContent).not.toContain(candidate.digest)
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
     row.click()
     await vi.waitFor(() => expect(mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.disabled).toBe(false))
+    const selected = mounted.root.querySelector('[data-testid="asset-match-selected"]')!
+    expect(selected.textContent).toContain(candidate.virtualPath)
+    expect(selected.textContent).toContain('121 KB')
+    expect(selected.textContent).toContain(candidate.digest)
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    if (multi) {
+      document.querySelectorAll<HTMLDivElement>('[role="option"]')[1]!.click()
+      const selections = mounted.root.querySelectorAll('[data-testid="asset-match-selected"]')
+      expect(selections).toHaveLength(2)
+      expect(selections[0]!.textContent).toContain(candidate.virtualPath)
+      expect(selections[0]!.textContent).toContain('121 KB')
+      expect(selections[1]!.textContent).toContain(second.virtualPath)
+      expect(selections[1]!.textContent).toContain('446 KB')
+      expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    }
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
     expect(mounted.dispatchTo).toHaveBeenCalledOnce()
     expect(mounted.dispatchTo).toHaveBeenCalledWith(mounted.ed.tab, {
       command: 'node.setValue',
       params: {
         graphId: 'g0', nodeId: 'n0', inputId: 'ckpt_name',
-        value: {
+        value: multi ? [candidate, second].map(({ confidence: _confidence, held: _held, ...ref }) => ref) : {
           digest: candidate.digest,
           name: candidate.name,
           size: candidate.size,
@@ -1523,9 +1540,18 @@ describe('ASSET widget modal integration', () => {
     const digest = `blake3:${'e'.repeat(64)}`
     const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:video-preview').mockReturnValue('blob:video-rendition')
     const fetch = globalThis.fetch
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => String(input).endsWith('/video')
-      ? Promise.resolve(new Response(new Blob([new Uint8Array([4, 5, 6])], { type: 'video/mp4' })))
-      : fetch(input, init))
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (!url.pathname.endsWith('/video')) return fetch(input, init)
+      const selector = url.searchParams.get('frame')
+      if (selector !== null) {
+        const index = selector.endsWith('s') ? Math.floor(Number(selector.slice(0, -1)) * 24) : Number(selector)
+        return Promise.resolve(new Response(new Uint8Array([4, 5, 6]), { headers: {
+          'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
+        } }))
+      }
+      return Promise.resolve(new Response(new Blob([new Uint8Array([4, 5, 6])], { type: 'video/mp4' })))
+    })
     const revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const ed: WidgetEditorState = {
       tab: {} as Tab,
@@ -1578,8 +1604,9 @@ describe('ASSET widget modal integration', () => {
     root.querySelector<HTMLButtonElement>('[aria-label="Loop video"]')!.click()
     expect(video.loop).toBe(true)
     position.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 1 of 48'))
     root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
-    expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 2 of 48')
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 2 of 48'))
     root.querySelector<HTMLButtonElement>('button[aria-label="Volume"]')!.click()
     root.querySelector<HTMLElement>('[role="slider"][aria-label="Volume"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
     expect(video.muted).toBe(true)

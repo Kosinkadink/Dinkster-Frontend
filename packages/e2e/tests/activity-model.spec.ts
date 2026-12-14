@@ -128,6 +128,34 @@ async function capture(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(proofDir, `${name}.png`), animations: 'disabled', fullPage: true })
 }
 
+test('Runs names singular and plural executed counts while preserving cache counts', async ({ page }) => {
+  await installFixture(page)
+  await page.route('/api/history*', (route) => route.fulfill({ json: {
+    records: [records[16], records[7]],
+  } }))
+  await page.route(/\/api\/(?:history|jobs\/by-ref)\/[^/?]+/, (route) => {
+    const runId = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop()!)
+    return route.fulfill({ json: { ...records.find((record) => record.runId === runId), jobRef: runId, outputs: {}, nodes: {} } })
+  })
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await chooseRunScope(page, 'all')
+  const entries = page.getByTestId('runs-panel').getByRole('listbox', { name: 'Runs results', exact: true }).getByTestId('collection-entry')
+  await expect(entries).toHaveCount(2)
+  for (const [index, text, picture] of [
+    [16, '1 node ran, 0 from cache', 'runs-single-zero-cache'],
+    [7, '2 nodes ran, 3 from cache', 'runs-plural-cached'],
+  ] as const) {
+    const entry = entries.filter({ has: page.locator(`[data-job^="job-${index}-"]`) })
+    await entry.click()
+    await expect(entry.getByTestId('chosen-run')).toBeVisible()
+    await entry.getByRole('button', { name: /^More for / }).click()
+    await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
+    await capture(page, picture)
+    await expect(entry.getByTestId('chosen-run-details').locator('dd').filter({ hasText: 'ran' })).toHaveText(text)
+  }
+})
+
 test('activity model remains truthful and usable across wide, narrow, and zoom-equivalent states', async ({ page }) => {
   await installFixture(page)
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -146,7 +174,7 @@ test('activity model remains truthful and usable across wide, narrow, and zoom-e
   await expect(page.getByTestId('execution-row')).toHaveCount(6)
   await expect(page.getByTestId('runs-panel').getByTestId('runs-running').getByRole('heading')).toHaveText('Running (1)')
   await expect(page.getByTestId('runs-panel').getByTestId('runs-queued').getByRole('heading')).toHaveText('Queued (1)')
-  await expect(page.getByTestId('backend-group').filter({ hasText: 'backend removed or disconnected' })).toContainText('/removed-activity-proof')
+  await expect(page.getByTestId('backend-group').filter({ hasText: 'machine removed or disconnected' })).toContainText('/removed-activity-proof')
   const runningEntry = page.locator('[data-testid="workflow-queue-entry"][data-status="running"]')
   await expect(runningEntry).toContainText(/Running|running/)
   if (process.env['DINKSTER_ACTIVITY_EXPECT_REDESIGN'] === '1') {
@@ -159,7 +187,7 @@ test('activity model remains truthful and usable across wide, narrow, and zoom-e
   await page.locator('.workflow-queue-list').evaluate((element) => { element.scrollTop = 0 })
   const railScroll = page.locator('.dock-zone .product-tabpanel:not([hidden])')
   await railScroll.evaluate((element) => { element.scrollTop = element.scrollHeight })
-  await expect(page.getByTestId('backend-group').filter({ hasText: 'backend removed or disconnected' })).toBeInViewport()
+  await expect(page.getByTestId('backend-group').filter({ hasText: 'machine removed or disconnected' })).toBeInViewport()
   await capture(page, 'after-activity-wide-queue-and-executions')
   await railScroll.evaluate((element) => { element.scrollTop = 0 })
 

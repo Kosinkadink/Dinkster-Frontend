@@ -178,16 +178,17 @@ test('a native IMAGE output connects only to the canonical IMAGE input', async (
   await page.mouse.up()
 
   // Release created the link, and the solver keeps it verdict-clean.
-  const state = await page.evaluate(() => {
+  await expect.poll(() => page.evaluate(() => {
     const test = window.__dinksterTest!
     const links = Object.values(test.app.activeTab()!.store.doc.graphs['g0']!.links)
     return {
       links: links.map((link) => ({ from: link.from, to: link.to })),
       mismatches: test.renderer!.getScene().links.map((link) => link.mismatch).filter((flag) => flag === true),
     }
+  })).toEqual({
+    links: [{ from: { node: 'src', port: 'image' }, to: { node: 'sink', port: 'image' } }],
+    mismatches: [],
   })
-  expect(state.links).toEqual([{ from: { node: 'src', port: 'image' }, to: { node: 'sink', port: 'image' } }])
-  expect(state.mismatches).toEqual([])
 
   await page.waitForTimeout(250)
   const path = testInfo.outputPath('dinkster-image-comfy-image-connection.png')
@@ -277,16 +278,17 @@ test('a native MASK output connects only to the canonical MASK input', async ({ 
   await page.mouse.up()
 
   // Release created the link, and the solver keeps it verdict-clean.
-  const state = await page.evaluate(() => {
+  await expect.poll(() => page.evaluate(() => {
     const test = window.__dinksterTest!
     const links = Object.values(test.app.activeTab()!.store.doc.graphs['g0']!.links)
     return {
       links: links.map((link) => ({ from: link.from, to: link.to })),
       mismatches: test.renderer!.getScene().links.map((link) => link.mismatch).filter((flag) => flag === true),
     }
+  })).toEqual({
+    links: [{ from: { node: 'src', port: 'mask' }, to: { node: 'sink', port: 'mask' } }],
+    mismatches: [],
   })
-  expect(state.links).toEqual([{ from: { node: 'src', port: 'mask' }, to: { node: 'sink', port: 'mask' } }])
-  expect(state.mismatches).toEqual([])
 
   await page.waitForTimeout(250)
   const path = testInfo.outputPath('dinkster-mask-comfy-mask-connection.png')

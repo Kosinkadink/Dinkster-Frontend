@@ -10,6 +10,7 @@ const stylesheet = resolve(repository, 'packages/ui/styles.css')
 const primitiveTags = new Map(
   [
     ['controls.tsx', new Set(['button', 'input', 'textarea'])],
+    ['number-input.tsx', new Set(['button', 'input'])],
     ['color-input.tsx', new Set(['button'])],
     ['select.tsx', new Set(['button', 'input'])],
     ['canvas-field.tsx', new Set(['button', 'input'])],
@@ -19,8 +20,10 @@ const primitiveTags = new Map(
     ['problem-box.tsx', new Set(['button'])],
     ['layout.tsx', new Set(['button'])],
     ['menu.tsx', new Set(['button'])],
+    ['dock-tabs.tsx', new Set(['button'])],
     ['resize.tsx', new Set(['button'])],
     ['messages.tsx', new Set(['dialog'])],
+    ['modal-surface.tsx', new Set(['dialog', 'button'])],
     ['search.tsx', new Set(['button', 'input'])],
   ].map(([file, tags]) => [resolve(repository, 'packages/ui/src', file), tags]),
 )
@@ -29,6 +32,20 @@ const colorLiteral =
   /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\s*\(/iu
 const colorProperty =
   /^(?:color|background(?:-color)?|(?:border|outline)(?:-(?:top|right|bottom|left|block|inline|start|end|color|width|style))*|fill|stroke|(?:box|text)-shadow|accent-color|caret-color|text-decoration-color)$/u
+// Navigation and exclusive choices are selections, not independent toggles.
+const pressedSelections = new Set([
+  ".sidebar-button[aria-pressed='true']",
+  ".dinkster-editor-preview[data-page='projects'] .dinkster-editor-preview-rail .dinkster-button[data-icon-only][aria-pressed='true']",
+  ".dinkster-canvas-side-mode[aria-pressed='true']",
+  ".dinkster-problem-group .dinkster-button[aria-pressed='true']",
+  ".dinkster-problem-group .dinkster-button[aria-pressed='true']:is(:hover, :active)",
+  ".region-control button[aria-pressed='true']",
+  ".region-role-controls button[aria-pressed='true']",
+  ".execution-log-level-toggle[aria-pressed='true']",
+  ".asset-view-switch [aria-pressed='true']",
+  ".asset-models .dinkster-models .dinkster-row:has(> .dinkster-row-heading > .dinkster-row-main[aria-pressed='true'])",
+  ".asset-models .dinkster-models .dinkster-row-details .dinkster-row:has(> .dinkster-row-heading > .dinkster-row-main[aria-pressed='true'])",
+])
 const sharedFontShorthand =
   /^(?:(?:normal|italic|var\(--dinkster-weight-(?:regular|bold)\))\s+)?var\(--dinkster-type-[\w-]+-size\)(?:\s*\/\s*(?:var\(--dinkster-type-[\w-]+-line\)|(?:\d*\.)?\d+))?\s+var\(--dinkster-font-(?:family|mono)\)$/u
 // #1026 excludes the node/widget inventory, not host selectors in these files.
@@ -136,6 +153,24 @@ export async function checkDesignSystem(args = []) {
     for (const target of imports) await readAppStyles(target)
   }
   await readAppStyles(resolve(appStylesRoot, 'app.css'))
+  const filledSurfaces = new Set()
+  for (const tree of [css, ...appStyles.values()]) {
+    tree.walkRules((rule) => {
+      if (
+        !rule.nodes.some(
+          (node) =>
+            node.type === 'decl' &&
+            /^(?:background|background-color)$/u.test(node.prop) &&
+            /^var\(--dinkster-surface-[\w-]+\)$/u.test(node.value),
+        )
+      )
+        return
+      for (const selector of rule.selectors) {
+        if (/^\.[\w-]+(?:\[[^\]]+\])*$/u.test(selector))
+          filledSurfaces.add(selector)
+      }
+    })
+  }
   const checkDeclarations = (tree, path, fontsOnly = false) => {
     const nodeWidget =
       fontsOnly &&
@@ -154,6 +189,52 @@ export async function checkDesignSystem(args = []) {
       const property = declaration.prop.toLowerCase()
       const value = declaration.value
       const line = declaration.source.start.line
+      if (
+        /^(?:border|outline)$/u.test(property) &&
+        !/^(?:none|0(?:px)?(?:\s.*)?)$/u.test(value) &&
+        !/\b(?:transparent|none|hidden)\b/u.test(value) &&
+        declaration.parent.type === 'rule' &&
+        declaration.parent.selectors.some(
+          (selector) =>
+            /[\s>]fieldset(?:\[[^\]]+\])?$/u.test(selector) &&
+            [...filledSurfaces].some((surface) =>
+              selector.startsWith(`${surface} `),
+            ),
+        )
+      )
+        report(
+          path,
+          line,
+          'Fieldsets inside filled surfaces must be borderless; use a heading and plain rows',
+        )
+      if (
+        colorProperty.test(property) &&
+        !/-(?:width|style)$/u.test(property) &&
+        declaration.parent.type === 'rule' &&
+        declaration.parent.selectors.some(
+          (selector) =>
+            /\[aria-pressed\s*=\s*(['"]?)true\1\s*\]/u.test(selector) &&
+            !pressedSelections.has(selector.replaceAll('"', "'").trim()),
+        )
+      ) {
+        const rest = value
+          .replace(/var\(--dinkster-accent-[\w-]+\)/gu, '')
+          .replace(/[+-]?(?:\d*\.)?\d+(?:px|em|rem|%)?/gu, '')
+          .replace(
+            /\b(?:transparent|currentcolor|none|solid|dashed|dotted|inset)\b/giu,
+            '',
+          )
+        if (
+          /[a-z#]/iu.test(rest) ||
+          (property === 'color' &&
+            value !== 'var(--dinkster-accent-foreground)')
+        )
+          report(
+            path,
+            line,
+            'Pressed toggle colors must use cyan accent tokens',
+          )
+      }
       if (
         nodeWidget &&
         declaration.parent.type === 'rule' &&
@@ -380,14 +461,23 @@ export async function checkDesignSystem(args = []) {
     const visitShortcut = (node) => {
       if (
         ts.isStringLiteralLike(node) &&
-        /(?:^|\/)SuggestionSurface(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
+        (![
+          'ContextMenu',
+          'ProductSlider',
+          'ProductNumberInput',
+          'ModalSurface',
+        ].includes(node.text) ||
+          ts.isImportDeclaration(node.parent) ||
+          ts.isExportDeclaration(node.parent) ||
+          ts.isCallExpression(node.parent)) &&
+        /(?:^|\/)(?:SuggestionSurface|ProductTabs|SearchSurface|ContextMenu|ProductSlider|ProductNumberInput|ModalSurface)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
           node.text,
         )
       )
         report(
           path,
           line(node),
-          'App-local SuggestionSurface was removed; use ProductSuggestions from @dinkster/ui',
+          'App-local SuggestionSurface, ProductTabs, SearchSurface, ContextMenu, ProductSlider, ProductNumberInput and ModalSurface were removed; use ProductSuggestions, ProductTabs, ProductSearchInput, ProductCascadingMenu, ProductSlider, ProductNumberInput or ProductModalSurface from @dinkster/ui',
         )
       if (
         shortcutsOnly &&

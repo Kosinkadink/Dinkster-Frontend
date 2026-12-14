@@ -17,6 +17,7 @@ import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Clock from 'lucide-solid/icons/clock'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import Search from 'lucide-solid/icons/search'
 import X from 'lucide-solid/icons/x'
 import { Dynamic } from 'solid-js/web'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
@@ -356,11 +357,11 @@ export function ProductIconButton(
       intent={local.intent}
       fill={local.fill ?? 'quiet'}
       pending={local.pending}
+      icon={local.icon}
       iconOnly={local.labelContent === undefined}
       aria-label={local.label}
       data-tooltip-label={button['data-tooltip-label'] ?? (local.labelContent === undefined ? local.label : undefined)}
     >
-      <Show when={!local.pending}><ProductIcon icon={local.icon} /></Show>
       {local.labelContent}
     </Button>
   )
@@ -560,6 +561,7 @@ export function ProductSearchInput(
   const [local, input] = splitProps(props, ['clearLabel'])
   return (
     <span class="dinkster-search-entry">
+      <ProductIcon icon={Search} />
       <ProductTextInput {...input} type="search" placeholder={input.placeholder || ' '} />
       <ProductIconButton
         label={local.clearLabel}

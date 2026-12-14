@@ -49,7 +49,6 @@ const browserInputs = new Set([
 const disclosures = new Map([
   ['packages/ui/src/account.tsx', 'dinkster-disclosure'],
   ['packages/ui/src/canvas-editor.tsx', 'dinkster-canvas-editor-section'],
-  ['packages/app/src/RuntimeSettingsPanel.tsx', 'runtime-setting-category'],
 ])
 // These primitive forwarders receive HTML attributes checked at their callers.
 const forwarders = new Map([

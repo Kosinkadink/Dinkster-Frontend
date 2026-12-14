@@ -23,7 +23,7 @@
 import type { CommandInvocation } from '../commands/contract.js'
 import type { Json, WorkflowDocument } from '../format/document.js'
 import type { OccurrenceRef } from '../ids.js'
-import type { NodeSchema } from '../schema/model.js'
+import type { NodeSchema, TypeExpr } from '../schema/model.js'
 
 // ---------------------------------------------------------------------------
 // Targets and context
@@ -166,8 +166,12 @@ interface MenuItemBase {
   /** Stable id, namespaced by the contributor ('core.node.mode.muted'). */
   readonly id: string
   readonly label: string
+  /** Supporting text displayed beneath the label. */
+  readonly description?: string
   /** Optional frontend-local decorative icon name. */
   readonly icon?: string
+  /** Socket kind shown before the label using its shared type presentation. */
+  readonly socketType?: TypeExpr
   /** Optional visible keybinding display string. */
   readonly shortcut?: string
   /** Optional right-aligned secondary text, such as a current keybinding. */

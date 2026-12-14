@@ -914,6 +914,9 @@ export function validateDocumentShape(
   if (json['previews'] !== undefined && (typeof json['previews'] !== 'string' || !PREVIEW_MODES.has(json['previews']))) {
     c.fail('$.previews', `expected one of ${[...PREVIEW_MODES].join('|')}`)
   }
+  if (json['imageStorageFloat16'] !== undefined && typeof json['imageStorageFloat16'] !== 'boolean') {
+    c.fail('$.imageStorageFloat16', 'expected boolean')
+  }
   checkView(c, json['view'], '$.view')
   if (json['meta'] !== undefined && c.obj(json['meta'], '$.meta')) {
     for (const f of ['title', 'description', 'created', 'modified'] as const) {

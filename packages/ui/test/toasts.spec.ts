@@ -60,6 +60,29 @@ test('the stack keeps staying notices visible, unfolds on request, and clears wi
   await expect(visible).toHaveCount(3)
   await expect(visible.filter({ hasText: 'Run refused' })).toHaveCount(3)
   await expect(stack.getByRole('button', { name: '2 more', exact: true })).toBeVisible()
+
+  await page.setViewportSize({ width: 390, height: 300 })
+  await stack.getByRole('button', { name: '2 more', exact: true }).click()
+  const fold = stack.getByRole('button', { name: 'Show fewer', exact: true })
+  const header = page.getByRole('banner')
+  expect((await fold.boundingBox())!.y).toBeGreaterThanOrEqual((await header.boundingBox())!.y + (await header.boundingBox())!.height)
+  await fold.click()
+  await expect(visible).toHaveCount(3)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  expect((await stack.boundingBox())!.y + (await stack.boundingBox())!.height).toBe(888)
+  await page.clock.resume()
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const refused = stack.getByRole('alert').filter({ hasText: 'Run refused' }).first()
+    await expect.poll(() => refused.evaluate(element => {
+      const copy = element.querySelector('[data-message-copy]')!
+      const range = document.createRange()
+      range.selectNodeContents(copy.firstElementChild!)
+      const firstLine = range.getClientRects()[0]!
+      const icon = element.querySelector(':scope > .dinkster-icon')!.getBoundingClientRect()
+      return Math.abs(icon.y + icon.height / 2 - firstLine.y - firstLine.height / 2)
+    })).toBeLessThan(1)
+  }
 })
 
 test('timed toasts hold their remaining lifetime on focus while refused and adjusted notices stay', async ({ page }) => {

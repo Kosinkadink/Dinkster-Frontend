@@ -128,7 +128,7 @@ test('expose -> app view -> edit -> the same document write; remove restores emp
   const point = await widgetPoint(page, 'count')
   await page.mouse.click(point.x, point.y, { button: 'right' })
   await expect(menuItem(page, 'core.widget.expose.toggle')).toContainText('Remove from app view')
-  await expect(menuItem(page, 'core.widget.expose.toggle')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.widget.expose.toggle')).toHaveAttribute('data-checked', '')
   await page.keyboard.press('Escape')
 
   // Switch the tab to the app projection: same tab, no canvas.

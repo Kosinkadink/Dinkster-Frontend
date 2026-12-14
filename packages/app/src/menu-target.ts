@@ -2,8 +2,8 @@
  * Framework-free context-menu helpers: the anchor shape the host constructs
  * at open time, the flat item list keyboard navigation walks, and the
  * canvas-hit -> menu-target mapping that MenuRegistry items are resolved
- * against. Kept out of ContextMenu.tsx so unit tests (node environment, no
- * Solid transform) can pin them directly - same split as combo-search.ts.
+ * against. The shared ProductCascadingMenu receives the resolved entries;
+ * registry lookup and availability remain owned by the app.
  */
 
 import type { Hit, OccurrenceMutationPlanner, Scene } from '@dinkster/canvas'

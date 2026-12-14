@@ -415,7 +415,7 @@ describe('TemplatesPage', () => {
         <button onClick={() => { setVisible(false); empty = true; queueMicrotask(() => setVisible(true)) }}>Reload empty</button></>
     }, host)
     try {
-      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not load templates Retry'))
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not load templates. Retry'))
       expect(host.textContent).not.toContain('GET /api/')
       expect(host.textContent).not.toContain('No templates yet')
       expect(host.querySelector('.dinkster-template-filter')).toBeNull()

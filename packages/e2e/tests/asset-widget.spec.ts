@@ -60,7 +60,7 @@ async function targetNativeBackend(page: Page): Promise<void> {
   })
   if (!alreadyNative) {
     await page.getByTestId('status-connection').click()
-    await page.getByRole('button', { name: 'Add backend', exact: true }).click()
+    await page.getByRole('button', { name: 'Add machine', exact: true }).click()
     await page.getByTestId('backend-url-input').fill(NATIVE_BACKEND)
     await page.getByTestId('backend-add').click()
     await expect(page.getByTestId('tab-target')).toBeVisible()
@@ -210,6 +210,7 @@ test.describe('native asset uploads', () => {
     await openAsset(page)
     const png = validPng()
     const name = `tiny-${crypto.randomUUID()}.png`
+    const uploaded = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/assets/media')
     const choosing = page.waitForEvent('filechooser')
     await page.getByTestId('asset-editor').getByTestId('asset-upload-trigger').click()
     await (await choosing).setFiles({
@@ -217,6 +218,9 @@ test.describe('native asset uploads', () => {
       mimeType: 'image/png',
       buffer: png,
     })
+    const response = await uploaded
+    expect(response.ok()).toBe(true)
+    const { asset } = await response.json() as { asset: AssetValue }
 
     const editor = page.getByTestId('asset-editor')
     await expect(editor).toBeVisible()
@@ -226,7 +230,7 @@ test.describe('native asset uploads', () => {
     const stored = await value(page)
     expect(stored).not.toBeNull()
     if (stored === null) throw new Error('asset upload committed null')
-    expect(stored).toMatchObject({ name, size: png.length, mediaType: 'image/png' })
+    expect(stored).toMatchObject({ ...asset, size: png.length, mediaType: 'image/png' })
     expect(stored.digest).toMatch(/^blake3:[0-9a-f]{64}$/)
     const fetched = await request.get(`${NATIVE_BACKEND}/api/assets/${encodeURIComponent(stored.digest)}`)
     expect(fetched.ok()).toBe(true)
@@ -243,6 +247,11 @@ test.describe('native asset uploads', () => {
       data: 'Not an image', headers: { 'Content-Type': 'text/plain' },
     })
     expect(otherKind.ok(), await otherKind.text()).toBe(true)
+    // These HTTP fixture uploads bypass the browser client's cache invalidation.
+    await page.evaluate(async () => {
+      const connection = window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection
+      await connection.fetchMountSettings({ fresh: true })
+    })
     // Re-register with a declared semantic kind, as the wire decoder emits it:
     // no MIME restriction that could otherwise supply the same scope.
     await page.evaluate(() => {
@@ -252,6 +261,11 @@ test.describe('native asset uploads', () => {
           widget: { widgetType: 'ASSET', options: {}, default: null, kind: 'media/image' } }],
       }])
     })
+    await page.waitForFunction(() => {
+      const row = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'asset')?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'image')
+      return row?.kind === 'widget' && 'spec' in row && typeof row.spec === 'object' && row.spec !== null &&
+        'kind' in row.spec && row.spec.kind === 'media/image'
+    }, undefined, { timeout: 5000 })
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
     await expect(editor.getByRole('option', { name: /kind-scope\.png/ })).toBeVisible()
@@ -315,6 +329,12 @@ test.describe('native asset uploads', () => {
       return Array.isArray(app.activeTab()?.store.doc.graphs.g0?.nodes.asset?.values.image)
     })
     expect(seeded).toBe(true)
+    // The worker scene must replace the previous scalar row before opening it.
+    await page.waitForFunction(() => {
+      const row = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'asset')?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'image')
+      return row?.kind === 'widget' && 'type' in row && typeof row.type === 'object' && row.type !== null &&
+        'kind' in row.type && row.type.kind === 'list'
+    }, undefined, { timeout: 5000 })
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
     await expect(editor.getByTestId('asset-picked-file')).toContainText('old.png')
@@ -553,6 +573,9 @@ test.describe('multi-select on list-of-asset declarations', () => {
       document.graphs.g0!.nodes.asset!.values.image = [a, b]
       await app.openDocument(document, 'Asset Widget')
     }, [ref(1), ref(2)] as const)
+    await page.evaluate(async () => {
+      await (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).fetchMountSettings({ fresh: true })
+    })
   })
 
   test('shows staged chips, deselects via chip remove, and Apply commits one array', async ({ page }) => {

@@ -250,7 +250,7 @@ export function environmentDrift(
           'warning',
           'environment',
           'env.node-missing',
-          `node type '${type}'${packSuffix} was in the producing environment but is not on the connected backend`,
+          `node type '${type}'${packSuffix} was in the producing environment but is not on the connected engine`,
           { data: { nodeType: type } },
         ),
       )

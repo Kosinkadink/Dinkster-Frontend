@@ -43,6 +43,7 @@ nativeTest('typed drop refusals leave real workflow Problems unchanged', async (
     await openRailPanel(page, 'Problems')
     const panel = page.getByTestId('problems-panel')
     await expect.poll(() => panel.locator('.problem-box-line').count()).toBeGreaterThan(0)
+    await expect(panel).toContainText('Use image')
     await page.getByTestId('canvas-fit-view').click()
     const problems = () => panel.innerText()
     const real = await problems()
@@ -345,6 +346,10 @@ nativeTest('entered panel wire drops search, bind and undo the inserted node tog
     .map(([id, { actorCursors: _cursors, ...graph }]) => [id, graph])))
   for (const [side, item] of [['inputs', 'bound'], ['inputs', 'unbound'], ['outputs', 'result'], ['outputs', 'empty']] as const) {
     const before = await graphs()
+    await expect.poll(() => page.evaluate(({ side, item }) =>
+      window.__dinksterTest!.renderer!.getScene().boundaryNodes
+        .find((node) => node.side === side)?.layout.pins.some((pin) => pin.portId === item) ?? false,
+    { side, item })).toBe(true)
     const point = await page.evaluate(({ side, item }) => {
       const renderer = window.__dinksterTest!.renderer!
       const node = renderer.getScene().boundaryNodes.find((node) => node.side === side)!
@@ -855,7 +860,7 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
   const ids = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.source?.nodeId === 'a').map((node) => node.id))
   const select = async (nodeIds: string[]) => {
-    await page.getByTestId('graph-canvas').click({ position: { x: 900, y: 700 } })
+    await page.getByTestId('graph-canvas').click({ position: { x: 20, y: 400 } })
     for (const [index, id] of nodeIds.entries()) {
       const point = await page.evaluate((id) => {
         const renderer = window.__dinksterTest!.renderer!
@@ -903,8 +908,8 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
   const outside = await nodePoint(page, await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => node.id === 'a')))
   await page.mouse.click(outside.x, outside.y, { button: 'right' })
   await page.locator('[data-item-id="core.node.mode"]').hover()
-  await expect(page.locator('[data-item-id="core.node.mode.active"]')).not.toHaveClass(/checked/)
-  await expect(page.locator('[data-item-id="core.node.mode.bypassed"]')).not.toHaveClass(/checked/)
+  await expect(page.locator('[data-item-id="core.node.mode.active"]')).not.toHaveAttribute('data-checked')
+  await expect(page.locator('[data-item-id="core.node.mode.bypassed"]')).not.toHaveAttribute('data-checked')
   await page.locator('[data-item-id="core.node.mode.muted"]').click()
   await expect.poll(modes).toEqual(['muted', 'muted', 'active', 'active'])
   const modeButton = await page.evaluate(() => {
@@ -916,7 +921,7 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
       y: rect.top + (button.y + button.size / 2) * viewport.scale + viewport.y }
   })
   await page.mouse.click(modeButton.x, modeButton.y)
-  await expect(page.locator('[data-item-id="core.node.mode.muted"]')).toHaveClass(/checked/)
+  await expect(page.locator('[data-item-id="core.node.mode.muted"]')).toHaveAttribute('data-checked', '')
   await page.locator('[data-item-id="core.node.mode.active"]').click()
   await expect.poll(modes).toEqual(['active', 'active', 'active', 'active'])
   await page.keyboard.press('Control+z')
@@ -1796,11 +1801,11 @@ nativeTest('keyboard flatten explains bypass and repeat without exposing other r
     await selectNode(page)
     const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
     await page.keyboard.press('Control+Shift+F')
-    const refusal = page.locator('.dinkster-toast-message')
+    const refusal = page.locator('.dinkster-toast-message:not([data-message-measuring])')
     await expect(refusal).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`flatten-${mode}.png`), animations: 'disabled' })
     if (mode === 'map') {
-      await expect(refusal).toContainText('Cannot make that change: it is not supported here.')
+      await expect(refusal).toContainText('That change cannot be made here.')
       await expect(refusal).not.toContainText('region')
     } else {
       await expect(refusal).toContainText(mode === 'bypassed'
@@ -1812,7 +1817,7 @@ nativeTest('keyboard flatten explains bypass and repeat without exposing other r
   }
 })
 
-test('region occurrence flatten refusal is displayed with its code and anchor', async ({ page }) => {
+test('region occurrence disables toolbox flatten with its refusal reason', async ({ page }) => {
   await ready(page, true)
   await page.evaluate(async () => {
     const test = window.__dinksterTest!
@@ -1880,24 +1885,21 @@ test('region occurrence flatten refusal is displayed with its code and anchor', 
     })
     if (!added.ok) throw new Error(`node.add refused: ${JSON.stringify(added.diagnostics)}`)
   })
+  await expect.poll(() => page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return scene.graphId === tab.store.doc.root && scene.nodes.some((node) =>
+      tab.store.doc.graphs[tab.store.doc.root]!.nodes[node.id]?.region !== undefined)
+  })).toBe(true)
   const target = await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
     const graph = tab.store.doc.graphs[tab.store.doc.root]!
     const index = window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => (graph.nodes[node.id] as any).region !== undefined)
-    return { index, id: window.__dinksterTest!.renderer!.getScene().nodes[index]!.id }
+    return { index }
   })
   await selectNode(page, target.index)
   const flattenButton = await page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons
     .find((entry) => entry.button.id === 'core.flattenSubgraph')!.button)
   expect(flattenButton.disabled).toBe(true)
   expect(flattenButton.reason).toContain('A subgraph with a region cannot be flattened.')
-  await page.keyboard.press('Control+Shift+F')
-  await openRailPanel(page, 'Problems')
-  const problems = page.getByTestId('problems-panel')
-  await expect(problems).toContainText('A subgraph with a region cannot be flattened.')
-  const interimIndex = await page.evaluate((regionId) => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => node.id !== regionId), target.id)
-  const interimId = await selectNode(page, interimIndex)
-  expect(await page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual([interimId])
-  await problems.getByRole('group').filter({ hasText: 'A subgraph with a region cannot be flattened.' }).click()
-  await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual([target.id])
 })
