@@ -268,7 +268,10 @@ test('Save Video uses its saving rate for image playback and edits the same fiel
       const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'save')!
       return node.layout.width === Math.max(width, node.layout.minWidth)
     }, width)).toBe(true)
-    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100))
+    const pausedAt = await page.evaluate(() => Date.now())
+    await page.clock.setFixedTime(pausedAt)
+    await page.clock.pauseAt(pausedAt)
+    await page.clock.setSystemTime(pausedAt)
     if (width === 440) await expect(rate).toBeVisible()
     else await expect(rate).toBeHidden()
     const index = () => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['save']!.index!)
