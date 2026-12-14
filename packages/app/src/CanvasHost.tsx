@@ -6206,6 +6206,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         { width: canvasEl.clientWidth, height: canvasEl.clientHeight },
       ))
     }
+    let compensatingDockResize = false
     const resizeObserver =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
@@ -6214,7 +6215,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             if (previous.width > 0 && bounds.width > 0 && bounds.left !== previous.left) {
               // Dock geometry moves the clipping edge, not the graph picture behind it.
               const viewport = renderer.getViewport()
+              compensatingDockResize = true
               renderer.setViewport({ ...viewport, x: viewport.x + previous.left - bounds.left })
+              compensatingDockResize = false
             }
             setCanvasClientRect(bounds)
             renderer.refreshDetailMinScale()
@@ -7268,7 +7271,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const unregisterViewportFlusher = props.app.registerTabViewFlusher(flushViewport)
     const unsubscribeTabViewport = renderer.onViewportChange((viewport) => {
       if (!sceneViewportOwner) return
-      fitPendingScene = false
+      if (!compensatingDockResize) fitPendingScene = false
       pendingViewport = { ...sceneViewportOwner, viewport: { ...viewport } }
       if (viewportPause !== undefined) clearTimeout(viewportPause)
       viewportPause = setTimeout(() => {
