@@ -477,6 +477,10 @@ test('copying and extracting an expanded frame keep its containing group on root
       atom: { nodes: { text: { position: { x: 600, y: 100 } } } },
     } },
   }, 'Frame group clipboard'))).toEqual([])
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups.length)).toBe(2)
   for (const [nodeId, title, graphId, groupId] of [
     ['outer', 'Outer group', 'g0', 'outerGroup'], ['inner', 'Inner group', 'body', 'innerGroup'],
