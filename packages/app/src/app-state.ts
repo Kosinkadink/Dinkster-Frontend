@@ -5952,7 +5952,7 @@ export class AppState {
             publishedBase = fresh
             publishedRegistry = layered
             publishedExtraSchemasRevision = this.extraSchemasRevision
-            registry.set(layered)
+            registry.set(this.cachedPackLocaleOverlay(layered) ?? layered)
             base.invalidateRemoteChoices()
             this.refreshWorkerCatalog(nativeBackend, layered)
             void this.refreshPackLocaleOverlay(nativeBackend, fresh)
@@ -6051,9 +6051,16 @@ export class AppState {
         const held = registry.get()
         connection.invalidateExtensionSnapshotPair()
         if (held?.graphFeatures !== undefined || held?.extensionSnapshotPair !== undefined) {
+          const heldSource = this.packLocaleSources.get(held)
           const stripped = { ...held }
           delete stripped.graphFeatures
           delete stripped.extensionSnapshotPair
+          if (heldSource !== undefined) {
+            const strippedSource = { ...heldSource }
+            delete strippedSource.graphFeatures
+            delete strippedSource.extensionSnapshotPair
+            this.packLocaleSources.set(stripped, strippedSource)
+          }
           registry.set(stripped)
         }
         this.invalidateWorkerCatalog(nativeBackend)
@@ -11481,7 +11488,14 @@ export class AppState {
     for (const backend of this.backends.get()) {
       const reg = backend.registry.get()
       if (reg) {
-        backend.registry.set(this.layerExtraSchemas(reg))
+        const source = this.packLocaleSources.get(reg)
+        const layered = this.layerExtraSchemas(reg)
+        if (source !== undefined) {
+          const layeredSource = this.layerExtraSchemas(source)
+          this.packLocaleSources.set(layered, layeredSource)
+          this.rememberPackLocaleOverlay(layeredSource, activeLocale.get().tag, layered)
+        }
+        backend.registry.set(layered)
         backend.invalidateRemoteChoices()
         if (backend.protocol === 'dinkster') void this.checkProjectNeeds(backend, undefined, undefined, true)
       }
@@ -11490,9 +11504,15 @@ export class AppState {
 
   private readonly extraSchemas = new Map<string, NodeSchema>()
   private extraSchemasRevision = 0
+  private readonly layeredSchemas = new WeakMap<SchemaRegistry, {
+    readonly revision: number
+    readonly layered: SchemaRegistry
+  }>()
 
   private layerExtraSchemas(reg: SchemaRegistry): SchemaRegistry {
     if (this.extraSchemas.size === 0) return reg
+    const cached = this.layeredSchemas.get(reg)
+    if (cached !== undefined && cached.revision === this.extraSchemasRevision) return cached.layered
     const extras = new Map(this.extraSchemas)
     const schemas = new Map([...reg.schemas, ...extras])
     const resolve = Object.assign((type: string) => extras.get(type) ?? reg.resolve(type), {
@@ -11500,15 +11520,42 @@ export class AppState {
       forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
       ...(reg.typeDisplayNames === undefined ? {} : { typeDisplayNames: reg.typeDisplayNames }),
     })
-    return {
+    const layered: SchemaRegistry = {
       ...reg,
       schemas,
       resolve,
     }
+    this.layeredSchemas.set(reg, { revision: this.extraSchemasRevision, layered })
+    return layered
   }
 
   /** Locale labels do not change the schema snapshot used for asset admission. */
   private readonly packLocaleSources = new WeakMap<SchemaRegistry, SchemaRegistry>()
+  private readonly packLocaleOverlays = new WeakMap<SchemaRegistry, Map<string, SchemaRegistry>>()
+
+  private cachedPackLocaleOverlay(source: SchemaRegistry, locale = activeLocale.get().tag): SchemaRegistry | undefined {
+    return this.packLocaleOverlays.get(source)?.get(locale)
+  }
+
+  private rememberPackLocaleOverlay(source: SchemaRegistry, locale: string, localized: SchemaRegistry): void {
+    let byLocale = this.packLocaleOverlays.get(source)
+    if (byLocale === undefined) this.packLocaleOverlays.set(source, (byLocale = new Map()))
+    byLocale.set(locale, localized)
+  }
+
+  private publishPackLocaleOverlay(
+    backend: Backend & { readonly protocol: 'dinkster' },
+    held: SchemaRegistry,
+    localized: SchemaRegistry,
+  ): void {
+    if (localized === held) return
+    const ruleOffers = this.tabs.get()
+      .filter((tab) => this.backendForTab(tab) === backend && this.problemFixes.hasRuleOffers(tab))
+      .map((tab) => ({ tab, before: this.scanTabProblemFixes(tab) }))
+    backend.registry.set(localized)
+    for (const { tab, before } of ruleOffers) this.problemFixes.refreshRulePresentation(tab, before)
+    backend.invalidateRemoteChoices()
+  }
 
   private registryUnchanged(before: SchemaRegistry | undefined, after: SchemaRegistry | undefined): boolean {
     before = before && (this.packLocaleSources.get(before) ?? before)
@@ -11528,12 +11575,18 @@ export class AppState {
     const held = backend.registry.get()
     if (base === undefined || base.packs === undefined || held === undefined) return
     const source = this.packLocaleSources.get(held) ?? held
+    const locale = activeLocale.get().tag
+    const cached = this.cachedPackLocaleOverlay(source, locale)
+    if (cached !== undefined) {
+      this.publishPackLocaleOverlay(backend, held, cached)
+      return
+    }
     const current = (): boolean =>
       !this.disposed &&
       this.backends.get().includes(backend) &&
       backend.connection.currentRegistry === base && backend.registry.get() === held
-    const locale = activeLocale.get().tag
     const catalogsByPack = new Map<string, readonly PackLocaleCatalog[]>()
+    let catalogFailed = false
     await Promise.all([...base.packs].map(async ([packId, pack]) => {
       if (pack.locales === undefined) return
       const catalogs: PackLocaleCatalog[] = []
@@ -11544,6 +11597,7 @@ export class AppState {
           const payload = await backend.connection.fetchPackLocaleCatalog(packId, digest)
           if (payload !== undefined) catalogs.push(decodePackLocaleCatalog(payload))
         } catch {
+          catalogFailed = true
           // One unavailable or malformed immutable catalog falls through to
           // the next advertised locale without making the schema unusable.
         }
@@ -11551,16 +11605,13 @@ export class AppState {
       if (catalogs.length > 0) catalogsByPack.set(packId, catalogs)
     }))
     if (!current() || activeLocale.get().tag !== locale) return
+    const localized = catalogsByPack.size === 0 ? source : overlayPackLocales(source, catalogsByPack)
+    if (localized !== source) this.packLocaleSources.set(localized, source)
+    if (!catalogFailed) this.rememberPackLocaleOverlay(source, locale, localized)
     // No presentation changed; publishing would reload unrelated backend data.
     // An existing overlay must still be removed when this locale has no catalog.
     if (catalogsByPack.size === 0 && held === source) return
-    const localized = catalogsByPack.size === 0 ? source : overlayPackLocales(source, catalogsByPack)
-    if (localized !== source) this.packLocaleSources.set(localized, source)
-    const ruleOffers = this.tabs.get().filter((tab) => this.backendForTab(tab) === backend)
-      .map((tab) => ({ tab, before: this.scanTabProblemFixes(tab) }))
-    backend.registry.set(localized)
-    for (const { tab, before } of ruleOffers) this.problemFixes.refreshRulePresentation(tab, before)
-    backend.invalidateRemoteChoices()
+    this.publishPackLocaleOverlay(backend, held, localized)
   }
 
   /**
@@ -11944,7 +11995,7 @@ export class AppState {
       await this.prepareExtensionWorld(backend, registry)
       if (!current()) return
       const layered = this.layerExtraSchemas(registry)
-      backend.registry.set(layered)
+      backend.registry.set(this.cachedPackLocaleOverlay(layered) ?? layered)
       backend.schemaState.set({ status: 'ready' })
       backend.invalidateRemoteChoices()
       this.refreshWorkerCatalog(backend, layered)
