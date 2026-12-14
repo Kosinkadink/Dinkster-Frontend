@@ -46,7 +46,7 @@ import { ExecutionOpenButton, executionProgress, executionStatusLabel } from './
 import { runAttributionLabel } from './run-attribution.js'
 import { executionActivity } from './execution-activity.js'
 import { CollectionPanel } from './CollectionPanel.js'
-import { executionProblemDiagnostics, groupNodeProblems, problemKindOf, resolveNodeOccurrence, uniqueProblemDiagnostics, withoutPassedOnDefaults } from './problem-display.js'
+import { executionProblemDiagnostics, groupNodeProblems, problemKindOf, resolveNodeOccurrence, sameProblemPlaces, uniqueProblemDiagnostics, withoutPassedOnDefaults } from './problem-display.js'
 import { Icon } from './Icon.js'
 import { LibraryPanel } from './LibraryPanel.js'
 import { APP_EDITOR_KIND, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, type EditorHostContext } from './editors.js'
@@ -982,8 +982,35 @@ export function App(props: {
   createEffect(() => {
     const tab = activeTab()
     if (!tab) return
+    let lastDoc = tab.store.doc
     const bump = () => setBoundaryStateTick((tick) => tick + 1)
-    const unsubDoc = tab.store.document.subscribe(bump)
+    const importedPackMetadataChanged = (prev: typeof lastDoc, next: typeof lastDoc): boolean => {
+      if (prev.ext?.['importer.comfyWorkflow'] !== next.ext?.['importer.comfyWorkflow']) return true
+      if (next.ext?.['importer.comfyWorkflow'] === undefined || prev.graphs === next.graphs) return false
+      for (const [graphId, nextGraph] of Object.entries(next.graphs)) {
+        const prevGraph = prev.graphs[graphId]
+        if (prevGraph === undefined || prevGraph === nextGraph || prevGraph.nodes === nextGraph.nodes) continue
+        for (const [nodeId, nextNode] of Object.entries(nextGraph.nodes)) {
+          const prevNode = prevGraph.nodes[nodeId]
+          if (prevNode === undefined || prevNode === nextNode) continue
+          if (prevNode.virtual !== nextNode.virtual ||
+              prevNode.ext?.['importer.comfyTranslation'] !== nextNode.ext?.['importer.comfyTranslation']) {
+            return true
+          }
+        }
+      }
+      return false
+    }
+    const unsubDoc = tab.store.document.subscribe((next) => {
+      const prev = lastDoc
+      lastDoc = next
+      if (prev === next) return
+      if (!sameProblemPlaces(prev, next) ||
+          importedPackMetadataChanged(prev, next) ||
+          app.missingRunAssetChanged(tab, prev, next)) {
+        bump()
+      }
+    })
     const unsubStack = tab.graphStack.subscribe(bump)
     onCleanup(() => {
       unsubDoc()

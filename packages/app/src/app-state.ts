@@ -4909,6 +4909,47 @@ export class AppState {
   }
 
   /** Reuse current availability and background compile results; edits never compile on the page. */
+  /** Whether an edit touched any node or enclosing subgraph instance referenced by active missing-asset checks. */
+  missingRunAssetChanged(tab: Tab, previous: WorkflowDocument, current: WorkflowDocument): boolean {
+    if (previous === current || isReadOnlyTab(tab)) return false
+    const check = this.workflowAssetChecks.get(tab.store)
+    if (check === undefined) return false
+    if (previous.root !== current.root) return true
+    const pathTouched = (graph: string, node: string, path: readonly string[] | undefined): boolean => {
+      const beforeGraph = previous.graphs[graph]
+      const afterGraph = current.graphs[graph]
+      if (beforeGraph?.nodes[node] !== afterGraph?.nodes[node] ||
+          beforeGraph?.links !== afterGraph?.links ||
+          beforeGraph?.nets !== afterGraph?.nets ||
+          beforeGraph?.boundary !== afterGraph?.boundary) return true
+      let parent: string = current.root
+      for (const instance of path ?? []) {
+        const oldParentGraph = previous.graphs[parent]
+        const newParentGraph = current.graphs[parent]
+        const oldParent = oldParentGraph?.nodes[instance]
+        const newParent = newParentGraph?.nodes[instance]
+        if (oldParent !== newParent ||
+            oldParentGraph?.links !== newParentGraph?.links ||
+            oldParentGraph?.nets !== newParentGraph?.nets ||
+            oldParentGraph?.boundary !== newParentGraph?.boundary) return true
+        const child = newParent === undefined ? undefined : subgraphDefIdOf(newParent.type)
+        if (child === undefined) return true
+        parent = child
+      }
+      return false
+    }
+    for (const field of check.unresolvedFiles) {
+      if (pathTouched(field.graph, field.node, field.instancePath)) return true
+    }
+    for (const problem of this.problems.get()) {
+      if (problem.owner !== tab.id || (problem.code !== 'model.availability.missing' && problem.code !== 'asset.availability.missing')) continue
+      const ref = problem.refs?.[0]
+      if (ref?.graphId !== undefined && ref.nodeId !== undefined &&
+          pathTouched(ref.graphId, ref.nodeId, problem.anchor?.occurrence?.instancePath)) return true
+    }
+    return false
+  }
+
   missingRunAssets(tab: Tab): { readonly files: number; readonly models: number; readonly diagnostics: readonly Diagnostic[] } {
     const check = this.workflowAssetChecks.get(tab.store)
     const backend = this.backendForTab(tab)

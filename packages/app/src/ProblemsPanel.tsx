@@ -288,7 +288,14 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       actions: entry.data?.['checking'] === true ? [] : [{ id: 'check-project-needs', label: message('problemFix.checkAgain'), icon: RotateCw }],
     })),
   }]
+  const [documentTick, setDocumentTick] = createSignal(0)
+  createEffect(() => {
+    const tab = tabs().find((candidate) => candidate.id === activeTabId())
+    const unsub = tab?.store.document?.subscribe(() => setDocumentTick((tick) => tick + 1))
+    if (unsub !== undefined) onCleanup(unsub)
+  })
   const groups = createMemo(() => {
+    documentTick()
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) return []
     const categories = new Map<string | undefined, Diagnostic[]>()
@@ -329,6 +336,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   onCleanup(() => fieldWorker.dispose())
   const emptySchemas = new Map<string, NodeSchema>()
   const fields = createMemo(() => {
+    documentTick()
     fieldTick()
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) { fieldWorker.dispose(); return undefined }
@@ -347,6 +355,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     return snapshot
   })
   const blocks = createMemo(() => {
+    documentTick()
     modelDownloadsChanged()
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) return []
