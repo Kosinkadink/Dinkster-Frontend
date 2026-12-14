@@ -100,9 +100,10 @@ test.beforeEach(async ({ page }, info) => {
             else deliver()
           }
         }
-        override postMessage(message: { id?: number; lineage?: string }, transfer: Transferable[] = []) {
+        override postMessage(message: { id?: number; lineage?: string }, options?: Transferable[] | StructuredSerializeOptions) {
           if (this.scenes && message.id !== undefined && message.lineage?.startsWith('frozen-portrait-copy-')) this.copies.add(message.id)
-          super.postMessage(message, transfer)
+          if (Array.isArray(options)) super.postMessage(message, options)
+          else super.postMessage(message, options)
         }
         override set onmessage(receiver: ((event: MessageEvent) => void) | null) {
           this.receiver = receiver
