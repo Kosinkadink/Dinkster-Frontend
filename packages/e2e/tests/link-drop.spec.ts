@@ -514,6 +514,10 @@ test('canvas drags never open search but two stationary clicks do', async ({ pag
 
 test('wire-drop picks stay held until placed or cancelled', async ({ page }, testInfo) => {
   const canvas = page.getByTestId('graph-canvas')
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await identityViewport(page)
   const before = await activeDoc(page)
   for (const cancel of [true, false]) {
