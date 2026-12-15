@@ -42,6 +42,12 @@ async function pinPoint(
   portId: string,
   direction: 'in' | 'out',
 ): Promise<{ x: number; y: number }> {
+  // The scene is built off the main thread, so a graph that was just opened
+  // or entered has no nodes to measure yet.
+  await page.waitForFunction(
+    (nodeId) => window.__dinksterTest!.renderer!.getScene().nodes.some((n) => n.id === nodeId),
+    nodeId,
+  )
   return page.evaluate(
     ({ nodeId, portId, direction }) => {
       const r = window.__dinksterTest!.renderer!

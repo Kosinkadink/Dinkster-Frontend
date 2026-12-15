@@ -76,7 +76,6 @@ export function ProjectAccountLink(props: {
     const connection = props.connection
     setSaving(true)
     setError(false)
-    invalidateProjectsStore(connection, record.id)
     invalidatePageReads(connection)
     try {
       const current = await connection.getProject(record.id, controller.signal)
