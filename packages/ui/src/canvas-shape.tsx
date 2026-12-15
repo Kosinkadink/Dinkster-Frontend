@@ -1,5 +1,5 @@
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
-import { fitCanvasEditorBox } from './canvas-media.js'
+import { createRulerPointer, fitCanvasEditorBox } from './canvas-media.js'
 import { ProductContextMenu } from './menu.js'
 
 /** A position in a frame, in the frame's pixels. */
@@ -304,18 +304,17 @@ export function CanvasFrameRuler(props: { frame: number; count: number; label: s
     // The played part runs from the first frame to the dot, as Trim's kept part does.
     knob.style.left = at; played.style.left = '0'; played.style.width = at
   })
-  let seeking: number | undefined
   const seekAt = (event: PointerEvent) => {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
     props.onSeek(Math.max(0, Math.min(props.count - 1, Math.round((event.clientX - rect.left) / rect.width * (props.count - 1)))))
   }
+  const rulerPointer = createRulerPointer(() => !props.disabled, seekAt)
   return <div class="dinkster-trim-ruler dinkster-frame-ruler" role="slider" tabindex={props.disabled ? -1 : 0} aria-label={props.label}
     aria-valuemin={0} aria-valuemax={props.count - 1} aria-valuenow={props.frame} aria-disabled={props.disabled}
-    onPointerDown={(event) => {
-      if (props.disabled || event.button !== 0) return
-      event.preventDefault(); seeking = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); seekAt(event)
-    }} onPointerMove={(event) => { if (seeking === event.pointerId) seekAt(event) }}
-    onPointerUp={() => { seeking = undefined }} onPointerCancel={() => { seeking = undefined }}
+    onPointerDown={rulerPointer.onPointerDown}
+    onPointerMove={rulerPointer.onPointerMove}
+    onPointerUp={rulerPointer.onPointerUp}
+    onPointerCancel={rulerPointer.onPointerCancel}
     onKeyDown={(event) => {
       if (props.disabled || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
       event.preventDefault()

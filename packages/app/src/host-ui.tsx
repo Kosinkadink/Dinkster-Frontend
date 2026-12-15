@@ -4,6 +4,7 @@ import type { PanelDescriptor } from './panels.js'
 import {
   createHostUiProviderContextV1,
   createSignal,
+  createChangeBatch,
   decodeHostUiContributionV1,
   diag,
   HOST_UI_MAX_ID_LENGTH,
@@ -45,33 +46,21 @@ function ownContribution(
 export class HostUiContributionRegistry {
   private readonly contributions = new Map<string, ExtensionHostUiContributionV1>()
   private readonly changedSignal = createSignal(0)
-  private batchDepth = 0
-  private batchDirty = false
+  private readonly changes = createChangeBatch(() => this.changedSignal.update((value) => value + 1))
 
   get changed(): ReadonlySignal<number> { return this.changedSignal }
 
   beginBatch(): (commit: boolean) => void {
-    this.batchDepth += 1
-    let finished = false
-    return (commit) => {
-      if (finished) return
-      finished = true
-      this.batchDepth -= 1
-      if (this.batchDepth === 0) {
-        const dirty = this.batchDirty
-        this.batchDirty = false
-        if (commit && dirty) this.changedSignal.update((value) => value + 1)
-      }
-    }
+    return this.changes.begin()
   }
 
   register(id: string, slot: ExtensionHostUiSlot, provider: HostUiProviderV1, order?: number, title?: string): () => void {
     const owned = ownContribution(id, slot, provider, order, title)
     if (this.contributions.has(owned.id)) throw new Error(`host UI contribution '${owned.id}' already registered`)
     this.contributions.set(owned.id, owned)
-    this.notifyChange()
+    this.changes.notify()
     return () => {
-      if (this.contributions.delete(owned.id)) this.notifyChange()
+      if (this.contributions.delete(owned.id)) this.changes.notify()
     }
   }
 
@@ -85,12 +74,7 @@ export class HostUiContributionRegistry {
     const contribution = this.contributions.get(id)
     if (!contribution) return
     this.contributions.set(id, Object.freeze({ ...contribution }))
-    this.notifyChange()
-  }
-
-  private notifyChange(): void {
-    if (this.batchDepth > 0) this.batchDirty = true
-    else this.changedSignal.update((value) => value + 1)
+    this.changes.notify()
   }
 }
 

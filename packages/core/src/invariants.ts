@@ -46,6 +46,7 @@ import {
   isPortEndpoint,
   isRerouteRef,
   isWidgetTapRef,
+  linkPortEndpoints,
   occurrenceKey,
   parseAllocatedId,
   portRefKey,
@@ -400,10 +401,7 @@ function projectedDeliveryEndpoints(
   if (delivery.kind === 'link') {
     const link = def.links[delivery.linkId]
     if (link === undefined) return undefined
-    const endpoints: { side: 'from' | 'to'; endpoint: PortRef }[] = []
-    if (isPortEndpoint(link.from)) endpoints.push({ side: 'from', endpoint: link.from })
-    if (isPortEndpoint(link.to)) endpoints.push({ side: 'to', endpoint: link.to })
-    return endpoints
+    return linkPortEndpoints(link)
   }
   const net = def.nets[delivery.netId]
   if (net === undefined || !net.sinks.some((sink) => samePortRef(sink, delivery.to)))

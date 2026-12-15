@@ -67,6 +67,11 @@ export interface ImageAllocation {
   readonly actorCursors?: Readonly<Record<string, number>>
 }
 
+/** A fresh identity transform in the document's fixed-point representation. */
+export function imageIdentityTransform(): ImageAffineTransform {
+  return { a: 1_000_000, b: 0, c: 0, d: 1_000_000, tx: 0, ty: 0 }
+}
+
 /** a-d are unitless millionths; tx/ty are pixel millionths. */
 export interface ImageAffineTransform {
   readonly a: number

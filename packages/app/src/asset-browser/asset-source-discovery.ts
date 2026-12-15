@@ -8,6 +8,31 @@ import { assetKindMatches } from './helpers.js'
 import { mountAssetSource } from './mountAssetSource.js'
 import type { AssetSourceAdapter } from './types.js'
 
+/** Wait for discovery to settle, or wake pending readers when their owner closes. */
+export function createDiscoveryWaiter(settled: () => boolean) {
+  let discoveryWaiters: (() => void)[] = []
+  const wakeAll = () => {
+    const waiters = discoveryWaiters
+    discoveryWaiters = []
+    for (const wake of waiters) wake()
+  }
+  createEffect(() => { if (settled()) wakeAll() })
+  onCleanup(wakeAll)
+  return (signal?: AbortSignal): Promise<void> => new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return }
+    const wake = () => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }
+    const onAbort = () => {
+      discoveryWaiters = discoveryWaiters.filter((entry) => entry !== wake)
+      reject(signal!.reason)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    discoveryWaiters.push(wake)
+  })
+}
+
 export interface MountProbeFailure {
   readonly mountId: string
   readonly reason: unknown

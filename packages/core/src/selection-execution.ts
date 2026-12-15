@@ -89,9 +89,9 @@ function directedGraph(def: GraphDef): DirectedGraph {
   return { forward, reverse, cyclicNodes }
 }
 
-function reachable(
+export function reachable(
   starts: Iterable<string>,
-  edges: ReadonlyMap<string, ReadonlySet<string>>,
+  edges: ReadonlyMap<string, Iterable<string>>,
 ): Set<string> {
   const seen = new Set(starts)
   const queue = [...seen]

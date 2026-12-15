@@ -1,7 +1,7 @@
 import { resolveDynamicAddress, type BoundaryRouteLeg, type GraphDef, type GraphViewState, type Json, type LinkData, type NodeData, type OccurrenceListCounts, type OccurrenceTopology, type ParentDeliveryIdentity, type WorkflowDocument } from './format/document.js'
 import { validateClipboardRecords, validateDocumentShape, validateGraphDefShape, validateGraphViewShape, validateOccurrenceListCountsShape, validateOccurrenceTopologyShape } from './format/validate.js'
 import { groupAllocationFloor } from './group-alloc.js'
-import { actorCursorOf, asNodeId, formatAllocatedId, isPortEndpoint, isRerouteRef, isValidActorId, isWidgetTapRef, occurrenceKey, sameOccurrenceRef, samePortRef, type LinkEndpoint, type OccurrenceRef, type PortRef } from './ids.js'
+import { actorCursorOf, asNodeId, formatAllocatedId, isPortEndpoint, isRerouteRef, isValidActorId, isWidgetTapRef, linkPortEndpoints, occurrenceKey, sameOccurrenceRef, samePortRef, type LinkEndpoint, type OccurrenceRef, type PortRef } from './ids.js'
 import { graphAllocator } from './commands/alloc.js'
 import { ensureCommandViewGraph } from './commands/command-support.js'
 import { createTransactionBuilder, type CommandDefinition, type CommandInvocation, type TransactionBuilder } from './commands/contract.js'
@@ -279,10 +279,7 @@ function definitionOccurrenceReferencesClosed(
         ? copiedLinkIds.has(delivery.linkId) ? sourceLinks.get(delivery.linkId) : undefined
         : graph.links[delivery.linkId]
       if (link === undefined) return undefined
-      const endpoints: { side: 'from' | 'to'; endpoint: PortRef }[] = []
-      if (isPortEndpoint(link.from)) endpoints.push({ side: 'from', endpoint: link.from })
-      if (isPortEndpoint(link.to)) endpoints.push({ side: 'to', endpoint: link.to })
-      return endpoints
+      return linkPortEndpoints(link)
     }
     if (graph === undefined) return undefined
     const net = graph.nets[delivery.netId]

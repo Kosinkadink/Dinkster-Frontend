@@ -44,6 +44,7 @@
  */
 
 import {
+  reachable,
   asGraphDefId,
   asNodeId,
   admittedInputType,
@@ -1143,22 +1144,10 @@ export function connectivityRangeSelection(
     add(forward, from, to)
     add(reverse, to, from)
   }
-  const reach = (starts: Iterable<string>, edges: ReadonlyMap<string, readonly string[]>): Set<string> => {
-    const seen = new Set(starts)
-    const queue = [...seen]
-    for (let i = 0; i < queue.length; i++) {
-      for (const next of edges.get(queue[i]!) ?? []) {
-        if (seen.has(next)) continue
-        seen.add(next)
-        queue.push(next)
-      }
-    }
-    return seen
-  }
-  const fromSelection = reach(endpoints, forward)
-  const toSelection = reach(endpoints, reverse)
-  const fromClicked = reach([clicked], forward)
-  const toClicked = reach([clicked], reverse)
+  const fromSelection = reachable(endpoints, forward)
+  const toSelection = reachable(endpoints, reverse)
+  const fromClicked = reachable([clicked], forward)
+  const toClicked = reachable([clicked], reverse)
   const nodes = new Set(selected)
   const reroutes = new Set<string>()
   const onPath = (id: string) =>

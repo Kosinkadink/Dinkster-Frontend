@@ -312,18 +312,20 @@ export async function createLibraryRecordApi(
   return payload;
 }
 
+export interface LibraryRecordPatch {
+  readonly scope: string;
+  readonly revision: number;
+  readonly name?: string;
+  readonly digest?: string;
+  readonly mediaType?: string;
+  readonly labels?: readonly string[];
+  readonly folder?: string;
+}
+
 export async function patchLibraryRecordApi(
   ctx: DinksterLibraryContext,
   id: string,
-  patch: {
-    readonly scope: string;
-    readonly revision: number;
-    readonly name?: string;
-    readonly digest?: string;
-    readonly mediaType?: string;
-    readonly labels?: readonly string[];
-    readonly folder?: string;
-  },
+  patch: LibraryRecordPatch,
 ): Promise<{ ok: true; record: LibraryRecord } | { ok: false; conflict: boolean }> {
   const res = await ctx.fetchFn(
     `${ctx.baseUrl}/api/library/${encodeURIComponent(id)}`,

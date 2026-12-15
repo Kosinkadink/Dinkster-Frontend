@@ -29,7 +29,7 @@ import {
   type ProductModel,
 } from "@dinkster/ui";
 import { useAppMessage } from "../locale.js";
-import { mountAssetSource } from "./mountAssetSource.js";
+import { mountAssetSource, normalizeMountEntry } from "./mountAssetSource.js";
 import { localMountScanAdapter } from "./local-mount-logical-model.js";
 import { ingestLogicalModels } from "./logical-model-merge.js";
 import {
@@ -202,24 +202,7 @@ async function loadModelFiles(
                 const root =
                   parts[0] === "mounts" && parts[1] ? parts[1] : undefined;
                 if (root === undefined || !allowed.has(root)) continue;
-                items.push({
-                  id: `mount:${root}:${entry.virtualPath}`,
-                  name: entry.name,
-                  digest: entry.digest,
-                  size: entry.size,
-                  mediaType: entry.mediaType,
-                  ...(entry.kind ? { kind: entry.kind } : {}),
-                  virtualPath: entry.virtualPath,
-                  ...(entry.modifiedAt !== undefined
-                    ? { modifiedAt: entry.modifiedAt }
-                    : {}),
-                  source: {
-                    id: `mount:${root}`,
-                    label: root,
-                    path: entry.virtualPath,
-                  },
-                  rawRef: entry,
-                });
+                items.push(normalizeMountEntry(`mount:${root}`, root, entry));
               }
               return { items, ...(raw.cursor ? { cursor: raw.cursor } : {}) };
             })();

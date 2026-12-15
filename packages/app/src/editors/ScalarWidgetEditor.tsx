@@ -28,6 +28,7 @@ import { rowPlacement, visibleCanvas } from './row-placement.js'
 import { createTextCompletions, type TextControl } from './text-completions.js'
 import {
   WidgetEditorController,
+  commitEditorText,
   type WidgetEditorImplementationProps,
   type WidgetEditorProps,
   type WidgetEditorState,
@@ -35,7 +36,7 @@ import {
 import { ProductActionFooter, ProductField, productFieldIds } from '../ProductForm.js'
 import { Icon } from '../Icon.js'
 import { canvasBaselineRow, devicePixelSnap, domFirstBaseline } from '../widget-editor-position.js'
-import { parseNumericCommit, parsePrimitiveListCommit, resolveTextCommit, widgetCommitError } from '../widget-commit.js'
+import { parseNumericCommit, parsePrimitiveListCommit, widgetCommitError } from '../widget-commit.js'
 
 export function isInNodeTextEditor(ed: WidgetEditorState): boolean {
   return ed.spec?.widgetType === 'STRING' && ed.multiline
@@ -76,17 +77,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   /** Resolves true once the editor is closed, false while it stays open. */
   const commitTarget = (value: Json): Promise<boolean> => {
     if (!live || props.commitPending()) return Promise.resolve(false)
-    if (text && typeof value === 'string' && ed.target.kind === 'input') {
-      const graphId = ed.target.familyOwner?.graphId ?? ed.graphId
-      const nodeId = ed.target.familyOwner?.nodeId ?? ed.target.nodeId
-      const inputId = ed.target.familyOwner?.valueKey ?? ed.target.valueKey
-      const current = ed.tab.store.doc.graphs[graphId]?.nodes[nodeId]?.values[inputId]
-      const resolution = resolveTextCommit(ed.initial, value, current)
-      if (resolution.kind === 'none') { props.close(); return Promise.resolve(true) }
-      if (resolution.kind === 'splice') {
-        return props.commitCommand({ command: 'text.splice', params: { graphId, nodeId, inputId, ...resolution.splice } })
-      }
-    }
+    if (text && typeof value === 'string') return commitEditorText(props, value)
     return props.commitValue(value)
   }
 

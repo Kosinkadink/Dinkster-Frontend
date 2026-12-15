@@ -7,6 +7,7 @@ import {
   createUniqueId,
   onCleanup,
   onMount,
+  splitProps,
   untrack,
   type JSX,
 } from 'solid-js'
@@ -276,6 +277,12 @@ export function canvasPanelLayout(
     sideHidden: hidden,
   }
 }
+
+export const CANVAS_ROW_FRAME_KEYS = [
+  'rowWidth', 'rowScale', 'place',
+  'sideTop', 'sideMaxHeight', 'sideLeft', 'sideMaxWidth', 'sideFullWidth',
+  'sideHidden', 'side', 'onSideSize', 'ref', 'look', 'zoomed',
+] as const satisfies readonly (keyof CanvasRowFrameProps)[]
 
 interface CanvasRowFrameProps {
   /** Width of the row in screen pixels. */
@@ -570,6 +577,7 @@ export function CanvasRowField(
   },
 ) {
   let fill: HTMLDivElement | undefined
+  const [frameProps] = splitProps(props, CANVAS_ROW_FRAME_KEYS)
   let label!: HTMLSpanElement
   let input!: HTMLInputElement | HTMLTextAreaElement
   const flat = () => props.look === 'flat-title'
@@ -657,29 +665,12 @@ export function CanvasRowField(
   })
   return (
     <CanvasRowFrame
-      rowWidth={props.rowWidth}
-      {...(props.rowScale === undefined ? {} : { rowScale: props.rowScale })}
+      {...frameProps}
       {...(props.panelWidth === undefined ? {} : { panelWidth: props.panelWidth })}
       {...(props.wrapLabel === undefined ? {} : { wrapLabel: props.wrapLabel })}
-      place={props.place}
-      {...(props.sideTop === undefined ? {} : { sideTop: props.sideTop })}
-      {...(props.sideMaxHeight === undefined
-        ? {}
-        : { sideMaxHeight: props.sideMaxHeight })}
-      {...(props.sideLeft === undefined ? {} : { sideLeft: props.sideLeft })}
-      {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
-      {...(props.sideFullWidth === undefined ? {} : { sideFullWidth: props.sideFullWidth })}
-      {...(props.sideHidden === undefined ? {} : { sideHidden: props.sideHidden })}
-      {...(props.side === undefined ? {} : { side: props.side })}
-      {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
-      {...(props.ref === undefined ? {} : { ref: props.ref })}
-      {...(props.look === undefined ? {} : { look: props.look })}
-      {...(props.zoomed === undefined ? {} : { zoomed: props.zoomed })}
       {...(props.panel === undefined ? {} : { panel: props.panel })}
       {...(props.panelPlace === undefined ? {} : { panelPlace: props.panelPlace })}
-      {...(props.panelMaxHeight === undefined
-        ? {}
-        : { panelMaxHeight: props.panelMaxHeight })}
+      {...(props.panelMaxHeight === undefined ? {} : { panelMaxHeight: props.panelMaxHeight })}
       steppers={props.onStep !== undefined}
     >
       <Show when={props.fill !== undefined}>
