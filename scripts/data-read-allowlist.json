@@ -1,17 +1,4 @@
 {
-  "packages/app/src/AgentPermissionsPanel.tsx": 8,
-  "packages/app/src/ChooseFolder.tsx": 1,
   "packages/app/src/file-facts.ts": 3,
-  "packages/app/src/LibraryStorageSettings.tsx": 6,
-  "packages/app/src/MachineTrustSettings.tsx": 4,
-  "packages/app/src/ModelLicenseSettings.tsx": 2,
-  "packages/app/src/ModelProvider.tsx": 2,
-  "packages/app/src/ModelSettings.tsx": 4,
-  "packages/app/src/projects-page/ProjectsPage.tsx": 3,
-  "packages/app/src/ResourcesPanel.tsx": 2,
-  "packages/app/src/RuntimeSettingsPanel.tsx": 3,
-  "packages/app/src/secret-names.ts": 1,
-  "packages/app/src/SettingsDialog.tsx": 2,
-  "packages/app/src/storage-places.ts": 1,
-  "packages/app/src/StoragePanel.tsx": 10
+  "packages/app/src/projects-page/ProjectsPage.tsx": 3
 }

@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js'
 import type { Delegation, DinksterConnection, PrincipalSummary } from '@dinkster/client'
 import { ProductCheckbox } from './ProductControls.js'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductCopyButton, ProductPageLoad, ProductPageRefreshProblem, ProductSelect } from '@dinkster/ui'
+import { copyText, createPageLoad, ProductCopyButton, ProductPageLoad, ProductPageRefreshProblem, ProductSelect } from '@dinkster/ui'
+import { dataRead, dataChanged } from './data-invalidation.js'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
@@ -48,7 +49,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     const principalsRead = engineRead(connection, 'fetchPrincipals')
     const delegationsRead = engineRead(connection, 'fetchDelegations')
     let answerRevision = permissionRevision
-    const read = retainedPageRead(connection, principalsRead.retained.key, async () => {
+    const read = dataRead(connection, 'principals', [principal()()], async () => {
       const revision = permissionRevision
       try {
         const principals = await principalsRead()
@@ -57,12 +58,12 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
       } catch (cause) {
         throw pageLoadFailure(cause, message('agentPermissions.loadFailed'), message('agentPermissions.accessDenied'))
       }
-    }, () => answerRevision === permissionRevision && activeWrites === 0)
+    }, { live: false, cacheable: () => answerRevision === permissionRevision && activeWrites === 0 })
     const delegationsPage = createPageLoad<readonly Delegation[]>()
-    const readDelegations = retainedPageRead(connection, delegationsRead.retained.key, async () => {
+    const readDelegations = dataRead(connection, 'delegations', [principal()()], async () => {
       try { return await delegationsRead() }
       catch (cause) { throw pageLoadFailure(cause, message('agentPermissions.loadFailed'), message('agentPermissions.accessDenied')) }
-    })
+    }, { live: false })
     return { connection, page, read, delegationsPage, readDelegations, answerRevision: () => answerRevision }
   })
   createEffect(() => {
@@ -112,7 +113,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     if (authorityPending()) return
     const owner = load()
     const current = generation
-    invalidatePageReads(owner.connection)
+    dataChanged(owner.connection, 'principals', 'delegations')
     setBusy(true)
     setNotice('')
     setToken('')
@@ -126,14 +127,14 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
       await owner.page.load(owner.read)
       if (current === generation) await owner.delegationsPage.load(owner.readDelegations)
     } catch (error) { if (current === generation) setNotice(failureMessage(error, message('request.agentConnectFailed'))) }
-    finally { invalidatePageReads(owner.connection); if (current === generation) setBusy(false) }
+    finally { dataChanged(owner.connection, 'principals', 'delegations'); if (current === generation) setBusy(false) }
   }
 
   const revoke = async (id: string): Promise<void> => {
     const owner = load()
     if (authorityPending() || owner.delegationsPage.pending() || owner.delegationsPage.error()) return
     const current = generation
-    invalidatePageReads(owner.connection)
+    dataChanged(owner.connection, 'delegations')
     setBusy(true)
     setToken('')
     try {
@@ -141,14 +142,14 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
       if (current === generation) await owner.delegationsPage.load(owner.readDelegations)
     }
     catch (error) { if (current === generation) setNotice(failureMessage(error, message('request.revokeFailed'))) }
-    finally { invalidatePageReads(owner.connection); if (current === generation) setBusy(false) }
+    finally { dataChanged(owner.connection, 'delegations'); if (current === generation) setBusy(false) }
   }
 
   const toggle = async (principal: PrincipalSummary, category: string, value: boolean): Promise<void> => {
     if (authorityPending()) return
     const current = generation
     const connection = props.connection
-    invalidatePageReads(connection)
+    dataChanged(connection, 'principals')
     permissionRevision++
     activeWrites++
     const id = principal.principalId
@@ -168,7 +169,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
         if (current !== generation) return
         state.errors.set(category, failureMessage(cause, message('request.permissionsSaveFailed')))
       } finally {
-        invalidatePageReads(connection)
+        dataChanged(connection, 'principals')
         if (current === generation) {
           permissionRevision++
           activeWrites--

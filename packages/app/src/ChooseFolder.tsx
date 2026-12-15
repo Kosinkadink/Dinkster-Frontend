@@ -15,7 +15,6 @@ import {
 } from '@dinkster/client'
 import {
   createPageLoad,
-  retainedPageRead,
   PageLoadError,
   ProductButton,
   ProductFolderDialog,
@@ -28,6 +27,7 @@ import {
   type ProductFolderSource,
 } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
+import { dataRead } from './data-invalidation.js'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
 
@@ -67,7 +67,7 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
   const read = createMemo(() => {
     const base = backendUrl()
     const key = identity()
-    return retainedPageRead(key.owner, `folder-places:${key.key}`, async () => {
+    return dataRead<{ readonly native: boolean; readonly places: readonly ProductFolderPlace[] }>(base, 'folder-places', [key.key], async () => {
       abort?.abort()
       const request = new AbortController()
       abort = request

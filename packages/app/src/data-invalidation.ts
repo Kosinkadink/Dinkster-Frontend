@@ -135,6 +135,31 @@ const DATA_DOMAINS = {
   "asset-selections": {
     on: ["reconnect", "mounts", "library-authority", "library-additions"],
   },
+  "runtime-settings": { on: ["reconnect", "home-restart", "engine-ready"] },
+  "library-storage": {
+    on: [
+      "reconnect",
+      "home-restart",
+      "mounts",
+      "library-authority",
+      "library-additions",
+    ],
+  },
+  "model-provider": { on: ["reconnect", "home-restart"] },
+  principals: { on: ["reconnect", "home-restart"] },
+  delegations: { on: ["reconnect", "home-restart"] },
+  "model-licenses": { on: ["reconnect", "home-restart"] },
+  "machine-trust": { on: ["reconnect", "home-restart"] },
+  "pack-settings": { on: ["reconnect", "home-restart", "engine-ready"] },
+  "folder-capabilities": { on: ["reconnect", "home-restart"] },
+  "folder-places": { on: ["reconnect", "home-restart"] },
+  "secret-names": { on: ["reconnect", "home-restart"] },
+  "folder-removals": {
+    on: ["reconnect", "home-restart", "mounts", "library-authority"],
+  },
+  "model-location-children": {
+    on: ["reconnect", "home-restart", "mounts", "library-authority"],
+  },
 } as const satisfies Record<string, DomainRule>;
 
 export type StoreDomain = keyof typeof DATA_DOMAINS;
@@ -485,6 +510,8 @@ export function dataRead<T>(
     /** Concurrent readers share one request; `complete` says whether an answer may be kept. */
     readonly shared?: true | ((value: T) => boolean);
     readonly cacheable?: (value: T) => boolean;
+    /** False when a failed refresh must not supply an answer on the next open. */
+    readonly retainOnFailure?: false;
     /** False when the caller reloads itself with `watchData` because more than the read must rerun. */
     readonly live?: boolean;
   },
@@ -502,6 +529,9 @@ export function dataRead<T>(
       : options?.cacheable === undefined
         ? retainedPageRead(owner, key, read)
         : retainedPageRead(owner, key, read, options.cacheable);
+  if (options?.retainOnFailure === false) {
+    Object.assign(held, { retainOnFailure: false as const });
+  }
   return options?.live === false
     ? held
     : Object.assign(held, { live: true as const });
@@ -511,8 +541,28 @@ export function dataRead<T>(
 export function dataChanged(
   target: StoreTarget | string,
   ...domains: readonly StoreDomain[]
+): void;
+/** A custom loader can retire answers without scheduling a second reload. */
+export function dataChanged(
+  target: StoreTarget | string,
+  domains: readonly StoreDomain[],
+  options: { readonly notify: false },
+): void;
+export function dataChanged(
+  target: StoreTarget | string,
+  ...changes:
+    | readonly StoreDomain[]
+    | [readonly StoreDomain[], { readonly notify: false }]
 ): void {
-  invalidateStoreDomains(target, domains);
+  if (typeof changes[0] === "object") {
+    invalidateStoreDomains(
+      target,
+      changes[0],
+      changes[1] as { readonly notify: false },
+    );
+  } else {
+    invalidateStoreDomains(target, changes as readonly StoreDomain[]);
+  }
 }
 
 /** Run `listener` whenever the answer a read holds becomes old. */

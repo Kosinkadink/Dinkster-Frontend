@@ -21,6 +21,8 @@ export type PageRead<T> = (() => Promise<T>) & {
   readonly live?: true
   readonly cacheable?: (value: T) => boolean
   readonly complete?: (value: T) => boolean
+  /** Discard the held answer after a failed refresh, even when invalidation retained it. */
+  readonly retainOnFailure?: false
 }
 
 export interface VersionedReadContext<T> {

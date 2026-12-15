@@ -3,7 +3,8 @@ import LockKeyhole from 'lucide-solid/icons/lock-keyhole'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import Plus from 'lucide-solid/icons/plus'
 import Check from 'lucide-solid/icons/check'
-import { createPageLoad, retainedPageRead, retainedPageValue, invalidatePageReads, ProductPageLoad, ProductPageRefreshProblem, ProductIcon, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton } from '@dinkster/ui'
+import { createPageLoad, retainedPageValue, ProductPageLoad, ProductPageRefreshProblem, ProductIcon, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton } from '@dinkster/ui'
+import { dataRead, dataChanged } from './data-invalidation.js'
 import {
   createSerialMutation,
   type DinksterConnection,
@@ -188,10 +189,10 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
   onCleanup(() => { requestSequence++ })
   const invalidateLoad = (): (() => void) => {
     const connection = props.connection
-    invalidatePageReads(connection)
+    dataChanged(connection, 'runtime-settings')
     requestSequence += 1
     activeSaves++
-    return () => { activeSaves--; requestSequence++; invalidatePageReads(connection) }
+    return () => { activeSaves--; requestSequence++; dataChanged(connection, 'runtime-settings') }
   }
   const fetchSettings = async () => {
     const request = ++requestSequence
@@ -206,8 +207,8 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
     }
   }
   const entity = engineRead(props.connection, 'fetchRuntimeSettings')
-  const read = retainedPageRead(entity.retained.owner, entity.retained.key, fetchSettings,
-    () => answerSequence === requestSequence && activeSaves === 0)
+  const read = dataRead(props.connection, 'runtime-settings', [props.connection.principalGeneration?.get() ?? 0], fetchSettings,
+    { live: false, cacheable: () => answerSequence === requestSequence && activeSaves === 0 })
   const known = retainedPageValue(read)
   if (known) setData(known)
   createEffect(() => {

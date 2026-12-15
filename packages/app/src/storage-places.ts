@@ -1,5 +1,5 @@
 import type { DinksterConnection, MountSettings } from "@dinkster/client";
-import { retainedPageRead } from "@dinkster/ui";
+import { dataRead } from "./data-invalidation.js";
 import {
   engineModelSettingsRead,
   engineMountSettingsRead,
@@ -75,9 +75,11 @@ export async function fetchSavePlaces(
 }
 
 export function savePlacesRead(connection: DinksterConnection) {
-  return retainedPageRead(
+  return dataRead(
     connection,
-    JSON.stringify(["save-places", connection.principalGeneration.get()]),
+    "mount-locations",
+    ["save-places", connection.principalGeneration.get()],
     () => fetchSavePlaces(connection),
+    { live: false, retainOnFailure: false },
   );
 }
