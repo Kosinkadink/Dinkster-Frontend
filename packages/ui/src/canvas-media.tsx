@@ -5,6 +5,20 @@ import { ProductImage } from './image.js'
 import Play from 'lucide-solid/icons/play'
 import Pause from 'lucide-solid/icons/pause'
 
+/** Capture a primary-pointer seek until release, with the caller owning its units. */
+export function createRulerPointer(enabled: () => boolean, seekAt: (event: PointerEvent) => void) {
+  let seeking: number | undefined
+  return {
+    onPointerDown: (event: PointerEvent & { currentTarget: HTMLElement }) => {
+      if (!enabled() || event.button !== 0) return
+      event.preventDefault(); seeking = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); seekAt(event)
+    },
+    onPointerMove: (event: PointerEvent) => { if (seeking === event.pointerId) seekAt(event) },
+    onPointerUp: () => { seeking = undefined },
+    onPointerCancel: () => { seeking = undefined },
+  }
+}
+
 /** Transport stays on the picture rather than taking a row away from the timeline. */
 export function CanvasMediaPlayback(props: {
   playing: boolean; disabled?: boolean; label: string; time: string; onClick: () => void
@@ -182,20 +196,19 @@ export function CanvasTrimStrip(props: {
   }
   const position = (value: number) => props.total > 0 ? value / props.total * width() : 0
   const seek = (value: number) => props.onSeek?.(clamp(snap(value), props.start, Math.max(props.start, props.end - gap())))
-  let seeking: number | undefined
   const seekAt = (event: PointerEvent) => {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
     seek((event.clientX - rect.left) / rect.width * props.total)
   }
+  const rulerPointer = createRulerPointer(() => !!props.onSeek, seekAt)
   return <div class="dinkster-trim-strip">
     <div class="dinkster-trim-ruler" role="slider" tabindex={props.onSeek ? 0 : -1} aria-label={props.label}
       aria-valuemin={props.start} aria-valuemax={props.end} aria-valuenow={props.playhead ?? props.start}
       aria-valuetext={props.format(props.playhead ?? props.start)} aria-disabled={!props.onSeek}
-      onPointerDown={(event) => {
-        if (!props.onSeek || event.button !== 0) return
-        event.preventDefault(); seeking = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); seekAt(event)
-      }} onPointerMove={(event) => { if (seeking === event.pointerId) seekAt(event) }}
-      onPointerUp={() => { seeking = undefined }} onPointerCancel={() => { seeking = undefined }}
+      onPointerDown={rulerPointer.onPointerDown}
+      onPointerMove={rulerPointer.onPointerMove}
+      onPointerUp={rulerPointer.onPointerUp}
+      onPointerCancel={rulerPointer.onPointerCancel}
       onKeyDown={(event) => {
         if (!props.onSeek || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
         event.preventDefault(); seek((props.playhead ?? props.start) + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? props.secondSpan ?? 1 : gap()))

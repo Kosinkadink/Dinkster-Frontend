@@ -15,6 +15,14 @@
  *   because multiple backends may be connected.
  */
 
+/** Port endpoints of a link, excluding reroutes and widget taps. */
+export function linkPortEndpoints(link: { readonly from: LinkEndpoint; readonly to: LinkEndpoint }): readonly { readonly side: 'from' | 'to'; readonly endpoint: PortRef }[] {
+  const endpoints: { side: 'from' | 'to'; endpoint: PortRef }[] = []
+  if (isPortEndpoint(link.from)) endpoints.push({ side: 'from', endpoint: link.from })
+  if (isPortEndpoint(link.to)) endpoints.push({ side: 'to', endpoint: link.to })
+  return endpoints
+}
+
 declare const brand: unique symbol
 type Brand<T, B extends string> = T & { readonly [brand]: B }
 

@@ -466,6 +466,7 @@ import {
   listLibraryApi,
   listTemplatesApi,
   patchLibraryRecordApi,
+  type LibraryRecordPatch,
   type DinksterLibraryContext,
 } from "./dinkster-library-api.js";
 
@@ -5211,15 +5212,7 @@ export class DinksterConnection {
 
   patchLibraryRecord(
     id: string,
-    patch: {
-      readonly scope: string;
-      readonly revision: number;
-      readonly name?: string;
-      readonly digest?: string;
-      readonly mediaType?: string;
-      readonly labels?: readonly string[];
-      readonly folder?: string;
-    },
+    patch: LibraryRecordPatch,
   ): Promise<{ ok: true; record: LibraryRecord } | { ok: false; conflict: boolean }> {
     return patchLibraryRecordApi(this.libraryContext(), id, patch);
   }
@@ -5579,4 +5572,3 @@ async function rejectionDetails(
     diagnostics: [message === undefined ? problem : { ...problem, message }],
   };
 }
-

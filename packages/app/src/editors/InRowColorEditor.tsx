@@ -25,8 +25,8 @@ import {
   type CanvasColorControl,
   type CanvasColorPoint,
 } from '@dinkster/ui'
-import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
-import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
+import { bindRowProblem, placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
+import { chooseRowRepresentation, type WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { widgetCommitError } from '../widget-commit.js'
 import { useAppMessage } from '../locale.js'
 
@@ -251,18 +251,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
           choices: representation.choices,
           selected: representation.selected,
           ...(representation.note === undefined ? {} : { note: representation.note }),
-          onChoose: (id: string) => {
-            if (id === representation.selected) return
-            void commit().then((closed) => {
-              if (!closed) return
-              void host.app.dispatchTo(ed.tab, { command: 'view.setWidgetRepresentation', params: {
-                graphId: representation.graphId,
-                nodeId: representation.nodeId,
-                inputId: representation.inputId,
-                representation: id,
-              } })
-            })
-          },
+          onChoose: (id: string) => chooseRowRepresentation(host, representation, id, commit),
         } })}
         {...(shown === undefined ? {} : { problem: shown, problemId })}
         pending={props.commitPending()}
@@ -308,17 +297,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
   )
 
   // The field cannot be typed into while a store is in flight.
-  createEffect(() => { if (input !== undefined) input.readOnly = props.commitPending() })
-  createEffect(() => {
-    if (input === undefined) return
-    if (problem() === undefined) {
-      input.removeAttribute('aria-invalid')
-      input.removeAttribute('aria-errormessage')
-    } else {
-      input.setAttribute('aria-invalid', 'true')
-      input.setAttribute('aria-errormessage', problemId)
-    }
-  })
+  bindRowProblem(() => input, props.commitPending, problem, problemId)
 
   return (
     <div

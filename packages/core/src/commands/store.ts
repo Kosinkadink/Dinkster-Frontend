@@ -893,9 +893,7 @@ export class DocumentStore implements DocumentStoreContract {
     if (recordHistory && outcome.forward.length > 0) {
       const record = { forward: outcome.forward, inverse: outcome.inverse,
         ...(group === undefined ? {} : { historyGroup: group.id }) }
-      if (owner >= 0) undo[owner] = { ...undo[owner]!, forward: [...undo[owner]!.forward, ...record.forward], inverse: [...record.inverse, ...undo[owner]!.inverse] }
-      else undo.push(record)
-      if (undo.length > this.maxUndo) undo.shift()
+      appendHistoryRecord(undo, record, owner, this.maxUndo)
     }
     const history = freezeHistory({
       revision: revision + (outcome.forward.length > 0 ? 1 : 0),
@@ -1052,6 +1050,13 @@ export interface HistorySnapshotRecord {
   readonly forward: readonly PatchOp[]
   readonly inverse: readonly PatchOp[]
   readonly historyGroup?: string
+}
+
+/** Append an undo record, or extend its existing owner, under the same bound. */
+export function appendHistoryRecord(undo: HistorySnapshotRecord[], record: HistorySnapshotRecord, owner: number, maxUndo: number): void {
+  if (owner >= 0) undo[owner] = { ...undo[owner]!, forward: [...undo[owner]!.forward, ...record.forward], inverse: [...record.inverse, ...undo[owner]!.inverse] }
+  else undo.push(record)
+  if (undo.length > maxUndo) undo.shift()
 }
 
 /** Undo/redo history detached from a store or session, oldest record first. */

@@ -31,6 +31,7 @@ for (const args of [
     'scripts/check-panel-declarations.mjs',
     'scripts/check-module-size-ceilings.mjs',
     'scripts/check-data-reads.mjs',
+    'scripts/check-duplicate-code.mjs',
   ],
   ['exec', 'node', 'scripts/lucide-class-inventory.mjs'],
   ['check:uuid-calls'],
@@ -43,6 +44,7 @@ for (const args of [
   ['check:panel-declarations'],
   ['check:module-size-ceilings'],
   ['check:data-reads'],
+  ['check:duplicate-code'],
   ['check:design-system'],
   ['check:canvas-literals'],
   ['check:ui-strings'],
@@ -60,6 +62,7 @@ for (const args of [
   ],
 ]) {
   const env = { ...process.env }
+  env.DINKSTER_DUPLICATE_BASE_REF = ceilingBaseRef
   if (args[0] === 'check:extension-literals')
     env.DINKSTER_CEILING_BASE_REF = ceilingBaseRef
   else delete env.DINKSTER_CEILING_BASE_REF

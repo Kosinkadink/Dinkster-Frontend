@@ -12,6 +12,7 @@ import {
   asImageMaskId,
   asImageResourceId,
   orderedImageLayerIds,
+  imageIdentityTransform,
   type ImageDocument,
   type ImageGroupLayer,
   type ImageRasterLayer,
@@ -416,7 +417,7 @@ function commandPatches(
       const layerId = allocated.ids[0]!
       const group: ImageGroupLayer = {
         id: asImageLayerId(layerId), kind: 'group', name, visible: true, opacity: 65_535,
-        transform: { a: 1_000_000, b: 0, c: 0, d: 1_000_000, tx: 0, ty: 0 },
+        transform: imageIdentityTransform(),
         blendMode: 'normal', clipping: 'none', maskIds: [],
         childLayerIds: children.map(asImageLayerId),
       }
@@ -450,7 +451,7 @@ function commandPatches(
         name: invocation.params.name,
         visible: true,
         opacity: 65_535,
-        transform: { a: 1_000_000, b: 0, c: 0, d: 1_000_000, tx: 0, ty: 0 },
+        transform: imageIdentityTransform(),
         blendMode: 'normal',
         clipping: 'none',
         maskIds: [],
@@ -534,7 +535,7 @@ function commandPatches(
         enabled: true,
         invert: false,
         opacity: 65_535,
-        transform: { a: 1_000_000, b: 0, c: 0, d: 1_000_000, tx: 0, ty: 0 },
+        transform: imageIdentityTransform(),
         combineMode: 'multiply',
         channel: 'alpha',
         resourceId: asImageResourceId(resourceId),

@@ -46,6 +46,54 @@ export function LogCopyButton(props: { readonly list: () => HTMLDivElement | und
     copy={copy} />
 }
 
+/** Preserve a reader's scroll position until they choose to follow the tail. */
+export function createLogTail(element: () => HTMLDivElement | undefined, count: () => number) {
+  const [followsTail, setFollowsTail] = createSignal(true)
+  let lastScrollHeight = 0
+  let lastClientHeight = 0
+  const rememberGeometry = (): void => {
+    const list = element()
+    if (!list) return
+    lastScrollHeight = list.scrollHeight
+    lastClientHeight = list.clientHeight
+  }
+  const updateTailPreference = (): void => {
+    const list = element()
+    if (!list) return
+    const geometryChanged = list.scrollHeight !== lastScrollHeight || list.clientHeight !== lastClientHeight
+    if (!geometryChanged) setFollowsTail(list.scrollHeight - list.scrollTop - list.clientHeight <= 8)
+    rememberGeometry()
+  }
+  const followTail = (): void => {
+    const list = element()
+    if (list && followsTail()) list.scrollTop = list.scrollHeight
+    rememberGeometry()
+  }
+  const jumpToTail = (): void => {
+    setFollowsTail(true)
+    followTail()
+  }
+  onMount(() => {
+    rememberGeometry()
+    const observer = new ResizeObserver(() => queueMicrotask(followTail))
+    const list = element()
+    if (list) observer.observe(list)
+    onCleanup(() => observer.disconnect())
+  })
+  createEffect(() => {
+    const entryCount = count()
+    queueMicrotask(() => {
+      const list = element()
+      if (!list) return
+      if (entryCount === 0) {
+        setFollowsTail(true)
+        list.scrollTop = 0
+      } else followTail()
+    })
+  })
+  return { followsTail, updateTailPreference, jumpToTail }
+}
+
 export function ActivityLog(props: ActivityLogProps) {
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
@@ -68,47 +116,7 @@ export function ActivityLog(props: ActivityLogProps) {
     overscanRows: 12,
     threshold: 120,
   })
-  const [followsTail, setFollowsTail] = createSignal(true)
-  let lastScrollHeight = 0
-  let lastClientHeight = 0
-
-  const rememberGeometry = (): void => {
-    if (!list) return
-    lastScrollHeight = list.scrollHeight
-    lastClientHeight = list.clientHeight
-  }
-
-  const updateTailPreference = (): void => {
-    if (!list) return
-    const geometryChanged = list.scrollHeight !== lastScrollHeight || list.clientHeight !== lastClientHeight
-    if (!geometryChanged) {
-      setFollowsTail(list.scrollHeight - list.scrollTop - list.clientHeight <= 8)
-    }
-    rememberGeometry()
-  }
-
-  const followTail = (): void => {
-    if (list && followsTail()) list.scrollTop = list.scrollHeight
-    rememberGeometry()
-  }
-
-  onMount(() => {
-    rememberGeometry()
-    const observer = new ResizeObserver(() => queueMicrotask(followTail))
-    if (list) observer.observe(list)
-    onCleanup(() => observer.disconnect())
-  })
-
-  createEffect(() => {
-    const entryCount = entries().length
-    queueMicrotask(() => {
-      if (!list) return
-      if (entryCount === 0) {
-        setFollowsTail(true)
-        list.scrollTop = 0
-      } else followTail()
-    })
-  })
+  const { followsTail, updateTailPreference, jumpToTail } = createLogTail(() => list, () => entries().length)
 
   return (
     <section class="activity-log" data-testid="logs-panel" aria-label={message('activityLog.aria.contents')}>
@@ -172,10 +180,7 @@ export function ActivityLog(props: ActivityLogProps) {
       </div>
       <ProductScrollbar />
       <Show when={!followsTail() && entries().length > 0}>
-        <ProductButton icon={ArrowDownToLine} variant="secondary" size="compact" class="execution-log-resume" data-testid="activity-log-resume" onClick={() => {
-          setFollowsTail(true)
-          followTail()
-        }}>{message('executionLog.action.jumpLatest')}</ProductButton>
+        <ProductButton icon={ArrowDownToLine} variant="secondary" size="compact" class="execution-log-resume" data-testid="activity-log-resume" onClick={jumpToTail}>{message('executionLog.action.jumpLatest')}</ProductButton>
       </Show>
     </section>
   )

@@ -380,13 +380,8 @@ const decodeNode = (
   return undefined
 }
 
-/**
- * Read-boundary decode (FR11): anything structurally wrong - duplicate
- * group or tab ids, unknown kinds, over-deep trees - yields undefined so
- * the caller falls back to a fresh single group. Callers still repair
- * against the live open-tab list afterwards.
- */
-export function decodeEditorLayout(raw: string): EditorLayout | undefined {
+/** Parse a saved layout before its host validates the envelope's fields. */
+export function parseLayoutEnvelope(raw: string): Record<string, unknown> | undefined {
   if (raw === '') return undefined
   let parsed: unknown
   try {
@@ -395,7 +390,18 @@ export function decodeEditorLayout(raw: string): EditorLayout | undefined {
     return undefined
   }
   if (parsed === null || typeof parsed !== 'object') return undefined
-  const envelope = parsed as Record<string, unknown>
+  return parsed as Record<string, unknown>
+}
+
+/**
+ * Read-boundary decode (FR11): anything structurally wrong - duplicate
+ * group or tab ids, unknown kinds, over-deep trees - yields undefined so
+ * the caller falls back to a fresh single group. Callers still repair
+ * against the live open-tab list afterwards.
+ */
+export function decodeEditorLayout(raw: string): EditorLayout | undefined {
+  const envelope = parseLayoutEnvelope(raw)
+  if (envelope === undefined) return undefined
   if (envelope['v'] !== 1) return undefined
   if (typeof envelope['focusedGroupId'] !== 'string') return undefined
   const root = decodeNode(envelope['root'], 0, new Set(), new Set())

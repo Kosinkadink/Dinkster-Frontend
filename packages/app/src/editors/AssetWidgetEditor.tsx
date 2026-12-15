@@ -19,7 +19,7 @@ import { assetCollectionSource, assetEntryOf, assetEntryPickable, assetItemOf } 
 import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
 import { importAssetFile } from '../asset-browser/import-file.js'
 import { mountAssetSource, normalizeMountEntry } from '../asset-browser/mountAssetSource.js'
-import { createAssetSourceDiscovery } from '../asset-browser/asset-source-discovery.js'
+import { createAssetSourceDiscovery, createDiscoveryWaiter } from '../asset-browser/asset-source-discovery.js'
 import type { LogicalModel, LogicalModelVariant } from '../asset-browser/logical-model.js'
 import type { LogicalModelPickDetail } from '../asset-browser/logical-model-collection-source.js'
 import { assetAgeLabel } from '../asset-browser/presentation.js'
@@ -409,34 +409,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     return failure === undefined ? undefined : pageLoadFailure(failure, message('assets.picker.loadFailed'))
   })
   const loadAssetSources = () => discovery.load()
-  let discoveryWaiters: (() => void)[] = []
   let thrownDiscoveryError: unknown
-  createEffect(() => {
-    const settled = assetSources() !== undefined || mountDiscoveryError() !== undefined || !mountDiscoveryLoading()
-    if (settled) {
-      const waiters = discoveryWaiters
-      discoveryWaiters = []
-      for (const wake of waiters) wake()
-    }
-  })
-  const waitForDiscovery = (signal?: AbortSignal): Promise<void> => new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) { reject(signal.reason); return }
-    const wake = () => {
-      signal?.removeEventListener('abort', onAbort)
-      resolve()
-    }
-    const onAbort = () => {
-      discoveryWaiters = discoveryWaiters.filter((entry) => entry !== wake)
-      reject(signal!.reason)
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-    discoveryWaiters.push(wake)
-  })
-  onCleanup(() => {
-    const waiters = discoveryWaiters
-    discoveryWaiters = []
-    for (const wake of waiters) wake()
-  })
+  const waitForDiscovery = createDiscoveryWaiter(() => assetSources() !== undefined || mountDiscoveryError() !== undefined || !mountDiscoveryLoading())
 
   createEffect(() => {
     const online = connected()
