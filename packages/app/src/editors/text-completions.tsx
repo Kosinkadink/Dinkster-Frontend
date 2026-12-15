@@ -11,7 +11,6 @@ import type {
 import { stringKind } from '@dinkster/widgets'
 import {
   createPageLoad,
-  retainedPageRead,
   createProductSuggestionInteraction,
   ProductSuggestions,
   type PageReadKey,
@@ -19,6 +18,7 @@ import {
   type ProductSuggestionsState,
 } from '@dinkster/ui'
 import type { WidgetEditorProps } from '../WidgetEditorController.js'
+import { dataRead } from '../data-invalidation.js'
 
 interface CompletionEntry extends ProductSuggestionItem {
   readonly completion: TextCompletion
@@ -146,7 +146,7 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
         if (settled.status === 'error') throw new Error('Suggestions could not be loaded.')
         return settled
       }
-      void load.load(retainedPageRead(cache.owner, cache.key, read))
+      void load.load(dataRead(cache.owner, 'text-inventory', [cache.key], read, { live: false }))
       createEffect(() => {
         if (!isLive() || requestSerial !== serial) return
         if (request.textarea.value !== request.text || (request.textarea.selectionStart ?? request.textarea.value.length) !== request.caret || request.isCurrent?.() === false) {

@@ -41,6 +41,8 @@ export type DataEvent =
   | "library-authority"
   /** Projects were created, renamed, or removed. */
   | "library-projects"
+  /** Library records and their displayed details changed. */
+  | "library-view"
   /** Files were added; nothing readable was taken away. */
   | "library-additions"
   /** The upload policy changed. */
@@ -62,6 +64,29 @@ function isFileFactMissing(entry: StoreEntrySnapshot): boolean {
  * read adds a row here; a read that fits an existing row reuses it.
  */
 const DATA_DOMAINS = {
+  // These identities already carry the source attempt, choice authority,
+  // inventory scope, or desktop bridge lifetime. Engine events do not retire them.
+  "git-refs": { on: [] },
+  "remote-choices": { on: [] },
+  "text-inventory": { on: [] },
+  "workflow-search": { on: ["reconnect", "library-authority", "library-view", "library-additions"] },
+  "collab-sessions": { on: ["reconnect"] },
+  "model-presence": { on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"] },
+  "asset-presence": { on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"] },
+  "asset-locations": { on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"] },
+  "asset-reveal": { on: [] },
+  "model-inventory": { on: ["reconnect", "home-restart", "mounts", "mounts-progress", "library-authority", "library-additions"] },
+  templates: { on: ["reconnect", "library-view", "library-additions"] },
+  "project-records": { on: ["reconnect", "home-restart", "library-authority", "library-view", "library-additions"] },
+  installations: { on: ["home-restart", "engine-ready"] },
+  "installation-usage": { on: ["home-restart", "library-projects"] },
+  "installation-history": { on: ["home-restart"] },
+  "installation-facts": { on: ["home-restart", "engine-ready"] },
+  "installation-space": { on: ["home-restart"] },
+  "installation-sandbox": { on: ["home-restart"] },
+  "installation-sandbox-running": { on: ["home-restart", "engine-ready"] },
+  "installation-sandbox-packs": { on: ["home-restart", "engine-ready"] },
+  "installation-addresses": { on: ["home-restart"] },
   nodes: { on: ["reconnect", "engine-ready", "upload-policy"] },
   "provisional-nodes": { on: ["reconnect", "home-restart", "engine-ready"] },
   projects: {
@@ -348,6 +373,9 @@ export function invalidateOnLibraryChanged(
   }
   if (classification === "additions") {
     applyDataEvent(target, "library-additions");
+  }
+  if (classification === "view") {
+    applyDataEvent(target, "library-view");
   }
 }
 

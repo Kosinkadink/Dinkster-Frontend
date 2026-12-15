@@ -10,10 +10,7 @@ import Download from "lucide-solid/icons/download";
 import LayoutTemplate from "lucide-solid/icons/layout-template";
 import FolderOpen from "lucide-solid/icons/folder-open";
 import type { CollectionEntry, WorkflowDocument } from "@dinkster/core";
-import {
-  classifyLibraryChange,
-  type ModelDownloadRequirement,
-} from "@dinkster/client";
+import { type ModelDownloadRequirement } from "@dinkster/client";
 import {
   ProductButton,
   ProductErrorBanner,
@@ -22,7 +19,6 @@ import {
   ProductTemplateDownload,
   ProductTemplatesPage,
   createPageLoad,
-  retainedPageRead,
   type PageLoadError,
   type ProductTemplateEntry,
 } from "@dinkster/ui";
@@ -44,7 +40,7 @@ import { useSignal } from "./solid-adapter.js";
 import { RemoteTemplateCatalog } from "./template-catalog.js";
 import { sharedWorkflowSummaryWorker } from "./workflow-summary-worker.js";
 import { pageLoadFailure } from "./request-failure.js";
-import { watchStoreTargetKey } from "./data-invalidation.js";
+import { dataRead, watchData } from "./data-invalidation.js";
 import { engineModelSettingsRead } from "./engine-reads.js";
 import { ProductEmptyState } from "./ProductSurfaces.js";
 import Square from "lucide-solid/icons/square";
@@ -121,13 +117,7 @@ export function TemplatesPage(props: {
     };
     return {
       page,
-      read: current
-        ? retainedPageRead(
-            current.connection,
-            JSON.stringify(["templates", principal]),
-            read,
-          )
-        : read,
+      read: dataRead(current?.connection ?? props.app, "templates", [principal], read, { live: false }),
     };
   });
   const folders = createMemo(() => {
@@ -150,10 +140,12 @@ export function TemplatesPage(props: {
     return {
       page,
       read: current
-        ? retainedPageRead(
+        ? dataRead(
             current.connection,
-            JSON.stringify(["template-folders", principal]),
+            "model-settings",
+            ["template-folders", principal],
             read,
+            { live: false },
           )
         : read,
     };
@@ -281,18 +273,12 @@ export function TemplatesPage(props: {
     if (current) {
       const modelSettings = engineModelSettingsRead(current.connection);
       onCleanup(
-        watchStoreTargetKey(current.connection, modelSettings.retained, () =>
+        watchData(modelSettings, () =>
           setRefresh((value) => value + 1),
         ),
       );
     }
-    if (current)
-      onCleanup(
-        current.connection.onLibraryChanged((kinds) => {
-          if (classifyLibraryChange(kinds) !== "authority")
-            setRefresh((value) => value + 1);
-        }),
-      );
+    onCleanup(watchData(load().read, () => setRefresh((value) => value + 1)));
     void load().page.load(load().read);
     void folders().page.load(folders().read);
   });

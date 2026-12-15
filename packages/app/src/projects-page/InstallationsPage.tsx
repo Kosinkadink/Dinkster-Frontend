@@ -4,8 +4,6 @@ import Square from 'lucide-solid/icons/square'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import {
   createPageLoad,
-  retainedPageRead,
-  invalidatePageReads,
   PageLoadError,
   ProductButton,
   ProductRetryButton,
@@ -31,6 +29,7 @@ import {
 import { activeLocale, formatByteSize } from '@dinkster/core'
 import { controlSupervisorEngine, requestSupervisorJson, sendSupervisorMutation } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
+import { dataRead, dataChanged } from '../data-invalidation.js'
 import { useSignal } from '../solid-adapter.js'
 import { SetupForm, type SetupStatus } from '../SetupForm.js'
 import { pageLoadFailure } from '../request-failure.js'
@@ -65,7 +64,7 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
   const message = useAppMessage()
   const strings = useProductStrings()
   const usage = createPageLoad<{ readonly projects: number | null }>()
-  const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-usage', props.root]), async () => {
+  const read = createMemo(() => dataRead('', 'installation-usage', [props.root], async () => {
     const root = props.root
     try {
       return await requestSupervisorJson<{ readonly projects: number | null }>(
@@ -76,7 +75,7 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.usageFailed'), message('request.access.usage'))
     }
-  }))
+  }, { live: false }))
   const refresh = () => { void usage.load(read()) }
   createEffect(() => { void props.revision; refresh() })
   const detail = () => {
@@ -106,7 +105,7 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
   const page = createPageLoad<InstallationHistory>()
-  const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-history', props.root]), async () => {
+  const read = createMemo(() => dataRead('', 'installation-history', [props.root], async () => {
     try {
       return await requestSupervisorJson<InstallationHistory>(
         `installations/history?${new URLSearchParams({ root: props.root })}`,
@@ -114,7 +113,7 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.history.readFailed'))
     }
-  }))
+  }, { live: false }))
   const refresh = () => { void page.load(read()) }
   createEffect(() => { void props.revision; refresh() })
   const title = (entry: InstallationHistory['history'][number]) => {
@@ -173,7 +172,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
       setOpeningFolder(false)
     }
   }
-  const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-facts', props.root]), async () => {
+  const read = createMemo(() => dataRead('', 'installation-facts', [props.root], async () => {
     try {
       return await requestSupervisorJson<InstallationFacts>(
         `installations/facts?${new URLSearchParams({ root: props.root })}`,
@@ -181,8 +180,8 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.factsReadFailed'))
     }
-  }))
-  const readSpace = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-space', props.root]), async () => {
+  }, { live: false }))
+  const readSpace = createMemo(() => dataRead('', 'installation-space', [props.root], async () => {
     try {
       return await requestSupervisorJson<InstallationSpace>(
         `installations/space?${new URLSearchParams({ root: props.root })}`,
@@ -192,7 +191,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.sizeFailed'), message('request.access.installationSize'))
     }
-  }))
+  }, { live: false }))
   const loadUpdate = () => {
     void update.load(async () => {
       return await requestSupervisorJson(`installations/update?${new URLSearchParams({ root: props.root })}`)
@@ -269,7 +268,7 @@ export function InstallationsView(props: {
   const read = createMemo(() => {
     readRevision()()
     const identity = source().readIdentity?.() ?? { owner: source(), key: '' }
-    return retainedPageRead(identity.owner, JSON.stringify(['installations', identity.key]), () => props.source.installations())
+    return dataRead(identity.owner, 'installations', [identity.key], () => props.source.installations(), { live: false })
   })
   const refresh = () => page.load(read())
   const [chosen, setChosen] = createSignal<string>()
@@ -305,8 +304,8 @@ export function InstallationsView(props: {
     return message(`installations.${job.operation}.state.${job.state}`)
   }
   const jobs = createInstallationJobs((job) => {
-    invalidatePageReads(fetch)
-    invalidatePageReads(source().readIdentity?.().owner ?? source())
+    dataChanged('', 'installation-usage', 'installation-history', 'installation-facts', 'installation-space', 'installation-sandbox', 'installation-sandbox-running', 'installation-sandbox-packs', 'installation-addresses')
+    dataChanged(source().readIdentity?.().owner ?? source(), 'installations')
     setRevisions((previous) => new Map(previous).set(job.root, (previous.get(job.root) ?? 0) + 1))
     if (job.operation === 'move' && job.state === 'completed' && job.installation && chosen() === job.root) {
       setChosen(job.installation.root)
@@ -355,7 +354,7 @@ export function InstallationsView(props: {
     } catch {
       setEngineError(message(`installations.${operation}.failed`))
     } finally {
-      invalidatePageReads(source().readIdentity?.().owner ?? source())
+      dataChanged(source().readIdentity?.().owner ?? source(), 'installations')
       await refresh()
       setEngineChanging(false)
     }
@@ -471,7 +470,7 @@ export function InstallationsView(props: {
           await sendSupervisorMutation('installations/name', {
             method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: target.root, name }),
           })
-          invalidatePageReads(source().readIdentity?.().owner ?? source())
+          dataChanged(source().readIdentity?.().owner ?? source(), 'installations')
           await refresh()
         }} />}</Show>
     </ProductProjectsView>

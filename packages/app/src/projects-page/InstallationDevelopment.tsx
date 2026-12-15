@@ -7,9 +7,10 @@ import {
   ProductButton, ProductErrorBanner, ProductField, ProductFieldError, ProductIconButton, ProductInlineProblem, ProductPanel,
   ProductPathInput, ProductProjectHeader, ProductProjectSection, ProductSelect,
   ProductSwitch,
-  createPageLoad, retainedPageRead,
+  createPageLoad,
 } from '@dinkster/ui'
 import { requestSupervisorJson } from '@dinkster/client'
+import { dataRead } from '../data-invalidation.js'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
 import type { createInstallationJobs, DevelopmentSource, InstallationRefusal } from './InstallationRestore.js'
@@ -47,7 +48,7 @@ function SourceFields(props: {
     const attempt = refsRetry()
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    untrack(() => { void refs.load(retainedPageRead(fetch, JSON.stringify(['git-refs', sourceKind, location, attempt]), async () => {
+    untrack(() => { void refs.load(dataRead(fetch, 'git-refs', [sourceKind, location, attempt], async (): Promise<{ readonly refs: readonly string[]; readonly defaultBranch: string | null } | undefined> => {
         if (sourceKind !== 'git' || !location) return undefined
         await new Promise<void>((resolve) => setTimeout(resolve, 250))
         controller.signal.throwIfAborted()
@@ -59,7 +60,7 @@ function SourceFields(props: {
         controller.signal.throwIfAborted()
         if (result.refusal) throw new Error(message('installations.development.refsFailed'))
         return { refs: [...new Set([...result.branches, ...result.tags])], defaultBranch: result.defaultBranch }
-      }), { loading: false }).then(() => {
+      }, { live: false }), { loading: false }).then(() => {
         const branch = refs.value()?.defaultBranch
         if (!controller.signal.aborted && !props.value.version && branch) props.onChange({ ...props.value, version: branch })
       })

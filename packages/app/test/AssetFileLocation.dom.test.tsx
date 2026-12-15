@@ -2,6 +2,7 @@ import { render } from 'solid-js/web'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AssetFileLocation } from '../src/AssetFileLocation.js'
+import { invalidateOnLibraryChanged } from '../src/data-invalidation.js'
 import { MountFolderForm } from '../src/MountFolderForm.js'
 import type { AssetLocation } from '@dinkster/client'
 import { createSignal as createCoreSignal } from '@dinkster/core'
@@ -20,6 +21,19 @@ beforeEach(() => {
 afterEach(() => { delete window.dinksterDesktop; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('exact asset location actions', () => {
+  it('retires a displayed location when library authority removes access without a mount change', async () => {
+    let locations: readonly AssetLocation[] = [{ storage: 'vault', path: '/vault/scene.mp4' }]
+    const connection = locationConnection(async () => locations)
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <AssetFileLocation compact connection={connection} backendUrl="" digest={digest} project="default" />, root)
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain('/vault/scene.mp4'))
+      locations = []
+      invalidateOnLibraryChanged(connection, undefined)
+      await vi.waitFor(() => expect(root.textContent).not.toContain('/vault/scene.mp4'))
+    } finally { dispose() }
+  })
 
   it('copies and reveals the chosen location through compact actions, then acts on a sole location directly', async () => {
     const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
