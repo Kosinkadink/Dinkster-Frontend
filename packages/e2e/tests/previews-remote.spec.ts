@@ -93,6 +93,7 @@ async function injectFrame(page: Page, runtimeNodeId: string, width: number, hei
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
+  await waitForWorkspaceReady(page)
   await expect(page.getByTestId('queue-button')).toBeEnabled({ timeout: 15_000 })
 })
 

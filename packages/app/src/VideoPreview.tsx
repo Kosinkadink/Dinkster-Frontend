@@ -439,6 +439,7 @@ export function VideoPreview(props: {
     }
   }
   onCleanup(() => {
+    props.onFacts?.(undefined)
     rememberPlayback()
     closing = true
     selection++

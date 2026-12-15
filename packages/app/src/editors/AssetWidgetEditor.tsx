@@ -627,7 +627,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   // predicate. Each source asks for folder rows, which the places column draws.
   const assetPanelSources = createMemo((): readonly CollectionSource[] => {
     const adapters = assetSources() ?? []
-    if (usesLogicalModelSource() || adapters.length === 0) return []
+    if (usesLogicalModelSource() || mountDiscoveryError() !== undefined || adapters.length === 0) return []
     const connection = props.backend().connection
     const fixedKind = assetBrowseKind()
     const ids = adapters.map((adapter) => adapter.id.slice('mount:'.length))

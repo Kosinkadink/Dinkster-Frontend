@@ -59,11 +59,12 @@ export function ProjectAccountLink(props: {
   createEffect(() => {
     const answer = load().page.value()
     if (!answer || untrack(saving)) return
-    const first = untrack(project) === undefined
+    const previous = untrack(project)
+    const unchanged = previous === undefined || untrack(selection) === (previous.accountProject?.id ?? '')
     setProject(answer.project)
     setStatus(answer.status)
     setChoices(answer.choices)
-    if (first) {
+    if (unchanged) {
       const link = answer.project.accountProject
       setSelection(link?.id ?? '')
     }
