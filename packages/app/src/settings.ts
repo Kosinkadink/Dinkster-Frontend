@@ -276,6 +276,7 @@ export interface AppCommand {
   readonly id: string
   readonly label: string
   readonly run: (payload?: Json) => void
+  readonly repeat?: boolean
   /** Invocation-time availability shared by every command surface. */
   readonly enabled?: () => boolean
 }
@@ -578,7 +579,7 @@ export class KeybindingRegistry {
     }
     return new Map([...byCombo].filter(([, ids]) => ids.length > 1))
   }
-  match(event: KeyboardEvent): string | undefined {
+  match(event: KeyboardEvent, editorCommand?: string): string | undefined {
     const combo = comboFromEvent(event)
     for (const command of new Set([
       ...this.defaults.keys(),
@@ -588,6 +589,7 @@ export class KeybindingRegistry {
       if (
         this.combos(command).includes(combo) &&
         (!isTextTarget(event.target) ||
+          command === editorCommand ||
           this.defaults.get(command)?.allowInInput)
       )
         return command
@@ -599,4 +601,25 @@ export class KeybindingRegistry {
     this.overridesRaw = raw
     this.settings.set('keybindings.overrides', raw)
   }
+}
+
+/** Editors opt into one command so they can finish their draft before running it. */
+export function matchesCommandKey(
+  app: {
+    readonly commands: CommandRegistry
+    readonly keybindings: KeybindingRegistry
+  },
+  event: KeyboardEvent,
+  commandId: string,
+  inEditor = false,
+): boolean {
+  if (event.defaultPrevented || event.isComposing) return false
+  if (!inEditor && shortcutSuppressed(event)) return false
+  const command = app.commands.get(commandId)
+  return (
+    command !== undefined &&
+    command.enabled?.() !== false &&
+    !(event.repeat && command.repeat === false) &&
+    app.keybindings.match(event, inEditor ? commandId : undefined) === commandId
+  )
 }

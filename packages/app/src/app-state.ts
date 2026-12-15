@@ -1398,10 +1398,17 @@ export class AppState {
         ...(additionalCombos ? { additionalCombos } : {}),
       });
     };
-    register("workflow.queue", "command.workflow.queue", "Ctrl+Enter", () => {
-      const tab = activeTabNow();
-      if (tab) void this.queue(tab);
-    });
+    register(
+      "workflow.queue",
+      "command.workflow.queue",
+      "Ctrl+Enter",
+      () => {
+        const tab = activeTabNow();
+        if (tab) void this.queue(tab);
+      },
+      undefined,
+      ["Meta+Enter"],
+    );
     this.frontendDoors.command("workflow.cancel", {
       get label() {
         return t("command.workflow.cancel");
@@ -1675,6 +1682,70 @@ export class AppState {
     register("search.open", "command.search.open", "Ctrl+K", () =>
       this.searchOpen.set(true),
     );
+    const canvasEnabled = () => this.canvasBridge.get() !== undefined;
+    register(
+      "edit.copy",
+      "command.edit.copy",
+      "Ctrl+C",
+      () => {
+        void this.canvasBridge.get()?.copySelection?.();
+      },
+      canvasEnabled,
+      ["Meta+C"],
+    );
+    register(
+      "edit.paste",
+      "command.edit.paste",
+      "Ctrl+V",
+      () => {
+        void this.canvasBridge.get()?.pasteSelection?.(false);
+      },
+      canvasEnabled,
+      ["Meta+V"],
+    );
+    register(
+      "edit.pasteConnected",
+      "command.edit.pasteConnected",
+      "Ctrl+Shift+V",
+      () => {
+        void this.canvasBridge.get()?.pasteSelection?.(true);
+      },
+      canvasEnabled,
+      ["Meta+Shift+V"],
+    );
+    register(
+      "view.toggleDataLens",
+      "command.view.toggleDataLens",
+      "D",
+      () => {
+        const tab = activeTabNow();
+        if (tab) this.toggleLens(tab.id, "data");
+      },
+      canvasEnabled,
+      ["Shift+D"],
+    );
+    for (let slot = 1; slot <= 10; slot++) {
+      for (const save of [false, true]) {
+        const id = `view.${save ? "save" : "jumpTo"}Bookmark${slot}`;
+        this.frontendDoors.command(id, {
+          get label() {
+            return t(
+              save
+                ? "command.view.saveBookmark"
+                : "command.view.jumpToBookmark",
+              { slot },
+            );
+          },
+          run: () => this.canvasBridge.get()?.cameraBookmark?.(slot, save),
+          enabled: canvasEnabled,
+          repeat: false,
+        });
+        this.keybindings.register({
+          command: id,
+          combo: `${save ? "Shift+" : ""}${slot % 10}`,
+        });
+      }
+    }
     this.settings.register({
       id: "search.recentActivations",
       get name() {
@@ -19383,4 +19454,3 @@ function sameExecutionDocument(
 }
 
 export type { ReadonlySignal };
-

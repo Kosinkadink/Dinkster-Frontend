@@ -201,8 +201,8 @@ import type { SetupStatus } from "./SetupForm.js";
 import { useSignal } from "./solid-adapter.js";
 import {
   comboFromEvent,
+  matchesCommandKey,
   isNativeTextScopeTarget,
-  shortcutSuppressed,
   type CommandRegistry,
   type KeybindingRegistry,
 } from "./settings.js";
@@ -677,7 +677,7 @@ export function dispatchAppCommandKey(
   event: KeyboardEvent,
   hasActiveTab: boolean,
 ): void {
-  if (event.defaultPrevented) return;
+  if (event.defaultPrevented || event.isComposing) return;
   // Native text surfaces own every key, including the unavailable-save path
   // that intentionally crosses ordinary input and modal suppression.
   if (isNativeTextScopeTarget(event.target)) return;
@@ -695,7 +695,6 @@ export function dispatchAppCommandKey(
     return;
   }
   const commandId = app.keybindings.match(event);
-  if (shortcutSuppressed(event)) return;
   if (
     !hasActiveTab &&
     commandId !== "search.open" &&
@@ -706,7 +705,7 @@ export function dispatchAppCommandKey(
     return;
   const command = commandId ? app.commands.get(commandId) : undefined;
   if (!command) return;
-  if (command.enabled?.() !== false) {
+  if (matchesCommandKey(app, event, command.id)) {
     event.preventDefault();
     command.run();
   }

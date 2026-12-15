@@ -9,7 +9,7 @@ import type { AppState, Tab } from '../src/app-state.js'
 import { focusOnArrival, ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
 import { createAssetFieldImports } from '../src/asset-field-imports.js'
-import { createWorkflowApp } from './fixtures/workflow-app.js'
+import { createWorkflowApp, shortcutApp } from './fixtures/workflow-app.js'
 import { importLitegraph } from '@dinkster/core'
 
 /** No model downloads, for the fake apps below. */
@@ -148,7 +148,7 @@ function mountWidget(ed: WidgetEditorState) {
   const [viewport, setViewport] = createSignal({ x: 0, y: 0, scale: 1 })
   const app = {
     backendsTick: createCoreSignal(0),
-    commands: { get: (id: string) => id === 'workflow.queue' ? queue : undefined },
+    ...shortcutApp(queue.run),
     modelDownloadJobsFor: noDownloads, backendForTab: () => ({
       protocol: 'v1',
       scopedClient: {
