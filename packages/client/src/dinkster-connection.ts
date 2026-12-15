@@ -99,6 +99,7 @@ import {
   uploadLimitsFromDinksterWire,
   parseOccurrenceKey,
   schemaForEditorRole,
+  hasDinksterGraphPath,
   validateDinksterGraph,
   type CompileArtifact,
   type ComfyTranslation,
@@ -1783,7 +1784,9 @@ export class DinksterConnection {
       };
     }
     const placement =
-      options?.placement === undefined ? undefined : { ...options.placement };
+      artifact.placement === undefined && options?.placement === undefined
+        ? undefined
+        : { ...(artifact.placement ?? {}), ...(options?.placement ?? {}) };
     const placementNodeIds =
       placement === undefined ? [] : Object.keys(placement);
     if (
@@ -1838,7 +1841,7 @@ export class DinksterConnection {
       return { ok: false, diagnostics: structural };
     }
     const missingPlacementNodes = placementNodeIds.filter(
-      (nodeId) => !Object.hasOwn(graph.nodes, nodeId),
+      (nodeId) => !hasDinksterGraphPath(graph, nodeId),
     );
     if (missingPlacementNodes.length > 0) {
       return {

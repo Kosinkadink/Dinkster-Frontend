@@ -171,6 +171,24 @@ export interface RegionContract {
   readonly binding?: 'zip' | 'cross' | 'broadcast'
   readonly maxIterations?: number
   readonly cachePolicy?: 'reuse' | 'rerun'
+  /** Execution target ('auto' | 'local' | '@machine' | '@pool'). */
+  readonly executionTarget?: string
+}
+
+/** True when value is a syntactically valid execution target ('auto', 'local', '@machine', 'worker'). */
+export function isValidExecutionTarget(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0 || /\s/.test(value)) return false
+  const stripped = value.startsWith('@') ? value.slice(1) : value
+  return stripped.length > 0
+}
+
+/** Normalize an execution target to a placement worker name, or undefined for 'auto' / unset. */
+export function normalizeExecutionTarget(target: string | undefined): string | undefined {
+  if (target === undefined) return undefined
+  const trimmed = target.trim()
+  if (trimmed === '' || trimmed === 'auto') return undefined
+  if (trimmed === 'local') return 'local'
+  return trimmed.startsWith('@') ? trimmed.slice(1) : trimmed
 }
 
 export interface RegionShapeProblem {
@@ -185,7 +203,7 @@ export function regionContractShapeProblems(value: unknown): readonly RegionShap
   }
   const region = value as Record<string, unknown>
   const problems: RegionShapeProblem[] = []
-  const known = new Set(['kind', 'countPort', 'untilOutput', 'elementPorts', 'statePorts', 'outputRoles', 'continueOutput', 'binding', 'maxIterations', 'cachePolicy'])
+  const known = new Set(['kind', 'countPort', 'untilOutput', 'elementPorts', 'statePorts', 'outputRoles', 'continueOutput', 'binding', 'maxIterations', 'cachePolicy', 'executionTarget'])
   for (const key of Object.keys(region)) {
     if (!known.has(key)) problems.push({ field: `.${key}`, message: 'unknown region property' })
   }
@@ -258,6 +276,9 @@ export function regionContractShapeProblems(value: unknown): readonly RegionShap
   if (region.cachePolicy !== undefined && region.cachePolicy !== 'reuse' && region.cachePolicy !== 'rerun') {
     problems.push({ field: '.cachePolicy', message: "expected 'reuse' or 'rerun'" })
   }
+  if (region.executionTarget !== undefined && !isValidExecutionTarget(region.executionTarget)) {
+    problems.push({ field: '.executionTarget', message: 'expected a non-empty execution target without whitespace' })
+  }
   return problems
 }
 
@@ -283,6 +304,8 @@ export interface NodeData {
   readonly additionalInputs?: readonly string[]
   /** Present only on subgraph occurrences that execute as repetition regions. */
   readonly region?: RegionContract
+  /** Execution target override ('auto' | 'local' | '@machine' | '@pool'). */
+  readonly executionTarget?: string
   /** Node title override (semantic: appears in exports/diagnostics). */
   readonly title?: string
   /**
@@ -736,6 +759,8 @@ export interface GraphDef {
   readonly boundary?: Boundary
   /** Keep wall pins after their last inside wire is disconnected, for all uses. */
   readonly keepUnusedPins?: boolean
+  /** Default execution target for occurrences of this subgraph ('auto' | 'local' | '@machine' | '@pool'). */
+  readonly executionTarget?: string
   /** Monotonic ID allocation cursor; IDs are never reused within a definition. */
   readonly nextOrdinal: number
   /**

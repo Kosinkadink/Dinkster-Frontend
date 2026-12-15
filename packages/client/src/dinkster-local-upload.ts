@@ -3,6 +3,47 @@ import type { FetchLike } from './connection-contract.js'
 
 const SMALL_UPLOAD_BYPASS_BYTES = 1024 * 1024
 
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase()
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '[::1]' ||
+    host === '::1' ||
+    host.endsWith('.localhost')
+  )
+}
+
+function isIpLiteralHost(hostname: string): boolean {
+  if (hostname.startsWith('[') && hostname.endsWith(']')) return true
+  if (hostname.includes(':')) return true
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)
+}
+
+/**
+ * True when local loopback upload proof can legitimately apply to `baseUrl`.
+ * Non-loopback IP literals (e.g. LAN `192.168.x.x` or Tailscale `100.x.x.x`)
+ * and local loopback UIs pointing at a different remote hostname never live on
+ * `127.0.0.1`, so skipping loopback `/prove` avoids dead local-port probes.
+ */
+export function canProveLocalUploadForBaseUrl(baseUrl: string, currentOrigin?: string): boolean {
+  try {
+    const resolved =
+      baseUrl === '' && currentOrigin !== undefined
+        ? new URL(currentOrigin)
+        : new URL(baseUrl, currentOrigin ?? 'http://127.0.0.1')
+    if (isLoopbackHost(resolved.hostname)) return true
+    if (isIpLiteralHost(resolved.hostname)) return false
+    if (currentOrigin !== undefined) {
+      const originHost = new URL(currentOrigin).hostname
+      if (isLoopbackHost(originHost)) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 export class LocalUploadCapabilityController {
   supported = false
   private refused = false
@@ -30,7 +71,6 @@ export class LocalUploadCapabilityController {
   }
 
   onConnected(): void {
-    if (this.wasConnected) this.refused = false
     this.wasConnected = true
   }
 
@@ -85,6 +125,7 @@ export class LocalUploadCapabilityController {
       this.refused ||
       typeof window === 'undefined' ||
       window.top !== window.self ||
+      !canProveLocalUploadForBaseUrl(this.baseUrl, window.location?.origin) ||
       (this.capability?.expires ?? 0) > Date.now() + 30000
     ) {
       return

@@ -1332,7 +1332,9 @@ export function deriveSceneOverlays(args: {
     }
     // A node that cannot run here says so on its tab, with no count.
     if (errorLines.some((line) =>
-      line.diagnostic.code === 'dinksterGraph.residentProcessBoundary' || line.diagnostic.code === 'dinksterGraph.nodeUnavailable')) {
+      line.diagnostic.code === 'dinksterGraph.residentProcessBoundary' ||
+      line.diagnostic.code === 'dinksterGraph.crossMachineResidentBoundary' ||
+      line.diagnostic.code === 'dinksterGraph.nodeUnavailable')) {
       list.push(UNAVAILABLE_BADGE)
     } else if (errorLines.length > 0) {
       list.push(problemBadge(PROBLEM_ERROR_BADGE, errorLines.length))

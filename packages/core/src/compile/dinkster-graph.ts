@@ -39,7 +39,7 @@
 
 import { diag, type Diagnostic, type DiagnosticAnchor } from '../diagnostics.js'
 import { messageName, messageParts, messagePlainText } from '../message-names.js'
-import type { Json } from '../format/document.js'
+import { isValidExecutionTarget, normalizeExecutionTarget, type Json } from '../format/document.js'
 import type { PortRef } from '../ids.js'
 import { canonicalTypeIdOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, type NodeSchema, type TypeExpr } from '../schema/model.js'
 import { typeExprFromDinksterWire } from '../schema/dinkster-wire.js'
@@ -195,6 +195,8 @@ export interface DinksterRegionWire {
   readonly continueSource?: { readonly node: string; readonly output: string }
   /** Body occurrence cache policy. Omitted = 'reuse'. */
   readonly cachePolicy?: 'reuse' | 'rerun'
+  /** Region execution target ('auto' | 'local' | '@machine' | '@pool'). */
+  readonly executionTarget?: string
 }
 
 export interface DinksterRegionEntryWire {
@@ -323,6 +325,66 @@ export type DinksterGraphValidationContext = ReadonlyMap<string, DinksterGraphVa
 /** '/'-joined nested path ('r/add') - the backend's diagnostic anchor shape. */
 const joinPath = (prefix: string, id: string): string => (prefix === '' ? id : `${prefix}/${id}`)
 
+/** True when `path` names an existing top-level or region-nested node/region in `graph`. */
+export function hasDinksterGraphPath(graph: DinksterGraphWire, path: string): boolean {
+  if (path === '') return false
+  const parts = path.split('/')
+  let current: DinksterGraphWire = graph
+  for (let i = 0; i < parts.length; i += 1) {
+    const seg = parts[i]!
+    if (seg === '' || !Object.hasOwn(current.nodes, seg)) return false
+    const entry = current.nodes[seg]!
+    if (i < parts.length - 1) {
+      if (!isDinksterRegionEntry(entry)) return false
+      current = entry.region.body
+    }
+  }
+  return true
+}
+
+/**
+ * Resolve the effective worker target for a nested node path ('r/inner/n0')
+ * by walking from most-specific path up to its enclosing regions/ancestors.
+ * An explicit `'auto'` on an inner path clears any outer target.
+ */
+export function resolveHierarchicalPlacement(
+  path: string,
+  placement: Readonly<Record<string, string>>,
+  regionTargets?: ReadonlyMap<string, string>,
+): string | undefined {
+  let current = path
+  while (true) {
+    if (Object.hasOwn(placement, current)) {
+      return normalizeExecutionTarget(placement[current])
+    }
+    if (regionTargets?.has(current)) {
+      return normalizeExecutionTarget(regionTargets.get(current))
+    }
+    const slash = current.lastIndexOf('/')
+    if (slash < 0) return undefined
+    current = current.slice(0, slash)
+  }
+}
+
+const TRANSFERABLE_BOUNDARY_TYPES: ReadonlySet<string> = new Set([
+  'IMAGE', 'MASK', 'LATENT', 'AUDIO', 'VIDEO', 'CONDITIONING',
+  'INT', 'FLOAT', 'STRING', 'BOOLEAN', 'COMBO', 'ASSET',
+  'JSON', 'BYTES', 'MESH', 'VOXEL', 'POINT_CLOUD', 'CAMERA', 'TRACKS', 'KEYPOINTS',
+])
+
+const HARD_MACHINE_RESIDENT_TYPES: readonly string[] = [
+  'MODEL', 'CLIP', 'VAE', 'CONTROL_NET', 'CLIP_VISION',
+  'HOOKS', 'GLIGEN', 'STYLE_MODEL', 'UPSCALE_MODEL',
+  'PHOTOMAKER', 'TAESD', 'LORA_MODEL', 'ADAPTER',
+]
+
+function holdsMachineResidentValue(type: TypeExpr, affinityTypes?: readonly string[]): boolean {
+  if (type.kind === 'asset') return false
+  const extra = (affinityTypes ?? []).filter((t) => !TRANSFERABLE_BOUNDARY_TYPES.has(t))
+  const candidates = extra.length === 0 ? HARD_MACHINE_RESIDENT_TYPES : [...HARD_MACHINE_RESIDENT_TYPES, ...extra]
+  return mayHoldResident(type, candidates)
+}
+
 const anchorData = (
   context: DinksterGraphValidationContext | undefined,
   nodeId: string,
@@ -407,12 +469,14 @@ function validateResidency(
   const aliases = new Map<string, Endpoint[]>()
   const inputs: { consumer: string; input: string; source: Endpoint }[] = []
   const nodes = new Map<string, DinksterNodeEntryWire>()
+  const regionTargets = new Map<string, string>()
   const collect = (current: DinksterGraphWire, prefix: string): void => {
     const sourceAt = (source: Endpoint): Endpoint => ({ ...source, node: joinPath(prefix, source.node) })
     for (const [id, entry] of Object.entries(current.nodes)) {
       const path = joinPath(prefix, id)
       if (isDinksterRegionEntry(entry)) {
         const region = entry.region
+        if (region.executionTarget !== undefined) regionTargets.set(path, region.executionTarget)
         const bodySource = (source: Endpoint): Endpoint => ({ ...source, node: joinPath(path, source.node) })
         for (const port of Object.keys(region.ports)) {
           const sources: Endpoint[] = []
@@ -446,16 +510,35 @@ function validateResidency(
     return parents === undefined ? nodes.has(source.node) ? [source] : []
       : parents.flatMap((parent) => producers(parent, new Set([...seen, id])))
   }
-  const edges = inputs.flatMap(({ consumer, input, source }) => producers(source).flatMap((origin) => {
-    const producer = context.get(origin.node)
-    const affinity = producer?.residentAffinity
-    const sourceType = producer?.outputTypes[origin.output]
-    return affinity !== undefined && sourceType !== undefined && mayHoldResident(sourceType, affinity.types)
-      ? [{ producer: origin.node, consumer, input }] : []
-  }))
-  const consumers = new Set(edges.map((edge) => edge.consumer))
+  const edges: { producer: string; consumer: string; input: string }[] = []
+  const crossMachineSeen = new Set<string>()
+  for (const { consumer, input, source } of inputs) {
+    for (const origin of producers(source)) {
+      const producer = context.get(origin.node)
+      const affinity = producer?.residentAffinity
+      const sourceType = producer?.outputTypes[origin.output]
+      if (sourceType !== undefined && holdsMachineResidentValue(sourceType, affinity?.types)) {
+        const producerTarget = resolveHierarchicalPlacement(origin.node, placement, regionTargets)
+        const consumerTarget = resolveHierarchicalPlacement(consumer, placement, regionTargets)
+        if (producerTarget !== undefined && consumerTarget !== undefined && producerTarget !== consumerTarget) {
+          const dedup = `${origin.node}\u0000${consumer}\u0000${input}`
+          if (!crossMachineSeen.has(dedup)) {
+            crossMachineSeen.add(dedup)
+            const typeLabel = canonicalTypeIdOf(sourceType) ?? 'resident value'
+            out.push(diag('error', 'compile', 'dinksterGraph.crossMachineResidentBoundary',
+              `Machine-resident value '${typeLabel}' from '${origin.node}' (target '${producerTarget}') cannot cross into '${consumer}' (target '${consumerTarget}'); pass transferable media, latents, or conditioning across machine boundaries or co-locate both on the same target.`,
+              anchorData(context, consumer, input)))
+          }
+          continue
+        }
+      }
+      if (affinity !== undefined && sourceType !== undefined && mayHoldResident(sourceType, affinity.types)) {
+        edges.push({ producer: origin.node, consumer, input })
+      }
+    }
+  }
   const candidates = new Map([...nodes].map(([path, entry]) => {
-    const preferred = placement[path.split('/')[0]!]
+    const preferred = resolveHierarchicalPlacement(path, placement, regionTargets)
     let routes = (context.get(path)?.residentAffinity?.routes ?? []).filter((route) =>
       preferred === undefined ? route.unplaced !== false : route.worker === preferred)
     const value = entry.inputs['provider']
@@ -465,7 +548,7 @@ function validateResidency(
     } else if (provider === undefined && routes.some((route) => route.provider === 'builtin')) {
       routes = routes.filter((route) => route.provider === 'builtin')
     }
-    return [path, consumers.has(path) ? routes : routes.slice(0, 1)] as const
+    return [path, routes] as const
   }))
   const components = new Map([...nodes.keys()].map((path) => [path, new Set([path])]))
   for (const { producer, consumer, input } of edges) {
@@ -570,6 +653,9 @@ function validateRegion(
   }
 
   if (!REGION_KINDS.has(region.kind)) shape(`unknown kind '${String(region.kind)}'`)
+  if (region.executionTarget !== undefined && !isValidExecutionTarget(region.executionTarget)) {
+    shape('executionTarget must be a non-empty string without whitespace')
+  }
 
   // Port declarations: every port type must be a decodable TypeExpr wire.
   const ports = new Set(Object.keys(region.ports))
