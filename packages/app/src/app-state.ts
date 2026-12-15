@@ -274,11 +274,7 @@ export class AppState {
     readonly id: string;
   }): void {
     this.settingsOpenRequest.set(request);
-    if (
-      this.pages
-        .tabs()
-        .some((tab) => isPageTab(tab) && tab.pageId === "settings")
-    ) {
+    if (this.pages.opened("settings")) {
       this.modalPanel.set("");
       this.pages.open("settings");
     } else this.modalPanel.set("settings");
@@ -1409,8 +1405,7 @@ export class AppState {
           .tabs()
           .find((tab) => tab.id === this.activeTabId.get());
         if (page && isPageTab(page)) {
-          const descriptor = this.pages.descriptor(page.pageId);
-          if (descriptor?.dirty?.() === true) void descriptor.save?.();
+          if (page.document?.dirty?.() === true) void page.document.save?.();
           return;
         }
         const tab = activeTabNow();
@@ -1420,12 +1415,11 @@ export class AppState {
         const page = this.pages
           .tabs()
           .find((tab) => tab.id === this.activeTabId.get());
-        if (page && isPageTab(page)) {
-          const descriptor = this.pages.descriptor(page.pageId);
+        if (page && isPageTab(page))
           return (
-            descriptor?.save !== undefined && descriptor.dirty?.() === true
+            page.document?.save !== undefined &&
+            page.document.dirty?.() === true
           );
-        }
         const tab = activeTabNow();
         return (
           tab !== undefined &&

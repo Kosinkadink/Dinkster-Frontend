@@ -452,7 +452,7 @@ interface DinksterTestBridge {
         enabled?: () => boolean;
       }): () => void;
     };
-    pages: { open(id: string): void };
+    pages: { open(id: string, parameters?: unknown): void };
     searchRegistry: Pick<import("@dinkster/core").SearchRegistry, "register">;
     menuRegistry: import("@dinkster/core").MenuRegistry;
     flushPersistTabs(forceStage?: boolean): void;

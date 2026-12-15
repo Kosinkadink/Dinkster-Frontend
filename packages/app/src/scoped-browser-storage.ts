@@ -52,15 +52,18 @@ export function readScopedJsonArray<T>(
   }
 }
 
+/** False when the browser kept nothing; the caller continues for the current session. */
 export function writeScopedJsonArray<T>(
   baseKey: string,
   guard: (entry: unknown) => entry is T,
   update: (current: T[]) => T[],
-): void {
+): boolean {
   try {
-    const next = update(readScopedJsonArray(baseKey, guard))
-    globalThis.localStorage?.setItem(scopedStorageKey(baseKey), JSON.stringify(next))
+    const storage = globalThis.localStorage
+    if (storage === undefined) return false
+    storage.setItem(scopedStorageKey(baseKey), JSON.stringify(update(readScopedJsonArray(baseKey, guard))))
+    return true
   } catch {
-    // Without browser storage the caller continues for the current session.
+    return false
   }
 }

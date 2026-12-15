@@ -4,7 +4,7 @@ import { createSignal as createCoreSignal } from '@dinkster/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, openViewerTab, restoreViewerTabs } from '../src/ExecutedImageViewer.js'
 import { type ExecutedImage } from '../src/executed-image-inventory.js'
-import { createPageTabHost, isPageTab, type PageTab } from '../src/page-tabs.js'
+import { createPageTabHost, isPageTab, type PageTab, type PageTabDescriptor } from '../src/page-tabs.js'
 import type { WorkflowTabItem } from '../src/WorkflowTabs.js'
 import { fileVideoInspection, type VideoInspection, type VideoNodePreview } from '../src/video-preview.js'
 
@@ -398,7 +398,7 @@ describe('openViewerTab', () => {
   function tabHost() {
     const tabs = createCoreSignal<readonly (WorkflowTabItem | PageTab)[]>([])
     const active = createCoreSignal('')
-    const host = createPageTabHost<WorkflowTabItem>({ tabs: tabs.get, setTabs: tabs.set, activeId: active.get, setActiveId: active.set })
+    const host = createPageTabHost<WorkflowTabItem>({ tabs: tabs.get, setTabs: tabs.set, activeId: active.get, setActiveId: active.set, reportUnrecorded: () => {} })
     return { host: { ...host, changed: tabs }, tabs, active }
   }
 
@@ -420,7 +420,7 @@ describe('openViewerTab', () => {
   it('draws the viewer in the tab without Close or Open as tab, and keeps the result it was stepped to', () => {
     const { host, tabs } = tabHost()
     openViewerTab(host, { images, provenance }, 0)
-    const page = host.descriptor((tabs.get()[0] as PageTab).pageId)!
+    const page = host.descriptor((tabs.get()[0] as PageTab).pageId) as PageTabDescriptor<WorkflowTabItem>
     const draw = () => {
       const root = document.createElement('div'); document.body.append(root)
       return { root, dispose: render(() => page.component({ tab: tabs.get()[0] as PageTab, close: () => {}, replaceWithWorkflow: () => false }), root) }
@@ -446,7 +446,7 @@ describe('openViewerTab', () => {
     // Stepping back to a.png keeps its place among the saved results, which leave out the in-memory picture.
     const root = document.createElement('div'); document.body.append(root)
     const tab = closing.tabs.get().find((candidate) => candidate.id === 'page:viewer:b') as PageTab
-    const drawn = render(() => closing.host.descriptor('viewer:b')!.component({ tab, close: () => {}, replaceWithWorkflow: () => false }), root)
+    const drawn = render(() => (closing.host.descriptor('viewer:b') as PageTabDescriptor<WorkflowTabItem>).component({ tab, close: () => {}, replaceWithWorkflow: () => false }), root)
     root.querySelector<HTMLButtonElement>('button[aria-label="Previous"]')!.click()
     drawn()
     // A window that closes takes its tabs down with it but must not forget them.
