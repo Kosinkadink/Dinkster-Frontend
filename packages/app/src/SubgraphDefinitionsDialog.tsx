@@ -1,3 +1,4 @@
+import type { PanelDescriptor } from './panels.js'
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { planSubgraphDefinitionCleanup, type SubgraphDefinitionCleanupEntry } from '@dinkster/core'
 import { ProductButton, ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
@@ -145,4 +146,20 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
       </Show>
     </div><ProductScrollbar /></>
   )
+}
+
+export function subgraphDefinitionsPanel(context: {
+  message: (key: string) => string
+  app: AppState
+}): PanelDescriptor {
+  return {
+    id: 'subgraph-definitions',
+    get title() { return context.message('shell.panel.subgraphDefinitions.title') },
+    get description() { return context.message('shell.panel.subgraphDefinitions.description') },
+    get ariaLabel() { return context.message('shell.panel.subgraphDefinitions.title') },
+    placement: 'modal',
+    allowedPlacements: ['modal'],
+    order: 17,
+    component: () => <SubgraphDefinitionsDialog app={context.app} />,
+  }
 }

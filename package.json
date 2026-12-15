@@ -15,6 +15,7 @@
     "check:network-boundaries": "node scripts/check-network-boundaries.mjs",
     "check:main-thread-workflow-work": "node scripts/check-main-thread-workflow-work.mjs",
     "check:browser-storage": "node scripts/check-browser-storage.mjs",
+    "check:panel-declarations": "node scripts/check-panel-declarations.mjs",
     "check:module-size-ceilings": "node scripts/check-module-size-ceilings.mjs",
     "check:raw-controls:write": "node scripts/check-raw-controls.mjs --write",
     "check:data-reads": "node scripts/check-data-reads.mjs",

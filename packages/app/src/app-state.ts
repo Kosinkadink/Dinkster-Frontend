@@ -79,7 +79,7 @@ import { activeProjectId, migrateBrowserProjects, scopedSharedName, scopedStorag
 import { classifyDroppedFile } from "./file-drop.js"
 import { RecentDocuments, type RecentDocument } from "./recent-documents.js"
 import { keepSchemas, keptRegistry, newerKeptTable, readKeptSchemas } from "./kept-schemas.js"
-import { ExtensionEditorHost, HostUiContributionRegistry, HostUiProviderHost } from "./host-ui.js"
+import { extensionPanel, ExtensionEditorHost, HostUiContributionRegistry } from "./host-ui.js"
 import { ExtensionWorld } from "./extension-world.js"
 import { registerCoreWidgetEditors } from "./editors/widget-editors.js"
 import { captureWebcamFrame, webcamError } from "./webcam.js"
@@ -571,31 +571,12 @@ export class AppState {
           panels.filter((candidate) => candidate !== panel),
         );
     }
-    const placement =
-      panel.slot === "sidebar.left"
-        ? "dock"
-        : panel.slot === "sidebar.right"
-          ? "rail"
-          : "bottom";
-    const owner = Symbol(`extension-panel:${panel.id}`);
-    return this.panels.register({
-      id: panel.id,
-      title: panel.title ?? panel.id.slice(panel.id.lastIndexOf(".") + 1),
-      placement,
-      allowedPlacements: [placement],
-      order: panel.order ?? 0,
-      component: () =>
-        createComponent(HostUiProviderHost, {
-          owner,
-          provider: panel.provider,
-          surface: "panel",
-          data: { panel: panel.id, slot: panel.slot },
-          commands: this.commands,
-          replaceProblems: (problemOwner, diagnostics) =>
-            this.replaceProblems(problemOwner, diagnostics),
-          errorText: "Unable to render extension panel.",
-        }),
-    });
+    return this.panels.register(extensionPanel({
+      panel,
+      commands: this.commands,
+      replaceProblems: (problemOwner, diagnostics) =>
+        this.replaceProblems(problemOwner, diagnostics),
+    }));
   }
 
   private async prepareExtensionWorld(
