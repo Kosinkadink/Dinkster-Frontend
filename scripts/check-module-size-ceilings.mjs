@@ -4,7 +4,15 @@ import { fileURLToPath } from 'node:url'
 
 const repository = fileURLToPath(new URL('../', import.meta.url))
 const ceilingsPath = resolve(repository, 'scripts/module-size-ceilings.json')
-const DEFAULT_MAX_LINES = 1800
+// A backstop against multi-thousand-line modules, not a style target: cohesive
+// code is not split to satisfy it. A larger module is recorded with a ceiling a
+// little above its size, so a small fix passes and a feature-sized addition
+// fails. When a module is right at a larger size, raise its entry and say why
+// in the pull request; run --write after a split so the gain is kept.
+const DEFAULT_MAX_LINES = 3000
+const CEILING_STEP = 100
+const ceilingFor = (lines) =>
+  Math.ceil((lines + CEILING_STEP / 2) / CEILING_STEP) * CEILING_STEP
 const writeMode = process.argv.includes('--write')
 
 async function collectSourceFiles(directory) {
@@ -37,12 +45,14 @@ for (const entry of await readdir(resolve(repository, 'packages'), {
 }
 
 if (writeMode) {
+  const previous = JSON.parse(await readFile(ceilingsPath, 'utf8')).files ?? {}
   const recorded = {}
   for (const [rel, lines] of [...lineCounts.entries()].sort(([a], [b]) =>
     a.localeCompare(b),
   )) {
-    if (lines > DEFAULT_MAX_LINES) {
-      recorded[rel] = lines
+    // Only lowers: adding or raising an entry is a hand edit a reviewer sees.
+    if (lines > DEFAULT_MAX_LINES && previous[rel] !== undefined) {
+      recorded[rel] = Math.min(ceilingFor(lines), previous[rel])
     }
   }
   await writeFile(
@@ -50,7 +60,7 @@ if (writeMode) {
     `${JSON.stringify({ defaultMaxLines: DEFAULT_MAX_LINES, files: recorded }, null, 2)}\n`,
   )
   console.log(
-    `Wrote module size ceilings (${Object.keys(recorded).length} ratcheted files)`,
+    `Wrote module size ceilings (${Object.keys(recorded).length} recorded files)`,
   )
 } else {
   const config = JSON.parse(await readFile(ceilingsPath, 'utf8'))
@@ -63,7 +73,7 @@ if (writeMode) {
     const limit = Object.hasOwn(allow, rel) ? allow[rel] : maxDefault
     if (lines > limit) {
       console.error(
-        `${rel}: ${lines} lines exceeds ceiling ${limit}; extract a focused domain module instead of growing monoliths`,
+        `${rel}: ${lines} lines exceeds ceiling ${limit}; put the addition in the module it belongs to, or raise the entry in scripts/module-size-ceilings.json if this module is right at this size`,
       )
       failures++
     }
