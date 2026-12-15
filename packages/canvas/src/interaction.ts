@@ -133,7 +133,7 @@ import {
   type OccurrenceLinkIntention,
   type SceneReroute,
 } from './scene.js'
-import { autoSpecialization } from './dynamic-slot.js'
+import { autoSpecialization, crossWallSlotSpecialization } from './dynamic-slot.js'
 
 /** Screen-space distance before a press becomes a drag. */
 const DRAG_THRESHOLD = 4
@@ -829,11 +829,16 @@ function routeCommandForScene(
           : scene.nodes.find((node) => node.id === fromEndpoint.node)?.layout.rows
             .flatMap((row) => row.kind === 'section' ? row.hiddenPorts ?? [] : [])
             .find((port) => port.direction === 'out' && port.portId === fromEndpoint.port)?.type)
-        const eachFrames = sourceType === undefined || typeof fromEndpoint.node !== 'string' || typeof toEndpoint.node !== 'string'
+        const crossing = sourceType === undefined || typeof fromEndpoint.node !== 'string' || typeof toEndpoint.node !== 'string'
           ? undefined : frameCrossing(scene,
             typeof fromEndpoint.tap === 'string' ? { node: fromEndpoint.node, tap: fromEndpoint.tap }
               : { node: fromEndpoint.node, port: String(fromEndpoint.port) },
-            { node: toEndpoint.node, port: String(toEndpoint.port) }, sourceType).eachFrames
+            { node: toEndpoint.node, port: String(toEndpoint.port) }, sourceType)
+        const eachFrames = crossing?.eachFrames
+        if (from?.frameId !== to?.frameId && typeof toEndpoint.node === 'string' && typeof toEndpoint.port === 'string') {
+          const spec = crossWallSlotSpecialization(scene, toEndpoint.node, toEndpoint.port, crossing?.type ?? sourceType)
+          if (spec !== undefined) invocations.push(spec)
+        }
         const fromEnd = expose(fromEndpoint, fromFrames, 'outputs', common)
         const toEnd = expose(toEndpoint, toFrames, 'inputs', common, originalSource(fromEndpoint), sourcePin, eachFrames)
         if (fromEnd === undefined || toEnd === undefined) return invocation
@@ -6302,19 +6307,8 @@ export class InteractionController {
         ops.unshift(...this.specializeBoundaryInput(scene, br.item, end))
         dispatch(composeBatch(graphId, [dropMaterialize], ops, [br.prev.node]))
       } else if (g.moved) {
-        dispatch(
-          composeBatch(
-            graphId,
-            [],
-            [
-              {
-                command: 'boundary.unbind',
-                params: { graphId, side: 'inputs', itemId: br.item, ...endParams(br.prev), keepItem: true },
-              } as CommandInvocation,
-            ],
-            [br.prev.node],
-          ),
-        )
+        const unbind: CommandInvocation = { command: 'boundary.unbind', params: { graphId, side: 'inputs', itemId: br.item, ...endParams(br.prev), keepItem: true } }
+        dispatch(composeBatch(graphId, [], [unbind], [br.prev.node]))
       }
       return
     }
@@ -6430,11 +6424,12 @@ export class InteractionController {
     if (boundaryLegal && hit.kind === 'boundary-pin' && g.rewireLinkId === undefined) {
       if (hit.bnode.side === 'inputs' && g.seeking === 'out' && g.intoPort !== undefined) {
         if (this.restoreBoundaryInput(scene, hit.item === BOUNDARY_ADD_SLOT ? undefined : hit.item, g.intoPort, undefined, pin)) return
+        const specialize = hit.item === BOUNDARY_ADD_SLOT ? [] : this.specializeBoundaryInput(scene, hit.item, g.intoPort)
         const op: CommandInvocation =
           hit.item === BOUNDARY_ADD_SLOT
             ? ({ command: 'boundary.addItem', params: { graphId, side: 'inputs', ...endParams(g.intoPort) } } as CommandInvocation)
             : ({ command: 'boundary.addBinding', params: { graphId, itemId: hit.item, ...endParams(g.intoPort) } } as CommandInvocation)
-        dispatch(composeBatch(graphId, [g.fixedMaterialize], [op]))
+        dispatch(composeBatch(graphId, [g.fixedMaterialize], [...specialize, op]))
       } else if (hit.bnode.side === 'outputs' && g.seeking === 'in') {
         const entering = g.fromReroute === undefined ? undefined : this.rerouteBoundarySource(scene, g.fromReroute)
         if (entering?.from.kind === 'boundary' && hit.item === BOUNDARY_ADD_SLOT) {
