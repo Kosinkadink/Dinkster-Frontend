@@ -5,7 +5,20 @@
 - Keep docs concise and current: edit existing facts in place when behavior changes; keep plans, handoffs, and progress tracking in GitHub issues and PRs.
 - Use plain 7-bit ASCII in code, comments, commits, PRs, and docs (locale resource files `en.json` and `zh.json` are the only locale catalogs; adding another locale requires a user ruling).
 - Comments explain non-obvious invariants and constraints without temporary planning jargon or history narratives.
-- `pnpm check:duplicate-code` (in `pnpm ci:fast`) rejects cross-file copies of 10 significant logical lines in production `packages/*/src`; import shared code instead, and only shrink exact-content exceptions.
+
+## Where things go
+
+Each entry names the one place for a kind of change and the check in `pnpm ci:fast` that fails when it goes elsewhere. When a seam does not fit, extend the seam in the same pull request instead of going around it.
+
+- **A panel:** one module that exports the component and its descriptor factory; `App.tsx` only lists the factory. `pnpm check:panel-declarations`.
+- **A tab kind (a page, or a document that opens as tabs):** one module with a page descriptor, registered with `app.pages.register`. The page tab host (`packages/app/src/page-tabs.tsx`) owns tab identity, opening, closing, restore, and save routing. `pnpm check:tab-kinds`.
+- **A request to the engine:** the route's area client; see Engine HTTP requests. `pnpm check:engine-requests`.
+- **Any other network transport (`fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest`):** `packages/client/src` only. `pnpm check:network-boundaries`.
+- **Engine data a view holds:** `dataRead` against a kind in `DATA_DOMAINS` (`packages/app/src/data-invalidation.ts`), which lists the events that make each kind old; report a local write with `dataChanged`. `pnpm check:data-reads`.
+- **Browser storage (`localStorage`, `sessionStorage`, `indexedDB`):** the storage modules listed in `scripts/check-browser-storage.mjs`; components call their helpers. `pnpm check:browser-storage`.
+- **A keyboard shortcut:** a command registered with `app.commands` and bound with `app.keybindings.register`, so the user can rebind it; an editor that must finish its draft first asks `matchesCommandKey` (`packages/app/src/settings.ts`). No check enforces this one.
+- **A control:** see UI primitives and visual verification.
+- **Code two files need:** one shared module. `pnpm check:duplicate-code` rejects cross-file copies of 10 significant logical lines in production `packages/*/src`; only shrink exact-content exceptions.
 
 ## Package performance and architectural invariants
 
