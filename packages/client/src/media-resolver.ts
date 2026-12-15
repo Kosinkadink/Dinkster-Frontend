@@ -9,7 +9,11 @@
  */
 import type { FetchLike } from './connection-contract.js'
 import { requestWithDeadline } from './request-deadline.js'
-import { fetchRequest, requestFailure, requestFetch } from './request-failure.js'
+import {
+  fetchRequest,
+  requestFailure,
+  requestFetch,
+} from './request-failure.js'
 
 export interface MediaBlobOptions {
   readonly signal?: AbortSignal | undefined
@@ -18,7 +22,10 @@ export interface MediaBlobOptions {
   readonly maxBytes?: number | undefined
   readonly withDeadline?: boolean | undefined
   readonly useRequestFailure?: boolean | undefined
-  readonly errorMessage?: string | ((status: number, statusText: string) => string) | undefined
+  readonly errorMessage?:
+    | string
+    | ((status: number, statusText: string) => string)
+    | undefined
   readonly fetchFn?: FetchLike | undefined
 }
 
@@ -36,7 +43,7 @@ function resolveTransport(fetchFn: FetchLike | undefined): FetchLike {
   return fetchFn === undefined ? fetchRequest : requestFetch(fetchFn)
 }
 
-async function performMediaGet(
+function startMediaGet(
   url: string,
   options: MediaBlobOptions | undefined,
 ): Promise<Response> {
@@ -46,35 +53,60 @@ async function performMediaGet(
       ...(options?.cache === undefined ? {} : { cache: options.cache }),
       ...(signal === undefined ? {} : { signal }),
     })
-  const response = options?.withDeadline
-    ? await requestWithDeadline((signal) => execute(signal), undefined, options.signal)
-    : await execute(options?.signal)
-  if (!response.ok) {
-    if (options?.useRequestFailure) throw await requestFailure(response)
-    const msg =
-      typeof options?.errorMessage === 'function'
-        ? options.errorMessage(response.status, response.statusText)
-        : (options?.errorMessage ?? `Media request failed (${response.status})`)
-    throw new Error(msg)
+  return options?.withDeadline
+    ? requestWithDeadline(
+        (signal) => execute(signal),
+        undefined,
+        options.signal,
+      )
+    : execute(options?.signal)
+}
+
+function failMediaResponse(
+  response: Response,
+  options: MediaBlobOptions | undefined,
+): Promise<never> {
+  if (options?.useRequestFailure) {
+    return requestFailure(response).then((failure) => {
+      throw failure
+    })
   }
-  return response
+  const msg =
+    typeof options?.errorMessage === 'function'
+      ? options.errorMessage(response.status, response.statusText)
+      : (options?.errorMessage ?? `Media request failed (${response.status})`)
+  return Promise.reject(new Error(msg))
+}
+
+function performMediaGet(
+  url: string,
+  options: MediaBlobOptions | undefined,
+): Promise<Response> {
+  return startMediaGet(url, options).then((response) =>
+    response.ok ? response : failMediaResponse(response, options),
+  )
 }
 
 export async function fetchMediaBlob(
   url: string,
   options?: MediaBlobOptions,
 ): Promise<MediaBlobResult> {
-  const response = await performMediaGet(url, options)
+  const response = await startMediaGet(url, options)
+  if (!response.ok) return failMediaResponse(response, options)
   const contentType = response.headers.get('content-type')
-  const rawBlob = await response.blob()
+  if (options?.mediaType !== undefined) {
+    const bytes = await response.arrayBuffer()
+    options.signal?.throwIfAborted()
+    if (options.maxBytes !== undefined && bytes.byteLength > options.maxBytes) {
+      throw new Error('Media exceeds the allowed size budget')
+    }
+    return { blob: new Blob([bytes], { type: options.mediaType }), contentType }
+  }
+  const blob = await response.blob()
   options?.signal?.throwIfAborted()
-  if (options?.maxBytes !== undefined && rawBlob.size > options.maxBytes) {
+  if (options?.maxBytes !== undefined && blob.size > options.maxBytes) {
     throw new Error('Media exceeds the allowed size budget')
   }
-  const blob =
-    options?.mediaType !== undefined && rawBlob.type !== options.mediaType
-      ? new Blob([rawBlob], { type: options.mediaType })
-      : rawBlob
   return { blob, contentType }
 }
 
@@ -191,7 +223,10 @@ export interface AssetThumbnailData {
   readonly peaks?: readonly number[] | undefined
 }
 
-function parseSourceSize(header: string | null): { width?: number; height?: number } {
+function parseSourceSize(header: string | null): {
+  width?: number
+  height?: number
+} {
   const match = /^(\d+)x(\d+)$/u.exec(header ?? '')
   return match ? { width: Number(match[1]), height: Number(match[2]) } : {}
 }
@@ -209,14 +244,23 @@ export async function fetchAssetThumbnail(
     thumbnailUrl,
     options?.signal === undefined ? undefined : { signal: options.signal },
   )
-  if (!response.ok) throw new Error(`Thumbnail request failed (${response.status})`)
+  if (!response.ok)
+    throw new Error(`Thumbnail request failed (${response.status})`)
   const duration = Number(response.headers.get('Duration') ?? Number.NaN)
   if (family === 'audio') {
-    const body = (await response.json()) as { duration?: unknown; peaks?: unknown }
+    const body = (await response.json()) as {
+      duration?: unknown
+      peaks?: unknown
+    }
     const peaks = Array.isArray(body.peaks)
       ? body.peaks.map((pair: unknown) =>
           Array.isArray(pair)
-            ? Math.min(1, Math.max(...pair.map((value: unknown) => Math.abs(Number(value) || 0))))
+            ? Math.min(
+                1,
+                Math.max(
+                  ...pair.map((value: unknown) => Math.abs(Number(value) || 0)),
+                ),
+              )
             : 0,
         )
       : undefined
@@ -284,11 +328,18 @@ export async function fetchAssetTextPreview(
       if (done) break
       bytesRead += value.byteLength
       const slice =
-        bytesRead > maxBytes ? value.subarray(0, value.byteLength - (bytesRead - maxBytes)) : value
+        bytesRead > maxBytes
+          ? value.subarray(0, value.byteLength - (bytesRead - maxBytes))
+          : value
       const chunk = decoder.decode(slice, { stream: bytesRead <= maxBytes })
       if (chunk !== '') {
         if (breaks < maxLines) head += chunk
-        for (let at = chunk.indexOf('\n'); at >= 0; at = chunk.indexOf('\n', at + 1)) breaks++
+        for (
+          let at = chunk.indexOf('\n');
+          at >= 0;
+          at = chunk.indexOf('\n', at + 1)
+        )
+          breaks++
         last = chunk.at(-1)!
       }
       if (bytesRead > maxBytes) {
@@ -312,7 +363,9 @@ export async function fetchAssetTextPreview(
   }
   const observedLines = breaks + (last !== '' && last !== '\n' ? 1 : 0)
   const lines = head.split(/\r?\n/u).slice(0, Math.min(maxLines, observedLines))
-  return truncated ? { lines, truncated: true } : { lines, lineCount: observedLines }
+  return truncated
+    ? { lines, truncated: true }
+    : { lines, lineCount: observedLines }
 }
 
 interface PreviewLoad<T> {
@@ -323,7 +376,9 @@ interface PreviewLoad<T> {
   settled: boolean
 }
 
-export interface MediaPreviewStore<T extends { readonly picture?: string | undefined }> {
+export interface MediaPreviewStore<
+  T extends { readonly picture?: string | undefined },
+> {
   acquire(
     key: string,
     load: (signal: AbortSignal) => Promise<T>,
@@ -335,9 +390,9 @@ export interface MediaPreviewStore<T extends { readonly picture?: string | undef
   clear(predicate?: (key: string) => boolean): void
 }
 
-export function createMediaPreviewStore<T extends { readonly picture?: string | undefined }>(
-  maxEntries = 400,
-): MediaPreviewStore<T> {
+export function createMediaPreviewStore<
+  T extends { readonly picture?: string | undefined },
+>(maxEntries = 400): MediaPreviewStore<T> {
   const previews = new Map<string, PreviewLoad<T>>()
 
   const forget = (key: string, load: PreviewLoad<T>): void => {
@@ -346,7 +401,8 @@ export function createMediaPreviewStore<T extends { readonly picture?: string | 
     if (!load.settled) load.controller.abort()
     void load.promise.then(
       (preview) => {
-        if (preview.picture?.startsWith('blob:')) URL.revokeObjectURL(preview.picture)
+        if (preview.picture?.startsWith('blob:'))
+          URL.revokeObjectURL(preview.picture)
       },
       () => undefined,
     )
