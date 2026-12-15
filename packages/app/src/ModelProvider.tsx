@@ -6,7 +6,8 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import KeyRound from 'lucide-solid/icons/key-round'
 import Save from 'lucide-solid/icons/save'
 import { createSerialMutation, type DinksterConnection, type ModelProviderSignIn, type ModelProviderStatus } from '@dinkster/client'
-import { createPageLoad, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductPageAnswer, ProductReservedControl, ProductButton, ProductConfirmation, ProductField, ProductLink, ProductNotice, ProductTextInput, useProductStrings } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductInlineProblem, ProductPageAnswer, ProductReservedControl, ProductButton, ProductConfirmation, ProductField, ProductLink, ProductNotice, ProductTextInput, useProductStrings } from '@dinkster/ui'
+import { dataChanged } from './data-invalidation.js'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
 import { engineRead } from './engine-reads.js'
@@ -62,7 +63,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
         const result = await connection.pollModelProviderSignIn(current.flowId)
         if (owner !== generation || active !== current) return
         if (result.status === 'pending') { poll(current, owner, result.interval ?? interval); return }
-        invalidatePageReads(connection)
+        dataChanged(connection, 'model-provider')
         const next = await engineRead(connection, 'fetchModelProvider')()
         if (owner !== generation || active !== current) return
         await page.load(async () => next, { cache: engineRead(connection, 'fetchModelProvider').retained })
@@ -93,7 +94,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     if (busy() || active) return
     const owner = generation
     const target = connection
-    invalidatePageReads(target)
+    dataChanged(target, 'model-provider')
     setBusy(true); setError(false)
     await mutation.run(async () => {
       try {

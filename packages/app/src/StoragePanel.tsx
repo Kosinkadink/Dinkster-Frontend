@@ -37,8 +37,6 @@ import Lock from "lucide-solid/icons/lock";
 import Trash2 from "lucide-solid/icons/trash-2";
 import {
   createPageLoad,
-  retainedPageRead,
-  invalidatePageReads,
   ProductButton,
   ProductConfirmation,
   ProductCountStrip,
@@ -77,9 +75,10 @@ import {
 import { FolderPath } from "./FolderPath.js";
 import { normalizedPath, placeLabel } from "./storage-places.js";
 import {
-  invalidateModelSettingsStore,
-  invalidateMountsStore,
-  watchStoreTargetKey,
+  dataRead,
+  dataChanged,
+  watchData,
+  retainStoreInvalidation,
 } from "./data-invalidation.js";
 import {
   engineModelSettingsRead,
@@ -96,6 +95,9 @@ import { ProductRetryButton } from "@dinkster/ui";
 type NativeBackend = Extract<Backend, { protocol: "dinkster" }>;
 type MenuEntry = ProductMenuItem | "separator";
 type ModelLocation = ModelSettingsState["locations"][number];
+const mountData = ["mounts", "mount-locations"] as const;
+const folderData = [...mountData, "model-settings"] as const;
+const folderWrites = [...folderData, "folder-removals"] as const;
 type Place = {
   readonly location?: ModelLocation;
   readonly mount?: MountDescriptor;
@@ -359,35 +361,39 @@ export function StorageFolders(props: {
     useSignal(props.connection.principalGeneration),
   );
   const settingsRead = createMemo(() =>
-    retainedPageRead(
+    dataRead(
       props.connection,
-      JSON.stringify(["storage-settings", principal()()]),
+      "mounts",
+      ["storage-settings", principal()()],
       () => readSettings(),
-      (answer) => answer !== undefined,
+      { live: false, cacheable: (answer) => answer !== undefined },
     ),
   );
   const locationsRead = createMemo(() =>
-    retainedPageRead(
+    dataRead(
       props.connection,
-      JSON.stringify(["storage-locations", principal()()]),
+      "mount-locations",
+      ["storage-locations", principal()()],
       () => readLocations(),
-      (answer) => answer !== undefined,
+      { live: false, cacheable: (answer) => answer !== undefined },
     ),
   );
   const modelsRead = createMemo(() =>
-    retainedPageRead(
+    dataRead(
       props.connection,
-      JSON.stringify(["storage-models", principal()()]),
+      "model-settings",
+      ["storage-models", principal()()],
       () => readModels(),
-      (answer) => answer !== undefined,
+      { live: false, cacheable: (answer) => answer !== undefined },
     ),
   );
   const removalsRead = createMemo(() =>
-    retainedPageRead(
+    dataRead(
       props.connection,
-      JSON.stringify(["storage-removals", principal()()]),
+      "folder-removals",
+      [principal()()],
       () => readRemovals(),
-      (answer) => answer !== undefined,
+      { live: false, cacheable: (answer) => answer !== undefined },
     ),
   );
   let disposed = false;
@@ -420,8 +426,7 @@ export function StorageFolders(props: {
       () => props.connected,
       (connected) => {
         if (connected) {
-          invalidateMountsStore(props.connection, { notify: false });
-          invalidateModelSettingsStore(props.connection, { notify: false });
+          dataChanged(props.connection, folderData, { notify: false });
           void load();
         }
       },
@@ -448,8 +453,9 @@ export function StorageFolders(props: {
     setLeaving(undefined);
     setDeleting(undefined);
     const baseSettings = engineMountSettingsRead(connection);
+    onCleanup(retainStoreInvalidation(connection));
     onCleanup(
-      watchStoreTargetKey(connection, baseSettings.retained, () => {
+      watchData(baseSettings, () => {
         if (visible()) void load();
       }),
     );
@@ -490,8 +496,7 @@ export function StorageFolders(props: {
     setFromModels(false);
     setEditing(back ? "models" : undefined);
     if (page !== "order") {
-      invalidateMountsStore(props.connection, { notify: false });
-      invalidateModelSettingsStore(props.connection, { notify: false });
+      dataChanged(props.connection, folderData, { notify: false });
       void load();
     }
   };
@@ -502,12 +507,10 @@ export function StorageFolders(props: {
     setBusy(true);
     setError("");
     setNotification(undefined);
-    invalidatePageReads(props.connection);
+    dataChanged(props.connection, "folder-removals");
     try {
       await action();
-      invalidateMountsStore(props.connection, { notify: false });
-      invalidateModelSettingsStore(props.connection, { notify: false });
-      invalidatePageReads(props.connection);
+      dataChanged(props.connection, folderWrites, { notify: false });
       if (owner !== generation) return;
       clearDrawnOrder();
       setLeaving(undefined);
@@ -517,9 +520,7 @@ export function StorageFolders(props: {
     } catch (cause) {
       if (owner === generation) {
         if (cause instanceof RequestFailure && cause.status === 409) {
-          invalidateMountsStore(props.connection, { notify: false });
-          invalidateModelSettingsStore(props.connection, { notify: false });
-          invalidatePageReads(props.connection);
+          dataChanged(props.connection, folderWrites, { notify: false });
           setError(message("storagePanel.settingsChanged"));
           await load();
         } else if (leaving()) {
@@ -860,8 +861,7 @@ export function StorageFolders(props: {
         if (!replacement()) return;
         await connection.selectOutputMount(replacement());
         if (owner !== generation) return;
-        invalidateMountsStore(connection, { notify: false });
-        invalidatePageReads(connection);
+        dataChanged(connection, folderWrites, { notify: false });
         await load();
         if (owner !== generation) return;
         if (settingsPage.error()) throw settingsPage.error();
@@ -1526,15 +1526,10 @@ export function StorageFolders(props: {
       onCleanup(() => controller.abort());
       untrack(() => {
         void childPage.load(
-          retainedPageRead(
+          dataRead(
             connection,
-            JSON.stringify([
-              "model-location-children",
-              connection.principalGeneration.get(),
-              location.id,
-              location.path,
-              state.revision,
-            ]),
+            "model-location-children",
+            [principal()(), location.id, location.path, state.revision],
             async () => {
               const result = await connection.fetchModelLocationChildren(
                 location.id,
@@ -1544,7 +1539,10 @@ export function StorageFolders(props: {
               controller.signal.throwIfAborted();
               return result;
             },
-            (answer) => answer.children.status !== "unavailable",
+            {
+              live: false,
+              cacheable: (answer) => answer.children.status !== "unavailable",
+            },
           ),
         );
       });
@@ -2442,10 +2440,7 @@ export function StorageFolders(props: {
                   backendUrl={props.backendUrl}
                   focusHiddenModels={props.focus?.hiddenModels === true}
                   onChanged={() => {
-                    invalidateMountsStore(props.connection, { notify: false });
-                    invalidateModelSettingsStore(props.connection, {
-                      notify: false,
-                    });
+                    dataChanged(props.connection, folderData, { notify: false });
                     void load();
                   }}
                   onAddFolder={() => {
@@ -2468,7 +2463,7 @@ export function StorageFolders(props: {
                   onCancel={() => setEditing(undefined)}
                   onGranted={() => {
                     setEditing(undefined);
-                    invalidateMountsStore(props.connection, { notify: false });
+                    dataChanged(props.connection, mountData, { notify: false });
                     void load();
                   }}
                 />
@@ -2492,9 +2487,11 @@ export function StorageFolders(props: {
               const name = selection().name;
               const trackingOnly = selection().trackingOnly;
               setDeleting(undefined);
-              invalidateMountsStore(props.connection, { notify: false });
-              invalidateModelSettingsStore(props.connection, { notify: false });
-              invalidatePageReads(props.connection);
+              dataChanged(
+                props.connection,
+                [...folderWrites, "model-location-children"],
+                { notify: false },
+              );
               await load();
               if (owner !== generation) return;
               setNotification({

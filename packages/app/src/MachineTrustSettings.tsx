@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, Index, onCleanup, Show, untrack } from 'solid-js'
 import { RequestFailure, type DinksterConnection, type MachineInfo } from '@dinkster/client'
-import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductConfirmation, ProductInlineProblem, ProductLink, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductConfirmation, ProductInlineProblem, ProductLink, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton } from '@dinkster/ui'
+import { dataRead, dataChanged } from './data-invalidation.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 import Square from 'lucide-solid/icons/square'
@@ -26,10 +27,10 @@ export function MachineTrustSettings(props: {
   const principal = createMemo(() => useSignal(props.connection.principalGeneration))
   const read = createMemo(() => {
     const connection = props.connection
-    return retainedPageRead(connection, JSON.stringify(['machine-trust', principal()()]), async () => {
+    return dataRead(connection, 'machine-trust', [principal()()], async () => {
       try { return await connection.fetchMachines() }
       catch (cause) { throw pageLoadFailure(cause, message('machineSettings.loadFailed')) }
-    })
+    }, { live: false })
   })
   const [machines, setMachines] = createSignal<readonly MachineInfo[]>([])
   const [saving, setSaving] = createSignal<string>()
@@ -50,8 +51,7 @@ export function MachineTrustSettings(props: {
   const acceptMachine = async (next: MachineInfo) => {
     const list = machines().map((entry) => entry.name === next.name ? next : entry)
     setMachines(list)
-    const identity = read().retained
-    await page.load(retainedPageRead(identity.owner, identity.key, async () => list))
+    await page.load(dataRead<readonly MachineInfo[]>(props.connection, 'machine-trust', [principal()()], async () => list, { live: false }))
   }
 
   const change = async (machine: MachineInfo, trusted: boolean): Promise<void> => {
@@ -59,7 +59,7 @@ export function MachineTrustSettings(props: {
     const owner = generation
     setSaving(machine.name)
     setError(undefined)
-    invalidatePageReads(props.connection)
+    dataChanged(props.connection, 'machine-trust')
     try {
       const next = await props.connection.setMachineTrust(machine.name, machine.machineId, trusted)
       if (owner !== generation) return
@@ -81,7 +81,7 @@ export function MachineTrustSettings(props: {
     const owner = generation
     setSaving(machine.name)
     setError(undefined)
-    invalidatePageReads(props.connection)
+    dataChanged(props.connection, 'machine-trust')
     try {
       const next = await props.connection.stopMachineTrust(machine.name, machine.machineId)
       if (owner !== generation) return

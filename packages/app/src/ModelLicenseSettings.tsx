@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import Save from 'lucide-solid/icons/save'
-import { invalidatePageReads, ProductButton, ProductErrorBanner, ProductField, ProductSelect, ProductToast } from '@dinkster/ui'
+import { ProductButton, ProductErrorBanner, ProductField, ProductSelect, ProductToast } from '@dinkster/ui'
+import { dataChanged } from './data-invalidation.js'
 import { createSerialMutation, type DinksterConnection, type ModelLicenseAction, type ModelLicenseCategory, type ModelLicenseSettings as Settings } from '@dinkster/client'
 import { useAppMessage } from './locale.js'
 import { engineRead } from './engine-reads.js'
@@ -38,11 +39,11 @@ export function ModelLicenseSettings(props: { readonly connection: Pick<Dinkster
     const owner = generation
     const connection = props.connection
     setBusy(true); setError(false)
-    invalidatePageReads(connection)
+    dataChanged(connection, 'model-licenses')
     await mutation.run(async () => {
       try {
         const result = await connection.updateModelLicenseSettings({ ...current, rules })
-        invalidatePageReads(connection)
+        dataChanged(connection, 'model-licenses')
         if (owner === generation) { setSaved(result); setDraft(result.rules); setToast({ message: message('modelLicenses.saved') }) }
       } catch { if (owner === generation) setError(true) }
       finally { if (owner === generation) setBusy(false) }

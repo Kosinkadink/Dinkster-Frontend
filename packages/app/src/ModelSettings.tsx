@@ -38,8 +38,6 @@ import { ModelLicenseSettings } from "./ModelLicenseSettings.js";
 import { createFolderChooser } from "./ChooseFolder.js";
 import {
   createPageLoad,
-  retainedPageRead,
-  invalidatePageReads,
   seedStoreValue,
   PageLoadError,
   ProductInlineProblem,
@@ -61,8 +59,10 @@ import {
 } from "./request-failure.js";
 import { useSignal } from "./solid-adapter.js";
 import {
-  invalidateModelSettingsStore,
-  watchStoreTargetKey,
+  dataRead,
+  dataChanged,
+  watchData,
+  retainStoreInvalidation,
 } from "./data-invalidation.js";
 import { engineModelSettingsRead } from "./engine-reads.js";
 
@@ -170,22 +170,22 @@ export function ModelSettings(props: {
   const settingsRead = createMemo(() => {
     principal()();
     const entity = engineModelSettingsRead(props.connection);
-    return retainedPageRead(entity.retained.owner, entity.retained.key, () =>
-      readSettings(),
+    return dataRead(
+      entity.retained.owner,
+      "model-settings",
+      JSON.parse(entity.retained.key).slice(1),
+      () => readSettings(),
+      { live: false },
     );
   });
   const nativeRead = createMemo(() => {
     const backendUrl = props.backendUrl;
     const bridge = desktopFileBridge();
     const storage = props.variant === "storage";
-    return retainedPageRead(
+    return dataRead(
       props.connection,
-      JSON.stringify([
-        "model-folder-native-choice",
-        principal()(),
-        backendUrl,
-        storage,
-      ]),
+      "folder-capabilities",
+      [principal()(), backendUrl, storage],
       async () => {
         if (storage || backendUrl === undefined || !bridge?.chooseDirectory)
           return false;
@@ -218,8 +218,10 @@ export function ModelSettings(props: {
     resetForm();
     void backendUrl;
     const entity = engineModelSettingsRead(connection);
+    onCleanup(retainStoreInvalidation(connection));
+    dataChanged(connection, ["model-settings"], { notify: false });
     onCleanup(
-      watchStoreTargetKey(connection, entity.retained, () => {
+      watchData(entity, () => {
         if (!busy()) void load();
       }),
     );
@@ -228,7 +230,6 @@ export function ModelSettings(props: {
       read++;
     });
     untrack(() => {
-      invalidateModelSettingsStore(connection, { notify: false });
       refresh();
       const known = state();
       if (known && typeof props.editLocation === "string") {
@@ -247,18 +248,25 @@ export function ModelSettings(props: {
     read++;
     setBusy(true);
     setError("");
-    invalidateModelSettingsStore(props.connection, { notify: false });
+    dataChanged(props.connection, ["model-settings", "mount-locations"], {
+      notify: false,
+    });
     return mutation.run(async () => {
       try {
         const next = await action();
         if (owner !== generation) return false;
+        dataChanged(props.connection, ["model-settings", "mount-locations"], {
+          notify: false,
+        });
         const identity = settingsRead().retained;
         seedStoreValue(identity, next, { version: next.revision });
         await page.load(
-          retainedPageRead<ReturnType<typeof page.value>>(
+          dataRead<ReturnType<typeof page.value>>(
             identity.owner,
-            identity.key,
+            "model-settings",
+            JSON.parse(identity.key).slice(1),
             async () => next,
+            { live: false },
           ),
         );
         if (owner !== generation) return false;
@@ -576,7 +584,9 @@ export function ModelSettings(props: {
                     ? {}
                     : { backendUrl: props.backendUrl })}
                   onChanged={() => {
-                    invalidatePageReads(props.connection);
+                    dataChanged(props.connection, ["model-settings"], {
+                      notify: false,
+                    });
                     void load();
                     props.onChanged?.();
                   }}

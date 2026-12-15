@@ -5,7 +5,8 @@ import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import { ProductRetryButton } from '@dinkster/ui'
 import type { DinksterConnection, MemoryGovernorDevice, MemoryStatus, RuntimeSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { createActionFailure, createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPageRefreshProblem, ProductPanelMessage, ProductReservedControl, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment, ProductScrollbar } from '@dinkster/ui'
+import { createActionFailure, createPageLoad, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPageRefreshProblem, ProductPanelMessage, ProductReservedControl, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment, ProductScrollbar } from '@dinkster/ui'
+import { dataRead, dataChanged } from './data-invalidation.js'
 import { observeMemoryStatus } from './memory-status.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { useSignal } from './solid-adapter.js'
@@ -77,10 +78,10 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     return result
   }
   const runtime = engineRead(connection(), 'fetchRuntimeSettings')
-  const readSettings = retainedPageRead(connection(), runtime.retained.key, async () => {
+  const readSettings = dataRead(connection(), 'runtime-settings', [connection().principalGeneration.get()], async () => {
     try { return await runtime() }
     catch (cause) { throw pageLoadFailure(cause, message('request.settingsLoadFailed')) }
-  })
+  }, { live: false })
   createEffect(() => {
     const next = settingsPage.value()
     if (next) setSettings(next)
@@ -294,7 +295,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         <ProductPageLoad page={settingsPage} read={readSettings} reserve={limitsOpen() ? undefined : 'heading'} presentation="inline" feedback={page.value() !== undefined} loadingLabel={message('runtimeSettings.engine.loading')} arrival="none">
         <Show when={hasLimits()}>
           <ProductDisclosure title={message('resources.limits')} onToggle={setLimitsOpen}>
-            <ResourceLimits connection={connection()} settings={settings()!} devicesPage={page} readDevices={read} stale={stale() || settingsPage.pending() || !!settingsPage.error()} onSaved={(next) => { invalidatePageReads(connection()); setSettings(next) }}
+            <ResourceLimits connection={connection()} settings={settings()!} devicesPage={page} readDevices={read} stale={stale() || settingsPage.pending() || !!settingsPage.error()} onSaved={(next) => { dataChanged(connection(), 'runtime-settings'); setSettings(next) }}
               devices={cards().map((id, index) => ({ id, label: message('resources.cardNumber', { number: index + 1 }) }))} />
           </ProductDisclosure>
         </Show>
