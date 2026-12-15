@@ -3,16 +3,15 @@ import { join } from 'node:path'
 
 const dinksterSource = process.env.DINKSTER_SOURCE_ROOT ?? '../Dinkster'
 const ceilingBaseRef = `origin/${process.env.GITHUB_BASE_REF || 'main'}`
-execFileSync(
-  process.env.PYTHON ?? 'python3',
-  [
-    join(dinksterSource, 'tools/gen_extension_contribution_kinds.py'),
-    '--check',
-    '--frontend-root',
-    '.',
-  ],
-  { stdio: 'inherit' },
-)
+for (const tool of [
+  'tools/gen_extension_contribution_kinds.py',
+  'tools/gen_http_routes.py',
+])
+  execFileSync(
+    process.env.PYTHON ?? 'python3',
+    [join(dinksterSource, tool), '--check', '--frontend-root', '.'],
+    { stdio: 'inherit' },
+  )
 
 for (const args of [
   [
@@ -30,6 +29,7 @@ for (const args of [
     'scripts/check-browser-storage.mjs',
     'scripts/check-module-size-ceilings.mjs',
     'scripts/check-data-reads.mjs',
+    'scripts/check-engine-requests.mjs',
   ],
   ['exec', 'node', 'scripts/lucide-class-inventory.mjs'],
   ['check:uuid-calls'],
@@ -41,6 +41,7 @@ for (const args of [
   ['check:browser-storage'],
   ['check:module-size-ceilings'],
   ['check:data-reads'],
+  ['check:engine-requests'],
   ['check:design-system'],
   ['check:canvas-literals'],
   ['check:ui-strings'],

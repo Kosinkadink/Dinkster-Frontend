@@ -13,7 +13,7 @@
     "packages/canvas/src/layout.ts": 3072,
     "packages/canvas/src/renderer.ts": 7725,
     "packages/canvas/src/scene.ts": 5057,
-    "packages/client/src/dinkster-connection.ts": 5737,
+    "packages/client/src/dinkster-connection.ts": 5520,
     "packages/client/src/dinkster-wire.ts": 3510,
     "packages/core/src/actions/runner.ts": 2633,
     "packages/core/src/commands/core-commands.ts": 3551,

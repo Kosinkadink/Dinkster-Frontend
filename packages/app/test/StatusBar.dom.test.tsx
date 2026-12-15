@@ -33,7 +33,7 @@ it('counts only the focused workflow and opens its explanatory panels without to
   for (const owner of [backend, other]) {
     vi.spyOn(owner.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
     vi.spyOn(owner.connection, 'fetchMountSettings').mockRejectedValue(new Error('Unavailable in fixture'))
-    vi.spyOn(owner.connection, 'fetchMemoryStatus').mockResolvedValue({ devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: {}, leases: [] })
+    vi.spyOn(owner.connection.api.memory, 'status').mockResolvedValue({ devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: {}, leases: [] })
   }
   dispose = render(() => <StatusBar app={app} backend={() => backend} tab={() => app.activeTab()} problems={problem}
     setupStatus={setupStatus}
@@ -132,7 +132,7 @@ it('combines connected backend work, opens App log and withdraws stale work on d
     vi.spyOn(owner.connection, 'fetchSchemas').mockResolvedValue({ connection: owner.id, hash: 'status-test', schemas: new Map(), diagnostics: [], resolve: () => undefined })
     vi.spyOn(owner.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
     vi.spyOn(owner.connection, 'fetchMountSettings').mockRejectedValue(new Error('Unavailable in fixture'))
-    vi.spyOn(owner.connection, 'fetchMemoryStatus').mockResolvedValue({ devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: {}, leases: [] })
+    vi.spyOn(owner.connection.api.memory, 'status').mockResolvedValue({ devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: {}, leases: [] })
     ;(owner.connection.status as Signal<ConnectionStatus>).set('connected')
   }
   let mounts: MountDescriptor[] = []
@@ -236,7 +236,7 @@ it('shows the fullest measured graphics card and omits CPU, unknown and disconne
   const memory: MemoryStatus = { devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, leases: [], memoryGovernor: {
     'cuda:0': governor(1000, 700), 'cuda:1': governor(2000, 200), cpu: governor(10000, 0), 'cuda:2': { ...governor(1000, 0), measured: null },
   } }
-  vi.spyOn(backend.connection, 'fetchMemoryStatus').mockResolvedValue(memory)
+  vi.spyOn(backend.connection.api.memory, 'status').mockResolvedValue(memory)
   vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
   vi.spyOn(backend.connection, 'fetchMountSettings').mockRejectedValue(new Error('Unavailable in fixture'))
   const opened: string[] = []
@@ -269,7 +269,7 @@ it('does not poll mounts or model downloads while idle', async () => {
     const status = backend.connection.status as Signal<ConnectionStatus>
     const downloads = vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
     const mounts = vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: true })
-    vi.spyOn(backend.connection, 'fetchMemoryStatus').mockResolvedValue({
+    vi.spyOn(backend.connection.api.memory, 'status').mockResolvedValue({
       devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: {}, leases: [],
     })
     status.set('connected')

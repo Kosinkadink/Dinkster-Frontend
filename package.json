@@ -19,6 +19,8 @@
     "check:raw-controls:write": "node scripts/check-raw-controls.mjs --write",
     "check:data-reads": "node scripts/check-data-reads.mjs",
     "check:data-reads:write": "node scripts/check-data-reads.mjs --write",
+    "check:engine-requests": "node scripts/check-engine-requests.mjs",
+    "check:engine-requests:write": "node scripts/check-engine-requests.mjs --write",
     "ci:fast": "node scripts/ci-fast.mjs",
     "test:visual": "pnpm --filter @dinkster/site test:browser && pnpm --filter @dinkster/e2e exec playwright test --config=playwright.visual.config.ts && pnpm --filter @dinkster/ui test:browser",
     "test": "pnpm --filter @dinkster/core test && pnpm --filter '!@dinkster/core' --workspace-concurrency=2 --no-sort -r test",

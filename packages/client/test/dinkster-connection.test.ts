@@ -9399,8 +9399,8 @@ describe("memory telemetry transport", () => {
           close: () => {},
         }),
     });
-    await connection.fetchMemoryStatus();
-    await connection.fetchMemoryStatus(true);
+    await connection.api.memory.status();
+    await connection.api.memory.status(true);
     expect(urls).toEqual([
       "http://test/memory/status",
       "http://test/memory/status?details=1",
@@ -9409,7 +9409,7 @@ describe("memory telemetry transport", () => {
     try {
       held = true;
       const pending = Array.from({ length: 20 }, () =>
-        connection.fetchMemoryStatus().catch((error: unknown) => error),
+        connection.api.memory.status().catch((error: unknown) => error),
       );
       expect(urls).toHaveLength(3);
       await vi.advanceTimersByTimeAsync(30_000);
@@ -9417,7 +9417,7 @@ describe("memory telemetry transport", () => {
       for (const result of await Promise.all(pending))
         expect(result).toMatchObject({ name: "TimeoutError" });
       held = false;
-      await expect(connection.fetchMemoryStatus()).resolves.toMatchObject({
+      await expect(connection.api.memory.status()).resolves.toMatchObject({
         queue: { queued: 0 },
       });
       expect(urls).toHaveLength(4);
@@ -9443,5 +9443,43 @@ describe("memory telemetry transport", () => {
     expect(events).not.toHaveBeenCalled();
     socket.onmessage?.({ data: JSON.stringify({ type: "memory_status" }) });
     expect(memory).toHaveBeenCalledOnce();
+  });
+
+  it("sends declared routes and surfaces the engine's error code and message", async () => {
+    const requests: { url: string; method?: string; body?: unknown }[] = [];
+    const connection = new DinksterConnection({
+      id: C0,
+      baseUrl: "http://test",
+      clientId: "client",
+      fetchFn: async (url, init) => {
+        requests.push({
+          url: String(url),
+          ...(init?.method === undefined ? {} : { method: init.method }),
+          ...(typeof init?.body === "string" ? { body: JSON.parse(init.body) } : {}),
+        });
+        return String(url).endsWith("/memory/reset-peak")
+          ? jsonResponse(404, { error: "unknown-device", message: "Device is not reported" })
+          : jsonResponse(200, { device: "ram", requestedBytes: 5, freedBytes: 3 });
+      },
+    });
+    await expect(connection.api.memory.trim("ram", "models", "m1")).resolves.toEqual({
+      requestedBytes: 5,
+      freedBytes: 3,
+    });
+    const failure = await connection.api.memory.resetPeak("vram:cuda:9").catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      name: "RequestFailure",
+      status: 404,
+      code: "unknown-device",
+      serverMessage: "Device is not reported",
+    });
+    expect(requests).toEqual([
+      {
+        url: "http://test/cache/trim",
+        method: "POST",
+        body: { device: "ram", consumers: ["models"], items: ["m1"] },
+      },
+      { url: "http://test/memory/reset-peak", method: "POST", body: { device: "vram:cuda:9" } },
+    ]);
   });
 });

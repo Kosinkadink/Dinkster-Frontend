@@ -146,9 +146,14 @@ export const fetchRequest: FetchLike = requestFetch((url, init) =>
   fetch(url, init),
 )
 
+/**
+ * Read a failed response's detail. `'envelope'` reads the engine's declared
+ * error shape, `{error: code, message}`; `'error'` falls back to a string
+ * `error` as the message for bodies without `message`.
+ */
 export async function requestFailure(
   response: Response,
-  readMessage: boolean | 'error' = true,
+  readMessage: boolean | 'error' | 'envelope' = true,
   options?: { readonly logDetail?: boolean },
 ): Promise<RequestFailure> {
   const detail = failures.get(response)
@@ -171,6 +176,15 @@ export async function requestFailure(
       typeof body.code === 'string'
     ) {
       code = body.code.trim() || undefined
+    }
+    if (
+      readMessage === 'envelope' &&
+      typeof body === 'object' &&
+      body !== null &&
+      'error' in body &&
+      typeof body.error === 'string'
+    ) {
+      code = body.error.trim() || undefined
     }
     if (
       typeof body === 'object' &&

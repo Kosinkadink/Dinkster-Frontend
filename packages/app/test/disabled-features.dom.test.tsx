@@ -484,7 +484,7 @@ it("opens Resources for the status backend before mount and on repeated backend 
     vi.spyOn(backend.connection, "fetchMountSettings").mockRejectedValue(
       new Error("Unavailable in fixture"),
     );
-    vi.spyOn(backend.connection, "fetchMemoryStatus").mockResolvedValue({
+    vi.spyOn(backend.connection.api.memory, "status").mockResolvedValue({
       devices: {},
       queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false },
       leases: [],
