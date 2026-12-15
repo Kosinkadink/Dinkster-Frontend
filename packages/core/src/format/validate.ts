@@ -16,6 +16,7 @@ import { diag, type Diagnostic } from '../diagnostics.js'
 import { isValidActorId } from '../ids.js'
 import {
   FORMAT_VERSION,
+  isValidExecutionTarget,
   regionContractShapeProblems,
   suppressedDeliveryKey,
   type SuppressedDelivery,
@@ -373,6 +374,9 @@ function checkNode(c: ShapeChecker, v: unknown, path: string): void {
     }
   }
   if (v['region'] !== undefined) checkRegion(c, v['region'], `${path}.region`)
+  if (v['executionTarget'] !== undefined && !isValidExecutionTarget(v['executionTarget'])) {
+    c.fail(`${path}.executionTarget`, 'expected a non-empty execution target without whitespace')
+  }
   c.optStr(v['title'], `${path}.title`)
   if (v['previews'] !== undefined && (typeof v['previews'] !== 'string' || !PREVIEW_MODES.has(v['previews']))) {
     c.fail(`${path}.previews`, `expected one of ${[...PREVIEW_MODES].join('|')}`)
@@ -588,6 +592,9 @@ function checkGraphDef(c: ShapeChecker, v: unknown, path: string): void {
   if (v['valueSources'] !== undefined) c.fail(`${path}.valueSources`, 'value sources are no longer supported; use primitive nodes')
   if (v['selectors'] !== undefined) c.fail(`${path}.selectors`, 'selectors are no longer supported; use a Switch node')
   c.optBool(v['keepUnusedPins'], `${path}.keepUnusedPins`)
+  if (v['executionTarget'] !== undefined && !isValidExecutionTarget(v['executionTarget'])) {
+    c.fail(`${path}.executionTarget`, 'expected a non-empty execution target without whitespace')
+  }
   if (v['boundary'] !== undefined && c.obj(v['boundary'], `${path}.boundary`)) {
     const boundary = v['boundary']
     if (boundary['body'] === undefined && (boundary['inputs'] !== undefined || boundary['outputs'] !== undefined)) {

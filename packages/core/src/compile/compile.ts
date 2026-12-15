@@ -139,6 +139,7 @@ import { semanticHashOf } from './hash.js'
 import { effectiveOccurrenceTopology, regionUntilSource, type EffectiveLinkIdentity } from './effective-topology.js'
 import { estimatedListCountValues, occurrenceTypeSolver, type ListCountChoices, type OccurrenceListCountEstimate } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
+import { buildEffectivePlacement, deepFreeze, recordFlattenedPlacement, resolveOccurrenceExecutionTarget } from './execution-target.js'
 import { fileRowLiteralType, isUpstreamSpec } from '../schema/model.js'
 import { findUpstreamSetting } from '../upstream-settings.js'
 import { fileTapOutput } from '../schema/type-relations.js'
@@ -4038,7 +4039,8 @@ function compileImpl(
         ? { residentAffinity: resolveNode(fn.graphId, fn.node)!.residentAffinity } : {}),
     }
   }
-  const buildNativeGraph = (scopeRegion?: RegionLowering, prefix = '', exports: readonly { readonly node: string; readonly output: string }[] = []): DinksterGraphWire => {
+  const loweredPlacement: Record<string, string> = {}
+  const buildNativeGraph = (scopeRegion?: RegionLowering, prefix = '', exports: readonly { readonly node: string; readonly output: string }[] = [], inheritedRegionTarget?: string): DinksterGraphWire => {
     const nodes: Record<string, DinksterGraphEntryWire> = {}
     for (const fn of flat.values()) {
       if (!included.has(fn.runtimeId) || ownerRegionOf(fn)?.runtimeId !== scopeRegion?.runtimeId) continue
@@ -4050,6 +4052,7 @@ function compileImpl(
       toSource[path] = occurrenceKey(fn.occ)
       validationContext.set(path, validationNode(fn))
       if (!region) {
+        recordFlattenedPlacement(loweredPlacement, path, resolveOccurrenceExecutionTarget(doc, fn.occ, fn.node), inheritedRegionTarget)
         const fixedSeedInputs = fn.elab.inputs.filter((input) => input.spec.seed === true && input.apiName !== undefined &&
           !fn.linkedInputs.has(input.spec.id) && wiredLiterals.has(JSON.stringify([fn.runtimeId, input.spec.id])))
           .map((input) => input.apiName!)
@@ -4064,6 +4067,9 @@ function compileImpl(
       }
       const contract = region.node.region!
       const child = graphOf(region.childId)!
+      const regionEffective = resolveOccurrenceExecutionTarget(doc, region.occ, region.node, child)
+      const regionWireTarget = contract.executionTarget ?? region.node.executionTarget ?? child.executionTarget ??
+        (regionEffective.normalized !== inheritedRegionTarget ? regionEffective.normalized : undefined)
       const ports: Record<string, Json> = {}
       if (contract.countPort !== undefined) ports[contract.countPort] = { kind: 'concrete', types: ['INT'] }
       for (const input of fn.elab.inputs) {
@@ -4111,11 +4117,12 @@ function compileImpl(
           ...(contract.statePorts !== undefined ? { statePorts: contract.statePorts } : {}),
           ...(contract.binding !== undefined ? { binding: contract.binding } : {}),
           inputs: nativeInputs(compiled, scopeRegion),
-          body: buildNativeGraph(region, path, [...Object.values(outputs).map((output) => output.source), ...(continueSource ? [continueSource] : [])]),
+          body: buildNativeGraph(region, path, [...Object.values(outputs).map((output) => output.source), ...(continueSource ? [continueSource] : [])], regionEffective.normalized),
           outputs,
           ...(contract.maxIterations !== undefined ? { maxIterations: contract.maxIterations } : {}),
           ...(continueSource !== undefined ? { continueSource } : {}),
           ...(contract.cachePolicy !== undefined ? { cachePolicy: contract.cachePolicy } : {}),
+          ...(regionWireTarget !== undefined ? { executionTarget: regionWireTarget } : {}),
         },
       }
     }
@@ -4138,7 +4145,8 @@ function compileImpl(
     return { nodes, ...(Object.keys(bindings).length > 0 ? { seedFields: bindings } : {}) }
   }
   const dinksterGraph = emitRegions && included.size > 0 ? buildNativeGraph() : undefined
-  if (dinksterGraph !== undefined) diags.push(...validateDinksterGraph(dinksterGraph, validationContext, options?.placement))
+  const effectivePlacement = buildEffectivePlacement(doc, loweredPlacement, flat.values(), included, new Set(regions.keys()), dinksterGraph !== undefined, options?.placement)
+  if (dinksterGraph !== undefined) diags.push(...validateDinksterGraph(dinksterGraph, validationContext, effectivePlacement))
   // A stored Switch pick is lowered away by the server, so only a linked
   // pick counts. Refuse incompatible inputs only on included occurrences.
   for (const fn of flat.values()) {
@@ -4206,6 +4214,7 @@ function compileImpl(
     prompt: deepFreeze(structuredClone(prompt)) as Prompt,
     ...(dinksterGraph !== undefined ? { dinksterGraph: deepFreeze(structuredClone(dinksterGraph)) } : {}),
     ...(dinksterTargets !== undefined ? { dinksterTargets: deepFreeze(structuredClone(dinksterTargets)) } : {}),
+    ...(Object.keys(effectivePlacement).length > 0 ? { placement: deepFreeze(structuredClone(effectivePlacement)) } : {}),
     ...(partialTargets ? { partialTargets: deepFreeze(structuredClone(partialTargets)) } : {}),
     provenance,
     ...(selectorChoices.length > 0 ? { choices: deepFreeze(structuredClone(selectorChoices)) } : {}),
@@ -4267,18 +4276,4 @@ export function scopeClosure(input: CompileInput): ScopeClosure | undefined {
     inactiveExclusive: inactiveExclusive ?? new Map(),
     structural: structural ?? new Map(),
   }
-}
-
-function deepFreeze<T>(value: T, seen = new Set<object>()): T {
-  // Always walk children: Object.isFrozen only proves the ROOT is frozen; a
-  // partially-frozen tree short-circuited here would be wrongly treated as
-  // deeply immutable. The per-call `seen` set (NOT isFrozen) dedupes so
-  // shared subtrees walk once and a cycle (structuredClone preserves them)
-  // terminates instead of overflowing the stack.
-  if (value !== null && typeof value === 'object' && !seen.has(value)) {
-    seen.add(value)
-    for (const v of Object.values(value as Record<string, unknown>)) deepFreeze(v, seen)
-    Object.freeze(value)
-  }
-  return value
 }

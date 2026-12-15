@@ -25,7 +25,7 @@ export interface WorkflowPart {
   readonly graphs: readonly PartGraph[]
 }
 
-const restOf = (def: GraphDef): readonly unknown[] => [def.name, def.boundary, def.keepUnusedPins, def.ext]
+const restOf = (def: GraphDef): readonly unknown[] => [def.name, def.boundary, def.keepUnusedPins, def.executionTarget, def.ext]
 
 /** The parts of `document` that hold a node `wanted` names. */
 export function workflowPartsWith(document: WorkflowDocument, wanted: (def: GraphDef, node: NodeData) => boolean): readonly WorkflowPart[] {

@@ -795,7 +795,7 @@ describe('addBackend / removeBackend', () => {
 
 
 
-  it('loads workers only for placement-capable schemas and rejects stale catalog responses', async () => {
+  it('does not poll workers on schema refresh and loads workers on demand while rejecting stale responses', async () => {
     const backend = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
     if (backend?.protocol !== 'dinkster') throw new Error('native backend rejected')
     const placementRegistry = buildDinksterRegistry(backend.id, {
@@ -814,9 +814,13 @@ describe('addBackend / removeBackend', () => {
       }])
 
     await app.refreshBackendSchemas(backend)
-    expect(backend.workerCatalog.get()).toEqual({ status: 'loading' })
-    await app.refreshBackendSchemas(backend)
-    await vi.waitFor(() => expect(backend.workerCatalog.get()).toEqual({
+    expect(backend.workerCatalog.get()).toEqual({ status: 'ready', workers: [] })
+    expect(backend.connection.fetchWorkers).not.toHaveBeenCalled()
+
+    const first = app.refreshBackendWorkers(backend)
+    const second = app.refreshBackendWorkers(backend)
+    await second
+    expect(backend.workerCatalog.get()).toEqual({
       status: 'ready',
       workers: [{
         name: 'new-worker',
@@ -824,7 +828,7 @@ describe('addBackend / removeBackend', () => {
         routedNodeTypes: ['EmptyImage'],
         deviceQualifiers: [],
       }],
-    }))
+    })
 
     resolveFirst([{
       name: 'stale-worker',
@@ -832,7 +836,7 @@ describe('addBackend / removeBackend', () => {
       routedNodeTypes: ['PreviewImage'],
       deviceQualifiers: [],
     }])
-    await Promise.resolve()
+    await first
     expect(backend.workerCatalog.get()).toMatchObject({
       status: 'ready',
       workers: [{ name: 'new-worker' }],

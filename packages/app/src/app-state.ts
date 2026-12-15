@@ -69,6 +69,7 @@ import { extractInvocation, importedRepeatGeometry, repeatExtractInvocation } fr
 import { ShellLayout } from "./shell-layout.js"
 import { setSupervisorSocketOpen, subscribeSupervisorStatus } from "./shell-route.js"
 import { applySupervisorProbe } from "./supervisor-poll.js"
+import { loadWorkerCatalogOnDemand, syncWorkerCatalogReadiness } from "./worker-catalog-controller.js"
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from "./settings.js"
 import { createActionHost, type ButtonPlace } from "./button-presses.js"
 import { ProblemFixes, problemFixKey } from "./problem-fixes.js"
@@ -16206,33 +16207,13 @@ export class AppState {
     backend.workerCatalog.set({ status: "unsupported" });
   }
 
-  private refreshWorkerCatalog(
-    backend: Backend,
-    registry: SchemaRegistry,
-  ): void {
-    const request = {};
-    this.workerRequests.set(backend, request);
-    if (backend.protocol !== "dinkster" || !registry.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_PLACEMENT)) {
-      if (backend.workerCatalog.get().status !== "unsupported") backend.workerCatalog.set({ status: "unsupported" });
-      return;
-    }
-    if (backend.workerCatalog.get().status !== "ready") backend.workerCatalog.set({ status: "loading" });
-    const current = (): boolean => this.backends.get().includes(backend) && this.workerRequests.get(backend) === request;
-    void backend.connection.fetchWorkers().then(
-      (workers) => {
-        if (!current()) return;
-        const prev = backend.workerCatalog.get();
-        if (prev.status === "ready" && JSON.stringify(prev.workers) === JSON.stringify(workers)) return;
-        backend.workerCatalog.set({ status: "ready", workers });
-      },
-      (error: unknown) => {
-        if (!current()) return;
-        backend.workerCatalog.set({
-          status: "error",
-          message: failureMessage(error, "Workers could not be loaded."),
-        });
-      },
-    );
+  private refreshWorkerCatalog(backend: Backend, registry: SchemaRegistry): void {
+    syncWorkerCatalogReadiness(backend, registry, this.workerRequests);
+  }
+
+  /** Fetch `/api/workers` on demand instead of polling on every schema epoch. */
+  async refreshBackendWorkers(backend: Backend): Promise<void> {
+    await loadWorkerCatalogOnDemand(backend, this.workerRequests, () => this.backends.get().includes(backend), failureMessage);
   }
 
   /** Fetch schemas (+ native diagnostics); failures land in Problems - except

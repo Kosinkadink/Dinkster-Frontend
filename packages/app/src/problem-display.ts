@@ -1075,6 +1075,7 @@ const OWN_SENTENCES: Readonly<Record<string, string>> = {
   'compile.region.backendUnsupported': 'problemBox.framesUnsupported',
   'compile.seedFields.unsupported': 'problemBox.seedFieldsInFrame',
   'dinksterGraph.residentProcessBoundary': 'problemBox.valueInOtherProcess',
+  'dinksterGraph.crossMachineResidentBoundary': 'problemBox.valueInOtherProcess',
   'submit.noTargets': 'problemBox.nothingToRun',
   'submit.staleSchemas': 'problemBox.engineNodesChanged',
   'submit.wrongConnection': 'problemBox.builtForOtherEngine',
@@ -1124,6 +1125,7 @@ const ENGINE_SENTENCES: Readonly<Record<string, string>> = {
   'validation.invalid-secret-name': 'problemBox.secretTakesName',
   'validation.list-into-scalar': 'problemBox.listIntoSingle',
   'validation.scalar-into-list': 'problemBox.singleIntoList',
+  'validation.cross-machine-resident-boundary': 'problemBox.valueInOtherProcess',
 }
 
 /** The app's own run refusals and file checks that were written for developers, by code. */
