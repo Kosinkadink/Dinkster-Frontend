@@ -1,3 +1,5 @@
+import Images from 'lucide-solid/icons/images'
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type MountSettings } from '@dinkster/client'
 import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams, type ReadonlySignal } from '@dinkster/core'
@@ -285,4 +287,22 @@ export function AssetsBody(props: {
       />
     </Show>
   </div>
+}
+
+export function assetsPanel(context: {
+  message: (key: string) => string
+  component: PanelDescriptor['component']
+}): PanelDescriptor {
+  return {
+    id: 'assets',
+    get title() { return context.message('shell.panel.assets.title') },
+    icon: Images,
+    get description() { return context.message('shell.panel.assets.description') },
+    get ariaLabel() { return context.message('shell.panel.assets.title') },
+    placement: 'dock',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 15,
+    toggleTestId: 'assets-toggle',
+    component: context.component,
+  }
 }

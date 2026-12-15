@@ -79,8 +79,7 @@ import { activeProjectId, migrateBrowserProjects, scopedSharedName, scopedStorag
 import { classifyDroppedFile } from "./file-drop.js"
 import { RecentDocuments, type RecentDocument } from "./recent-documents.js"
 import { keepSchemas, keptRegistry, newerKeptTable, readKeptSchemas } from "./kept-schemas.js"
-import { ExtensionEditorHost, HostUiContributionRegistry } from "./host-ui.js"
-import { extensionPanel } from "./host-ui.declaration.js"
+import { extensionPanel, ExtensionEditorHost, HostUiContributionRegistry } from "./host-ui.js"
 import { ExtensionWorld } from "./extension-world.js"
 import { registerCoreWidgetEditors } from "./editors/widget-editors.js"
 import { captureWebcamFrame, webcamError } from "./webcam.js"
@@ -19365,3 +19364,4 @@ function sameExecutionDocument(
 }
 
 export type { ReadonlySignal };
+

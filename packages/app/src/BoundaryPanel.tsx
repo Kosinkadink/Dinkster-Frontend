@@ -7,6 +7,7 @@
  * reports show on their row.
  */
 
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal as createSolidSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import Plus from 'lucide-solid/icons/plus'
 import { Crosshair, Eraser, Group } from 'lucide-solid'
@@ -1697,4 +1698,20 @@ export function BoundaryPanel(props: { app: AppState }) {
       )}
     </Show>
   )
+}
+
+export function boundaryPanel(context: {
+  message: (key: string) => string
+  app: AppState
+  when: () => boolean
+}): PanelDescriptor {
+  return {
+    id: 'boundary',
+    get title() { return context.message('shell.panel.boundary.title') },
+    placement: 'rail',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 40,
+    when: context.when,
+    component: () => <BoundaryPanel app={context.app} />,
+  }
 }

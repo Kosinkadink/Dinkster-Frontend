@@ -1,3 +1,5 @@
+import type { AppState, Backend } from './app-state.js'
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
 import Check from 'lucide-solid/icons/check'
@@ -169,4 +171,29 @@ export function ProjectImportDialog(props: {
     <ProductScrollbar />
     <failure.Notice />
   </div>
+}
+
+export function projectImportPanel(context: {
+  app: AppState
+  target: () => { backend: Backend; project: string; kind: ProjectImportKind } | undefined
+}): PanelDescriptor {
+  return {
+    id: 'project-import',
+    get title() { return context.target()?.kind.title ?? '' },
+    placement: 'modal',
+    allowedPlacements: ['modal'],
+    order: 18,
+    component: () => (
+      <Show when={context.target()} keyed>
+        {(target) => (
+          <ProjectImportDialog
+            connection={target.backend.connection}
+            project={target.project}
+            kind={target.kind}
+            onCopy={(record) => context.app.copyProjectLibraryRecord(record, target.backend.id, target.project, target.kind.label)}
+          />
+        )}
+      </Show>
+    ),
+  }
 }

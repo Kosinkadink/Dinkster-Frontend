@@ -1,3 +1,5 @@
+import type { ComponentProps } from 'solid-js'
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import Eye from 'lucide-solid/icons/eye'
 import Check from 'lucide-solid/icons/check'
@@ -637,4 +639,20 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       </Show>
     </section>
   )
+}
+
+export function problemsPanel(context: {
+  message: (key: string) => string
+  indicator: NonNullable<PanelDescriptor['indicator']>
+  props: () => ComponentProps<typeof ProblemsPanel>
+}): PanelDescriptor {
+  return {
+    id: 'problems',
+    get title() { return context.message('shell.panel.problems.title') },
+    placement: 'rail',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 20,
+    indicator: context.indicator,
+    component: () => <ProblemsPanel {...context.props()} />,
+  }
 }

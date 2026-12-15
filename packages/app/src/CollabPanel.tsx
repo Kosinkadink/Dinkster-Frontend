@@ -1,3 +1,4 @@
+import type { PanelDescriptor } from "./panels.js";
 import {
   createEffect,
   createMemo,
@@ -1071,4 +1072,31 @@ export function CollabPanel(props: {
       <ProductScrollbar />
     </>
   );
+}
+
+export function collabPanel(context: {
+  message: (key: string) => string;
+  app: AppState;
+}): PanelDescriptor {
+  return {
+    id: "collab",
+    get title() {
+      return context.message("shell.panel.workspace.title");
+    },
+    get description() {
+      return context.message("shell.panel.workspace.description");
+    },
+    get ariaLabel() {
+      return context.message("shell.panel.workspace.title");
+    },
+    placement: "modal",
+    allowedPlacements: ["modal"],
+    order: 20,
+    component: (surface) => (
+      <CollabPanel
+        app={context.app}
+        requestClose={() => surface.requestClose()}
+      />
+    ),
+  };
 }
