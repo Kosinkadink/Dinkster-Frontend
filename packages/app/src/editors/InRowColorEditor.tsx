@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, untrack, type Component } from 'solid-js'
+import { matchesCommandKey } from '../settings.js'
 import { documentResolver, effectiveWidgetDefault, jsonSameValue, scopeRowsOf, type Json } from '@dinkster/core'
 import {
   colorCode,
@@ -173,6 +174,12 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.isComposing) return
+    if (matchesCommandKey(host.app, event, 'workflow.queue', true)) {
+      event.preventDefault()
+      const queue = host.app.commands.get('workflow.queue')
+      void commit().then((closed) => { if (closed && queue?.enabled?.() !== false) queue?.run() })
+      return
+    }
     if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('.dinkster-canvas-side-representation') !== null) return
     const at = stopOf(event.target) ?? 'text'
     if (event.altKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -180,10 +187,6 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
       const order = stops()
       const index = order.indexOf(at)
       focusStop(order[(index + (event.key === 'ArrowDown' ? 1 : -1) + order.length) % order.length]!)
-    } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault()
-      const queue = host.app.commands.get('workflow.queue')
-      void commit().then((closed) => { if (closed && queue?.enabled?.() !== false) queue?.run() })
     } else if (event.key === 'Enter' && at !== 'text') {
       // Enter on the picker puts the keyboard back in the text; on a swatch,
       // the saved color or the default it first makes that color the draft.

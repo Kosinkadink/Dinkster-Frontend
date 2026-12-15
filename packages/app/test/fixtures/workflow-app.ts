@@ -3,6 +3,15 @@ import { DinksterConnection } from '@dinkster/client'
 import type { NodeSchema, WorkflowDocument } from '@dinkster/core'
 import { AppState } from '../../src/app-state.js'
 import { scopedStorageKey } from '../../src/projects.js'
+import { CommandRegistry, KeybindingRegistry, SettingsRegistry } from '../../src/settings.js'
+
+export function shortcutApp(run = () => {}) {
+  const commands = new CommandRegistry()
+  commands.register({ id: 'workflow.queue', label: 'Queue', run })
+  const keybindings = new KeybindingRegistry(new SettingsRegistry(workflowStorage()), commands)
+  keybindings.register({ command: 'workflow.queue', combo: 'Ctrl+Enter', additionalCombos: ['Meta+Enter'] })
+  return { commands, keybindings }
+}
 
 function workflowStorage(restored?: WorkflowDocument): Storage {
   const values = new Map<string, string>()

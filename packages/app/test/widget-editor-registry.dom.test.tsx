@@ -23,6 +23,7 @@ import {
   type WidgetEditorState,
 } from "../src/WidgetEditor.js";
 import { CurveSpace, SaveTargetSpace } from "../src/InNodeEditorSpaces.js";
+import { shortcutApp } from "./fixtures/workflow-app.js";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -32,7 +33,7 @@ afterEach(() => {
 
 it("fills a number field lookup in place without moving its facts or changing the draft", async () => {
   const registry = createWidgetRegistry();
-  const app = { widgetRegistryForTab: () => registry } as unknown as AppState;
+  const app = { ...shortcutApp(), widgetRegistryForTab: () => registry } as unknown as AppState;
   const [pending, setPending] = createSolidSignal(true);
   const spec = {
     widgetType: "INT",
@@ -115,7 +116,7 @@ it.each([false, true])(
   "commits arithmetic in a local in-row editor on Tab (reverse: %s)",
   async (reverse) => {
     const registry = createWidgetRegistry();
-    const app = { widgetRegistryForTab: () => registry } as unknown as AppState;
+    const app = { ...shortcutApp(), widgetRegistryForTab: () => registry } as unknown as AppState;
     let value: unknown = 1;
     let closed = false;
     const root = document.createElement("div");
@@ -183,6 +184,7 @@ it("keeps the Save mount filter query while narrowing choices and clears it when
   const dispose = render(
     () => (
       <SaveTargetSpace
+        app={shortcutApp()}
         value={{ mount: "p-2372-output", prefix: "renders/first" }}
         wired={false}
         fetchMounts={async () => ({
@@ -262,6 +264,7 @@ it("edits only unwired mapped Save parts and discards a draft when that part bec
   const dispose = render(
     () => (
       <SaveTargetSpace
+        app={shortcutApp()}
         value={undefined}
         wired={false}
         parts={{
@@ -341,6 +344,7 @@ it("drops an open Save target draft when access changes and keeps its stored nam
   const dispose = render(
     () => (
       <SaveTargetSpace
+        app={shortcutApp()}
         value={{ mount: "output", prefix: "stored/name" }}
         wired={false}
         readOnly={access() === "readOnly"}
@@ -408,6 +412,7 @@ it("keeps mount recovery inside the Save target editor without changing a wired 
   const dispose = render(
     () => (
       <SaveTargetSpace
+        app={shortcutApp()}
         value={value()}
         wired={wired()}
         help="Relative name only"
@@ -491,6 +496,7 @@ it("opens Storage for a missing target until the project output is writable, the
   const dispose = render(
     () => (
       <SaveTargetSpace
+        app={shortcutApp()}
         value={{ mount: "renders", prefix: "portraits/first" }}
         wired={false}
         fetchMounts={
@@ -565,6 +571,7 @@ it("selects the save name on opening and queues the atomically stored target onl
   const dispose = render(
     () => (
       <SaveTargetSpace
+        app={shortcutApp()}
         value={saved}
         wired={wired()}
         fetchMounts={async () => ({

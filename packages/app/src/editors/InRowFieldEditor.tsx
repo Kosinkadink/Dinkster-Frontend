@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, type Component, type JSX } from 'solid-js'
+import { matchesCommandKey } from '../settings.js'
 import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, numberWidgetUnit, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
@@ -213,19 +214,21 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   onCleanup(() => host.bindClickAway?.(undefined))
 
   // Tab and Shift+Tab store the field and open the next or previous row of
-  // the same node; Ctrl+Enter stores it and then runs the workflow. Both
+  // the same node; Queue stores it and then runs the workflow. Both
   // wait for the store, so the next row opens on the updated document.
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.isComposing) return
+    if (matchesCommandKey(host.app, event, 'workflow.queue', true)) {
+      event.preventDefault()
+      const queue = host.app.commands.get('workflow.queue')
+      void commit().then((closed) => { if (closed && queue?.enabled?.() !== false) queue?.run() })
+      return
+    }
     if (completions?.open() === true && completions.completionKeyDown(event as KeyboardEvent & { currentTarget: TextControl })) return
     if (numeric && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.ctrlKey && !event.metaKey && !event.altKey) {
       // Up and Down step what is typed, as the minus and plus do; Shift is ten steps.
       event.preventDefault()
       setDraft(stepTypedNumber(draft(), spec, base(), event.key === 'ArrowUp' ? 1 : -1, event.shiftKey))
-    } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault()
-      const queue = host.app.commands.get('workflow.queue')
-      void commit().then((closed) => { if (closed && queue?.enabled?.() !== false) queue?.run() })
     } else if (event.key === 'Enter') {
       event.preventDefault()
       void commit()

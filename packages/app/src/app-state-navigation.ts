@@ -531,6 +531,9 @@ export interface CanvasBridge {
   /** App-level actions live here so commands do not reach into renderer internals. */
   readonly deleteSelection: () => void | Promise<void>;
   readonly selectAll: () => void;
+  readonly copySelection?: () => Promise<void>;
+  readonly pasteSelection?: (connectInputs: boolean) => Promise<void>;
+  readonly cameraBookmark?: (slot: number, save: boolean) => void;
   readonly setSelectedMode: (mode: "active" | "muted" | "bypassed") => void;
   readonly toggleSelectedCollapsed: () => void;
   readonly zoomBy: (factor: number) => void;
@@ -1049,4 +1052,3 @@ export function diagnosticFocusTarget(
 // Extension gate persistence (local, per-browser; deployment policy is the
 // embedding host's channel, never stored here)
 // ---------------------------------------------------------------------------
-

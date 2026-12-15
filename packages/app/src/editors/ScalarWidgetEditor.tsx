@@ -15,6 +15,7 @@ import {
 } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { canvasPaintTokens, defaultTokens } from '@dinkster/canvas'
+import { matchesCommandKey } from '../settings.js'
 import Check from 'lucide-solid/icons/check'
 import X from 'lucide-solid/icons/x'
 import { ProductFieldError, ProductShortcutText, useProductSpellcheck, ProductScrollbar } from '@dinkster/ui'
@@ -150,12 +151,12 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   const completions = createTextCompletions(host, () => live)
   const { open, entries, interaction, requestCompletions, completionHandlers, completionKeyDown, Suggestions } = completions
 
-  // In the multiline box Ctrl+Enter stores the text and then runs the
+  // In the multiline box Queue stores the text and then runs the
   // workflow, as it does everywhere. Where rows are edited in place, Tab
   // stores it and opens the next or previous row of the node; a tab
   // character cannot be typed. The suggestion list keeps the first Tab.
   const multilineKeyDown = (event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }): void => {
-    if (!event.isComposing && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    if (matchesCommandKey(host.app, event, 'workflow.queue', true)) {
       event.preventDefault()
       const queue = host.app.commands.get('workflow.queue')
       void commit(event.currentTarget).then((closed) => { if ((closed || !live) && queue?.enabled?.() !== false) queue?.run() })

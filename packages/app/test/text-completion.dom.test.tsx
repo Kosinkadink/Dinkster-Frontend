@@ -12,6 +12,7 @@ import {
 } from '@dinkster/widgets'
 import type { AppState, Tab } from '../src/app-state.js'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
+import { shortcutApp } from './fixtures/workflow-app.js'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -53,7 +54,7 @@ function mountEditor(
     backendsTick: createCoreSignal(0),
     backendForTab: () => ({ protocol: 'v1' }),
     registryForTab: () => undefined,
-    commands: { get: () => undefined },
+    ...shortcutApp(),
     dispatchEditTo,
     liveEmbeddingAndLoraInventory,
     textEditorExtensionRegistry,
