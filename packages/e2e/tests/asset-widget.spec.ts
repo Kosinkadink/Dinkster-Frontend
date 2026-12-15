@@ -250,6 +250,7 @@ test.describe('native asset uploads', () => {
     // These HTTP fixture uploads bypass the browser client's cache invalidation.
     await page.evaluate(async () => {
       const connection = window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection
+      connection.invalidateMountSettings()
       await connection.fetchMountSettings({ fresh: true })
     })
     // Re-register with a declared semantic kind, as the wire decoder emits it:
@@ -574,7 +575,9 @@ test.describe('multi-select on list-of-asset declarations', () => {
       await app.openDocument(document, 'Asset Widget')
     }, [ref(1), ref(2)] as const)
     await page.evaluate(async () => {
-      await (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).fetchMountSettings({ fresh: true })
+      const connection = window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection
+      connection.invalidateMountSettings()
+      await connection.fetchMountSettings({ fresh: true })
     })
   })
 
