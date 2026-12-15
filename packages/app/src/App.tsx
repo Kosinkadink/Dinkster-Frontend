@@ -65,23 +65,15 @@ import type {
   LibraryProject,
 } from "@dinkster/client";
 import { fetchMediaBlob, RequestFailure } from "@dinkster/client";
-import {
-  ProjectImportDialog,
-  type ProjectImportKind,
-} from "./ProjectImportDialog.js";
+import type { ProjectImportKind } from "./ProjectImportDialog.js";
 import { engineProjectRead, engineProjectsRead } from "./engine-reads.js";
 import { BlueprintIcon, reportProductEvent } from "@dinkster/ui";
-import Database from "lucide-solid/icons/database";
 import FolderOpen from "lucide-solid/icons/folder-open";
 import ArrowLeft from "lucide-solid/icons/arrow-left";
 import ArrowRight from "lucide-solid/icons/arrow-right";
 import Check from "lucide-solid/icons/check";
 import Trash2 from "lucide-solid/icons/trash-2";
-import Images from "lucide-solid/icons/images";
-import Blocks from "lucide-solid/icons/blocks";
 import Library from "lucide-solid/icons/library";
-import ScrollText from "lucide-solid/icons/scroll-text";
-import Server from "lucide-solid/icons/server";
 import Users from "lucide-solid/icons/users";
 import Workflow from "lucide-solid/icons/workflow";
 import LayoutTemplate from "lucide-solid/icons/layout-template";
@@ -109,7 +101,21 @@ import {
   resolveDeepLinkBackend,
 } from "./connection-profiles.js";
 import { LogPanel } from "./LogPanel.js";
-import { BoundaryPanel } from "./BoundaryPanel.js";
+import { libraryPanel } from "./LibraryPanel.declaration.js";
+import { assetsPanel } from "./AssetsBody.declaration.js";
+import { logsPanel } from "./LogPanel.declaration.js";
+import { storagePanel } from "./StoragePanel.declaration.js";
+import { backendsPanel } from "./BackendsPanel.declaration.js";
+import { memoryPanel } from "./ResourcesPanel.declaration.js";
+import { runsPanel } from "./RunsPanel.declaration.js";
+import { extensionsPanel } from "./ExtensionsPanel.declaration.js";
+import { boundaryPanel } from "./BoundaryPanel.declaration.js";
+import { nodeHelpPanel } from "./help/NodeHelpPanel.declaration.js";
+import { problemsPanel } from "./ProblemsPanel.declaration.js";
+import { settingsPanel } from "./SettingsDialog.declaration.js";
+import { projectImportPanel } from "./ProjectImportDialog.declaration.js";
+import { subgraphDefinitionsPanel } from "./SubgraphDefinitionsDialog.declaration.js";
+import { collabPanel } from "./CollabPanel.declaration.js";
 import { CanvasHost, coreOccurrencePlanner } from "./CanvasHost.js";
 import { tabPicture } from "./tab-picture.js";
 import { CanvasViewControls } from "./CanvasChrome.js";
@@ -188,7 +194,6 @@ import {
 } from "./AccountControl.js";
 import "@dinkster/ui/styles.css";
 import { ProductEmptyState } from "./ProductSurfaces.js";
-import { ExtensionsPanel } from "./ExtensionsPanel.js";
 import {
   beginRegionResize,
   REGION_SIZE_BOUNDS,
@@ -207,10 +212,8 @@ import {
   type KeybindingRegistry,
 } from "./settings.js";
 import { SettingsDialog, type SettingsViewState } from "./SettingsDialog.js";
-import { SubgraphDefinitionsDialog } from "./SubgraphDefinitionsDialog.js";
 import { ModelReviewDialogs } from "./ModelReviewDialogs.js";
 import { AssetsBody } from "./AssetsBody.js";
-import { CollabPanel } from "./CollabPanel.js";
 import { ProductModalSurface as ModalSurface } from "@dinkster/ui";
 import {
   attachDomTooltips,
@@ -218,11 +221,7 @@ import {
   TooltipController,
   type DomTooltipTarget,
 } from "./tooltips.js";
-import {
-  activateProblem,
-  ProblemsPanel,
-  type ProblemFixActions,
-} from "./ProblemsPanel.js";
+import { activateProblem, type ProblemFixActions } from "./ProblemsPanel.js";
 import {
   problemFixDescription,
   problemFixIcon,
@@ -234,12 +233,10 @@ import {
 import { useSelectionContext } from "./selection-context.js";
 import { stoppedRepeats } from "./region-iteration.js";
 import { ProductSelect } from "./ProductSelect.js";
-import { BackendsPanel } from "./BackendsPanel.js";
 import {
   createAreaNavigation,
   type NavigationDirection,
 } from "./navigation-history.js";
-import { StoragePanel } from "./StoragePanel.js";
 import { urlForView } from "./shell-route.js";
 import {
   activeProjectId,
@@ -255,8 +252,6 @@ import {
   type DesktopWindowLayout,
 } from "./desktop-bridge.js";
 import { coordinateBrowserWindows } from "./browser-window-layout.js";
-import { ResourcesPanel } from "./ResourcesPanel.js";
-import { NodeHelpPanel } from "./help/NodeHelpPanel.js";
 import { useAppMessage } from "./locale.js";
 import {
   shortcutKeys,
@@ -3629,246 +3624,123 @@ export function App(props: {
     />
   );
   const unregisterPanels = [
-    registerBuiltinPanel({
-      id: "library",
-      get title() {
-        return message("shell.panel.library.title");
-      },
-      icon: Library,
-      get description() {
-        return message("shell.panel.library.description");
-      },
-      get ariaLabel() {
-        return message("shell.panel.library.ariaLabel");
-      },
-      placement: "dock",
-      allowedPlacements: ["dock", "rail", "bottom", "floating", "window"],
-      order: 10,
-      toggleTestId: "library-toggle",
-      component: LibraryBody,
-    }),
-    registerBuiltinPanel({
-      id: "assets",
-      get title() {
-        return message("shell.panel.assets.title");
-      },
-      icon: Images,
-      get description() {
-        return message("shell.panel.assets.description");
-      },
-      get ariaLabel() {
-        return message("shell.panel.assets.title");
-      },
-      placement: "dock",
-      allowedPlacements: ["dock", "rail", "bottom", "floating", "window"],
-      order: 15,
-      toggleTestId: "assets-toggle",
-      component: AssetsPanelBody,
-    }),
-    registerBuiltinPanel({
-      id: "logs",
-      get title() {
-        return message("shell.panel.log.title");
-      },
-      icon: ScrollText,
-      get description() {
-        return message("shell.panel.log.description");
-      },
-      get ariaLabel() {
-        return message("shell.panel.log.title");
-      },
-      placement: "bottom",
-      allowedPlacements: ["dock", "rail", "bottom", "floating", "window"],
-      order: 20,
-      toggleTestId: "logs-toggle",
-      component: LogsBody,
-    }),
-    registerBuiltinPanel({
-      id: "storage",
-      get title() {
-        return message("storagePanel.title");
-      },
-      icon: FolderOpen,
-      get description() {
-        return message("storagePanel.description");
-      },
-      get ariaLabel() {
-        return message("storagePanel.title");
-      },
-      placement: "dock",
-      allowedPlacements: ["dock", "rail", "bottom", "floating", "window"],
-      order: 29,
-      toggleTestId: "storage-sidebar-toggle",
-      component: (context) => (
-        <StoragePanel
-          app={app}
-          focusBackend={storageFocus()}
-          activeBackend={activeBackend}
-          visible={
-            context.placement === "floating" ||
-            context.placement === "window" ||
-            DOCK_ZONE_IDS.some(
-              (zone) => zoneOpen(zone) && zoneHasActive(zone, "storage"),
-            )
-          }
-          onOpenModels={(backend, modelLocationId) => {
+    registerBuiltinPanel(libraryPanel({ message, component: LibraryBody })),
+    registerBuiltinPanel(assetsPanel({ message, component: AssetsPanelBody })),
+    registerBuiltinPanel(logsPanel({ message, component: LogsBody })),
+    registerBuiltinPanel(
+      storagePanel({
+        message,
+        props: (surface) => ({
+          app,
+          get focusBackend() {
+            return storageFocus();
+          },
+          activeBackend,
+          get visible() {
+            return (
+              surface.placement === "floating" ||
+              surface.placement === "window" ||
+              DOCK_ZONE_IDS.some(
+                (zone) => zoneOpen(zone) && zoneHasActive(zone, "storage"),
+              )
+            );
+          },
+          onOpenModels: (backend, modelLocationId) => {
             setAssetsBackendId(backend.id);
             setAssetsMountFocus(undefined);
             setAssetsModelsFocus({ modelLocationId });
             app.modalPanel.set("");
             setPanelOpen(app.panels, app.dock, "assets", "left", true);
-          }}
-          onOpenAssets={(backend, mountId) => {
+          },
+          onOpenAssets: (backend, mountId) => {
             setAssetsBackendId(backend.id);
             setAssetsMountFocus(
               mountId === undefined ? undefined : { mountId },
             );
             setPanelOpen(app.panels, app.dock, "assets", "left", true);
-          }}
-        />
-      ),
-    }),
-    registerBuiltinPanel({
-      id: "backends",
-      get title() {
-        return message("shell.panel.backends.title");
-      },
-      icon: Server,
-      get description() {
-        return message("shell.panel.backends.description");
-      },
-      get ariaLabel() {
-        return message("shell.panel.backends.title");
-      },
-      placement: "dock",
-      allowedPlacements: ["dock", "rail", "bottom", "floating", "window"],
-      order: 30,
-      toggleTestId: "backends-sidebar-toggle",
-      component: () => (
-        <BackendsPanel
-          app={app}
-          activeBackendId={activeBackend().id}
-          focusBackend={backendsFocus()}
-          onOpenStorage={openStorage}
-          onOpenSettings={openBackendSettings}
-          onOpenResources={(backend) => {
+          },
+        }),
+      }),
+    ),
+    registerBuiltinPanel(
+      backendsPanel({
+        message,
+        props: () => ({
+          app,
+          get activeBackendId() {
+            return activeBackend().id;
+          },
+          get focusBackend() {
+            return backendsFocus();
+          },
+          onOpenStorage: openStorage,
+          onOpenSettings: openBackendSettings,
+          onOpenResources: (backend) => {
             setResourcesBackend({ id: backend.id });
             setPanelOpen(app.panels, app.dock, "memory", "left", true);
-          }}
-        />
-      ),
-    }),
-    registerBuiltinPanel({
-      id: "memory",
-      get title() {
-        return message("shell.panel.memory.title");
-      },
-      icon: Database,
-      get description() {
-        return message("shell.panel.memory.description");
-      },
-      get ariaLabel() {
-        return message("shell.panel.memory.ariaLabel");
-      },
-      placement: "dock",
-      allowedPlacements: ["dock", "rail", "bottom", "floating", "window"],
-      order: 35,
-      toggleTestId: "memory-sidebar-toggle",
-      component: () => (
-        <ResourcesPanel
-          backends={backends()}
-          activeBackendId={activeBackend().id}
-          focusBackend={resourcesBackend()}
-        />
-      ),
-    }),
-    registerBuiltinPanel({
-      id: "runs",
-      get title() {
-        return message("shell.panel.runs.title");
-      },
-      placement: "rail",
-      allowedPlacements: ["dock", "rail", "bottom", "floating", "window"],
-      order: 10,
-      component: RunsPanel,
-    }),
-    registerBuiltinPanel({
-      id: "extensions",
-      get title() {
-        return message("shell.panel.extensions.title");
-      },
-      icon: Blocks,
-      placement: "dock",
-      allowedPlacements: ["dock", "rail", "bottom", "floating", "window"],
-      order: 20,
-      toggleTestId: "extensions-toggle",
-      component: () => (
-        <ExtensionsPanel
-          host={app.extensions}
-          showProblem={(diagnostic) => app.showProblem(diagnostic)}
-        />
-      ),
-    }),
-    registerBuiltinPanel({
-      id: "boundary",
-      get title() {
-        return message("shell.panel.boundary.title");
-      },
-      placement: "rail",
-      allowedPlacements: ["dock", "rail", "bottom", "floating", "window"],
-      order: 40,
-      when: () => {
-        boundaryStateTick();
-        const tab = activeTab();
-        return (
-          tab !== undefined &&
-          (currentGraphId(tab) !== tab.store.doc.root ||
-            boundaryRemoval()?.tabId === tab.id)
-        );
-      },
-      component: () => <BoundaryPanel app={app} />,
-    }),
-    registerBuiltinPanel({
-      id: "node-help",
-      get title() {
-        locale();
-        return t("nodeHelp.panel.title");
-      },
-      get description() {
-        locale();
-        return t("nodeHelp.panel.description");
-      },
-      get ariaLabel() {
-        locale();
-        return t("nodeHelp.panel.ariaLabel");
-      },
-      placement: "rail",
-      allowedPlacements: ["dock", "rail", "bottom", "floating", "window"],
-      order: 30,
-      component: () => <NodeHelpPanel app={app} locale={locale().tag} />,
-    }),
-    registerBuiltinPanel({
-      id: "problems",
-      get title() {
-        return message("shell.panel.problems.title");
-      },
-      placement: "rail",
-      allowedPlacements: ["dock", "rail", "bottom", "floating", "window"],
-      order: 20,
-      indicator: problemsIndicator,
-      component: () => (
-        <ProblemsPanel
-          app={app}
-          diagnostics={problemDiagnostics}
-          fixes={problemFixActions}
-          importedNodes={importedNodes}
-          compatSkips={() => activeBackend().compatSkips.get()}
-          packInferenceUnavailable={() =>
-            activeBackend().packInferenceUnavailable.get()
-          }
-        />
-      ),
-    }),
+          },
+        }),
+      }),
+    ),
+    registerBuiltinPanel(
+      memoryPanel({
+        message,
+        props: () => ({
+          get backends() {
+            return backends();
+          },
+          get activeBackendId() {
+            return activeBackend().id;
+          },
+          get focusBackend() {
+            return resourcesBackend();
+          },
+        }),
+      }),
+    ),
+    registerBuiltinPanel(runsPanel({ message, component: RunsPanel })),
+    registerBuiltinPanel(
+      extensionsPanel({
+        message,
+        props: () => ({
+          get host() {
+            return app.extensions;
+          },
+          showProblem: (diagnostic) => app.showProblem(diagnostic),
+        }),
+      }),
+    ),
+    registerBuiltinPanel(
+      boundaryPanel({
+        message,
+        app,
+        when: () => {
+          boundaryStateTick();
+          const tab = activeTab();
+          return (
+            tab !== undefined &&
+            (currentGraphId(tab) !== tab.store.doc.root ||
+              boundaryRemoval()?.tabId === tab.id)
+          );
+        },
+      }),
+    ),
+    registerBuiltinPanel(nodeHelpPanel({ app, locale })),
+    registerBuiltinPanel(
+      problemsPanel({
+        message,
+        indicator: problemsIndicator,
+        props: () => ({
+          app,
+          diagnostics: problemDiagnostics,
+          fixes: problemFixActions,
+          importedNodes,
+          compatSkips: () => activeBackend().compatSkips.get(),
+          packInferenceUnavailable: () =>
+            activeBackend().packInferenceUnavailable.get(),
+        }),
+      }),
+    ),
     app.pages.register({
       id: "settings",
       get title() {
@@ -3877,78 +3749,10 @@ export function App(props: {
       icon: SlidersHorizontal,
       component: () => <SettingsContent />,
     }),
-    registerBuiltinPanel({
-      id: "settings",
-      get title() {
-        return message("shell.panel.settings.title");
-      },
-      placement: "modal",
-      allowedPlacements: ["modal"],
-      order: 19,
-      component: () => <SettingsContent modal />,
-    }),
-    registerBuiltinPanel({
-      id: "project-import",
-      get title() {
-        return importTarget()?.kind.title ?? "";
-      },
-      placement: "modal",
-      allowedPlacements: ["modal"],
-      order: 18,
-      component: () => (
-        <Show when={importTarget()} keyed>
-          {(target) => (
-            <ProjectImportDialog
-              connection={target.backend.connection}
-              project={target.project}
-              kind={target.kind}
-              onCopy={(record) =>
-                app.copyProjectLibraryRecord(
-                  record,
-                  target.backend.id,
-                  target.project,
-                  target.kind.label,
-                )
-              }
-            />
-          )}
-        </Show>
-      ),
-    }),
-    registerBuiltinPanel({
-      id: "subgraph-definitions",
-      get title() {
-        return message("shell.panel.subgraphDefinitions.title");
-      },
-      get description() {
-        return message("shell.panel.subgraphDefinitions.description");
-      },
-      get ariaLabel() {
-        return message("shell.panel.subgraphDefinitions.title");
-      },
-      placement: "modal",
-      allowedPlacements: ["modal"],
-      order: 17,
-      component: () => <SubgraphDefinitionsDialog app={app} />,
-    }),
-    registerBuiltinPanel({
-      id: "collab",
-      get title() {
-        return message("shell.panel.workspace.title");
-      },
-      get description() {
-        return message("shell.panel.workspace.description");
-      },
-      get ariaLabel() {
-        return message("shell.panel.workspace.title");
-      },
-      placement: "modal",
-      allowedPlacements: ["modal"],
-      order: 20,
-      component: (surface) => (
-        <CollabPanel app={app} requestClose={() => surface.requestClose()} />
-      ),
-    }),
+    registerBuiltinPanel(settingsPanel({ message, content: SettingsContent })),
+    registerBuiltinPanel(projectImportPanel({ app, target: importTarget })),
+    registerBuiltinPanel(subgraphDefinitionsPanel({ message, app })),
+    registerBuiltinPanel(collabPanel({ message, app })),
   ];
   onCleanup(() => {
     for (const un of unregisterPanels) un();

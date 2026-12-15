@@ -2,7 +2,7 @@
   "defaultMaxLines": 1800,
   "files": {
     "packages/app/src/app-state.ts": 19414,
-    "packages/app/src/App.tsx": 7390,
+    "packages/app/src/App.tsx": 7194,
     "packages/app/src/AppView.tsx": 2758,
     "packages/app/src/CanvasHost.tsx": 19770,
     "packages/app/src/CanvasNodeOverlays.tsx": 1855,
