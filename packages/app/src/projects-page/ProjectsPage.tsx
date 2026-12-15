@@ -85,9 +85,7 @@ import {
   createPageLoad,
   retainedPageRead,
   versionedPageRead,
-  invalidatePageReads,
   invalidateStoreKeys,
-  subscribeStoreKey,
   ProductPageLoad,
   ProductPanelMessage,
   ProductPath,
@@ -139,7 +137,9 @@ import { desktopBridge } from "../desktop-bridge.js";
 import { ProjectAccountLink } from "../ProjectAccountLink.js";
 import {
   attachConnectionInvalidation,
-  invalidateProjectsStore,
+  dataRead,
+  dataChanged,
+  watchData,
 } from "../data-invalidation.js";
 import {
   engineProjectRead,
@@ -403,23 +403,20 @@ export function processSource(
     projectsRead: () => engineProjectsRead(connection),
     registerProject: (id, name, creation) =>
       connection.registerProject(id, name, creation).finally(() => {
-        invalidateProjectsStore(connection, id);
-        invalidatePageReads(connection);
+        dataChanged(connection, "projects", "project");
       }),
     renameProject: (project, name) =>
       connection
         .renameProject(project.id, name, project.revision)
         .finally(() => {
-          invalidateProjectsStore(connection, project.id);
-          invalidatePageReads(connection);
+          dataChanged(connection, "projects", "project");
         }),
     projectRemoval: (project) => connection.projectRemoval(project.id),
     deleteProject: (project, folders) =>
       connection
         .deleteProject(project.id, project.revision, folders)
         .finally(() => {
-          invalidateProjectsStore(connection, project.id);
-          invalidatePageReads(connection);
+          dataChanged(connection, "projects", "project");
         }),
     async projectInstallation(project) {
       return (await readProjectInstallation(project))?.root ?? null;
@@ -429,8 +426,7 @@ export function processSource(
         root,
         revision: project.revision,
       });
-      invalidateProjectsStore(connection, project.id);
-      invalidatePageReads(connection);
+      dataChanged(connection, "projects", "project", "installations");
       return engineProjectRead(connection, project.id)();
     },
     needs: (project) => connection.projectNeeds(project),
@@ -1045,20 +1041,23 @@ export function ProjectsView(props: {
   const pageRead = createMemo(() => {
     readIdentity()();
     const identity = source().readIdentity?.() ?? { owner: source(), key: "" };
-    return retainedPageRead(
+    return dataRead(
       identity.owner,
-      JSON.stringify(["projects-page", identity.key]),
+      "projects",
+      ["page", identity.key],
       () => readPage(),
-      (answer) => answer.complete,
+      { cacheable: (answer) => answer.complete, live: false },
     );
   });
   const installationRead = createMemo(() => {
     readIdentity()();
     const identity = source().readIdentity?.() ?? { owner: source(), key: "" };
-    return retainedPageRead(
+    return dataRead(
       identity.owner,
-      JSON.stringify(["projects-installations", identity.key]),
+      "installations",
+      ["projects", identity.key],
       () => read(() => source().installations()),
+      { live: false },
     );
   });
   const rereadPage = async () => {
@@ -1077,9 +1076,10 @@ export function ProjectsView(props: {
     const identity = source().readIdentity?.() ?? { owner: source(), key: "" };
     const ids = projects()?.map(({ id }) => id) ?? [];
     const ready = installations()?.engine === "ready";
-    return retainedPageRead(
+    return dataRead(
       identity.owner,
-      JSON.stringify(["projects-unsaved", identity.key, ready, ids]),
+      "project-records",
+      ["unsaved", identity.key, ready, ids],
       async () => {
         if (!installations()) return undefined;
         try {
@@ -1090,6 +1090,7 @@ export function ProjectsView(props: {
           throw pageLoadFailure(error, message("projects.unsaved.failed"));
         }
       },
+      { live: false },
     );
   });
   createEffect(() => {
@@ -1133,13 +1134,9 @@ export function ProjectsView(props: {
     const sharedProjects = source().projectsRead?.();
     if (sharedProjects === undefined) return;
     onCleanup(
-      subscribeStoreKey(
-        sharedProjects.retained.owner,
-        sharedProjects.retained.key,
-        () => {
-          void page.load(pageRead(), { loading: false });
-        },
-      ),
+      watchData(sharedProjects, () => {
+        void page.load(pageRead(), { loading: false });
+      }),
     );
   });
   createEffect(
@@ -1388,9 +1385,10 @@ export function ProjectsView(props: {
           key: "",
         };
         const id = project().id;
-        return retainedPageRead(
+        return dataRead(
           identity.owner,
-          JSON.stringify(["project-detail", identity.key, id, kind]),
+          "project",
+          ["detail", identity.key, id, kind],
           async () => {
             try {
               return await read(() => work(current, id));
@@ -1398,6 +1396,7 @@ export function ProjectsView(props: {
               throw pageLoadFailure(error, message(failed));
             }
           },
+          { live: false },
         );
       });
       const refresh = () => page.load(request(), { loading: false });

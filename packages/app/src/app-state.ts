@@ -1,4 +1,4 @@
-import { BlueprintIcon, invalidatePageReads, retainPageValue, retainedPageValue, sharedPageRead } from "@dinkster/ui"
+import { BlueprintIcon, retainPageValue, retainedPageValue } from "@dinkster/ui"
 import { classifyLibraryChange } from "@dinkster/client"
 import { gte, valid as validVersion } from "@renovatebot/pep440"
 import { desktopSaveBridge } from "./desktop-bridge.js"
@@ -9,7 +9,7 @@ import { regionsSwitchEdit } from "./regions-edit.js"
 import { DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from "./document-names.js"
 import { isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from "./home-recovery.js"
 import { buildAssetMissing, installBuildAssetFailureListeners } from "./shell-route.js"
-import { attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
+import { dataRead, dataChanged, attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
 import { engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
 import { failureMessage, failureReason, ProjectNeedsCheckError, schemaLoadFailure, type SchemaFailureReason } from "./request-failure.js"
 import { missingAssetText } from "./asset-browser/helpers.js"
@@ -3364,19 +3364,19 @@ export class AppState {
     ]);
     if (backend.protocol !== "dinkster" || wanted.length === 0) return;
     const requirements = wanted.map(({ name, kind }) => ({ name, kind }));
-    const read = sharedPageRead(
+    const read = dataRead(
       backend.connection,
-      JSON.stringify([
-        "model-presence",
+      "model-presence",
+      [
         backend.connection.principalGeneration.get(),
         requirements,
-      ]),
+      ],
       () =>
         backend.connection.checkModelPresence(
           requirements,
           AbortSignal.timeout(5000),
         ),
-      () => !this.workflowCatalogPending(tab),
+      { shared: () => !this.workflowCatalogPending(tab), live: false },
     );
     const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {
       publish([
@@ -4091,20 +4091,20 @@ export class AppState {
     const digests = [
       ...new Set(occurrences.map(({ asset }) => asset.digest)),
     ].sort();
-    const read = sharedPageRead(
+    const read = dataRead(
       backend.connection,
-      JSON.stringify([
-        "asset-presence",
+      "asset-presence",
+      [
         backend.connection.principalGeneration.get(),
         "local",
         digests,
-      ]),
+      ],
       () =>
         backend.connection.checkAssetAvailability(digests, {
           scope: "local",
           signal: AbortSignal.timeout(5000),
         }),
-      () => !this.workflowCatalogPending(tab),
+      { shared: () => !this.workflowCatalogPending(tab), live: false },
     );
     let latestRows = retainedPageValue(read);
     const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {
@@ -11576,7 +11576,7 @@ export class AppState {
     const key = `share:${tab.id}`;
     if (this.collabPending.has(key)) return "this tab is already being shared";
     this.collabPending.add(key);
-    invalidatePageReads(backend.connection);
+    dataChanged(backend.connection, "collab-sessions");
     try {
       // The snapshot is the document at THIS revision; adoption re-verifies
       // both (expect below) so edits/closure during the awaits can never be
@@ -11614,7 +11614,7 @@ export class AppState {
     } catch (e) {
       return failureMessage(e, "The workflow could not be shared.");
     } finally {
-      invalidatePageReads(backend.connection);
+      dataChanged(backend.connection, "collab-sessions");
       this.collabPending.delete(key);
     }
   }
@@ -11692,13 +11692,13 @@ export class AppState {
     const connection = this.backends
       .get()
       .find((backend) => backend.baseUrl === entry.baseUrl)?.connection;
-    if (connection) invalidatePageReads(connection);
+    if (connection) dataChanged(connection, "collab-sessions");
     try {
       await this.collabTransport.end(entry.baseUrl, entry.descriptor.sessionId);
     } catch (e) {
       return failureMessage(e, "The shared session could not be ended.");
     } finally {
-      if (connection) invalidatePageReads(connection);
+      if (connection) dataChanged(connection, "collab-sessions");
     }
     // Only downgrade the membership DELETE targeted: if the tab left and
     // joined another session while the DELETE was in flight, this stale
@@ -11981,7 +11981,7 @@ export class AppState {
     const connection = this.backends
       .get()
       .find((backend) => backend.baseUrl === entry.baseUrl)?.connection;
-    if (connection) invalidatePageReads(connection);
+    if (connection) dataChanged(connection, "collab-sessions");
     // Membership leaves the map BEFORE the session closes: closing flips
     // the status signal, and the remote-closure watcher (adoptCollabSession)
     // falls back local only while the membership is still current - removal

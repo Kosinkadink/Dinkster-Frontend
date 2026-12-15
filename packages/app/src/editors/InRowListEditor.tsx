@@ -5,7 +5,6 @@ import { defaultTokens, presentedType } from '@dinkster/canvas'
 import type { MountSettings } from '@dinkster/client'
 import {
   createPageLoad,
-  subscribeStoreKey,
   CanvasListSideLink,
   CanvasRowList,
   ProductRepeatChoiceLabel,
@@ -18,6 +17,7 @@ import {
   type CanvasListStatus,
 } from '@dinkster/ui'
 import { comboOptions } from '../app-view-rows.js'
+import { watchData } from '../data-invalidation.js'
 import { comboMenuEntries, comboRenderWindow, type ComboOption, type ComboRenderWindow } from '../combo-search.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { createRemoteCombo } from './ComboEditorImplementation.js'
@@ -123,7 +123,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     const backend = host.app.backendForTab(ed.tab)
     if (backend.protocol === 'dinkster') {
       const baseSettings = engineMountSettingsRead(backend.connection)
-      onCleanup(subscribeStoreKey(baseSettings.retained.owner, baseSettings.retained.key, loadMounts))
+      onCleanup(watchData(baseSettings, loadMounts))
     }
     const connection = backend.connection
     onCleanup(connection.principalGeneration.subscribe(loadMounts))

@@ -6,7 +6,8 @@ import { palettePreviewSchema, placementSchemaKey } from './palette-node-preview
 import type { SettingsRegistry } from './settings.js'
 import { buildSettingsSearchIndex, querySettingsIndex, searchableSettingsDefinitions, settingsCategoryLabel } from './settings-search.js'
 import { createRoot } from 'solid-js'
-import { createPageLoad, retainedPageRead, retainedPageValue } from '@dinkster/ui'
+import { createPageLoad, retainedPageValue } from '@dinkster/ui'
+import { dataRead } from './data-invalidation.js'
 
 export const SEARCH_RECENTS_SETTING = 'search.recentActivations'
 const fields = (title: string, detail = '', keywords: readonly string[] = []) => [
@@ -59,7 +60,7 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
     const backend = app.libraryBackend()
     if (backend === undefined || q.trim() === '') return undefined
     const project = activeProjectId()
-    return retainedPageRead(backend.connection, JSON.stringify(['workflow-search', backend.id, project, backend.connection.principalGeneration.get(), q]), async (): Promise<readonly SearchResult[]> => {
+    return dataRead(backend.connection, 'workflow-search', [backend.id, project, backend.connection.principalGeneration.get(), q], async (): Promise<readonly SearchResult[]> => {
       const page = await backend.connection.listLibrary({ scope: LIBRARY_SCOPE, project, query: q, label: WORKFLOW_LABEL, limit: 20 })
       // The engine ranks the query; keep its order.
       return page.records.map((record, index) => ({
@@ -68,7 +69,7 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
         score: page.records.length - index,
         action: { kind: 'host' as const, action: 'workflow.open' as const, params: { id: record.id, backendId: backend.id } },
       }))
-    })
+    }, { live: false })
   }
   const providers: SearchProvider[] = [
     { id: 'core.commands', label: 'Commands', prefix: '>', priority: 40, query: (q) => app.commands.list().flatMap((command) => {
