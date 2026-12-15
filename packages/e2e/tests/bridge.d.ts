@@ -469,6 +469,7 @@ interface DinksterTestBridge {
     enableWorkspaceAuthority(): Promise<void>;
     disableWorkspaceAuthority(keepLocalTabs: boolean): void;
     activeTab(): DinksterBridgeTab | undefined;
+    workflowCatalogPending(tab: DinksterBridgeTab): boolean;
     settleWorkflow(
       tab: DinksterBridgeTab,
     ): Promise<DinksterBridgeTab | undefined>;
