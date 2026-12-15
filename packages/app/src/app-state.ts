@@ -41,7 +41,7 @@ import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowRepl
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from "./workflow-scenes.js"
 import { receiveWorkflowScenes } from "./workflow-scene-transfer.js"
 import { isAvailabilityProblem } from "./availability-problems.js"
-import { lastRunListCountChoices, lastRunListCounts, type LiveRecipeResult } from "./companion-display.js"
+import { lastRunListCountChoices, lastRunListCounts, resolveLiveRecipeForEstimates, type LiveRecipeResult } from "./companion-display.js"
 import { availabilityStands, fullScopeClosure, liveRecipe, type AvailabilityStandsInput, selectionExecutionScopes, type ComparisonCompileInput, type LiveRecipeInput, type SentLiveRecipe, type SelectionExecutionScopes, type SelectionScopesInput } from "./selection-execution-scopes.js"
 import type { WorkflowProblems } from "./workflow-problem-scan.js"
 import { persistenceJson, persistenceValuePrepared, persistedWorkflowDigest, withPersistenceSources } from "./workflow-persistence-value.js"
@@ -16212,20 +16212,18 @@ export class AppState {
   ): void {
     const request = {};
     this.workerRequests.set(backend, request);
-    if (
-      backend.protocol !== "dinkster" ||
-      !registry.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_PLACEMENT)
-    ) {
-      backend.workerCatalog.set({ status: "unsupported" });
+    if (backend.protocol !== "dinkster" || !registry.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_PLACEMENT)) {
+      if (backend.workerCatalog.get().status !== "unsupported") backend.workerCatalog.set({ status: "unsupported" });
       return;
     }
-    backend.workerCatalog.set({ status: "loading" });
-    const current = (): boolean =>
-      this.backends.get().includes(backend) &&
-      this.workerRequests.get(backend) === request;
+    if (backend.workerCatalog.get().status !== "ready") backend.workerCatalog.set({ status: "loading" });
+    const current = (): boolean => this.backends.get().includes(backend) && this.workerRequests.get(backend) === request;
     void backend.connection.fetchWorkers().then(
       (workers) => {
-        if (current()) backend.workerCatalog.set({ status: "ready", workers });
+        if (!current()) return;
+        const prev = backend.workerCatalog.get();
+        if (prev.status === "ready" && JSON.stringify(prev.workers) === JSON.stringify(workers)) return;
+        backend.workerCatalog.set({ status: "ready", workers });
       },
       (error: unknown) => {
         if (!current()) return;
@@ -16621,7 +16619,7 @@ export class AppState {
       estimates.facts !== facts ||
       estimates.files !== files
     ) {
-      const comparison = compile({ ...input, pickCandidate: () => 0 });
+      const comparison = resolveLiveRecipeForEstimates(input, registry, registry.hash, execution, extensions, facts, [this.liveRecipes.get(tab), this.comparisonCompiles.get(tab)]);
       estimates = {
         document: input.document,
         registry,
@@ -16630,14 +16628,8 @@ export class AppState {
         extensions,
         facts,
         files,
-        counts: lastRunListCounts(
-          comparison.ok ? comparison.artifact : undefined,
-          execution,
-        ),
-        fallback: lastRunListCountChoices(
-          comparison.ok ? comparison.artifact : undefined,
-          execution,
-        ),
+        counts: lastRunListCounts(comparison, execution),
+        fallback: lastRunListCountChoices(comparison, execution),
       };
       this.lastRunEstimates.set(tab, estimates);
     }
