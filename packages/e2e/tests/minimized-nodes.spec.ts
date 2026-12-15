@@ -231,14 +231,22 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
     await testInfo.attach('toolbar mode selector', { path, contentType: 'image/png' })
   })
   await page.locator('[data-item-id="core.node.mode.muted"]').click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'target')?.node.mode)).toBe('muted')
   // The selection toolbar no longer offers minimize; the title bar's arrow does.
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons.map((entry) => entry.button.id)))
     .not.toContain('core.minimize')
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'target')?.layout.minimized)).toBe(true)
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).toBe(true)
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.id === 'target').map((node) => node.layout.minimized === true))).toEqual([false])
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'target')?.layout.minimized)).toBe(true)
 
   const minimized = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
