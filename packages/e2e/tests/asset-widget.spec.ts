@@ -1,5 +1,6 @@
 import { expect, nativeTest as test, selectProductOption, waitForWorkspaceReady, type Page } from './fixtures.js'
 import type { DinksterConnection } from '@dinkster/client'
+import { crc32 } from 'node:zlib'
 
 test.use({ hasTouch: true })
 
@@ -15,6 +16,18 @@ const validPng = (): Buffer => Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
   'base64',
 )
+
+/** The same picture with a text chunk, so the bytes are new to the library. */
+const uniquePng = (text: string): Buffer => {
+  const png = validPng()
+  const body = Buffer.concat([Buffer.from('tEXt'), Buffer.from(`Comment\0${text}`, 'latin1')])
+  const chunk = Buffer.alloc(body.length + 8)
+  chunk.writeUInt32BE(body.length - 4, 0)
+  body.copy(chunk, 4)
+  chunk.writeUInt32BE(crc32(body), body.length + 4)
+  const end = png.length - 12
+  return Buffer.concat([png.subarray(0, end), chunk, png.subarray(end)])
+}
 
 const value = (page: Page): Promise<AssetValue | null> => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.asset!.values.image as AssetValue | null)
 
@@ -247,11 +260,6 @@ test.describe('native asset uploads', () => {
       data: 'Not an image', headers: { 'Content-Type': 'text/plain' },
     })
     expect(otherKind.ok(), await otherKind.text()).toBe(true)
-    // These HTTP fixture uploads bypass the browser client's cache invalidation.
-    await page.evaluate(async () => {
-      const connection = window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection
-      await connection.fetchMountSettings({ fresh: true })
-    })
     // Re-register with a declared semantic kind, as the wire decoder emits it:
     // no MIME restriction that could otherwise supply the same scope.
     await page.evaluate(() => {
@@ -276,6 +284,20 @@ test.describe('native asset uploads', () => {
     await expect(editor.getByRole('option', { name: /kind-scope\.png/ })).toBeVisible()
     await expect(editor.getByRole('option', { name: /kind-scope\.txt/ })).toHaveCount(0)
     await expect(editor.getByTestId('collection-filter-kind')).toHaveCount(0)
+  })
+
+  test('a file another client adds appears in the open picker', async ({ page, request }) => {
+    await targetNativeBackend(page)
+    await openAsset(page)
+    const editor = page.getByTestId('asset-editor')
+    await expect(editor.locator('[data-search-state="loading"], [data-collection-state="loading"], [aria-busy="true"]')).toHaveCount(0)
+    const name = `outside-${crypto.randomUUID()}.png`
+    await expect(editor.getByRole('option', { name })).toHaveCount(0)
+    const uploaded = await request.post(`${NATIVE_BACKEND}/api/assets/media?scope=local&kind=media%2Fimage&mount=imports&name=${name}`, {
+      data: uniquePng(name), headers: { 'Content-Type': 'image/png' },
+    })
+    expect(uploaded.ok(), await uploaded.text()).toBe(true)
+    await expect(editor.getByRole('option', { name })).toBeVisible()
   })
 
   test('failed upload surfaces the error and preserves the old asset', async ({ page }) => {

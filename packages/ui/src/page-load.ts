@@ -64,6 +64,9 @@ export function createPageLoad<T>(initial?: T) {
   let shownAt: number | undefined
   let identity: PageReadKey | undefined
   let stopWatcher: (() => void) | undefined
+  // A watched key reads again with the newest read given for it, so a reload
+  // never runs a closure an earlier load already retired.
+  let watched: (() => void) | undefined
   let disposed = false
   const [kept, setKept] = createSignal(initial !== undefined)
   let cancel = () => {}
@@ -93,7 +96,13 @@ export function createPageLoad<T>(initial?: T) {
       stopWatcher?.()
       stopWatcher = undefined
     }
-    if (read.versioned === true && key !== undefined && stopWatcher === undefined && !disposed) {
+    watched = () => void load(read, { ...options, loading: false })
+    if (
+      (read.versioned === true || read.live === true) &&
+      key !== undefined &&
+      stopWatcher === undefined &&
+      !disposed
+    ) {
       let scheduled = false
       const watchedKey = key
       stopWatcher = subscribeStoreKey(watchedKey.owner, watchedKey.key, () => {
@@ -110,7 +119,7 @@ export function createPageLoad<T>(initial?: T) {
           }
           const currentEntry = defaultResourceStore.getEntry(watchedKey.owner, watchedKey.key)
           if (currentEntry?.valid === true && currentEntry.answer !== undefined) return
-          void load(read, { ...options, loading: false })
+          watched?.()
         })
       })
     }
