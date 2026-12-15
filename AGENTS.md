@@ -16,6 +16,11 @@ Follow the scoped invariants in each package before modifying its core paths:
 - [Shared immutable fetches and batched reads (`@dinkster/client`)](packages/client/AGENTS.md)
 - [Virtualized lists and batched DOM measurement (`@dinkster/ui`)](packages/ui/AGENTS.md)
 
+## Engine HTTP requests
+
+- Call engine routes through `callRoute` (`packages/client/src/http-endpoint.ts`) from the route's area client in `packages/client/src/routes/<area>.ts`, exposed as `DinksterConnection.api.<area>`. Route names, methods, and paths come from `packages/client/src/http-routes.generated.ts`; regenerate it with `python <Dinkster>/tools/gen_http_routes.py --frontend-root .` whenever `DINKSTER_REF` moves, and implement every frontend-audience route it lists (typecheck enforces this).
+- Hand-written engine paths only go down (`pnpm check:engine-requests`). When a request does not fit a declared route or `callRoute`, declare or extend it in the engine first, then extend the client seam in the same pull request that uses it.
+
 ## UI primitives and visual verification
 
 - Host controls use shared `Product*` primitives and design tokens (`pnpm check:raw-controls` and `pnpm check:design-system` must pass).

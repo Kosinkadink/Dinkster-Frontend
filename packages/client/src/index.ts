@@ -26,6 +26,7 @@ export {
   requestFailureReason,
 } from './request-failure.js'
 export * from './reconnecting-socket.js'
+export * from './routes/index.js'
 export type { ResultAssetOffer } from './result-asset-offer.js'
 export * from './scoped-client.js'
 export * from './supervisor.js'

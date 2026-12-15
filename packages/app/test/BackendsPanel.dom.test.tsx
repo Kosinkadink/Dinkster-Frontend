@@ -134,7 +134,7 @@ describe('BackendsPanel', () => {
     if (backend.protocol !== 'dinkster') throw new Error('Expected native backend')
     backend.supervisor.set({ protocol: 1, state: 'ready' })
     let queue = { running: ['another-browser-job'], queued: 0 }
-    const workState = vi.spyOn(backend.connection, 'fetchMemoryStatus').mockImplementation(async () => ({
+    const workState = vi.spyOn(backend.connection.api.memory, 'status').mockImplementation(async () => ({
       devices: {}, queue: { ...queue, maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null,
     }))
     const restart = vi.spyOn(app, 'restartEngine').mockResolvedValue(true)
