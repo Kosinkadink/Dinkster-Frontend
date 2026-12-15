@@ -235,6 +235,8 @@ test('marquee-selected node and reroute move together and undo atomically', asyn
         reroutes: { r0: { position: { x: 500, y: 260 } } },
       } } },
     }, 'Heterogeneous Move')
+    // The scene is built off the main thread; a sweep before it lands selects nothing.
+    await window.__dinksterTest!.app.settleWorkflow(window.__dinksterTest!.app.activeTab()!)
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
 

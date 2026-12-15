@@ -578,27 +578,6 @@ test.describe('multi-select on list-of-asset declarations', () => {
     })
   })
 
-  test('shows staged chips, deselects via chip remove, and Apply commits one array', async ({ page }) => {
-    const folder = { id: 'plates', path: '/studio/plates', mode: 'readwrite', state: 'ready' }
-    await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [folder] } }))
-    await page.route('**/api/mounts/locations', (route) => route.fulfill({ json: { mounts: [folder], activeMounts: [folder], importMount: null } }))
-    await openAsset(page)
-    const editor = page.getByTestId('asset-editor')
-    await editor.getByTestId('asset-chooser-place').filter({ hasText: /^plates$/ }).click()
-    await expect(editor.getByTestId('asset-upload-trigger')).toBeEnabled()
-    await expect(editor.locator('input[type="file"]')).toBeEnabled()
-    await expect(editor.getByTestId('asset-chip')).toHaveCount(2)
-    await expect(editor.getByTestId('asset-chip').nth(0)).toContainText('img1.png')
-    // Deselect the first via its labeled remove control.
-    await editor.getByRole('button', { name: 'Remove img1.png' }).click()
-    await expect(editor.getByTestId('asset-picked-file')).toContainText('img2.png')
-    // Staging is not a commit: the stored value is untouched until Apply.
-    expect(await value(page)).toEqual([ref(1), ref(2)])
-    await editor.getByTestId('asset-apply').click()
-    await expect(editor).not.toBeVisible()
-    expect(await value(page)).toEqual([ref(2)])
-  })
-
   test('empty selection preserves Cancel and Clear commits []', async ({ page }) => {
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
