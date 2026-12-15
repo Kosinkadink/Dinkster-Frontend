@@ -34,11 +34,14 @@
 
 import type { CompanionDisplay, CompanionMap } from '@dinkster/canvas'
 import type { DisplayCompanionSnapshot } from './display-companion-sources.js'
+import { sameExecutionDocument } from './workflow-view-worker.js'
 import {
   combineListCountFacts,
   companionSourcesOf,
+  compile,
   parseListTypeId,
   upstreamRecipesEqual,
+  type CompileInput,
   type CompanionTapValueResolver,
   type CompanionOccurrence,
   type CompanionSourceMap,
@@ -265,4 +268,51 @@ export function lastRunListCounts(
     }
   }
   return result
+}
+
+export interface CachedLiveRecipeCandidate<TRegistry, TExecution> {
+  readonly document: CompileInput['document']
+  readonly connection: string
+  readonly registry: TRegistry
+  readonly extensions: number
+  readonly facts: number
+  readonly execution: TExecution
+  readonly result: LiveRecipeResult
+}
+
+/** Reuse an unchanged run artifact or off-thread liveRecipe compile before compiling synchronously on the main thread. */
+export function resolveLiveRecipeForEstimates<TRegistry, TExecution extends { readonly artifact?: CompileArtifact | undefined } | undefined>(
+  input: CompileInput,
+  registry: TRegistry,
+  schemaHash: string,
+  execution: TExecution,
+  extensions: number,
+  facts: number,
+  cachedEntries: readonly (CachedLiveRecipeCandidate<TRegistry, TExecution> | undefined)[],
+): LiveRecipe | undefined {
+  const ran = execution?.artifact
+  if (
+    ran !== undefined &&
+    ran.scope.kind === 'full' &&
+    ran.connection === input.connection &&
+    ran.schemaHash === schemaHash &&
+    sameExecutionDocument(ran.snapshot, input.document)
+  ) {
+    return ran
+  }
+  for (const cached of cachedEntries) {
+    if (
+      cached &&
+      cached.connection === input.connection &&
+      cached.registry === registry &&
+      cached.extensions === extensions &&
+      cached.facts === facts &&
+      cached.execution === execution &&
+      sameExecutionDocument(cached.document, input.document)
+    ) {
+      return cached.result.ok ? cached.result.artifact : undefined
+    }
+  }
+  const comparison = compile({ ...input, pickCandidate: () => 0 })
+  return comparison.ok ? comparison.artifact : undefined
 }
