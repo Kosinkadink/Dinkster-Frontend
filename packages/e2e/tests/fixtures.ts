@@ -44,7 +44,9 @@ export async function waitForWorkspaceReady(page: Page, expectedSchemaCount?: nu
   await page.evaluate(async () => {
     const app = window.__dinksterTest?.app
     const tab = app?.activeTab()
-    if (app && tab && !tab.execution && app.backendForTab(tab).registry.get() !== undefined) {
+    // An engine that is still starting or composing packs keeps its catalog pending,
+    // and settling would wait for it to finish; such a workspace is ready as it stands.
+    if (app && tab && !tab.execution && !app.workflowCatalogPending(tab)) {
       await app.settleWorkflow(tab)
     }
   })
