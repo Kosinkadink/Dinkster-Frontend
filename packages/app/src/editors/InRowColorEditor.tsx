@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, untrack, type Component } from 'solid-js'
+import { matchesCommandKey } from '../settings.js'
 import { documentResolver, effectiveWidgetDefault, jsonSameValue, scopeRowsOf, type Json } from '@dinkster/core'
 import {
   colorCode,
@@ -24,8 +25,8 @@ import {
   type CanvasColorControl,
   type CanvasColorPoint,
 } from '@dinkster/ui'
-import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
-import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
+import { bindRowProblem, placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
+import { chooseRowRepresentation, type WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { widgetCommitError } from '../widget-commit.js'
 import { useAppMessage } from '../locale.js'
 
@@ -173,6 +174,12 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.isComposing) return
+    if (matchesCommandKey(host.app, event, 'workflow.queue', true)) {
+      event.preventDefault()
+      const queue = host.app.commands.get('workflow.queue')
+      void commit().then((closed) => { if (closed && queue?.enabled?.() !== false) queue?.run() })
+      return
+    }
     if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('.dinkster-canvas-side-representation') !== null) return
     const at = stopOf(event.target) ?? 'text'
     if (event.altKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -180,10 +187,6 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
       const order = stops()
       const index = order.indexOf(at)
       focusStop(order[(index + (event.key === 'ArrowDown' ? 1 : -1) + order.length) % order.length]!)
-    } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault()
-      const queue = host.app.commands.get('workflow.queue')
-      void commit().then((closed) => { if (closed && queue?.enabled?.() !== false) queue?.run() })
     } else if (event.key === 'Enter' && at !== 'text') {
       // Enter on the picker puts the keyboard back in the text; on a swatch,
       // the saved color or the default it first makes that color the draft.
@@ -248,18 +251,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
           choices: representation.choices,
           selected: representation.selected,
           ...(representation.note === undefined ? {} : { note: representation.note }),
-          onChoose: (id: string) => {
-            if (id === representation.selected) return
-            void commit().then((closed) => {
-              if (!closed) return
-              void host.app.dispatchTo(ed.tab, { command: 'view.setWidgetRepresentation', params: {
-                graphId: representation.graphId,
-                nodeId: representation.nodeId,
-                inputId: representation.inputId,
-                representation: id,
-              } })
-            })
-          },
+          onChoose: (id: string) => chooseRowRepresentation(host, representation, id, commit),
         } })}
         {...(shown === undefined ? {} : { problem: shown, problemId })}
         pending={props.commitPending()}
@@ -305,17 +297,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
   )
 
   // The field cannot be typed into while a store is in flight.
-  createEffect(() => { if (input !== undefined) input.readOnly = props.commitPending() })
-  createEffect(() => {
-    if (input === undefined) return
-    if (problem() === undefined) {
-      input.removeAttribute('aria-invalid')
-      input.removeAttribute('aria-errormessage')
-    } else {
-      input.setAttribute('aria-invalid', 'true')
-      input.setAttribute('aria-errormessage', problemId)
-    }
-  })
+  bindRowProblem(() => input, props.commitPending, problem, problemId)
 
   return (
     <div

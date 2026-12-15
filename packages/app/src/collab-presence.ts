@@ -21,6 +21,7 @@ import {
   encodePresence,
   PRESENCE_VERSION,
   type LocalPresence,
+  type DecodedPresence,
   type PresenceIdentity,
   type PresenceLinkDrag,
   type PresenceRect,
@@ -55,22 +56,8 @@ export const PRESENCE_TTL_MS = 6000;
 /** Expiry sweep cadence. */
 export const PRESENCE_SWEEP_MS = 1000;
 /** A remote participant's last validated state. */
-export interface RemotePresence {
-  readonly activity?: import("@dinkster/client").AgentActivity;
+export interface RemotePresence extends DecodedPresence {
   readonly actorId: string;
-  readonly graph: string;
-  readonly cursor?: { readonly x: number; readonly y: number };
-  readonly selection: readonly string[];
-  readonly reroutes: readonly string[];
-  readonly view?: PresenceRect;
-  readonly hover?: string;
-  readonly drag?: ReadonlyMap<
-    string,
-    { readonly dx: number; readonly dy: number }
-  >;
-  readonly link?: PresenceLinkDrag;
-  readonly identity?: PresenceIdentity;
-  readonly proposals?: readonly SettingsProposal[];
   /** Channel clock time of the last frame; expiry compares against it. */
   readonly lastSeen: number;
 }

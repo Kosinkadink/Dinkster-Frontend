@@ -368,7 +368,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
   await page.route('/api/assets/availability*', (route) => route.fulfill({ json: { statuses: [] } }))
   await page.route('/api/assets/blake3%3A*', (route) => previewFails
     ? route.fulfill({ status: 503 }) : route.fulfill({ status: 404 }))
-  await page.route('**/api/mounts/*/entries*', (route) => entriesFail
+  await page.route('/api/mounts/entries?*', (route) => entriesFail
     ? route.fulfill({ status: 503 }) : route.fulfill({ json: { entries: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'picker-folder-messages', schemaWire: 2 },

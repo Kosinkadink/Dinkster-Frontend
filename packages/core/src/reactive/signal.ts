@@ -16,6 +16,32 @@ export interface Signal<T> extends ReadonlySignal<T> {
   update(fn: (value: T) => T): void
 }
 
+/** Coalesce definition changes until the outermost transaction commits. */
+export function createChangeBatch(publish: () => void) {
+  let depth = 0
+  let dirty = false
+  return {
+    notify(): void {
+      if (depth > 0) dirty = true
+      else publish()
+    },
+    begin(): (commit: boolean) => void {
+      depth += 1
+      let finished = false
+      return (commit) => {
+        if (finished) return
+        finished = true
+        depth -= 1
+        if (depth === 0) {
+          const changed = dirty
+          dirty = false
+          if (commit && changed) publish()
+        }
+      }
+    },
+  }
+}
+
 export function createSignal<T>(
   initial: T,
   equals: (a: T, b: T) => boolean = Object.is,

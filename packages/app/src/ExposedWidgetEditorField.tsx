@@ -825,6 +825,7 @@ function ExposedEditorSpace(props: {
         <Switch>
           <Match when={view() === "core.saveTarget"}>
             <SaveTargetSpace
+              app={props.app}
               value={props.row.value}
               parts={saveTargetParts()}
               wired={props.row.linked}

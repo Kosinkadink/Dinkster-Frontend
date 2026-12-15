@@ -41,6 +41,11 @@ export async function waitForWorkspaceReady(page: Page, expectedSchemaCount?: nu
       (expectedCount === undefined || registry.schemas.size === expectedCount) &&
       app.tabs.get().every((tab) => tab.execution !== undefined || 'status' in tab.store)
   }, expectedSchemaCount), { timeout: 30_000 }).toBe(true)
+  await settleWorkflow(page)
+}
+
+/** Wait for accepted edits and their displayed scene before reading or exporting a document. */
+export async function settleWorkflow(page: Page): Promise<void> {
   await page.evaluate(async () => {
     const app = window.__dinksterTest?.app
     const tab = app?.activeTab()

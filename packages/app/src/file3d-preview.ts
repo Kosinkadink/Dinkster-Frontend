@@ -61,6 +61,23 @@ export const file3dFormatFromBytes = (bytes: Uint8Array): string | undefined => 
   return undefined
 }
 
+/** Whether a PLY header declares Gaussian splat fields. */
+export function isGaussianPly(bytes: Uint8Array): boolean {
+  const lines: string[] = []
+  const decoder = new TextDecoder()
+  for (let start = 0; start < bytes.length;) {
+    const end = bytes.indexOf(10, start)
+    if (end < 0) break
+    const line = decoder.decode(bytes.subarray(start, end))
+    if (line.trim() === 'end_header') break
+    lines.push(line)
+    start = end + 1
+  }
+  const header = lines.join('\n')
+  return /^property\s+float\s+f_dc_0\s*$/m.test(header)
+    && /^property\s+float\s+scale_0\s*$/m.test(header) && /^property\s+float\s+rot_0\s*$/m.test(header)
+}
+
 /** Original bytes and explicitly granted sidecars, owned until release. */
 export async function loadFile3dPreview(
   manifest: unknown,
@@ -94,21 +111,7 @@ export async function loadFile3dPreview(
     if (!format) throw new Error('3D preview format is unavailable')
     const resources: Record<string, string> = Object.create(null)
     for (const [name, ref] of refs) resources[name] = (await asset(file3dObject(ref))).url
-    const lines: string[] = []
-    if (format === 'ply') {
-      const decoder = new TextDecoder()
-      for (let start = 0; start < primary.bytes.length;) {
-        const end = primary.bytes.indexOf(10, start)
-        if (end < 0) break
-        const line = decoder.decode(primary.bytes.subarray(start, end))
-        if (line.trim() === 'end_header') break
-        lines.push(line)
-        start = end + 1
-      }
-    }
-    const header = lines.join('\n')
-    const gaussian = /^property\s+float\s+f_dc_0\s*$/m.test(header)
-      && /^property\s+float\s+scale_0\s*$/m.test(header) && /^property\s+float\s+rot_0\s*$/m.test(header)
+    const gaussian = format === 'ply' && isGaussianPly(primary.bytes)
     const mime = format === 'gltf' ? 'model/gltf+json' : format === 'ply' ? gaussian ? 'model/ply' : 'application/octet-stream'
       : file.format === '' ? 'application/octet-stream' : String(source.mediaType ?? 'model/gltf-binary')
     return { src: primary.url, name: String(source.name), mime, options: { resources, format, ...(options.pointCloud === undefined ? {} : { pointCloud: options.pointCloud }) }, release }

@@ -5,6 +5,7 @@
 - Keep docs concise and current: edit existing facts in place when behavior changes; keep plans, handoffs, and progress tracking in GitHub issues and PRs.
 - Use plain 7-bit ASCII in code, comments, commits, PRs, and docs (locale resource files `en.json` and `zh.json` are the only locale catalogs; adding another locale requires a user ruling).
 - Comments explain non-obvious invariants and constraints without temporary planning jargon or history narratives.
+- `pnpm check:duplicate-code` (in `pnpm ci:fast`) rejects cross-file copies of 10 significant logical lines in production `packages/*/src`; import shared code instead, and only shrink exact-content exceptions.
 
 ## Package performance and architectural invariants
 

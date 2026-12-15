@@ -21,6 +21,7 @@ import {
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import { RequestFailure, type ExecutionState, type MountSettings } from '@dinkster/client'
 import { placeLabel } from './storage-places.js'
+import { matchesCommandKey, type CommandRegistry, type KeybindingRegistry } from './settings.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { frameFromVideo, webcamError, type WebcamDimensions } from './webcam.js'
@@ -324,6 +325,7 @@ export function NodeEditorSpaceOverlay(props: {
 
 /** Save target controls inside the shared fold-out editor space. */
 export function SaveTargetSpace(props: {
+  readonly app: { readonly commands: CommandRegistry; readonly keybindings: KeybindingRegistry }
   readonly value: Json | undefined
   readonly parts?: SaveTargetParts | undefined
   readonly wired: boolean
@@ -470,7 +472,7 @@ export function SaveTargetSpace(props: {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setListOpen(false); void store() }
   }} onKeyDown={(event) => {
     if (event.isComposing) return
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    if (matchesCommandKey(props.app, event, 'workflow.queue', true)) {
       event.preventDefault(); event.stopPropagation()
       setListOpen(false)
       void store().then((stored) => { if (stored) props.queue() })

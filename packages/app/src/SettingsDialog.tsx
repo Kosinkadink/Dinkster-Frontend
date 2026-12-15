@@ -6,6 +6,8 @@
  * while a keybinding capture is active or a nonempty search is cleared.
  * Controls that own Escape handle it before the body fallback.
  */
+import type { Component } from 'solid-js'
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import FolderOpen from 'lucide-solid/icons/folder-open'
@@ -603,4 +605,18 @@ export function SettingsDialog(props: {
       <ProductToast notification={toast()} onDismiss={() => setToast(undefined)} />
     </div>
   )
+}
+
+export function settingsPanel(context: {
+  message: (key: string) => string
+  content: Component<{ modal?: boolean }>
+}): PanelDescriptor {
+  return {
+    id: 'settings',
+    get title() { return context.message('shell.panel.settings.title') },
+    placement: 'modal',
+    allowedPlacements: ['modal'],
+    order: 19,
+    component: () => <context.content modal />,
+  }
 }

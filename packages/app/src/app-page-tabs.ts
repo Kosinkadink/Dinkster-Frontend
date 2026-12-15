@@ -1,4 +1,10 @@
-import { createSignal, type Signal } from '@dinkster/core'
+import {
+  createSignal,
+  diag,
+  t,
+  type Diagnostic,
+  type Signal,
+} from '@dinkster/core'
 import type { Tab } from './app-state.js'
 import type { EditorSplitStore } from './editor-split-store.js'
 import {
@@ -17,7 +23,10 @@ export function createAppPageTabs(state: {
   readonly tabs: Signal<readonly Tab[]>
   readonly activeTabId: Signal<string>
   readonly editorSplits: EditorSplitStore
+  reportProblems(owner: symbol, diags: readonly Diagnostic[]): void
+  clearProblems(owner: symbol): void
 }) {
+  const recordProblems = Symbol('document-tab-record')
   const tabs = createSignal<readonly AppTab[]>(state.tabs.get())
   const unsubscribe = state.tabs.subscribe((workflows) => {
     const byId = new Map(workflows.map((tab) => [tab.id, tab]))
@@ -35,10 +44,12 @@ export function createAppPageTabs(state: {
   })
   const host = createPageTabHost<Tab>({
     tabs: () => tabs.get(),
-    setTabs: (next) => {
+    setTabs: (next, restoring) => {
       const active = state.activeTabId.get()
       const previousTabs = tabs.get()
-      const addedPage = next.some(
+      const addedPage =
+        restoring !== true &&
+        next.some(
         (tab) => isPageTab(tab) && !previousTabs.includes(tab),
       )
       const removedActive = !next.some((tab) => tab.id === active)
@@ -69,6 +80,19 @@ export function createAppPageTabs(state: {
     },
     activeId: () => state.activeTabId.get(),
     setActiveId: (id) => state.activeTabId.set(id),
+    reportUnrecorded: (titles) => {
+      if (titles.length === 0) state.clearProblems(recordProblems)
+      else
+        state.reportProblems(recordProblems, [
+          diag(
+            'warning',
+            'command',
+            // The Problems panel shows browser-storage notices for this prefix.
+            'workspace.recovery.documentTabs',
+            t('documentTabs.notRecorded', { title: titles.join(', ') }),
+          ),
+        ])
+    },
     onReplace: (page, workflow) => {
       const ids = tabs.get().map((tab) => tab.id)
       const layout = repairEditorLayout(state.editorSplits.layout.get(), ids)

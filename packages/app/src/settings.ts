@@ -7,7 +7,7 @@
  * only overrides: changing a default in a later build therefore reaches every
  * user who never made an explicit choice.
  */
-import { createSignal, t, type Json, type ReadonlySignal } from '@dinkster/core'
+import { createChangeBatch, createSignal, t, type Json, type ReadonlySignal } from '@dinkster/core'
 
 export type SettingType =
   | 'boolean'
@@ -88,8 +88,7 @@ export class SettingsRegistry {
   /** Project-scoped overrides; aliases `values` when the envelopes share a key. */
   private projectValues: Record<string, unknown>
   private readonly changedSignal = createSignal(0)
-  private batchDepth = 0
-  private batchDirty = false
+  private readonly changes = createChangeBatch(() => this.changedSignal.update((n) => n + 1))
 
   constructor(
     private readonly storage:
@@ -147,18 +146,7 @@ export class SettingsRegistry {
 
   /** Suppress definition change publication until an extension transaction settles. */
   beginBatch(): (commit: boolean) => void {
-    this.batchDepth += 1
-    let finished = false
-    return (commit) => {
-      if (finished) return
-      finished = true
-      this.batchDepth -= 1
-      if (this.batchDepth === 0) {
-        const dirty = this.batchDirty
-        this.batchDirty = false
-        if (commit && dirty) this.changedSignal.update((n) => n + 1)
-      }
-    }
+    return this.changes.begin()
   }
 
   register<T>(definition: SettingDefinition<T>): () => void {
@@ -167,9 +155,9 @@ export class SettingsRegistry {
     if (this.definitions.has(definition.id))
       throw new Error(`setting '${definition.id}' already registered`)
     this.definitions.set(definition.id, definition)
-    this.notifyDefinitionChange()
+    this.changes.notify()
     return () => {
-      if (this.definitions.delete(definition.id)) this.notifyDefinitionChange()
+      if (this.definitions.delete(definition.id)) this.changes.notify()
     }
   }
 
@@ -215,11 +203,6 @@ export class SettingsRegistry {
   }
   reset(id: string): void {
     this.set(id, this.definitions.get(id)?.defaultValue)
-  }
-
-  private notifyDefinitionChange(): void {
-    if (this.batchDepth > 0) this.batchDirty = true
-    else this.changedSignal.update((n) => n + 1)
   }
 
   private isUsableOverride(
@@ -276,6 +259,7 @@ export interface AppCommand {
   readonly id: string
   readonly label: string
   readonly run: (payload?: Json) => void
+  readonly repeat?: boolean
   /** Invocation-time availability shared by every command surface. */
   readonly enabled?: () => boolean
 }
@@ -578,7 +562,7 @@ export class KeybindingRegistry {
     }
     return new Map([...byCombo].filter(([, ids]) => ids.length > 1))
   }
-  match(event: KeyboardEvent): string | undefined {
+  match(event: KeyboardEvent, editorCommand?: string): string | undefined {
     const combo = comboFromEvent(event)
     for (const command of new Set([
       ...this.defaults.keys(),
@@ -588,6 +572,7 @@ export class KeybindingRegistry {
       if (
         this.combos(command).includes(combo) &&
         (!isTextTarget(event.target) ||
+          command === editorCommand ||
           this.defaults.get(command)?.allowInInput)
       )
         return command
@@ -599,4 +584,25 @@ export class KeybindingRegistry {
     this.overridesRaw = raw
     this.settings.set('keybindings.overrides', raw)
   }
+}
+
+/** Editors opt into one command so they can finish their draft before running it. */
+export function matchesCommandKey(
+  app: {
+    readonly commands: CommandRegistry
+    readonly keybindings: KeybindingRegistry
+  },
+  event: KeyboardEvent,
+  commandId: string,
+  inEditor = false,
+): boolean {
+  if (event.defaultPrevented || event.isComposing) return false
+  if (!inEditor && shortcutSuppressed(event)) return false
+  const command = app.commands.get(commandId)
+  return (
+    command !== undefined &&
+    command.enabled?.() !== false &&
+    !(event.repeat && command.repeat === false) &&
+    app.keybindings.match(event, inEditor ? commandId : undefined) === commandId
+  )
 }

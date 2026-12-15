@@ -46,6 +46,7 @@ import { HostUiProviderHost } from './host-ui.js'
 import type { RowRepresentation } from './editors/RowFocusOverlay.js'
 import { useAppMessage } from './locale.js'
 import { widgetInputValueCommand } from './widget-editor-command.js'
+import { resolveTextCommit } from './widget-commit.js'
 import {
   contrastingTextColor,
   editorScreenAnchor,
@@ -268,6 +269,37 @@ export interface WidgetEditorModalConfiguration {
   dismissBlocked?: () => boolean
   onRequestClose?: (close: () => void) => void
   type: string
+}
+
+/** Settle the draft before changing only the row's representation. */
+export function chooseRowRepresentation(host: WidgetEditorProps, representation: RowRepresentation, id: string, commit: () => Promise<boolean>): void {
+  if (id === representation.selected) return
+  void commit().then((closed) => {
+    if (!closed) return
+    void host.app.dispatchTo(host.ed.tab, { command: 'view.setWidgetRepresentation', params: {
+      graphId: representation.graphId,
+      nodeId: representation.nodeId,
+      inputId: representation.inputId,
+      representation: id,
+    } })
+  })
+}
+
+/** Rebase a text edit onto the current stored value before sending its splice. */
+export function commitEditorText(props: WidgetEditorImplementationProps, value: string): Promise<boolean> {
+  const ed = props.editor.ed
+  if (ed.target.kind === 'input') {
+    const graphId = ed.target.familyOwner?.graphId ?? ed.graphId
+    const nodeId = ed.target.familyOwner?.nodeId ?? ed.target.nodeId
+    const inputId = ed.target.familyOwner?.valueKey ?? ed.target.valueKey
+    const current = ed.tab.store.doc.graphs[graphId]?.nodes[nodeId]?.values[inputId]
+    const resolution = resolveTextCommit(ed.initial, value, current)
+    if (resolution.kind === 'none') { props.close(); return Promise.resolve(true) }
+    if (resolution.kind === 'splice') {
+      return props.commitCommand({ command: 'text.splice', params: { graphId, nodeId, inputId, ...resolution.splice } })
+    }
+  }
+  return props.commitValue(value)
 }
 
 export interface WidgetEditorControllerProps extends WidgetEditorProps {

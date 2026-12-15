@@ -1,8 +1,11 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, settleWorkflow, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { evidencePath, evidenceGroupDir } from './evidence-output.js'
 
-const activeDoc = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+const activeDoc = async (page: Page) => {
+  await settleWorkflow(page)
+  return page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+}
 const xy = (point: { x: number; y: number }): [number, number] => [point.x, point.y]
 
 async function nodePoint(page: Page, nodeId: string, part: 'header' | 'body' | 'input' | 'output') {
@@ -239,6 +242,7 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  await settleWorkflow(page)
 
   const minimized = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
@@ -314,6 +318,7 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
 
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['target']))
   await page.keyboard.press('Alt+c')
+  await settleWorkflow(page)
   const reopened = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const exported = app.exportDocument(app.activeTab()!.id)!

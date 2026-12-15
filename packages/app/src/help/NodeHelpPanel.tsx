@@ -1,3 +1,4 @@
+import type { PanelDescriptor } from '../panels.js'
 import { ProductScrollbar } from '@dinkster/ui'
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import type { DocsDescriptor, DocsLocaleDescriptor } from '@dinkster/client'
@@ -143,4 +144,20 @@ export function NodeHelpPanel(props: { readonly app: AppState; readonly locale: 
       )}</Show>
     </div><ProductScrollbar /></>
   )
+}
+
+export function nodeHelpPanel(context: {
+  app: AppState
+  locale: () => { readonly tag: string }
+}): PanelDescriptor {
+  return {
+    id: 'node-help',
+    get title() { context.locale(); return t('nodeHelp.panel.title') },
+    get description() { context.locale(); return t('nodeHelp.panel.description') },
+    get ariaLabel() { context.locale(); return t('nodeHelp.panel.ariaLabel') },
+    placement: 'rail',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 30,
+    component: () => <NodeHelpPanel app={context.app} locale={context.locale().tag} />,
+  }
 }

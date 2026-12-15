@@ -79,7 +79,7 @@ import { activeProjectId, migrateBrowserProjects, scopedSharedName, scopedStorag
 import { classifyDroppedFile } from "./file-drop.js"
 import { RecentDocuments, type RecentDocument } from "./recent-documents.js"
 import { keepSchemas, keptRegistry, newerKeptTable, readKeptSchemas } from "./kept-schemas.js"
-import { ExtensionEditorHost, HostUiContributionRegistry, HostUiProviderHost } from "./host-ui.js"
+import { extensionPanel, ExtensionEditorHost, HostUiContributionRegistry } from "./host-ui.js"
 import { ExtensionWorld } from "./extension-world.js"
 import { registerCoreWidgetEditors } from "./editors/widget-editors.js"
 import { captureWebcamFrame, webcamError } from "./webcam.js"
@@ -274,11 +274,7 @@ export class AppState {
     readonly id: string;
   }): void {
     this.settingsOpenRequest.set(request);
-    if (
-      this.pages
-        .tabs()
-        .some((tab) => isPageTab(tab) && tab.pageId === "settings")
-    ) {
+    if (this.pages.opened("settings")) {
       this.modalPanel.set("");
       this.pages.open("settings");
     } else this.modalPanel.set("settings");
@@ -571,31 +567,12 @@ export class AppState {
           panels.filter((candidate) => candidate !== panel),
         );
     }
-    const placement =
-      panel.slot === "sidebar.left"
-        ? "dock"
-        : panel.slot === "sidebar.right"
-          ? "rail"
-          : "bottom";
-    const owner = Symbol(`extension-panel:${panel.id}`);
-    return this.panels.register({
-      id: panel.id,
-      title: panel.title ?? panel.id.slice(panel.id.lastIndexOf(".") + 1),
-      placement,
-      allowedPlacements: [placement],
-      order: panel.order ?? 0,
-      component: () =>
-        createComponent(HostUiProviderHost, {
-          owner,
-          provider: panel.provider,
-          surface: "panel",
-          data: { panel: panel.id, slot: panel.slot },
-          commands: this.commands,
-          replaceProblems: (problemOwner, diagnostics) =>
-            this.replaceProblems(problemOwner, diagnostics),
-          errorText: "Unable to render extension panel.",
-        }),
-    });
+    return this.panels.register(extensionPanel({
+      panel,
+      commands: this.commands,
+      replaceProblems: (problemOwner, diagnostics) =>
+        this.replaceProblems(problemOwner, diagnostics),
+    }));
   }
 
   private async prepareExtensionWorld(
@@ -1398,10 +1375,17 @@ export class AppState {
         ...(additionalCombos ? { additionalCombos } : {}),
       });
     };
-    register("workflow.queue", "command.workflow.queue", "Ctrl+Enter", () => {
-      const tab = activeTabNow();
-      if (tab) void this.queue(tab);
-    });
+    register(
+      "workflow.queue",
+      "command.workflow.queue",
+      "Ctrl+Enter",
+      () => {
+        const tab = activeTabNow();
+        if (tab) void this.queue(tab);
+      },
+      undefined,
+      ["Meta+Enter"],
+    );
     this.frontendDoors.command("workflow.cancel", {
       get label() {
         return t("command.workflow.cancel");
@@ -1421,8 +1405,7 @@ export class AppState {
           .tabs()
           .find((tab) => tab.id === this.activeTabId.get());
         if (page && isPageTab(page)) {
-          const descriptor = this.pages.descriptor(page.pageId);
-          if (descriptor?.dirty?.() === true) void descriptor.save?.();
+          if (page.document?.dirty?.() === true) void page.document.save?.();
           return;
         }
         const tab = activeTabNow();
@@ -1432,12 +1415,11 @@ export class AppState {
         const page = this.pages
           .tabs()
           .find((tab) => tab.id === this.activeTabId.get());
-        if (page && isPageTab(page)) {
-          const descriptor = this.pages.descriptor(page.pageId);
+        if (page && isPageTab(page))
           return (
-            descriptor?.save !== undefined && descriptor.dirty?.() === true
+            page.document?.save !== undefined &&
+            page.document.dirty?.() === true
           );
-        }
         const tab = activeTabNow();
         return (
           tab !== undefined &&
@@ -1675,6 +1657,70 @@ export class AppState {
     register("search.open", "command.search.open", "Ctrl+K", () =>
       this.searchOpen.set(true),
     );
+    const canvasEnabled = () => this.canvasBridge.get() !== undefined;
+    register(
+      "edit.copy",
+      "command.edit.copy",
+      "Ctrl+C",
+      () => {
+        void this.canvasBridge.get()?.copySelection?.();
+      },
+      canvasEnabled,
+      ["Meta+C"],
+    );
+    register(
+      "edit.paste",
+      "command.edit.paste",
+      "Ctrl+V",
+      () => {
+        void this.canvasBridge.get()?.pasteSelection?.(false);
+      },
+      canvasEnabled,
+      ["Meta+V"],
+    );
+    register(
+      "edit.pasteConnected",
+      "command.edit.pasteConnected",
+      "Ctrl+Shift+V",
+      () => {
+        void this.canvasBridge.get()?.pasteSelection?.(true);
+      },
+      canvasEnabled,
+      ["Meta+Shift+V"],
+    );
+    register(
+      "view.toggleDataLens",
+      "command.view.toggleDataLens",
+      "D",
+      () => {
+        const tab = activeTabNow();
+        if (tab) this.toggleLens(tab.id, "data");
+      },
+      canvasEnabled,
+      ["Shift+D"],
+    );
+    for (let slot = 1; slot <= 10; slot++) {
+      for (const save of [false, true]) {
+        const id = `view.${save ? "save" : "jumpTo"}Bookmark${slot}`;
+        this.frontendDoors.command(id, {
+          get label() {
+            return t(
+              save
+                ? "command.view.saveBookmark"
+                : "command.view.jumpToBookmark",
+              { slot },
+            );
+          },
+          run: () => this.canvasBridge.get()?.cameraBookmark?.(slot, save),
+          enabled: canvasEnabled,
+          repeat: false,
+        });
+        this.keybindings.register({
+          command: id,
+          combo: `${save ? "Shift+" : ""}${slot % 10}`,
+        });
+      }
+    }
     this.settings.register({
       id: "search.recentActivations",
       get name() {
@@ -19383,4 +19429,3 @@ function sameExecutionDocument(
 }
 
 export type { ReadonlySignal };
-
