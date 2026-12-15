@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import type { AssetLocation, DinksterConnection } from '@dinkster/client'
 import { ExternalLink } from 'lucide-solid'
-import { copyText, createActionFailure, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductLoading, ProductMenu, ProductPanelMessage, ProductPath, ProductButton as SharedButton, useProductStrings } from '@dinkster/ui'
+import { copyText, createActionFailure, createPageLoad, PageLoadError, ProductInlineProblem, ProductLoading, ProductMenu, ProductPanelMessage, ProductPath, ProductButton as SharedButton, useProductStrings } from '@dinkster/ui'
+import { dataRead, watchData, retainStoreInvalidation } from './data-invalidation.js'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ProductButton } from './ProductControls.js'
 import { useAppMessage } from './locale.js'
@@ -36,20 +37,20 @@ export function AssetFileLocation(props: {
     url: new URL(props.backendUrl || '/', window.location.href).href, project: props.project, bridge: desktopFileBridge() }))
   const readLocations = createMemo(() => {
     const { connection, principal, digest, project } = identity()
-    return retainedPageRead(connection, JSON.stringify(['asset-locations', principal, digest, project]), async () => {
+    return dataRead(connection, 'asset-locations', [principal, digest, project], async () => {
       if (!/^blake3:[a-f0-9]{64}$/.test(digest) || !project) return []
       try {
         return await connection.fetchAssetLocationDetails(digest)
       } catch (cause) { throw pageLoadFailure(cause, message('assets.selection.locationFailed')) }
-    })
+    }, { live: false })
   })
   const readReveal = createMemo(() => {
     const { connection, principal, digest, url, project, bridge } = identity()
     if (bridge && !bridges.has(bridge)) bridges.set(bridge, ++nextBridge)
-    return retainedPageRead(connection, JSON.stringify(['asset-reveal', principal, url, project, bridge ? bridges.get(bridge) : null]), async () => {
+    return dataRead(connection, 'asset-reveal', [principal, url, project, bridge ? bridges.get(bridge) : null], async () => {
       if (!/^blake3:[a-f0-9]{64}$/.test(digest) || !project) return false
       return bridge?.revealFile ? bridge.fileCapabilities(url).then((capabilities) => capabilities.reveal).catch(() => false) : false
-    })
+    }, { live: false })
   })
   let section!: HTMLElement
   let generation = 0
@@ -72,7 +73,8 @@ export function AssetFileLocation(props: {
   })
   createEffect(() => {
     const connection = props.connection
-    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection, true); void load() }))
+    onCleanup(retainStoreInvalidation(connection))
+    onCleanup(watchData(readLocations(), () => { void load() }))
   })
   const act = async (path?: string, location?: AssetLocation, anchor?: HTMLButtonElement): Promise<void> => {
     const owner = identity()

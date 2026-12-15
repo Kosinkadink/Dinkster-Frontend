@@ -3,7 +3,8 @@ import type { LucideIcon } from 'lucide-solid'
 import Check from 'lucide-solid/icons/check'
 import Folder from 'lucide-solid/icons/folder'
 import type { DinksterConnection, LibraryProject, LibraryRecord } from '@dinkster/client'
-import { createActionFailure, createPageLoad, retainedPageRead, ProductPageLoad, ProductButton, ProductIcon, ProductList, ProductListRow, ProductSearchInput, ProductScrollbar } from '@dinkster/ui'
+import { createActionFailure, createPageLoad, ProductPageLoad, ProductButton, ProductIcon, ProductList, ProductListRow, ProductSearchInput, ProductScrollbar } from '@dinkster/ui'
+import { dataRead } from './data-invalidation.js'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { formatCollectionDate } from './collections.js'
@@ -22,7 +23,7 @@ export interface ProjectImportKind {
 
 export function readImportProjects(connection: Pick<DinksterConnection, 'listProjects' | 'principalGeneration'>, currentProject: string, signal?: AbortSignal) {
   const read = engineProjectsRead(connection)
-  return retainedPageRead(connection, JSON.stringify(['import-projects', connection.principalGeneration.get(), currentProject]), async (): Promise<readonly LibraryProject[]> => {
+  return dataRead(connection, 'projects', ['import-projects', connection.principalGeneration.get(), currentProject], async (): Promise<readonly LibraryProject[]> => {
     signal?.throwIfAborted()
     const projects = await read()
     signal?.throwIfAborted()
@@ -73,7 +74,7 @@ export function ProjectImportDialog(props: {
     const recordsPage = createPageLoad<readonly LibraryRecord[]>()
     const choose = (items: readonly LibraryProject[]) => items.some((item) => item.id === requested) ? requested : items[0]?.id ?? ''
     const startRecords = (project: string) => {
-      const read = retainedPageRead(connection, JSON.stringify(['project-import-records', owner.principal, owner.project, project, owner.label, search]), async (): Promise<readonly LibraryRecord[]> => {
+      const read = dataRead(connection, 'project-records', [owner.principal, owner.project, project, owner.label, search], async (): Promise<readonly LibraryRecord[]> => {
         const records: LibraryRecord[] = []
         if (!project) return records
         try {

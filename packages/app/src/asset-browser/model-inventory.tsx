@@ -13,7 +13,6 @@ import {
   untrack,
 } from "solid-js";
 import {
-  classifyLibraryChange,
   type DinksterConnection,
   type ModelDownloadJob,
   type ModelSettingsState,
@@ -26,7 +25,6 @@ import {
 } from "@dinkster/core";
 import {
   createPageLoad,
-  retainedPageRead,
   PageLoadError,
   type ProductModel,
 } from "@dinkster/ui";
@@ -48,7 +46,9 @@ import { pageLoadFailure } from "../request-failure.js";
 import {
   invalidateModelSettingsStore,
   invalidateMountsStore,
-  watchStoreTargetKey,
+  dataRead,
+  watchData,
+  retainStoreInvalidation,
 } from "../data-invalidation.js";
 import {
   engineModelSettingsRead,
@@ -420,14 +420,15 @@ export function createModelInventory(options: ModelInventoryOptions) {
     const wantedKind = options.kind?.();
     try {
       await page.load(
-        retainedPageRead(
+        dataRead(
           connection,
-          JSON.stringify([
-            "model-inventory",
+          "model-inventory",
+          [
             connection.principalGeneration.get(),
             wantedKind ?? "",
-          ]),
+          ],
           () => read(connection, wantedKind, abort),
+          { live: false },
         ),
         { cacheable: (answer) => answer.partialError === undefined },
       );
@@ -441,17 +442,8 @@ export function createModelInventory(options: ModelInventoryOptions) {
     options.kind?.();
     setProgressive(undefined);
     untrack(() => options.onReset?.());
-    const mountsRead = engineMountsListRead(connection);
-    onCleanup(
-      watchStoreTargetKey(connection, mountsRead.retained, () => {
-        void load(connection);
-      }),
-    );
-    onCleanup(
-      connection.onLibraryChanged((kinds) => {
-        if (classifyLibraryChange(kinds) === "additions") void load(connection);
-      }),
-    );
+    onCleanup(retainStoreInvalidation(connection));
+    onCleanup(watchData(engineMountsListRead(connection), () => { void load(connection); }));
     onCleanup(() => controller?.abort());
     untrack(() => {
       invalidateModelSettingsStore(connection, { notify: false });
