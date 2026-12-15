@@ -241,7 +241,7 @@ export function createPageLoad<T>(initial?: T) {
       } else if (key !== undefined) {
         if (
           entry?.request === request &&
-          (!entry.retainOnFailure || entry.answer === undefined)
+          (read.retainOnFailure === false || !entry.retainOnFailure || entry.answer === undefined)
         ) {
           defaultResourceStore.deleteEntry(key.owner, key.key)
         }

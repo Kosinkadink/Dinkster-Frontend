@@ -482,6 +482,8 @@ export function dataRead<T>(
     /** Concurrent readers share one request; `complete` says whether an answer may be kept. */
     readonly shared?: true | ((value: T) => boolean);
     readonly cacheable?: (value: T) => boolean;
+    /** False when a failed refresh must not supply an answer on the next open. */
+    readonly retainOnFailure?: false;
     /** False when the caller reloads itself with `watchData` because more than the read must rerun. */
     readonly live?: boolean;
   },
@@ -499,6 +501,9 @@ export function dataRead<T>(
       : options?.cacheable === undefined
         ? retainedPageRead(owner, key, read)
         : retainedPageRead(owner, key, read, options.cacheable);
+  if (options?.retainOnFailure === false) {
+    Object.assign(held, { retainOnFailure: false as const });
+  }
   return options?.live === false
     ? held
     : Object.assign(held, { live: true as const });

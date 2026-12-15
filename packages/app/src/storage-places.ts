@@ -80,5 +80,6 @@ export function savePlacesRead(connection: DinksterConnection) {
     "mount-locations",
     ["save-places", connection.principalGeneration.get()],
     () => fetchSavePlaces(connection),
+    { live: false, retainOnFailure: false },
   );
 }
