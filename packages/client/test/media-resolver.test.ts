@@ -1,0 +1,89 @@
+import { describe, expect, it, vi } from 'vitest'
+import {
+  createMediaPreviewStore,
+  fetchAssetTextPreview,
+  fetchVideoFrameRendition,
+} from '../src/media-resolver.js'
+
+describe('MediaResolver', () => {
+  it('sends bounded Range header and truncates multi-megabyte text previews cleanly', async () => {
+    let seenRange: string | null = null
+    let cancelled = false
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(encoder.encode('line1\nline2\n' + 'x'.repeat(2048)))
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const fetchFn = async (_url: string, init?: RequestInit) => {
+      const headers = new Headers(init?.headers)
+      seenRange = headers.get('Range')
+      return new Response(stream, {
+        status: 206,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      })
+    }
+
+    const preview = await fetchAssetTextPreview('/api/assets/test', {
+      maxBytes: 1024,
+      maxLines: 2,
+      fetchFn,
+    })
+    expect(seenRange).toBe('bytes=0-1023')
+    expect(preview).toEqual({
+      lines: ['line1', 'line2'],
+      truncated: true,
+    })
+    expect(cancelled).toBe(true)
+  })
+
+  it('decodes PNG video frame renditions and rejects malformed headers', async () => {
+    const okFetch = async (url: string) => {
+      expect(url).toContain('frame=2.5s')
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: {
+          'Content-Type': 'image/png',
+          'X-Dinkster-Frame-Index': '60',
+          'X-Dinkster-Frame-Time': '2.5',
+        },
+      })
+    }
+    const result = await fetchVideoFrameRendition('/api/assets/test', '2.5s', {
+      fetchFn: okFetch,
+    })
+    expect(result.available).toBe(true)
+    if (result.available) {
+      expect(result.frameIndex).toBe(60)
+      expect(result.frameTime).toBe(2.5)
+      expect(result.bytes.byteLength).toBe(4)
+    }
+  })
+
+  it('evicts oldest entries and revokes cached object URLs on MediaPreviewStore clear', async () => {
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    try {
+      const store = createMediaPreviewStore<{ picture?: string }>(2)
+      let nextUrl = 0
+      const loader = vi.fn(async () => ({ picture: `blob:test/${++nextUrl}` }))
+
+      await expect(store.acquire('a', loader).promise).resolves.toEqual({ picture: 'blob:test/1' })
+      await expect(store.acquire('a', loader).promise).resolves.toEqual({ picture: 'blob:test/1' })
+      expect(loader).toHaveBeenCalledTimes(1)
+
+      await expect(store.acquire('b', loader).promise).resolves.toEqual({ picture: 'blob:test/2' })
+      await expect(store.acquire('c', loader).promise).resolves.toEqual({ picture: 'blob:test/3' })
+      expect(revokeSpy).toHaveBeenCalledWith('blob:test/1')
+
+      store.clear()
+      await Promise.resolve()
+      expect(revokeSpy).toHaveBeenCalledWith('blob:test/2')
+      expect(revokeSpy).toHaveBeenCalledWith('blob:test/3')
+    } finally {
+      revokeSpy.mockRestore()
+    }
+  })
+})

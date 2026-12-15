@@ -17,11 +17,12 @@ import Trash2 from "lucide-solid/icons/trash-2";
 import X from "lucide-solid/icons/x";
 import Save from "lucide-solid/icons/save";
 import Plus from "lucide-solid/icons/plus";
-import type {
-  DinksterConnection,
-  ModelFolderInspection,
-  ModelLocation,
-  ModelSettingsState,
+import {
+  createSerialMutation,
+  type DinksterConnection,
+  type ModelFolderInspection,
+  type ModelLocation,
+  type ModelSettingsState,
 } from "@dinkster/client";
 import { ProductButton, ProductCheckbox } from "./ProductControls.js";
 import { ProductField, ProductNotice } from "./ProductForm.js";
@@ -142,6 +143,7 @@ export function ModelSettings(props: {
   };
   let generation = 0;
   let read = 0;
+  const mutation = createSerialMutation();
   const readSettings = async () => {
     const request = ++read;
     const owner = generation;
@@ -246,33 +248,35 @@ export function ModelSettings(props: {
     setBusy(true);
     setError("");
     invalidateModelSettingsStore(props.connection, { notify: false });
-    try {
-      const next = await action();
-      if (owner !== generation) return false;
-      const identity = settingsRead().retained;
-      seedStoreValue(identity, next, { version: next.revision });
-      await page.load(
-        retainedPageRead<ReturnType<typeof page.value>>(
-          identity.owner,
-          identity.key,
-          async () => next,
-        ),
-      );
-      if (owner !== generation) return false;
-      setRemoving(undefined);
-      props.onChanged?.();
-      return true;
-    } catch (cause) {
-      if (owner === generation)
-        setError(
-          props.variant === "storage"
-            ? folderFailureMessage(cause, props.onFailure)
-            : failureMessage(cause),
+    return mutation.run(async () => {
+      try {
+        const next = await action();
+        if (owner !== generation) return false;
+        const identity = settingsRead().retained;
+        seedStoreValue(identity, next, { version: next.revision });
+        await page.load(
+          retainedPageRead<ReturnType<typeof page.value>>(
+            identity.owner,
+            identity.key,
+            async () => next,
+          ),
         );
-      return false;
-    } finally {
-      if (owner === generation) setBusy(false);
-    }
+        if (owner !== generation) return false;
+        setRemoving(undefined);
+        props.onChanged?.();
+        return true;
+      } catch (cause) {
+        if (owner === generation)
+          setError(
+            props.variant === "storage"
+              ? folderFailureMessage(cause, props.onFailure)
+              : failureMessage(cause),
+          );
+        return false;
+      } finally {
+        if (owner === generation) setBusy(false);
+      }
+    });
   };
   const save = (
     locations: readonly ModelLocation[],

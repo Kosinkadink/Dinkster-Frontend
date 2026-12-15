@@ -19,7 +19,13 @@
  * grows additively, so unknown fields pass through unread.
  */
 import type { FetchLike } from './connection-contract.js'
-import { fetchRequest, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
+import {
+  fetchRequest,
+  RequestFailure,
+  requestFetch,
+  requestFailure,
+  requestFailureReason,
+} from './request-failure.js'
 
 export type SupervisorState = 'starting' | 'ready' | 'failed' | 'stopped'
 export type LibraryPause = 'updating' | 'moving'
@@ -264,4 +270,341 @@ export const parseEngineNotReady = (raw: unknown): { state: string } | undefined
   const b = raw as { error?: unknown; state?: unknown }
   if (b.error !== 'engine-not-ready') return undefined
   return { state: typeof b.state === 'string' ? b.state : 'starting' }
+}
+
+function resolveSupervisorFetch(fetchFn: FetchLike | undefined): FetchLike {
+  return fetchFn === undefined ? fetchRequest : requestFetch(fetchFn)
+}
+
+function joinSupervisorBase(baseUrl: string | undefined, path: string): string {
+  const base = (baseUrl ?? '').replace(/\/$/, '')
+  return `${base}${path}`
+}
+
+/** Issue a `GET /supervisor/status` request against `origin`. */
+export async function fetchSupervisorStatusResponse(
+  origin: string,
+  options?: {
+    readonly signal?: AbortSignal | undefined
+    readonly headers?: Readonly<Record<string, string>> | undefined
+    readonly expectedStatuses?: readonly number[] | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<Response> {
+  return resolveSupervisorFetch(options?.fetchFn)(joinSupervisorBase(origin, '/supervisor/status'), {
+    cache: 'no-store',
+    ...(options?.headers === undefined ? {} : { headers: options.headers }),
+    ...(options?.expectedStatuses === undefined ? {} : { expectedStatuses: options.expectedStatuses }),
+    ...(options?.signal === undefined ? {} : { signal: options.signal }),
+  })
+}
+
+/** Issue an observed `HEAD` reachability probe against `href`. */
+export async function probeOriginHead(
+  href: string,
+  options?: {
+    readonly signal?: AbortSignal | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<Response> {
+  return resolveSupervisorFetch(options?.fetchFn)(href, {
+    method: 'HEAD',
+    cache: 'no-store',
+    ...(options?.signal === undefined ? {} : { signal: options.signal }),
+  })
+}
+
+/**
+ * Issue an opaque `no-cors` probe against a cross-origin installation frontend.
+ * Opaque responses answer with status 0, so we bypass `requestFetch` failure
+ * classification and return `true` when the origin answers at all.
+ */
+export async function probeNoCorsOrigin(
+  href: string,
+  options?: {
+    readonly signal?: AbortSignal | undefined
+    readonly fetchFn?: typeof fetch | undefined
+  },
+): Promise<boolean> {
+  return (options?.fetchFn ?? fetch)(href, {
+    mode: 'no-cors',
+    cache: 'no-store',
+    ...(options?.signal === undefined ? {} : { signal: options.signal }),
+  }).then(
+    () => true,
+    () => false,
+  )
+}
+
+/** `POST /supervisor/engine` to open or switch the supervised installation engine. */
+export async function selectSupervisorEngine<T = SupervisorStatus & { message?: string; error?: string }>(
+  installation: unknown,
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<T> {
+  const response = await resolveSupervisorFetch(options?.fetchFn)(
+    joinSupervisorBase(options?.baseUrl, '/supervisor/engine'),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(installation),
+    },
+  )
+  if (!response.ok) throw await requestFailure(response)
+  return (await response.json()) as T
+}
+
+/** `POST /supervisor/engine/{stop|restart}` throwing a detailed `RequestFailure` on refusal. */
+export async function controlSupervisorEngine(
+  operation: 'stop' | 'restart',
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<void> {
+  const response = await resolveSupervisorFetch(options?.fetchFn)(
+    joinSupervisorBase(options?.baseUrl, `/supervisor/engine/${operation}`),
+    { method: 'POST', cache: 'no-store' },
+  )
+  if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
+}
+
+/** `GET /supervisor/installations` returning the supervisor's registered installations payload. */
+export async function fetchSupervisorInstallations<T = {
+  readonly installations: readonly {
+    readonly root: string
+    readonly name?: string
+    readonly installationId?: string
+    readonly frontend?: unknown
+  }[]
+}>(options?: {
+  readonly baseUrl?: string | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly allowNonOk?: boolean | undefined
+  readonly fetchFn?: FetchLike | undefined
+}): Promise<{ readonly ok: boolean; readonly status: number; readonly data: T | undefined }> {
+  const response = await resolveSupervisorFetch(options?.fetchFn)(
+    joinSupervisorBase(options?.baseUrl, '/supervisor/installations'),
+    {
+      cache: 'no-store',
+      ...(options?.signal === undefined ? {} : { signal: options.signal }),
+    },
+  )
+  if (!response.ok) {
+    if (options?.allowNonOk) return { ok: false, status: response.status, data: undefined }
+    throw await requestFailure(response)
+  }
+  return { ok: true, status: response.status, data: (await response.json()) as T }
+}
+
+/** `GET /supervisor/projects/{project}/installation`. */
+export async function fetchSupervisorProjectInstallation(
+  project: string,
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<{ readonly root: string | null; readonly installationId?: unknown }> {
+  const response = await resolveSupervisorFetch(options?.fetchFn)(
+    joinSupervisorBase(options?.baseUrl, `/supervisor/projects/${encodeURIComponent(project)}/installation`),
+    { cache: 'no-store' },
+  )
+  if (!response.ok) throw await requestFailure(response)
+  return (await response.json()) as { readonly root: string | null; readonly installationId?: unknown }
+}
+
+/** `PUT /supervisor/projects/{project}/installation`. */
+export async function putSupervisorProjectInstallation(
+  project: string,
+  body: { readonly root: string | null; readonly revision: number },
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<void> {
+  const response = await resolveSupervisorFetch(options?.fetchFn)(
+    joinSupervisorBase(options?.baseUrl, `/supervisor/projects/${encodeURIComponent(project)}/installation`),
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+  )
+  if (!response.ok) throw await requestFailure(response)
+}
+
+/** `POST /supervisor/projects/{project}/folder`. */
+export async function openSupervisorProjectFolder(
+  project: string,
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<void> {
+  const response = await resolveSupervisorFetch(options?.fetchFn)(
+    joinSupervisorBase(options?.baseUrl, `/supervisor/projects/${encodeURIComponent(project)}/folder`),
+    { method: 'POST' },
+  )
+  if (!response.ok) throw await requestFailure(response)
+}
+
+/** `GET /supervisor/folders/places`. */
+export async function fetchSupervisorFolderPlaces<T>(options?: {
+  readonly baseUrl?: string | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly fetchFn?: FetchLike | undefined
+}): Promise<T> {
+  const response = await resolveSupervisorFetch(options?.fetchFn)(
+    joinSupervisorBase(options?.baseUrl, '/supervisor/folders/places'),
+    {
+      cache: 'no-store',
+      ...(options?.signal === undefined ? {} : { signal: options.signal }),
+    },
+  )
+  if (!response.ok) throw await requestFailure(response)
+  return (await response.json()) as T
+}
+
+/** `GET /supervisor/folders?...`. */
+export async function fetchSupervisorFolderListing<T>(
+  query: { readonly path: string; readonly nearest?: boolean | undefined },
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly signal?: AbortSignal | null | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<{ readonly ok: true; readonly listing: T } | { readonly ok: false; readonly status: number }> {
+  const params = new URLSearchParams({
+    path: query.path,
+    ...(query.nearest ? { nearest: 'true' } : {}),
+  })
+  const response = await resolveSupervisorFetch(options?.fetchFn)(
+    joinSupervisorBase(options?.baseUrl, `/supervisor/folders?${params}`),
+    { cache: 'no-store', signal: options?.signal ?? null },
+  )
+  if (!response.ok) return { ok: false, status: response.status }
+  return { ok: true, listing: (await response.json()) as T }
+}
+
+/** `POST /supervisor/folders/create`. */
+export async function createSupervisorFolder(
+  parent: string,
+  name: string,
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<{ readonly path: string }> {
+  const response = await resolveSupervisorFetch(options?.fetchFn)(
+    joinSupervisorBase(options?.baseUrl, '/supervisor/folders/create'),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ parent, name }),
+    },
+  )
+  if (!response.ok) throw new Error('Could not make the folder.')
+  return (await response.json()) as { readonly path: string }
+}
+
+/** `GET /supervisor/setup/active` returning `undefined` on non-OK or unreachable supervisor. */
+export async function fetchSupervisorActiveSetupJob<T>(options?: {
+  readonly baseUrl?: string | undefined
+  readonly fetchFn?: FetchLike | undefined
+}): Promise<T | null | undefined> {
+  try {
+    const response = await resolveSupervisorFetch(options?.fetchFn)(
+      joinSupervisorBase(options?.baseUrl, '/supervisor/setup/active'),
+      { cache: 'no-store' },
+    )
+    if (!response.ok) return undefined
+    const body = (await response.json()) as { readonly activeJob?: T | null }
+    return body.activeJob ?? null
+  } catch {
+    return undefined
+  }
+}
+
+/** Perform a `/supervisor/setup{path}` request, parsing structured error codes on refusal. */
+export async function requestSupervisorSetup<T>(
+  path: string,
+  init?: RequestInit,
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<
+  | { readonly ok: true; readonly body: T }
+  | { readonly ok: false; readonly code: string; readonly failure: RequestFailure }
+> {
+  const response = await resolveSupervisorFetch(options?.fetchFn)(
+    joinSupervisorBase(options?.baseUrl, `/supervisor/setup${path}`),
+    { ...init, cache: 'no-store' },
+  )
+  if (!response.ok) {
+    const body = (await response.clone().json().catch(() => undefined)) as { error?: unknown } | undefined
+    const code = typeof body?.error === 'string' ? body.error : 'connection-failed'
+    return { ok: false, code, failure: await requestFailure(response) }
+  }
+  return { ok: true, body: (await response.json()) as T }
+}
+
+/**
+ * Perform a JSON `/supervisor/{subpath}` request (installations facts, space,
+ * history, usage, git-refs, sandbox, jobs, removal/restore/update plans).
+ */
+export async function requestSupervisorJson<T>(
+  subpath: string,
+  init?: RequestInit,
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly logDetail?: boolean | undefined
+    readonly onConflictBody?: ((body: unknown) => void) | undefined
+    readonly returnBadRequestFailure?: boolean | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<T> {
+  const normalized = subpath.startsWith('/') ? subpath.slice(1) : subpath
+  const response = await resolveSupervisorFetch(options?.fetchFn)(
+    joinSupervisorBase(options?.baseUrl, `/supervisor/${normalized}`),
+    { ...init, cache: 'no-store' },
+  )
+  if (!response.ok) {
+    if (options?.onConflictBody && response.status === 409) {
+      const body: unknown = await response.clone().json().catch(() => undefined)
+      options.onConflictBody(body)
+    }
+    throw await requestFailure(
+      response,
+      true,
+      options?.logDetail ? { logDetail: true } : undefined,
+    )
+  }
+  return (await response.json()) as T
+}
+
+/** Perform a `/supervisor/{subpath}` mutation whose success response body is unused. */
+export async function sendSupervisorMutation(
+  subpath: string,
+  init: RequestInit,
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly logDetail?: boolean | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<void> {
+  const normalized = subpath.startsWith('/') ? subpath.slice(1) : subpath
+  const response = await resolveSupervisorFetch(options?.fetchFn)(
+    joinSupervisorBase(options?.baseUrl, `/supervisor/${normalized}`),
+    { ...init, cache: 'no-store' },
+  )
+  if (!response.ok) {
+    throw await requestFailure(
+      response,
+      true,
+      options?.logDetail ? { logDetail: true } : undefined,
+    )
+  }
 }

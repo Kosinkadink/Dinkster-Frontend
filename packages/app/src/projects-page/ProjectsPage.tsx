@@ -51,7 +51,10 @@ import {
 } from "@dinkster/widgets";
 import {
   DinksterConnection,
-  fetchRequest,
+  RequestFailure,
+  fetchSupervisorInstallations,
+  openSupervisorProjectFolder,
+  putSupervisorProjectInstallation,
   requestFailure,
   uuidv4,
   type AssetAvailability,
@@ -161,10 +164,15 @@ import { RemoteTemplateCatalog } from "../template-catalog.js";
 import {
   CommandRegistry,
   KeybindingRegistry,
-  SettingsRegistry,
-  SETTINGS_STORAGE_KEY,
+  type SettingsRegistry,
 } from "../settings.js";
-import { registerAppSettings } from "../app-settings.js";
+import { sharedShellSession, type ShellSession } from "../shell-session.js";
+import { peekRecoveryStorage } from "../workflow-recovery-storage.js";
+import { scopedStorageKey } from "../projects.js";
+import {
+  readProjectPageFlag,
+  writeProjectPageFlag,
+} from "../scoped-browser-storage.js";
 import { ProductModalSurface as ModalSurface } from "@dinkster/ui";
 import { SettingsDialog, type SettingsViewState } from "../SettingsDialog.js";
 import {
@@ -269,6 +277,7 @@ export type EngineState = "stopped" | "starting" | "ready" | "failed";
 
 /** The part of the shell's navigation the page uses. */
 export interface ProjectsPageShell {
+  readonly session?: ShellSession;
   readonly recovery?: HomeRecovery;
   readonly view: () =>
     | {
@@ -305,30 +314,6 @@ export interface ProjectsPageShell {
 
 const OUTPUT_LIMIT = 6;
 
-/** Per-project page choices live under the project's own storage prefix, beside its editor settings. */
-function pageKey(project: string, name: string): string {
-  return project === DEFAULT_PROJECT_ID
-    ? `dinkster.projectsPage.${name}`
-    : `dinkster.p.${project}.projectsPage.${name}`;
-}
-
-function readFlag(key: string): boolean {
-  try {
-    return globalThis.localStorage?.getItem(key) === "true";
-  } catch {
-    return false;
-  }
-}
-
-function writeFlag(key: string, value: boolean): void {
-  try {
-    if (value) globalThis.localStorage?.setItem(key, "true");
-    else globalThis.localStorage?.removeItem(key);
-  } catch {
-    // Storage that refuses writes keeps the choice for this page only.
-  }
-}
-
 function folderName(root: string): string {
   return (
     root
@@ -338,23 +323,10 @@ function folderName(root: string): string {
   );
 }
 
-const processConnections = new WeakMap<typeof fetch, DinksterConnection>();
-function processConnection(): DinksterConnection {
-  let connection = processConnections.get(fetch);
-  if (!connection) {
-    connection = new DinksterConnection({
-      id: asConnectionId("projects-page"),
-      baseUrl: "",
-      clientId: "projects-page",
-    });
-    processConnections.set(fetch, connection);
-  }
-  return connection;
-}
-
 /** The page's reads from the always-on process serving this page. */
 export function processSource(
-  connection: DinksterConnection = processConnection(),
+  connection: DinksterConnection = sharedShellSession().connection,
+  settings: SettingsRegistry = sharedShellSession().settings,
 ): ProjectsSource {
   return {
     readIdentity: () => ({
@@ -368,24 +340,21 @@ export function processSource(
       );
       if (!person) return new Map();
       const { projectUnsavedWorkflowCount } = await import("../app-state.js");
-      const { prepareRecoveryStorage } = await import(
-        "../workflow-recovery-storage.js"
-      );
-      const { scopedStorageKey } = await import("../projects.js");
-      await Promise.all(
-        projects.map((projectId) =>
-          prepareRecoveryStorage(
+      const snapshots = await Promise.all(
+        projects.map(async (projectId) => [
+          projectId,
+          await peekRecoveryStorage(
             scopedStorageKey("dinkster.openTabs", {
               projectId,
               personId: person.principalId,
             }),
           ),
-        ),
+        ] as const),
       );
       return new Map(
-        projects.map((id) => [
+        snapshots.map(([id, storage]) => [
           id,
-          projectUnsavedWorkflowCount(id, person.principalId),
+          projectUnsavedWorkflowCount(id, person.principalId, storage),
         ]),
       );
     },
@@ -395,14 +364,19 @@ export function processSource(
       const registry =
         (await engineProvisionalNodesRead(connection, "__open__")())
           ?.registry ?? (await engineSchemasRead(connection)());
-      const settings = new SettingsRegistry();
-      settings.register({
-        id: "templates.registryUrl",
-        name: "Template registry URL",
-        type: "string",
-        defaultValue: "",
-      });
+      const hasTemplateUrlSetting = settings
+        .list()
+        .some((setting) => setting.id === "templates.registryUrl");
+      const unregisterTemplateUrl = hasTemplateUrlSetting
+        ? undefined
+        : settings.register({
+            id: "templates.registryUrl",
+            name: "Template registry URL",
+            type: "string",
+            defaultValue: "",
+          });
       const registryUrl = settings.get<string>("templates.registryUrl");
+      unregisterTemplateUrl?.();
       const remote = new RemoteTemplateCatalog(registryUrl);
       const backend = {
         id: connection.id,
@@ -451,15 +425,10 @@ export function processSource(
       return (await readProjectInstallation(project))?.root ?? null;
     },
     async selectInstallation(project, root) {
-      const response = await fetchRequest(
-        `/supervisor/projects/${encodeURIComponent(project.id)}/installation`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ root, revision: project.revision }),
-        },
-      );
-      if (!response.ok) throw await requestFailure(response);
+      await putSupervisorProjectInstallation(project.id, {
+        root,
+        revision: project.revision,
+      });
       invalidateProjectsStore(connection, project.id);
       invalidatePageReads(connection);
       return engineProjectRead(connection, project.id)();
@@ -482,11 +451,15 @@ export function processSource(
       return records;
     },
     async workflowDocument(digest) {
-      const response = await fetchRequest(
-        `/api/assets/${encodeURIComponent(digest)}`,
-      );
-      if (!response.ok) throw await requestFailure(response);
-      return loadDocument(await response.json()).document;
+      const text = await connection.fetchAssetText(digest);
+      if (text === undefined) {
+        throw new RequestFailure(
+          "GET",
+          `/api/assets/${encodeURIComponent(digest)}`,
+          404,
+        );
+      }
+      return loadDocument(JSON.parse(text)).document;
     },
     provisionalNodesRead(project, installationKey) {
       return engineProvisionalNodesRead(connection, installationKey, project);
@@ -508,29 +481,13 @@ export function processSource(
     outputAvailability: (digests) =>
       connection.checkAssetAvailability(digests, { scope: "local" }),
     async usage(project) {
-      const response = await fetchRequest(
-        `/api/projects/${encodeURIComponent(project)}/usage`,
-        { cache: "no-store" },
-      );
-      if (!response.ok) throw await requestFailure(response);
-      const body = (await response.json()) as {
-        outputs?: unknown;
-        bytes?: unknown;
-      };
-      return typeof body.outputs === "number" && typeof body.bytes === "number"
-        ? { outputs: body.outputs, bytes: body.bytes }
-        : undefined;
+      return connection.fetchProjectUsage(project);
     },
     async installations() {
       const [status, rows] = (await Promise.all([
         readSupervisorStatusRecord().catch(() => ({})),
         // A list the process cannot give fails the read, so the page never takes it for "no installations".
-        fetchRequest("/supervisor/installations", { cache: "no-store" }).then(
-          async (response) => {
-            if (!response.ok) throw await requestFailure(response);
-            return response.json();
-          },
-        ),
+        fetchSupervisorInstallations().then((r) => r.data ?? {}),
       ])) as [
         {
           homeId?: string;
@@ -615,11 +572,7 @@ export function processSource(
       };
     },
     async openFolder(project) {
-      const response = await fetchRequest(
-        `/supervisor/projects/${encodeURIComponent(project)}/folder`,
-        { method: "POST" },
-      );
-      if (!response.ok) throw await requestFailure(response);
+      await openSupervisorProjectFolder(project);
     },
   };
 }
@@ -638,12 +591,11 @@ const PLACES = [
  */
 export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
   const message = useAppMessage();
-  const connection = processConnection();
-  onCleanup(attachConnectionInvalidation(connection));
-  const source = processSource(connection);
+  const session = props.shell.session ?? sharedShellSession();
+  const connection = session.connection;
+  const settings = session.settings;
+  const source = processSource(connection, settings);
   const account = createAccountSession(() => connection, "");
-  const settings = new SettingsRegistry();
-  registerAppSettings(settings);
   const commands = new CommandRegistry();
   const keybindings = new KeybindingRegistry(settings, commands);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
@@ -662,10 +614,6 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
   };
   const closeSettings = (): void => {
     setSettingsOpen(false);
-    // The retained editor and boot preferences share this window's storage.
-    window.dispatchEvent(
-      new StorageEvent("storage", { key: SETTINGS_STORAGE_KEY }),
-    );
   };
   commands.register({
     id: "settings.open",
@@ -737,18 +685,6 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
   onMount(() => {
     const detach = attachDomTooltips(frame, tooltips);
     const unsubscribe = tooltips.subscribe(() => setTooltip(tooltips.visible));
-    let locale = settings.get<string>("dinkster.locale");
-    const publishAppearance = settings.changed.subscribe(() => {
-      const nextLocale = settings.get<string>("dinkster.locale");
-      if (nextLocale === locale) return;
-      locale = nextLocale;
-      // Boot owns the desktop's automatic language.
-      window.dispatchEvent(
-        new StorageEvent("storage", { key: SETTINGS_STORAGE_KEY }),
-      );
-    });
-    const receiveStorage = (event: StorageEvent) =>
-      settings.refreshFromStorage(event.key);
     const shortcut = (event: KeyboardEvent): void => {
       if (
         props.shell.view().kind !== "projects" ||
@@ -761,13 +697,10 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
         openSettings();
       }
     };
-    window.addEventListener("storage", receiveStorage);
     window.addEventListener("keydown", shortcut);
     onCleanup(() => {
       detach();
       unsubscribe();
-      publishAppearance();
-      window.removeEventListener("storage", receiveStorage);
       window.removeEventListener("keydown", shortcut);
     });
   });
@@ -1427,10 +1360,10 @@ export function ProjectsView(props: {
 
   const outputsHidden = (project: string) => {
     hiddenChange();
-    return readFlag(pageKey(project, "outputsHidden"));
+    return readProjectPageFlag(project, "outputsHidden");
   };
   const toggleOutputs = (project: string) => {
-    writeFlag(pageKey(project, "outputsHidden"), !outputsHidden(project));
+    writeProjectPageFlag(project, "outputsHidden", !outputsHidden(project));
     setHiddenChange((n) => n + 1);
   };
 

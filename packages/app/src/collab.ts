@@ -16,7 +16,7 @@ import {
   getCollabSession,
   listCollabSessions,
   renameCollabSession,
-  requestFetch,
+  bindCollabSessionActor,
   requestFailure,
   type FetchLike,
 } from '@dinkster/client'
@@ -98,19 +98,16 @@ export function httpCollabTransport(): CollabTransport {
 }
 
 /** Bind before allocating document ids; a collision gets one fresh identity. */
-export async function bindBrowserActor(baseUrl: string, sessionId: string, actorId: string, fetchFn: FetchLike = fetch): Promise<string> {
+export async function bindBrowserActor(baseUrl: string, sessionId: string, actorId: string, fetchFn?: FetchLike): Promise<string> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const response = await requestFetch(fetchFn)(`${baseUrl}/api/sessions/${encodeURIComponent(sessionId)}/actors`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actorId }),
-    })
-    if (response.ok) return actorId
-    const body = await response.clone().json().catch(() => null) as { error?: string } | null
-    if (attempt === 0 && response.status === 409 && body?.error === 'actor-principal-mismatch') {
+    const result = await bindCollabSessionActor(baseUrl, sessionId, actorId, fetchFn)
+    if (result.ok) return actorId
+    if (attempt === 0 && result.mismatch) {
       actorId = uuidv4()
       try { safeStorage()?.setItem(COLLAB_ACTOR_ID_KEY, actorId) } catch { /* Session-only identity. */ }
       continue
     }
-    throw await requestFailure(response)
+    throw result.failure
   }
   throw new Error('Actor binding refused')
 }

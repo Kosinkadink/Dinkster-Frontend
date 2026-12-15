@@ -7,7 +7,7 @@ import {
   ProductField, ProductList, ProductListRow, ProductNotice, ProductPageLoad, ProductPageRefreshProblem, ProductPanel,
   ProductProjectSection, ProductSwitch, ProductTable, ProductTextInput, ProductToast,
 } from '@dinkster/ui'
-import { fetchRequest, requestFailure } from '@dinkster/client'
+import { RequestFailure, requestSupervisorJson, sendSupervisorMutation } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { SandboxRemediation, sandboxRemediationCommands } from '../SandboxRemediation.js'
@@ -57,9 +57,7 @@ export function InstallationSandbox(props: {
   const query = () => new URLSearchParams({ root: props.root, engine: props.engine })
 
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetchRequest(`/supervisor/installations/${path}`, { ...init, cache: 'no-store' })
-    if (!response.ok) throw await requestFailure(response)
-    return response.json()
+    return requestSupervisorJson<T>(`installations/${path}`, init)
   }
   const readReadiness = retainedPageRead(fetch, JSON.stringify(['installation-sandbox', props.root, props.engine, Boolean(props.onRestart)]), async () => {
     return request<Readiness>(`sandbox/readiness?${new URLSearchParams({ root: props.root })}`)
@@ -231,12 +229,11 @@ function InternetAddresses(props: {
   const [error, setError] = createSignal<string>()
   const [fieldError, setFieldError] = createSignal<string>()
   let addressInput!: HTMLInputElement
-  const path = `/supervisor/installations/packs/internet?${new URLSearchParams({ root: props.root, engine: props.engine, pack: props.pack })}`
+  const subpath = `installations/packs/internet?${new URLSearchParams({ root: props.root, engine: props.engine, pack: props.pack })}`
+  const path = `/supervisor/${subpath}`
   const read = retainedPageRead(fetch, path, async () => {
     try {
-      const response = await fetchRequest(path, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response)
-      return (await response.json() as { internetAddresses: readonly Address[] }).internetAddresses
+      return (await requestSupervisorJson<{ internetAddresses: readonly Address[] }>(subpath)).internetAddresses
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.sandbox.addressReadFailed'))
     }
@@ -249,19 +246,18 @@ function InternetAddresses(props: {
     setError(undefined)
     setFieldError(undefined)
     try {
-      const response = await fetchRequest('/supervisor/installations/packs/internet', {
+      await sendSupervisorMutation('installations/packs/internet', {
         method, headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ root: props.root, engine: props.engine, pack: props.pack, address: value }),
       })
-      if (!response.ok) {
-        const failure = await requestFailure(response)
-        if (method === 'POST' && response.status === 400) { setFieldError(failureMessage(failure)); return }
-        throw failure
-      }
       if (method === 'POST') setAddress('')
       props.onSaved()
     } catch (failure) {
-      setError(failureMessage(failure))
+      if (method === 'POST' && failure instanceof RequestFailure && failure.status === 400) {
+        setFieldError(failureMessage(failure))
+      } else {
+        setError(failureMessage(failure))
+      }
     } finally {
       invalidatePageReads(fetch)
       await page.load(read)

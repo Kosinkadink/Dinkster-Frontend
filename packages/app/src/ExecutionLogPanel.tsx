@@ -11,7 +11,7 @@ import FolderOpen from 'lucide-solid/icons/folder-open'
 import LocateFixed from 'lucide-solid/icons/locate-fixed'
 import { activeLocale, formatDate, formatNumber, type RuntimeErrorDetail } from '@dinkster/core'
 import type { ExecutionLogEntry, ExecutionState } from '@dinkster/client'
-import { ProductButton as SharedProductButton, ProductLogRow, ProductProgress, ProductScrollbar } from '@dinkster/ui'
+import { VirtualSpacer, createVirtualWindow, ProductButton as SharedProductButton, ProductLogRow, ProductProgress, ProductScrollbar } from '@dinkster/ui'
 import { LogCopyButton, LogTimestamp } from './ActivityLog.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
@@ -156,6 +156,14 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
 
   // Tail follow: pinned to the newest row unless the user scrolls up.
   let list: HTMLDivElement | undefined
+  const [listEl, setListEl] = createSignal<HTMLDivElement>()
+  const logWindow = createVirtualWindow({
+    count: () => visibleRows().length,
+    scrollElement: listEl,
+    rowHeight: 28,
+    overscanRows: 12,
+    threshold: 120,
+  })
   const [followsTail, setFollowsTail] = createSignal(true)
   let lastScrollHeight = 0
   let lastClientHeight = 0
@@ -323,7 +331,10 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
       <div
         class="execution-log-list dinkster-log-feed"
         data-testid="execution-log-list"
-        ref={list}
+        ref={(el) => {
+          list = el
+          setListEl(el)
+        }}
         role="log"
         aria-label={message('executionLog.aria.records')}
         aria-live="polite"
@@ -344,7 +355,10 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
             when={visibleRows().length > 0}
             fallback={<ProductEmptyState class="execution-log-empty" testId="execution-log-empty" title={message('executionLog.empty.noRecords')} />}
           >
-            <Index each={visibleRows()}>
+            <Show when={logWindow().active}>
+              <VirtualSpacer space={logWindow().topSpace} />
+            </Show>
+            <Index each={visibleRows().slice(logWindow().start, logWindow().end)}>
               {(row) => (
                 <ProductLogRow
                   testId="execution-log-row"
@@ -390,6 +404,9 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                 </ProductLogRow>
               )}
             </Index>
+            <Show when={logWindow().active}>
+              <VirtualSpacer space={logWindow().bottomSpace} />
+            </Show>
           </Show>
         </Show>
       </div>

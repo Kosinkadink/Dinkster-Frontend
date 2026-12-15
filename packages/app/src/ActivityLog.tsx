@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { activeLocale, formatDate } from '@dinkster/core'
-import { copyText, ProductCopyButton, ProductLogRow, ProductScrollbar } from '@dinkster/ui'
+import { VirtualSpacer, copyText, createVirtualWindow, ProductCopyButton, ProductLogRow, ProductScrollbar } from '@dinkster/ui'
 import { ArrowDownToLine, CircleX } from 'lucide-solid'
 import type { AppLogEntry } from './app-state.js'
 import { useAppMessage } from './locale.js'
@@ -60,6 +60,14 @@ export function ActivityLog(props: ActivityLogProps) {
         : (locale(), formatDate(timestamp, { dateStyle: 'medium' }))
   }
   let list: HTMLDivElement | undefined
+  const [listEl, setListEl] = createSignal<HTMLDivElement>()
+  const logWindow = createVirtualWindow({
+    count: () => entries().length,
+    scrollElement: listEl,
+    rowHeight: 28,
+    overscanRows: 12,
+    threshold: 120,
+  })
   const [followsTail, setFollowsTail] = createSignal(true)
   let lastScrollHeight = 0
   let lastClientHeight = 0
@@ -123,7 +131,10 @@ export function ActivityLog(props: ActivityLogProps) {
       <div
         class="activity-log-list dinkster-log-feed"
         data-testid="activity-log-list"
-        ref={list}
+        ref={(el) => {
+          list = el
+          setListEl(el)
+        }}
         role="log"
         aria-label={message('activityLog.aria.events')}
         aria-live="polite"
@@ -136,8 +147,13 @@ export function ActivityLog(props: ActivityLogProps) {
           when={entries().length > 0}
           fallback={<ProductEmptyState class="activity-log-empty" testId="activity-log-empty" title={message('activityLog.empty.title')} />}
         >
-          <For each={entries()}>
-            {(entry, index) => (<>
+          <Show when={logWindow().active}>
+            <VirtualSpacer space={logWindow().topSpace} />
+          </Show>
+          <For each={entries().slice(logWindow().start, logWindow().end)}>
+            {(entry, offset) => {
+              const index = () => logWindow().start + offset()
+              return (<>
               <Show when={index() === 0 || dayKey(entries()[index() - 1]!.timestamp) !== dayKey(entry.timestamp)}>
                 <div class="log-day">{dayLabel(entry.timestamp)}</div>
               </Show>
@@ -146,9 +162,12 @@ export function ActivityLog(props: ActivityLogProps) {
                 source={entry.source}
                 {...(entry.severity === 'info' ? {} : { severity: { level: entry.severity === 'warn' ? 'warning' as const : 'error' as const, label: message(`executionLog.level.${entry.severity === 'warn' ? 'warning' : 'error'}`) } })}
               >{entry.message}</ProductLogRow>
-            </>
-            )}
+            </>)
+            }}
           </For>
+          <Show when={logWindow().active}>
+            <VirtualSpacer space={logWindow().bottomSpace} />
+          </Show>
         </Show>
       </div>
       <ProductScrollbar />

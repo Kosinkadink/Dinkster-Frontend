@@ -9,7 +9,7 @@ import {
   ProductSwitch,
   createPageLoad, retainedPageRead,
 } from '@dinkster/ui'
-import { fetchRequest, requestFailure } from '@dinkster/client'
+import { requestSupervisorJson } from '@dinkster/client'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
 import type { createInstallationJobs, DevelopmentSource, InstallationRefusal } from './InstallationRestore.js'
@@ -51,9 +51,11 @@ function SourceFields(props: {
         if (sourceKind !== 'git' || !location) return undefined
         await new Promise<void>((resolve) => setTimeout(resolve, 250))
         controller.signal.throwIfAborted()
-        const response = await fetchRequest(`/supervisor/installations/git-refs?${new URLSearchParams({ address: location })}`, { cache: 'no-store', signal: controller.signal })
-        if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
-        const result = await response.json() as { branches: string[]; tags: string[]; defaultBranch: string | null; refusal: unknown }
+        const result = await requestSupervisorJson<{ branches: string[]; tags: string[]; defaultBranch: string | null; refusal: unknown }>(
+          `installations/git-refs?${new URLSearchParams({ address: location })}`,
+          { signal: controller.signal },
+          { logDetail: true },
+        )
         controller.signal.throwIfAborted()
         if (result.refusal) throw new Error(message('installations.development.refsFailed'))
         return { refs: [...new Set([...result.branches, ...result.tags])], defaultBranch: result.defaultBranch }

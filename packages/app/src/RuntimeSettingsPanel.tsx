@@ -5,6 +5,7 @@ import Plus from 'lucide-solid/icons/plus'
 import Check from 'lucide-solid/icons/check'
 import { createPageLoad, retainedPageRead, retainedPageValue, invalidatePageReads, ProductPageLoad, ProductPageRefreshProblem, ProductIcon, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton } from '@dinkster/ui'
 import {
+  createSerialMutation,
   type DinksterConnection,
   type RuntimeSettingSection,
   type RuntimeSettings,
@@ -58,7 +59,7 @@ function EngineSettingRows(props: {
   const [argumentsDraft, setArgumentsDraft] = createSignal<readonly ComfyArgRow[]>([])
   const [loggersDraft, setLoggersDraft] = createSignal<readonly LoggingRow[]>([])
   let live = true
-  let writes = Promise.resolve()
+  const mutation = createSerialMutation()
   let revision = 0
   let stored = props.section
   onCleanup(() => { live = false })
@@ -75,7 +76,7 @@ function EngineSettingRows(props: {
     setSaving(true)
     setValue(() => next)
     let saved = false
-    writes = writes.then(async () => {
+    await mutation.run(async () => {
       if (!live) return
       try {
         stored = clear
@@ -94,7 +95,6 @@ function EngineSettingRows(props: {
         if (live && submitted === revision) setSaving(false)
       }
     })
-    await writes
     finishSave()
     return saved
   }

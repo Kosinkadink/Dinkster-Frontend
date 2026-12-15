@@ -4,7 +4,7 @@ import {
   type ExtensionEvent, type ExtensionHostOptions, type FrontendPrivilege, type PackActivationApi, type PackManifest, type PackJsonObject,
 } from '@dinkster/core'
 import { createTextWidgetEditorExtensionRegistry, createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors, type TextWidgetEditorExtension } from '@dinkster/widgets'
-import { fetchRequest, type FetchLike } from '@dinkster/client'
+import { fetchExtensionRouteText, verifyImmutableExtensionModule, type FetchLike } from '@dinkster/client'
 import { registerCoreWidgetEditors } from './editors/widget-editors.js'
 import { HostUiContributionRegistry } from './host-ui.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry } from './settings.js'
@@ -28,15 +28,7 @@ export type FrontendModuleLoader = (module: EffectiveFrontendModule, baseUrl: st
 export const loadFrontendModule: FrontendModuleLoader = async (module, baseUrl, signal) => {
   const url = new URL(`${baseUrl}${module.moduleUrl}`, location.href)
   if (url.origin !== location.origin || url.search || url.hash || url.username || url.password) throw new Error('extension module must be same-origin')
-  const response = await fetchRequest(url.href, { signal, redirect: 'error', credentials: 'same-origin' })
-  if (!response.ok || !/^(?:text|application)\/javascript(?:;|$)/i.test(response.headers.get('content-type') ?? '') ||
-    !response.headers.get('cache-control')?.split(',').some((part) => part.trim() === 'immutable')) {
-    throw new Error(`extension module '${module.id}' is not an immutable JavaScript asset`)
-  }
-  const bytes = await response.arrayBuffer()
-  const hash = await crypto.subtle.digest('SHA-256', bytes)
-  const digest = `sha256:${Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('')}`
-  if (digest !== module.moduleDigest) throw new Error(`extension module '${module.id}' digest mismatch`)
+  await verifyImmutableExtensionModule(module.id, url.href, module.moduleDigest, signal)
   signal.throwIfAborted()
   return import(/* @vite-ignore */ url.href)
 }
@@ -68,7 +60,7 @@ export class ExtensionWorld {
     readonly digest: string,
     private readonly target: ExtensionHostOptions<TextWidgetEditorExtension>,
     private readonly report: (diagnostic: Diagnostic) => void = () => {},
-    private readonly fetchFn: FetchLike = fetchRequest,
+    private readonly fetchFn?: FetchLike,
   ) {
     registerCoreWidgets(widgetRegistrationDoors(this.widgets))
     registerCoreWidgetEditors(this.widgets)
@@ -224,14 +216,15 @@ export class ExtensionWorld {
                 requireApp()
                 const url = new URL(`${baseUrl}/api/extensions/${pack.id}/routes/${route.id}`, location.href)
                 if (url.origin !== location.origin || url.username || url.password || url.hash || url.search) throw new Error('extension route must be same-origin')
-                const response = await this.fetchFn(url.href, {
-                  method: route.method, signal, redirect: 'error', credentials: 'same-origin',
-                  headers: { 'If-Match': this.digest, ...(route.method === 'POST' ? { 'Content-Type': 'application/json' } : {}) },
-                  ...(route.method === 'POST' ? { body: JSON.stringify(input) } : {}),
+                const text = await fetchExtensionRouteText({
+                  routeId: id,
+                  urlHref: url.href,
+                  method: route.method,
+                  snapshotDigest: this.digest,
+                  body: input,
+                  signal,
+                  fetchFn: this.fetchFn,
                 })
-                if (!response.ok || response.headers.get('X-Dinkster-Extension-Snapshot') !== this.digest ||
-                  !/^application\/json(?:;|$)/i.test(response.headers.get('Content-Type') ?? '')) throw new Error(`route '${id}' returned an unpaired response`)
-                const text = await response.text()
                 requireApp()
                 if (new TextEncoder().encode(text).byteLength > 65536) throw new Error(`route '${id}' response is too large`)
                 const value: unknown = JSON.parse(text)

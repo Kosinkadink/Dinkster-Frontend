@@ -29,7 +29,7 @@ import {
   useProductStrings,
 } from '@dinkster/ui'
 import { activeLocale, formatByteSize } from '@dinkster/core'
-import { fetchRequest, requestFailure } from '@dinkster/client'
+import { controlSupervisorEngine, requestSupervisorJson, sendSupervisorMutation } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
 import { useSignal } from '../solid-adapter.js'
 import { SetupForm, type SetupStatus } from '../SetupForm.js'
@@ -68,9 +68,11 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
   const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-usage', props.root]), async () => {
     const root = props.root
     try {
-      const response = await fetchRequest(`/supervisor/installations/usage?${new URLSearchParams({ root })}`, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
-      return await response.json() as { readonly projects: number | null }
+      return await requestSupervisorJson<{ readonly projects: number | null }>(
+        `installations/usage?${new URLSearchParams({ root })}`,
+        undefined,
+        { logDetail: true },
+      )
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.usageFailed'), message('request.access.usage'))
     }
@@ -106,9 +108,9 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   const page = createPageLoad<InstallationHistory>()
   const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-history', props.root]), async () => {
     try {
-      const response = await fetchRequest(`/supervisor/installations/history?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response)
-      return await response.json() as InstallationHistory
+      return await requestSupervisorJson<InstallationHistory>(
+        `installations/history?${new URLSearchParams({ root: props.root })}`,
+      )
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.history.readFailed'))
     }
@@ -155,10 +157,15 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   const openFolder = async () => {
     setOpeningFolder(true)
     try {
-      const response = await fetchRequest('/supervisor/installations/folder', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: props.root }),
-      })
-      if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
+      await sendSupervisorMutation(
+        'installations/folder',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ root: props.root }),
+        },
+        { logDetail: true },
+      )
       setFolderError(undefined)
     } catch {
       setFolderError(message('installations.folderFailed'))
@@ -168,27 +175,27 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   }
   const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-facts', props.root]), async () => {
     try {
-      const response = await fetchRequest(`/supervisor/installations/facts?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response)
-      return await response.json() as InstallationFacts
+      return await requestSupervisorJson<InstallationFacts>(
+        `installations/facts?${new URLSearchParams({ root: props.root })}`,
+      )
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.factsReadFailed'))
     }
   }))
   const readSpace = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-space', props.root]), async () => {
     try {
-      const response = await fetchRequest(`/supervisor/installations/space?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
-      return await response.json() as InstallationSpace
+      return await requestSupervisorJson<InstallationSpace>(
+        `installations/space?${new URLSearchParams({ root: props.root })}`,
+        undefined,
+        { logDetail: true },
+      )
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.sizeFailed'), message('request.access.installationSize'))
     }
   }))
   const loadUpdate = () => {
     void update.load(async () => {
-      const response = await fetchRequest(`/supervisor/installations/update?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response)
-      return await response.json()
+      return await requestSupervisorJson(`installations/update?${new URLSearchParams({ root: props.root })}`)
     })
   }
   const refresh = () => {
@@ -343,8 +350,7 @@ export function InstallationsView(props: {
     setEngineChanging(true)
     setEngineError(undefined)
     try {
-      const response = await fetchRequest(`/supervisor/engine/${operation}`, { method: 'POST', cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
+      await controlSupervisorEngine(operation)
       setNotification({ message: message(`installations.${operation}.completed`) })
     } catch {
       setEngineError(message(`installations.${operation}.failed`))
@@ -462,10 +468,9 @@ export function InstallationsView(props: {
         onDismiss={() => setRemoving(undefined)} />}</Show>
       <Show when={renaming()} keyed>{(target) => <RenameDialog title={message('installations.rename.title')} name={target.name}
         onDismiss={() => setRenaming(undefined)} onSave={async (name) => {
-          const response = await fetchRequest('/supervisor/installations/name', {
+          await sendSupervisorMutation('installations/name', {
             method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: target.root, name }),
           })
-          if (!response.ok) throw await requestFailure(response)
           invalidatePageReads(source().readIdentity?.().owner ?? source())
           await refresh()
         }} />}</Show>

@@ -1,7 +1,7 @@
 {
   "ceilings": {
     "nodeIdLiteral": 0,
-    "widgetTypeComparison": 72
+    "widgetTypeComparison": 71
   },
   "slack": {
     "nodeIdLiteral": 0,
@@ -10,32 +10,32 @@
   "sites": [
     {
       "kind": "widgetTypeComparison",
-      "path": "packages/app/src/app-state.ts",
-      "line": 1081,
+      "path": "packages/app/src/app-state-navigation.ts",
+      "line": 195,
       "column": 11,
       "symbol": "widgetType:COMBO",
       "issue": 122
     },
     {
       "kind": "widgetTypeComparison",
-      "path": "packages/app/src/app-state.ts",
-      "line": 1115,
+      "path": "packages/app/src/app-state-navigation.ts",
+      "line": 276,
+      "column": 7,
+      "symbol": "widgetType:COMBO",
+      "issue": 122
+    },
+    {
+      "kind": "widgetTypeComparison",
+      "path": "packages/app/src/app-state-navigation.ts",
+      "line": 423,
       "column": 9,
       "symbol": "widgetType:COMBO",
       "issue": 122
     },
     {
       "kind": "widgetTypeComparison",
-      "path": "packages/app/src/app-state.ts",
-      "line": 1213,
-      "column": 9,
-      "symbol": "widgetType:COMBO",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/app-state.ts",
-      "line": 1225,
+      "path": "packages/app/src/app-state-navigation.ts",
+      "line": 452,
       "column": 10,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -43,23 +43,23 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/app-state.ts",
-      "line": 7188,
-      "column": 13,
+      "line": 8493,
+      "column": 15,
       "symbol": "widgetType:BOOLEAN",
       "issue": 122
     },
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/app-state.ts",
-      "line": 7457,
-      "column": 34,
+      "line": 8947,
+      "column": 7,
       "symbol": "widgetType:STRING",
       "issue": 122
     },
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/app-state.ts",
-      "line": 9844,
+      "line": 13364,
       "column": 13,
       "symbol": "widgetType:ASSET",
       "issue": 122
@@ -75,7 +75,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/AppView.tsx",
-      "line": 334,
+      "line": 335,
       "column": 10,
       "symbol": "widgetType:BOOLEAN",
       "issue": 122
@@ -83,7 +83,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/AppView.tsx",
-      "line": 338,
+      "line": 339,
       "column": 10,
       "symbol": "widgetType:LIST",
       "issue": 511
@@ -91,7 +91,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/AppView.tsx",
-      "line": 393,
+      "line": 394,
       "column": 18,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -99,7 +99,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/AppView.tsx",
-      "line": 393,
+      "line": 394,
       "column": 49,
       "symbol": "widgetType:FLOAT",
       "issue": 122
@@ -107,7 +107,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/AppView.tsx",
-      "line": 395,
+      "line": 396,
       "column": 20,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -115,7 +115,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/AppView.tsx",
-      "line": 395,
+      "line": 396,
       "column": 82,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -123,7 +123,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/AppView.tsx",
-      "line": 397,
+      "line": 398,
       "column": 46,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -131,7 +131,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/AppView.tsx",
-      "line": 410,
+      "line": 411,
       "column": 18,
       "symbol": "widgetType:COLOR",
       "issue": 122
@@ -139,31 +139,31 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/AppView.tsx",
-      "line": 414,
+      "line": 415,
       "column": 18,
       "symbol": "widgetType:MULTI_COMBO",
       "issue": 1740
     },
     {
       "kind": "widgetTypeComparison",
-      "path": "packages/app/src/CanvasHost.tsx",
-      "line": 535,
-      "column": 7,
+      "path": "packages/app/src/canvas-host-helpers.tsx",
+      "line": 404,
+      "column": 5,
       "symbol": "widgetType:ASSET",
       "issue": 122
     },
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 2787,
-      "column": 76,
+      "line": 1325,
+      "column": 5,
       "symbol": "widgetType:ASSET",
       "issue": 122
     },
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 8612,
+      "line": 12617,
       "column": 11,
       "symbol": "widgetType:COMPOSITOR",
       "issue": 1112
@@ -171,7 +171,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 8662,
+      "line": 12703,
       "column": 11,
       "symbol": "widgetType:BOOLEAN",
       "issue": 122
@@ -179,39 +179,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 9131,
-      "column": 63,
-      "symbol": "widgetType:ASSET",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/editors/AssetWidgetEditor.tsx",
-      "line": 105,
-      "column": 3,
-      "symbol": "widgetType:ASSET",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/editors/AssetWidgetEditor.tsx",
-      "line": 239,
-      "column": 21,
-      "symbol": "widgetType:ASSET",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/editors/AssetWidgetEditor.tsx",
-      "line": 442,
-      "column": 22,
-      "symbol": "widgetType:ASSET",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/editors/AssetWidgetEditor.tsx",
-      "line": 470,
+      "line": 13648,
       "column": 9,
       "symbol": "widgetType:ASSET",
       "issue": 122
@@ -219,7 +187,39 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/editors/AssetWidgetEditor.tsx",
-      "line": 545,
+      "line": 106,
+      "column": 3,
+      "symbol": "widgetType:ASSET",
+      "issue": 122
+    },
+    {
+      "kind": "widgetTypeComparison",
+      "path": "packages/app/src/editors/AssetWidgetEditor.tsx",
+      "line": 242,
+      "column": 21,
+      "symbol": "widgetType:ASSET",
+      "issue": 122
+    },
+    {
+      "kind": "widgetTypeComparison",
+      "path": "packages/app/src/editors/AssetWidgetEditor.tsx",
+      "line": 445,
+      "column": 22,
+      "symbol": "widgetType:ASSET",
+      "issue": 122
+    },
+    {
+      "kind": "widgetTypeComparison",
+      "path": "packages/app/src/editors/AssetWidgetEditor.tsx",
+      "line": 473,
+      "column": 9,
+      "symbol": "widgetType:ASSET",
+      "issue": 122
+    },
+    {
+      "kind": "widgetTypeComparison",
+      "path": "packages/app/src/editors/AssetWidgetEditor.tsx",
+      "line": 548,
       "column": 9,
       "symbol": "widgetType:ASSET",
       "issue": 122
@@ -251,7 +251,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/editors/ScalarWidgetEditor.tsx",
-      "line": 101,
+      "line": 103,
       "column": 16,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -267,7 +267,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/node-previews.ts",
-      "line": 226,
+      "line": 231,
       "column": 9,
       "symbol": "widgetType:ASSET",
       "issue": 122
@@ -331,7 +331,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/widget-editor-anchor.ts",
-      "line": 76,
+      "line": 77,
       "column": 7,
       "symbol": "widgetType:ASSET",
       "issue": 122
@@ -339,7 +339,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/canvas/src/interaction.ts",
-      "line": 4392,
+      "line": 4643,
       "column": 12,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -347,7 +347,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/canvas/src/registry-painter.ts",
-      "line": 293,
+      "line": 308,
       "column": 22,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -355,7 +355,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/canvas/src/registry-painter.ts",
-      "line": 293,
+      "line": 308,
       "column": 55,
       "symbol": "widgetType:FLOAT",
       "issue": 122
@@ -363,23 +363,15 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/canvas/src/registry-painter.ts",
-      "line": 377,
+      "line": 390,
       "column": 52,
       "symbol": "widgetType:COMBO",
       "issue": 122
     },
     {
       "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/registry-painter.ts",
-      "line": 383,
-      "column": 57,
-      "symbol": "widgetType:ASSET",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
       "path": "packages/canvas/src/renderer.ts",
-      "line": 6437,
+      "line": 6761,
       "column": 22,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -387,7 +379,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/canvas/src/renderer.ts",
-      "line": 6437,
+      "line": 6761,
       "column": 55,
       "symbol": "widgetType:FLOAT",
       "issue": 122
@@ -395,7 +387,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/canvas/src/renderer.ts",
-      "line": 7053,
+      "line": 7363,
       "column": 22,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -403,7 +395,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/canvas/src/renderer.ts",
-      "line": 7053,
+      "line": 7363,
       "column": 55,
       "symbol": "widgetType:FLOAT",
       "issue": 122
@@ -411,7 +403,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/canvas/src/renderer.ts",
-      "line": 7355,
+      "line": 7670,
       "column": 20,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -419,7 +411,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/canvas/src/renderer.ts",
-      "line": 7355,
+      "line": 7670,
       "column": 53,
       "symbol": "widgetType:FLOAT",
       "issue": 122
@@ -427,7 +419,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/actions/runner.ts",
-      "line": 648,
+      "line": 711,
       "column": 9,
       "symbol": "widgetType:SAVE_TARGET",
       "issue": 1261
@@ -435,7 +427,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/format/import-litegraph.ts",
-      "line": 268,
+      "line": 348,
       "column": 20,
       "symbol": "widgetType:FLOAT",
       "issue": 122
@@ -443,7 +435,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/format/import-litegraph.ts",
-      "line": 269,
+      "line": 349,
       "column": 7,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -451,7 +443,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/format/import-litegraph.ts",
-      "line": 624,
+      "line": 704,
       "column": 5,
       "symbol": "widgetType:STRING",
       "issue": 511
@@ -467,7 +459,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/dinkster-wire.ts",
-      "line": 1391,
+      "line": 1424,
       "column": 50,
       "symbol": "widgetType:ASSET",
       "issue": 122
@@ -475,7 +467,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/model.ts",
-      "line": 404,
+      "line": 411,
       "column": 7,
       "symbol": "widgetType:FLOAT",
       "issue": 507
@@ -483,7 +475,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/model.ts",
-      "line": 421,
+      "line": 428,
       "column": 7,
       "symbol": "widgetType:STRING",
       "issue": 122
@@ -491,7 +483,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/model.ts",
-      "line": 1463,
+      "line": 1479,
       "column": 3,
       "symbol": "widgetType:COMBO",
       "issue": 122
@@ -499,7 +491,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/model.ts",
-      "line": 1466,
+      "line": 1482,
       "column": 3,
       "symbol": "widgetType:ASSET",
       "issue": 122
@@ -507,7 +499,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/model.ts",
-      "line": 1485,
+      "line": 1501,
       "column": 3,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -515,7 +507,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/model.ts",
-      "line": 1485,
+      "line": 1501,
       "column": 35,
       "symbol": "widgetType:FLOAT",
       "issue": 122
@@ -531,7 +523,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/numeric-step.ts",
-      "line": 336,
+      "line": 350,
       "column": 7,
       "symbol": "widgetType:FLOAT",
       "issue": 122
@@ -539,7 +531,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/numeric-step.ts",
-      "line": 341,
+      "line": 358,
       "column": 7,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -547,7 +539,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/numeric-step.ts",
-      "line": 342,
+      "line": 359,
       "column": 7,
       "symbol": "widgetType:INT",
       "issue": 122
@@ -555,7 +547,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/numeric-step.ts",
-      "line": 343,
+      "line": 360,
       "column": 7,
       "symbol": "widgetType:COMBO",
       "issue": 122
@@ -563,7 +555,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/numeric-step.ts",
-      "line": 346,
+      "line": 363,
       "column": 7,
       "symbol": "widgetType:MULTI_COMBO",
       "issue": 122
@@ -588,73 +580,73 @@
   "nodeIdExceptions": [
     {
       "kind": "nodeIdLiteral",
-      "path": "packages/app/src/app-state.ts",
-      "line": 854,
-      "column": 45,
+      "path": "packages/app/src/app-state-workspace-events.ts",
+      "line": 756,
+      "column": 15,
       "symbol": "dinkster.utilities.primitive_float",
       "issue": 813
     },
     {
       "kind": "nodeIdLiteral",
-      "path": "packages/app/src/app-state.ts",
-      "line": 864,
-      "column": 38,
+      "path": "packages/app/src/app-state-workspace-events.ts",
+      "line": 785,
+      "column": 15,
       "symbol": "dinkster.utilities.math_expression",
       "issue": 813
     },
     {
       "kind": "nodeIdLiteral",
-      "path": "packages/app/src/app-state.ts",
-      "line": 866,
-      "column": 38,
+      "path": "packages/app/src/app-state-workspace-events.ts",
+      "line": 791,
+      "column": 15,
       "symbol": "dinkster.utilities.primitive_int",
       "issue": 813
     },
     {
       "kind": "nodeIdLiteral",
-      "path": "packages/app/src/app-state.ts",
-      "line": 867,
-      "column": 38,
+      "path": "packages/app/src/app-state-workspace-events.ts",
+      "line": 796,
+      "column": 15,
       "symbol": "dinkster.utilities.primitive_int",
       "issue": 813
     },
     {
       "kind": "nodeIdLiteral",
-      "path": "packages/app/src/app-state.ts",
-      "line": 884,
-      "column": 38,
+      "path": "packages/app/src/app-state-workspace-events.ts",
+      "line": 841,
+      "column": 15,
       "symbol": "dinkster.utilities.primitive_float",
       "issue": 813
     },
     {
       "kind": "nodeIdLiteral",
-      "path": "packages/app/src/app-state.ts",
-      "line": 885,
-      "column": 38,
+      "path": "packages/app/src/app-state-workspace-events.ts",
+      "line": 846,
+      "column": 15,
       "symbol": "dinkster.utilities.primitive_boolean",
       "issue": 813
     },
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 4142,
-      "column": 23,
+      "line": 3472,
+      "column": 31,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
     },
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 7735,
-      "column": 27,
+      "line": 10721,
+      "column": 29,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
     },
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 7749,
-      "column": 27,
+      "line": 10771,
+      "column": 29,
       "symbol": "dinkster.image.pick_from_batch",
       "issue": 2054
     },
@@ -677,7 +669,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/problem-display.ts",
-      "line": 844,
+      "line": 1265,
       "column": 7,
       "symbol": "dinkster.models.checkpoint_loader",
       "issue": 1964
@@ -685,7 +677,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/problem-display.ts",
-      "line": 846,
+      "line": 1267,
       "column": 7,
       "symbol": "dinkster.models.diffusers_loader",
       "issue": 1964
@@ -693,7 +685,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/problem-display.ts",
-      "line": 848,
+      "line": 1269,
       "column": 7,
       "symbol": "dinkster.3d.preview3_d",
       "issue": 1964
@@ -701,7 +693,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/problem-display.ts",
-      "line": 850,
+      "line": 1271,
       "column": 7,
       "symbol": "dinkster.sampling.perp_neg",
       "issue": 1964
@@ -709,7 +701,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/problem-display.ts",
-      "line": 852,
+      "line": 1273,
       "column": 7,
       "symbol": "dinkster.conditioning.control_net_apply",
       "issue": 1964
@@ -717,7 +709,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/problem-display.ts",
-      "line": 854,
+      "line": 1275,
       "column": 7,
       "symbol": "dinkster.wan.wan_block_swap",
       "issue": 1964

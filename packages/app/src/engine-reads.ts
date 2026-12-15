@@ -2,8 +2,7 @@ import { asConnectionId, type DinksterNodesPayload } from "@dinkster/core";
 import {
   buildDinksterRegistry,
   DinksterConnection,
-  fetchRequest,
-  requestFailure,
+  fetchProvisionalNodesPayload,
   type LibraryProject,
   type ModelSettingsState,
   type MountDescriptor,
@@ -131,36 +130,27 @@ export function engineProvisionalNodesRead(
           version: registry.epoch,
         };
       }
-      const query =
-        project === undefined ? "" : `?${new URLSearchParams({ project })}`;
-      let response: Response;
-      try {
-        response = await fetchRequest(
-          `${baseUrl}/api/nodes/provisional${query}`,
-          {
-            ...(Object.keys(context.ifNoneMatchHeaders).length > 0
-              ? { headers: context.ifNoneMatchHeaders }
-              : {}),
-          },
-        );
-      } catch (error) {
-        if (options?.swallowErrors) return { kind: "fresh", value: null };
-        throw error;
-      }
-      if (response.status === 404) {
+      const outcome = await fetchProvisionalNodesPayload(baseUrl, {
+        project,
+        ifNoneMatch: context.etag,
+        swallowErrors: options?.swallowErrors,
+      });
+      if (outcome.kind === "absent") {
         return { kind: "fresh", value: null };
       }
-      if (response.status === 304 && context.previousValue !== undefined) {
+      if (
+        outcome.kind === "not-modified" &&
+        context.previousValue !== undefined
+      ) {
         return {
           kind: "not-modified",
-          etag: response.headers.get("etag") ?? context.etag,
+          etag: outcome.etag ?? context.etag,
         };
       }
-      if (!response.ok) {
-        if (options?.swallowErrors) return { kind: "fresh", value: null };
-        throw await requestFailure(response);
+      if (outcome.kind === "not-modified") {
+        return { kind: "fresh", value: null };
       }
-      const etag = response.headers.get("etag") ?? undefined;
+      const etag = outcome.etag;
       if (
         etag !== undefined &&
         context.etag === etag &&
@@ -186,17 +176,7 @@ export function engineProvisionalNodesRead(
           }
         }
       }
-      let raw: unknown;
-      try {
-        raw = await response.json();
-      } catch (error) {
-        if (options?.swallowErrors) return { kind: "fresh", value: null };
-        throw error;
-      }
-      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-        return { kind: "fresh", value: null };
-      }
-      const payload = raw as DinksterNodesPayload;
+      const payload = outcome.payload;
       const registry = buildDinksterRegistry(
         asConnectionId("provisional-nodes"),
         payload,

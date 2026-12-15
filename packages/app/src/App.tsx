@@ -64,7 +64,7 @@ import type {
   ExecutionStatus,
   LibraryProject,
 } from "@dinkster/client";
-import { fetchRequest, RequestFailure } from "@dinkster/client";
+import { fetchMediaBlob, RequestFailure } from "@dinkster/client";
 import {
   ProjectImportDialog,
   type ProjectImportKind,
@@ -7103,9 +7103,7 @@ async function openSavedFile(url: string, mediaType: string): Promise<void> {
   if (tab === null) return;
   tab.opener = null;
   try {
-    const response = await fetchRequest(url);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const blob = new Blob([await response.arrayBuffer()], { type: mediaType });
+    const { blob } = await fetchMediaBlob(url, { mediaType });
     const objectUrl = URL.createObjectURL(blob);
     tab.location.href = objectUrl;
     // The tab plays from the object URL, so it is released only once the tab closes.

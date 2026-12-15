@@ -3640,3 +3640,4 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-dock-tabs-example[data-drag] .panel-tab-drop-slot { width: calc(var(--dinkster-space-32) * 2); }
 .dinkster-dock-tabs-example .product-tabpanel { padding: var(--dinkster-space-12); color: var(--dinkster-text-secondary); }
 .dinkster-dock-tabs-example-title { margin: 0; font-size: var(--dinkster-type-body-size); font-weight: var(--dinkster-weight-bold); }
+.dinkster-virtual-spacer[data-grid-span='all'] { grid-column: 1 / -1; }

@@ -25,14 +25,16 @@ import {
   type Accessor,
   type JSX,
 } from "solid-js";
-import { asConnectionId, DINKSTER_SCHEMA_WIRE_VERSION } from "@dinkster/core";
+import { DINKSTER_SCHEMA_WIRE_VERSION } from "@dinkster/core";
 import {
-  DinksterConnection,
-  fetchRequest,
+  probeNoCorsOrigin,
+  recordProjectOpened,
+  selectSupervisorEngine,
   RequestFailure,
   requestFailure,
   requestFailureReason,
 } from "@dinkster/client";
+import { sharedShellSession, type ShellSession } from "./shell-session.js";
 import { activeProjectId, clearProjectBrowserState } from "./projects.js";
 import { ProductToast } from "@dinkster/ui";
 import {
@@ -83,6 +85,7 @@ export interface ProjectOpening {
 }
 
 export interface ShellNavigation {
+  readonly session?: ShellSession;
   readonly recovery?: HomeRecovery;
   readonly view: Accessor<ShellView>;
   readonly opening: Accessor<ProjectOpening | undefined>;
@@ -133,31 +136,12 @@ const nameOf = (installation: ShellInstallation): string =>
 const detailOf = (error: unknown): string => requestFailureReason(error) ?? "";
 /** Records that a project opened; a failure never touches the open. Survives leaving the page. */
 const recordOpened = (projectId: string): void => {
-  // Keepalive beacon outlives page unload and must not report an engine failure.
-  void fetch(`/api/projects/${encodeURIComponent(projectId)}/opened`, {
-    method: "POST",
-    keepalive: true,
-  }).catch(() => undefined);
+  recordProjectOpened(projectId);
 };
-
-async function postJson(
-  path: string,
-  body: unknown,
-): Promise<HomeStatus & { message?: string; error?: string }> {
-  const response = await fetchRequest(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) throw await requestFailure(response);
-  return (await response.json()) as HomeStatus & {
-    message?: string;
-    error?: string;
-  };
-}
 
 export function Shell(props: {
   readonly home: HomeStatus;
+  readonly session?: ShellSession;
   readonly page: ProjectsPageComponent;
   readonly mountEditor: MountEditor;
   readonly initialProject?: {
@@ -170,6 +154,7 @@ export function Shell(props: {
   readonly navigate?: (url: string) => void;
 }): JSX.Element {
   const message = useAppMessage();
+  const session = props.session ?? sharedShellSession();
   const loadedInstallation =
     props.home.installationFrontend !== undefined &&
     new URL(props.home.installationFrontend).origin === location.origin
@@ -183,10 +168,12 @@ export function Shell(props: {
   const registerEngine = async (
     installation: ProjectInstallation,
     wanted = () => true,
-  ): Promise<Awaited<ReturnType<typeof postJson>>> => {
+  ): Promise<HomeStatus & { message?: string; error?: string }> => {
     if (!registrationDenied) {
       try {
-        return await postJson("/supervisor/engine", installation);
+        return await selectSupervisorEngine<
+          HomeStatus & { message?: string; error?: string }
+        >(installation);
       } catch (error) {
         if (
           !(error instanceof RequestFailure) ||
@@ -517,13 +504,8 @@ export function Shell(props: {
           status?.state === "ready" &&
           status.installationFrontend !== undefined
         ) {
-          // Opaque no-cors probe answers with status 0, which fetchRequest treats as a failure.
-          const answered = await fetch(status.installationFrontend + "/", {
-            mode: "no-cors",
-            cache: "no-store",
-          }).then(
-            () => true,
-            () => false,
+          const answered = await probeNoCorsOrigin(
+            status.installationFrontend + "/",
           );
           if (answered) break;
         }
@@ -575,13 +557,10 @@ export function Shell(props: {
       }
       if (starting && initialProjectName === undefined) {
         // Home serves the library now; during engine startup it may refuse project reads.
-        const connection = new DinksterConnection({
-          id: asConnectionId("project-opening"),
-          baseUrl: "",
-          clientId: "project-opening",
-        });
         initialProjectName = (
-          await recovery.read(() => engineProjectRead(connection, projectId)())
+          await recovery.read(() =>
+            engineProjectRead(session.connection, projectId)(),
+          )
         ).name;
         if (run !== attempt) return;
       }
@@ -774,6 +753,7 @@ export function Shell(props: {
   };
 
   const navigation: ShellNavigation = {
+    session,
     recovery,
     view,
     opening,

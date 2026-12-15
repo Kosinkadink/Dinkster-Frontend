@@ -8,7 +8,11 @@ import {
   type JSX,
 } from 'solid-js'
 import Folder from 'lucide-solid/icons/folder'
-import { fetchRequest, requestFailure } from '@dinkster/client'
+import {
+  createSupervisorFolder,
+  fetchSupervisorFolderListing,
+  fetchSupervisorFolderPlaces,
+} from '@dinkster/client'
 import {
   createPageLoad,
   retainedPageRead,
@@ -75,12 +79,10 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
           : false
         request.signal.throwIfAborted()
         if (native) return { native: true, places: [] }
-        const response = await fetchRequest(
-          `${base.replace(/\/$/, '')}/supervisor/folders/places`,
-          { cache: 'no-store', signal: request.signal },
-        )
-        if (!response.ok) throw await requestFailure(response)
-        const body = (await response.json()) as FolderPlaces
+        const body = await fetchSupervisorFolderPlaces<FolderPlaces>({
+          baseUrl: base,
+          signal: request.signal,
+        })
         request.signal.throwIfAborted()
         return {
           native: false,
@@ -107,32 +109,19 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
   const source: ProductFolderSource = {
     readIdentity: identity,
     async open(path, nearest, signal) {
-      const query = new URLSearchParams({
-        path,
-        ...(nearest ? { nearest: 'true' } : {}),
-      })
-      const response = await fetchRequest(
-        `${backendUrl().replace(/\/$/, '')}/supervisor/folders?${query}`,
-        { cache: 'no-store', signal: signal ?? null },
+      const outcome = await fetchSupervisorFolderListing<ProductFolderListing>(
+        { path, nearest },
+        { baseUrl: backendUrl(), signal: signal ?? null },
       )
-      if (!response.ok)
+      if (!outcome.ok)
         throw new ProductFolderError(
-          response.status === 404 ? 'not-found' : 'cannot-open',
+          outcome.status === 404 ? 'not-found' : 'cannot-open',
         )
-      return (await response.json()) as ProductFolderListing
+      return outcome.listing
     },
     async create(parent, name) {
       const base = backendUrl()
-      const response = await fetchRequest(
-        `${base.replace(/\/$/, '')}/supervisor/folders/create`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ parent, name }),
-        },
-      )
-      if (!response.ok) throw new Error('Could not make the folder.')
-      const created = (await response.json()) as { readonly path: string }
+      const created = await createSupervisorFolder(parent, name, { baseUrl: base })
       if (base !== backendUrl()) throw new Error('Folder connection changed.')
       return source.open(created.path, false)
     },

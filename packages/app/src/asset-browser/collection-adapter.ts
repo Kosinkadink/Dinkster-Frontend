@@ -10,7 +10,7 @@
  */
 
 import { formatByteSize, type CollectionEntry, type CollectionSource } from '@dinkster/core'
-import { fetchRequest } from '@dinkster/client'
+import { fetchMediaBlob } from '@dinkster/client'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
 import { committableAssetRef, isBrowserPreviewable, isCompatible } from './helpers.js'
 import { isModel3dMime } from '../model3d-mime.js'
@@ -56,9 +56,12 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
     // instead of a URL.
     ...(assetUrl !== undefined && item.digest !== undefined && isBrowserPreviewable(item)
       ? { thumbKey: JSON.stringify([project, assetUrl(item.digest), item.mediaType]), thumbRender: async (signal?: AbortSignal) => {
-          const response = await fetchRequest(assetUrl(item.digest!), { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
-          if (!response.ok) throw new Error(`Asset preview request failed (${response.status})`)
-          const blob = new Blob([await response.blob()], { type: item.mediaType! })
+          const { blob } = await fetchMediaBlob(assetUrl(item.digest!), {
+            cache: 'no-store',
+            ...(signal === undefined ? {} : { signal }),
+            mediaType: item.mediaType!,
+            errorMessage: (status) => `Asset preview request failed (${status})`,
+          })
           if (signal?.aborted || activeProjectId() !== project) throw new Error('Asset preview changed during load')
           const url = URL.createObjectURL(blob)
           signal?.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true })
@@ -71,9 +74,13 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
               signal?.throwIfAborted()
               const viewer = await import('../model3d-viewer.js')
               signal?.throwIfAborted()
-              const response = await fetchRequest(assetUrl(item.digest!), { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
-              if (!response.ok) throw new Error(`Asset preview request failed (${response.status})`)
-              const url = URL.createObjectURL(new Blob([await response.blob()], { type: item.mediaType! }))
+              const { blob } = await fetchMediaBlob(assetUrl(item.digest!), {
+                cache: 'no-store',
+                ...(signal === undefined ? {} : { signal }),
+                mediaType: item.mediaType!,
+                errorMessage: (status) => `Asset preview request failed (${status})`,
+              })
+              const url = URL.createObjectURL(blob)
               try {
                 if (signal?.aborted || activeProjectId() !== project) throw new Error('Asset preview changed during load')
                 return await viewer.renderModel3dPosterUrl(url, item.mediaType!)

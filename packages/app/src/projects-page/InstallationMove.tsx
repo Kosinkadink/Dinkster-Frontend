@@ -1,7 +1,7 @@
 import { createEffect, createSignal, createUniqueId, onCleanup, Show } from 'solid-js'
 import FolderInput from 'lucide-solid/icons/folder-input'
 import { formatByteSize } from '@dinkster/core'
-import { fetchRequest, requestFailure } from '@dinkster/client'
+import { requestSupervisorJson } from '@dinkster/client'
 import {
   ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductInlineProblem, ProductPanel,
   ProductPath, ProductPathInput, ProductProjectSection,
@@ -39,9 +39,9 @@ export function InstallationMove(props: {
     if (sizePending()) return
     setSizePending(true)
     try {
-      const response = await fetchRequest(`/supervisor/installations/space?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response)
-      const result = await response.json()
+      const result = await requestSupervisorJson<{ space?: { allocatedBytes?: unknown } }>(
+        `installations/space?${new URLSearchParams({ root: props.root })}`,
+      )
       if (!disposed) {
         setSize(typeof result.space?.allocatedBytes === 'number' ? result.space.allocatedBytes : null)
         setSizeStatus('ready')
@@ -69,11 +69,10 @@ export function InstallationMove(props: {
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const response = await fetchRequest(`/supervisor/installations/space?${new URLSearchParams({ destination: value })}`, {
-          cache: 'no-store', signal: controller.signal,
-        })
-        if (!response.ok) throw await requestFailure(response)
-        const result = await response.json()
+        const result = await requestSupervisorJson<{ freeBytes?: unknown }>(
+          `installations/space?${new URLSearchParams({ destination: value })}`,
+          { signal: controller.signal },
+        )
         if (!controller.signal.aborted) {
           setFree(typeof result.freeBytes === 'number' ? result.freeBytes : null)
           setFreeStatus('ready')

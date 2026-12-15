@@ -42,7 +42,7 @@ import { activeProjectId } from "./projects.js";
 import { WorkflowPicture } from "./projects-page/workflow-picture.js";
 import { useSignal } from "./solid-adapter.js";
 import { RemoteTemplateCatalog } from "./template-catalog.js";
-import { workflowModelOccurrences } from "./workflow-asset-locations.js";
+import { sharedWorkflowSummaryWorker } from "./workflow-summary-worker.js";
 import { pageLoadFailure } from "./request-failure.js";
 import { watchStoreTargetKey } from "./data-invalidation.js";
 import { engineModelSettingsRead } from "./engine-reads.js";
@@ -414,28 +414,34 @@ export function TemplatesPage(props: {
     bodies.set(entry, body);
     return body;
   };
-  createEffect(() => {
-    const all = entries();
+  let catalogGeneration = 0;
+  const ensureTemplateDocument = (id: string): void => {
     const owner = backend();
-    let live = true;
-    onCleanup(() => {
-      live = false;
-    });
+    if (!owner || !available() || documents().has(id)) return;
+    const entry = entries().find((item) => item.id === id);
+    if (!entry) return;
+    const gen = catalogGeneration;
+    void templateDocument(entry, owner)
+      .then((document) => {
+        if (live && gen === catalogGeneration && document) {
+          setDocuments((previous) =>
+            previous.get(entry.id) === document
+              ? previous
+              : new Map([...previous, [entry.id, document]]),
+          );
+        }
+      })
+      .catch(() => {
+        /* An unavailable workflow keeps its picture area empty. */
+      });
+  };
+  createEffect(() => {
+    entries();
+    backend();
+    available();
+    catalogGeneration += 1;
     bodies.clear();
     setDocuments(new Map());
-    if (!owner || !available()) return;
-    for (const entry of all) {
-      void templateDocument(entry, owner)
-        .then((document) => {
-          if (live && document)
-            setDocuments(
-              (previous) => new Map([...previous, [entry.id, document]]),
-            );
-        })
-        .catch(() => {
-          /* An unavailable workflow keeps its picture area empty. */
-        });
-    }
   });
   const modelRequirements = async (
     entry: CollectionEntry,
@@ -445,20 +451,12 @@ export function TemplatesPage(props: {
     if (!registry) return [];
     const document = await templateDocument(entry, owner);
     if (!document) throw new Error("Template unavailable");
-    return [
-      ...new Map(
-        workflowModelOccurrences(
-          document,
-          registry.resolve,
-          lookupAnswersOf(owner.lookups),
-        )
-          .filter((model) => model.valid)
-          .map(({ name, kind, asset }) => [
-            JSON.stringify([name, kind, asset?.digest]),
-            { name, kind, ...(asset === undefined ? {} : { asset }) },
-          ]),
-      ).values(),
-    ];
+    return sharedWorkflowSummaryWorker().summarizeModels(
+      document,
+      registry.resolve,
+      lookupAnswersOf(owner.lookups),
+      { digest: ref(entry).template.digest },
+    );
   };
   const downloadingNames = createMemo(() => {
     const owner = backend();
@@ -515,6 +513,9 @@ export function TemplatesPage(props: {
           })),
   });
   const drawing = (entry: ProductTemplateEntry) => {
+    createEffect(() => {
+      ensureTemplateDocument(entry.id);
+    });
     return (
       <Show when={documents().get(entry.id)} keyed>
         {(document) => (
