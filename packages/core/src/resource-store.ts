@@ -17,6 +17,8 @@ export interface PageReadKey {
 export type PageRead<T> = (() => Promise<T>) & {
   readonly retained?: PageReadKey
   readonly versioned?: true
+  /** A mounted page load reads again when this key is invalidated. */
+  readonly live?: true
   readonly cacheable?: (value: T) => boolean
   readonly complete?: (value: T) => boolean
 }
@@ -354,6 +356,7 @@ export class ResourceStore {
       readonly clearVersion?: boolean
       readonly keepInFlight?: boolean
       readonly notify?: boolean
+      readonly retainOnFailure?: boolean
     },
   ): void {
     const values = this.retained.get(owner)
@@ -381,6 +384,7 @@ export class ResourceStore {
       } else {
         entry.valid = false
         if (options?.clearVersion) delete entry.version
+        if (options?.retainOnFailure && entry.answer !== undefined) entry.retainOnFailure = true
       }
       invalidatedKeys.push(key)
     }
@@ -512,6 +516,7 @@ export const invalidateStoreKeys = (
     readonly clearVersion?: boolean
     readonly keepInFlight?: boolean
     readonly notify?: boolean
+    readonly retainOnFailure?: boolean
   },
 ): void => defaultResourceStore.invalidateKeys(owner, match, options)
 
