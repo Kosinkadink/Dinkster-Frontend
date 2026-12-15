@@ -1,6 +1,6 @@
 import { expect, test } from '../../e2e/shared-class-test.js'
 
-test('pages open once, share the workflow strip, and keep page data across selection', async ({
+test('pages open once, documents open again, and each keeps its data across selection', async ({
   page,
 }) => {
   await page.goto('/#page-tabs')
@@ -14,8 +14,13 @@ test('pages open once, share the workflow strip, and keep page data across selec
     .getByRole('button', { name: 'Open Templates', exact: true })
     .click()
   await expect(page.getByRole('tabpanel')).toContainText('Image templates')
-  await page.getByRole('button', { name: 'Open Board', exact: true }).click()
   await expect(tabs).toHaveCount(3)
+  await page.getByRole('button', { name: 'Open Board', exact: true }).click()
+  await expect(tabs).toHaveText(['Diner shot', 'Templates', 'Board', 'Board'])
+  await expect(page.getByRole('textbox', { name: 'Board note' })).toHaveValue(
+    'Frame 12',
+  )
+  await page.getByRole('tab', { name: 'Board, unsaved changes' }).click()
   await expect(page.getByRole('textbox', { name: 'Board note' })).toHaveValue(
     'Frame 43',
   )
@@ -25,7 +30,7 @@ test('pages open once, share the workflow strip, and keep page data across selec
   ).toBeDisabled()
   await expect(
     page.getByRole('tab', { name: 'Board', exact: true }),
-  ).toBeVisible()
+  ).toHaveCount(2)
 })
 
 test('a template or blank workflow replaces the page in the same active position', async ({

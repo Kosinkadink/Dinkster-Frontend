@@ -934,6 +934,7 @@ export function App(props: {
   const tabs = useSignal(app.tabs);
   const shellTabs = useSignal(app.pages.changed);
   onMount(() => {
+    if (managedContext().kind === "primary") app.pages.restoreDocuments();
     void restoreViewerTabs(app.pages, (backendUrl) => async (digest) => {
       const backend = app.backends
         .get()
@@ -1434,7 +1435,7 @@ export function App(props: {
         );
   const isDirty = (tab: AppTab): boolean =>
     isPageTab(tab)
-      ? app.pages.descriptor(tab.pageId)?.dirty?.() === true
+      ? tab.document?.dirty?.() === true
       : dirtyTabs().has(tab.id);
   createEffect(() => {
     const pending = pendingClose();
@@ -3793,10 +3794,9 @@ export function App(props: {
       icon: LayoutTemplate,
       enabled: () => {
         backendsTick();
-        const page = shellTabs().find(
-          (tab) => isPageTab(tab) && tab.pageId === "templates",
-        );
-        return page && isPageTab(page)
+        shellTabs();
+        const page = app.pages.opened("templates");
+        return page
           ? backends().some(
               (backend) =>
                 backend.id === page.parameters &&
