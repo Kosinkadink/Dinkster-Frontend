@@ -537,6 +537,21 @@ describe('buildParamRows', () => {
     }
   })
 
+  it('shows an editor that writes separate parts as the value its widget kind puts together', () => {
+    const range = schemaOf('Range', [
+      input('low', { type: { kind: 'concrete', name: 'INT' }, widget: { widgetType: 'INT', options: {}, default: 1 } }),
+      input('high', { type: { kind: 'concrete', name: 'INT' }, widget: { widgetType: 'INT', options: {}, default: 9 } }),
+      { kind: 'editor', id: 'range', widget: { widgetType: 'pack.range', options: {}, writes: { from: 'low', to: 'high' } } },
+    ])
+    const document: WorkflowDocument = { ...doc({}), graphs: { g0: { id: asGraphDefId('g0'), name: 'g', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+      nodes: { r: { id: asNodeId('r'), type: 'Range', values: { low: 4 } } } } },
+      ext: { 'dinkster.exposed': [{ graphId: 'g0', nodeId: 'r', inputId: 'range' }] } }
+    const widgets = { kind: (type: string) => type === 'pack.range'
+      ? { fromParts: (parts: Readonly<Record<string, Json | undefined>>) => `${String(parts['from'])}..${String(parts['to'])}` }
+      : undefined } as unknown as Pick<WidgetRegistry, 'kind'>
+    expect(live(buildParamRows(document, () => range, undefined, undefined, false, widgets)[0]!).value).toBe('4..9')
+  })
+
   it('omits a hidden compatibility input while preserving its stored exposure', () => {
     const document = doc({
       values: { provider: 'vision.depth.v2' },

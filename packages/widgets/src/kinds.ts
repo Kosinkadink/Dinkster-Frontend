@@ -24,6 +24,7 @@ import type {
   ProjectDefaultTarget,
 } from '@dinkster/core'
 import { isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetDisplayValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
+import { saveTargetFromParts } from './save-target.js'
 
 // ---------------------------------------------------------------------------
 // Kind helpers
@@ -219,6 +220,7 @@ export const saveTargetKind: WidgetKind<SaveTarget | ProjectDefaultTarget | null
   defaultValue: (spec) => isSaveTarget(spec.default) || isProjectDefaultTarget(spec.default) ? { ...spec.default } : null,
   validate: () => [],
   defaultView: () => 'core.saveTarget',
+  fromParts: saveTargetFromParts,
 }
 
 export type BoundingBox = { x: number; y: number; width: number; height: number }
