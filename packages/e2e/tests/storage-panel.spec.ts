@@ -79,7 +79,14 @@ test('Storage shows engine file and byte reading progress on model folders and m
       window.storageReads = (window.storageReads ?? 0) + 1
       return { mounts, outputMount: 'renders', mountChangesAllowed: true }
     }
-    backend.connection.fetchMountLocations = async () => ({ mounts: [...mounts, { id: 'archive', path: '/home/kosin/comfy-vibe-station/lanes/retained-projects/source-footage/from-last-month/archive', mode: 'read', state: 'ready', entryCount: 37, folderSize: { status: 'available', files: 37, bytes: 4096, folder: 'archive' } }], importMount: 'input' })
+    // A mount on the unused model folder's own folder, whose reading advances on every read.
+    let pairedReads = 0
+    const paired = () => {
+      pairedReads += 1
+      return { id: 'shared-folder', path: unused.path, mode: 'read' as const, state: 'scanning',
+        scanProgress: { filesDone: pairedReads, filesTotal: 50, bytesDone: pairedReads * 1024 ** 2, bytesTotal: 50 * 1024 ** 2, elapsedSeconds: pairedReads } }
+    }
+    backend.connection.fetchMountLocations = async () => ({ mounts: [...mounts, paired(), { id: 'archive', path: '/home/kosin/comfy-vibe-station/lanes/retained-projects/source-footage/from-last-month/archive', mode: 'read', state: 'ready', entryCount: 37, folderSize: { status: 'available', files: 37, bytes: 4096, folder: 'archive' } }], importMount: 'input' })
     backend.connection.fetchModelSettings = async () => ({ settings: { version: 1, locations: [location, unused], downloadLocation: null },
       locations: [{ ...location, enabled: true, active: true, mounts: mounts.filter((row) => row.source === 'shared-models').map((row) => row.id) }, { ...unused, enabled: false, active: true, mounts: [] }], revision: 'reading-fixture', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
   })
@@ -112,6 +119,15 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await expect(pathDialog).not.toBeVisible()
   await expect(pathDisclosure).toBeFocused()
   await panel.screenshot({ path: testInfo.outputPath('storage-unused-open-dark.png') })
+  // The row's reading moves on in place under its open menu.
+  const shared = unused.locator('[data-model-location="shared"]')
+  const sharedRead = async () => Number((await shared.textContent())?.match(/Reading, (\d+) of 50/)?.[1] ?? 0)
+  await shared.getByRole('button', { name: 'Actions for shared', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Edit model folder', exact: true })).toBeVisible()
+  const sharedBefore = await sharedRead()
+  await expect.poll(sharedRead).toBeGreaterThan(sharedBefore)
+  await expect(page.getByRole('menuitem', { name: 'Edit model folder', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
   await unused.locator('summary').click()
   const model = panel.locator('[data-model-location="ComfyUI"]')
   const toggle = model.locator('button[aria-expanded]').first()
