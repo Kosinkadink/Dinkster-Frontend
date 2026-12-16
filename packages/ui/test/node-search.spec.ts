@@ -145,7 +145,7 @@ test('recent entries, categories, type menus and installation actions stay on th
     'Gradient Imagedev / image', 'Image Statsdev / image',
   ])
   await before.getByRole('button', { name: 'Category', exact: true }).click()
-  await before.getByRole('menuitemcheckbox', { name: 'Notes (1)', exact: true }).click()
+  await before.getByRole('menuitemradio', { name: 'Notes (1)', exact: true }).click()
   await expect(before.getByRole('listbox').getByRole('option')).toHaveText(['Number to Textdev / image'])
   await before.getByRole('button', { name: 'Remove category: Notes', exact: true }).click()
   await expect(before.getByRole('group', { name: 'Recent', exact: true })).toBeVisible()

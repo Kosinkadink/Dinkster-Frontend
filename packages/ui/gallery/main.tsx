@@ -572,13 +572,13 @@ function Gallery() {
                   items={[
                     {
                       label: 'Image',
-                      checked: true,
+                      selected: true,
                       onSelect: () => setActivity('Image selected'),
                     },
                     {
                       label: 'Image file',
                       description: 'An image stored in a file.',
-                      checked: false,
+                      selected: false,
                       onSelect: () => setActivity('Image file selected'),
                     },
                     {
@@ -630,13 +630,13 @@ function Gallery() {
                       {
                         label: 'Recommended build',
                         description: 'Matches the detected graphics card.',
-                        checked: true,
+                        selected: true,
                         onSelect: () => complete('Recommended build selected'),
                       },
                       {
                         label: 'Alternative build',
                         description: 'Use an earlier runtime for this driver.',
-                        checked: false,
+                        selected: false,
                         onSelect: () => complete('Alternative build selected'),
                       },
                     ]}
@@ -1180,14 +1180,14 @@ function Gallery() {
                     {
                       label: 'Recommended build',
                       description: 'Matches the detected graphics card.',
-                      checked: true,
+                      selected: true,
                       onSelect: () => setActivity('Recommended build selected'),
                     },
                     {
                       label: 'Alternative build',
                       description:
                         'Use this build when your driver requires an earlier runtime.',
-                      checked: false,
+                      selected: false,
                       onSelect: () => setActivity('Alternative build selected'),
                     },
                     {
@@ -3110,7 +3110,7 @@ function Gallery() {
                     fill="quiet"
                     items={['Any type', 'Image', 'String'].map((type) => ({
                       label: type,
-                      checked: type === quietType(),
+                      selected: type === quietType(),
                       onSelect: () => setQuietType(type),
                     }))}
                   />

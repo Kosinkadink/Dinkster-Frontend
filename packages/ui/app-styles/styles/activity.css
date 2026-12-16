@@ -230,17 +230,6 @@
   pointer-events: none;
 }
 
-/* On the all-tabs trigger the badge overlays the icon's corner, carrying
-   the aggregate attention of the clipped tabs. */
-.dock-zone-overflow > .shell-panel-header-action { position: relative; }
-.dock-zone-overflow > .shell-panel-header-action .panel-indicator {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  margin-left: 0;
-  pointer-events: none;
-}
-
 .visually-hidden {
   position: absolute;
   width: 1px;

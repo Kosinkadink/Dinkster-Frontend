@@ -34,7 +34,7 @@ const colorProperty =
   /^(?:color|background(?:-color)?|(?:border|outline)(?:-(?:top|right|bottom|left|block|inline|start|end|color|width|style))*|fill|stroke|(?:box|text)-shadow|accent-color|caret-color|text-decoration-color)$/u
 // Navigation and exclusive choices are selections, not independent toggles.
 const pressedSelections = new Set([
-  ".sidebar-button[aria-pressed='true']",
+  ":is(.left-sidebar, .left-sidebar .sidebar-toggle-group) > .dinkster-button[aria-pressed='true']",
   ".dinkster-editor-preview[data-page='projects'] .dinkster-editor-preview-rail .dinkster-button[data-icon-only][aria-pressed='true']",
   ".dinkster-canvas-side-mode[aria-pressed='true']",
   ".dinkster-problem-group .dinkster-button[aria-pressed='true']",

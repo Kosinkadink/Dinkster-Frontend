@@ -141,9 +141,9 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
         filters={<>{typeMenu('Inputs')}{typeMenu('Outputs')}
           <ProductMenu fill="quiet" align="end" label="Category" filter={{ label: 'Filter categories', placeholder: 'Find a category' }}
             items={[
-              { label: 'All categories', checked: category() === undefined, onSelect: () => { setCategory(undefined); setCurrent(undefined) } },
+              { label: 'All categories', selected: category() === undefined, onSelect: () => { setCategory(undefined); setCurrent(undefined) } },
               ...[...new Set(ENTRIES.map((item) => item.category))].sort().map((name) => ({
-                label: `${name} (${ENTRIES.filter((item) => item.category === name).length})`, checked: category() === name,
+                label: `${name} (${ENTRIES.filter((item) => item.category === name).length})`, selected: category() === name,
                 onSelect: () => { setCategory(name); setCurrent(undefined); searchInput.focus({ preventScroll: true }) },
               })),
             ]} />

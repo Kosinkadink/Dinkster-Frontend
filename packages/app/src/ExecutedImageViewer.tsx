@@ -868,9 +868,9 @@ export function ViewerBody(props: ViewerResults & {
           )}</Show>
           <Show when={current() !== undefined && kind() === 'picture'}>
             <ProductMenu label={message('viewer.zoom')} labelContent={zoomLabel()} align="end" items={[
-              { label: message('viewer.zoom.fit'), checked: zoom() === 'fit', onSelect: resetView },
+              { label: message('viewer.zoom.fit'), selected: zoom() === 'fit', onSelect: resetView },
               ...ZOOM_STEPS.map((value) => ({
-                label: `${value * 100}%`, checked: zoom() === value,
+                label: `${value * 100}%`, selected: zoom() === value,
                 onSelect: () => batch(() => { setZoom(value); setPan({ x: 0, y: 0 }) }),
               })),
             ]} />

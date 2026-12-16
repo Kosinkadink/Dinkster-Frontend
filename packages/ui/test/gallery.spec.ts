@@ -1742,12 +1742,12 @@ test("opt-in menus filter labels and keep keyboard editing, enabled selection an
     });
     await input.fill("iMaGe");
     await expect(active()).toHaveAccessibleName("Image");
-    await expect(menu.getByRole("menuitemcheckbox")).toHaveCount(2);
+    await expect(menu.getByRole("menuitemradio")).toHaveCount(2);
     await expect(
-      menu.getByRole("menuitemcheckbox", { name: "Image", exact: true }),
+      menu.getByRole("menuitemradio", { name: "Image", exact: true }),
     ).toBeChecked();
     await expect(
-      menu.getByRole("menuitemcheckbox", { name: "Image file", exact: true }),
+      menu.getByRole("menuitemradio", { name: "Image file", exact: true }),
     ).toHaveAccessibleDescription("An image stored in a file.");
     await expect(
       menu.getByRole("menuitem", { name: "Image sequence" }),
@@ -1931,11 +1931,11 @@ test("described menu choices keep separate accessible descriptions, checks and o
           ),
       );
       await trigger.click();
-      const selected = page.getByRole("menuitemcheckbox", {
+      const selected = page.getByRole("menuitemradio", {
         name: "Recommended build",
         exact: true,
       });
-      const alternative = page.getByRole("menuitemcheckbox", {
+      const alternative = page.getByRole("menuitemradio", {
         name: "Alternative build",
         exact: true,
       });
@@ -2417,7 +2417,7 @@ test("quiet text menus keep shared focus, checked selection and dismissal withou
     );
     await expect(page).toHaveScreenshot(`quiet-menu-${theme}-hover.png`);
     await trigger.click();
-    const any = section.getByRole("menuitemcheckbox", {
+    const any = section.getByRole("menuitemradio", {
       name: "Any type",
       exact: true,
     });
@@ -2459,7 +2459,7 @@ test("quiet text menus keep shared focus, checked selection and dismissal withou
     await expect(trigger).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await trigger.click();
     await expect(
-      section.getByRole("menuitemcheckbox", { name: "Image", exact: true }),
+      section.getByRole("menuitemradio", { name: "Image", exact: true }),
     ).toBeChecked();
     await trigger.hover();
     await page.mouse.down();
@@ -2500,7 +2500,7 @@ test("menu end alignment preserves the trigger edge and viewport containment", a
     await end.click();
     const menu = page.getByRole("menu", { name: "End actions", exact: true });
     await expect(
-      menu.getByRole("menuitemcheckbox", {
+      menu.getByRole("menuitemradio", {
         name: "Recommended build",
         exact: true,
       }),
@@ -2521,7 +2521,7 @@ test("menu end alignment preserves the trigger edge and viewport containment", a
     });
     await page.keyboard.press("ArrowDown");
     await expect(
-      menu.getByRole("menuitemcheckbox", {
+      menu.getByRole("menuitemradio", {
         name: "Alternative build",
         exact: true,
       }),

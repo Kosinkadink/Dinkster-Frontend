@@ -1,17 +1,11 @@
 {
   "issue": 382,
   "ceilings": {
-    "rawControl": 4,
+    "rawControl": 1,
     "inlineStyle": 0,
     "cssLiteral": 0
   },
   "entries": [
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/ShellChrome.tsx",
-      "count": 3,
-      "issue": 382
-    },
     {
       "kind": "rawControl",
       "path": "packages/app/src/WorkflowTabs.tsx",
