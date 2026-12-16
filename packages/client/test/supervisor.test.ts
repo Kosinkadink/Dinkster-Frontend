@@ -77,11 +77,11 @@ describe('restartSupervisorEngine', () => {
     expect(result).toEqual({ ok: false, error: 'More than one installation exists and none is the default.' })
   })
 
-  it('maps the 409 restart-unavailable body to ok: false', async () => {
+  it('does not display a refusal code when its message is missing', async () => {
     const result = await restartSupervisorEngine('http://test', async () =>
       jsonResponse(409, { error: 'restart-unavailable' }),
     )
-    expect(result).toEqual({ ok: false, error: 'restart-unavailable' })
+    expect(result).toEqual({ ok: false, error: 'The engine could not be restarted.' })
   })
 
   it('maps transport failure to ok: false', async () => {
