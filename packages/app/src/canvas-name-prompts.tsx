@@ -281,7 +281,7 @@ export function createCanvasNamePrompts(host: CanvasNamePromptsHost) {
             x={p.x}
             y={p.y}
             testid="boundary-prompt"
-            placeholder={`${p.itemId} (empty resets)`}
+            placeholder={message("canvas.boundaryNamePlaceholder", { id: p.itemId })}
             initial={p.initial}
             onCommit={boundaryPromptCommit}
             onCancel={() => setBoundaryPrompt(undefined)}

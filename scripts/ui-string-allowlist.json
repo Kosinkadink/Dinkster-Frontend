@@ -2,8 +2,6 @@
   "packages/app/src/app-state-workspace-events.ts": 1,
   "packages/app/src/app-state.ts": 1,
   "packages/app/src/App.tsx": 1,
-  "packages/app/src/canvas-name-prompts.tsx": 1,
-  "packages/app/src/CanvasHost.tsx": 10,
   "packages/app/src/CollectionPanel.tsx": 1,
   "packages/app/src/collections.ts": 18,
   "packages/app/src/projects-page/ProjectsPage.tsx": 1,
