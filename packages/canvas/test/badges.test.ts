@@ -11,6 +11,7 @@ import {
   documentResolver,
   loadDocument,
   type WorkflowDocument,
+  builtInWidgetLooks,
 } from '@dinkster/core'
 import { historicalSchemas as schemas } from './historical-schemas.js'
 import { BYPASSED_BADGE, DEPRECATED_BADGE, ERROR_BADGE, executionErrorBadge, hitTestBadge, layoutNodeBadges, nodeBadgeBounds, LOG_INFO_BADGE, MUTED_BADGE, SUBGRAPH_BADGE, subgraphBadge, type BadgeMap, type NodeBadge } from '../src/badges.js'
@@ -24,7 +25,7 @@ const coreRoot = join(dirname(fileURLToPath(import.meta.url)), '../../core')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(coreRoot, rel), 'utf8'))
 
 const measure: TextMeasurer = (text) => text.length * 6
-const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+const widgetMeasure: WidgetMeasure = Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks })
 
 function sceneOf(workflow: string, graphId = 'g0'): Scene {
   const doc = loadDocument(readJson(`fixtures/workflows/${workflow}.json`)).document as WorkflowDocument

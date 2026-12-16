@@ -19,6 +19,7 @@ import {
   type OutputSpec,
   type TypeExpr,
   type WorkflowDocument,
+  builtInWidgetLooks,
 } from '@dinkster/core'
 import type { TextMeasurer, WidgetMeasure } from '../src/layout.js'
 import { buildScene, nodeStatesForGraph, type Scene } from '../src/scene.js'
@@ -152,7 +153,7 @@ const docOf = (graphs: Record<string, GraphSpec>): WorkflowDocument => {
 }
 
 const measure: TextMeasurer = (text) => text.length * 6
-const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+const widgetMeasure: WidgetMeasure = Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks })
 
 const sceneOf = (doc: WorkflowDocument, graphId = 'g0'): Scene =>
   buildScene({

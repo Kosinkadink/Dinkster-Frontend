@@ -9658,10 +9658,8 @@ export class AppState {
                   ...(query.args as Parameters<typeof measures.widgetMeasure>),
                 );
               case "representations":
-                return measures.widgetMeasure.representations?.(
-                  ...(query.args as Parameters<
-                    NonNullable<typeof measures.widgetMeasure.representations>
-                  >),
+                return measures.widgetMeasure.representations(
+                  ...(query.args as Parameters<typeof measures.widgetMeasure.representations>),
                 );
               case "unavailable":
                 return measures.widgetMeasure.unavailable?.(
@@ -13502,10 +13500,8 @@ export class AppState {
                   ...(query.args as Parameters<typeof measures.widgetMeasure>),
                 );
               case "representations":
-                return measures.widgetMeasure.representations?.(
-                  ...(query.args as Parameters<
-                    NonNullable<typeof measures.widgetMeasure.representations>
-                  >),
+                return measures.widgetMeasure.representations(
+                  ...(query.args as Parameters<typeof measures.widgetMeasure.representations>),
                 );
               case "unavailable":
                 return measures.widgetMeasure.unavailable?.(

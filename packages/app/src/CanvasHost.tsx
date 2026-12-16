@@ -2620,6 +2620,7 @@ export function CanvasHost(props: {
         owner.document.graphs[owner.graphId]!,
         reg ? documentResolver(owner.document, reg.resolve) : () => undefined,
         owner.document,
+        widgetLooksOf(props.app.widgetRegistryForTab(owner.tab)),
       );
       owner.plans.set(entry.schema, plan);
     }
@@ -9299,10 +9300,8 @@ export function CanvasHost(props: {
         if (method === "widgetMeasure")
           return widgetMeasure(...(args as Parameters<typeof widgetMeasure>));
         if (method === "representations")
-          return widgetMeasure.representations?.(
-            ...(args as Parameters<
-              NonNullable<WidgetMeasure["representations"]>
-            >),
+          return widgetMeasure.representations(
+            ...(args as Parameters<WidgetMeasure["representations"]>),
           );
         if (method === "unavailable")
           return widgetMeasure.unavailable?.(

@@ -42,8 +42,10 @@ import {
   stampEnvironment,
   type TypeExpr,
   type WorkflowDocument,
+  type WidgetSpec,
   boundaryOf,
   boundaryItems,
+  builtInWidgetLooks,
 } from '@dinkster/core'
 import { historicalSchemas as schemas } from './historical-schemas.js'
 import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, replacementInputType, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
@@ -62,8 +64,8 @@ const coreRoot = join(dirname(fileURLToPath(import.meta.url)), '../../core')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(coreRoot, rel), 'utf8'))
 
 const measure: TextMeasurer = (text) => text.length * 6
-const widgetMeasure: WidgetMeasure = (spec) =>
-  spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
+const widgetMeasure: WidgetMeasure = Object.assign((spec: WidgetSpec) =>
+  spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }, { representations: builtInWidgetLooks })
 
 it('starts picture-editor previews folded and preserves an explicitly opened preview after reload', () => {
   const kinds = ['trim', 'crop', 'webcam', 'audioRecord']
@@ -78,7 +80,7 @@ it('starts picture-editor previews folded and preserves an explicitly opened pre
     body: [{ kind: 'editor', id: 'edit', widget: { widgetType: type, options: { unfolded: true } } }],
   } as unknown as NodeSchema : undefined
   const scene = (document: WorkflowDocument) => buildScene({ document, graphId: 'g0', resolve,
-    tokens: defaultTokens, measure, widgetMeasure: (spec) => ({ viewId: `core.${spec.widgetType}`, rows: 1 }) })
+    tokens: defaultTokens, measure, widgetMeasure: Object.assign((spec: WidgetSpec) => ({ viewId: `core.${spec.widgetType}`, rows: 1 }), { representations: builtInWidgetLooks }) })
   expect(scene(document).nodes.map((node) => [node.id, node.previewFolded])).toEqual([
     ['trim', true], ['crop', true], ['webcam', true], ['audioRecord', undefined],
   ])
@@ -1206,7 +1208,7 @@ describe('buildScene', () => {
     })
     const session = createLocalSession(loaded.document!, coreCommandRegistry())
     const scene = () => buildScene({ document: session.doc, graphId: 'g0', resolve: (type) => type === 'Save' ? schema : source,
-      tokens: defaultTokens, measure, widgetMeasure: () => ({ viewId: 'core.saveTarget', rows: 1 }) })
+      tokens: defaultTokens, measure, widgetMeasure: Object.assign(() => ({ viewId: 'core.saveTarget', rows: 1 }), { representations: builtInWidgetLooks }) })
     const folded = scene()
     const pins = folded.nodes.find((node) => node.id === 'save')!.layout.pins
     expect(pins.map((pin) => pin.portId)).toEqual(['destination', 'filename'])
@@ -1312,10 +1314,10 @@ describe('buildScene', () => {
       } as WorkflowDocument
       const layoutFor = (doc: WorkflowDocument) => buildScene({
         document: doc, graphId: 'g0', resolve: () => schema, tokens: defaultTokens, measure,
-        widgetMeasure: (spec) => {
+        widgetMeasure: Object.assign((spec: WidgetSpec) => {
           const editor = editorViews.find(([type]) => type === spec.widgetType)
           return editor ? { viewId: editor[1], rows: editor[2] } : { viewId: 'core.number', rows: 1 }
-        },
+        }, { representations: builtInWidgetLooks }),
       }).nodes[0]!.layout
       const options = { nodeHeightFor: (doc: WorkflowDocument) => layoutFor(doc).minHeight }
       let receive: Parameters<Parameters<typeof connectSharedSession>[0]['onEvent']>[0] = () => {}
@@ -1534,7 +1536,7 @@ describe('buildScene', () => {
     const session = createLocalSession(document, coreCommandRegistry())
     let schema = parsed.schema!
     const scene = () => buildScene({ document: session.doc, graphId: 'g0', resolve: () => schema,
-      tokens: defaultTokens, measure, widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }) })
+      tokens: defaultTokens, measure, widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }) })
     const rows = () => scene().nodes[0]!.layout.rows.filter((row) => row.kind === 'widget')
     const start = rows()
     expect(start).toHaveLength(2)
@@ -1658,7 +1660,7 @@ describe('buildScene', () => {
     const promotedScene = (owner?: string) => buildScene({ document: promotedSession.doc,
       graphId: owner === undefined ? 'root' : 'body',
       resolve: documentResolver(promotedSession.doc, (type) => type === 'Read' ? parsed.schema : undefined),
-      tokens: defaultTokens, measure, widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+      tokens: defaultTokens, measure, widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
       ...(owner === undefined ? {} : { occurrence: {
         owner: { instancePath: [], node: asNodeId(owner) }, plannerAvailable: true,
       } }),
@@ -4223,7 +4225,7 @@ describe('an editor on the Inputs panel', () => {
       for (const [id, keys] of [['first', ['gold', 'red']], ['second', ['blue', 'gold']]] as const) {
         const path = [asNodeId(id), ...(depth === 1 ? [] : [asNodeId('detail')])]
         const scene = buildScene({ document, graphId: 'detail', resolve, tokens: defaultTokens, measure,
-          widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+          widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
           occurrence: { owner: { instancePath: path.slice(0, -1), node: path.at(-1)! }, plannerAvailable: true },
           occurrenceView: occurrenceDynamicView(document, resolve, path),
         })
@@ -4277,7 +4279,7 @@ describe('an editor on the Inputs panel', () => {
       for (const [node, category] of [['first', 'sd'], ['second', 'sdxl']] as const) {
         const path = [asNodeId(node), ...(depth === 1 ? [] : [asNodeId('detail')])]
         const scene = buildScene({ document, graphId: 'detail', resolve, tokens: defaultTokens, measure,
-          widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+          widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
           occurrence: { owner: { instancePath: path.slice(0, -1), node: path.at(-1)! }, plannerAvailable: true },
           occurrenceView: occurrenceDynamicView(document, resolve, path),
           lookupAnswers: (lookup, args) => ({ state: 'ready', answer: lookup === 'pack.loras'
@@ -4310,7 +4312,7 @@ describe('an editor on the Inputs panel', () => {
           spec: { options: { options: [node === 'first' ? 'pack.b' : 'pack.branchSeed'] } },
         })
         const cold = buildScene({ document, graphId: 'detail', resolve, tokens: defaultTokens, measure,
-          widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+          widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
           occurrence: { owner: { instancePath: path.slice(0, -1), node: path.at(-1)! }, plannerAvailable: true },
           occurrenceView: occurrenceDynamicView(document, resolve, path), lookupAnswers: () => undefined,
         })
@@ -4328,7 +4330,7 @@ describe('an editor on the Inputs panel', () => {
     type: 'Rec', displayName: 'Rec', category: 'test', outputNode: false,
     body: [{ kind: 'input', id: 'clip', type: { kind: 'concrete', name: 'AUDIO_RECORD' }, widget: { widgetType: 'AUDIO_RECORD', options: { unfolded: true } } }],
   } as unknown as NodeSchema
-  const editorMeasure: WidgetMeasure = (spec) => spec.widgetType === 'AUDIO_RECORD' ? { viewId: 'core.audioRecord', rows: 1 } : undefined
+  const editorMeasure: WidgetMeasure = Object.assign((spec: WidgetSpec) => spec.widgetType === 'AUDIO_RECORD' ? { viewId: 'core.audioRecord', rows: 1 } : undefined, { representations: builtInWidgetLooks })
   const panelOf = (inputsPanel?: Json) => {
     const document = loadDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'panel-editor', root: 'g0',

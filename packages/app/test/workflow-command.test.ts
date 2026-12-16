@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { applyOps, coreCommandRegistry, countWorkUntilDone, documentResolver, DocumentStore, loadDocument, parseDinksterSchema, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { applyOps, coreCommandRegistry, countWorkUntilDone, documentResolver, DocumentStore, loadDocument, parseDinksterSchema, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument, builtInWidgetLooks } from '@dinkster/core'
 import { buildScene, commandForScene, defaultTokens, groupItemGeometry } from '@dinkster/canvas'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
@@ -205,7 +205,7 @@ it('reports a refused drop when moving a frame into another use would make it re
     second: { position: { x: 600, y: 0 }, frame: { open: true, width: 500, height: 500 } },
   } }, body: { nodes: {} } } } }).document!
   const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => undefined), tokens: defaultTokens,
-    measure: (text) => text.length * 7, widgetMeasure: () => undefined })
+    measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => undefined, { representations: builtInWidgetLooks }) })
   const result = await workflowCommand({ document, schemas: new Map(), typeDisplayNames: undefined,
     typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] }, locale: 'en', seedControllerEnabled: false,
     graphId: 'root', path: [], invocation: commandForScene(scene, { command: 'node.drop', params: {
@@ -236,7 +236,7 @@ it.each([false, true])('uses measured drop bounds only while the edit preserves 
     }, ...(openFrame ? { body: { nodes: { inner: { position: { x: 30, y: 40 } } } } } : {}) } },
   }).document!
   const source = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens,
-    measure: (text) => text.length * 7, widgetMeasure: () => undefined })
+    measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => undefined, { representations: builtInWidgetLooks }) })
   const move: CommandInvocation = { command: 'node.move', params: { graphId: 'root', positions: { node: { x: 30, y: 50 } } } }
   const input: WorkflowCommandInput = { document, schemas: new Map([[schema.type, schema]]),
     typeDisplayNames: undefined, typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },

@@ -12,6 +12,7 @@ import {
   type CommandInvocation, type Json, type JsonObject, type NodeSchema, type TypeExpr, type WorkflowDocument,
   boundaryOf,
   boundaryItems,
+  builtInWidgetLooks,
 } from '@dinkster/core'
 import { InteractionController, commandForScene, connectivityRangeSelection, resizedNodeBounds, type CanvasHoverTarget, type InteractionHost, type LinkDropContext } from '../src/interaction.js'
 import { subgraphMarkRect } from '../src/registry-painter.js'
@@ -1007,7 +1008,7 @@ it('moves and resizes persisted groups inside nested frames without adopting cov
       groupMembership: { nodes: { member: 'child' }, reroutes: { bend: 'child' }, groups: { child: 'work' }, boundary: {} } },
   } } }).document!
   const build = (document: WorkflowDocument, graphId: string) => buildScene({ document, graphId, resolve: documentResolver(document, () => schema),
-    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => undefined })
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => undefined, { representations: builtInWidgetLooks }) })
   let geometryReads = 0
   const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined, undefined, undefined, undefined, undefined,
     (document, graphId) => { geometryReads++; return groupItemGeometry(build(document, graphId)) })
@@ -1975,7 +1976,7 @@ describe('canvas hover targets', () => {
       body: { nodes: { inner: { position: { x: 70, y: 70 } } } } } } }).document!
     const resolve = documentResolver(document, () => schema)
     const scene = buildScene({ document, graphId: 'root', resolve, tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
     const frame = scene.nodes.find((node) => node.id === 'frame')!
     const hover = vi.fn()
     const harness = interactionHarness(scene, { onHoverTarget: hover })
@@ -1996,7 +1997,7 @@ describe('canvas hover targets', () => {
       harness.replaceScene(scene)
     }
     const entered = buildScene({ document, graphId: 'body', resolve, tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
     harness.replaceScene(entered)
     for (const panel of entered.boundaryNodes) {
       const pin = panel.layout.pins[0]!
@@ -3474,7 +3475,7 @@ describe('small flow node wire gestures', () => {
     const before = structuredClone(store.doc)
     const resolved = documentResolver(store.doc, base)
     const scene = buildScene({ document: store.doc, graphId: 'root', resolve: resolved, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
     const outputOf = (id: string) => scene.nodes.find((node) => node.id === id)!.layout.pins
       .find((pin) => pin.direction === 'out' && pin.portId === 'result')!
     expect(['fixed', 'nested', 'freeImage', 'freeInt'].map((id) => outputOf(id).type)).toEqual([
@@ -3544,7 +3545,7 @@ describe('small flow node wire gestures', () => {
         () => ({ kind: 'initial', schemaResolverFor: () => resolver }))
       const before = store.doc
       const scene = buildScene({ document: before, graphId: 'g0', resolve: resolver, tokens: defaultTokens,
-        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+        measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
       const source = scene.nodes.find((node) => node.id === 'source')!
       const sink = scene.nodes.find((node) => node.id === 'sink')!
       const output = source.layout.pins.find((pin) => pin.direction === 'out')!
@@ -3604,7 +3605,7 @@ describe('small flow node wire gestures', () => {
         () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
       const before = store.doc
       const scene = buildScene({ document: before, graphId: 'g0', resolve, tokens: defaultTokens,
-        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+        measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
       const source = scene.nodes.find((node) => node.id === 'source')!
       const sink = scene.nodes.find((node) => node.id === 'sink')!
       const other = scene.nodes.find((node) => node.id === 'other')!
@@ -3661,7 +3662,7 @@ describe('small flow node wire gestures', () => {
     }).document!
     const resolve = documentResolver(document, (type) => schemas.get(type))
     const scene = buildScene({ document, graphId: 'sub', resolve, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
       occurrence: { owner: { instancePath: [], node: asNodeId('box') }, plannerAvailable: true } })
     const sink = scene.nodes.find((node) => node.id === 'sink')!
     const other = scene.nodes.find((node) => node.id === 'other')!
@@ -3708,7 +3709,7 @@ describe('small flow node wire gestures', () => {
       () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const before = store.doc
     const scene = buildScene({ document: before, graphId: 'g0', resolve, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
     const source = scene.nodes.find((node) => node.id === 'candidate')!
     const sink = scene.nodes.find((node) => node.id === 'flow')!
     const output = source.layout.pins.find((pin) => pin.direction === 'out' && !pin.widgetTap)!
@@ -3758,7 +3759,7 @@ it('replaces an entered Inputs binding in one undo while keeping other targets a
   const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
     () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
   const sceneOf = () => buildScene({ document: store.doc, graphId: 'sub', resolve: documentResolver(store.doc, resolve),
-    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
     occurrence: { owner: { instancePath: [], node: asNodeId('box') }, plannerAvailable: true } })
   const refusals: string[] = []
   const harness = interactionHarness(sceneOf(), {
@@ -3838,7 +3839,7 @@ it('reuses routed wall bindings for pin gestures and restores them with one undo
     const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
       () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const sceneOf = () => buildScene({ document: store.doc, graphId: entered ? 'sub' : 'root', resolve: documentResolver(store.doc, resolve),
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
       ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('box') }, plannerAvailable: true } } : {}) })
     const scene = sceneOf()
     const harness = interactionHarness(scene, {
@@ -3942,7 +3943,7 @@ it('retypes a boundary-driven input through a bend in the frame and entered view
     const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
       () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const sceneOf = () => buildScene({ document: store.doc, graphId: 'sub', resolve: documentResolver(store.doc, resolve),
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
       occurrence: { owner: { instancePath: [], node: asNodeId('box') }, plannerAvailable: true } })
     const scene = sceneOf()
     const refusals: string[] = []
@@ -3978,7 +3979,7 @@ it('retypes a boundary-driven input through a bend in the frame and entered view
     harness.controller.dispose()
 
     const frameScene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolve),
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
     const frameDrag = interactionHarness(frameScene, { dispatch: (op) => store.dispatch(commandForScene(frameScene, op, store.doc)) })
     const source = frameScene.nodes.find((node) => node.id === 'source')!
     const receiver = frameScene.nodes.find((node) => node.source?.nodeId === 'first')!
@@ -5729,7 +5730,7 @@ describe('gesture ownership and cancellation', () => {
     }).document!
     const sceneOf = () => buildScene({ document: doc, graphId: 'g0',
       resolve: documentResolver(doc, (type) => type === 'Mode' ? schema : undefined), tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.combo', rows: 1 }),
+      measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.combo', rows: 1 }), { representations: builtInWidgetLooks }),
     })
     for (const change of ['rebuild', 'remove', 'graph'] as const) {
       const scene = sceneOf()
@@ -6025,7 +6026,7 @@ describe('group movement', () => {
       } } },
     })
     const build = (document: WorkflowDocument) => buildScene({ document, graphId: 'g0', resolve: () => schema,
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => undefined })
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => undefined, { representations: builtInWidgetLooks }) })
     const store = new DocumentStore(loaded.document!, coreCommandRegistry(), 200, undefined, undefined, undefined, undefined, undefined,
       (document) => groupItemGeometry(build(document)))
     const scene = () => build(store.doc)
@@ -6777,7 +6778,7 @@ describe('subgraph wall pin creation and search', () => {
       const store = new DocumentStore(document, coreCommandRegistry())
       const before = store.doc
       const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
-        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
       const harness = interactionHarness(scene(), {
         dispatch: (invocation) => store.dispatch(commandForScene(scene(), invocation, store.doc)) })
       const source = scene().nodes.find((node) => node.id === 'source')!
@@ -6889,7 +6890,7 @@ describe('subgraph wall pin creation and search', () => {
       const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
         () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
       const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
-        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
       const start = scene()
       const harness = interactionHarness(start, { dispatch: (invocation) => store.dispatch(commandForScene(start, invocation, store.doc)) })
       const frame = start.nodes.find((node) => node.id === 'one')!
@@ -8856,7 +8857,7 @@ describe('text box height', () => {
   const sceneWith = (size?: { width: number; height: number }): Scene => {
     const node = { id: asNodeId('n1'), type: 'Prompt', values: {} }
     const layout = layoutNode(schema, node, defaultTokens, (value) => value.length * 6,
-      () => ({ viewId: 'core.text', rows: 2 }), size === undefined ? {} : { size })
+      Object.assign(() => ({ viewId: 'core.text', rows: 2 }), { representations: builtInWidgetLooks }), size === undefined ? {} : { size })
     return {
       graphId: 'g',
       nodes: [{ id: 'n1', x: 0, y: 0, layout, node, isSubgraph: false }],
@@ -9145,7 +9146,7 @@ it('asks what an occupied socket could take only when the wire reaches its node,
   for (const releaseEarly of [false, true]) {
     const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined, () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const built = buildScene({ document, graphId: 'root', resolve, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
     // The page holds a copy from the background, which cannot answer by itself.
     const scene = structuredClone(built)
     const asked: string[][] = []
@@ -9210,7 +9211,7 @@ it('asks ahead about occupied sockets on screen, nearest the wire first, one que
     // The last two gates are off the page.
     ...Object.fromEntries(gates.map((id, index) => [id, { position: { x: index < 28 ? 400 + index * 300 : -5000, y: 0 } }])) } } } } }).document!
   const built = buildScene({ document, graphId: 'root', resolve, tokens: defaultTokens,
-    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
   const asked: string[] = []
   let answer = (): void => undefined
   const harness = interactionHarness(structuredClone(built), {

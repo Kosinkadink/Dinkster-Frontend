@@ -5,7 +5,6 @@ import {
   type SchemaResolver,
   type TypeAcceptance,
   type WorkflowDocument,
-  widgetLooksOf,
 } from '@dinkster/core'
 import {
   buildScene,
@@ -13,8 +12,7 @@ import {
   defaultTokens,
   drawMinimapGraph,
   type TextMeasurer,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import type { ModelDownloadRequirement } from '@dinkster/client'
 import {
@@ -137,15 +135,7 @@ export function computeWorkflowMinimapSummary(
 ): WorkflowMinimapSummary {
   const widgets = summaryWidgets()
   const measure = summaryTextMeasurer()
-  const widgetMeasure: WidgetMeasure = (spec) => {
-    const kind = widgets.kind(spec.widgetType)
-    if (!kind) return undefined
-    const viewId = kind.defaultView(spec)
-    const view = widgets.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
-    return view ? viewMeasure(view, spec) : undefined
-  }
-  widgetMeasure.representations = widgetLooksOf(widgets)
-  widgetMeasure.unavailable = (spec) => widgets.kind(spec.widgetType) === undefined
+  const widgetMeasure = registryWidgetMeasure(widgets)
   const resolver = hydrateResolver(resolverPayload)
   const scene = buildScene({
     document,

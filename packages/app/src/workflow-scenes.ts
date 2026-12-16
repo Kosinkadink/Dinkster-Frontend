@@ -255,7 +255,7 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     return keeping?.answered?.(JSON.stringify([asked.method, asked.args])) === false || structuralEqual(answer, asked.answer)
   }
   const widgetMeasure: WidgetMeasure = (spec) => ask('widgetMeasure', [spec]) as ReturnType<WidgetMeasure>
-  widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<NonNullable<WidgetMeasure['representations']>>
+  widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<WidgetMeasure['representations']>
   widgetMeasure.unavailable = (spec) => ask('unavailable', [spec]) as boolean
   const listCountEstimateOf: NonNullable<BuildSceneInput['listCountEstimateOf']> = (path, node, port) =>
     ask('listCount', [path, node, port]) as ReturnType<NonNullable<BuildSceneInput['listCountEstimateOf']>>

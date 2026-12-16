@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { asConnectionId, checkDocument, compile, diag, DocumentStore, elaborateInterface, elabInputsOf, loadDocument, messagePlainText, occurrenceDynamicView, parseDinksterSchema, planClipboardPaste, serializeSelection, documentResolver, documentNodeResolver, runPress, coreCommandRegistry, createLocalSession, type ActionHost, type CommandOutcome, type Diagnostic, type Json, type NodeSchema, type WorkflowDocument, boundaryOf, boundaryItems } from '@dinkster/core'
+import { asConnectionId, checkDocument, compile, diag, DocumentStore, elaborateInterface, elabInputsOf, loadDocument, messagePlainText, occurrenceDynamicView, parseDinksterSchema, planClipboardPaste, serializeSelection, documentResolver, documentNodeResolver, runPress, coreCommandRegistry, createLocalSession, type ActionHost, type CommandOutcome, type Diagnostic, type Json, type NodeSchema, type WorkflowDocument, boundaryOf, boundaryItems, builtInWidgetLooks } from '@dinkster/core'
 import { buildScene, CanvasRenderer, defaultTokens, outputRowKey, type WidgetMeasure } from '@dinkster/canvas'
 import { extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge } from '../src/CanvasHost.js'
 import { buildParamRows } from '../src/app-view-rows.js'
@@ -131,7 +131,7 @@ describe('subgraph lifecycle app plans', () => {
       const toggle = (nodeId: string, open: boolean) => dispatch('view.setSubgraphFrame', { graphId: 'body', nodeId, open })
       const rootScene = () => CanvasRenderer.sceneWithBodyRegions(buildScene({ document: tab.store.doc, graphId: 'root',
         resolve: documentResolver(tab.store.doc, resolve), tokens: defaultTokens,
-        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) }), undefined, defaultTokens)
+        measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) }), undefined, defaultTokens)
       const assertClear = () => {
         const scene = rootScene()
         const nodes = scene.nodes
@@ -248,7 +248,7 @@ describe('subgraph lifecycle app plans', () => {
       const beforeExtract = tab.store.doc
       const sceneOf = (graphId: string) => CanvasRenderer.sceneWithBodyRegions(buildScene({ document: tab.store.doc, graphId,
         resolve: documentResolver(tab.store.doc, () => schema), tokens: defaultTokens,
-        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) }), undefined, defaultTokens)
+        measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) }), undefined, defaultTokens)
       const frame = sceneOf('outer').nodes.find((node) => node.id === 'frame')!
       const invocation = extractInvocation(tab.store.doc, 'outer', ['outer'], { nodeIds: ['frame'], geometry: [
         { kind: 'node', id: frame.id, x: frame.x, y: frame.y, width: frame.layout.width, height: frame.layout.height },
@@ -365,7 +365,7 @@ describe('subgraph lifecycle app plans', () => {
   it.each([false, true].flatMap((moveNeighbours) => [false, true].flatMap((repeat) => [false, true].flatMap((background) => [false, true].map((carriedFrame) => ({ moveNeighbours, repeat, background, carriedFrame }))))))('extraction respects neighbour preference through undo and redo (move: $moveNeighbours, repeat: $repeat, background: $background, carried frame: $carriedFrame)', async ({ moveNeighbours, repeat, background, carriedFrame }) => {
     const app = createWorkflowApp([schema])
     app.settings.set('canvas.moveNodesAsideForSubgraphs', moveNeighbours)
-    const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+    const widgetMeasure: WidgetMeasure = Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks })
     const sceneOf = (doc: WorkflowDocument) => buildScene({ document: doc, graphId: 'root',
       resolve: documentResolver(doc, () => schema), tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure })
     const base = document()
@@ -537,7 +537,7 @@ describe('subgraph lifecycle app plans', () => {
       resolveSchema: (type) => type === schema.type ? schema : undefined,
       seedControllerEnabled: true,
       measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
       report: (diagnostic) => app.problems.report(tab.id, [diagnostic]),
       dispatch: (invocation) => app.dispatchTo(tab, invocation),
       selectNodes: (ids) => selected.push([...ids]),
@@ -577,7 +577,7 @@ describe('subgraph lifecycle app plans', () => {
       resolveSchema: () => schema,
       seedControllerEnabled: true,
       measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
       report: (diagnostic) => reports.push(diagnostic),
       dispatch: () => { throw new Error('dispatch must not run') },
       selectNodes: () => { throw new Error('selection must not change') },
@@ -642,7 +642,7 @@ describe('subgraph lifecycle app plans', () => {
       resolveSchema: () => schema,
       seedControllerEnabled: true,
       measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
       report: (diagnostic) => reports.push(diagnostic),
       dispatch,
       selectNodes,
@@ -746,7 +746,7 @@ describe('subgraph lifecycle app plans', () => {
       document: before, graphId: 'root', instancePath: [], nodeId: 'n10',
       occurrence: { id: 'n10', kind: 'node', x: 20, y: 20, width: 140, height: 80 },
       resolveSchema: () => schema, seedControllerEnabled: true,
-      measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
       report: (diagnostic) => reports.push(diagnostic),
       dispatch: (invocation) => new Promise((resolve) => {
         complete = (ok) => {
@@ -885,7 +885,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       document: doc, graphId, instancePath, nodeId,
       occurrence: { id: nodeId, kind: 'node', x: 200, y: 0, width: 140, height: 120 },
       resolveSchema: resolve, seedControllerEnabled: true,
-      measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
       report: (diagnostic) => reports.push(diagnostic),
       dispatch: (invocation) => session.dispatch(invocation),
       selectNodes: () => {},
@@ -2594,7 +2594,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
   })
 
   it('keeps forwarded group member pins, wires, warnings, and nonblocking compile when the inner node is deleted', () => {
-    const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+    const widgetMeasure: WidgetMeasure = Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks })
     const sceneOf = (
       doc: WorkflowDocument,
       resolve: (type: string) => NodeSchema | undefined,

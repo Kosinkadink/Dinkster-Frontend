@@ -34,8 +34,7 @@ import {
   drawMinimapGraph,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from "@dinkster/canvas";
 import {
   createWidgetRegistry,
@@ -284,15 +283,7 @@ export function WorkflowPicture(props: { scene: CanvasGalleryPage }) {
         context.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ""}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`;
         return context.measureText(text).width;
       };
-      const widgetMeasure: WidgetMeasure = (spec) => {
-        const kind = widgets.kind(spec.widgetType);
-        const view = widgets
-          .viewsFor(spec.widgetType)
-          .find((candidate) => candidate.id === kind?.defaultView(spec));
-        return view
-          ? viewMeasure(view, spec)
-          : undefined;
-      };
+      const widgetMeasure = registryWidgetMeasure(widgets);
       const { scene } = createCanvasGalleryFixture(
         props.scene,
         tokens,

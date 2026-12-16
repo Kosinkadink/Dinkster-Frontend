@@ -24,8 +24,7 @@ import {
   defaultTokens,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import {
   createWidgetRegistry,
@@ -287,11 +286,7 @@ function NodeExample(props: { example: Example; theme: 'dark' | 'light'; registr
         context.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
         return context.measureText(text).width
       }
-      const widgetMeasure: WidgetMeasure = (spec) => {
-        const kind = props.registry.kind(spec.widgetType)
-        const view = props.registry.viewsFor(spec.widgetType).find((view) => view.id === kind?.defaultView(spec))
-        return view ? viewMeasure(view, spec) : undefined
-      }
+      const widgetMeasure = registryWidgetMeasure(props.registry)
       const answers = answersOf(example.held)
       const built = buildScene({
         document: documentOf(example.values ?? {}, example.wired === true),

@@ -12,8 +12,7 @@ import {
   type OverlayState,
   type Scene,
   type TextMeasurer,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '../src/index.js'
 import {
   createWidgetRegistry,
@@ -68,13 +67,7 @@ export async function compareCanvasFrames(
     measurement.font = `${role === 'renamedTitle' ? 'italic ' : ''}${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
     return measurement.measureText(text).width
   }
-  const widgetMeasure: WidgetMeasure = (spec) => {
-    const kind = registry.kind(spec.widgetType)
-    const view = registry
-      .viewsFor(spec.widgetType)
-      .find((view) => view.id === kind?.defaultView(spec))
-    return view ? viewMeasure(view, spec) : undefined
-  }
+  const widgetMeasure = registryWidgetMeasure(registry)
   const fixture = createCanvasGalleryFixture(
     page,
     tokens,

@@ -6,8 +6,7 @@ import {
   createRegistryPainter,
   defaultTokens,
   type LayoutRow,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import { registerCatalog, type Json, type WidgetSpec } from '@dinkster/core'
 import english from '../../../app/src/locales/en.json' with { type: 'json' }
@@ -50,15 +49,7 @@ export function mount(pointer = false) {
   const ctx = canvas.getContext('2d')!
   ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
   const measure = (text: string) => ctx.measureText(text).width
-  const widgetMeasure: WidgetMeasure = (spec) => {
-    const kind = registry.kind(spec.widgetType)
-    const view = registry
-      .viewsFor(spec.widgetType)
-      .find((candidate) => candidate.id === kind?.defaultView(spec))
-    return view === undefined
-      ? undefined
-      : viewMeasure(view, spec)
-  }
+  const widgetMeasure = registryWidgetMeasure(registry)
   const scene = rowStateExamples(tokens, measure, widgetMeasure).promoted[0]!
     .scene
   const node = scene.nodes.find((node) => node.id === 'inner')!

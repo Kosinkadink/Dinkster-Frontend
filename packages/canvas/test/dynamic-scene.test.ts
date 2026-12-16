@@ -36,6 +36,8 @@ import {
   type OutputSpec,
   type TypeExpr,
   type WorkflowDocument,
+  builtInWidgetLooks,
+  type WidgetSpec,
 } from '@dinkster/core'
 import { hitTest } from '../src/hit.js'
 import type { PinLayout } from '../src/layout.js'
@@ -224,8 +226,8 @@ const docOf = (
 // ---------------------------------------------------------------------------
 
 const measure: TextMeasurer = (text) => text.length * 6
-const widgetMeasure: WidgetMeasure = (spec) =>
-  spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
+const widgetMeasure: WidgetMeasure = Object.assign((spec: WidgetSpec) =>
+  spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }, { representations: builtInWidgetLooks })
 
 const sceneOf = (doc: WorkflowDocument, graphId = 'g0'): Scene =>
   buildScene({

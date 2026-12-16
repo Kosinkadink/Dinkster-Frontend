@@ -3,7 +3,7 @@ import { createMemo, createSignal, type JSX } from 'solid-js'
 import { ProductRecoveryNotice } from '@dinkster/ui'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { loadDocument, registerCatalog, setLocale, typeDisplayNamesForCatalog, type TypeDisplayNames, type WidgetRegistry } from '@dinkster/core'
+import { loadDocument, registerCatalog, setLocale, typeDisplayNamesForCatalog, type TypeDisplayNames, type WidgetRegistry, builtInWidgetLooks } from '@dinkster/core'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from '../src/NodePalette.js'
 import { replacementSearchRequirements } from '../src/replacement-selection.js'
@@ -127,7 +127,7 @@ describe('NodePalette shared search', () => {
     })
     expect(loaded.diagnostics).toEqual([])
     const scene = buildScene({ document: loaded.document!, graphId: 'g0', resolve: (type) => schemas.get(type),
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => undefined })
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => undefined, { representations: builtInWidgetLooks }) })
     for (const [selection, expected, chips] of [
       [['a'], ['entry:first'], ['Input: IMAGE', 'Output: LATENT']],
       [['a', 'b'], ['entry:replacement'], ['Input: IMAGE', 'Input: MASK', 'Output: STRING']],

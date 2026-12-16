@@ -12,8 +12,7 @@ import {
   nodeLookTokens,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 
@@ -54,11 +53,7 @@ export function ExposureRowsGallery(props: { theme: 'dark' | 'light' }) {
               context.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
               return context.measureText(text).width
             }
-            const widgetMeasure: WidgetMeasure = (spec) => {
-              const kind = registry.kind(spec.widgetType)
-              const view = registry.viewsFor(spec.widgetType).find((candidate) => candidate.id === kind?.defaultView(spec))
-              return view ? viewMeasure(view, spec) : undefined
-            }
+            const widgetMeasure = registryWidgetMeasure(registry)
             const loaded = loadDocument({
               format: 'dinkster-workflow', formatVersion: 1, lineage: 'exposure-gallery', root: 'g0',
               graphs: { g0: { id: 'g0', name: 'App inputs', nextOrdinal: 1,

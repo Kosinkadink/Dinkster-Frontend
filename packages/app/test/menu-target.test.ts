@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildScene, defaultTokens, type Hit } from '@dinkster/canvas'
-import { asNodeId, boundaryItems, coreCommandRegistry, coreMenuContributions, createLocalSession, createMenuRegistry, DocumentStore, effectiveOccurrenceTopology, isPortEndpoint, loadDocument, planOccurrenceLinkMutation, resolveWidgetRepresentation, widgetLooksOf, type MenuContext, type MenuItem, type NodeSchema, type ResolvedMenuGroup, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
+import { asNodeId, boundaryItems, coreCommandRegistry, coreMenuContributions, createLocalSession, createMenuRegistry, DocumentStore, effectiveOccurrenceTopology, isPortEndpoint, loadDocument, planOccurrenceLinkMutation, resolveWidgetRepresentation, widgetLooksOf, type MenuContext, type MenuItem, type NodeSchema, type ResolvedMenuGroup, type WidgetSpec, type WorkflowDocument, builtInWidgetLooks } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { toolboxMenuRequest } from '../src/CanvasHost.js'
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetRepresentationAddress, widgetRepresentationMenuGroup } from '../src/menu-target.js'
@@ -255,7 +255,7 @@ describe('curve histogram menu', () => {
   }).document!
   const menu = (document: WorkflowDocument, member = 1, disabled = false, occurrence?: Parameters<typeof buildScene>[0]['occurrence']) => {
     const scene = buildScene({ document, graphId: 'g0', resolve, tokens: defaultTokens, measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.curve', rows: 2 }), ...(occurrence === undefined ? {} : { occurrence }) })
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.curve', rows: 2 }), { representations: builtInWidgetLooks }), ...(occurrence === undefined ? {} : { occurrence }) })
     const node = scene.nodes.find((node) => node.id === 'curves')!
     const row = node.layout.rows.find((row) => row.kind === 'widget' && row.valueKey === `curves.${member}.curve`)!
     if (row.kind !== 'widget') throw new Error('curve widget missing')
@@ -325,7 +325,7 @@ describe('curve histogram menu', () => {
       const occurrence = { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true }
       const store = new DocumentStore(document, coreCommandRegistry())
       const scene = () => buildScene({ document: store.doc, graphId: 'g0', resolve, tokens: defaultTokens, measure: (text) => text.length * 7,
-        widgetMeasure: () => ({ viewId: 'core.curve', rows: 2 }), occurrence })
+        widgetMeasure: Object.assign(() => ({ viewId: 'core.curve', rows: 2 }), { representations: builtInWidgetLooks }), occurrence })
       const before = scene().nodes.find((node) => node.id === 'curves')!
       const siblingBefore = effectiveOccurrenceTopology(document, resolve, { instancePath: [], node: asNodeId('second') })
       const action = menu(store.doc, 1, false, occurrence)

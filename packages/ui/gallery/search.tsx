@@ -28,8 +28,7 @@ import {
   layoutNode,
   searchNodePreviewViewport,
   type TextMeasurer,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import {
   createWidgetRegistry,
@@ -181,11 +180,7 @@ export function NodeDrawing(props: { schema: NodeSchema; registry: WidgetRegistr
             : `${tokens.fontSize}px ${tokens.fontFamily}`
           return context.measureText(text).width
         }
-        const widgetMeasure: WidgetMeasure = (spec) => {
-          const kind = props.registry.kind(spec.widgetType)
-          const view = props.registry.viewsFor(spec.widgetType).find((candidate) => candidate.id === kind?.defaultView(spec))
-          return view ? viewMeasure(view, spec) : undefined
-        }
+        const widgetMeasure = registryWidgetMeasure(props.registry)
         const data = {
           id: asNodeId('search-preview'),
           type: schema.type,
