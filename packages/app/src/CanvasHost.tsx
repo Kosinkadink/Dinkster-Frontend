@@ -12479,7 +12479,10 @@ export function CanvasHost(props: {
         });
         return;
       }
-      if (spec.widgetType === "COMPOSITOR") return;
+      const rowView = widgetRegistry()
+        .viewsFor(spec.widgetType)
+        .find((view) => view.id === hit.row.viewId);
+      if (rowView?.opensNoEditor === true) return;
       // A link/net-driven input is read-only: the wire decides its value
       // (companion display), and editing would silently mutate the dormant
       // stored value underneath. Selector rows keep their own value channel
@@ -12505,12 +12508,7 @@ export function CanvasHost(props: {
         return;
       const mergeableTypes = registry()?.mergeableTypes;
       const widgetKind = widgetRegistry().kind(spec.widgetType);
-      const widgetView =
-        widgetKind === undefined
-          ? undefined
-          : widgetRegistry()
-              .viewsFor(spec.widgetType)
-              .find((view) => view.id === hit.row.viewId);
+      const widgetView = widgetKind === undefined ? undefined : rowView;
       const widgetEditorSize =
         widgetView?.editorUi === undefined
           ? undefined
@@ -12560,11 +12558,12 @@ export function CanvasHost(props: {
         }
       }
 
-      // The built-in Boolean view toggles in place. A registered declarative
-      // editor takes the ordinary expanded path instead. A ghost widget's
-      // first toggle materializes its member in the SAME batch (one undo step).
-      // An off/on choice's switch picks the other option.
-      if (spec.widgetType === "BOOLEAN" && widgetView?.editorUi === undefined) {
+      // A view that declares clickValue, such as the Boolean switch, stores
+      // it in place. A ghost widget's first click materializes its member in
+      // the SAME batch (one undo step). An off/on choice's switch picks the
+      // other option.
+      const clicked = widgetView?.clickValue?.(value, spec);
+      if (clicked !== undefined) {
         dispatchGesture(
           tab,
           hit.row.selector !== undefined
@@ -12582,7 +12581,7 @@ export function CanvasHost(props: {
                     ? { familyOwner: hit.row.familyOwner }
                     : {}),
                 },
-                value !== true,
+                clicked,
               )
             : withMaterializeFrames(
                 valueGraphId,
@@ -12594,7 +12593,7 @@ export function CanvasHost(props: {
                     graphId: valueGraphId,
                     nodeId: valueNodeId,
                     inputId: valueKey,
-                    value: value !== true,
+                    value: clicked,
                   },
                 },
               ),

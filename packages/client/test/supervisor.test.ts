@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { asConnectionId } from '@dinkster/core'
-import { classifySupervisorError, classifySupervisorResponse, DinksterConnection, EngineNotReadyError, fetchSupervisorEngineLog, fetchSupervisorStatusResponse, noEngineOpen, parseSupervisorStatus, RequestFailure, restartSupervisorEngine, type FetchLike } from '../src/index.js'
+import { classifySupervisorError, classifySupervisorResponse, DinksterConnection, EngineNotReadyError, fetchSupervisorEngineLog, fetchSupervisorStatusResponse, noEngineOpen, parseSupervisorStatus, putSupervisorProjectInstallation, RequestFailure, restartSupervisorEngine, type FetchLike } from '../src/index.js'
 
 const jsonResponse = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -89,6 +89,20 @@ describe('restartSupervisorEngine', () => {
       throw new Error('boom')
     })
     expect(result).toEqual({ ok: false, error: 'The engine did not answer.' })
+  })
+})
+
+describe('putSupervisorProjectInstallation', () => {
+  it('reads the library code of a refusal from the error envelope', async () => {
+    const sent: { url: string; method?: string | undefined; body: unknown }[] = []
+    const failure = await putSupervisorProjectInstallation('film', { root: '/opt/one', revision: 3 }, {
+      fetchFn: async (url, init) => {
+        sent.push({ url, method: init?.method, body: JSON.parse(String(init?.body)) })
+        return jsonResponse(503, { error: 'library-updating', message: 'Library update in progress.' })
+      },
+    }).catch((e: unknown) => e)
+    expect(sent).toEqual([{ url: '/supervisor/projects/film/installation', method: 'PUT', body: { root: '/opt/one', revision: 3 } }])
+    expect(failure).toMatchObject({ status: 503, code: 'library-updating', serverMessage: 'Library update in progress.' })
   })
 })
 

@@ -118,6 +118,10 @@ export async function checkRawControls(args) {
       continue
     }
     const result = countTs(path, sourceText)
+    if (result.inlineStyle > 0)
+      problems.push(
+        `${relativePath}: JSX style= is forbidden; use productGeometry for runtime layout and animation or the shared stylesheet for fixed design values.`,
+      )
     if (result.rawControl > 0 && !primitiveFiles.has(relativePath)) {
       counts.push({
         kind: 'rawControl',
@@ -125,12 +129,6 @@ export async function checkRawControls(args) {
         count: result.rawControl,
       })
     }
-    if (result.inlineStyle > 0)
-      counts.push({
-        kind: 'inlineStyle',
-        path: relativePath,
-        count: result.inlineStyle,
-      })
   }
   if (cssLiterals > 0)
     counts.push({
@@ -149,8 +147,8 @@ export async function checkRawControls(args) {
     problems.push('Undefined design tokens:')
     for (const { name, path } of undefinedTokens)
       problems.push(`  ${path}: ${name}`)
-    throw new Error(problems.join('\n'))
   }
+  if (problems.length > 0) throw new Error(problems.join('\n'))
 
   let allowlist
   try {

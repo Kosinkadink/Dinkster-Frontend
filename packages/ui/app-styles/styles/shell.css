@@ -148,7 +148,6 @@
 }
 
 .dock-panel {
-  min-width: 280px;
   flex: 0 0 auto;
   border-radius: var(--dinkster-radius-card);
 }

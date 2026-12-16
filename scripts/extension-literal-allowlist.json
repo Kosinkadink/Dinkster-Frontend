@@ -1,7 +1,7 @@
 {
   "ceilings": {
     "nodeIdLiteral": 0,
-    "widgetTypeComparison": 8
+    "widgetTypeComparison": 6
   },
   "slack": {
     "nodeIdLiteral": 0,
@@ -15,22 +15,6 @@
       "column": 36,
       "symbol": "widgetType:SAVE_TARGET",
       "issue": 1740
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/CanvasHost.tsx",
-      "line": 12482,
-      "column": 11,
-      "symbol": "widgetType:COMPOSITOR",
-      "issue": 1112
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/CanvasHost.tsx",
-      "line": 12567,
-      "column": 11,
-      "symbol": "widgetType:BOOLEAN",
-      "issue": 122
     },
     {
       "kind": "widgetTypeComparison",

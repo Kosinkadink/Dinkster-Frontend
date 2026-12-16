@@ -58,9 +58,9 @@ export function NodeOverlayRoot(props: {
       data-node-id={props.ownerId}
       data-media-kind={props.kind.media}
       data-value-kind={props.kind.value}
-      style={{ opacity: props.opacity ?? 1 }}
       use:productGeometry={{
         ...overlayClipStyle(props.rect, props.canvas, props.covers),
+        opacity: props.opacity ?? 1,
       }}
     >
       {props.children}
@@ -112,6 +112,7 @@ export function NodeMediaOverlay(props: {
   });
   const style = () => ({
     ...overlayClipStyle(area(), props.canvas, props.covers),
+    opacity: props.opacity ?? 1,
     "--node-output-caption-height": `${defaultTokens.previewCaptionHeight}px`,
   });
   const [videoFacts, setVideoFacts] = createSolidSignal<string>();
@@ -205,7 +206,6 @@ export function NodeMediaOverlay(props: {
       class="node-media-overlay"
       data-node-id={props.ownerId}
       data-media-kind={props.media.kind}
-      style={{ opacity: props.opacity ?? 1 }}
       use:productGeometry={style()}
       onWheel={forwardWheel}
     >
@@ -1030,6 +1030,7 @@ export function NodeOutputPager(props: {
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
   const style = () => ({
     ...overlayClipStyle(props.rect, props.canvas, props.covers),
+    opacity: props.opacity ?? 1,
     "--node-output-caption-inset": `${canvasPaintTokens.preview.caption.padLeft}px`,
     "--node-output-caption-height": `${defaultTokens.previewCaptionHeight}px`,
     "--node-output-strip-height": `${PREVIEW_STRIP_HEIGHT}px`,
@@ -1103,7 +1104,6 @@ export function NodeOutputPager(props: {
       data-media-kind={mediaKind()}
       data-heading={inHeading() ? "" : undefined}
       data-saved={savedPaths().length > 0 ? "" : undefined}
-      style={{ opacity: props.opacity ?? 1 }}
       use:productGeometry={style()}
       onWheel={(event) => forwardOverlayWheel(event, props.canvas)}
       onKeyDown={(event) => {

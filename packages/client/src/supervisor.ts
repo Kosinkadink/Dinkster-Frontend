@@ -227,8 +227,7 @@ export async function fetchSupervisorEngineLog(
   | { readonly ok: false; readonly error: string }
 > {
   try {
-    const response = await requestFetch(fetchFn)(`${baseUrl}/supervisor/engine/log`)
-    if (!response.ok) return { ok: false, error: requestFailureReason(await requestFailure(response, false)) ?? 'The engine log could not be loaded.' }
+    const response = await supervisorApi(baseUrl, fetchFn).home.engineLog()
     const body: unknown = await response.json()
     if (typeof body !== 'object' || body === null) return { ok: false, error: 'Invalid engine log response' }
     const log = body as { available?: unknown; text?: unknown; truncated?: unknown }
@@ -328,27 +327,18 @@ export async function probeNoCorsOrigin(
   )
 }
 
-/** `POST /supervisor/engine` to open or switch the supervised installation engine. */
+/** Open or switch the installation whose engine Home runs; answers Home's status. */
 export async function selectSupervisorEngine<T = SupervisorStatus & { message?: string; error?: string }>(
-  installation: unknown,
+  installation: { readonly root: string; readonly engine?: string },
   options?: {
     readonly baseUrl?: string | undefined
     readonly fetchFn?: FetchLike | undefined
   },
 ): Promise<T> {
-  const response = await resolveSupervisorFetch(options?.fetchFn)(
-    joinSupervisorBase(options?.baseUrl, '/supervisor/engine'),
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(installation),
-    },
-  )
-  if (!response.ok) throw await requestFailure(response)
-  return (await response.json()) as T
+  return (await supervisorApi(options?.baseUrl ?? '', options?.fetchFn).home.openEngine(installation)) as T
 }
 
-/** `POST /supervisor/engine/{stop|restart}` throwing a detailed `RequestFailure` on refusal. */
+/** Stop or restart the open engine, throwing a detailed `RequestFailure` on refusal. */
 export async function controlSupervisorEngine(
   operation: 'stop' | 'restart',
   options?: {
@@ -356,11 +346,10 @@ export async function controlSupervisorEngine(
     readonly fetchFn?: FetchLike | undefined
   },
 ): Promise<void> {
-  const response = await resolveSupervisorFetch(options?.fetchFn)(
-    joinSupervisorBase(options?.baseUrl, `/supervisor/engine/${operation}`),
-    { method: 'POST', cache: 'no-store' },
-  )
-  if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
+  const api = supervisorApi(options?.baseUrl ?? '', options?.fetchFn)
+  await (operation === 'stop'
+    ? api.home.stopEngine({ logDetail: true })
+    : api.supervisor.restartEngine({ logDetail: true }))
 }
 
 /** `GET /supervisor/installations` returning the supervisor's registered installations payload. */
@@ -391,7 +380,7 @@ export async function fetchSupervisorInstallations<T = {
   return { ok: true, status: response.status, data: (await response.json()) as T }
 }
 
-/** `GET /supervisor/projects/{project}/installation`. */
+/** The installation the project opens in; `root` is null when it has none. */
 export async function fetchSupervisorProjectInstallation(
   project: string,
   options?: {
@@ -399,35 +388,22 @@ export async function fetchSupervisorProjectInstallation(
     readonly fetchFn?: FetchLike | undefined
   },
 ): Promise<{ readonly root: string | null; readonly installationId?: unknown }> {
-  const response = await resolveSupervisorFetch(options?.fetchFn)(
-    joinSupervisorBase(options?.baseUrl, `/supervisor/projects/${encodeURIComponent(project)}/installation`),
-    { cache: 'no-store' },
-  )
-  if (!response.ok) throw await requestFailure(response)
-  return (await response.json()) as { readonly root: string | null; readonly installationId?: unknown }
+  return supervisorApi(options?.baseUrl ?? '', options?.fetchFn).home.projectInstallation(project)
 }
 
-/** `PUT /supervisor/projects/{project}/installation`. */
+/** Choose the installation the project opens in, at the project's revision. */
 export async function putSupervisorProjectInstallation(
   project: string,
-  body: { readonly root: string | null; readonly revision: number },
+  body: { readonly root: string; readonly revision: number },
   options?: {
     readonly baseUrl?: string | undefined
     readonly fetchFn?: FetchLike | undefined
   },
 ): Promise<void> {
-  const response = await resolveSupervisorFetch(options?.fetchFn)(
-    joinSupervisorBase(options?.baseUrl, `/supervisor/projects/${encodeURIComponent(project)}/installation`),
-    {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    },
-  )
-  if (!response.ok) throw await requestFailure(response)
+  await supervisorApi(options?.baseUrl ?? '', options?.fetchFn).home.setProjectInstallation(project, body)
 }
 
-/** `POST /supervisor/projects/{project}/folder`. */
+/** Show the project's Files folder in this machine's file manager. */
 export async function openSupervisorProjectFolder(
   project: string,
   options?: {
@@ -435,11 +411,7 @@ export async function openSupervisorProjectFolder(
     readonly fetchFn?: FetchLike | undefined
   },
 ): Promise<void> {
-  const response = await resolveSupervisorFetch(options?.fetchFn)(
-    joinSupervisorBase(options?.baseUrl, `/supervisor/projects/${encodeURIComponent(project)}/folder`),
-    { method: 'POST' },
-  )
-  if (!response.ok) throw await requestFailure(response)
+  await supervisorApi(options?.baseUrl ?? '', options?.fetchFn).home.openProjectFolder(project)
 }
 
 /** `GET /supervisor/folders/places`. */

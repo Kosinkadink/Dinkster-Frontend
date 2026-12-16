@@ -20,7 +20,7 @@ import {
   type SchemaResolver,
 } from "@dinkster/core";
 import type { FetchLike, SchemaRegistry } from "./connection-contract.js";
-import { fetchRequest, requestFailure, requestFetch } from "./request-failure.js";
+import { supervisorApi } from "./routes/index.js";
 
 /** Build a SchemaRegistry from a native /api/nodes payload. */
 export function buildDinksterRegistry(
@@ -221,20 +221,11 @@ export async function fetchProvisionalNodesPayload(
       readonly etag?: string | undefined;
     }
 > {
-  const transport =
-    options?.fetchFn === undefined
-      ? fetchRequest
-      : requestFetch(options.fetchFn);
-  const query =
-    options?.project === undefined
-      ? ""
-      : `?${new URLSearchParams({ project: options.project })}`;
   let response: Response;
   try {
-    response = await transport(`${baseUrl}/api/nodes/provisional${query}`, {
-      ...(options?.ifNoneMatch !== undefined
-        ? { headers: { "If-None-Match": options.ifNoneMatch } }
-        : {}),
+    response = await supervisorApi(baseUrl, options?.fetchFn).home.provisionalNodes({
+      project: options?.project,
+      ifNoneMatch: options?.ifNoneMatch,
     });
   } catch (error) {
     if (options?.swallowErrors) return { kind: "absent" };
@@ -246,10 +237,6 @@ export async function fetchProvisionalNodesPayload(
       kind: "not-modified",
       etag: response.headers.get("etag") ?? options?.ifNoneMatch,
     };
-  }
-  if (!response.ok) {
-    if (options?.swallowErrors) return { kind: "absent" };
-    throw await requestFailure(response);
   }
   const etag = response.headers.get("etag") ?? undefined;
   let raw: unknown;
