@@ -280,8 +280,9 @@ describe('SettingsDialog search', () => {
       policyAvailable: true, limitBytes: 8193 }
     let resolve!: (value: LibraryStorage) => void
     const pending = new Promise<LibraryStorage>((done) => { resolve = done })
-    const [connection, setConnection] = createSignal({ ...readingPreferences(), fetchLibraryStorage: () => pending,
-      updateLibraryStorageLimit: async () => {}, clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } })
+    const preferences = readingPreferences()
+    const [connection, setConnection] = createSignal({ ...preferences, api: { ...preferences.api, storageCleanup: { status: () => pending,
+      policy: async () => {}, clear: async () => { throw new Error('Clear must remain blocked') } } } })
     const root = document.createElement('div')
     document.body.append(root)
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()}
@@ -289,8 +290,8 @@ describe('SettingsDialog search', () => {
       request={{ category: 'storage', id: 'library-storage-limit' }} />, root)
     expect(root.querySelector('[role="switch"]')).toBeNull()
     expect(root.querySelector('#library-storage-temporaryBytes')).toBeNull()
-    setConnection({ ...readingPreferences(), fetchLibraryStorage: async () => status, updateLibraryStorageLimit: async () => {},
-      clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } })
+    setConnection({ ...preferences, api: { ...preferences.api, storageCleanup: { status: async () => status, policy: async () => {},
+      clear: async () => { throw new Error('Clear must remain blocked') } } } })
     await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes'))
     resolve({ ...status, temporaryBytes: 999 })
     await Promise.resolve()
@@ -302,13 +303,16 @@ describe('SettingsDialog search', () => {
   it('distinguishes unknown storage from zero and saves a limit without enabling Clear', async () => {
     let limit: number | null = 8193
     let write = Promise.resolve()
+    const preferences = readingPreferences()
     const connection = {
-      ...readingPreferences(),
-      fetchLibraryStorage: async () => ({ temporaryBytes: 8193, vaultBytes: 8193, adoptedBytes: 0,
+      ...preferences,
+      api: { ...preferences.api, storageCleanup: {
+      status: async () => ({ temporaryBytes: 8193, vaultBytes: 8193, adoptedBytes: 0,
         reclaimableBytes: null, blocked: ['owner_completeness_unknown'], collectionEnabled: false,
         policyAvailable: true, limitBytes: limit }),
-      updateLibraryStorageLimit: async (next: number | null) => { await write; limit = next },
-      clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') },
+      policy: async (next: number | null) => { await write; limit = next },
+      clear: async () => { throw new Error('Clear must remain blocked') },
+      } },
     }
     const root = document.createElement('div')
     document.body.append(root)
@@ -362,7 +366,7 @@ describe('SettingsDialog search', () => {
     let storageRead = Promise.resolve(status)
     let finishWrite!: (value: ModelSettingsState) => void
     const write = new Promise<ModelSettingsState>((resolve) => { finishWrite = resolve })
-    const connection = { ...preferences, fetchModelSettings: () => settingsRead, api: { models: { ...preferences.api.models, saveSettings: () => write } }, fetchLibraryStorage: () => storageRead, updateLibraryStorageLimit: async () => {}, clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } }
+    const connection = { ...preferences, fetchModelSettings: () => settingsRead, api: { models: { ...preferences.api.models, saveSettings: () => write }, storageCleanup: { status: () => storageRead, policy: async () => {}, clear: async () => { throw new Error('Clear must remain blocked') } } } }
     const root = document.createElement('div'); document.body.append(root)
     const [visible, setVisible] = createSignal(true)
     const unmount = render(() => <Show when={visible()}><LibraryStorageSettings connection={connection} /></Show>, root)
@@ -441,19 +445,22 @@ describe('SettingsDialog search', () => {
     let fail = true
     let clearRequests = 0
     let pending = new Promise<void>((resolve) => { finish = resolve })
+    const preferences = readingPreferences()
     const connection = {
-      ...readingPreferences(),
-      fetchLibraryStorage: async () => ({ temporaryBytes: 37, vaultBytes: 513, adoptedBytes: 299,
+      ...preferences,
+      api: { ...preferences.api, storageCleanup: {
+      status: async () => ({ temporaryBytes: 37, vaultBytes: 513, adoptedBytes: 299,
         reclaimableBytes: enabled ? 113 : null, blocked: enabled ? [] : ['owner_completeness_unknown'],
         collectionEnabled: enabled, policyAvailable: true, limitBytes: 21474836480 }),
-      updateLibraryStorageLimit: async () => {},
-      clearLibraryStorage: async () => {
+      policy: async () => {},
+      clear: async () => {
         clearRequests += 1
         await pending
         if (fail) throw new RequestFailure('POST', '/api/library/storage/clear', 503, 'Cleanup unavailable')
         return { collectionEnabled: enabled, blocked: enabled ? [] : ['owner_completeness_unknown'],
           reclaimedBytes: enabled ? 113 : 0, reclaimedFiles: enabled ? 2 : 0 }
       },
+      } },
     }
     const root = document.createElement('div')
     document.body.append(root)
@@ -497,13 +504,16 @@ describe('SettingsDialog search', () => {
 
   it('does not present an unavailable policy as unlimited or accept a failed write', async () => {
     let available = false
+    const preferences = readingPreferences()
     const connection = {
-      ...readingPreferences(),
-      fetchLibraryStorage: async () => ({ temporaryBytes: null, vaultBytes: null, adoptedBytes: null,
+      ...preferences,
+      api: { ...preferences.api, storageCleanup: {
+      status: async () => ({ temporaryBytes: null, vaultBytes: null, adoptedBytes: null,
         reclaimableBytes: null, blocked: ['reference_state_unavailable'], collectionEnabled: false,
         policyAvailable: available, limitBytes: available ? 8193 : null }),
-      updateLibraryStorageLimit: async () => { throw new RequestFailure('PATCH', '/api/library/storage', 403, 'Operator permission denied') },
-      clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') },
+      policy: async () => { throw new RequestFailure('PUT', '/api/library/storage/policy', 403, 'Operator permission denied') },
+      clear: async () => { throw new Error('Clear must remain blocked') },
+      } },
     }
     const root = document.createElement('div')
     document.body.append(root)

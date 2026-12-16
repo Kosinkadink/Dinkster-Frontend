@@ -44,7 +44,7 @@ import Eraser from "lucide-solid/icons/eraser";
 import RotateCw from "lucide-solid/icons/rotate-cw";
 
 export function LibraryStorageSettings(props: {
-  readonly connection: (Pick<DinksterConnection, "fetchLibraryStorage" | "updateLibraryStorageLimit" | "clearLibraryStorage" | "fetchModelSettings" | "principalGeneration"> & { readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "saveSettings"> } });
+  readonly connection: (Pick<DinksterConnection, "fetchModelSettings" | "principalGeneration"> & { readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "saveSettings">; readonly storageCleanup: Pick<DinksterConnection["api"]["storageCleanup"], "status" | "policy" | "clear"> } });
   readonly onCopyId?: (id: string) => void;
 }) {
   const message = useAppMessage();
@@ -70,7 +70,7 @@ export function LibraryStorageSettings(props: {
     let readingRevision = readingRequest;
     let storageRevision = storageRequest;
     const reading = engineModelSettingsRead(connection);
-    const storage = engineRead(connection, "fetchLibraryStorage");
+    const storage = engineRead(connection.api.storageCleanup, "status", connection);
     const readReading = dataRead(
       reading.retained.owner,
       "model-settings",
@@ -276,7 +276,7 @@ export function LibraryStorageSettings(props: {
     storageWrites = storageWrites.then(async () => {
       if (!active()) return;
       try {
-        await connection.updateLibraryStorageLimit(next);
+        await connection.api.storageCleanup.policy(next);
         if (active()) storedLimit = next;
       } catch (cause) {
         if (latest())
@@ -310,7 +310,7 @@ export function LibraryStorageSettings(props: {
     const connection = props.connection;
     dataChanged(connection, "library-storage");
     try {
-      const next = await connection.clearLibraryStorage();
+      const next = await connection.api.storageCleanup.clear();
       if (!active()) return;
       refreshAfterClear = next.collectionEnabled && next.blocked.length === 0;
       setStatus((previous) =>

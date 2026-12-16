@@ -259,7 +259,7 @@ it('shows known model preferences on another page while rechecking, but never fo
   let finish!: (state: ModelSettingsState) => void
   let reject!: (cause: Error) => void
   const known = { ...initial, settings: { ...initial.settings, readFoldersWhileRunning: true } }
-  const connection = { principalGeneration: createCoreSignal(0), fetchModelSettings: vi.fn().mockResolvedValueOnce(known).mockImplementation(() => new Promise<ModelSettingsState>((resolve, fail) => { finish = resolve; reject = fail })), onMountsChanged: () => () => {}, api: { models: { saveSettings: vi.fn(), projectLocation: vi.fn() } }, fetchLibraryStorage: async () => ({ temporaryBytes: 37, adoptedBytes: 211, vaultBytes: 0, reclaimableBytes: 0, limitBytes: null, collectionEnabled: true, blocked: [], policyAvailable: true }), updateLibraryStorageLimit: vi.fn(), clearLibraryStorage: vi.fn() }
+  const connection = { principalGeneration: createCoreSignal(0), fetchModelSettings: vi.fn().mockResolvedValueOnce(known).mockImplementation(() => new Promise<ModelSettingsState>((resolve, fail) => { finish = resolve; reject = fail })), onMountsChanged: () => () => {}, api: { models: { saveSettings: vi.fn(), projectLocation: vi.fn() }, storageCleanup: { status: async () => ({ temporaryBytes: 37, adoptedBytes: 211, vaultBytes: 0, reclaimableBytes: 0, limitBytes: null, collectionEnabled: true, blocked: [], policyAvailable: true }), policy: vi.fn(), clear: vi.fn() } } }
   const [storage, setStorage] = createSignal(false)
   const root = document.createElement('div'); document.body.append(root)
   const dispose = render(() => <Show when={storage()} fallback={<ModelSettings connection={connection} />}><LibraryStorageSettings connection={connection} /></Show>, root)

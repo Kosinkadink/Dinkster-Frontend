@@ -352,7 +352,7 @@ export function SettingsDialog(props: {
   readonly backends?: readonly Pick<Backend, 'protocol' | 'label' | 'connection'>[]
   readonly onOpenStorage?: () => void
   readonly accountMachinesUrl?: string | undefined
-  readonly storageConnection?: (Pick<DinksterConnection, "fetchLibraryStorage" | "updateLibraryStorageLimit" | "clearLibraryStorage" | "fetchModelSettings" | "principalGeneration"> & { readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "saveSettings"> } }) | undefined
+  readonly storageConnection?: (Pick<DinksterConnection, "fetchModelSettings" | "principalGeneration"> & { readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "saveSettings">; readonly storageCleanup: Pick<DinksterConnection["api"]["storageCleanup"], "status" | "policy" | "clear"> } }) | undefined
   readonly packSettings?: {
     readonly client: PackSettingsClient
     readonly packs: () => readonly { readonly id: string; readonly displayName: string }[]

@@ -25,7 +25,7 @@ describe('Template collection', () => {
   it('normalizes template identity searches', async () => {
     const app = new AppState()
     const backend = app.libraryBackend()!
-    vi.spyOn(backend.connection, 'listTemplates').mockResolvedValue({
+    vi.spyOn(backend.connection.api.catalog, 'templates').mockResolvedValue({
       templates: [
         {
           pack: 'native', id: 'sd15', name: 'Stable Diffusion 1.5', digest: 'sha256:a',
@@ -64,7 +64,7 @@ describe('Template collection', () => {
   it('groups templates by family and shows the exact missing model list', async () => {
     const app = new AppState()
     const backend = app.libraryBackend()!
-    vi.spyOn(backend.connection, 'listTemplates').mockResolvedValue({
+    vi.spyOn(backend.connection.api.catalog, 'templates').mockResolvedValue({
       templates: [
         {
           pack: 'native', id: 'sd15', name: 'Stable Diffusion 1.5', digest: 'sha256:a',
@@ -111,7 +111,7 @@ describe('TemplatesPage', () => {
       },
     }))
     const template = (pack: string, name: string) => ({ pack, id: name, name, digest: 'sha256:a' })
-    vi.spyOn(backend.connection, 'listTemplates').mockResolvedValue({ templates: [
+    vi.spyOn(backend.connection.api.catalog, 'templates').mockResolvedValue({ templates: [
       template('installed-images', 'Installed example'),
       template('declared-tools', 'Declared example'),
       template('unlisted-pack', 'Raw example'),
@@ -161,7 +161,7 @@ describe('TemplatesPage', () => {
       refresh = listener
       return () => {}
     })
-    vi.spyOn(backend.connection, 'listTemplates').mockResolvedValue({ templates: [
+    vi.spyOn(backend.connection.api.catalog, 'templates').mockResolvedValue({ templates: [
       { pack: 'native', id: 'starter', name: 'Coordinated starter', digest: 'sha256:a', models: ['missing'] },
     ] })
     vi.spyOn(backend.connection, 'guessAssets').mockResolvedValue([])
@@ -204,7 +204,7 @@ describe('TemplatesPage', () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')!.click()
       await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toBeNull())
       expect(host.textContent).toContain('Coordinated starter')
-      vi.mocked(backend.connection.listTemplates).mockResolvedValueOnce({ templates: [
+      vi.mocked(backend.connection.api.catalog.templates).mockResolvedValueOnce({ templates: [
         { pack: 'native', id: 'replacement', name: 'Replacement starter', digest: 'sha256:b' },
       ] })
       refresh()
@@ -219,7 +219,7 @@ describe('TemplatesPage', () => {
       const other = app.addBackend('http://templates-other.test', 'Other', false, 'dinkster', false)!
       if (other.protocol !== 'dinkster') throw new Error('Expected native backend')
       other.templatesEnabled.set(true)
-      vi.spyOn(other.connection, 'listTemplates').mockResolvedValue({ templates: [
+      vi.spyOn(other.connection.api.catalog, 'templates').mockResolvedValue({ templates: [
         { pack: 'native', id: 'other', name: 'Other engine starter', digest: 'sha256:c' },
       ] })
       let otherAnswer!: (value: typeof settings) => void
@@ -296,7 +296,7 @@ describe('TemplatesPage', () => {
       return job
     })
     vi.spyOn(backend.connection.api.models, "downloads").mockImplementation(async () => ({ instance: 'test', jobs: [...jobs.values()] }))
-    vi.spyOn(backend.connection, 'listTemplates').mockResolvedValue({ templates: [
+    vi.spyOn(backend.connection.api.catalog, 'templates').mockResolvedValue({ templates: [
       { pack: 'native', id: 'image', name: 'Image starter', description: '\u56fe\u50cf', digest: 'sha256:a', family: 'SD 1.5', tags: ['image'], assets: ['base', 'vae'] },
       { pack: 'native', id: 'video', name: 'Video starter', digest: 'sha256:b', tags: ['video'], models: ['unknown-size'] },
       { pack: 'native', id: 'list', name: 'Count a list', digest: 'sha256:c', tags: ['tool'] },
@@ -362,7 +362,7 @@ describe('TemplatesPage', () => {
           loader: { id: asNodeId('loader'), type: schema.type, values: { base: 'Base', vae: replacement, repeated: replacement } },
         } },
       } })
-      vi.mocked(backend.connection.listTemplates).mockResolvedValue({ templates: [
+      vi.mocked(backend.connection.api.catalog.templates).mockResolvedValue({ templates: [
         { pack: 'native', id: 'image', name: 'Updated image starter', digest: 'sha256:updated', family: 'SD 1.5', assets: ['base', 'vae'] },
       ] })
       enter(host.querySelector<HTMLInputElement>('input[type="search"]')!, '')
@@ -390,7 +390,7 @@ describe('TemplatesPage', () => {
     let empty = false
     let failure: 'templates' | 'settings' | undefined = 'templates'
     vi.spyOn(backend.connection, 'fetchTemplateBody').mockResolvedValue(undefined)
-    vi.spyOn(backend.connection, 'listTemplates').mockImplementation(async () => {
+    vi.spyOn(backend.connection.api.catalog, 'templates').mockImplementation(async () => {
       if (failure === 'templates') throw new RequestFailure('GET', '/api/templates', 503)
       return { templates: empty ? [] : [
         { pack: 'native', id: 'starter', name: 'Starter', digest: 'sha256:a', models: ['missing'] },

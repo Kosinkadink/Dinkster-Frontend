@@ -338,7 +338,7 @@ const allLocalTemplates = async (
   const templates: TemplateDescriptor[] = [];
   let cursor: string | undefined;
   do {
-    const page = await backend.connection.listTemplates({
+    const page = await backend.connection.api.catalog.templates({
       limit: 200,
       ...(cursor === undefined ? {} : { cursor }),
     });

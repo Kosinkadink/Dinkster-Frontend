@@ -81,9 +81,7 @@ export function routeUrl<A extends RouteArea, N extends RouteName<A>>(
   name: N,
   request: RouteLocation<RoutePath<A, N>>,
 ): string {
-  const route = (
-    ROUTES[area] as Readonly<Record<string, { readonly path: string }>>
-  )[name]!
+  const route = (ROUTES[area] as Readonly<Record<string, { readonly path: string }>>)[name]!
   const params = (request.params ?? {}) as Readonly<Record<string, string>>
   const path = route.path.replace(/\{([^}]+)\}/g, (_, key: string) =>
     encodeURIComponent(params[key]!),
@@ -108,9 +106,7 @@ export function routeFailure<A extends RouteArea, N extends RouteName<A>>(
   serverMessage?: string,
 ): RequestFailure {
   const route = (
-    ROUTES[area] as Readonly<
-      Record<string, { readonly method: string; readonly path: string }>
-    >
+    ROUTES[area] as Readonly<Record<string, { readonly method: string; readonly path: string }>>
   )[name]!
   return new RequestFailure(route.method, route.path, status, serverMessage)
 }
@@ -125,9 +121,7 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
   name: N,
   request: RouteRequest<RoutePath<A, N>>,
 ): Promise<Response> {
-  const route = (
-    ROUTES[area] as Readonly<Record<string, { readonly method: string }>>
-  )[name]!
+  const route = (ROUTES[area] as Readonly<Record<string, { readonly method: string }>>)[name]!
   const response = await transport.fetchFn(
     routeUrl(transport.baseUrl, area, name, request),
     {
@@ -142,9 +136,7 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
                 : { 'Content-Type': 'application/json' }),
             },
           }),
-      ...(request.body === undefined
-        ? {}
-        : { body: JSON.stringify(request.body) }),
+      ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       ...(request.cache === undefined ? {} : { cache: request.cache }),
       ...(request.redirect === undefined ? {} : { redirect: request.redirect }),

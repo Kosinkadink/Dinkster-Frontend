@@ -102,9 +102,10 @@ export async function discoverBackend(
   }
 
   const statusPath = routeUrl('', 'supervisor', 'status', {})
+  const nodesPath = routeUrl('', 'catalog', 'nodes', {})
   const [supAnswer, nodesAnswer] = await Promise.all([
     probe(fetchFn, `${base}${statusPath}`, timeoutMs),
-    probe(fetchFn, `${base}/api/nodes`, timeoutMs),
+    probe(fetchFn, `${base}${nodesPath}`, timeoutMs),
   ])
 
   const sup = note(supAnswer)
@@ -130,7 +131,7 @@ export async function discoverBackend(
     // Otherwise the catalog's answer takes precedence over the optional supervisor.
     const refused = [nodes, sup].find((answer) => answer?.status === 401 || answer?.status === 403)
     const status = (refused ?? nodes ?? sup)!.status
-    const replies = [sup && `${statusPath}: ${sup.status}`, nodes && `/api/nodes: ${nodes.status}`].filter(Boolean).join('; ')
+    const replies = [sup && `${statusPath}: ${sup.status}`, nodes && `${nodesPath}: ${nodes.status}`].filter(Boolean).join('; ')
     return {
       kind: 'unrecognized',
       status,

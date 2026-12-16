@@ -20,7 +20,7 @@ import {
   type StoreTarget,
 } from "./data-invalidation.js";
 
-type Reads = Pick<DinksterConnection, "fetchLibraryStorage"> &
+type Reads = Pick<DinksterConnection["api"]["storageCleanup"], "status"> &
   Pick<DinksterConnection["api"]["models"], "providerCredentials" | "licenses">;
 
 export interface ProvisionalNodesEntry {
@@ -36,7 +36,7 @@ export function engineRead<K extends keyof Reads>(
   owner: Partial<Pick<DinksterConnection, "principalGeneration">> = connection,
 ) {
   const domains = {
-    fetchLibraryStorage: "library-storage",
+    status: "library-storage",
     providerCredentials: "model-provider",
     licenses: "model-licenses",
   } as const;
