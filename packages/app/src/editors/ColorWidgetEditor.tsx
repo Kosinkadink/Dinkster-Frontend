@@ -59,8 +59,8 @@ const ColorImplementation: Component<WidgetEditorImplementationProps> = (props) 
   props.editor.bindClickAway?.(clickAway)
   onCleanup(() => props.editor.bindClickAway?.(undefined))
 
-  return <div ref={props.bindPopover} class="widget-editor floating-surface widget-editor-popover color-editor" data-testid="color-editor" data-editor-surface="popover" role="dialog" aria-label={`Edit ${ed.label} COLOR`} use:productGeometry={props.popoverStyle}>
-    <props.header type="COLOR" />
+  return <div ref={props.bindPopover} class="widget-editor floating-surface widget-editor-popover color-editor" data-testid="color-editor" data-editor-surface="popover" role="dialog" aria-label={message('widgetEditor.editTyped', { label: ed.label, type: colorKind.type })} use:productGeometry={props.popoverStyle}>
+    <props.header type={colorKind.type} />
     <div data-editor-interactive>
       <CanvasColorPicker point={{ ...(hexToHsv(text()) ?? { s: 0, v: 1 }), h: hue(), a: 255 }} opacity={false} hex={hsvToHex} swatches={[]} onPick={(point) => pick(point.h, point.s, point.v)} />
     </div>

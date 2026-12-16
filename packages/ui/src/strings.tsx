@@ -70,6 +70,27 @@ export interface ProductStrings {
   readonly byteSizeMinimum: string
   readonly colorValue: string
   readonly colorInvalid: string
+  readonly colorSaturationValue: string
+  readonly colorHue: string
+  readonly colorOpacity: string
+  readonly colorSwatches: string
+  readonly colorDefaultSwatch: string
+  readonly numberDecrease: string
+  readonly numberIncrease: string
+  readonly audioPosition: string
+  readonly trimStart: string
+  readonly trimEnd: string
+  readonly listEarlierOptions: string
+  readonly listMoreOptions: string
+  readonly listFilterOptions: string
+  readonly listNamedOptions: string
+  readonly listSaved: string
+  readonly fieldDecrease: string
+  readonly fieldIncrease: string
+  readonly fieldDecreaseNamed: string
+  readonly fieldIncreaseNamed: string
+  readonly fieldLabelValue: string
+  readonly fieldNoMatchingDisplays: string
   readonly fieldSaved: string
   readonly fieldDefault: string
   readonly fieldDisplay: string
