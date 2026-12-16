@@ -1186,6 +1186,7 @@ export class AppState {
   private workspacePortFactory: SharedWorkerPortFactory | undefined;
   private workspaceTabsPortFactory: WorkspaceWorkerPortFactory | undefined;
   private workspaceTabConnection: SharedWorkerTabConnection | undefined;
+  private readonly workspaceOperationWrites = new Set<Promise<void>>();
   private workspaceAuthorityGeneration = 0;
   private workspaceMutationSequence = 0;
   private workspaceReconnectPromise: Promise<void> | undefined;
@@ -2408,6 +2409,10 @@ export class AppState {
         openingActive,
         this.workspaceOperationWatermarks,
       );
+      // Tab changes made while the authority opened replay from their journal
+      // below; until they are written, its opening snapshot would undo them.
+      while (this.workspaceOperationWrites.size > 0)
+        await Promise.all(this.workspaceOperationWrites);
       if (
         !this.workspaceAuthorityEnabled ||
         generation !== this.workspaceAuthorityGeneration
@@ -2577,7 +2582,12 @@ export class AppState {
     for (const id of mutation.removals)
       this.workspaceUnacknowledgedTabAdditions.delete(id);
     if (this.workspaceTabConnection) this.submitWorkspaceTabMutation(mutation);
-    else void this.persistWorkspaceOperation(mutation).catch(() => undefined);
+    else {
+      const write: Promise<void> = this.persistWorkspaceOperation(mutation)
+        .catch(() => undefined)
+        .finally(() => this.workspaceOperationWrites.delete(write));
+      this.workspaceOperationWrites.add(write);
+    }
   }
 
   private async persistWorkspaceOperation(
