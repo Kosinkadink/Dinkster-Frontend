@@ -170,31 +170,40 @@ function enclosingContract(declaration) {
   }
 }
 
+const declarationFields = new Map()
+
 function displayDeclaration(declaration, field) {
   if (displayDeclarations.has(declaration)) return true
+  const fields = declarationFields.get(declaration) ?? new Map()
+  if (fields.has(field)) return fields.get(field)
   const path = declaration.getSourceFile().fileName.replaceAll('\\', '/')
   const contract = enclosingContract(declaration)
-  if (path.endsWith('/packages/ui/src/strings.tsx')) return true
-  if (path.includes('/packages/ui/src/')) return displayFields.has(field)
-  if (path.includes('/packages/app/src/') && appContracts.has(contract))
-    return displayFields.has(field)
-  if (path.includes('/packages/core/src/') && coreContracts.has(contract))
-    return [
-      'label',
-      'description',
-      'title',
-      'subtitle',
-      'detail',
-      'text',
-      'hint',
-      'disabledReason',
-      'name',
-      'loadingLabel',
-      'error',
-      'badges',
-      'kind',
-    ].includes(field)
-  return false
+  const display =
+    path.endsWith('/packages/ui/src/strings.tsx') ||
+    (path.includes('/packages/ui/src/') && displayFields.has(field)) ||
+    (path.includes('/packages/app/src/') &&
+      appContracts.has(contract) &&
+      displayFields.has(field)) ||
+    (path.includes('/packages/core/src/') &&
+      coreContracts.has(contract) &&
+      [
+        'label',
+        'description',
+        'title',
+        'subtitle',
+        'detail',
+        'text',
+        'hint',
+        'disabledReason',
+        'name',
+        'loadingLabel',
+        'error',
+        'badges',
+        'kind',
+      ].includes(field))
+  fields.set(field, display)
+  declarationFields.set(declaration, fields)
+  return display
 }
 
 function localInitializer(identifier) {
@@ -211,29 +220,65 @@ function localInitializer(identifier) {
     return declaration.initializer
 }
 
+// References must lead to a local const or a literal container to contribute
+// source text through displayed(); other contextual types do no useful work.
+function traceableReference(node) {
+  if (ts.isIdentifier(node)) return localInitializer(node) !== undefined
+  if (ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node))
+    return true
+  if (
+    ts.isPropertyAccessExpression(node) ||
+    ts.isElementAccessExpression(node) ||
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node)
+  )
+    return traceableReference(node.expression)
+  if (ts.isConditionalExpression(node))
+    return (
+      traceableReference(node.whenTrue) || traceableReference(node.whenFalse)
+    )
+  if (ts.isBinaryExpression(node))
+    return traceableReference(node.left) || traceableReference(node.right)
+  return false
+}
+
+let displayPathCache = new Map()
+const contextualTypes = new Map()
+
 function displayPaths(type, seen = new Set()) {
+  if (type.flags & ts.TypeFlags.Primitive) return []
+  const cached = seen.size === 0 && displayPathCache.get(type)
+  if (cached) return cached
+  const root = seen.size === 0
   if (seen.has(type)) return []
   seen = new Set(seen).add(type)
+  let paths
   if (hasStringsContract(type))
-    return checker.getPropertiesOfType(type).map((property) => [property.name])
-  if (type.isUnion())
-    return type.types.flatMap((member) => displayPaths(member, seen))
-  const paths = checker
-    .getPropertiesOfType(type)
-    .flatMap((property) =>
-      property.declarations?.some((declaration) =>
-        displayDeclaration(declaration, property.name),
+    paths = checker.getPropertiesOfType(type).map((property) => [property.name])
+  else if (type.isUnion())
+    paths = type.types.flatMap((member) => displayPaths(member, seen))
+  else
+    paths = checker
+      .getPropertiesOfType(type)
+      .flatMap((property) =>
+        property.declarations?.some((declaration) =>
+          displayDeclaration(declaration, property.name),
+        )
+          ? [[property.name]]
+          : [],
       )
-        ? [[property.name]]
-        : [],
-    )
-  for (const kind of [ts.IndexKind.Number, ts.IndexKind.String]) {
-    const indexed = checker.getIndexTypeOfType(type, kind)
-    if (indexed)
-      paths.push(
-        ...displayPaths(indexed, seen).map((path) => [undefined, ...path]),
-      )
+  if (!hasStringsContract(type) && !type.isUnion()) {
+    for (const kind of [ts.IndexKind.Number, ts.IndexKind.String]) {
+      const indexed = checker.getIndexTypeOfType(type, kind)
+      if (indexed)
+        paths.push(
+          ...displayPaths(indexed, seen).map((path) => [undefined, ...path]),
+        )
+    }
   }
+  if (root) displayPathCache.set(type, paths)
   return paths
 }
 
@@ -340,54 +385,64 @@ function displayed(node, path = [], seen = new Set()) {
   }
 }
 
-let previousDeclarations
-do {
-  previousDeclarations = displayDeclarations.size
-  for (const file of files) {
-    const source = program.getSourceFile(file)
-    const visit = (node) => {
-      if (
-        ts.isObjectLiteralExpression(node) ||
-        ts.isArrayLiteralExpression(node) ||
-        ts.isIdentifier(node) ||
-        ts.isPropertyAccessExpression(node) ||
-        ts.isElementAccessExpression(node)
-      ) {
-        const type = checker.getContextualType(node)
-        if (type) for (const path of displayPaths(type)) displayed(node, path)
-      }
-      if (ts.isJsxText(node)) record(node)
-      if (
-        ts.isJsxAttribute(node) &&
-        (nativeDisplayFields.has(node.name.text) ||
-          (node.parent.parent.tagName.getText().match(/^[A-Z]/u) &&
-            (displayFields.has(node.name.text) ||
-              discoveredDisplay(node.name)))) &&
-        node.initializer
-      ) {
-        displayed(
-          ts.isJsxExpression(node.initializer)
-            ? node.initializer.expression
-            : node.initializer,
+// Discover forwarded UI props before resolving their consumers' contracts.
+for (const contracts of [false, true]) {
+  let previousDeclarations
+  do {
+    previousDeclarations = displayDeclarations.size
+    displayPathCache = new Map()
+    for (const file of files) {
+      const source = program.getSourceFile(file)
+      const visit = (node) => {
+        if (
+          contracts &&
+          (ts.isObjectLiteralExpression(node) ||
+            ts.isArrayLiteralExpression(node) ||
+            ((ts.isIdentifier(node) ||
+              ts.isPropertyAccessExpression(node) ||
+              ts.isElementAccessExpression(node)) &&
+              (node.parent.name !== node ||
+                ts.isShorthandPropertyAssignment(node.parent)) &&
+              traceableReference(node)))
+        ) {
+          if (!contextualTypes.has(node))
+            contextualTypes.set(node, checker.getContextualType(node))
+          const type = contextualTypes.get(node)
+          if (type) for (const path of displayPaths(type)) displayed(node, path)
+        }
+        if (ts.isJsxText(node)) record(node)
+        if (
+          ts.isJsxAttribute(node) &&
+          (nativeDisplayFields.has(node.name.text) ||
+            (node.parent.parent.tagName.getText().match(/^[A-Z]/u) &&
+              (displayFields.has(node.name.text) ||
+                discoveredDisplay(node.name)))) &&
+          node.initializer
+        ) {
+          displayed(
+            ts.isJsxExpression(node.initializer)
+              ? node.initializer.expression
+              : node.initializer,
+          )
+        }
+        if (
+          ts.isJsxExpression(node) &&
+          (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))
         )
+          displayed(node.expression)
+        if (
+          ts.isVariableDeclaration(node) &&
+          ts.isIdentifier(node.name) &&
+          node.name.text === 'defaultProductStrings' &&
+          file.endsWith('/packages/ui/src/strings.tsx')
+        )
+          displayed(node.initializer)
+        ts.forEachChild(node, visit)
       }
-      if (
-        ts.isJsxExpression(node) &&
-        (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))
-      )
-        displayed(node.expression)
-      if (
-        ts.isVariableDeclaration(node) &&
-        ts.isIdentifier(node.name) &&
-        node.name.text === 'defaultProductStrings' &&
-        file.endsWith('/packages/ui/src/strings.tsx')
-      )
-        displayed(node.initializer)
-      ts.forEachChild(node, visit)
+      visit(source)
     }
-    visit(source)
-  }
-} while (displayDeclarations.size !== previousDeclarations)
+  } while (displayDeclarations.size !== previousDeclarations)
+}
 
 const tokens =
   program.getSourceFile(
