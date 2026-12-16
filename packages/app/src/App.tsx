@@ -796,7 +796,7 @@ export function App(props: {
         ? resolveDeepLinkBackend(app.backends.get(), link.backendUrl)
         : app.libraryBackend()?.id;
     if (owner === undefined) {
-      app.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      app.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "validation",
@@ -810,7 +810,7 @@ export function App(props: {
     }
     const opened = await app.openFromLibrary(link.workflowId, owner);
     if (!opened) {
-      app.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      app.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "validation",
@@ -1028,7 +1028,7 @@ export function App(props: {
         : [],
     );
   });
-  onCleanup(() => app.clearProblems(recoveryProblemsOwner));
+  onCleanup(() => app.problems.clear(recoveryProblemsOwner));
   const modalPanel = useSignal(app.modalPanel);
   const searchOpen = useSignal(app.searchOpen);
   const nodeInstallRequest = useSignal(app.nodeInstallRequest);

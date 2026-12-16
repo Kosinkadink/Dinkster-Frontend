@@ -3699,7 +3699,7 @@ export function CanvasHost(props: {
     createEffect(() => {
       extensionRevision();
       renderer.setCanvasLayers(props.app.canvasLayers.get(), (id, error) => {
-        props.app.reportProblems(`canvas-layer:${id}`, [
+        props.app.problems.report(`canvas-layer:${id}`, [
           diag(
             "error",
             "extension",
@@ -7943,7 +7943,7 @@ export function CanvasHost(props: {
           bp.descriptor.name,
           "packId" in bp ? bp.packId : undefined,
         );
-        if (failure) props.app.reportProblems(tab.id, [failure]);
+        if (failure) props.app.problems.report(tab.id, [failure]);
       } finally {
         unsubscribe();
         target.dispose();
@@ -15141,7 +15141,7 @@ export function CanvasHost(props: {
                     )
                   ) {
                     if (target.isCurrent()) reportGestureRefusal(diagnostics);
-                  } else props.app.reportProblems(tab.id, diagnostics);
+                  } else props.app.problems.report(tab.id, diagnostics);
                 },
               )
             ).ok,
@@ -15352,7 +15352,7 @@ export function CanvasHost(props: {
                 nodeTop: rect.top + viewport.y + node.y * viewport.scale,
                 nodeBottom: bottom,
               });
-            } else props.app.reportProblems(tab.id, diagnostics);
+            } else props.app.problems.report(tab.id, diagnostics);
           },
         );
       },
