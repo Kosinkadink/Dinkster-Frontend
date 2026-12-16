@@ -33,12 +33,8 @@ export class IdentityRoutes implements RouteMethods<'identity'> {
     private readonly onSecretChanged: () => void = () => {},
   ) {}
 
-  async wsTicket(
-    onResponse?: (response: Response) => Promise<void>,
-  ): Promise<{ ticket: string }> {
-    const res = await callRoute(this.transport, 'identity', 'wsTicket', {
-      ...(onResponse === undefined ? {} : { onResponse }),
-    })
+  async wsTicket(): Promise<{ ticket: string }> {
+    const res = await callRoute(this.transport, 'identity', 'wsTicket', {})
     const body: unknown = await res.json()
     if (!record(body) || typeof body['ticket'] !== 'string')
       throw new Error('WebSocket authentication returned no ticket')

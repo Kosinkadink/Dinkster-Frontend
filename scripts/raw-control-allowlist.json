@@ -1,22 +1,9 @@
 {
   "issue": 382,
   "ceilings": {
-    "rawControl": 4,
-    "inlineStyle": 2,
+    "rawControl": 0,
+    "inlineStyle": 0,
     "cssLiteral": 0
   },
-  "entries": [
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/AgentPermissionsPanel.tsx",
-      "count": 4,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/CollabPanel.tsx",
-      "count": 2,
-      "issue": 382
-    }
-  ]
+  "entries": []
 }
