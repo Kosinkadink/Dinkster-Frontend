@@ -119,8 +119,10 @@ describe('installAssetConsent ownership', () => {
     const connection = new DinksterConnection({ id: asConnectionId('hidden-downloads'), baseUrl: '/engine', clientId: 'test', project: 'studio',
       webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
         if (init?.method === 'DELETE') {
-          const { identity } = JSON.parse(String(init.body)) as { identity: string }
-          mutations.push({ url: String(url), identity })
+          const request = new URL(url, 'http://localhost')
+          const identity = request.searchParams.get('identity')!
+          expect(init.body).toBeUndefined()
+          mutations.push({ url: request.pathname, identity })
           hidden.delete(identity)
           return new Response(JSON.stringify({ settings: { version: 1, locations: [], downloadLocation: null },
             locations: [], revision: 'revision', project: 'studio', changesAllowed: true,
@@ -293,10 +295,10 @@ describe('installAssetConsent ownership', () => {
             lastStartBusy = false
             observeBusy()
             await startRefused
-            return new Response(JSON.stringify({ error: 'model-download-busy' }), { status: 409 })
+            return Response.json({ error: 'model-download-busy', message: 'Model download capacity is busy' }, { status: 409 })
           }
           if (active.length >= 4 || active.some((job) => job.mount === selection.mount))
-            return new Response(JSON.stringify({ error: 'model-download-busy' }), { status: 409 })
+            return Response.json({ error: 'model-download-busy', message: 'Model download capacity is busy' }, { status: 409 })
           const job = { ...selection, jobId: selection.planId, status: 'downloading' as const, received: 1024 }
           jobs.set(job.jobId, job)
           if (selection.planId === 'plan-0') { observeStart(); await startAccepted }

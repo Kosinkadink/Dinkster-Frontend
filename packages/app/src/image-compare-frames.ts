@@ -89,7 +89,7 @@ export function imageCompareFrames(app: AppState, tab: Tab, at: OccurrencePlace 
 }): Readonly<Record<ImageCompareSide, readonly PreviewData[]>> {
   const none = { image_a: [], image_b: [] }
   const execution = app.executionForTab(tab)
-  const compiled = app.compileTabCached(tab)
+  const compiled = app.compilePreviews.compileTabCached(tab)
   const backend = app.backendForTab(tab)
   if (!execution?.artifact || !compiled?.ok || viewInstancePath(tab) === undefined
     || execution.ref.connection !== backend.id || compiled.artifact.connection !== backend.id

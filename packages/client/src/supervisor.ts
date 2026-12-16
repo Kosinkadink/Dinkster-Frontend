@@ -19,6 +19,8 @@
  * grows additively, so unknown fields pass through unread.
  */
 import type { FetchLike } from './connection-contract.js'
+import { supervisorApi } from './routes/index.js'
+import { SUPERVISOR_ABSENT_STATUSES } from './routes/supervisor.js'
 import {
   fetchRequest,
   RequestFailure,
@@ -185,7 +187,7 @@ export async function classifySupervisorResponse(res: Response): Promise<Supervi
   // dinkster-serve). A 5xx/auth failure is a supervisor that could not answer -
   // treating it as absence would stop the poll loop for good on a transient
   // hiccup and never fire onReady (the CL1 transient-vs-absent rule).
-  if (res.status === 404 || res.status === 410) return { kind: 'absent' }
+  if (SUPERVISOR_ABSENT_STATUSES.includes(res.status)) return { kind: 'absent' }
   if (!res.ok) {
     return { kind: 'unreachable', error: requestFailureReason(await requestFailure(res)) ?? 'The engine status could not be loaded.' }
   }
@@ -201,27 +203,16 @@ export function classifySupervisorError(error: unknown): SupervisorProbe {
 }
 
 /**
- * POST /supervisor/engine/restart. `ok: false` covers both the contract's
- * 409 {"error":"restart-unavailable"} and transport failures.
+ * Restart the open engine. `ok: false` carries the refusal's message (or its
+ * code from a supervisor that gives none) or the transport failure.
  */
 export async function restartSupervisorEngine(
   baseUrl: string,
   fetchFn: FetchLike = fetchRequest,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    const res = await requestFetch(fetchFn)(`${baseUrl}/supervisor/engine/restart`, { method: 'POST' })
-    if (res.ok) return { ok: true }
-    let error = requestFailureReason(await requestFailure(res.clone())) ?? 'The engine could not be restarted.'
-    try {
-      const body = (await res.json()) as { error?: unknown; detail?: unknown; message?: unknown }
-      if (typeof body.error === 'string') error = body.error
-      if (typeof body.detail === 'string') error += `: ${body.detail}`
-      // The always-on process explains a refusal for people; show that alone.
-      if (typeof body.message === 'string') error = body.message
-    } catch {
-      /* A non-JSON body has no human-readable message. */
-    }
-    return { ok: false, error }
+    await supervisorApi(baseUrl, fetchFn).supervisor.restartEngine()
+    return { ok: true }
   } catch (e) {
     return { ok: false, error: requestFailureReason(e) ?? 'The engine could not be restarted.' }
   }
@@ -281,21 +272,22 @@ function joinSupervisorBase(baseUrl: string | undefined, path: string): string {
   return `${base}${path}`
 }
 
-/** Issue a `GET /supervisor/status` request against `origin`. */
+/**
+ * Read the supervisor status at `origin`. A standalone engine's 404 or 410
+ * returns unread for `classifySupervisorResponse`; other refusals throw
+ * `RequestFailure`.
+ */
 export async function fetchSupervisorStatusResponse(
   origin: string,
   options?: {
     readonly signal?: AbortSignal | undefined
     readonly headers?: Readonly<Record<string, string>> | undefined
-    readonly expectedStatuses?: readonly number[] | undefined
     readonly fetchFn?: FetchLike | undefined
   },
 ): Promise<Response> {
-  return resolveSupervisorFetch(options?.fetchFn)(joinSupervisorBase(origin, '/supervisor/status'), {
-    cache: 'no-store',
-    ...(options?.headers === undefined ? {} : { headers: options.headers }),
-    ...(options?.expectedStatuses === undefined ? {} : { expectedStatuses: options.expectedStatuses }),
-    ...(options?.signal === undefined ? {} : { signal: options.signal }),
+  return supervisorApi(origin, options?.fetchFn).supervisor.status({
+    signal: options?.signal,
+    headers: options?.headers,
   })
 }
 

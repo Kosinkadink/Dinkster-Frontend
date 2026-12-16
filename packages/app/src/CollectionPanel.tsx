@@ -25,7 +25,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductRetryButton, ProductSearchInput, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductCopyButton, ProductDisclosure, ProductLink, ProductTabs, ProductPanelMessage, ProductRetryButton, ProductSearchInput, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
 import X from 'lucide-solid/icons/x'
@@ -872,22 +872,12 @@ export function CollectionPanel(props: {
       when={props.variant === 'select'}
       fallback={
         <Show when={props.sourceRail} fallback={
-          <div class="collection-sources" role="tablist">
-            <For each={props.sources}>
-              {(entrySource) => (
-                <button
-                  classList={{ 'collection-source': true, active: entrySource.id === sourceId() }}
-                  data-testid="collection-source"
-                  data-source={entrySource.id}
-                  role="tab"
-                  aria-selected={entrySource.id === sourceId()}
-                  onClick={() => switchSource(entrySource.id)}
-                >
-                  {entrySource.label}
-                </button>
-              )}
-            </For>
-          </div>
+          <ProductTabs
+            ariaLabel={message('collection.source.ariaLabel')}
+            selectedId={sourceId()}
+            onSelect={switchSource}
+            tabs={props.sources.map((entrySource) => ({ id: entrySource.id, label: entrySource.label, panel: undefined, dataAttributes: { 'data-source': entrySource.id, 'data-testid': 'collection-source' } }))}
+          />
         }>
           {(rail) => rail()({ selectedId: sourceId, select: switchSource })}
         </Show>
@@ -1080,18 +1070,18 @@ export function CollectionPanel(props: {
       {props.navigation?.({ selectedId: sourceId, select: switchSource, folder, folders: hostFolderEntries, navigate: navigateFolder, query, mode, setMode, firstLoadFailed })}
       <Show when={source()?.folders === true && props.navigation === undefined && !firstLoadFailed()}>
         <nav class="collection-folders" data-testid="collection-folders" aria-label={message('collection.folder.ariaLabel')}>
-          <button type="button" aria-current={folder() === '' ? 'page' : undefined} onClick={() => navigateFolder('')}>{message('collection.folder.root')}</button>
+          <ProductLink href="#" aria-current={folder() === '' ? 'page' : undefined} onClick={(event) => { event.preventDefault(); navigateFolder('') }}>{message('collection.folder.root')}</ProductLink>
           <For each={folder().split('/').filter(Boolean)}>
             {(part, index) => (
               <>
                 <span class="collection-folder-separator" aria-hidden="true">/</span>
-                <button
-                  type="button"
+                <ProductLink
+                  href="#"
                   aria-current={index() === folder().split('/').filter(Boolean).length - 1 ? 'page' : undefined}
-                  onClick={() => navigateFolder(folder().split('/').filter(Boolean).slice(0, index() + 1).join('/'))}
+                  onClick={(event) => { event.preventDefault(); navigateFolder(folder().split('/').filter(Boolean).slice(0, index() + 1).join('/')) }}
                 >
                   {part}
-                </button>
+                </ProductLink>
               </>
             )}
           </For>

@@ -1,4 +1,5 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
+import { productGeometry } from '@dinkster/ui'
 import { fetchMediaBlob, fetchMediaBytes, probeMediaStatus, type ConnectionStatus, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
 import { documentIdentityOf, documentResolver } from '@dinkster/core'
 import AudioLines from 'lucide-solid/icons/audio-lines'
@@ -525,7 +526,7 @@ function PicturePane(props: {
     handle.addEventListener('pointercancel', end)
   }
   return (
-    <div class="viewer-pane" ref={element} style={paneStyle()}>
+    <div class="viewer-pane" ref={element} use:productGeometry={paneStyle()}>
       <For each={props.layers}>{(layer) => (
         <div class="viewer-layer" data-clipped={layer.clipped ? '' : undefined}>
           <Show when={props.failure(layer.image)} fallback={
@@ -598,7 +599,7 @@ function ResultStrip(props: {
   return (<>
     <div class="viewer-strip" ref={scroller} onScroll={measure}>
       <div class="viewer-strip-track" role="list" aria-label={message('viewer.results')}
-        style={{ width: `${props.count * TILE - (TILE - 64)}px`, 'padding-left': `${(indexes()[0] ?? 0) * TILE}px` }}>
+        use:productGeometry={{ width: `${props.count * TILE - (TILE - 64)}px`, 'padding-left': `${(indexes()[0] ?? 0) * TILE}px` }}>
         <For each={indexes()}>{(index) => {
           const image = () => props.imageAt(index)
           const mark = () => props.compared === undefined ? undefined : index === props.compared.a ? 'A' : index === props.compared.b ? 'B' : undefined
@@ -896,7 +897,7 @@ export function ViewerBody(props: ViewerResults & {
         <Show when={current()} keyed fallback={<div class="output-viewer-unavailable" role="alert">{message('viewer.empty')}</div>}>{(image) => (
           <div class="viewer-stage" data-testid="output-viewer-image" data-media={kind() === 'picture' ? undefined : kind() === 'video' ? 'video' : 'audio'}
             data-scale={kind() === 'picture' ? (zoom() === 'fit' ? 'fit' : String(Math.round((zoom() as number) * 100))) : undefined}
-            style={kind() === 'video' && sizes().has(image.key) ? { '--viewer-video-aspect': `${sizes().get(image.key)!.width} / ${sizes().get(image.key)!.height}` } : undefined}
+            use:productGeometry={kind() === 'video' && sizes().has(image.key) ? { '--viewer-video-aspect': `${sizes().get(image.key)!.width} / ${sizes().get(image.key)!.height}` } : undefined}
             onWheel={onWheel} onPointerDown={onPointerDown}>
             <Show when={kind() === 'picture'} fallback={
               <Show when={!failure(image)} fallback={<div class="output-viewer-unavailable" role="alert"><strong>{failure(image)}</strong><Show when={image.name}><span>{image.name}</span></Show></div>}>

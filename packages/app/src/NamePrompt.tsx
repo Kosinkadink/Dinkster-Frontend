@@ -14,6 +14,8 @@
 import { createSignal, onCleanup, Show } from 'solid-js'
 import type { CommandOutcome } from '@dinkster/core'
 import { canvasPaintTokens } from '@dinkster/canvas'
+import { productGeometry } from '@dinkster/ui'
+import { ProductTextInput } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
 
 export function NamePrompt(props: {
@@ -58,18 +60,17 @@ export function NamePrompt(props: {
     }
   }
   return (
-    <div class="net-prompt" classList={{ 'canvas-title-prompt': props.title !== undefined, 'canvas-name-prompt': props.title?.fitName === true }} data-testid={props.testid} aria-busy={pending()} style={{
+    <div class="net-prompt" classList={{ 'canvas-title-prompt': props.title !== undefined, 'canvas-name-prompt': props.title?.fitName === true }} data-testid={props.testid} aria-busy={pending()} use:productGeometry={{
       left: `${props.x + (props.title?.fitName ? (props.title.width - width()) * scale() *
         (props.title.nameAnchor === 'source' ? 0 : props.title.nameAnchor === 'sink' ? 1 : 0.5) : 0)}px`, top: `${props.y}px`,
       ...(props.title === undefined ? {} : {
         width: `${width()}px`,
         '--title-height': `${props.title.height}px`,
         '--dinkster-canvas-title-size': `${props.title.fontSize}px`,
-        '--dinkster-canvas-title-weight': props.title.fitName ? 'normal' : canvasPaintTokens.type.semiboldWeight,
         transform: `scale(${scale()})`,
       }),
     }}>
-      <input
+      <ProductTextInput
         data-testid={`${props.testid}-input`}
         spellcheck={false}
         placeholder={props.placeholder}

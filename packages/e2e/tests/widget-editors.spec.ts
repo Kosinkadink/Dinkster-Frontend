@@ -423,7 +423,7 @@ catalogTest('secret rows save and remove through the selected connection without
     await expect.poll(() => page.evaluate(() => {
       const app = window.__dinksterTest!.app
       const tab = app.activeTab()!
-      return (app as typeof app & {
+      return (app.compilePreviews as typeof app.compilePreviews & {
         compileTabCached(candidate: typeof tab): { ok: boolean } | undefined
       }).compileTabCached(tab)?.ok
     })).toBe(true)
@@ -431,7 +431,7 @@ catalogTest('secret rows save and remove through the selected connection without
       const app = window.__dinksterTest!.app
       const tab = app.activeTab()!
       type Artifact = Parameters<typeof app.store.register>[1]
-      const compiled = (app as typeof app & {
+      const compiled = (app.compilePreviews as typeof app.compilePreviews & {
         compileTabCached(candidate: typeof tab): { ok: true; artifact: Artifact } | { ok: false } | undefined
       }).compileTabCached(tab)
       if (compiled === undefined || !compiled.ok) throw new Error('Secret fixture did not compile')

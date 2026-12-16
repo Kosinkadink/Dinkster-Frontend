@@ -109,7 +109,7 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
       if (!execution || execution.status !== 'completed' || !ran) {
         throw new Load3dSourceError('notKnown', producers.some(({ inputId }) => inputId === 'model_3d' || inputId === 'model_file'))
       }
-      const compiled = app.compileTabCached(tab)
+      const compiled = app.compilePreviews.compileTabCached(tab)
       const compiledArtifact = compiled?.ok ? compiled.artifact : undefined
       const path = viewInstancePath(tab)
       const exact = liveExactnessFor(compiledArtifact, ran)
@@ -120,7 +120,7 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
       const values = backend.connection.values()
       current = () => {
         const navigation = viewInstancePath(tab)
-        const fresh = app.compileTabCached(tab)
+        const fresh = app.compilePreviews.compileTabCached(tab)
         return !signal.aborted && navigation?.length === path.length
           && navigation.every((id, at) => id === path[at])
           && fresh?.ok === true && fresh.artifact.schemaHash === compiledArtifact.schemaHash

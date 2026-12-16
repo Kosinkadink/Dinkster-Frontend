@@ -17,6 +17,7 @@ import type {
 import {
   createProductMenuPresence,
   ProductMenu,
+  ProductIconButton,
   ProductRefusal,
   ProductRunIcon,
   scrollTabRow,
@@ -32,7 +33,6 @@ import Plus from "lucide-solid/icons/plus";
 import X from "lucide-solid/icons/x";
 import { ProductCascadingMenu } from "@dinkster/ui";
 import { menuFlat } from "./menu-target.js";
-import { Icon } from "./Icon.js";
 import { ProductTextInput } from "./ProductControls.js";
 import { useAppMessage } from "./locale.js";
 
@@ -762,10 +762,10 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
                   <Show when={props.isDirty(tab)}>
                     <span class="tab-dirty" aria-hidden="true" />
                   </Show>
-                  <button
-                    class="tab-close"
+                  <ProductIconButton
+                    icon={X}
                     data-testid="tab-close"
-                    aria-label={message("shell.workflowTabs.close", {
+                    label={message("shell.workflowTabs.close", {
                       title: tab.title,
                     })}
                     tabindex={tab.id === props.activeId ? 0 : -1}
@@ -773,9 +773,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
                       event.stopPropagation();
                       props.onClose(tab);
                     }}
-                  >
-                    <Icon icon={X} />
-                  </button>
+                  />
                 </span>
               </div>
             </>
@@ -788,15 +786,13 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
           <Show
             when={newItems().length > 0}
             fallback={
-              <button
-                class="tab-new"
+              <ProductIconButton
+                icon={Plus}
                 data-testid="new-tab"
                 data-tooltip-label={message("shell.workflow.new")}
-                aria-label={message("shell.workflow.new")}
+                label={message("shell.workflow.new")}
                 onClick={props.onNew}
-              >
-                <Icon icon={Plus} />
-              </button>
+              />
             }
           >
             <span class="tab-new-menu" data-testid="new-tab">

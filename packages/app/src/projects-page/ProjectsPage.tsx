@@ -83,9 +83,6 @@ import {
   ProductImage,
   ProductMenu,
   createPageLoad,
-  retainedPageRead,
-  versionedPageRead,
-  invalidateStoreKeys,
   ProductPageLoad,
   ProductPanelMessage,
   ProductPath,
@@ -1038,16 +1035,19 @@ export function ProjectsView(props: {
     const revision = source().readRevision;
     return revision ? useSignal(revision) : () => 0;
   });
-  const pageRead = createMemo(() => {
-    readIdentity()();
+  const readProjects = (loader: typeof readPage) => {
     const identity = source().readIdentity?.() ?? { owner: source(), key: "" };
     return dataRead(
       identity.owner,
       "projects",
       ["page", identity.key],
-      () => readPage(),
+      loader,
       { cacheable: (answer) => answer.complete, live: false },
     );
+  };
+  const pageRead = createMemo(() => {
+    readIdentity()();
+    return readProjects(readPage);
   });
   const installationRead = createMemo(() => {
     readIdentity()();
@@ -1104,19 +1104,13 @@ export function ProjectsView(props: {
   ) => {
     projectUpdate = projectUpdate.then(() => {
       const current = page.value();
-      const identity = pageRead().retained;
       return (
         current &&
         page.load(
-          retainedPageRead(
-            identity.owner,
-            identity.key,
-            async () => ({
-              ...current,
-              projects: update(current.projects) ?? null,
-            }),
-            (answer) => answer.complete,
-          ),
+          readProjects(async () => ({
+            ...current,
+            projects: update(current.projects) ?? null,
+          })),
         )
       );
     });
@@ -1502,25 +1496,18 @@ export function ProjectsView(props: {
         };
       }
       const identity = current.readIdentity?.() ?? { owner: current, key: "" };
-      const customKey = JSON.stringify([
-        "project-detail",
-        identity.key,
-        key,
-        "definitions",
-      ]);
+      const params = [identity.key, key];
       return {
         kind: "custom" as const,
         owner: identity.owner,
-        key: customKey,
-        read: versionedPageRead<SchemaResolver | undefined>(
+        params,
+        read: dataRead<SchemaResolver | undefined>(
           identity.owner,
-          customKey,
+          "project-definitions",
+          params,
           async () => {
             try {
-              return {
-                kind: "fresh",
-                value: await read(() => current.definitions(id)),
-              };
+              return await read(() => current.definitions(id));
             } catch (error) {
               throw pageLoadFailure(
                 error,
@@ -1528,6 +1515,7 @@ export function ProjectsView(props: {
               );
             }
           },
+          { versioned: true, live: false },
         ),
       };
     });
@@ -1538,7 +1526,8 @@ export function ProjectsView(props: {
         return provisionalPage.load(next.read, { loading: false });
       }
       if (force) {
-        invalidateStoreKeys(next.owner, (candidate) => candidate === next.key, {
+        dataChanged(next.owner, ["project-definitions"], {
+          params: next.params,
           notify: false,
         });
       }

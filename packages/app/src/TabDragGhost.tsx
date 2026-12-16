@@ -1,5 +1,6 @@
 import { Show, type Component } from 'solid-js'
 import { Icon } from './Icon.js'
+import { productGeometry } from '@dinkster/ui'
 
 /** Offset keeps the ghost clear of the pointer hotspot and the grab cursor. */
 export const TAB_DRAG_GHOST_OFFSET_X = 14
@@ -24,7 +25,7 @@ export function TabDragGhost(props: {
       data-testid="tab-drag-ghost"
       data-refused={props.refused === true ? 'true' : 'false'}
       aria-hidden="true"
-      style={{
+      use:productGeometry={{
         left: `${props.x + TAB_DRAG_GHOST_OFFSET_X}px`,
         top: `${props.y + TAB_DRAG_GHOST_OFFSET_Y}px`,
       }}

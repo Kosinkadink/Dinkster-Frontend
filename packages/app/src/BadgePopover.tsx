@@ -10,7 +10,7 @@
  * the framework-free badge-info.ts helpers), resolved lazily at render.
  */
 
-import { ProductScrollbar } from '@dinkster/ui'
+import { ProductScrollbar, productGeometry } from '@dinkster/ui'
 import { For, Show } from 'solid-js'
 import type { NodeBadge } from '@dinkster/canvas'
 import Check from 'lucide-solid/icons/check'
@@ -45,7 +45,7 @@ export function BadgePopover(props: {
       data-badge={props.anchor.badge.id}
       tabindex="-1"
       ref={(el) => queueMicrotask(() => el.focus())}
-      style={{ left: `${props.anchor.x}px`, top: `${props.anchor.y}px` }}
+      use:productGeometry={{ left: `${props.anchor.x}px`, top: `${props.anchor.y}px` }}
       onFocusOut={(e) => {
         // Stay open while focus moves within the popover (buttons).
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) props.onClose()

@@ -38,6 +38,10 @@ test.beforeEach(async ({ page }, testInfo) => {
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await addNativeBackend(page)
+  // The added machine offers templates only after it reports its settings;
+  // until then From a template does nothing.
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.app.commands.get('workflow.openTemplateGallery')?.enabled?.())).toBe(true)
 
   // Open the backend-shipped template through the production Templates page.
   await page.getByTestId('topbar-search').click()

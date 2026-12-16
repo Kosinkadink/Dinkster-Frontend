@@ -1,18 +1,14 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
-import { dirname, relative, resolve } from 'node:path'
+import { readFile, readdir } from 'node:fs/promises'
+import { relative, resolve } from 'node:path'
 import ts from 'typescript'
 
 const args = process.argv.slice(2)
-const option = (name, fallback) => {
-  const index = args.indexOf(name)
-  return index < 0 ? fallback : args[index + 1]
+let sourceRoot = resolve('packages/app/src')
+for (let index = 0; index < args.length; index += 1) {
+  if (args[index] !== '--source' || !args[index + 1])
+    throw new Error('Usage: check-ui-strings.mjs [--source <directory>]')
+  sourceRoot = resolve(args[++index])
 }
-
-const sourceRoot = resolve(option('--source', 'packages/app/src'))
-const allowlistPath = resolve(
-  option('--allowlist', 'scripts/ui-string-allowlist.json'),
-)
-const write = args.includes('--write')
 
 async function sourceFiles(directory) {
   const files = []
@@ -118,6 +114,30 @@ function literals(sourceText, canvasHover = false) {
   return found.sort()
 }
 
+const catalogs = await Promise.all(
+  ['en', 'zh'].map(async (locale) => [
+    locale,
+    JSON.parse(
+      await readFile(
+        new URL(`../packages/app/src/locales/${locale}.json`, import.meta.url),
+        'utf8',
+      ),
+    ),
+  ]),
+)
+const keys = new Set(catalogs.flatMap(([, catalog]) => Object.keys(catalog)))
+const missingKeys = catalogs.flatMap(([locale, catalog]) =>
+  [...keys]
+    .filter((key) => !Object.hasOwn(catalog, key))
+    .map((key) => `  ${locale}: ${key}`),
+)
+if (missingKeys.length > 0) {
+  console.error(
+    `Locale catalogs must have the same keys:\n${missingKeys.join('\n')}`,
+  )
+  process.exit(1)
+}
+
 const snapshot = {}
 for (const file of (await sourceFiles(sourceRoot)).sort()) {
   const found = literals(
@@ -128,38 +148,12 @@ for (const file of (await sourceFiles(sourceRoot)).sort()) {
     snapshot[relative(sourceRoot, file).replaceAll('\\', '/')] = found
 }
 
-if (write) {
-  await mkdir(dirname(allowlistPath), { recursive: true })
-  await writeFile(allowlistPath, `${JSON.stringify(snapshot, null, 2)}\n`)
-  process.exit(0)
-}
-
-let allowlist
-try {
-  allowlist = JSON.parse(await readFile(allowlistPath, 'utf8'))
-} catch (error) {
-  console.error(
-    `Cannot read UI string allowlist: ${error instanceof Error ? error.message : String(error)}`,
-  )
-  process.exit(1)
-}
-
-const unlisted = Object.entries(snapshot).flatMap(([path, current]) => {
-  const remaining = [...(allowlist[path] ?? [])]
-  return current.flatMap((literal) => {
-    const index = remaining.indexOf(literal)
-    if (index < 0) return [`  ${path}: ${literal}`]
-    remaining.splice(index, 1)
-    return []
-  })
-})
+const unlisted = Object.entries(snapshot).flatMap(([path, current]) =>
+  current.map((literal) => `  ${path}: ${literal}`),
+)
 if (unlisted.length > 0) {
-  console.error(
-    'New hardcoded UI strings are not in scripts/ui-string-allowlist.json:',
-  )
+  console.error('Hardcoded UI strings must use locale catalog keys:')
   for (const literal of unlisted) console.error(literal)
-  console.error(
-    'Migrate new literals to catalog keys or refresh the intentional baseline with pnpm check:ui-strings:write.',
-  )
+  console.error('Migrate literals to catalog keys.')
   process.exit(1)
 }

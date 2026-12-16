@@ -52,7 +52,7 @@ export function ProductByteSizeInput(
     submitted = undefined
     unchanged =
       typeof local.value === 'number'
-        ? formatByteSize(local.value, 'GB')
+        ? formatByteSize(local.value, local.value >= 1024 ** 3 ? 'GB' : undefined)
         : (local.value ?? '')
     setDraft(unchanged)
     setInvalid(undefined)
@@ -110,7 +110,7 @@ export function ProductByteSizeInput(
       return
     }
     submitted = draft()
-    unchanged = formatByteSize(bytes, 'GB')
+    unchanged = formatByteSize(bytes, bytes >= 1024 ** 3 ? 'GB' : undefined)
     setDraft(unchanged)
     setInvalid(undefined)
     if (bytes !== local.value) local.onCommit(bytes)
