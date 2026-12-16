@@ -4,7 +4,7 @@ import { formatByteSize } from '@dinkster/core'
 import type { DinksterConnection, FolderDeletion, FolderRemovalPreview } from '@dinkster/client'
 import { createPageLoad, ProductConfirmationDialog, ProductFullPath, ProductNotice, ProductPageLoad } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
-import { appFailure, type AppFailure } from './request-failure.js'
+import { appFailure, AppFailureError, type AppFailure } from './request-failure.js'
 
 export function DeleteFolderDialog(props: {
   readonly folder: FolderRemovalPreview
@@ -21,10 +21,20 @@ export function DeleteFolderDialog(props: {
   const message = useAppMessage()
   const page = createPageLoad<{ readonly folder: FolderRemovalPreview; readonly revision: number }>()
   const read = async () => {
-    const preview = await props.connection.folderRemovals(props.folder.id)
-    const folder = preview.folders.find((row) => row.id === props.folder.id)
-    if (!folder) throw new Error(message('storagePanel.delete.unavailable'))
-    return { folder, revision: preview.revision }
+    try {
+      const preview = await props.connection.folderRemovals(props.folder.id)
+      const folder = preview.folders.find((row) => row.id === props.folder.id)
+      if (!folder) throw new AppFailureError({ key: 'storagePanel.delete.unavailable', retryable: true })
+      return { folder, revision: preview.revision }
+    } catch (cause) {
+      throw new AppFailureError(appFailure(cause, 'storagePanel.delete.unavailable'))
+    }
+  }
+  const previewFailure = () => {
+    const cause = page.error()
+    if (!cause) return undefined
+    const failure = appFailure(cause, 'storagePanel.delete.unavailable')
+    return { ...failure, message: message(failure.key, failure.params) }
   }
   void page.load(read)
   const [pending, setPending] = createSignal(false)
@@ -64,7 +74,8 @@ export function DeleteFolderDialog(props: {
     disabled={disabled()} pending={pending()} error={blocked()}
     onConfirm={() => void remove()} onCancel={props.onCancel}>
     <Show when={!page.value()}>
-      <ProductPageLoad page={page} read={read} loadingLabel={message('storagePanel.delete.checking')}>{undefined}</ProductPageLoad>
+      <ProductPageLoad page={page} read={read} loadingLabel={message('storagePanel.delete.checking')}
+        failure={previewFailure()}>{undefined}</ProductPageLoad>
     </Show>
     <Show when={failure()}>{(failure) => <ProductNotice tone="error" detail={failure().detail}>
       {message(failure().key, failure().params)}

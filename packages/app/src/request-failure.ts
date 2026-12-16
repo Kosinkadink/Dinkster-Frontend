@@ -26,7 +26,7 @@ export function appFailure(error: unknown, key: AppMessageKey = 'request.failure
   const status = request?.status ?? (error instanceof RuntimeSettingsError ? error.status : undefined)
   const denied = status === 401 || status === 403 || request?.code === 'capability-required'
   const unanswered = request !== undefined && status === undefined || error instanceof Error && error.name === 'TimeoutError'
-  const explanation = denied ? 'request.reason.access' : unanswered ? 'request.reason.unanswered'
+  const explanation = denied ? 'request.reason.access' : key !== 'request.failure' ? key : unanswered ? 'request.reason.unanswered'
     : status !== undefined && status >= 500 ? 'request.reason.server' : key
   return {
     key: explanation,
@@ -45,20 +45,21 @@ export class ProjectNeedsCheckError extends Error {
   constructor() { super(t('projectNeeds.checkFailed')) }
 }
 
-export function schemaLoadFailure(error: unknown): { readonly reason: SchemaFailureReason; readonly message: string } {
+export function schemaLoadFailure(error: unknown): { readonly reason: SchemaFailureReason; readonly failure: AppFailure } {
   let reason: SchemaFailureReason = 'unreadable'
   if (error instanceof PackSnapshotError) reason = 'packs'
   else if (error instanceof SchemaVersionMismatchError) {
     reason = !error.hasVersionHeader || typeof error.serverWire !== 'number' || !Number.isFinite(error.serverWire)
       ? 'incompatible' : error.serverWire < error.clientWire ? 'older' : error.serverWire > error.clientWire ? 'newer' : 'incompatible'
   } else if (error instanceof RequestFailure) {
-    reason = error.status === undefined ? 'unanswered' : error.status === 401 || error.status === 403 ? 'access' : 'server'
+    reason = error.status === 401 || error.status === 403 || error.code === 'capability-required' ? 'access' : error.status === undefined ? 'unanswered' : 'server'
   } else if (error instanceof Error && error.name === 'TimeoutError') reason = 'unanswered'
   const detail = error instanceof PackSnapshotError ? error.cause : error
-  const message = detail instanceof RequestFailure
-    ? failureReason(detail) ?? t('request.reason.server')
-    : detail instanceof Error ? detail.message : 'Node definitions could not be loaded.'
-  return { reason, message }
+  return { reason, failure: {
+    ...appFailure(detail, 'catalog.nodesUnavailable'),
+    ...(detail instanceof SchemaVersionMismatchError ? { detail: detail.message } : {}),
+    cause: error,
+  } }
 }
 
 export function pageLoadFailure(error: unknown, sentence: string, accessDeniedSentence = t('request.reason.access')): PageLoadError {
@@ -104,5 +105,5 @@ export function folderWriteFailureMessage(detail: string): string {
   const reason = /read-only file system|read-only disk|EROFS/i.test(detail) ? 'storagePanel.readOnlyDisk'
     : /permission denied|not allowed to write|access is denied|EACCES|EPERM/i.test(detail) ? 'storagePanel.writeDenied'
     : 'storagePanel.writeFailed'
-  return `${t('storagePanel.cannotSave')} ${t(reason)}`
+  return t(reason)
 }

@@ -8,6 +8,7 @@ import { DinksterConnection, RequestFailure } from '@dinkster/client'
 import { CollectionPanel } from '../src/CollectionPanel.js'
 import { mountAssetSource } from '../src/asset-browser/mountAssetSource.js'
 import { assetCollectionSource } from '../src/asset-browser/collection-adapter.js'
+import chinese from '../src/locales/zh.json'
 
 const folder = (path: string): CollectionEntry => ({ id: `folder:${path}`, title: path.split('/').at(-1)!, folder: { path } })
 const file = (id: string): CollectionEntry => ({ id, title: `${id}.png`, ref: { id } })
@@ -334,12 +335,15 @@ describe('CollectionPanel folder navigation', () => {
     let failed = true
     let complete = false
     let status = 503
+    let reads = 0
+    const [label, setLabel] = createSignal('Runs')
     const [tick, refresh] = createSignal(0)
     const [recursive, setRecursive] = createSignal(true)
     const [sort, setSort] = createSignal<CollectionPageRequest['sort']>('newest')
     const source: CollectionSource = {
-      id: 'runs', label: 'Runs',
+      id: 'runs', get label() { return label() },
       page: async () => {
+        reads++
         if (failed) throw new RequestFailure('GET', '/api/runs', status, 'private engine failure')
         if (complete) return { items: [file('complete')], total: 1 }
         return { items: [file('first')], total: 3, cursor: 'more' }
@@ -356,6 +360,13 @@ describe('CollectionPanel folder navigation', () => {
     expect(root.textContent).not.toContain('private engine failure')
     expect(banner.querySelector('[data-testid="collection-retry"]')).not.toBeNull()
     expect(banner.querySelector('[aria-label="Dismiss error"]')).toBeNull()
+    const initialReads = reads
+    setLabel('Archived runs')
+    expect(banner.textContent).toContain('Could not load archived runs')
+    setLocale('zh')
+    expect(banner.textContent).toContain(chinese['collection.state.failed'].replace('{source}', 'archived runs'))
+    expect(reads).toBe(initialReads)
+    setLocale('en')
     expect(root.querySelector('[data-testid="collection-source"]')).toBeNull()
     for (const id of ['collection-search', 'collection-mode', 'collection-source-action', 'collection-total']) {
       expect(root.querySelector(`[data-testid="${id}"]`)).toBeNull()
@@ -368,6 +379,12 @@ describe('CollectionPanel folder navigation', () => {
     refresh(1)
     await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).not.toBeNull())
     expect(root.querySelector('[data-entry="first"]')).not.toBeNull()
+    const retainedReads = reads
+    setLocale('zh')
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain(chinese['collection.state.failed'].replace('{source}', 'archived runs'))
+    expect(root.querySelector('[data-entry="first"]')).not.toBeNull()
+    expect(reads).toBe(retainedReads)
+    setLocale('en')
     expect(root.querySelector('[data-testid="collection-search"]')).not.toBeNull()
     expect(root.querySelector('[data-testid="collection-source-action"]')).not.toBeNull()
     expect(root.querySelector('[role="alert"] [aria-label="Dismiss error"]')).toBeNull()
@@ -393,7 +410,7 @@ describe('CollectionPanel folder navigation', () => {
     failed = true
     status = 403
     refresh(2)
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('You do not have access.'))
+    await vi.waitFor(() => expect(root.querySelector('.dinkster-panel-message-copy')?.firstChild?.textContent).toBe('You do not have access.'))
     expect(root.querySelector('[data-testid="collection-retry"]')).toBeNull()
     expect(root.querySelector('[data-entry="complete"]')).not.toBeNull()
     expect(root.textContent).not.toContain('private engine failure')

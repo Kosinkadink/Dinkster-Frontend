@@ -25,7 +25,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductCopyButton, ProductDisclosure, ProductLink, ProductTabs, ProductPanelMessage, ProductRetryButton, ProductSearchInput, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, ProductCopyButton, ProductDisclosure, ProductLink, ProductTabs, ProductPanelMessage, ProductRetryButton, ProductSearchInput, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
 import X from 'lucide-solid/icons/x'
@@ -36,7 +36,7 @@ import { ProductSelect } from './ProductSelect.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { CollectionImage } from './CollectionImage.js'
-import { pageLoadFailure } from './request-failure.js'
+import { appFailure, type AppFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 import { DinksterPackGroup, isDinksterPack } from './pack-display.js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
@@ -221,7 +221,14 @@ export function CollectionPanel(props: {
   const [total, setTotal] = createSolidSignal<number | undefined>(undefined)
   const [disabledActions, setDisabledActions] = createSolidSignal<readonly string[]>([])
   const [loading, setLoading] = createSolidSignal(false)
-  const [error, setError] = createSolidSignal<PageLoadError | undefined>(undefined)
+  const [error, setError] = createSolidSignal<AppFailure>()
+  const errorMessage = () => {
+    const failure = error()
+    if (!failure) return undefined
+    return failure.key === 'collection.state.failed'
+      ? props.errorMessage ?? message(failure.key, { source: source()?.label.toLocaleLowerCase() ?? '' })
+      : message(failure.key, failure.params)
+  }
   const pageLoad = createPageLoad<CollectionPage>()
   // Owner of the COMMITTED page (see onSourceAction). Invalidated the
   // moment a first-page refresh starts: the old items stay visible until
@@ -390,7 +397,7 @@ export function CollectionPanel(props: {
   const panelState = (): CollectionPanelState | undefined => {
     if (visibleItems().length > 0) return undefined
     const common = { query: query().trim(), sourceLabel: source()?.label ?? '' }
-    if (firstLoadFailed()) return { ...common, kind: 'error', message: error()?.message }
+    if (firstLoadFailed()) return { ...common, kind: 'error', message: errorMessage() }
     if (loading() && pageLoad.value() === undefined) return (props.immediateLoading || pageLoad.loading()) ? { ...common, kind: 'loading' } : undefined
     if (props.pick && items().length > 0) return { ...common, kind: 'no-compatible' }
     if (hostFolderEntries().length > 0) return undefined
@@ -525,7 +532,7 @@ export function CollectionPanel(props: {
         setTotal(page.total)
         setDisabledActions(page.disabledActions ?? [])
         setPageOwner(page.owner)
-        setError(page.error === undefined ? undefined : new PageLoadError(props.errorMessage ?? message('collection.state.failed', { source: source()?.label.toLocaleLowerCase() ?? '' })))
+        setError(page.error === undefined ? undefined : { key: 'collection.state.failed', retryable: true })
         setLoading(false)
         // A page that does not fill the list never scrolls, so ask for the next one here.
         if (page.error === undefined) requestAnimationFrame(() => { if (gen === generation && itemsEl && itemsEl.clientHeight > 0) loadNearEnd(itemsEl) })
@@ -552,7 +559,7 @@ export function CollectionPanel(props: {
         if (!append) setPageOwner(undefined)
         setCursor(undefined)
         setLoading(false)
-        setError(pageLoadFailure(reason, props.errorMessage ?? message('collection.state.failed', { source: source()?.label.toLocaleLowerCase() ?? '' })))
+        setError(appFailure(reason, 'collection.state.failed'))
       })
   }
 
@@ -917,7 +924,7 @@ export function CollectionPanel(props: {
       data-collection-state={stateProps.state.kind}
     >
       <Show when={stateProps.state.kind !== 'error'} fallback={
-        <ProductPanelMessage tone="error" message={stateProps.state.message ?? props.errorMessage ?? message('collection.state.failed', { source: stateProps.state.sourceLabel.toLocaleLowerCase() })} action={error()?.retryable
+        <ProductPanelMessage tone="error" message={stateProps.state.message ?? props.errorMessage ?? message('collection.state.failed', { source: stateProps.state.sourceLabel.toLocaleLowerCase() })} detail={error()?.detail} action={error()?.retryable
           ? <ProductRetryButton data-testid="collection-retry" pending={loading()} onClick={() => runPage(false)} /> : undefined} />
       }>
       {props.renderState?.(stateProps.state) ?? (
@@ -1090,7 +1097,7 @@ export function CollectionPanel(props: {
 
       <Show when={error() !== undefined && !firstLoadFailed() && (!inlineReadStatus() || visibleItems().length === 0)}>
         <div class="collection-continuation-error">
-          <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error()?.message }} />
+          <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: errorMessage() }} />
         </div>
       </Show>
 
@@ -1177,7 +1184,7 @@ export function CollectionPanel(props: {
               <div class="collection-continuation-error"><ProductEmptyState tone="loading" title={source()!.loadingLabel!} /></div>
             </Show>}>
               <div class="collection-continuation-error">
-                <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error()?.message }} />
+                <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: errorMessage() }} />
               </div>
             </Show></Show>
             <Show when={props.afterItems}>{(after) => <div class="collection-after-items" role="presentation">{after()()}</div>}</Show>

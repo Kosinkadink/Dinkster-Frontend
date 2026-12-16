@@ -158,9 +158,9 @@ function BackendRow(props: {
   >
     <Show when={!props.removing && error()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
     <Show when={props.removing} fallback={<>
-          <Show when={connectionStatus() === 'connected' && schemaFailure()}><ProductPanelMessage tone="error" message={message(`backendsPanel.failure.${schemaFailure()?.reason ?? 'unreadable'}`, { name: props.name })} action={
+          <Show when={connectionStatus() === 'connected' && schemaFailure()}><ProductPanelMessage tone="error" message={message(`backendsPanel.failure.${schemaFailure()?.reason ?? 'unreadable'}`, { name: props.name })} detail={schemaFailure()?.failure.detail} action={
             <><Show when={schemaFailure()?.reason === 'access' && validProfileUrl(props.url) && props.connections.custody()}><ProductButton density="panel" icon={KeyRound} disabled={props.connections.busy()} onClick={() => setEditingToken(true)}>{message('backendsPanel.action.changeToken')}</ProductButton></Show>
-              <ProductRetryButton pending={busy()} onClick={() => perform(() => props.app.refreshBackendSchemas(props.backend!))} data-testid="backend-schema-retry" /></>
+              <Show when={schemaFailure()?.failure.retryable}><ProductRetryButton pending={busy()} onClick={() => perform(() => props.app.refreshBackendSchemas(props.backend!))} data-testid="backend-schema-retry" /></Show></>
           } /></Show>
           <ProductFacts label={props.name} items={[
             { label: message('backendsPanel.fact.address'), value: props.url ? <ProductFullPath value={props.url} /> : message('backendsPanel.sameOrigin') },
