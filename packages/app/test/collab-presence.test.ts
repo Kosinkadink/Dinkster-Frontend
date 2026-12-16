@@ -8,16 +8,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json } from "@dinkster/core";
 import {
-  actorColor,
-  actorLabel,
   PresenceChannel,
-  PresenceProjector,
   PRESENCE_HEARTBEAT_MS,
   PRESENCE_THROTTLE_MS,
   PRESENCE_TTL_MS,
   PRESENCE_VERSION,
   type RemotePresence,
   type PresenceSession,
+} from "@dinkster/client";
+import {
+  actorColor,
+  actorLabel,
+  PresenceProjector,
 } from "../src/collab-presence.js";
 import "../src/locale.js";
 
@@ -198,6 +200,37 @@ describe("PresenceChannel", () => {
         graph: "root",
         cursor: null,
         selection: [],
+      });
+    });
+
+    it("sends an agent's changed activity, and keeps it through blur", () => {
+      const agent = {
+        graph: "root",
+        cursor: undefined,
+        selection: [] as string[],
+        identity: { kind: "agent" as const, displayName: "Helper" },
+      };
+      const activity = (status: "running" | "success", asks: string[]) => ({
+        v: 1 as const,
+        type: "agent_tool_call" as const,
+        tool: "edit_workflow",
+        status,
+        pendingAsks: asks.map((prompt, i) => ({ id: `q${i}`, prompt })),
+      });
+      channel.setLocal({ ...agent, activity: activity("running", []) });
+      vi.advanceTimersByTime(PRESENCE_THROTTLE_MS);
+      for (const next of [
+        activity("success", []),
+        activity("success", ["Keep the seed?"]),
+      ]) {
+        channel.setLocal({ ...agent, activity: next });
+        vi.advanceTimersByTime(PRESENCE_THROTTLE_MS);
+        expect(session.sent.at(-1)).toMatchObject({ activity: next });
+      }
+      channel.blur();
+      vi.advanceTimersByTime(PRESENCE_HEARTBEAT_MS * 2);
+      expect(session.sent.at(-1)).toMatchObject({
+        activity: activity("success", ["Keep the seed?"]),
       });
     });
 

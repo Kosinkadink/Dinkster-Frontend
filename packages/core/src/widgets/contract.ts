@@ -102,6 +102,16 @@ export interface WidgetView<V extends Json = Json> {
   /** Declarative expanded editing rendered by the host. */
   readonly editorUi?: HostUiProviderV1
   editorSizing?(spec: WidgetSpec): EditorSizing
+  /**
+   * The row is edited through the host's file picker: a dialog over the
+   * canvas that browses, uploads and imports stored files, and that a missing
+   * file's fix opens. The picker reads from the spec `options.accept` (the
+   * media types it takes), `kind` (the stored-file family, such as
+   * `media/image` or `model/checkpoint`), `allowUpload` (whether a new file
+   * may be uploaded), and `selection` and `place` when the value is a model
+   * name or a folder.
+   */
+  readonly filePicker?: true
 }
 
 // ---------------------------------------------------------------------------

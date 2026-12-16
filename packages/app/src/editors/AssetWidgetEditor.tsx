@@ -103,7 +103,7 @@ const assetPickerNoun = (kind: string | undefined): AssetPickerNoun =>
 
 /** A field that takes several files: a list of assets, or one type the engine merges from several. */
 const assetPickerMulti = (ed: Pick<WidgetEditorState, 'spec' | 'declaredType' | 'mergeableTypes'>): boolean =>
-  ed.spec?.widgetType === 'ASSET' && ed.declaredType !== undefined && assetMultiSelect(ed.declaredType, ed.mergeableTypes)
+  ed.spec !== undefined && ed.declaredType !== undefined && assetMultiSelect(ed.declaredType, ed.mergeableTypes)
 
 const isAssetRef = (value: unknown): value is AssetRef => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
@@ -239,11 +239,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   // stays single-select: a pick stages one descriptor and the footer Apply
   // commits it. asset<list<T>> stays single-select (decoder multi-ness).
   const assetMulti = assetPickerMulti(ed)
-  const assetSpec = ed.spec?.widgetType === 'ASSET' ? ed.spec : undefined
-  const sourceUpload = assetSpec?.allowUpload === true &&
+  const sourceUpload = ed.spec?.allowUpload === true &&
     ed.sourceFilename !== undefined
   const uploadKind = ed.sourceFilename?.kind ?? assetBrowseKind()
-  const classifiedMediaKind = assetSpec !== undefined &&
+  const classifiedMediaKind = ed.spec !== undefined &&
     (uploadKind === 'media/image' || uploadKind === 'media/audio' || uploadKind === 'media/video')
     ? uploadKind
     : undefined
@@ -400,7 +399,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   }) : undefined
 
   const discovery = createAssetSourceDiscovery(() => props.backend().connection, assetBrowseKind,
-    () => connected() && assetSpec !== undefined && props.backend().protocol === 'dinkster' && !usesLogicalModelSource())
+    () => connected() && ed.spec !== undefined && props.backend().protocol === 'dinkster' && !usesLogicalModelSource())
   const assetSources = discovery.sources
   const mounts = discovery.mounts
   const mountDiscoveryLoading = discovery.page.pending
@@ -416,7 +415,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     const online = connected()
     untrack(() => {
       clearAssetPreview()
-      if (!online || ed.spec?.widgetType !== 'ASSET') return
+      if (!online || ed.spec === undefined) return
       const backend = props.backend()
       if (backend.protocol !== 'dinkster') {
         setAssetSourcesError('Asset browsing requires a native Dinkster engine')
@@ -444,7 +443,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
    * busy end to end instead of flickering between files.
    */
   const pickAsset = async (file: File, signal: AbortSignal): Promise<boolean> => {
-    if (ed.spec?.widgetType !== 'ASSET') return false
+    if (ed.spec === undefined) return false
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
       setAssetError('Asset uploads require a native Dinkster engine')
@@ -519,7 +518,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     // Same guard the pick predicate uses: commit derives its descriptor
     // from committableAssetRef, so pickable and committable cannot drift.
     const ref = committableAssetRef(item)
-    if (ed.spec?.widgetType !== 'ASSET' || ref === undefined) return
+    if (ed.spec === undefined || ref === undefined) return
     setPickedItems((items) => new Map(items).set(refKey(ref), item))
     setAssetSelectedModel(undefined)
     pickAssetRef(ref)

@@ -31,7 +31,6 @@ import { diag, type Diagnostic } from '../diagnostics.js'
 import {
   allRowsOf,
   inputsOf,
-  isAssetWidgetInput,
   outputsOf,
   scopeRowsOf,
   type BodyRow,
@@ -59,6 +58,7 @@ import { validateDocumentShape } from './validate.js'
 import { checkDocument } from '../invariants.js'
 import { isPortEndpoint } from '../ids.js'
 import { isAssetRefValue } from '../schema/widget-defaults.js'
+import { widgetValueOf } from '../schema/widget-value.js'
 import { primitiveForField, primitiveOf } from '../primitive.js'
 import { importLitegraphSubgraphs } from './import-litegraph-subgraphs.js'
 import { convertLitegraphListConsumers } from './import-litegraph-loops.js'
@@ -343,7 +343,8 @@ function normalizeLegacyWidgetValue(
   item: InputSpec,
   value: Json,
 ): Json | undefined {
-  if (value === '' && item.optional && isAssetWidgetInput(item) && item.widget?.selection !== true) return undefined
+  // An empty name names no file: the field keeps no value, as on a node just added.
+  if (value === '' && widgetValueOf(item.widget) === 'file' && item.widget?.selection !== true) return undefined
   if (typeof value !== 'string') return value
   const floating = item.widget?.widgetType === 'FLOAT'
   if (item.widget?.widgetType === 'INT' || floating) {
@@ -1275,7 +1276,7 @@ export function resolveImportedAssetLiterals(
       if (!schema) return [nodeId, node]
       let values: Record<string, Json> | undefined
       for (const item of inputsOf(schema)) {
-        if (!isAssetWidgetInput(item) || item.widget?.selection === true) continue
+        if (widgetValueOf(item.widget) !== 'file' || item.widget?.selection === true) continue
         const value = node.values[item.id]
         if (typeof value !== 'string') continue
         const asset = assetForName(value)
@@ -1293,7 +1294,7 @@ export function resolveImportedAssetLiterals(
       const schema = resolve(node.type)
       const shape = schema && primitiveOf(schema)
       const value = shape && node.values[shape.value.id]
-      if (shape === undefined || isAssetWidgetInput(shape.value) || typeof value !== 'string') continue
+      if (shape === undefined || widgetValueOf(shape.value.widget) === 'file' || typeof value !== 'string') continue
       const outgoing = Object.values(graph.links).filter((link) =>
         isPortEndpoint(link.from) && link.from.node === nodeId && link.from.port === shape.output.id)
       const targets = outgoing.flatMap((link) => {
@@ -1302,7 +1303,7 @@ export function resolveImportedAssetLiterals(
         const consumer = nodes[target.node]
         const consumerSchema = consumer === undefined ? undefined : resolve(consumer.type)
         const input = consumerSchema === undefined ? undefined : inputsOf(consumerSchema).find((item) => item.id === target.port)
-        return input !== undefined && isAssetWidgetInput(input) && input.widget?.selection !== true
+        return input !== undefined && widgetValueOf(input.widget) === 'file' && input.widget?.selection !== true
           ? [{ nodeId: target.node, inputId: target.port }]
           : []
       })

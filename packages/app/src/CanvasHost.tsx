@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack, type JSX } from "solid-js"
 import { productGeometry } from '@dinkster/ui'
-import { classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from "@dinkster/client"
+import { classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag, type PreviewData } from "@dinkster/client"
 import { engineMountSettingsRead } from "./engine-reads.js"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, layoutNode, withPreviewRegion, type NodeLayout, projectNodeLayoutWidth, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
@@ -16,7 +16,7 @@ import { placeFloatingSurface } from "@dinkster/core/floating-surface"
 import { isCurveValue, isProjectDefaultTarget, isSaveTarget, saveTargetDraft, type CurveValue } from "@dinkster/widgets"
 import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, canvasSideText, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
 import { secretNamesRead } from "./secret-names.js"
-import { activeLocale, coreCommandRegistry, createTransactionBuilder, executeCommand, defaultValuesOf, initialValuesOf, formatByteProgress, formatByteSize, typeProblemWords, cardinalityOf, normalizedComboOptions, initialGroupMembership, remapGroupMembership, buildRerouteIndex, portRefKey, initialDynamicStateOf, ruleProblemRefs, documentResolver, documentNodeResolver, elaborateInterface, primitiveForField, primitiveOf, valueKeyOf, elabOutputsOf, effectiveWidgetDefault, parseTypedLiteralWire, elabInputsOf, lookupAnswerFits, lookupSitesOf, formatReadOnlyWidgetValue, flattenShellRefusalDiagnostic, scopeClosure, parseOccurrenceKey, asPortId, asNodeId, subgraphDefIdOf, graphAtInstancePath, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalJson, semanticDesignTokens, occurrenceKey, jsonSameValue, canonicalTypeIdOf, nodeSearchFields, searchVisibilityOf, isAssetWidgetInput, isComboWidgetInput, sameEndpoint, serializeSelection, serializeSurfaceSelections, exposedParameters, exposedKey, exposedPreviews, exposedPreviewKey, type AskRequest, type AssetRef, type CommandInvocation, type CommandOutcome, type ControllerMode, type AutomaticState, type Diagnostic, type ExternalIncomingStub, type ExecutionScope, type Json, type JsonObject, type MenuActionItem, type MenuTarget, type ResolvedMenuGroup, type NodeSchema, type NodeData, type CompanionSourceMap, type ViewBookmark, type WorkflowDocument, type TypeExpr, widgetRepresentationChoices } from "@dinkster/core"
+import { activeLocale, coreCommandRegistry, createTransactionBuilder, executeCommand, defaultValuesOf, initialValuesOf, formatByteProgress, formatByteSize, typeProblemWords, cardinalityOf, normalizedComboOptions, initialGroupMembership, remapGroupMembership, buildRerouteIndex, portRefKey, initialDynamicStateOf, ruleProblemRefs, documentResolver, documentNodeResolver, elaborateInterface, primitiveForField, primitiveOf, valueKeyOf, elabOutputsOf, effectiveWidgetDefault, parseTypedLiteralWire, elabInputsOf, lookupAnswerFits, lookupSitesOf, formatReadOnlyWidgetValue, flattenShellRefusalDiagnostic, scopeClosure, parseOccurrenceKey, asPortId, asNodeId, subgraphDefIdOf, graphAtInstancePath, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalJson, semanticDesignTokens, occurrenceKey, jsonSameValue, canonicalTypeIdOf, nodeSearchFields, searchVisibilityOf, isComboWidgetInput, sameEndpoint, serializeSelection, serializeSurfaceSelections, exposedParameters, exposedKey, exposedPreviews, exposedPreviewKey, type AskRequest, type AssetRef, type CommandInvocation, type CommandOutcome, type ControllerMode, type AutomaticState, type Diagnostic, type ExternalIncomingStub, type ExecutionScope, type Json, type JsonObject, type MenuActionItem, type MenuTarget, type ResolvedMenuGroup, type NodeSchema, type NodeData, type CompanionSourceMap, type ViewBookmark, type WorkflowDocument, type TypeExpr, widgetRepresentationChoices } from "@dinkster/core"
 import { ArrowDownToLine, CopyPlus, Film, Image as ImageIcon, Plus, Workflow } from "lucide-solid"
 import Snowflake from "lucide-solid/icons/snowflake"
 import TriangleAlert from "lucide-solid/icons/triangle-alert"
@@ -28,7 +28,7 @@ import { LookupDemand, lookupAnswersOf, rowListLookupOf } from "./lookup-demand.
 import { provideRowListLookups } from "./editors/InRowListEditor.js"
 import type { RowLookups } from "./WidgetEditorController.js"
 import { panelDockZone, setPanelOpen } from "./panel-location.js"
-import { actorColor, actorLabel, PresenceProjector, type PresenceChannel, type PresenceLinkDrag } from "./collab-presence.js"
+import { actorColor, actorLabel, PresenceProjector } from "./collab-presence.js"
 import { lastRunListCountChoices, lastRunListCounts, liveExactnessFor } from "./companion-display.js"
 import { drawnAnewInputs, RunStandingMemory, runStandingFor } from "./run-problem-standing.js"
 import { createGlslMirrorRunner } from "./mirror-glsl-runner.js"
@@ -1323,7 +1323,7 @@ export function CanvasHost(props: {
     undefined,
   );
   const editorRestoresCanvasFocus = (state: WidgetEditorState): boolean =>
-    state.spec?.widgetType !== "ASSET" || state.inRow !== undefined;
+    state.filePicker !== true || state.inRow !== undefined;
   let editorDocumentRevision: number | undefined;
   let editorExtensionsGeneration: number | undefined;
   // Reduce the open widget editor to app-level focus facts for the Context
@@ -10104,8 +10104,7 @@ export function CanvasHost(props: {
                 return;
               if (
                 row?.kind !== "widget" ||
-                (!isAssetWidgetInput({ widget: row.spec }) &&
-                  row.secret !== true) ||
+                (row.filePicker !== true && row.secret !== true) ||
                 isReadOnlyTab(tab) ||
                 rowIsDriven(node.id, row)
               ) {
@@ -12703,6 +12702,7 @@ export function CanvasHost(props: {
         },
         spec: widgetKind === undefined ? undefined : spec,
         viewId: hit.row.viewId,
+        ...(hit.row.filePicker === true ? { filePicker: true } : {}),
         ...(widgetKind === undefined ? { anchorSpec: spec } : {}),
         // A file row is drawn as its content but stores a file reference.
         declaredType: fileRowLiteralType(hit.row),
@@ -13507,7 +13507,7 @@ export function CanvasHost(props: {
       if (
         hit.kind === "widget" &&
         hit.localX <= hit.width &&
-        hit.row.spec.widgetType === "ASSET"
+        hit.row.filePicker === true
       )
         openWidgetEditor(hit);
     };
@@ -14703,6 +14703,7 @@ export function CanvasHost(props: {
             },
             spec: row.spec,
             viewId: row.viewId,
+            ...(row.filePicker === true ? { filePicker: true } : {}),
             declaredType: fileRowLiteralType(row),
             ...(row.sourceFilename !== undefined
               ? { sourceFilename: row.sourceFilename }

@@ -1,5 +1,5 @@
 import { BlueprintIcon, retainPageValue, retainedPageValue } from "@dinkster/ui"
-import { classifyLibraryChange } from "@dinkster/client"
+import { classifyLibraryChange, PresenceChannel } from "@dinkster/client"
 import { gte, valid as validVersion } from "@renovatebot/pep440"
 import { desktopSaveBridge } from "./desktop-bridge.js"
 import { adjustmentKeys, adjustmentUndoReplay, adjustmentWiresSurvive, holdsRecorded, pathsOverlap } from "./adjustment-replay.js"
@@ -85,11 +85,10 @@ import { registerCoreWidgetEditors } from "./editors/widget-editors.js"
 import { captureWebcamFrame, webcamError } from "./webcam.js"
 import { EXECUTION_RESULTS_STORAGE_KEY, clearExecutionResultJobRef, clearExecutionResults, loadExecutionResults, persistedCompileProof, removeExecutionResult, saveExecutionResult, type ExecutionResultBackendIdentity, type PersistedExecutionResult } from "./execution-result-persistence.js"
 import { COLLAB_SCOPE, httpCollabTransport, stableActorId, type CollabTransport } from "./collab.js"
-import { PresenceChannel } from "./collab-presence.js"
 import { connectSharedWorkerSession, type SharedWorkerPortFactory } from "./shared-worker-connection.js"
 import { SharedWorkerTabConnection, type WorkspaceWorkerPortFactory } from "./workspace-worker-connection.js"
 import type { WorkspaceSavedWorkflow, WorkspaceTabMutation, WorkspaceTabRecord, WorkspaceTabSnapshot } from "./workspace-worker-authority.js"
-import { boundaryItems, occurrenceWalker, type OccurrencePlace } from "@dinkster/core"
+import { boundaryItems, occurrenceWalker, widgetValueOf, type OccurrencePlace } from "@dinkster/core"
 import Library from "lucide-solid/icons/library"
 import { workspaceRecord, workspaceString, decodeWorkspaceRegistration, decodeWorkspaceExecutionEvent, isMachineRefusal, randomWorkspaceId, sharedBackendClientId, REGION_DEFINITIONS, REGION_VIEWS, regionContract, regionValues, LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename, type RegionKind, type WorkspaceEventChannel, type WorkspaceExecutionMessage, type WorkspaceRegistration } from "./app-state-workspace-events.js"
 import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, LEGACY_BOOLEAN_TOKENS, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, sameProblemIdentity, dedupedReportDiagnostics, currentGraphId, pushGraph, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type ComparisonCompileEntry, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
@@ -13472,7 +13471,8 @@ export class AppState {
         if (!schema) continue;
         for (const item of inputsOf(schema)) {
           if (
-            item.widget?.widgetType !== "ASSET" ||
+            item.widget === undefined ||
+            widgetValueOf(item.widget) !== "file" ||
             item.widget.selection === true ||
             item.widget.place === true
           )

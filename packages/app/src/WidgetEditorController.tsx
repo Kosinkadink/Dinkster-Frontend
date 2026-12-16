@@ -153,6 +153,8 @@ export interface WidgetEditorState {
   readonly spec: WidgetSpec | undefined
   /** Resolved row view, including a user-selected presentation override. */
   readonly viewId?: string
+  /** The row's view is edited through the host's file picker (`WidgetView.filePicker`). */
+  readonly filePicker?: true
   /** Row contract for raw fallback, or the anticipated contract of an options edit. */
   anchorSpec?: WidgetSpec
   /** A source-backed draft checks its own inputs rather than unrelated document revisions. */

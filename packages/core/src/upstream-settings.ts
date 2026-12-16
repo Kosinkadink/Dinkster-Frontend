@@ -24,7 +24,8 @@ import { asNodeId, asPortId } from './ids.js'
 import { subgraphDefIdOf } from './invariants.js'
 import { occurrenceWalker, type OccurrencePlace } from './companion.js'
 import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, type ElaboratedInput } from './schema/elaborate.js'
-import { isAssetWidgetInput, type NodeSchema, type TypeExpr, type UpstreamSetting } from './schema/model.js'
+import { widgetValueOf } from './schema/widget-value.js'
+import { type NodeSchema, type TypeExpr, type UpstreamSetting } from './schema/model.js'
 import { isCanonicalUnsafeInteger } from './schema/numeric-step.js'
 import { isAssetRefValue } from './schema/widget-defaults.js'
 
@@ -134,7 +135,7 @@ export function findUpstreamSetting(
     case 'model': {
       const source = onlySource(viewOf, producerOf, id, inputOf('model')!.address.port, 'MODEL', false)
       if (source === undefined) return undefined
-      const assets = source.inputs.filter((item) => isAssetWidgetInput(item.spec) && item.spec.widget?.kind?.startsWith('model/') === true)
+      const assets = source.inputs.filter((item) => widgetValueOf(item.spec.widget) === 'file' && item.spec.widget?.kind?.startsWith('model/') === true)
       if (assets.length !== 1) return undefined
       const value = staticValue(source.node.id, assets[0]!.address.port)
       return isAssetRefValue(value) ? value as unknown as Json : undefined

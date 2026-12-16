@@ -1,4 +1,4 @@
-import { initialValuesOf, graphAtInstancePath, type AssetRef, type CommandInvocation, type Json, type JsonObject, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec } from '@dinkster/core'
+import { initialValuesOf, graphAtInstancePath, type AssetRef, type CommandInvocation, type Json, type JsonObject, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec, widgetValueOf } from '@dinkster/core'
 import { readLatentMetadata, type LatentMetadata } from './latent-metadata.js'
 import { mediaAcceptsFile } from './asset-browser/helpers.js'
 import { EMBEDDED_DINKSTER_WORKFLOW_KEY, readEmbeddedWorkflow } from './embedded-workflow.js'
@@ -262,7 +262,7 @@ const assetAccept = (item: InputSpec): readonly string[] | undefined => {
 }
 
 const visibleAssetField = (item: InputSpec): item is InputSpec & { readonly widget: NonNullable<InputSpec['widget']> } =>
-  item.hidden !== true && item.widget?.widgetType === 'ASSET'
+  item.hidden !== true && item.widget !== undefined && widgetValueOf(item.widget) === 'file'
 
 /**
  * The loader whose one visible file field takes this media type. A loader

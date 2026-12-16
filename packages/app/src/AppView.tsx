@@ -41,7 +41,6 @@ import {
   hasPreviewSurface,
   uuidv4,
   isCanonicalUnsafeInteger,
-  isAssetWidgetInput,
   isComboWidgetInput,
   isNumberWidget,
   type CommandOutcome,
@@ -364,6 +363,8 @@ export function ExposedParameterInput(props: {
   readonly multiCombo?: JSX.Element
   readonly editor?: JSX.Element
   readonly asset?: JSX.Element
+  /** The row is edited through the host's file picker, which `asset` shows. */
+  readonly filePicker?: boolean
 }) {
   const message = useAppMessage()
   const spec = () => props.row.spec!
@@ -413,7 +414,7 @@ export function ExposedParameterInput(props: {
     <Match when={isComboParameter(props.row)}>{props.combo}</Match>
     <Match when={spec().widgetType === 'MULTI_COMBO'}>{props.multiCombo}</Match>
     <Match when={exposedEditorField(spec().widgetType)}>{props.editor}</Match>
-    <Match when={isAssetWidgetInput(props.row.item.spec)}>{props.asset}</Match>
+    <Match when={props.filePicker === true}>{props.asset}</Match>
   </Switch>
 }
 
@@ -1806,6 +1807,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const booleanControl = (): boolean => isBooleanParameter(liveRow())
     const listControl = (): boolean => isListParameter(liveRow())
     const productControl = (): boolean => editableKinds.has(liveRow().spec?.widgetType ?? '') && !editorControl()
+    const filePicker = (): boolean => appViewWidgetPresentation(liveRow(), widgetRegistry())?.view.filePicker === true
     const summaryOnly = (): boolean => ['core.markdown', 'core.compositor'].includes(appViewWidgetPresentation(liveRow(), widgetRegistry())?.view.id ?? '')
     const readOnlyValue = (): string => {
       const { value, spec } = liveRow()
@@ -1882,7 +1884,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             const owner = commitOwner
             return () => live && activeTab() === tab && tab.store === store && props.app.registryForTab(tab) === registry && owner === commitOwner && editable(liveRow())
           }} onCommit={(value, current) => commit(liveRow(), value, current)} />}
-        asset={<AssetControl />}
+        asset={<AssetControl />} filePicker={filePicker()}
         editor={<EditorControl />} />
     }
     return (
@@ -2000,9 +2002,9 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             <Show
               when={editable(liveRow())}
               fallback={
-                <><Show when={isAssetWidgetInput(liveRow().item.spec)}><AssetControl /></Show>
-                <Show when={!summaryOnly() && !exposedInlineEditor(liveRow().spec?.widgetType)}><p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec) ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
-                  <Show when={productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec)}>{readOnlyValue()}</Show>
+                <><Show when={filePicker()}><AssetControl /></Show>
+                <Show when={!summaryOnly() && !exposedInlineEditor(liveRow().spec?.widgetType)}><p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && !filePicker() ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
+                  <Show when={productControl() && !booleanControl() && !filePicker()}>{readOnlyValue()}</Show>
                   <span class="app-view-hint">{readOnlyHint(liveRow())}</span>
                 </p></Show></>
               }

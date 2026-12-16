@@ -51,7 +51,8 @@ export function canvasMeasures(registry: () => WidgetRegistry, uploadsRefused?: 
     const view = registry().viewsFor(spec.widgetType).find((v) => v.id === viewId)
     if (!view) return undefined
     const rows = view.measure(spec).rows
-    return viewId === 'core.audioRecord' && uploadsRefused?.() === true ? { viewId, rows, editorControls: noUploadsHeight() } : { viewId, rows }
+    const measured = view.filePicker === true ? { viewId, rows, filePicker: true as const } : { viewId, rows }
+    return viewId === 'core.audioRecord' && uploadsRefused?.() === true ? { ...measured, editorControls: noUploadsHeight() } : measured
   }
   widgetMeasure.representations = (spec) => registry().kind(spec.widgetType)?.representations?.(spec)
   widgetMeasure.unavailable = (spec) => registry().kind(spec.widgetType) === undefined
