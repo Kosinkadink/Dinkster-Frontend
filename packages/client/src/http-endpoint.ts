@@ -35,7 +35,6 @@ export type RouteRequest<P extends string> = RouteLocation<P> & {
   readonly signal?: AbortSignal
   readonly cache?: RequestCache
   readonly redirect?: RequestRedirect
-  readonly headers?: HeadersInit
   readonly expectedStatuses?: readonly number[]
   readonly errorDetail?: false
 }
@@ -79,9 +78,6 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
   request: RouteRequest<RoutePath<A, N>>,
 ): Promise<Response> {
   const route = ENGINE_ROUTES[area][name] as { readonly method: string }
-  const headers = new Headers(request.headers)
-  if (request.body !== undefined && !headers.has('Content-Type'))
-    headers.set('Content-Type', 'application/json')
   const response = await transport.fetchFn(
     routeUrl(transport.baseUrl, area, name, request),
     {
@@ -92,7 +88,6 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(request.body),
           }),
-      ...(request.headers === undefined ? {} : { headers }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       ...(request.cache === undefined ? {} : { cache: request.cache }),
       ...(request.redirect === undefined ? {} : { redirect: request.redirect }),

@@ -5,11 +5,10 @@ import {
   subscribeRequestFailures,
 } from '../src/request-failure.js'
 
-it('uses the same encoded route URL and preserves request headers with JSON bodies', async () => {
+it('uses the same encoded route URL and sends JSON bodies', async () => {
   const request = {
     params: { principalId: 'p/a?#' },
     query: { scope: 'a/b', note: 'two words' },
-    headers: new Headers({ 'If-None-Match': '"version-7"' }),
     body: { read: false },
   }
   const expected =
@@ -28,9 +27,6 @@ it('uses the same encoded route URL and preserves request headers with JSON bodi
       fetchFn: async (url, init) => {
         expect(url).toBe(expected)
         expect(init?.method).toBe('PUT')
-        expect(new Headers(init?.headers).get('If-None-Match')).toBe(
-          '"version-7"',
-        )
         expect(new Headers(init?.headers).get('Content-Type')).toBe(
           'application/json',
         )
@@ -51,15 +47,13 @@ it('returns expected statuses unread without reporting failures and rejects othe
   const unsubscribe = subscribeRequestFailures((failure) =>
     failures.push(failure.status),
   )
-  const expectedStatuses = [304, 404, 410]
+  const expectedStatuses = [400, 404, 410]
   const transport = {
     baseUrl: 'https://engine.example',
     fetchFn: requestFetch(async (_url, init) => {
       expect(init?.expectedStatuses).toEqual(expectedStatuses)
       return new Response(
-        status === 304
-          ? null
-          : JSON.stringify({ error: 'denied', message: 'Access denied.' }),
+        JSON.stringify({ error: 'denied', message: 'Access denied.' }),
         {
           status,
           headers: { 'Content-Type': 'application/json' },

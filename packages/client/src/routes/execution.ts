@@ -73,7 +73,6 @@ export class ExecutionRoutes implements RouteMethods<'execution'> {
   value(
     query: ExecutionValueQuery,
     options: {
-      readonly headers?: HeadersInit
       readonly cache?: RequestCache
       readonly signal?: AbortSignal
     } = {},
@@ -81,7 +80,6 @@ export class ExecutionRoutes implements RouteMethods<'execution'> {
     return callRoute(this.transport, 'execution', 'value', {
       query,
       ...options,
-      expectedStatuses: [304],
     })
   }
 
