@@ -32,6 +32,7 @@ type RouteLocation<P extends string> = {
 
 export type RouteRequest<P extends string> = RouteLocation<P> & {
   readonly body?: unknown
+  readonly headers?: Readonly<Record<string, string>>
   readonly signal?: AbortSignal
   readonly cache?: RequestCache
   readonly redirect?: RequestRedirect
@@ -82,10 +83,11 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
     routeUrl(transport.baseUrl, area, name, request),
     {
       method: route.method,
+      ...(request.headers === undefined ? {} : { headers: request.headers }),
       ...(request.body === undefined
         ? {}
         : {
-            headers: { 'Content-Type': 'application/json' },
+            headers: { ...request.headers, 'Content-Type': 'application/json' },
             body: JSON.stringify(request.body),
           }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
