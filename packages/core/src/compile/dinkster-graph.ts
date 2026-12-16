@@ -7,10 +7,10 @@
  *
  * - The wire TYPES: a graph is {nodes: {id: entry}} where an entry is either
  *   a plain node ({nodeType, inputs}) or a region ({region: {...}}) carrying
- *   kind (map|fold|while), ports (TypeExpr wire), elementPorts/statePorts,
+ *   kind (repeat), ports (TypeExpr wire), elementPorts/statePorts, countPort,
  *   binding (zip default | cross | broadcast), outer inputs, a nested BODY graph
  *   (recursion point - regions nest arbitrarily), outputs (gather|state|flatten),
- *   maxIterations, and continueSource. Body links read region ports through
+ *   and untilSource. Body links read region ports through
  *   the reserved pseudo-node '$region'.
  * - The TypeExpr ENCODER (inverse of typeExprFromDinksterWire): region port
  *   declarations put type expressions ON the wire, so lowering needs
@@ -162,7 +162,6 @@ export interface DinksterNodeEntryWire {
   readonly slotVariants?: Readonly<Record<string, string>>
 }
 
-export type DinksterRegionKind = 'map' | 'fold' | 'while' | 'repeat'
 export type DinksterRegionBinding = 'zip' | 'cross' | 'broadcast'
 export type DinksterRegionOutputMode = 'gather' | 'compact' | 'state' | 'flatten' | 'last'
 
@@ -173,14 +172,14 @@ export interface DinksterRegionOutputWire {
 }
 
 export interface DinksterRegionWire {
-  readonly kind: DinksterRegionKind
+  readonly kind: 'repeat'
   readonly countPort?: string
   readonly untilSource?: { readonly node: string; readonly output: string }
   /** Port id -> TypeExpr wire (the same shape the schema wire uses). */
   readonly ports: Readonly<Record<string, Json>>
   /** Ports bound one element per iteration (outer side expects list<T>). Default []. */
   readonly elementPorts?: readonly string[]
-  /** Ports chained iteration-to-iteration (fold/while). Default []. */
+  /** Ports chained round to round. Default []. */
   readonly statePorts?: readonly string[]
   /** Element binding: zip, cross, or repeat-last broadcast. Omitted = 'zip'. */
   readonly binding?: DinksterRegionBinding
@@ -189,10 +188,6 @@ export interface DinksterRegionWire {
   /** Nested body graph - the recursion point; bodies nest arbitrarily. */
   readonly body: DinksterGraphWire
   readonly outputs: Readonly<Record<string, DinksterRegionOutputWire>>
-  /** Mandatory on while; caps binding count on map/fold. */
-  readonly maxIterations?: number
-  /** Body output that decides iteration N+1 (while only). */
-  readonly continueSource?: { readonly node: string; readonly output: string }
   /** Body occurrence cache policy. Omitted = 'reuse'. */
   readonly cachePolicy?: 'reuse' | 'rerun'
   /** Region execution target ('auto' | 'local' | '@machine' | '@pool'). */
@@ -305,7 +300,6 @@ export function typeExprToDinksterWire(t: TypeExpr): Json | undefined {
 // Structural validator
 // ---------------------------------------------------------------------------
 
-const REGION_KINDS: ReadonlySet<string> = new Set(['map', 'fold', 'while', 'repeat'])
 const OUTPUT_MODES: ReadonlySet<string> = new Set(['gather', 'compact', 'state', 'flatten', 'last'])
 
 export interface DinksterGraphValidationNode {
@@ -409,7 +403,7 @@ const anchorData = (
  * - dinksterGraph.invalidNodeId  (invalid-node-id): empty id or '/[]' at any level
  * - dinksterGraph.reservedNodeId (reserved-node-id): a node named '$region'
  * - dinksterGraph.regionShape    (region-shape): profile violations - kind,
- *   element/state port counts, binding, continueSource/maxIterations rules,
+ *   element/state port counts, binding, count and until rules,
  *   malformed port type expressions, element/state overlap
  * - dinksterGraph.undeclaredPort (undeclared-port): inputs/elementPorts/
  *   statePorts naming ports not declared, and body '$region' links to
@@ -425,7 +419,7 @@ const anchorData = (
  * - dinksterGraph.literalOnNonConcrete (literal-on-nonconcrete): a plain
  *   literal targets a non-runtime-resolvable input
  * - dinksterGraph.danglingOutput (dangling-output): region output source or
- *   continueSource naming a missing body node (or, for a region source, an
+ *   untilSource naming a missing body node (or, for a region source, an
  *   output the source region does not declare)
  * - dinksterGraph.cycle          (cycle): per-scope link cycle, body-aware
  *
@@ -652,7 +646,7 @@ function validateRegion(
     out.push(diag('error', 'compile', 'dinksterGraph.regionShape', `region '${path}': ${message}`, anchorData(context, path, inputId, side)))
   }
 
-  if (!REGION_KINDS.has(region.kind)) shape(`unknown kind '${String(region.kind)}'`)
+  if (region.kind !== 'repeat') shape(`unknown kind '${String(region.kind)}'`)
   if (region.executionTarget !== undefined && !isValidExecutionTarget(region.executionTarget)) {
     shape('executionTarget must be a non-empty string without whitespace')
   }
@@ -693,57 +687,26 @@ function validateRegion(
     }
   }
 
-  // Profile rules (map / fold / while).
+  // Repeat rules.
   if (region.binding !== undefined && region.binding !== 'zip' && region.binding !== 'cross' && region.binding !== 'broadcast')
     shape(`unknown binding '${String(region.binding)}'; expected zip, cross, or broadcast`)
   if (region.cachePolicy !== undefined && region.cachePolicy !== 'reuse' && region.cachePolicy !== 'rerun')
     shape(`unknown cache policy '${String(region.cachePolicy)}'; expected reuse or rerun`)
-  if (
-    region.maxIterations !== undefined &&
-    (!Number.isInteger(region.maxIterations) || region.maxIterations <= 0)
-  )
-    shape(`maxIterations must be a positive integer, got ${String(region.maxIterations)}`)
-
-  switch (region.kind) {
-    case 'repeat': {
-      if ((region.countPort === undefined) === (elementPorts.length === 0)) shape('repeat requires either a count port or each-item ports')
-      if (region.continueSource !== undefined || region.maxIterations !== undefined) shape('repeat does not take continueSource or maxIterations')
-      if (region.countPort !== undefined) {
-        const port = region.countPort
-        if (!ports.has(port) || elementPorts.includes(port) || statePorts.includes(port)) shape('repeat count must be a declared, independent port', port)
-        try {
-          if (canonicalTypeIdOf(typeExprFromDinksterWire(region.ports[port])) !== 'INT') shape('repeat count must be a whole number', port)
-        } catch { shape('repeat count must be a whole number', port) }
-        const count = region.inputs[port]
-        const decimal = parseDecimalIntegerWire((count ?? null) as Json)
-        const integer = decimal !== undefined ? BigInt(decimal)
-          : typeof count === 'number' && Number.isSafeInteger(count) ? BigInt(count) : undefined
-        if (asDinksterLink(count ?? null) === undefined &&
-            (integer === undefined || integer < (region.untilSource === undefined ? 0n : 1n))) {
-          shape('repeat count must be a nonnegative whole number, or positive with until', port)
-        }
-      }
-      break
+  if ((region.countPort === undefined) === (elementPorts.length === 0)) shape('repeat requires either a count port or each-item ports')
+  if (region.countPort !== undefined) {
+    const port = region.countPort
+    if (!ports.has(port) || elementPorts.includes(port) || statePorts.includes(port)) shape('repeat count must be a declared, independent port', port)
+    try {
+      if (canonicalTypeIdOf(typeExprFromDinksterWire(region.ports[port])) !== 'INT') shape('repeat count must be a whole number', port)
+    } catch { shape('repeat count must be a whole number', port) }
+    const count = region.inputs[port]
+    const decimal = parseDecimalIntegerWire((count ?? null) as Json)
+    const integer = decimal !== undefined ? BigInt(decimal)
+      : typeof count === 'number' && Number.isSafeInteger(count) ? BigInt(count) : undefined
+    if (asDinksterLink(count ?? null) === undefined &&
+        (integer === undefined || integer < (region.untilSource === undefined ? 0n : 1n))) {
+      shape('repeat count must be a nonnegative whole number, or positive with until', port)
     }
-    case 'map':
-      if (elementPorts.length === 0) shape('map requires at least one element port')
-      if (statePorts.length > 0) shape('map does not take state ports')
-      if (region.continueSource !== undefined) shape('map does not take a continueSource')
-      break
-    case 'fold':
-      if (elementPorts.length === 0) shape('fold requires at least one element port')
-      if (region.continueSource !== undefined) shape('fold does not take a continueSource')
-      break
-    case 'while':
-      if (elementPorts.length > 0) shape('while does not take element ports')
-      if (statePorts.length === 0) shape('while requires at least one state port')
-      if (region.continueSource === undefined) shape('while requires a continueSource')
-      if (region.maxIterations === undefined) shape('while requires maxIterations')
-      if (region.binding === 'cross' || region.binding === 'broadcast')
-        shape(`while rejects binding '${region.binding}'`)
-      break
-    default:
-      break
   }
 
   // Outputs: existence in the body, mode/type validity, and state chaining.
@@ -810,10 +773,7 @@ function validateRegion(
     }
   }
 
-  if (region.continueSource !== undefined) requireBodySource(region.continueSource, 'continueSource')
-
   if (region.untilSource !== undefined) {
-    if (region.kind !== 'repeat') shape('untilSource is only available on repeat')
     requireBodySource(region.untilSource, 'until')
     const type = bodyOutputType(region, region.untilSource, path, context)
     if (type !== undefined && canonicalTypeIdOf(type) !== 'BOOLEAN') shape('until must be yes or no')

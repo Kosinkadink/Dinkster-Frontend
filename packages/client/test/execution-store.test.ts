@@ -939,7 +939,7 @@ describe('recorded stream replay', () => {
       execution,
       timestamp: 1,
       runtimeNodeId: 'r',
-      regionKind: 'map',
+      regionKind: 'repeat',
       binding: 'zip',
       iterations: 3,
     })
@@ -977,7 +977,7 @@ describe('recorded stream replay', () => {
     })
     expect(store.get(execution)!.regions).toEqual({
       r: {
-        kind: 'map',
+        kind: 'repeat',
         binding: 'zip',
         iterations: 3,
         finishedIterations: 3,

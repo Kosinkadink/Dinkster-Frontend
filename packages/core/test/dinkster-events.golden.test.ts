@@ -97,7 +97,7 @@ describe('dinkster region lifecycle events', () => {
     const events = replay([
       {
         type: 'region_expanded', runId: 'run-region', jobId: 'job-region', nodeId: 'r',
-        detail: { kind: 'map', binding: 'zip', iterations: 3 },
+        detail: { kind: 'repeat', binding: 'zip', iterations: 3 },
       },
       {
         type: 'region_iteration_started', runId: 'run-region', jobId: 'job-region', nodeId: 'r',
@@ -113,7 +113,7 @@ describe('dinkster region lifecycle events', () => {
       },
       {
         type: 'region_expanded', runId: 'run-region', jobId: 'job-region', nodeId: 'w',
-        detail: { kind: 'while', binding: 'zip', iterations: null },
+        detail: { kind: 'repeat', binding: 'zip', iterations: null },
       },
     ])
     expect(events).toEqual([
@@ -122,7 +122,7 @@ describe('dinkster region lifecycle events', () => {
         execution: { connection: CONN, prompt: 'job-region' },
         timestamp: 0,
         runtimeNodeId: 'r',
-        regionKind: 'map',
+        regionKind: 'repeat',
         binding: 'zip',
         iterations: 3,
       },
@@ -154,7 +154,7 @@ describe('dinkster region lifecycle events', () => {
         execution: { connection: CONN, prompt: 'job-region' },
         timestamp: 0,
         runtimeNodeId: 'w',
-        regionKind: 'while',
+        regionKind: 'repeat',
         binding: 'zip',
         iterations: null,
       },
