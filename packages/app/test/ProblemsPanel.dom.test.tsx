@@ -89,7 +89,7 @@ function mountPanel(
     solveDiagnosticsLoading: createSignal(false),
     workflowChecks: { workflowDependenciesChanged: createSignal(0), missingWorkflowModels: () => undefined },
     compilePreviews: { comparisonCompilesChanged: createSignal(0) },
-    modelDownloadTasks: createSignal(new Map()),
+    modelDownloads: { modelDownloadTasks: createSignal(new Map()) },
     projectNeeds: { projectNeedsReview: createSignal(undefined) },
     activeTab: () => tab,
     registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
@@ -330,7 +330,7 @@ describe('ProblemsPanel browser interactions', () => {
       exactLine.querySelector<HTMLButtonElement>('[data-testid="problem-box-locate-asset"]')!.click()
       expect(app.diagnosticFocus.get()?.openAssetInput).toBe('exact')
       const requirement = { name: asset.name, kind: 'model/checkpoint', asset }
-      const downloads = app.modelDownloadsFor(backend)
+      const downloads = app.modelDownloads.modelDownloadsFor(backend)
       downloads.ensure([requirement])
       downloads.setSource(requirement, 'https://huggingface.co/example/model/resolve/main/same.safetensors')
       expect(exactLine.querySelector('button')?.textContent).toBe('Download')

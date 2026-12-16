@@ -264,11 +264,11 @@ describe('Models in the Assets panel', () => {
     await connection.api.identity.account()
     const root = document.createElement('div')
     document.body.append(root)
-    const dispose = render(() => <AssetModels connection={connection} kinds={<></>} downloadJobs={app.modelDownloadJobsFor(backend)} />, root)
+    const dispose = render(() => <AssetModels connection={connection} kinds={<></>} downloadJobs={app.modelDownloads.modelDownloadJobsFor(backend)} />, root)
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('previous.safetensors'))
       await vi.waitFor(() => expect(root.textContent).toContain('previous-private.safetensors'))
-      const previousController = app.modelDownloadsFor(backend)
+      const previousController = app.modelDownloads.modelDownloadsFor(backend)
       jobsUnavailable = true
       await previousController.refresh()
       expect(root.textContent).toContain('previous-private.safetensors')
@@ -287,7 +287,7 @@ describe('Models in the Assets panel', () => {
       expect([...root.querySelectorAll('.asset-model-file')].map((path) => path.textContent)).toEqual(['folder/current.safetensors'])
       expect(root.textContent).toContain('model foldercurrent')
       jobsUnavailable = false
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(names(root)).toEqual(['current-private.safetensors', 'current.safetensors'])
       expect(root.textContent).not.toContain('previous')
     } finally { dispose(); app.dispose(); root.remove(); vi.unstubAllGlobals() }

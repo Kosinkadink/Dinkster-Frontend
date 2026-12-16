@@ -19,7 +19,7 @@ import { CORE_VIRTUAL_NODE_KINDS, activeLocale, applyOps, asConnectionId, asLine
 import { lookupAnswersOf, recordRunAnswers } from "./lookup-demand.js"
 import { FileFacts } from "./file-facts.js"
 import { VideoPlaybackMemory } from "./video-preview.js"
-import { DINKSTER_GRAPH_FEATURE_PLACEMENT, DinksterConnection, EngineNotReadyError, SchemaVersionMismatchError, ExecutionStore, createScopedClient, createLookupClient, discoverBackend, hydrateDinksterTerminalExecution, noEngineOpen, reconcileDinksterExecutions, restartSupervisorEngine, subscribeRequestFailures, type ConnectionStatus, type ModelDownloadJob, type ModelDownloadRequirement, type ExecutionState, type ExecutionSubmitter, type ExecutionStatus, type LibraryRecord, type BackendDiscovery, type DinksterSubmitResult, type DinksterValuesClient, type PreviewMode, type PrepareExecutionHydration, type CompatSkip, type PackInferenceUnavailable, type RefreshableScopedClient, type ReplacementProblem, type SchemaRegistry, type SupervisorProgress, type SupervisorStatus } from "@dinkster/client"
+import { DINKSTER_GRAPH_FEATURE_PLACEMENT, DinksterConnection, EngineNotReadyError, SchemaVersionMismatchError, ExecutionStore, createScopedClient, createLookupClient, discoverBackend, hydrateDinksterTerminalExecution, noEngineOpen, reconcileDinksterExecutions, restartSupervisorEngine, subscribeRequestFailures, type ConnectionStatus, type ModelDownloadRequirement, type ExecutionState, type ExecutionSubmitter, type ExecutionStatus, type LibraryRecord, type BackendDiscovery, type DinksterSubmitResult, type DinksterValuesClient, type PreviewMode, type PrepareExecutionHydration, type CompatSkip, type PackInferenceUnavailable, type RefreshableScopedClient, type ReplacementProblem, type SchemaRegistry, type SupervisorProgress, type SupervisorStatus } from "@dinkster/client"
 import { createTextWidgetEditorExtensionRegistry, createWidgetRegistry, LiveEmbeddingAndLoraInventoryProvider, registerCoreWidgets, SchemaTextCompletionProvider, webcamKind, type TextWidgetEditorExtension } from "@dinkster/widgets"
 import { BYPASSED_BADGE, buildScene, canvasGridLayer, CanvasRenderer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from "@dinkster/canvas"
 import { canvasMeasures } from "./canvas-measures.js"
@@ -45,7 +45,6 @@ import seedSubgraph from "../../core/fixtures/workflows/seed-subgraph.json"
 import type { CanvasLens } from "./data-lens.js"
 import { registerAppSettings } from "./app-settings.js"
 import { runClock } from "./execution-activity.js"
-import { ModelDownloadsController, type ModelDownloadState, type ModelDownloadTask } from "./model-downloads.js"
 import { assetGuessCandidateToRef, installAssetConsent, type AssetConsentRequest, type ImportAssetReference } from "./dialog-requests.js"
 import { decodePackLocaleCatalog, overlayPackLocales, preferredPackLocaleKeys, removedNoteIn, type PackLocaleCatalog } from "./pack-locales.js"
 import { importAssetBasenamesForNames, importAssetDigestHintsForNames, isAbsoluteImportAssetPath, planImportAssetAutoresolution, type ImportAssetDigestHint } from "./import-asset-autoresolve.js"
@@ -75,6 +74,7 @@ import { createActionHost, type ButtonPlace } from "./button-presses.js"
 import { ProblemFixes, problemFixKey } from "./problem-fixes.js"
 import { AdjustmentNotices } from "./adjustment-notices.js"
 import { ExecutionResults } from "./execution-results.js"
+import { ModelDownloads } from "./app-model-downloads.js"
 import { RemoteTemplateCatalog, type RemoteTemplateDescriptor } from "./template-catalog.js"
 import type { CatalogNode } from "./node-catalog.js"
 import { activeProjectId, scopedSharedName, scopedStorageKey } from "./projects.js"
@@ -822,209 +822,8 @@ export class AppState {
   readonly assetConsent: Signal<AssetConsentRequest | undefined> = createSignal<
     AssetConsentRequest | undefined
   >(undefined);
-  private readonly modelDownloadControllers = new Map<
-    Backend,
-    Map<string, ModelDownloadsController>
-  >();
-  private readonly observedModelDownloads = new Map<
-    Backend,
-    readonly ModelDownloadJob[]
-  >();
-  private readonly modelDownloadsChanged = createSignal(0);
-  readonly modelDownloadTasks = createSignal<
-    ReadonlyMap<Backend, readonly ModelDownloadTask[]>
-  >(new Map());
+  readonly modelDownloads = new ModelDownloads(this);
 
-  modelDownloadsFor(
-    backend: Backend,
-    project = activeProjectId(),
-  ): ModelDownloadsController {
-    let projects = this.modelDownloadControllers.get(backend);
-    if (!projects) {
-      projects = new Map();
-      this.modelDownloadControllers.set(backend, projects);
-    }
-    let controller = projects.get(project);
-    if (!controller) {
-      controller = new ModelDownloadsController(
-        backend.connection,
-        project,
-        (jobs) => {
-          this.observedModelDownloads.set(backend, jobs);
-          this.publishModelDownloadTasks(backend);
-        },
-      );
-      projects.set(project, controller);
-      controller.rows.subscribe(() => this.publishModelDownloadTasks(backend));
-    }
-    return controller;
-  }
-
-  /** Project inventory comes only from engine job records, not workflow requirements. */
-  modelDownloadJobsFor(
-    backend: Backend,
-    project = activeProjectId(),
-  ): ReadonlySignal<readonly ModelDownloadJob[]> {
-    const get = (): readonly ModelDownloadJob[] =>
-      (this.observedModelDownloads.get(backend) ?? []).filter(
-        (job) => job.project === project,
-      );
-    return {
-      get,
-      subscribe: (listener) =>
-        this.observeModelDownloads(backend, project, () => listener(get())),
-    };
-  }
-
-  /** Exact per-variant state, including transfers discovered outside this window. */
-  modelDownloadStateFor(
-    backend: Backend,
-    requirement: ModelDownloadRequirement,
-    project = activeProjectId(),
-  ): ReadonlySignal<ModelDownloadState | undefined> {
-    const get = (): ModelDownloadState | undefined => {
-      const row = this.modelDownloadControllers
-        .get(backend)
-        ?.get(project)
-        ?.rows.get()
-        .find(
-          (entry) =>
-            entry.requirement.name === requirement.name &&
-            entry.requirement.kind === requirement.kind &&
-            entry.requirement.asset?.digest === requirement.asset?.digest,
-        );
-      const job = [...(this.observedModelDownloads.get(backend) ?? [])]
-        .reverse()
-        .find(
-          (entry) =>
-            entry.project === project &&
-            entry.name === requirement.name &&
-            entry.kind === requirement.kind &&
-            entry.digest === requirement.asset?.digest,
-        );
-      if (!job) return row;
-      if (
-        row &&
-        row.job?.jobId !== job.jobId &&
-        ["completed", "cancelled", "failed"].includes(job.status)
-      )
-        return row;
-      if (
-        row?.job?.jobId === job.jobId &&
-        !["completed", "cancelled", "failed"].includes(job.status) &&
-        (["completed", "cancelled", "failed"].includes(row.job.status) ||
-          row.job.received > job.received)
-      )
-        return row;
-      return { requirement, pending: row?.pending ?? false, job };
-    };
-    return {
-      get,
-      subscribe: (listener) =>
-        this.observeModelDownloads(backend, project, () => listener(get())),
-    };
-  }
-
-  private observeModelDownloads(
-    backend: Backend,
-    project: string,
-    listener: () => void,
-  ): () => void {
-    let subscribed = true;
-    const observe = (): (() => void) =>
-      subscribed && !this.disposed && this.backends.get().includes(backend)
-        ? this.modelDownloadsFor(backend, project).observe()
-        : () => {};
-    const unsubscribe = this.modelDownloadsChanged.subscribe(listener);
-    let stop = observe();
-    const unsubscribePrincipal =
-      backend.protocol === "dinkster"
-        ? backend.connection.principalGeneration.subscribe(() => {
-            stop();
-            stop = observe();
-          })
-        : () => {};
-    return () => {
-      subscribed = false;
-      unsubscribe();
-      unsubscribePrincipal();
-      stop();
-    };
-  }
-
-  private publishModelDownloadTasks(backend: Backend): void {
-    const tasks = new Map<string, ModelDownloadTask>();
-    const addJob = (job: ModelDownloadJob): void => {
-      if (["completed", "cancelled", "failed"].includes(job.status)) {
-        tasks.delete(job.jobId);
-        return;
-      }
-      tasks.set(job.jobId, {
-        key: job.jobId,
-        name: job.name,
-        size: job.size,
-        received: job.received,
-        queued: false,
-      });
-    };
-    const observed = new Map(
-      (this.observedModelDownloads.get(backend) ?? []).map((job) => [
-        job.jobId,
-        job,
-      ]),
-    );
-    for (const job of observed.values()) addJob(job);
-    for (const [project, controller] of this.modelDownloadControllers.get(
-      backend,
-    ) ?? []) {
-      for (const row of controller.rows.get()) {
-        if (row.job) {
-          const latest = observed.get(row.job.jobId);
-          if (
-            !latest ||
-            (!["completed", "cancelled", "failed"].includes(latest.status) &&
-              (["completed", "cancelled", "failed"].includes(row.job.status) ||
-                row.job.received >= latest.received))
-          )
-            addJob(row.job);
-        }
-        if (row.queued && row.plan?.status === "consent-required") {
-          const key = `queue:${JSON.stringify([project, row.requirement.name, row.requirement.kind, row.requirement.asset?.digest])}`;
-          tasks.set(key, {
-            key,
-            name: row.requirement.name,
-            size: row.plan.size,
-            received: 0,
-            queued: true,
-          });
-        }
-      }
-    }
-    this.modelDownloadTasks.update((current) => {
-      const next = new Map(current);
-      if (tasks.size) next.set(backend, [...tasks.values()]);
-      else next.delete(backend);
-      return next;
-    });
-    this.modelDownloadsChanged.update((revision) => revision + 1);
-  }
-
-  private releaseModelDownloads(backend: Backend): void {
-    for (const controller of this.modelDownloadControllers
-      .get(backend)
-      ?.values() ?? []) {
-      if (this.assetConsent.get()?.modelDownloadController === controller)
-        this.assetConsent.set(undefined);
-      controller.dispose();
-    }
-    this.modelDownloadControllers.delete(backend);
-    this.observedModelDownloads.delete(backend);
-    this.publishModelDownloadTasks(backend);
-  }
-  readonly storageOpenRequest = createSignal<
-    { readonly id: string; readonly hiddenModels: boolean } | undefined
-  >(undefined);
-  private modelReview: AbortController | undefined;
   /**
    * Live solver diagnostics for the current workflow (type
    * mismatches, stale DynamicSlot specializations, ...). Unlike the owned
@@ -2271,12 +2070,7 @@ export class AppState {
     this.unsubscribePageRecovery();
     this.unsubscribeRequestFailures();
     for (const key of this.advancementPlans.keys()) this.dropAdvancement(key);
-    for (const projects of this.modelDownloadControllers.values())
-      for (const controller of projects.values()) controller.dispose();
-    this.modelDownloadControllers.clear();
-    this.observedModelDownloads.clear();
-    this.modelDownloadTasks.set(new Map());
-    this.modelDownloadsChanged.update((revision) => revision + 1);
+    this.modelDownloads.dispose();
     this.pages.dispose();
     this.compilePreviews.dispose();
     this.importGeometryWorker.dispose();
@@ -2300,7 +2094,7 @@ export class AppState {
     this.persistTimer = undefined;
     for (const watcher of this.persistWatchers.values()) watcher.unsubscribe();
     this.persistWatchers.clear();
-    this.modelReview?.abort();
+    this.modelDownloads.modelReview?.abort();
     this.workspaceEvents?.removeEventListener?.(
       "message",
       this.receiveWorkspaceEvent,
@@ -3152,214 +2946,6 @@ export class AppState {
 
   readonly workflowThreads = new WorkflowThreadPool();
   readonly workflowChecks: WorkflowChecks = new WorkflowChecks(this);
-
-  /** Review this workflow's missing models only while its checked document and backend remain current. */
-  reviewModelDownload(tab: Tab, diagnostic?: Diagnostic): void {
-    const missing = this.workflowChecks.missingWorkflowModels(tab);
-    if (
-      !missing?.models.length ||
-      (diagnostic !== undefined && !missing.diagnostics.includes(diagnostic))
-    )
-      return;
-    const registry = this.registryForTab(tab);
-    const exact =
-      diagnostic?.code === "asset.availability.missing" &&
-      registry !== undefined
-        ? workflowModelOccurrences(
-            tab.store.doc,
-            registry.resolve,
-            lookupAnswersOf(this.backendForTab(tab).lookups),
-          ).find(
-            (occurrence) =>
-              occurrence.asset?.digest === diagnostic.data?.["digest"] &&
-              occurrence.graph === diagnostic.data?.["graph"] &&
-              occurrence.node === diagnostic.data?.["node"] &&
-              occurrence.input === diagnostic.data?.["input"],
-          )
-        : undefined;
-    const focusedModel = exact
-      ? { name: exact.name, kind: exact.kind, asset: exact.asset! }
-      : diagnostic &&
-        missing.models.find(
-          (model) =>
-            model.asset === undefined &&
-            model.name === diagnostic.data?.["name"] &&
-            model.kind === diagnostic.data?.["kind"],
-        );
-    this.openModelDownloads(this.backendForTab(tab), missing.models, {
-      workflowTitle: tab.title,
-      tab,
-      missing: missing.models,
-      ...(focusedModel === undefined ? {} : { focusedModel }),
-    });
-  }
-
-  /** Review without submitting a run; supplied sources must come from authoritative model metadata. */
-  openModelDownloads(
-    backend: Backend,
-    models: readonly (ModelDownloadRequirement & {
-      readonly source?: string;
-    })[],
-    options: {
-      readonly workflowTitle?: string;
-      readonly focusedModel?: ModelDownloadRequirement;
-      readonly missing?: readonly ModelDownloadRequirement[];
-      readonly tab?: Tab;
-      readonly signal?: AbortSignal;
-      readonly stillCurrent?: () => boolean;
-    } = {},
-  ): void {
-    if (
-      this.disposed ||
-      backend.protocol !== "dinkster" ||
-      !this.backends.get().includes(backend) ||
-      models.length === 0
-    )
-      return;
-    const { tab, workflowTitle } = options;
-    const document = tab?.store.doc;
-    const registry = tab && this.registryForTab(tab);
-    const project = activeProjectId();
-    const current = (): boolean =>
-      !this.disposed &&
-      activeProjectId() === project &&
-      this.backends.get().includes(backend) &&
-      !options.signal?.aborted &&
-      (options.stillCurrent?.() ?? true) &&
-      (!tab ||
-        (this.tabs.get().includes(tab) &&
-          this.backendForTab(tab) === backend &&
-          tab.store.doc === document &&
-          this.registryForTab(tab) === registry));
-    if (!current()) return;
-    this.modelReview?.abort();
-    const controller = new AbortController();
-    this.modelReview = controller;
-    const transfers = this.modelDownloadsFor(backend, project);
-    transfers.ensure(models);
-    if (options.missing) transfers.ensure(options.missing, true);
-    for (const requirement of models) {
-      const row = this.modelDownloadStateFor(
-        backend,
-        requirement,
-        project,
-      ).get();
-      if (
-        requirement.source !== undefined &&
-        !row?.source &&
-        !row?.plan &&
-        !row?.job
-      )
-        transfers.setSource(requirement, requirement.source);
-    }
-    const invalidate = (): void => {
-      if (!current()) controller.abort();
-    };
-    const unsubscribe = [
-      this.backendsTick.subscribe(invalidate),
-      ...(tab
-        ? [
-            this.tabs.subscribe(invalidate),
-            tab.store.document.subscribe(invalidate),
-          ]
-        : []),
-    ];
-    installAssetConsent({
-      models,
-      ...(workflowTitle === undefined ? {} : { workflowTitle }),
-      slot: this.assetConsent,
-      ...(options.focusedModel === undefined
-        ? {}
-        : { focusedModel: options.focusedModel }),
-      signal: options.signal
-        ? AbortSignal.any([controller.signal, options.signal])
-        : controller.signal,
-      beforeRetry: current,
-      modelDownloads: {
-        connection: backend.connection,
-        controller: transfers,
-        providerConnection: backend.connection,
-        backendUrl: backend.baseUrl,
-        project,
-      },
-      enableLocation: async (location) => {
-        await backend.connection.api.models.projectLocation(location, true);
-      },
-      unhideModel: async (identity) => {
-        await backend.connection.api.models.unhideModel(identity);
-      },
-      locateModel: (requirement, status) => {
-        if (tab) this.locateModelDownload(tab, backend, requirement, status);
-        else if (status === "destination-required" && current())
-          this.storageOpenRequest.set({ id: backend.id, hiddenModels: false });
-      },
-      onSettled: () => {
-        unsubscribe.forEach((dispose) => dispose());
-        if (this.modelReview === controller) this.modelReview = undefined;
-      },
-    });
-  }
-
-  openModelStorage(tab: Tab, diagnostic: Diagnostic): void {
-    if (
-      !this.tabs.get().includes(tab) ||
-      !this.problems
-        .get()
-        .some((entry) => entry === diagnostic && entry.owner === tab.id) ||
-      (diagnostic.code !== "model.availability.model-hidden" &&
-        diagnostic.code !== "model.availability.folder-disabled")
-    )
-      return;
-    const backend = this.backendForTab(tab);
-    if (diagnostic.data?.["backend"] !== backend.id) return;
-    this.storageOpenRequest.set({
-      id: backend.id,
-      hiddenModels: diagnostic.code === "model.availability.model-hidden",
-    });
-  }
-
-  private locateModelDownload(
-    tab: Tab,
-    backend: Backend,
-    requirement: ModelDownloadRequirement,
-    status: "duplicate" | "destination-required",
-  ): void {
-    if (
-      this.disposed ||
-      !this.tabs.get().includes(tab) ||
-      this.backendForTab(tab) !== backend
-    )
-      return;
-    if (status === "destination-required") {
-      this.storageOpenRequest.set({ id: backend.id, hiddenModels: false });
-      return;
-    }
-    const registry = this.registryForTab(tab);
-    const occurrence =
-      registry &&
-      workflowModelOccurrences(
-        tab.store.doc,
-        registry.resolve,
-        lookupAnswersOf(backend.lookups),
-      ).find(
-        (entry) =>
-          entry.name === requirement.name &&
-          entry.kind === requirement.kind &&
-          entry.asset?.digest === requirement.asset?.digest,
-      );
-    if (!occurrence) return;
-    this.activeTabId.set(tab.id);
-    this.diagnosticFocus.set({
-      tab,
-      openAssetInput: occurrence.input,
-      anchor: {
-        occurrence: {
-          instancePath: (occurrence.instancePath ?? []).map(asNodeId),
-          node: asNodeId(occurrence.node),
-        },
-      },
-    });
-  }
 
   /** Rebind document watchers when a tab id starts naming a different session. */
   private watchTabDocuments(): void {
@@ -4707,7 +4293,7 @@ export class AppState {
             nativeBackend,
             (this.backendServerLives.get(nativeBackend) ?? 0) + 1,
           );
-          this.releaseModelDownloads(nativeBackend);
+          this.modelDownloads.releaseModelDownloads(nativeBackend);
           this.schemaRequests.delete(nativeBackend);
           handleStatusChange("disconnected");
           fileFacts.reset(false);
@@ -5036,7 +4622,7 @@ export class AppState {
 
   /** Stop transport and supervisor polling without forgetting the server or its targets. */
   disconnectBackend(backend: Backend): void {
-    this.releaseModelDownloads(backend);
+    this.modelDownloads.releaseModelDownloads(backend);
     this.supervisorPolls.get(backend.id)?.();
     backend.connection.disconnect();
   }
@@ -5560,7 +5146,7 @@ export class AppState {
   };
   /** A removed backend's model downloads stop before its connection closes. */
   private readonly modelDownloadRelease: BackendLifecycle = {
-    backendRemoved: (backend) => this.releaseModelDownloads(backend),
+    backendRemoved: (backend) => this.modelDownloads.releaseModelDownloads(backend),
   };
   /** Open documents finish imports that waited on ComfyUI translations. */
   private readonly translatedImportCompletion: BackendLifecycle = {
@@ -15307,7 +14893,7 @@ export class AppState {
       slot: this.assetConsent,
       modelDownloads: {
         connection: backend.connection,
-        controller: this.modelDownloadsFor(backend, project),
+        controller: this.modelDownloads.modelDownloadsFor(backend, project),
         providerConnection: backend.connection,
         backendUrl: backend.baseUrl,
         project,
@@ -15319,7 +14905,7 @@ export class AppState {
         await backend.connection.api.models.unhideModel(identity);
       },
       locateModel: (requirement, status) =>
-        this.locateModelDownload(tab, backend, requirement, status),
+        this.modelDownloads.locateModelDownload(tab, backend, requirement, status),
       signal: lease.signal,
       onSettled: lease.release,
       // retryWithAssets re-POSTs the body captured by the first submit. Apply

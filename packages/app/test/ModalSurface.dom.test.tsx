@@ -149,7 +149,7 @@ function mountWidget(ed: WidgetEditorState) {
   const app = {
     backendsTick: createCoreSignal(0),
     ...shortcutApp(queue.run),
-    modelDownloadJobsFor: noDownloads, backendForTab: () => ({
+    modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => ({
       protocol: 'v1',
       scopedClient: {
         query: vi.fn().mockResolvedValue({
@@ -207,7 +207,7 @@ describe('ModalSurface', () => {
       })
       Object.assign(connection, assetLocationMethods)
       const dispatchTo = vi.fn()
-      const app = { modelDownloadJobsFor: noDownloads, backendForTab: () => ({ protocol: 'dinkster', connection }), registryForTab: () => undefined,
+      const app = { modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => ({ protocol: 'dinkster', connection }), registryForTab: () => undefined,
         backends: createCoreSignal([{ protocol: 'dinkster', connection }]),
         workflowAssetReader: () => ({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
         dispatchEditTo: dispatchTo } as unknown as AppState
@@ -372,7 +372,7 @@ describe('ASSET widget modal integration', () => {
     Object.assign(connection, { status: createCoreSignal('connected' as const) })
     const dispatchTo = vi.fn()
     const backend = { protocol: 'dinkster', id: 'native', connection }
-    const app = { modelDownloadJobsFor: noDownloads, backendForTab: () => backend, retainPickerAssets: vi.fn().mockResolvedValue(undefined), dispatchEditTo: dispatchTo, widgetRegistry: { kind: () => undefined } } as unknown as AppState
+    const app = { modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend, retainPickerAssets: vi.fn().mockResolvedValue(undefined), dispatchEditTo: dispatchTo, widgetRegistry: { kind: () => undefined } } as unknown as AppState
     const ed: WidgetEditorState = {
       ...widgetState('ASSET', { accept: ['image/png'] }, null),
       spec: { widgetType: 'ASSET', kind: 'media/image', options: { accept: ['image/png'] } },
@@ -475,7 +475,7 @@ describe('ASSET widget modal integration', () => {
     const backend = { protocol: 'dinkster', id: 'native', connection }
     const retainPickerAssets = vi.fn().mockResolvedValue(undefined)
     const app = {
-      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets,
       dispatchEditTo: dispatchTo,
       widgetRegistry: { kind: () => undefined },
@@ -1151,7 +1151,7 @@ describe('ASSET widget modal integration', () => {
     const backend = { protocol: 'dinkster', id: 'native', connection, scopedClient: { remoteChoiceAuthority: () => 0 } }
     const app = {
       backendsTick: createCoreSignal(0),
-      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
       dispatchEditTo: dispatchTo,
       widgetRegistry: { kind: () => undefined },
@@ -1206,7 +1206,7 @@ describe('ASSET widget modal integration', () => {
     const backend = { protocol: 'dinkster', id: 'native', connection, scopedClient: { remoteChoiceAuthority: () => 0 } }
     const app = {
       backendsTick: createCoreSignal(0),
-      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets: mounted.retainPickerAssets,
       dispatchEditTo: mounted.dispatchTo, widgetRegistry: { kind: () => undefined },
     } as unknown as AppState
@@ -1358,7 +1358,7 @@ describe('ASSET widget modal integration', () => {
       uploadNamedAsset,
     }, registry: { listCollections: () => [] } }
     const app = {
-      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
       dispatchEditTo: dispatchTo,
       widgetRegistry: { kind: () => undefined },
@@ -1466,7 +1466,7 @@ describe('ASSET widget modal integration', () => {
     }
     const app = {
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
-      modelDownloadJobsFor: noDownloads, backendForTab: vi.fn().mockReturnValue({
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: vi.fn().mockReturnValue({
         protocol: 'dinkster',
         id: 'native',
         connection: {
@@ -1570,7 +1570,7 @@ describe('ASSET widget modal integration', () => {
         listMounts: vi.fn().mockResolvedValue([]),
       }, fileFacts: { ensure: vi.fn().mockResolvedValue(undefined), read: () => ({ fps: 24, frames: 48, duration: 2 }) } }
     const app = {
-      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
       dispatchEditTo: vi.fn(),
       widgetRegistry: { kind: () => undefined },
@@ -1654,7 +1654,7 @@ describe('ASSET widget modal integration', () => {
         listMounts: vi.fn().mockResolvedValue([]),
       } }
     const app = {
-      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
       dispatchEditTo: vi.fn(),
       widgetRegistry: { kind: () => undefined },
@@ -1737,7 +1737,7 @@ describe('ASSET widget modal integration', () => {
     const imports = { id: 'imports', path: '/studio/imports', mode: 'readwrite', state: 'ready' }
     const app = {
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
-      modelDownloadJobsFor: noDownloads, backendForTab: vi.fn().mockReturnValue({ protocol: 'dinkster', id: 'native', connection: {
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: vi.fn().mockReturnValue({ protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
         fetchMountSettings: async () => ({ mounts: [imports], mountChangesAllowed: false }),
         fetchMountLocations: async () => ({ mounts: [imports], activeMounts: [imports], importMount: 'imports' }),
@@ -1835,7 +1835,7 @@ describe('registered interactive widget expanded-editor integration', () => {
       assetUrl: (digest: string) => `/api/assets/${encodeURIComponent(digest)}`,
       listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready', kind: 'media/image' }],
     } }
-    const app = { modelDownloadJobsFor: noDownloads, backendForTab: () => backend, dispatchEditTo: vi.fn(),
+    const app = { modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend, dispatchEditTo: vi.fn(),
       workflowAssetReader: () => ({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
       retainPickerAssets: vi.fn().mockResolvedValue({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
       widgetRegistry: { kind: () => undefined } } as unknown as AppState
