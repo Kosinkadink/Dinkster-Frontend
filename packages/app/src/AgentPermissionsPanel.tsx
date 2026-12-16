@@ -10,7 +10,7 @@ import { useSignal } from './solid-adapter.js'
 
 type PermissionsConnection = Pick<DinksterConnection, 'principalGeneration'> & { readonly api: { readonly identity: Pick<DinksterConnection['api']['identity'], 'principals' | 'permissions' | 'createDelegation' | 'delegations' | 'revokeDelegation'> } }
 
-const KNOWN_CATEGORIES = ['edit', 'execute', 'read', 'assets', 'settings', 'queue'] as const
+const KNOWN_CATEGORIES = ['edit', 'execute', 'read', 'assets', 'settings', 'queue', 'operate'] as const
 const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   edit: 'agentPermissions.category.edit',
   execute: 'agentPermissions.category.execute',
@@ -18,6 +18,7 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   assets: 'agentPermissions.category.assets',
   settings: 'agentPermissions.category.settings',
   queue: 'agentPermissions.category.queue',
+  operate: 'agentPermissions.category.operate',
 }
 
 const orderedCategories = (categories: Readonly<Record<string, boolean>>): readonly string[] => {
@@ -190,7 +191,8 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
 
   const PrincipalRow = (row: { principal: PrincipalSummary; sizing?: boolean }) => {
     const person = () => row.principal.kind === 'human'
-    const label = () => person() ? message('agentPermissions.you') : row.principal.principalId
+    const label = () => person() ? message('agentPermissions.allAgents')
+      : row.principal.displayName ?? (row.principal.local ? message('agentPermissions.builtInAgent') : row.principal.principalId)
     return <div class="agent-permissions-row dinkster-list-row" data-testid={row.sizing ? undefined : 'agent-permissions-row'}>
       <div class="agent-permissions-identity">
         <strong>{label()}</strong>

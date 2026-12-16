@@ -7,7 +7,7 @@ test('auth-off principals retain permission toggles through the production decod
   await page.route('**/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('**/api/principals', (route) => route.fulfill({ json: [
     { principalId: 'local', kind: 'human', local: true, self: true, scopes: ['local'], categories: { edit: true, execute: true, read: true } },
-    { principalId: 'local-agent', kind: 'agent', local: true, categories: { edit: true, execute: false, read: true } },
+    { principalId: 'agent:local', kind: 'agent', local: true, ownerId: 'local', categories: { edit: true, execute: false, read: true } },
   ] }))
   let delegationRequests = 0
   await page.route('**/api/auth/delegations', (route) => {
@@ -36,7 +36,7 @@ test('auth-off principals retain permission toggles through the production decod
   })
   const controls = page.locator('#local-controls')
   await expect(controls.getByTestId('agent-permission-toggle')).toHaveCount(6)
-  await expect(controls.getByText('local-agent', { exact: true })).toBeVisible()
+  await expect(controls.getByText('Built-in agent', { exact: true })).toBeVisible()
   await expect(controls.getByTestId('connect-agent')).toHaveCount(0)
   expect(delegationRequests).toBe(0)
   const evidence = process.env['DINKSTER_DELEGATION_EVIDENCE_DIR'] ?? testInfo.outputPath('screenshots')
