@@ -7454,6 +7454,7 @@ export class AppState {
   private async migrateStoredValues(tab: Tab): Promise<void> {
     const registry = this.registryForTab(tab);
     if (!registry) return;
+    const widgets = this.widgetRegistryForTab(tab);
     const invocations: CommandInvocation[] = [];
     for (const [graphId, graph] of Object.entries(tab.store.doc.graphs))
       for (const node of Object.values(graph.nodes)) {
@@ -7462,9 +7463,8 @@ export class AppState {
         for (const item of inputsOf(schema)) {
           const value = node.values[item.id];
           if (item.widget === undefined || value === undefined) continue;
-          const valueSchema = this.widgetRegistry.kind(
-            item.widget.widgetType,
-          )?.valueSchema;
+          const valueSchema = widgets.kind(item.widget.widgetType)
+            ?.valueSchema;
           if (
             valueSchema?.migrate === undefined ||
             valueSchema.validate(value, item.widget)
