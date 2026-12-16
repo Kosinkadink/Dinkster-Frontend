@@ -38,7 +38,7 @@ async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/mounts**', async (route) => {
     const url = new URL(route.request().url())
     if (url.pathname === '/api/mounts') {
-      await route.fulfill({ json: { mounts: [
+      await route.fulfill({ json: { mountChangesAllowed: false, mounts: [
         { id: 'left', mode: 'read', state: 'ready' },
         { id: 'right', mode: 'read', state: 'ready' },
         imports,

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "dinkster": { "version": "test", "schemaWire": 2 },
   "_provenance": "Serialized from dinkster-nodes ee979737eefd9f06b1749afa52355f3d18453053; native GGUF replacements, 2026-12-03.",
   "nodes": {
     "dinkster.models.unet_loader": {

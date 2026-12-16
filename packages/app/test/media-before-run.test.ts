@@ -13,7 +13,7 @@ const root = { graphId: 'g0', instancePath: [] }
 
 describe('media before a run', () => {
   it('shows chain auto numbers from the same chosen-file and recorded facts as previews', () => {
-    const parsed = parseDinksterNodes({ schemaVersion: 2, nodes: {
+    const parsed = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
       Source: { nodeType: 'Source', body: [
         { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] } },
         { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] }, mediaFacts: {
@@ -63,7 +63,7 @@ describe('media before a run', () => {
   })
 
   it('shows produced media facts, waits quietly only on safe runtime defaults, and keeps invalid-fact warnings', () => {
-    const { schemas: parsed, diagnostics } = parseDinksterNodes({ schemaVersion: 2, nodes: {
+    const { schemas: parsed, diagnostics } = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
       Image: { nodeType: 'Image', body: [
         { kind: 'input', id: 'width', type: { kind: 'concrete', types: ['INT'] }, default: 24 },
         { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] }, mediaFacts: {
@@ -320,7 +320,7 @@ describe('media before a run', () => {
       expect(facts).not.toHaveProperty('frames')
       expect(facts).not.toHaveProperty('frameSizes')
     }
-    const { schemas, diagnostics } = parseDinksterNodes({ schemaVersion: 2, nodes: {
+    const { schemas, diagnostics } = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
       Readout: { nodeType: 'Readout', body: [
         { kind: 'input', id: 'latent', type: { kind: 'concrete', types: ['LATENT'] } },
         { kind: 'note', id: 'range', text: { formula: 'str(sum([frame_sizes(latent)[i] for i in range(2)])) + " / " + str(frames(latent))' } },

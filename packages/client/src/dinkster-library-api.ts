@@ -2,6 +2,7 @@ import { loadDocument, sha256Hex, type WorkflowDocument } from "@dinkster/core";
 import type { FetchLike } from "./connection-contract.js";
 import { requestFailure } from "./request-failure.js";
 import { ExecutionRoutes } from "./routes/execution.js";
+import { LibraryBrowseRoutes } from "./routes/library-browse.js";
 import {
   decodeHistoryRun,
   DOCS_PAGE_CACHE_MAX,
@@ -36,15 +37,7 @@ export async function listLibraryApi(
     readonly cursor?: string;
   },
 ): Promise<LibraryPage> {
-  const params = new URLSearchParams({ scope: req.scope });
-  if (req.query !== undefined && req.query !== "") params.set("q", req.query);
-  if (req.label !== undefined) params.set("label", req.label);
-  if (req.mediaType !== undefined) params.set("mediaType", req.mediaType);
-  if (req.project !== undefined) params.set("project", req.project);
-  if (req.limit !== undefined) params.set("limit", String(req.limit));
-  if (req.cursor !== undefined) params.set("cursor", req.cursor);
-  const res = await ctx.fetchFn(`${ctx.baseUrl}/api/library?${params.toString()}`);
-  if (!res.ok) throw await requestFailure(res);
+  const res = await new LibraryBrowseRoutes(ctx).listRecords(req);
   const payload = (await res.json()) as { records?: unknown; cursor?: unknown };
   const records = Array.isArray(payload.records)
     ? payload.records.filter(isLibraryRecord)

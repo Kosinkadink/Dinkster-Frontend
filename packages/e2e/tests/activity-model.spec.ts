@@ -10,6 +10,7 @@ const digest = (character: string): string => `blake3:${character.repeat(64)}`
 
 const records = Array.from({ length: 27 }, (_, index) => ({
   runId: long(`run-${index}`),
+  jobRef: long(`run-${index}`),
   scope: 'local',
   clientId: long(`client-${index % 3}`),
   jobId: long(`job-${index}`),
@@ -34,7 +35,7 @@ async function installFixture(page: Page): Promise<void> {
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'fixture has no supervisor' }))
   await page.route('/api/diagnostics*', (route) => route.fulfill({ json: { diagnostics: [] } }))
-  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,

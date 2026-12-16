@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import '../src/locale.js'
 import { aggregatePanelIndicators, PanelRegistry, type PanelDescriptor, type PanelIndicator } from '../src/panels.js'
 import { initializeProjectScope } from '../src/projects.js'
 

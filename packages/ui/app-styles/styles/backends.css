@@ -91,6 +91,10 @@
 .dinkster-engine-settings[data-empty] { display: none; }
 .dinkster-engine-settings[data-empty] + .dinkster-page-load .agent-permissions { padding-top: 0; border-top: 0; }
 .agent-permissions h3 { margin: 0; font-size: var(--dinkster-type-section-size); line-height: var(--dinkster-type-section-line); }
+.agent-permissions-person-only { display: grid; gap: var(--dinkster-space-4); color: var(--dinkster-text-secondary); }
+.agent-permissions-person-only p,
+.agent-permissions-person-only ul { margin: 0; }
+.agent-permissions-person-only ul { padding-inline-start: var(--dinkster-space-24); }
 .agent-permissions-list { display: grid; }
 .agent-permissions-row { display: grid; gap: var(--dinkster-space-8); min-width: 0; }
 .agent-permissions-identity { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dinkster-space-8); min-width: 0; }
