@@ -36,9 +36,12 @@ function document(lineage: string, name: string) {
 async function openProject(page: Page, name: string) {
   await page.getByRole("option").filter({ hasText: name }).click();
   await page.getByTestId("projects-open").click();
+  // The editor shows once the workspace's shared worker and one shared worker
+  // per restored workflow have opened; each request fails visibly after 15 s.
   await expect(page.getByTestId("app-shell")).toHaveAttribute(
     "data-view",
     "editor",
+    { timeout: 15_000 },
   );
   await expect(page.locator(".dinkster-project-name")).toHaveText(name);
   await expect(page.getByTestId("graph-canvas")).toBeVisible();
