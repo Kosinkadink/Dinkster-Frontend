@@ -17,6 +17,7 @@
     "check:browser-storage": "node scripts/check-browser-storage.mjs",
     "check:panel-declarations": "node scripts/check-panel-declarations.mjs",
     "check:tab-kinds": "node scripts/check-tab-kinds.mjs",
+    "check:ci-sibling-pins": "node scripts/check-ci-sibling-pins.mjs",
     "check:module-size-ceilings": "node scripts/check-module-size-ceilings.mjs",
     "check:data-reads": "node scripts/check-data-reads.mjs",
     "check:duplicate-code": "node scripts/check-duplicate-code.mjs",
@@ -38,6 +39,7 @@
     "pnpm": ">=11.28.8 <12"
   },
   "devDependencies": {
+    "js-yaml": "4.3.1",
     "parse5": "7.3.0",
     "postcss": "8.5.19",
     "prettier": "3.6.2",

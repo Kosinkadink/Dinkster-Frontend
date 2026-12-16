@@ -21,9 +21,6 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
-env:
-  DINKSTER_REF: 2bc23bfeea22cc231c72ed187e21c06df239382b
-
 jobs:
   fast-checks:
     name: fast checks (format, lint, types)
@@ -35,6 +32,8 @@ jobs:
           clean: true
           fetch-depth: 0
           persist-credentials: false
+      - name: Read the pinned sibling revisions
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/ci-siblings.json >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           clean: true
@@ -101,6 +100,8 @@ jobs:
         with:
           clean: true
           persist-credentials: false
+      - name: Read the pinned sibling revisions
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/ci-siblings.json >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           clean: true
