@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack } from "solid-js"
 import { productGeometry } from '@dinkster/ui'
-import { classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag, type PreviewData } from "@dinkster/client"
+import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag, type PreviewData } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
 import { executionAtIterations } from "./region-iteration.js"
@@ -15708,7 +15708,7 @@ export function CanvasHost(props: {
                   ? media.frames.length / media.fps
                   : facts.duration;
               const url = backend.connection.assetUrl(source.asset.digest);
-              const renditionUrl = `${url}/video?edits=${encodeURIComponent(JSON.stringify(media.videoEdits))}`;
+              const renditionUrl = assetRenditionUrl(url, "video", { edits: JSON.stringify(media.videoEdits) });
               const picture: MediaPictureSource & { owner: string } = {
                 owner,
                 src: url,
@@ -15716,7 +15716,7 @@ export function CanvasHost(props: {
                 media,
                 ...(source.rendition === "video"
                   ? {
-                      fallbackSrc: `${url}/video`,
+                      fallbackSrc: assetRenditionUrl(url, "video"),
                       inspection: fileVideoInspection(
                         {
                           ...facts,

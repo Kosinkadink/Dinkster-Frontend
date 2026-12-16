@@ -16,10 +16,4 @@ export class LocalUploadProofRoutes
       ...(signal === undefined ? {} : { signal }),
     })
   }
-
-  preflight(signal?: AbortSignal): Promise<Response> {
-    return callRoute(this.transport, 'localUploadProof', 'preflight', {
-      ...(signal === undefined ? {} : { signal }),
-    })
-  }
 }

@@ -1,6 +1,7 @@
 import { createSignal, type ReadonlySignal } from '@dinkster/core'
 import type { FetchLike } from './connection-contract.js'
 import { localUploadApi } from './routes/index.js'
+import { LocalUploadsRoutes } from './routes/local-uploads.js'
 
 const SMALL_UPLOAD_BYPASS_BYTES = 1024 * 1024
 
@@ -146,13 +147,8 @@ export class LocalUploadCapabilityController {
           'X-Dinkster-Upload-Origin': window.location.origin,
         }
         const signal = AbortSignal.any([principal, lifetime, AbortSignal.timeout(3000)])
-        const response = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-challenge`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ origin: window.location.origin }),
-          signal,
-          expectedStatuses: [400, 403],
-        })
+        const routes = new LocalUploadsRoutes({ baseUrl: this.baseUrl, fetchFn: this.fetchFn })
+        const response = await routes.challenge(window.location.origin, { headers, signal })
         if (response.status === 400 || response.status === 403) {
           if (!lifetime.aborted) this.refused = true
           return
@@ -184,12 +180,7 @@ export class LocalUploadCapabilityController {
         }
         const proof = (await proofResponse.json()) as { proof?: unknown }
         if (typeof proof.proof !== 'string') return
-        const redemption = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-redeem`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ challenge: challenge.challenge, proof: proof.proof }),
-          signal,
-        })
+        const redemption = await routes.redeem(challenge.challenge, proof.proof, { headers, signal })
         if (!redemption.ok) return
         const lease = (await redemption.json()) as { capability?: unknown; expiresIn?: unknown }
         if (

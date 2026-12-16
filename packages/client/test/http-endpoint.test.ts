@@ -43,6 +43,13 @@ it('uses the same encoded route URL and sends JSON bodies', async () => {
     request,
   )
   expect(await response.json()).toEqual({})
+  expect(
+    routeUrl('https://engine.example/nested', 'catalog', 'packStatic', {
+      params: { packId: 'my/pack', path: 'assets/a b?#.png' },
+    }),
+  ).toBe(
+    'https://engine.example/nested/packs/my%2Fpack/static/assets%2Fa%20b%3F%23.png',
+  )
 })
 
 it('streams image documents unchanged and reads flattened ingest failures', async () => {
@@ -100,7 +107,7 @@ it('streams image documents unchanged and reads flattened ingest failures', asyn
   })
 })
 
-it('sends proof and preflight directly to loopback without credentials or redirects', async () => {
+it('sends proof directly to loopback without credentials or redirects', async () => {
   const signal = new AbortController().signal
   const requests: RequestInit[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -113,12 +120,11 @@ it('sends proof and preflight directly to loopback without credentials or redire
       signal,
     })
     requests.push(init)
-    return new Response(null, { status: init.method === 'OPTIONS' ? 204 : 403 })
+    return new Response(null, { status: 403 })
   })
   try {
     const proof = localUploadApi(54321).localUploadProof
     expect((await proof.prove('challenge', signal)).status).toBe(403)
-    expect((await proof.preflight(signal)).status).toBe(204)
     expect(requests[0]?.method).toBe('POST')
     expect(JSON.parse(String(requests[0]?.body))).toEqual({
       challenge: 'challenge',
@@ -126,8 +132,7 @@ it('sends proof and preflight directly to loopback without credentials or redire
     expect(new Headers(requests[0]?.headers).get('Content-Type')).toBe(
       'application/json',
     )
-    expect(requests[1]?.method).toBe('OPTIONS')
-    expect(requests[1]?.body).toBeUndefined()
+    expect(requests).toHaveLength(1)
   } finally {
     vi.unstubAllGlobals()
   }

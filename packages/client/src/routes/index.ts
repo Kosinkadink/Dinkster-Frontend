@@ -8,6 +8,10 @@ import type {
 } from '../http-endpoint.js'
 import { MemoryRoutes } from './memory.js'
 import { AssetsRoutes } from './assets.js'
+import { AssetGuessRoutes } from './asset-guess.js'
+import { LibraryRecordsRoutes } from './library-records.js'
+import { LocalUploadsRoutes } from './local-uploads.js'
+import { StandaloneFoldersRoutes } from './standalone-folders.js'
 import { LocalUploadProofRoutes } from './local-upload-proof.js'
 import { CatalogRoutes } from './catalog.js'
 import { StorageCleanupRoutes } from './storage-cleanup.js'
@@ -32,6 +36,10 @@ import { fetchRequest, requestFetch } from '../request-failure.js'
 
 export {
   AssetsRoutes,
+  AssetGuessRoutes,
+  LibraryRecordsRoutes,
+  LocalUploadsRoutes,
+  StandaloneFoldersRoutes,
   LocalUploadProofRoutes,
   MemoryRoutes,
   CatalogRoutes,
@@ -56,6 +64,10 @@ export {
 /** One client per area of the engine's frontend-audience routes. */
 export interface EngineApi {
   readonly assets: AssetsRoutes
+  readonly assetGuess: AssetGuessRoutes
+  readonly libraryRecords: LibraryRecordsRoutes
+  readonly localUploads: LocalUploadsRoutes
+  readonly standaloneFolders: StandaloneFoldersRoutes
   readonly catalog: CatalogRoutes
   readonly collab: CollabRoutes
   readonly execution: ExecutionRoutes
@@ -80,6 +92,10 @@ export function engineApi(
 ): EngineApi {
   return {
     assets: new AssetsRoutes(transport),
+    assetGuess: new AssetGuessRoutes(transport),
+    libraryRecords: new LibraryRecordsRoutes(transport),
+    localUploads: new LocalUploadsRoutes(transport),
+    standaloneFolders: new StandaloneFoldersRoutes(transport),
     catalog: new CatalogRoutes(transport),
     collab: new CollabRoutes(transport),
     execution: new ExecutionRoutes(transport),

@@ -10,7 +10,7 @@
 
 import { canvasPaintTokens, type EditorSummary, type NodePreview, type NodePreviewAnimation } from '@dinkster/canvas'
 import type { DinksterConnection, DinksterValuesClient, ExecutionState, PreviewData, PreviewRing } from '@dinkster/client'
-import { requestWithDeadline } from '@dinkster/client'
+import { assetRenditionUrl, fetchMediaResponse, requestWithDeadline } from '@dinkster/client'
 import {
   parseListTypeId,
   typeExprFromTypeId,
@@ -792,7 +792,7 @@ export function createPreviewLoader(deps: {
     const failedTransport = (cause: unknown): never => {
       throw Object.assign(new Error('Input asset transport failed', { cause }), { retryable: true })
     }
-    const response = await (deps.fetchRecordedOutput ?? fetch)(url, signal === undefined ? undefined : { signal }).catch(failedTransport)
+    const response = await fetchMediaResponse(url, { signal, fetchFn: deps.fetchRecordedOutput }).catch(failedTransport)
     if (!response.ok) throw Object.assign(new Error(`Input asset request failed (${response.status})`), {
       retryable: response.status >= 500 || response.status === 408 || response.status === 429,
     })
@@ -1004,7 +1004,7 @@ export function createPreviewLoader(deps: {
   }
 
   const recordedAssetBytes = async (ref: ExecutionState['ref'], digest: string, signal?: AbortSignal): Promise<ArrayBuffer> => {
-    const response = await (deps.fetchRecordedOutput ?? fetch)(deps.assetUrlForExecution(ref, digest), signal === undefined ? undefined : { signal })
+    const response = await fetchMediaResponse(deps.assetUrlForExecution(ref, digest), { signal, fetchFn: deps.fetchRecordedOutput })
     if (!response.ok) throw new Error(`Recorded output request failed (${response.status})`)
     return response.arrayBuffer()
   }
@@ -1212,7 +1212,7 @@ export function createPreviewLoader(deps: {
           // An estimate that needs execution has no result yet; its file did not fail to load.
           if (typeof media === 'string') return { kind: mediaKind === 'video' ? 'video' : 'image' }
           const renditionUrl = mediaKind === 'video'
-            ? `${url}/video?edits=${encodeURIComponent(JSON.stringify(media.videoEdits))}` : url
+            ? assetRenditionUrl(url, 'video', { edits: JSON.stringify(media.videoEdits) }) : url
           const bytes = await readInputBytes(renditionUrl, signal)
           if (mediaKind === 'video') {
             const src = URL.createObjectURL(bytes)
@@ -1251,7 +1251,7 @@ export function createPreviewLoader(deps: {
             }
             const videoInspection = mediaKind === 'video'
               ? fileVideoInspection(await deps.inputFileFacts?.(digest),
-                { url: `${url}/video`, ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) })
+                { url: assetRenditionUrl(url, 'video'), ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) })
               : undefined
             signal?.throwIfAborted()
             const bytes = await readInputBytes(url, signal)
@@ -1269,7 +1269,7 @@ export function createPreviewLoader(deps: {
               if (preview === undefined) URL.revokeObjectURL(src)
               else release(preview)
               if (mediaKind === 'video' && !signal?.aborted) {
-                const response = await (deps.fetchRecordedOutput ?? fetch)(`${url}/video`, signal === undefined ? undefined : { signal })
+                const response = await fetchMediaResponse(assetRenditionUrl(url, 'video'), { signal, fetchFn: deps.fetchRecordedOutput })
                 if (!response.ok) throw error
                 const rendered = URL.createObjectURL(await response.blob())
                 try { return { ...await decodeVideo(rendered, 'video/mp4', signal), ...(videoInspection === undefined ? {} : { videoInspection }) } }

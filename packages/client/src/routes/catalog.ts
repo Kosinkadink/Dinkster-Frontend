@@ -5,6 +5,7 @@ import {
 } from '../dinkster-wire.js'
 import {
   callRoute,
+  routeUrl,
   type RouteMethods,
   type RouteTransport,
 } from '../http-endpoint.js'
@@ -20,6 +21,124 @@ export interface TemplatesRequest {
 /** Catalog reads; the registry and scoped choice readers retain their caches and decoders. */
 export class CatalogRoutes implements RouteMethods<'catalog'> {
   constructor(private readonly transport: RouteTransport) {}
+
+  blueprint(packId: string, blueprintId: string): Promise<Response> {
+    return callRoute(this.transport, 'catalog', 'blueprint', {
+      params: { packId, blueprintId },
+      ignoreFailure: true,
+    })
+  }
+
+  composition(): Promise<Response> {
+    return callRoute(this.transport, 'catalog', 'composition', {
+      ignoreFailure: true,
+    })
+  }
+
+  diagnostics(): Promise<Response> {
+    return callRoute(this.transport, 'catalog', 'diagnostics', {
+      ignoreFailure: true,
+    })
+  }
+
+  docAsset(
+    packId: string,
+    digest: string,
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    return callRoute(this.transport, 'catalog', 'docAsset', {
+      params: { packId, digest },
+      ...(signal === undefined ? {} : { signal }),
+    })
+  }
+
+  docAssetUrl(packId: string, digest: string): string {
+    return routeUrl(this.transport.baseUrl, 'catalog', 'docAsset', {
+      params: { packId, digest },
+    })
+  }
+
+  docPage(packId: string, digest: string): Promise<Response> {
+    return callRoute(this.transport, 'catalog', 'docPage', {
+      params: { packId, digest },
+      expectedStatuses: [404],
+    })
+  }
+
+  docs(
+    req: {
+      readonly q?: string
+      readonly kind?: 'node' | 'guide'
+      readonly pack?: string
+      readonly id?: string
+      readonly limit?: number
+      readonly cursor?: string
+    } = {},
+  ): Promise<Response> {
+    return callRoute(this.transport, 'catalog', 'docs', {
+      query: {
+        ...(req.q ? { q: req.q } : {}),
+        ...(req.kind === undefined ? {} : { kind: req.kind }),
+        ...(req.pack ? { pack: req.pack } : {}),
+        ...(req.id ? { id: req.id } : {}),
+        ...(req.limit === undefined ? {} : { limit: String(req.limit) }),
+        ...(req.cursor === undefined ? {} : { cursor: req.cursor }),
+      },
+    })
+  }
+
+  extensionSnapshot(signal?: AbortSignal): Promise<Response> {
+    return callRoute(this.transport, 'catalog', 'extensionSnapshot', {
+      ...(signal === undefined ? {} : { signal }),
+    })
+  }
+
+  locale(packId: string, digest: string): Promise<Response> {
+    return callRoute(this.transport, 'catalog', 'locale', {
+      params: { packId, digest },
+      expectedStatuses: [404],
+    })
+  }
+
+  packIcon(packId: string, signal?: AbortSignal): Promise<Response> {
+    return callRoute(this.transport, 'catalog', 'packIcon', {
+      params: { packId },
+      ...(signal === undefined ? {} : { signal }),
+    })
+  }
+
+  packStatic(
+    packId: string,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    return callRoute(this.transport, 'catalog', 'packStatic', {
+      params: { packId, path },
+      ...(signal === undefined ? {} : { signal }),
+    })
+  }
+
+  template(packId: string, templateId: string): Promise<Response> {
+    return callRoute(this.transport, 'catalog', 'template', {
+      params: { packId, templateId },
+      expectedStatuses: [404, 410],
+    })
+  }
+
+  templateThumbnail(
+    packId: string,
+    templateId: string,
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    return callRoute(this.transport, 'catalog', 'templateThumbnail', {
+      params: { packId, templateId },
+      ...(signal === undefined ? {} : { signal }),
+    })
+  }
+
+  workers(): Promise<Response> {
+    return callRoute(this.transport, 'catalog', 'workers', {})
+  }
 
   nodes(
     options: {

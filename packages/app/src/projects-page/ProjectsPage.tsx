@@ -52,6 +52,8 @@ import {
 import {
   DinksterConnection,
   RequestFailure,
+  assetPreviewUrl,
+  routeFailure,
   fetchSupervisorInstallations,
   openSupervisorProjectFolder,
   putSupervisorProjectInstallation,
@@ -446,11 +448,7 @@ export function processSource(
     async workflowDocument(digest) {
       const text = await connection.fetchAssetText(digest);
       if (text === undefined) {
-        throw new RequestFailure(
-          "GET",
-          `/api/assets/${encodeURIComponent(digest)}`,
-          404,
-        );
+        throw routeFailure("assets", "bytes", 404);
       }
       return loadDocument(JSON.parse(text)).document;
     },
@@ -2173,7 +2171,7 @@ export function ProjectsView(props: {
                               output.asset.mediaType.startsWith("image/") &&
                               !pictureFailed() ? (
                                 <ProductImage
-                                  src={`/api/assets/${encodeURIComponent(output.asset.digest)}/preview`}
+                                  src={assetPreviewUrl("", output.asset.digest)}
                                   alt=""
                                   loading="lazy"
                                   draggable

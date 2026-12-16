@@ -1,5 +1,5 @@
 import type { WidgetParts } from '@dinkster/core'
-import { fetchMediaBlob, requestWithDeadline } from '@dinkster/client'
+import { assetRenditionUrl, fetchMediaBlob, requestWithDeadline } from '@dinkster/client'
 import { isAssetRefValue, occurrenceWalker, parseTypedLiteralWire, type OccurrencePlace } from '@dinkster/core'
 import { CanvasEditorButtons, CanvasEditorControls, CanvasEditorLine, CanvasEditorNote, CanvasEditorPicture } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
@@ -67,7 +67,7 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: Occurr
       video.removeAttribute('src'); video.load()
       return { count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
         const { blob } = await fetchMediaBlob(
-          `${backend.connection.assetUrl(chosen.asset.digest)}/video?frame=${media.frames![index]!}`,
+          assetRenditionUrl(backend.connection.assetUrl(chosen.asset.digest), 'video', { frame: String(media.frames![index]!) }),
           { signal, withDeadline: true, errorMessage: 'The video frame could not be read' },
         )
         const image = await createImageBitmap(blob)

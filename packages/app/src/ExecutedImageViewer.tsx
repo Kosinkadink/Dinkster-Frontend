@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { productGeometry } from '@dinkster/ui'
-import { fetchMediaBlob, fetchMediaBytes, probeMediaStatus, type ConnectionStatus, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
+import { assetRenditionUrl, fetchMediaBlob, fetchMediaBytes, probeMediaStatus, type ConnectionStatus, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
 import { documentIdentityOf, documentResolver, t } from '@dinkster/core'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
@@ -189,7 +189,7 @@ function ViewerMedia(props: {
     }).then(async ({ blob }) => {
       const known = await facts
       const videoInspection = fileVideoInspection(known,
-        kind() === 'video' && item.digest !== undefined ? { url: `${item.url}/video` } : undefined)
+        kind() === 'video' && item.digest !== undefined ? { url: assetRenditionUrl(item.url, 'video') } : undefined)
       if (controller.signal.aborted) return
       if (known?.fps !== undefined) props.onFrameRate(known.fps)
       ownedUrl = URL.createObjectURL(blob)

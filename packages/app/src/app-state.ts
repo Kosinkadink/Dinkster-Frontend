@@ -1,5 +1,5 @@
 import { BlueprintIcon } from "@dinkster/ui"
-import { classifyLibraryChange, PresenceChannel } from "@dinkster/client"
+import { assetUrl, classifyLibraryChange, PresenceChannel } from "@dinkster/client"
 import { desktopSaveBridge } from "./desktop-bridge.js"
 import { pathsOverlap } from "./adjustment-replay.js"
 import { answerListCountValueEdits } from "./list-count-offers.js"
@@ -5101,7 +5101,7 @@ export class AppState {
       this.backendFor(ref.connection) ??
       this.retiredBackends.get(ref.connection) ??
       this.backends.get()[0]!;
-    return `${backend.baseUrl}/api/assets/${encodeURIComponent(digest)}`;
+    return assetUrl(backend.baseUrl, digest);
   }
 
   /** Read historical asset bytes through the execution's original backend. */

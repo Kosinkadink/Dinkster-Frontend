@@ -9,6 +9,7 @@
 import { children, createEffect, createSignal, Match, onCleanup, Show, Switch, type JSX } from 'solid-js'
 import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
 import {
+  assetRenditionUrl,
   createMediaPreviewStore,
   fetchAssetTextPreview,
   fetchAssetThumbnail,
@@ -89,7 +90,7 @@ async function loadPreview(entry: CollectionEntry, family: AssetFamily, assetUrl
   if (family === 'model3d' && entry.thumbRender !== undefined) return { picture: await entry.thumbRender(signal) }
   if (digest === undefined || (item?.availability !== undefined && item.availability !== 'available')) return {}
   if (family === 'image' || family === 'video' || family === 'audio') {
-    const thumb = await fetchAssetThumbnail(`${assetUrl(digest)}/thumbnail`, family, { signal })
+    const thumb = await fetchAssetThumbnail(assetRenditionUrl(assetUrl(digest), 'thumbnail'), family, { signal })
     if (family === 'audio') {
       return {
         ...(thumb.duration !== undefined ? { duration: thumb.duration } : {}),

@@ -2,14 +2,46 @@
 // do not edit. Every route here needs a method on its area's client.
 
 export const ENGINE_ROUTES = {
+  assetGuess: {
+    guess: { method: 'POST', path: '/api/assets/guess' },
+  },
   assets: {
-    uploadImageDocument: { method: 'POST', path: '/api/assets/image-document' },
+    availability: { method: 'GET', path: '/api/assets/availability' },
+    bytes: { method: 'GET', path: '/api/assets/{digest}' },
+    catalog: { method: 'GET', path: '/api/assets/catalog' },
+    dependencies: { method: 'GET', path: '/api/assets/{digest}/dependencies' },
+    local: { method: 'GET', path: '/api/assets/local/{binding}' },
+    metadata: { method: 'GET', path: '/api/assets/{digest}/metadata' },
+    modelOutputProfile: { method: 'GET', path: '/api/output-profiles/model' },
+    preview: { method: 'GET', path: '/api/assets/{digest}/preview' },
+    render: { method: 'POST', path: '/api/assets/{digest}/render' },
+    selections: { method: 'GET', path: '/api/assets/selections' },
+    thumbnail: { method: 'GET', path: '/api/assets/{digest}/thumbnail' },
+    upload: { method: 'POST', path: '/api/assets', bodyFormat: 'stream' },
+    uploadImageDocument: { method: 'POST', path: '/api/assets/image-document', bodyFormat: 'stream' },
+    uploadLatent: { method: 'POST', path: '/api/assets/latent', bodyFormat: 'stream' },
+    uploadLimits: { method: 'GET', path: '/api/assets/upload-limits' },
+    uploadMedia: { method: 'POST', path: '/api/assets/media', bodyFormat: 'stream' },
+    video: { method: 'GET', path: '/api/assets/{digest}/video' },
   },
   catalog: {
+    blueprint: { method: 'GET', path: '/api/packs/{packId}/blueprints/{blueprintId}' },
     choices: { method: 'GET', path: '/api/choices/{choiceId}' },
+    composition: { method: 'GET', path: '/api/composition' },
+    diagnostics: { method: 'GET', path: '/api/diagnostics' },
+    docAsset: { method: 'GET', path: '/api/packs/{packId}/docs/assets/{digest}' },
+    docPage: { method: 'GET', path: '/api/packs/{packId}/docs/pages/{digest}' },
+    docs: { method: 'GET', path: '/api/docs' },
+    extensionSnapshot: { method: 'GET', path: '/api/extensions/snapshot' },
+    locale: { method: 'GET', path: '/api/packs/{packId}/locales/{digest}' },
     nodes: { method: 'GET', path: '/api/nodes' },
+    packIcon: { method: 'GET', path: '/api/packs/{packId}/icon' },
+    packStatic: { method: 'GET', path: '/packs/{packId}/static/{path:.*}' },
     replacements: { method: 'GET', path: '/api/nodes/replacements/{hash}' },
+    template: { method: 'GET', path: '/api/packs/{packId}/templates/{templateId}' },
+    templateThumbnail: { method: 'GET', path: '/api/packs/{packId}/templates/{templateId}/thumbnail' },
     templates: { method: 'GET', path: '/api/templates' },
+    workers: { method: 'GET', path: '/api/workers' },
   },
   collab: {
     appendOp: { method: 'POST', path: '/api/sessions/{sessionId}/ops' },
@@ -61,6 +93,18 @@ export const ENGINE_ROUTES = {
   },
   libraryBrowse: {
     listRecords: { method: 'GET', path: '/api/library' },
+  },
+  libraryRecords: {
+    create: { method: 'POST', path: '/api/library' },
+    delete: { method: 'DELETE', path: '/api/library/{recordId}' },
+    get: { method: 'GET', path: '/api/library/{recordId}' },
+    resultOffer: { method: 'GET', path: '/api/library/result-offers/{token}' },
+    terminalResult: { method: 'GET', path: '/api/library/terminal-results/{jobRef}' },
+    update: { method: 'PATCH', path: '/api/library/{recordId}' },
+  },
+  localUploads: {
+    challenge: { method: 'POST', path: '/api/assets/local-upload-challenge' },
+    redeem: { method: 'POST', path: '/api/assets/local-upload-redeem' },
   },
   memory: {
     resetPeak: { method: 'POST', path: '/memory/reset-peak' },
@@ -138,6 +182,9 @@ export const ENGINE_ROUTES = {
     settings: { method: 'GET', path: '/api/settings' },
     update: { method: 'PUT', path: '/api/settings/{category}' },
   },
+  standaloneFolders: {
+    places: { method: 'GET', path: '/supervisor/folders/places' },
+  },
   storageCleanup: {
     clear: { method: 'POST', path: '/api/library/storage/clear' },
     policy: { method: 'PUT', path: '/api/library/storage/policy' },
@@ -208,7 +255,6 @@ export const SUPERVISOR_ROUTES = {
 
 export const LOCAL_UPLOAD_ROUTES = {
   localUploadProof: {
-    preflight: { method: 'OPTIONS', path: '/prove' },
     prove: { method: 'POST', path: '/prove' },
   },
 } as const

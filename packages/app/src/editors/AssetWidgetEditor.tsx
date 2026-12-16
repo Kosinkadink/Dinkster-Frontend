@@ -2,6 +2,7 @@ import { batch, createEffect, createMemo, createSignal as createSolidSignal, cre
 import { activeLocale, assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
 import { ProductFullPath, ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductPath, ProductProgress, ProductSearchInput, ProductSelect, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
+import { assetRenditionUrl } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
 import Check from 'lucide-solid/icons/check'
@@ -374,7 +375,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       const url = URL.createObjectURL(new Blob([blob], { type: ref.mediaType }))
       const facts = kind === 'video' ? backend.fileFacts.read(ref.digest) : undefined
       replaceAssetPreview({ kind, src: url, name: ref.name,
-        ...(kind === 'video' ? { fallbackSrc: `${backend.connection.assetUrl(ref.digest)}/video` } : {}),
+        ...(kind === 'video' ? { fallbackSrc: assetRenditionUrl(backend.connection.assetUrl(ref.digest), 'video') } : {}),
         ...(facts === undefined ? {} : { facts }),
       }, url)
     } catch (error) {
@@ -469,7 +470,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         if (!await stageAssetSelection(() => [ref])) return false
       }
       const preview = assetPreview()
-      if (preview?.kind === 'video') setAssetPreview({ ...preview, fallbackSrc: `${backend.connection.assetUrl(ref.digest)}/video` })
+      if (preview?.kind === 'video') setAssetPreview({ ...preview, fallbackSrc: assetRenditionUrl(backend.connection.assetUrl(ref.digest), 'video') })
       setAssetSelectedModel(undefined)
       setRefreshTick((tick) => tick + 1)
       return true
