@@ -23,13 +23,17 @@ test('auth-off principals retain permission toggles through the production decod
     const { render } = await import(renderModule)
     const { DinksterConnection } = await import(clientModule)
     const panelModule = '/src/AgentPermissionsPanel.tsx'
+    const stringsModule = '/src/product-strings.tsx'
     const { AgentPermissionsPanel } = await import(panelModule)
+    const { AppProductStringsProvider } = await import(stringsModule)
     const host = document.createElement('section')
     host.id = 'local-controls'
     host.style.cssText = 'position:fixed;inset:40px auto auto 40px;width:620px;padding:24px;background:var(--surface-panel,#202329);z-index:10000'
     document.body.append(host)
     const connection = new DinksterConnection({ id: 'native', baseUrl: '', clientId: 'human' })
-    render(() => AgentPermissionsPanel({ connection, backendLabel: 'Local (authentication off)' }), host)
+    render(() => AppProductStringsProvider({ get children() {
+      return AgentPermissionsPanel({ connection, backendLabel: 'Local (authentication off)' })
+    } }), host)
   }, {
     renderModule: new URL(renderModule!, page.url()).href,
     clientModule: `/@fs${new URL('../../client/src/dinkster-connection.ts', import.meta.url).pathname}`,

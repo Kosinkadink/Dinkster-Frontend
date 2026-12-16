@@ -3024,7 +3024,7 @@ test('huge COMBO lists render a capped window with paging rows and still commit 
   await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.huge!.values.choice).toBe('option-990')
 })
 
-test('a click on a wired row whose value is known only after a run explains it, and opens no field', async ({ page }) => {
+test('a click on a wired row whose value is known only after a run explains it, and opens no field', async ({ page }, testInfo) => {
   await page.evaluate(async () => {
     window.__dinksterTest!.app.registerSchemas([
       {
@@ -3060,6 +3060,7 @@ test('a click on a wired row whose value is known only after a run explains it, 
   await expect(note).toContainText("The wire's value is not known yet.")
   await expect(note).toContainText('Stored 12, used again when the wire is removed.')
   await expect(page.locator('.widget-in-row-field')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('wired-unknown-note-dark.png') })
   await page.keyboard.press('Escape')
   await expect(note).toHaveCount(0)
   expect((await activeDoc(page)).graphs.g0!.nodes.soften!.values.radius).toBe(12)

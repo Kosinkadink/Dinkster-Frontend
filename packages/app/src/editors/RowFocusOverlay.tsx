@@ -1,5 +1,5 @@
-import { createEffect, createMemo, createSignal, type JSX } from 'solid-js'
-import { CanvasRowFocus, CanvasSidePart } from '@dinkster/ui'
+import { createEffect, createMemo, createSignal, Match, Switch } from 'solid-js'
+import { CanvasColorArriving, CanvasRowAbsence, CanvasRowFocus, CanvasSidePart, canvasSideText } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas, type RowBox } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
 
@@ -16,6 +16,28 @@ export interface RowRepresentation {
   readonly note?: string
 }
 
+/** Renderer callbacks retain facts; the overlay creates their controls. */
+export type RowFocusNote =
+  | { readonly kind: 'color'; readonly arriving: string; readonly used: string }
+  | { readonly kind: 'absence'; readonly state: 'nothing' | 'unknown'; readonly stored: string }
+  | { readonly kind: 'value'; readonly value: string; readonly stored: string }
+
+function RowNote(props: { note: RowFocusNote }) {
+  const message = useAppMessage()
+  return <Switch>
+    <Match when={props.note.kind === 'color' && props.note}>{(note) =>
+      <CanvasColorArriving arriving={note().arriving} used={note().used} />
+    }</Match>
+    <Match when={props.note.kind === 'absence' && props.note}>{(note) =>
+      <CanvasRowAbsence state={note().state} stored={note().stored} />
+    }</Match>
+    <Match when={props.note.kind === 'value' && props.note}>{(note) => <>
+      <p class="dinkster-canvas-side-result">{canvasSideText(message('fieldSide.wireBrings', { value: note().value }))}</p>
+      <p class="dinkster-canvas-side-result">{canvasSideText(message('product.fieldStored', { value: note().stored }))}</p>
+    </>}</Match>
+  </Switch>
+}
+
 /** A row the keyboard is on while nothing is open. */
 interface RowFocusDetails extends RowBox {
   readonly tabId: string
@@ -29,7 +51,7 @@ interface RowFocusDetails extends RowBox {
   readonly keptValue?: string
   readonly help?: string
   readonly representation?: RowRepresentation
-  readonly arriving?: JSX.Element
+  readonly arriving?: RowFocusNote | undefined
   readonly sideFullWidth?: boolean
   readonly unboundedValue?: boolean
   readonly cancellation?: string
@@ -39,7 +61,7 @@ interface RowFocusDetails extends RowBox {
    * brings. The row then shows them in a neutral side part with no outline
    * and no field, in place of its default and help.
    */
-  readonly note?: JSX.Element
+  readonly note?: RowFocusNote
 }
 
 export type RowFocusState = RowFocusDetails & (
@@ -88,7 +110,7 @@ export function RowFocusOverlay(props: {
       } })}
       messages={<>
         {props.focus.cancellation === undefined ? null : <p class="dinkster-canvas-side-note">{props.focus.cancellation}</p>}
-        {props.focus.note ?? props.focus.arriving}
+        {props.focus.note === undefined && props.focus.arriving === undefined ? null : <RowNote note={(props.focus.note ?? props.focus.arriving)!} />}
       </>}
     />
   )
