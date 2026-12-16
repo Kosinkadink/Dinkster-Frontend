@@ -1,5 +1,5 @@
-import { CollabHttpConnection, encodePresence } from '@dinkster/client'
-import { connectSharedSession, coreCommandRegistry, type SharedDocumentSession } from '@dinkster/core'
+import { CollabHttpConnection, DinksterConnection, encodePresence } from '@dinkster/client'
+import { asConnectionId, connectSharedSession, coreCommandRegistry, type SharedDocumentSession } from '@dinkster/core'
 import type { Page } from '@playwright/test'
 import { expect, test } from '../visual.js'
 
@@ -22,7 +22,9 @@ test('two browsers and a live agent edit one shared workflow', async ({ browser 
   const contexts = await Promise.all([browser.newContext(), browser.newContext()])
   const [owner, peer] = await Promise.all(contexts.map((context) => context.newPage()))
   let agent: SharedDocumentSession | undefined
+  let impostor: SharedDocumentSession | undefined
   let ownerTabId: string | undefined
+  const identity = new DinksterConnection({ id: asConnectionId('native'), baseUrl: BACKEND, clientId: 'live-spec' }).api.identity
   try {
     await Promise.all([owner!.goto('/'), peer!.goto('/')])
     await Promise.all([sharedApp(owner!), sharedApp(peer!)])
@@ -71,7 +73,38 @@ test('two browsers and a live agent edit one shared workflow', async ({ browser 
     expect(await peer!.evaluate((id) => window.__dinksterTest!.app.renameTab(id, 'Renamed by a peer'), peerTabId)).toBeUndefined()
     await expect.poll(() => owner!.evaluate(() => window.__dinksterTest!.app.activeTab()!.title)).toBe('Renamed by a peer')
     await expect.poll(() => agent!.title.get()).toBe('Renamed by a peer')
+
+    // The agent is its own principal: it cannot write through the browser user's actor.
+    const ownerActor = await owner!.evaluate((id) => (window.__dinksterTest!.app as unknown as {
+      collabFor(tabId: string): { session: { actorId: string } } | undefined
+    }).collabFor(id)?.session.actorId, ownerTabId)
+    expect(ownerActor).toBeTruthy()
+    impostor = await connectSharedSession(
+      new CollabHttpConnection({ baseUrl: BACKEND, sessionId, actorId: ownerActor!, actorKind: 'agent' }),
+      coreCommandRegistry(), { actorId: ownerActor! })
+    await expect.poll(() => impostor!.doc.graphs[graphId]?.nodes[nodeId] !== undefined).toBe(true)
+    expect(impostor.dispatch({ command: 'node.setTitle', params: { graphId, nodeId, title: 'Written as the owner' } }).ok).toBe(true)
+    await expect.poll(() => impostor!.status.get()).toBe('error')
+    await expect.poll(() => nodeTitle(owner!, nodeId)).toBe('Named in a browser')
+
+    // Switching Edit documents off for the agent stops the agent and not the people.
+    await owner!.evaluate(() => (window.__dinksterTest!.app as unknown as {
+      openSettings(request: { category: string; id: string }): void
+    }).openSettings({ category: 'engine', id: '' }))
+    const editSwitch = owner!.getByRole('checkbox', { name: 'Edit documents for Built-in agent', exact: true })
+    await expect(editSwitch).toBeChecked()
+    await editSwitch.click()
+    await expect(editSwitch).not.toBeChecked()
+    await expect.poll(async () => (await identity.principals()).find((row) => row.principalId === 'agent:local')?.categories['edit']).toBe(false)
+    expect(agent.dispatch({ command: 'node.setTitle', params: { graphId, nodeId, title: 'Named by the agent' } }).ok).toBe(true)
+    await expect.poll(() => agent!.status.get()).toBe('error')
+    await peer!.evaluate(({ graphId, nodeId }) => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+      command: 'node.setTitle', params: { graphId, nodeId, title: 'Named by a peer' },
+    }), { graphId, nodeId })
+    await expect.poll(() => nodeTitle(owner!, nodeId)).toBe('Named by a peer')
   } finally {
+    await identity.permissions('agent:local', { edit: true }).catch(() => undefined)
+    impostor?.close()
     agent?.close()
     if (ownerTabId !== undefined) {
       await owner!.evaluate((id) => (window.__dinksterTest!.app as unknown as {

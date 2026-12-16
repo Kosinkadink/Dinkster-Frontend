@@ -91,6 +91,7 @@ const NATIVE_STARTUP_SPECS = [
   "startup-discovery.spec.ts",
   "project-last-workflow.spec.ts",
   "collab-agent-live.spec.ts",
+  "delegated-agents-live.spec.ts",
 ];
 
 export default defineConfig({
