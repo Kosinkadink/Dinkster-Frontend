@@ -33,7 +33,6 @@ const positionOf = (doc: WorkflowDocument, graphId: string, nodeId: string): Vec
 
 const endpointWithoutNode = (endpoint: PortRef): Omit<PortRef, 'node'> => ({
   port: endpoint.port,
-  ...(endpoint.members !== undefined ? { members: endpoint.members } : {}),
 })
 
 export function demoEditSource(doc: WorkflowDocument, opts: DemoEditOptions = {}): DemoEditSource {
