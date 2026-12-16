@@ -282,7 +282,7 @@ describe('Assets dock body', () => {
       id: asConnectionId('native'), baseUrl: 'http://native', clientId: 'test',
       fetchFn: async (url) => {
         const request = new URL(url); requests.push(request)
-        if (request.pathname === '/api/mounts') return new Response(JSON.stringify({ mounts, outputMount: 'output', activeOutputMount: 'output' }))
+        if (request.pathname === '/api/mounts') return new Response(JSON.stringify({ mounts, outputMount: 'output', activeOutputMount: 'output', mountChangesAllowed: true }))
         const page = request.searchParams.get('cursor') === 'last' ? { entries: [entry('last.bin')], total: 121 }
           : request.searchParams.has('cursor') ? { entries: Array.from({ length: 60 }, (_, index) => entry(`middle-${index}.bin`)), cursor: 'last', total: 121 }
           : request.pathname.includes('/output/') ? { entries: [entry('direct.bin')], total: 1,
@@ -416,7 +416,7 @@ describe('Assets dock body', () => {
     const connection = new DinksterConnection({
       id: asConnectionId('native'), baseUrl: 'http://native', clientId: 'test',
       fetchFn: async (url) => new Response(JSON.stringify(String(url).endsWith('/api/mounts')
-        ? { mounts: [{ id: 'inputs', mode: 'read', state: 'ready', entryCount: 1 }], outputMount: null, activeOutputMount: null }
+        ? { mounts: [{ id: 'inputs', mode: 'read', state: 'ready', entryCount: 1 }], outputMount: null, activeOutputMount: null, mountChangesAllowed: true }
         : { entries: [] })),
     })
     const root = document.createElement('div'); document.body.append(root)

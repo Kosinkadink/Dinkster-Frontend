@@ -6,7 +6,7 @@ import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 const INT = { kind: 'concrete', types: ['INT'] }
 const kept = (wire: number): DinksterNodesPayload => ({
-  schemaVersion: wire,
+  dinkster: { version: 'test', schemaWire: wire },
   epoch: 7,
   nodes: {
     'std.math.add_ints': {

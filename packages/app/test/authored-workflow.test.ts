@@ -371,7 +371,7 @@ describe('authored workflows on a native backend', () => {
     const backend = app.backends.get()[0]!
     const type = 'dinkster.text.string_length'
     backend.registry.set(buildDinksterRegistry(backend.id, {
-      schemaVersion: 2,
+      dinkster: { version: 'test', schemaWire: 2 },
       nodes: { [type]: {
         schemaVersion: 2, nodeType: type, displayName: 'Text Length',
         body: [
@@ -441,7 +441,7 @@ describe('authored workflows on a native backend', () => {
   it('resolves promoted instance assets without replacing sibling overrides or definition defaults', async () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, {
-      schemaVersion: 2,
+      dinkster: { version: 'test', schemaWire: 2 },
       nodes: { ModelFile: { outputNode: true, body: [
         { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] }, required: true,
           widget: { type: 'ASSET', accept: [] } },
@@ -488,7 +488,7 @@ describe('authored workflows on a native backend', () => {
   it.each(['accepted', 'refused', 'closed', 'replaced'])('awaits asset autoresolution before provenance and one leftover-file toast: %s', async (completion) => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, {
-      schemaVersion: 2,
+      dinkster: { version: 'test', schemaWire: 2 },
       nodes: { AssetLoader: { body: [
         { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] }, widget: { type: 'ASSET', accept: [] } },
       ] } },

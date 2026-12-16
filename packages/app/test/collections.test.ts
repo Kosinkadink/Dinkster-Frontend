@@ -15,7 +15,6 @@ import { historySource, packsSource, readCollectionViewMode, safeLocalStorage, t
 (globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
 const nodesPayload: DinksterNodesPayload = {
-  schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
   dinkster: { version: '0.9.0', schemaWire: 2 },
   packs: {
     core: { displayName: 'Dinkster Core', version: '1.2.0' },

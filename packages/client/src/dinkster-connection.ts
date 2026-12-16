@@ -935,11 +935,10 @@ export class DinksterConnection {
       if (this.localUpload.hasCapability)
         return this.fetchSchemasPass(generation, signal, pairingAttempts, true);
     }
-    // Wire version rides the dinkster header (schemaWire) on current backends;
-    // top-level schemaVersion is the API surface version there. Older shapes
-    // carry the wire version top-level. Same resolution as parseDinksterNodes.
-    const wireVersion =
-      serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion;
+    // Wire version rides the dinkster header (schemaWire); top-level
+    // schemaVersion is the API surface version. Same resolution as
+    // parseDinksterNodes.
+    const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire;
     if (wireVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
       throw new SchemaVersionMismatchError(
         header?.schemaWire ?? wireVersion,
@@ -1556,7 +1555,7 @@ export class DinksterConnection {
   async fetchHistoryJob(
     run: HistoryRunRecord,
   ): Promise<DinksterJobRecord | undefined> {
-    const jobRef = run.jobRef ?? run.runId;
+    const jobRef = run.jobRef;
     const res = await this.executionRequest(
       "inspect",
       this.api.execution.jobByRef(jobRef),
@@ -3083,12 +3082,7 @@ export class DinksterConnection {
       restartRequired?: unknown;
       pendingRemovals?: unknown;
     };
-    // Compatibility: a response without the field (older backend) decodes
-    // as false - read-only; a present non-boolean is a protocol error.
-    if (
-      payload.mountChangesAllowed !== undefined &&
-      typeof payload.mountChangesAllowed !== "boolean"
-    ) {
+    if (typeof payload.mountChangesAllowed !== "boolean") {
       throw new Error("GET /api/mounts: malformed mountChangesAllowed");
     }
     const rows = payload.mounts;
@@ -3177,10 +3171,7 @@ export class DinksterConnection {
       ...(typeof payload.revision === "string"
         ? { revision: payload.revision }
         : {}),
-      mountChangesAllowed:
-        payload.mountChangesAllowed === undefined
-          ? false
-          : payload.mountChangesAllowed,
+      mountChangesAllowed: payload.mountChangesAllowed,
       ...(typeof payload.importMount === "string"
         ? { importMount: payload.importMount }
         : {}),

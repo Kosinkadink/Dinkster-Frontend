@@ -378,7 +378,7 @@ const planSeedFlatten = (app: AppState, tab: Tab) =>
 
 const INT = { kind: "concrete", types: ["INT"] };
 const nodesPayload: DinksterNodesPayload = {
-  schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+  dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
   nodes: {
     "std.math.add_ints": {
       nodeType: "std.math.add_ints",

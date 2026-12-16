@@ -102,7 +102,6 @@ describe('TemplatesPage', () => {
     backend.templatesEnabled.set(true)
     app.settings.register({ id: 'templates.registryUrl', name: 'Registry', type: 'string', defaultValue: 'https://registry.example' })
     backend.registry.set(buildDinksterRegistry(backend.id, {
-      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
       dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
       nodes: {},
       packs: {
@@ -252,7 +251,6 @@ describe('TemplatesPage', () => {
       return () => {}
     })
     backend.registry.set(buildDinksterRegistry(backend.id, {
-      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
       dinkster: { version: 'test', schemaWire: 2 },
       nodes: {},
       packs: { native: { displayName: 'Native pack', assets: [

@@ -103,7 +103,7 @@ const fixture: { schemas: (DinksterWireSchema & { nodeType: string; replacements
 ] }
 
 const decoded = parseDinksterNodes({
-  schemaVersion: 2,
+  dinkster: { version: 'test', schemaWire: 2 },
   nodes: Object.fromEntries(fixture.schemas.map((schema) => [schema.nodeType, schema])),
 })
 expect(decoded.diagnostics).toEqual([])
@@ -192,7 +192,7 @@ describe('wire-28 dynamic replacement targets', () => {
     const migration: ReplacementRule = { from: type, migration: { historicalInputs: ['operation', 'oldSize'] }, cases: [{
       to: type, slotVariants: { operation: 'replace', size: 'last' },
     }] }
-    const schema = parseDinksterNodes({ schemaVersion: 2, nodes: { [type]: {
+    const schema = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: { [type]: {
       schemaVersion: 2, nodeType: type, displayName: 'Edit', category: 'fixture',
       body: [
         { kind: 'choice', id: 'operation', default: 'insert', options: [{ key: 'insert', rows: [] }, { key: 'replace', rows: [] }] },
@@ -220,7 +220,7 @@ describe('wire-28 dynamic replacement targets', () => {
       to: type, slotVariants: { operation: 'drop' },
       outputs: { 'operation.dropped': 'operation.dropped', 'operation.indexes': 'old.indexes' },
     }] }
-    const schema = parseDinksterNodes({ schemaVersion: 2, nodes: { [type]: {
+    const schema = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: { [type]: {
       schemaVersion: 2, nodeType: type, displayName: 'Conditional output', category: 'fixture',
       body: [{ kind: 'choice', id: 'operation', default: 'drop', options: [{ key: 'drop', rows: [
         { ...result, id: 'dropped' }, { ...result, id: 'indexes' },
@@ -302,7 +302,7 @@ describe('wire-28 dynamic replacement targets', () => {
         { key: 'list', rows: [{ ...result, type: { kind: 'list', element: concrete('comfy.IMAGE') } }] },
       ],
     }
-    const catalog = parseDinksterNodes({ schemaVersion: 2, nodes: {
+    const catalog = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
       [wire.nodeType]: { ...wire, body: [
         { kind: 'choice', id: 'shape', required: true, options: [
           { key: 'one', rows: [] },
@@ -356,7 +356,7 @@ describe('wire-28 dynamic replacement targets', () => {
 
   it('preserves downstream wires when an output moves under a selected choice', () => {
     const wire = fixture.schemas.find((schema) => schema.nodeType === 'fixture.dynamic-modern')!
-    const choiceCatalog = parseDinksterNodes({ schemaVersion: 2, nodes: {
+    const choiceCatalog = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
       [wire.nodeType]: { ...wire, body: [
         { kind: 'choice', id: 'load_as', required: true, default: 'list', options: [
           { key: 'list', rows: [result] },
@@ -570,7 +570,7 @@ describe('wire-28 dynamic replacement targets', () => {
 
   it('declares a shared choice key that an option not chosen leaves out of its only list', () => {
     // Save Video's shape: webm offers only auto and av1 of the shared codec.
-    const { schemas } = parseDinksterNodes({ schemaVersion: 2, nodes: { 'fixture.save-video': {
+    const { schemas } = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: { 'fixture.save-video': {
       schemaVersion: 2, nodeType: 'fixture.save-video', displayName: 'Save Video', category: 'fixture',
       body: [{ kind: 'choice', id: 'format', options: [
         { key: 'mp4', rows: [{ kind: 'use', id: 'codec' }] },

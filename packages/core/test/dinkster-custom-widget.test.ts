@@ -3,7 +3,7 @@ import { inputsOf } from '../src/schema/model.js'
 import { DINKSTER_SCHEMA_WIRE_VERSION, parseDinksterNodes } from '../src/schema/dinkster-wire.js'
 
 const catalog = (widget: unknown) => ({
-  schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+  dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
   nodes: {
     'pack.custom': {
       schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
