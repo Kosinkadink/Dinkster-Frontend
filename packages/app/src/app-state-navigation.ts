@@ -1,5 +1,5 @@
 import type { PaletteEntry } from "./NodePalette.js"
-import { asNodeId, canonicalJson, effectiveWidgetDefault, type HistorySnapshotRecord, type PatchOp, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, isIntegerWidgetValue, inputsOf, numericStepConstraints, randomNumericValue, stepNumericValue, type StoredNumberFix, subgraphDefIdOf, type CommandInvocation, type ConnectionId, type ControllerInputProvenance, type ControllerInputSource, type ControllerNodeInputSource, type ControllerMode, type Diagnostic, type DiagnosticAnchor, type ExecutionRef, type JsonObject, type Json, type NodeData, type NodeId, type NodeSchema, type GraphDef, type Signal, type WorkflowDocument, type WidgetSpec, type Vec2, type CompileArtifact } from "@dinkster/core"
+import { asNodeId, canonicalJson, effectiveWidgetDefault, type HistorySnapshotRecord, type PatchOp, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, isIntegerWidgetValue, inputsOf, numericStepConstraints, randomNumericValue, stepNumericValue, type StoredNumberFix, subgraphDefIdOf, type CommandInvocation, type ConnectionId, type ControllerInputProvenance, type ControllerInputSource, type ControllerNodeInputSource, type ControllerMode, type Diagnostic, type DiagnosticAnchor, type ExecutionRef, type JsonObject, type Json, type NodeData, type NodeId, type NodeSchema, type GraphDef, type Signal, type WorkflowDocument, type WidgetSpec, type Vec2, type CompileArtifact, widgetValueOf } from "@dinkster/core"
 import type { ExecutionState, SchemaRegistry } from "@dinkster/client"
 import type { Viewport } from "@dinkster/canvas"
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
@@ -449,7 +449,7 @@ export function controllerAdvancementPlan(
       const current = state.current;
       if (
         typeof current !== "number" &&
-        (input.widget.widgetType !== "INT" || !isIntegerWidgetValue(current))
+        (widgetValueOf(input.widget) !== "integer" || !isIntegerWidgetValue(current))
       )
         continue;
       const constraints = numericStepConstraints(input.widget);

@@ -65,15 +65,15 @@ describe('widgetCommitError', () => {
   })
 
   it('parses safe and unsafe integer text without precision loss', () => {
-    expect(parseNumericCommit('42', 'INT')).toEqual({ ok: true, value: 42 })
-    expect(parseNumericCommit('18446744073709551615', 'INT')).toEqual({ ok: true, value: '18446744073709551615' })
-    expect(parseNumericCommit('-9223372036854775808', 'INT')).toEqual({ ok: true, value: '-9223372036854775808' })
-    expect(parseNumericCommit('18446744073709551616', 'INT')).toEqual({
+    expect(parseNumericCommit('42', 'integer')).toEqual({ ok: true, value: 42 })
+    expect(parseNumericCommit('18446744073709551615', 'integer')).toEqual({ ok: true, value: '18446744073709551615' })
+    expect(parseNumericCommit('-9223372036854775808', 'integer')).toEqual({ ok: true, value: '-9223372036854775808' })
+    expect(parseNumericCommit('18446744073709551616', 'integer')).toEqual({
       ok: false,
       error: 'Enter a whole number.',
     })
     for (const raw of ['', '01', '-0', '1e3', '1.5']) {
-      expect(parseNumericCommit(raw, 'INT')).toEqual({
+      expect(parseNumericCommit(raw, 'integer')).toEqual({
         ok: false,
         error: 'Enter a whole number.',
       })
@@ -82,21 +82,21 @@ describe('widgetCommitError', () => {
 
   it('keeps typed decimals independently of step and applies the commit precision', () => {
     expect(resolveTypedNumber('0.405', spec('FLOAT', { step: 0.1 }), 0.7)).toMatchObject({ kind: 'store', value: 0.405 })
-    expect(parseNumericCommit('0.1234569', 'FLOAT')).toEqual({ ok: true, value: 0.123457 })
-    expect(parseNumericCommit('0.123456789', 'FLOAT', 9)).toEqual({ ok: true, value: 0.123456789 })
-    expect(parseNumericCommit('1.2346', 'FLOAT', 3)).toEqual({ ok: true, value: 1.235 })
-    expect(parseNumericCommit('1.2346', 'FLOAT', 0)).toEqual({ ok: true, value: 1 })
+    expect(parseNumericCommit('0.1234569', 'decimal')).toEqual({ ok: true, value: 0.123457 })
+    expect(parseNumericCommit('0.123456789', 'decimal', 9)).toEqual({ ok: true, value: 0.123456789 })
+    expect(parseNumericCommit('1.2346', 'decimal', 3)).toEqual({ ok: true, value: 1.235 })
+    expect(parseNumericCommit('1.2346', 'decimal', 0)).toEqual({ ok: true, value: 1 })
     for (const [typed, value] of [['10.49', 10], ['10.5', 11], ['-10.5', -10], ['-10.51', -11]] as const) {
-      expect(parseNumericCommit(typed, 'FLOAT', 0)).toEqual({ ok: true, value })
+      expect(parseNumericCommit(typed, 'decimal', 0)).toEqual({ ok: true, value })
     }
-    expect(parseNumericCommit('10.54', 'FLOAT', 1)).toEqual({ ok: true, value: 10.5 })
+    expect(parseNumericCommit('10.54', 'decimal', 1)).toEqual({ ok: true, value: 10.5 })
   })
 
   it('moves typed values to the nearest declared multiple', () => {
     expect(resolveTypedNumber('1.24', spec('FLOAT', { multiple: 0.25 }), 0)).toMatchObject({ kind: 'store', value: 1.25 })
-    expect(parseNumericCommit('1.375', 'FLOAT', 6, 0.25)).toEqual({ ok: true, value: 1.5 })
-    expect(parseNumericCommit('-1.375', 'FLOAT', 6, 0.25)).toEqual({ ok: true, value: -1.25 })
-    expect(parseNumericCommit('123456789012345.6', 'FLOAT', 6, 0.1)).toEqual({ ok: true, value: 123456789012345.6 })
+    expect(parseNumericCommit('1.375', 'decimal', 6, 0.25)).toEqual({ ok: true, value: 1.5 })
+    expect(parseNumericCommit('-1.375', 'decimal', 6, 0.25)).toEqual({ ok: true, value: -1.25 })
+    expect(parseNumericCommit('123456789012345.6', 'decimal', 6, 0.1)).toEqual({ ok: true, value: 123456789012345.6 })
   })
 
   it('blocks shape-invalid values instead of letting them fall through to node.setValue', () => {
