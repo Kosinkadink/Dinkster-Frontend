@@ -2274,13 +2274,13 @@ export function CanvasHost(props: {
     const entries: PaletteEntry[] = [
       {
         type: "__dinkster.reroute",
-        name: "Reroute",
-        category: "utility",
+        name: message("canvas.hover.reroute"),
+        category: message("palette.category.utility"),
         kind: "utility",
         acceptsAnyType: true,
         givesAnyType: true,
         fields: [
-          { text: "Reroute", weight: 3 },
+          { text: message("canvas.hover.reroute"), weight: 3 },
           { text: "utility junction dot", weight: 1 },
         ],
       },
@@ -2289,7 +2289,7 @@ export function CanvasHost(props: {
       entries.push({
         type: kind.id,
         name: kind.title,
-        category: "Notes",
+        category: message("palette.category.notes"),
         ...(kind.description !== undefined
           ? { description: kind.description }
           : {}),
@@ -2355,7 +2355,7 @@ export function CanvasHost(props: {
         entries.push({
           type: `#${def.id}`,
           name: def.name,
-          category: "subgraph",
+          category: message("palette.category.subgraph"),
           kind: "subgraph",
           ...(derived !== undefined ? { schema: derived } : {}),
           fields: [
@@ -2403,7 +2403,7 @@ export function CanvasHost(props: {
       entries.push({
         type: `blueprint:saved/${saved.record.id}`,
         name: saved.record.name,
-        category: "This project",
+        category: message("palette.category.thisProject"),
         kind: "blueprint",
         ...(schema !== undefined ? { schema } : {}),
         blueprint: {
@@ -3618,7 +3618,7 @@ export function CanvasHost(props: {
       const active = exposed.has(exposedKey(home));
       return {
         id: "core.widget.expose.toggle",
-        label: active ? "Remove from app view" : "Add to app view",
+        label: message(active ? "canvas.menu.removeFromAppView" : "canvas.menu.addToAppView"),
         checked: active,
         action: {
           kind: "command",
@@ -3643,7 +3643,7 @@ export function CanvasHost(props: {
       const active = exposed.has(exposedPreviewKey(home));
       return {
         id: "core.node.preview.expose.toggle",
-        label: active ? "Remove from app view" : "Add to app view",
+        label: message(active ? "canvas.menu.removeFromAppView" : "canvas.menu.addToAppView"),
         checked: active,
         action: {
           kind: "command",
@@ -4075,7 +4075,7 @@ export function CanvasHost(props: {
               ? [
                   {
                     id: "core.subgraph.extract",
-                    label: "Create subgraph",
+                    label: message("canvas.hover.toolbox.create"),
                     icon: "subgraph",
                     ...(props.app.keybindings.combo("subgraph.extract")
                       ? {
@@ -4095,7 +4095,7 @@ export function CanvasHost(props: {
               ? [
                   {
                     id: "core.repeat",
-                    label: "Repeat",
+                    label: message("canvas.hover.region.repeatTitle"),
                     icon: "repeat",
                     checked: targetSceneNode.node.region !== undefined,
                     action: {
@@ -4108,7 +4108,7 @@ export function CanvasHost(props: {
               : [
                   {
                     id: "core.repeatSelection",
-                    label: "Repeat",
+                    label: message("canvas.hover.region.repeatTitle"),
                     icon: "repeat",
                     action: {
                       kind: "host" as const,
@@ -4142,7 +4142,7 @@ export function CanvasHost(props: {
               ? [
                   {
                     id: "core.subgraph.flatten",
-                    label: "Flatten subgraph",
+                    label: message("canvas.hover.toolbox.flatten"),
                     icon: "ungroup",
                     ...(props.app.keybindings.combo("subgraph.flatten")
                       ? {
@@ -4164,7 +4164,7 @@ export function CanvasHost(props: {
               ? [
                   {
                     id: "core.subgraph.saveBlueprint",
-                    label: "Save as blueprint",
+                    label: message("canvas.menu.saveBlueprint"),
                     icon: "blueprint",
                     action: { kind: "host" as const, action: "saveBlueprint" },
                     disabled:
@@ -5541,7 +5541,7 @@ export function CanvasHost(props: {
               items: [
                 {
                   id: "core.boundary.remove",
-                  label: "Remove",
+                  label: message("canvas.menu.remove"),
                   icon: "trash-2",
                   disabled: isReadOnlyTab(tab),
                   action: {
@@ -5710,7 +5710,7 @@ export function CanvasHost(props: {
               items: [
                 ...slot.variants.map((variant) => ({
                   id: `core.slot.specialize.${variant.key}`,
-                  label: `Set up for ${variant.key.toLowerCase()}`,
+                  label: message("canvas.menu.setUpFor", { kind: variant.key.toLowerCase() }),
                   socketType: variant.type,
                   checked: slot.selected === variant.key,
                   action: {
@@ -5741,7 +5741,7 @@ export function CanvasHost(props: {
               items: [
                 {
                   id: "core.member.remove",
-                  label: "Remove",
+                  label: message("canvas.menu.remove"),
                   action: {
                     kind: "host",
                     action: "removeMember",
@@ -5771,7 +5771,7 @@ export function CanvasHost(props: {
               items: [
                 {
                   id: "core.member.moveUp",
-                  label: "Move up",
+                  label: message("canvas.menu.moveUp"),
                   disabled: member.index === 0,
                   action: {
                     kind: "command" as const,
@@ -5780,7 +5780,7 @@ export function CanvasHost(props: {
                 },
                 {
                   id: "core.member.moveDown",
-                  label: "Move down",
+                  label: message("canvas.menu.moveDown"),
                   disabled: member.index === member.count - 1,
                   action: {
                     kind: "command" as const,
@@ -10571,7 +10571,7 @@ export function CanvasHost(props: {
           return [
             {
               id: `${node.id}:${row.valueKey}`,
-              label: `${node.layout.title}, ${row.name ?? row.label}`,
+              label: message("canvas.a11y.widget", { node: node.layout.title, row: row.name ?? row.label }),
               target: {
                 kind: "widget",
                 hit: { node, row },
@@ -10634,7 +10634,7 @@ export function CanvasHost(props: {
                 : [
                     {
                       id: `exposure:${node.id}:${row.inputId}`,
-                      label: `${node.layout.title}, ${row.name ?? row.label}: ${item.label}`,
+                      label: message("canvas.a11y.widgetAction", { node: node.layout.title, row: row.name ?? row.label, action: item.label }),
                       pressed: item.checked === true,
                       disabled: item.disabled === true,
                       activate: () => {
@@ -10694,7 +10694,7 @@ export function CanvasHost(props: {
               : [
                   {
                     id: `preview-exposure:${node.id}`,
-                    label: `${node.layout.title}, preview: ${item.label}`,
+                    label: message("canvas.a11y.previewAction", { node: node.layout.title, action: item.label }),
                     pressed: item.checked === true,
                     disabled: item.disabled === true,
                     activate: () => {
@@ -10729,13 +10729,13 @@ export function CanvasHost(props: {
               return [
                 {
                   id: `shape:${node.id}:${row.inputId}`,
-                  label: `${node.layout.title}: ${message(
+                  label: message("canvas.a11y.nodeAction", { node: node.layout.title, action: message(
                     row.spec.chain?.behavior === "keep_ratio"
                       ? "numberWidget.keepRatio"
                       : row.spec.chain?.behavior === "share_number"
                         ? "numberWidget.shareNumber"
                         : "numberWidget.keepShape",
-                  )}`,
+                  ) }),
                   pressed: row.shapeChain.closed,
                   disabled: disabled || frozen,
                   activate: () => {
@@ -10759,7 +10759,7 @@ export function CanvasHost(props: {
               return [
                 {
                   id: `button:${node.id}:${row.buttonId}`,
-                  label: `${node.layout.title}: ${row.label}`,
+                  label: message("canvas.a11y.nodeAction", { node: node.layout.title, action: row.label }),
                   disabled: !buttonAvailabilityOf(place).enabled,
                   focus: () => setRowFocus(buttonFocusAt(tab, node, row)),
                   activate: () => {
@@ -10826,7 +10826,7 @@ export function CanvasHost(props: {
                   ? [
                       {
                         id: "core.closeSubgraphFrame",
-                        glyph: "Close",
+                        glyph: message("common.close"),
                         icon: "panel-top-close" as const,
                         placement: "title" as const,
                         color: defaultTokens.colors.label,
@@ -10835,7 +10835,7 @@ export function CanvasHost(props: {
                   : []),
                 {
                   id: "core.repeat",
-                  glyph: "Repeat",
+                  glyph: message("canvas.hover.region.repeatTitle"),
                   icon: "repeat" as const,
                   placement: "title" as const,
                   color: defaultTokens.colors.label,
@@ -11307,9 +11307,9 @@ export function CanvasHost(props: {
               : undefined;
         const state =
           content?.state === "cached"
-            ? "from earlier"
+            ? message("canvas.preview.fromEarlier")
             : content?.state === "estimate"
-              ? "\u2248 before running"
+              ? message("canvas.preview.beforeRunning")
               : undefined;
         // Saving outputs use their declared fps; Preview keeps its non-run frame_rate.
         const rateInput =
@@ -11575,7 +11575,7 @@ export function CanvasHost(props: {
             toolboxButton({
               id: "core.toggleSubgraphFrame",
               icon: open ? "panel-top-close" : "panel-top-open",
-              label: open ? "Close" : "Open in place",
+              label: message(open ? "common.close" : "canvas.menu.openInPlace"),
             }),
           );
         }
@@ -11599,7 +11599,7 @@ export function CanvasHost(props: {
           toolboxButton({
             id: "core.repeatSelection",
             icon: "repeat",
-            label: "Repeat",
+            label: message("canvas.hover.region.repeatTitle"),
             disabled: !canExtractSubgraph(),
           }),
         );
@@ -14544,9 +14544,9 @@ export function CanvasHost(props: {
                       heading={{
                         state:
                           currentItem().media.state === "cached"
-                            ? "from earlier"
+                            ? message("canvas.preview.fromEarlier")
                             : currentItem().media.state === "estimate"
-                              ? "\u2248 before running"
+                              ? message("canvas.preview.beforeRunning")
                               : undefined,
                         count:
                           (currentItem().media.count ?? 0) > 1
@@ -14637,9 +14637,9 @@ export function CanvasHost(props: {
                 caption={item()!.value.caption}
                 state={
                   item()!.value.state === "cached"
-                    ? "from earlier"
+                    ? message("canvas.preview.fromEarlier")
                     : item()!.value.state === "estimate"
-                      ? "\u2248 before running"
+                      ? message("canvas.preview.beforeRunning")
                       : undefined
                 }
                 rect={projected()!}
@@ -16734,7 +16734,7 @@ export function CanvasHost(props: {
             })}
             testId="boundary-ancestor-dialog"
             intent="add"
-            consequence={`${promotion.description ?? message("boundaryPanel.promotion.description")} ${promotion.consequence ?? message("boundaryPanel.promotion.consequence")}`}
+            consequence={message("boundaryPanel.promotion.notice", { description: promotion.description ?? message("boundaryPanel.promotion.description"), consequence: promotion.consequence ?? message("boundaryPanel.promotion.consequence") })}
             items={promotion.definitions.map((definition) => ({
               name: definition.name,
               detail: message("boundaryPanel.usedIn", {

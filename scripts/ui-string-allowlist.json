@@ -1,7 +1,5 @@
 {
   "packages/app/src/app-state-workspace-events.ts": 1,
   "packages/app/src/app-state.ts": 1,
-  "packages/app/src/App.tsx": 1,
-  "packages/app/src/canvas-name-prompts.tsx": 1,
-  "packages/app/src/CanvasHost.tsx": 10
+  "packages/app/src/App.tsx": 1
 }
