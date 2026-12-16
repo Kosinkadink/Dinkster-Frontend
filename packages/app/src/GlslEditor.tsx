@@ -238,7 +238,7 @@ export function GlslEditor(props: {
               }}
             />
             <ProductScrollbar />
-            <small>{message('glsl.bytes', { count: new TextEncoder().encode(draft()).byteLength, limit: 65536 })}</small>
+            <small>{message('glsl.bytes', { count: String(new TextEncoder().encode(draft()).byteLength), limit: '65536' })}</small>
           </label>
           <main class="glsl-preview-panel">
             <div class="glsl-preview-toolbar">
