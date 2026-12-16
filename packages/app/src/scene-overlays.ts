@@ -651,10 +651,14 @@ export function selectedPreviewAssetForNode(
   )
 }
 
-/** First supported output representation satisfied by this node's effective values. */
+/**
+ * The media a preview output will hold before a run, else the first supported
+ * output representation satisfied by this node's effective values. A subgraph
+ * node has no schema of its own and reads only the media its body produces.
+ */
 export function representedPreviewAssetForNode(
   node: Scene['nodes'][number],
-  schema: NodeSchema,
+  schema: NodeSchema | undefined,
   previewRendererFor: WidgetRegistry['previewRendererFor'],
   mediaOutputs?: ReadonlyMap<string, MediaBeforeRun>,
   values: Readonly<Record<string, Json>> = node.node.values,
@@ -670,7 +674,7 @@ export function representedPreviewAssetForNode(
       if (selected !== undefined) return { ...selected, edits: media.edits, outputId: output.address.port }
     }
   }
-  for (const output of outputsOf(schema)) {
+  for (const output of schema === undefined ? [] : outputsOf(schema)) {
     const represents = output.represents
     if (!supportsOutputRepresentation(represents)) continue
     if (represents.applies !== undefined && !Object.entries(represents.applies).every(([comboId, values]) => {
@@ -1464,7 +1468,7 @@ export function deriveSceneOverlays(args: {
           : display?.stale === true ? null : display?.value ?? null]
       })),
     }
-    const representedAsset = schema !== undefined && !args.frozen && mirrorsOn
+    const representedAsset = (schema !== undefined || n.isSubgraph) && !args.frozen && mirrorsOn
       ? representedPreviewAssetForNode(n, schema, args.previewRendererFor, media.outputs, previewValues) ?? (anyKindInput === undefined || walker === undefined
         ? undefined
         : chosenUpstreamAsset(walker, { ...target, inputId: anyKindInput }, args.previewRendererFor, media))

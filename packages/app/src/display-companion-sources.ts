@@ -102,9 +102,11 @@ export function displayCompanionSources(input: DisplayCompanionInput, read?: (qu
       })
     : undefined
   const media = new Map<string, { outputs: Map<string, MediaBeforeRun>; input?: MediaBeforeRun }>()
-  if (input.mirrorPreviews === true) for (const node of Object.values(def.nodes)) {
-    const schema = resolveSchema(node.type)
-    if (schema === undefined || !hasPreviewSurface(schema)) continue
+  // Every node with a preview, a subgraph node included, shows the media it will hold in this use.
+  if (input.mirrorPreviews === true) for (const id of Object.keys(def.nodes)) {
+    const held = walker.nodeOf({ ...place, nodeId: id })
+    if (held === undefined || !hasPreviewSurface(held.schema)) continue
+    const { node, schema } = held
     const outputs = new Map<string, MediaBeforeRun>()
     for (const output of elabOutputsOf(elaborateInterface(schema, node))) {
       if (output.spec.preview !== true) continue
