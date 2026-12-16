@@ -1,7 +1,9 @@
+import Images from 'lucide-solid/icons/images'
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type MountSettings } from '@dinkster/client'
 import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams, type ReadonlySignal } from '@dinkster/core'
-import { createPageLoad, sharedPageRead, subscribeStoreKey, type PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
+import { createPageLoad, type PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Info from 'lucide-solid/icons/info'
@@ -22,7 +24,7 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { pageLoadFailure } from './request-failure.js'
 import { activeProjectId } from './projects.js'
 import { useSignal } from './solid-adapter.js'
-import { invalidateMountsStore } from './data-invalidation.js'
+import { dataRead, invalidateMountsStore, watchData } from './data-invalidation.js'
 import { engineMountSettingsRead } from './engine-reads.js'
 import { draggableMediaAsset, endAssetDrag, startAssetDrag, type AssetDrag } from './asset-browser/drag.js'
 import { ProductRetryButton } from '@dinkster/ui'
@@ -110,7 +112,7 @@ export function AssetsBody(props: {
       try {
         const hadMounts = untrack(() => discovery.value()) !== undefined
         const baseSettings = engineMountSettingsRead(connection)
-        await discovery.load(sharedPageRead(connection, JSON.stringify(['asset-mounts', principal]), async () => {
+        await discovery.load(dataRead(connection, 'asset-folders', [principal], async () => {
           try { return await baseSettings() }
           catch (reason) {
             throw pageLoadFailure(
@@ -119,10 +121,13 @@ export function AssetsBody(props: {
               message('request.access.assets'),
             )
           }
-        }, (answer) => {
-          scanning = answer.mounts.some((mount) => !mount.kind?.startsWith('model/')
-            && (mount.state === 'pending' || mount.state === 'scanning'))
-          return !scanning
+        }, {
+          live: false,
+          shared: (answer) => {
+            scanning = answer.mounts.some((mount) => !mount.kind?.startsWith('model/')
+              && (mount.state === 'pending' || mount.state === 'scanning'))
+            return !scanning
+          },
         }))
         if (!active || request !== generation) return
         if (scanning) {
@@ -136,11 +141,7 @@ export function AssetsBody(props: {
       if (event.kind === 'nodeOutput' || event.kind === 'completed') setRefreshTick((tick) => tick + 1)
     })
     const watchedMounts = engineMountSettingsRead(connection)
-    const unsubscribeMounts = subscribeStoreKey(
-      watchedMounts.retained.owner,
-      watchedMounts.retained.key,
-      () => { void discover() },
-    )
+    const unsubscribeMounts = watchData(watchedMounts, () => { void discover() })
     const unsubscribeLibrary = connection.onLibraryChanged((kinds) => {
       if (classifyLibraryChange(kinds) !== 'authority') setRefreshTick((tick) => tick + 1)
     })
@@ -286,4 +287,22 @@ export function AssetsBody(props: {
       />
     </Show>
   </div>
+}
+
+export function assetsPanel(context: {
+  message: (key: string) => string
+  component: PanelDescriptor['component']
+}): PanelDescriptor {
+  return {
+    id: 'assets',
+    get title() { return context.message('shell.panel.assets.title') },
+    icon: Images,
+    get description() { return context.message('shell.panel.assets.description') },
+    get ariaLabel() { return context.message('shell.panel.assets.title') },
+    placement: 'dock',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 15,
+    toggleTestId: 'assets-toggle',
+    component: context.component,
+  }
 }

@@ -2,11 +2,11 @@ import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from
 import Save from 'lucide-solid/icons/save'
 import LogIn from 'lucide-solid/icons/log-in'
 import type { AccountProjectChoices, AccountStatus, DinksterConnection, LibraryProject } from '@dinkster/client'
-import { createPageLoad, retainedPageRead, invalidatePageReads, ProductPageLoad, ProductButton, ProductDialog, ProductField, ProductInlineProblem, ProductPanel, ProductSelect } from '@dinkster/ui'
+import { createPageLoad, ProductPageLoad, ProductButton, ProductDialog, ProductField, ProductInlineProblem, ProductPanel, ProductSelect } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
-import { invalidateProjectsStore } from './data-invalidation.js'
+import { dataRead, dataChanged } from './data-invalidation.js'
 
 type AccountProjectConnection = Pick<DinksterConnection, 'getProject' | 'accountStatus' | 'accountProjects' | 'setProjectAccountLink' | 'principalGeneration'>
 
@@ -22,10 +22,10 @@ export function ProjectAccountLink(props: {
   const load = createMemo(() => {
     const connection = props.connection
     const id = props.projectId
-    const key = JSON.stringify(['project-account-link', principal()(), id])
+    const params = [principal()(), id]
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    const read = retainedPageRead(connection, key, async () => {
+    const read = dataRead(connection, 'project', ['account-link', ...params], async () => {
       try {
         const [project, status] = await Promise.all([connection.getProject(id, controller.signal), connection.accountStatus(controller.signal)])
         const choices = status.available && status.signedIn && status.signIn !== 'pending'
@@ -35,7 +35,7 @@ export function ProjectAccountLink(props: {
         controller.signal.throwIfAborted()
         return { project: refreshed, status, choices }
       } catch (cause) { throw pageLoadFailure(cause, message('request.projectsLoadFailed')) }
-    })
+    }, { live: false })
     return { connection, controller, read, page: createPageLoad<Awaited<ReturnType<typeof read>>>() }
   })
   const [project, setProject] = createSignal<LibraryProject>()
@@ -59,11 +59,12 @@ export function ProjectAccountLink(props: {
   createEffect(() => {
     const answer = load().page.value()
     if (!answer || untrack(saving)) return
-    const first = untrack(project) === undefined
+    const previous = untrack(project)
+    const unchanged = previous === undefined || untrack(selection) === (previous.accountProject?.id ?? '')
     setProject(answer.project)
     setStatus(answer.status)
     setChoices(answer.choices)
-    if (first) {
+    if (unchanged) {
       const link = answer.project.accountProject
       setSelection(link?.id ?? '')
     }
@@ -76,8 +77,7 @@ export function ProjectAccountLink(props: {
     const connection = props.connection
     setSaving(true)
     setError(false)
-    invalidateProjectsStore(connection, record.id)
-    invalidatePageReads(connection)
+    dataChanged(connection, 'project')
     try {
       const current = await connection.getProject(record.id, controller.signal)
       if (controller.signal.aborted) return
@@ -87,8 +87,7 @@ export function ProjectAccountLink(props: {
         throw new Error('Project changed')
       }
       const saved = await connection.setProjectAccountLink(record.id, accountProject, record.revision, controller.signal)
-      invalidateProjectsStore(connection, record.id)
-      invalidatePageReads(connection)
+      dataChanged(connection, 'projects', 'project')
       if (!controller.signal.aborted) props.onSaved(saved)
     } catch {
       if (!controller.signal.aborted) setError(true)

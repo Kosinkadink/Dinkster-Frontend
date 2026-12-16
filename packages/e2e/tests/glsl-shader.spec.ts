@@ -203,6 +203,7 @@ test('executes, previews, diagnoses, applies, reloads, undoes, and refuses inval
     nodeType: 'dinkster.image.glsl_shader',
     inputs: {
       fragment_shader: SHADER,
+      if_counts_differ: 'repeat the last',
       'images.image0': { $link: { node: 'source', output: 'IMAGE' } },
       'images.image1': { $link: { node: 'source', output: 'IMAGE' } },
       'floats.u_float0': 0.05,

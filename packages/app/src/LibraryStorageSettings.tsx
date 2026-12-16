@@ -14,8 +14,6 @@ import type {
 } from "@dinkster/client";
 import {
   createPageLoad,
-  retainedPageRead,
-  invalidatePageReads,
   seedStoreValue,
   PageLoadError,
   ProductByteSizeInput,
@@ -39,7 +37,7 @@ import {
   pageLoadFailure,
 } from "./request-failure.js";
 import { useSignal } from "./solid-adapter.js";
-import { invalidateModelSettingsStore } from "./data-invalidation.js";
+import { dataRead, dataChanged } from "./data-invalidation.js";
 import { engineModelSettingsRead, engineRead } from "./engine-reads.js";
 import CircleX from "lucide-solid/icons/circle-x";
 import Eraser from "lucide-solid/icons/eraser";
@@ -81,9 +79,10 @@ export function LibraryStorageSettings(props: {
     let storageRevision = storageRequest;
     const reading = engineModelSettingsRead(connection);
     const storage = engineRead(connection, "fetchLibraryStorage");
-    const readReading = retainedPageRead(
+    const readReading = dataRead(
       reading.retained.owner,
-      reading.retained.key,
+      "model-settings",
+      JSON.parse(reading.retained.key).slice(1),
       async () => {
         const request = readingRequest;
         try {
@@ -94,11 +93,15 @@ export function LibraryStorageSettings(props: {
           throw pageLoadFailure(cause, message("request.settingsLoadFailed"));
         }
       },
-      () => readingRevision === readingRequest && !readingBusy(),
+      {
+        live: false,
+        cacheable: () => readingRevision === readingRequest && !readingBusy(),
+      },
     );
-    const readStorage = retainedPageRead(
+    const readStorage = dataRead(
       connection,
-      storage.retained.key,
+      "library-storage",
+      [principal()()],
       async () => {
         const request = storageRequest;
         try {
@@ -113,7 +116,11 @@ export function LibraryStorageSettings(props: {
           );
         }
       },
-      () => storageRevision === storageRequest && !busy() && !clearing(),
+      {
+        live: false,
+        cacheable: () =>
+          storageRevision === storageRequest && !busy() && !clearing(),
+      },
     );
     return {
       readingPage,
@@ -143,7 +150,7 @@ export function LibraryStorageSettings(props: {
     onCleanup(() => {
       readingGeneration++;
     });
-    invalidateModelSettingsStore(answer.connection, { notify: false });
+    dataChanged(answer.connection, ["model-settings"], { notify: false });
     void answer.readingPage.load(answer.readReading);
     void answer.storagePage.load(answer.readStorage);
   });
@@ -185,7 +192,7 @@ export function LibraryStorageSettings(props: {
     const request = ++readingRequest;
     const active = () => generation === readingGeneration;
     const latest = () => active() && request === readingRequest;
-    invalidateModelSettingsStore(props.connection, { notify: false });
+    dataChanged(props.connection, ["model-settings"], { notify: false });
     setReadingBusy(true);
     setReadingError("");
     setModelSettings({
@@ -206,13 +213,14 @@ export function LibraryStorageSettings(props: {
           { ...saved.settings, readFoldersWhileRunning: enabled },
           saved.revision,
         );
+        dataChanged(connection, ["model-settings"], { notify: false });
         seedStoreValue(targetKey, next, { version: next.revision });
         if (active()) storedReading = next;
       } catch {
         if (!active()) return;
         if (latest())
           setReadingError(message("storageSettings.readingSaveFailed"));
-        invalidateModelSettingsStore(connection, { notify: false });
+        dataChanged(connection, ["model-settings"], { notify: false });
         try {
           const next = await engineModelSettingsRead(connection)();
           if (active()) storedReading = next;
@@ -269,7 +277,7 @@ export function LibraryStorageSettings(props: {
     const active = () => current && generation === readingGeneration;
     const latest = () => active() && request === storageRequest;
     const connection = props.connection;
-    invalidatePageReads(connection);
+    dataChanged(connection, "library-storage");
     setLimit(next);
     setBusy(true);
     setSaveError(undefined);
@@ -285,7 +293,7 @@ export function LibraryStorageSettings(props: {
             text: failureReason(cause) ?? message("request.failure"),
           });
       } finally {
-        invalidatePageReads(connection);
+        dataChanged(connection, "library-storage");
         if (latest()) {
           setLimit(storedLimit);
           setStatus((value) =>
@@ -308,7 +316,7 @@ export function LibraryStorageSettings(props: {
     setClearError("");
     let refreshAfterClear = false;
     const connection = props.connection;
-    invalidatePageReads(connection);
+    dataChanged(connection, "library-storage");
     try {
       const next = await connection.clearLibraryStorage();
       if (!active()) return;
@@ -326,7 +334,7 @@ export function LibraryStorageSettings(props: {
     } catch (cause) {
       if (active()) setClearError(failureMessage(cause));
     } finally {
-      invalidatePageReads(connection);
+      dataChanged(connection, "library-storage");
       if (active()) {
         setConfirmClear(false);
         setClearing(false);

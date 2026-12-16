@@ -106,10 +106,6 @@ export function AppPreviewSurface(props: {
     return `${Math.round(preview.width)} x ${Math.round(preview.height)}`
   }
   createEffect(() => {
-    props.surface.source?.key
-    setVideoFacts(undefined)
-  })
-  createEffect(() => {
     const preview = props.surface.preview
     if (preview?.kind === 'audio') props.onMediaDownload?.(preview.src === undefined ? undefined : preview.download)
     else if (preview?.kind === 'video' && !videoPlayer()) props.onMediaDownload?.(preview.download)

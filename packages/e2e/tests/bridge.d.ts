@@ -452,7 +452,7 @@ interface DinksterTestBridge {
         enabled?: () => boolean;
       }): () => void;
     };
-    pages: { open(id: string): void };
+    pages: { open(id: string, parameters?: unknown): void };
     searchRegistry: Pick<import("@dinkster/core").SearchRegistry, "register">;
     menuRegistry: import("@dinkster/core").MenuRegistry;
     flushPersistTabs(forceStage?: boolean): void;
@@ -469,6 +469,7 @@ interface DinksterTestBridge {
     enableWorkspaceAuthority(): Promise<void>;
     disableWorkspaceAuthority(keepLocalTabs: boolean): void;
     activeTab(): DinksterBridgeTab | undefined;
+    workflowCatalogPending(tab: DinksterBridgeTab): boolean;
     settleWorkflow(
       tab: DinksterBridgeTab,
     ): Promise<DinksterBridgeTab | undefined>;

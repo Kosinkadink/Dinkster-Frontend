@@ -1,7 +1,7 @@
 import { asPortId, buildRerouteIndex, companionSourcesOf, defaultValuesOf, inputsOf, occurrencesForView, parseAssetTypeId, parseTypedLiteralWire, portRefKey, type CompileArtifact, type ExecutionRef, type Json, type SchemaResolver, type WidgetParts, type WorkflowDocument } from '@dinkster/core'
 import { viewInstancePath, type AppState, type Backend, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
-import { validFile3dAsset as validAsset, file3dFormatFromBytes as formatFromBytes } from './file3d-preview.js'
+import { validFile3dAsset as validAsset, file3dFormatFromBytes as formatFromBytes, isGaussianPly } from './file3d-preview.js'
 import type { Model3dLoadOptions } from './model3d-viewer.js'
 
 /**
@@ -236,22 +236,7 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
     if (unspecified && !format) throw unavailable()
     const resources: Record<string, string> = Object.create(null)
     for (const [name, ref] of resourceRefs) resources[name] = (await assetUrl(object(ref))).url
-    const lines: string[] = []
-    if (unspecified && format === 'ply') {
-      const decoder = new TextDecoder()
-      for (let start = 0; start < primary.bytes.length;) {
-        const end = primary.bytes.indexOf(10, start)
-        if (end < 0) break
-        const line = decoder.decode(primary.bytes.subarray(start, end))
-        if (line.trim() === 'end_header') break
-        lines.push(line)
-        start = end + 1
-      }
-    }
-    const header = lines.join('\n')
-    const gaussian = /^property\s+float\s+f_dc_0\s*$/m.test(header)
-      && /^property\s+float\s+scale_0\s*$/m.test(header)
-      && /^property\s+float\s+rot_0\s*$/m.test(header)
+    const gaussian = unspecified && format === 'ply' && isGaussianPly(primary.bytes)
     const mime = format === 'gltf' ? 'model/gltf+json' : unspecified ? gaussian ? 'model/ply' : 'application/octet-stream' : String(model.mediaType ?? 'model/gltf-binary')
     const pointCloud = nodeSchema !== undefined && inputsOf(nodeSchema).some((input) =>
       input.id === rowOf('model_3d') && (input.type.kind === 'concrete' ? input.type.name === 'FILE_3D_POINT_CLOUD_ANY'

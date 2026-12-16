@@ -58,7 +58,7 @@ import { useAppMessage } from "./locale.js"
 import { showInactiveKindNotices, showUnusedPinNotices } from "./unused-pin-notices.js"
 import { useSignal } from "./solid-adapter.js"
 import { catalogNodeKey, runSearchAction } from "./universal-search.js"
-import { isNativeTextScopeTarget, shortcutSuppressed } from "./settings.js"
+import { isNativeTextScopeTarget, matchesCommandKey } from "./settings.js"
 import { bookmarkJumpMode, bookmarkJumpPlan, bookmarkMarkerWorldPoint, bookmarkSaveMode, bookmarkViewFromViewport, bookmarkViewportForView, createCameraAnimator, viewportCenteredOnNode, type BookmarkJumpPlan } from "./bookmark-camera.js"
 import { Icon } from "./Icon.js"
 import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from "./minimap.js"
@@ -15311,132 +15311,90 @@ export function CanvasHost(props: {
       await pasteSelection(anchor, connectInputs, pendingClipboardText());
     };
 
+    const cameraBookmark = (slot: number, save: boolean): void => {
+      const tab = activeTab();
+      if (!tab) return;
+      camera.cancel();
+      if (save) {
+        const path = viewInstancePath(tab);
+        if (path === undefined) return; // desynced navigation: abstain
+        const now = performance.now();
+        const saveMode = bookmarkSaveMode(
+          lastSavePress?.tab === tab ? lastSavePress : undefined,
+          slot,
+          now,
+        );
+        if (savePressTimer !== undefined) clearTimeout(savePressTimer);
+        if (saveMode === "delete") {
+          lastSavePress = undefined;
+          props.app.dispatchTo(tab, {
+            command: "view.clearBookmark",
+            params: { slot },
+          });
+          return;
+        }
+        const view = bookmarkViewFromViewport(renderer.getViewport(), {
+          width: canvasEl.clientWidth,
+          height: canvasEl.clientHeight,
+        });
+        if (!view) return;
+        lastSavePress = { tab, slot, at: now };
+        savePressTimer = setTimeout(() => {
+          lastSavePress = undefined;
+          savePressTimer = undefined;
+        }, 500);
+        props.app.dispatchTo(tab, {
+          command: "view.setBookmark",
+          params: {
+            slot,
+            graphStack: [...tab.graphStack.get()],
+            instancePath: [...path],
+            view,
+          },
+        });
+      } else {
+        const bm = tab.store.doc.view.bookmarks?.[String(slot)];
+        if (!bm) return;
+        const now = performance.now();
+        // Orphaned bookmarks (undefined plan) never target the current
+        // canvas, so the press-mode question collapses to instant/no-op.
+        const plan = bookmarkJumpPlan(
+          tab.store.doc,
+          {
+            graphStack: tab.graphStack.get(),
+            instancePath: viewInstancePath(tab),
+          },
+          bm,
+          { width: canvasEl.clientWidth, height: canvasEl.clientHeight },
+        );
+        const transitions = props.app.settings.get<boolean>(
+          "canvas.bookmarkTransitions",
+        );
+        const mode = bookmarkJumpMode(
+          lastJumpPress?.tab === tab ? lastJumpPress : undefined,
+          slot,
+          now,
+          (plan?.sameCanvas ?? false) && transitions,
+        );
+        lastJumpPress = { tab, slot, at: now };
+        if (plan) jumpToBookmark(tab, bm, plan, mode);
+      }
+    };
     const onKeyDown = (e: KeyboardEvent): void => {
-      // Only the focused split group's canvas responds to window-level
-      // canvas shortcuts; unfocused sibling editors stay passive.
-      if (!hostFocused()) return;
-      // Native text surfaces own Escape too; armed canvas placement must not
-      // consume or stop keys originating in selectable shell content.
-      if (isNativeTextScopeTarget(e.target)) return;
+      if (!hostFocused() || isNativeTextScopeTarget(e.target)) return;
       if (armedPlacement !== undefined && e.key === "Escape") {
         clearArmedPlacement();
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
       }
-      // The shell command dispatcher (App.tsx) registered its window
-      // listener first, so it runs before this one: a key it consumed as a
-      // registry command must never ALSO fire a canvas action.
-      if (e.defaultPrevented) return;
-      // Canvas shortcuts are suspended while typing in a field or while a
-      // modal/popover surface owns the keyboard; the shell's command
-      // dispatcher (App.tsx) shares the exact same guard.
-      if (shortcutSuppressed(e)) return;
-      const tab = activeTab();
-      if (!tab) return;
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "c") {
+      // The shell normally consumes registry commands first. Standalone
+      // canvas hosts use the same matcher, including suppression and repeat.
+      const commandId = props.app.keybindings.match(e);
+      if (commandId && matchesCommandKey(props.app, e, commandId)) {
         e.preventDefault();
-        void copySelection();
-        return;
+        props.app.commands.get(commandId)?.run();
       }
-      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "v") {
-        e.preventDefault();
-        void pasteFromClipboard();
-        return;
-      }
-      if (mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === "v") {
-        e.preventDefault();
-        void pasteFromClipboard(undefined, true);
-        return;
-      }
-      // Lens toggle: plain D (works on frozen tabs too - inspecting a past
-      // run's data is the lens's best use). Field focus already returned.
-      if (!mod && !e.altKey && e.key.toLowerCase() === "d") {
-        e.preventDefault();
-        props.app.toggleLens(tab.id, "data");
-        return;
-      }
-      // Camera bookmarks (RTS control groups): Shift+1..0 saves the current
-      // view into a numbered slot, plain 1..0 jumps back. e.code keeps digit
-      // detection keyboard-layout independent; Shift (not Ctrl) is the save
-      // chord because browsers reserve Ctrl+digit for their own tabs.
-      const digit = /^Digit(\d)$/.exec(e.code);
-      if (digit && !mod && !e.altKey) {
-        if (e.repeat) return;
-        camera.cancel();
-        const slot = digit[1] === "0" ? 10 : Number(digit[1]);
-        if (e.shiftKey) {
-          const path = viewInstancePath(tab);
-          if (path === undefined) return; // desynced navigation: abstain
-          e.preventDefault();
-          const now = performance.now();
-          const saveMode = bookmarkSaveMode(
-            lastSavePress?.tab === tab ? lastSavePress : undefined,
-            slot,
-            now,
-          );
-          if (savePressTimer !== undefined) clearTimeout(savePressTimer);
-          if (saveMode === "delete") {
-            lastSavePress = undefined;
-            props.app.dispatchTo(tab, {
-              command: "view.clearBookmark",
-              params: { slot },
-            });
-            return;
-          }
-          const view = bookmarkViewFromViewport(renderer.getViewport(), {
-            width: canvasEl.clientWidth,
-            height: canvasEl.clientHeight,
-          });
-          if (!view) return;
-          lastSavePress = { tab, slot, at: now };
-          savePressTimer = setTimeout(() => {
-            lastSavePress = undefined;
-            savePressTimer = undefined;
-          }, 500);
-          props.app.dispatchTo(tab, {
-            command: "view.setBookmark",
-            params: {
-              slot,
-              graphStack: [...tab.graphStack.get()],
-              instancePath: [...path],
-              view,
-            },
-          });
-        } else {
-          const bm = tab.store.doc.view.bookmarks?.[String(slot)];
-          if (!bm) return;
-          e.preventDefault();
-          const now = performance.now();
-          // Orphaned bookmarks (undefined plan) never target the current
-          // canvas, so the press-mode question collapses to instant/no-op.
-          const plan = bookmarkJumpPlan(
-            tab.store.doc,
-            {
-              graphStack: tab.graphStack.get(),
-              instancePath: viewInstancePath(tab),
-            },
-            bm,
-            { width: canvasEl.clientWidth, height: canvasEl.clientHeight },
-          );
-          const transitions = props.app.settings.get<boolean>(
-            "canvas.bookmarkTransitions",
-          );
-          const mode = bookmarkJumpMode(
-            lastJumpPress?.tab === tab ? lastJumpPress : undefined,
-            slot,
-            now,
-            (plan?.sameCanvas ?? false) && transitions,
-          );
-          lastJumpPress = { tab, slot, at: now };
-          if (plan) jumpToBookmark(tab, bm, plan, mode);
-        }
-        return;
-      }
-      // Registry-bound command shortcuts (undo, queue, view toggles, ...)
-      // dispatch at the SHELL level (App.tsx), not here: they must keep
-      // working when a non-graph editor kind owns the center region.
     };
     window.addEventListener("keydown", onKeyDown);
 
@@ -15480,6 +15438,9 @@ export function CanvasHost(props: {
       acceptedScene,
       deleteSelection,
       selectAll: () => controller.selectAll(),
+      copySelection,
+      pasteSelection: (connected) => pasteFromClipboard(undefined, connected),
+      cameraBookmark,
       setSelectedMode: (mode) => {
         const tab = activeTab();
         const selected = scene.nodes.filter((node) =>
@@ -18136,6 +18097,7 @@ export function CanvasHost(props: {
                           <Show when={at().owner} keyed>
                             {(_owner) => (
                               <SaveTargetSpace
+                                app={props.app}
                                 value={
                                   item()?.value ??
                                   (item()?.wired
@@ -19766,4 +19728,3 @@ export function CanvasHost(props: {
     </>
   );
 }
-

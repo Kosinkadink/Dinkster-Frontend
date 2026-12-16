@@ -1,13 +1,13 @@
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, type Component, type JSX } from 'solid-js'
+import { matchesCommandKey } from '../settings.js'
 import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, numberWidgetUnit, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
 import { CanvasRowField, CanvasSeedModeIcon, CanvasSideAlternatives, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductLoading, ProductRetryButton, type CanvasSeedMode } from '@dinkster/ui'
-import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
-import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
-import { resolveTextCommit, resolveTypedNumber, stepTypedNumber, storedNumberNote, widgetCommitError } from '../widget-commit.js'
+import { bindRowProblem, placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
+import { chooseRowRepresentation, commitEditorText, type WidgetEditorImplementationProps } from '../WidgetEditorController.js'
+import { resolveTypedNumber, stepTypedNumber, storedNumberNote, widgetCommitError } from '../widget-commit.js'
 import { createTextCompletions, type TextControl } from './text-completions.js'
-import type { RowRepresentation } from './RowFocusOverlay.js'
 import { useAppMessage } from '../locale.js'
 
 /**
@@ -123,36 +123,6 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     input?.select()
   }
 
-  // Switching the look first settles the field by its own rules: a draft
-  // that can be stored is stored as the value edit it is, and a draft that
-  // cannot keeps the field open with its problem and nothing switches. The
-  // switch itself writes view state only, never the value.
-  const chooseRepresentation = (representation: RowRepresentation, id: string): void => {
-    if (id === representation.selected) return
-    void commit().then((closed) => {
-      if (!closed) return
-      void host.app.dispatchTo(ed.tab, { command: 'view.setWidgetRepresentation', params: {
-        graphId: representation.graphId,
-        nodeId: representation.nodeId,
-        inputId: representation.inputId,
-        representation: id,
-      } })
-    })
-  }
-
-  const commitText = (value: string): Promise<boolean> => {
-    if (ed.target.kind !== 'input') return props.commitValue(value)
-    const graphId = ed.target.familyOwner?.graphId ?? ed.graphId
-    const nodeId = ed.target.familyOwner?.nodeId ?? ed.target.nodeId
-    const inputId = ed.target.familyOwner?.valueKey ?? ed.target.valueKey
-    const current = ed.tab.store.doc.graphs[graphId]?.nodes[nodeId]?.values[inputId]
-    const resolution = resolveTextCommit(ed.initial, value, current)
-    if (resolution.kind === 'none') { props.close(); return Promise.resolve(true) }
-    if (resolution.kind === 'splice') {
-      return props.commitCommand({ command: 'text.splice', params: { graphId, nodeId, inputId, ...resolution.splice } })
-    }
-    return props.commitValue(value)
-  }
   // Removing a stored value restores its automatic value or optional absence.
   const clearValue = (): Promise<boolean> => {
     if (ed.target.kind !== 'input') return Promise.resolve(false)
@@ -200,7 +170,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     if (next.kind === 'blocked') return Promise.resolve(false)
     if (next.kind === 'close') { props.close(); return Promise.resolve(true) }
     const store = next.kind === 'clear' ? clearValue()
-      : numeric ? props.commitValue(next.value) : commitText(next.value as string)
+      : numeric ? props.commitValue(next.value) : commitEditorText(props, next.value as string)
     return store.then((closed) => closed || !live)
   }
   // A press elsewhere stores the field and goes on to what it pressed, unless
@@ -213,19 +183,21 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   onCleanup(() => host.bindClickAway?.(undefined))
 
   // Tab and Shift+Tab store the field and open the next or previous row of
-  // the same node; Ctrl+Enter stores it and then runs the workflow. Both
+  // the same node; Queue stores it and then runs the workflow. Both
   // wait for the store, so the next row opens on the updated document.
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.isComposing) return
+    if (matchesCommandKey(host.app, event, 'workflow.queue', true)) {
+      event.preventDefault()
+      const queue = host.app.commands.get('workflow.queue')
+      void commit().then((closed) => { if (closed && queue?.enabled?.() !== false) queue?.run() })
+      return
+    }
     if (completions?.open() === true && completions.completionKeyDown(event as KeyboardEvent & { currentTarget: TextControl })) return
     if (numeric && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.ctrlKey && !event.metaKey && !event.altKey) {
       // Up and Down step what is typed, as the minus and plus do; Shift is ten steps.
       event.preventDefault()
       setDraft(stepTypedNumber(draft(), spec, base(), event.key === 'ArrowUp' ? 1 : -1, event.shiftKey))
-    } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault()
-      const queue = host.app.commands.get('workflow.queue')
-      void commit().then((closed) => { if (closed && queue?.enabled?.() !== false) queue?.run() })
     } else if (event.key === 'Enter') {
       event.preventDefault()
       void commit()
@@ -359,7 +331,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           choices: representation.choices,
           selected: representation.selected,
           ...(representation.note === undefined ? {} : { note: representation.note }),
-          onChoose: (id: string) => chooseRepresentation(representation, id),
+          onChoose: (id: string) => chooseRowRepresentation(host, representation, id, commit),
         } })}
         {...(inRow.controllerMode === undefined ? {} : {
           children: (
@@ -393,18 +365,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   })
 
   // The field cannot be typed into while a store is in flight.
-  createEffect(() => { if (input !== undefined) input.readOnly = props.commitPending() })
-  // The problem line is the field's error message.
-  createEffect(() => {
-    if (input === undefined) return
-    if (problem() === undefined) {
-      input.removeAttribute('aria-invalid')
-      input.removeAttribute('aria-errormessage')
-    } else {
-      input.setAttribute('aria-invalid', 'true')
-      input.setAttribute('aria-errormessage', problemId)
-    }
-  })
+  bindRowProblem(() => input, props.commitPending, problem, problemId)
 
   let frame!: HTMLDivElement
   // Match the painter in screen space, then translate in row units. Layout

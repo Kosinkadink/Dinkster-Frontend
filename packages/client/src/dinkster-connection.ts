@@ -31,6 +31,7 @@ import {
   type MintDelegation,
 } from "./credentials.js";
 import { requestWithDeadline } from "./request-deadline.js";
+import { engineApi, type EngineApi } from "./routes/index.js";
 import { registryFetch } from "./registry-fetch.js";
 import { LocalUploadCapabilityController } from "./dinkster-local-upload.js";
 import {
@@ -466,6 +467,7 @@ import {
   listLibraryApi,
   listTemplatesApi,
   patchLibraryRecordApi,
+  type LibraryRecordPatch,
   type DinksterLibraryContext,
 } from "./dinkster-library-api.js";
 
@@ -478,6 +480,8 @@ export class DinksterConnection {
     | ((payload: DinksterNodesPayload) => void)
     | undefined;
   private readonly fetchFn: FetchLike;
+  /** Declared engine routes, one client per area. */
+  readonly api: EngineApi;
   private readonly browserUploadProgress: boolean;
   private readonly registryFetchFn: FetchLike;
   private readonly registryStaticUrl: () => string;
@@ -549,10 +553,6 @@ export class DinksterConnection {
   private principalRevision: string | undefined;
   private principalRequests = new AbortController();
   private accountRequestGeneration = 0;
-  private readonly memoryReads = new Map<
-    boolean,
-    { principal: AbortSignal; promise: Promise<MemoryStatus> }
-  >();
   private readonly mountErrors = createSignal<string | undefined>(undefined);
   readonly mountError: ReadonlySignal<string | undefined> = this.mountErrors;
   private readonly folderReads = new Map<
@@ -602,6 +602,10 @@ export class DinksterConnection {
       principal.throwIfAborted();
       return response;
     };
+    this.api = engineApi(
+      { baseUrl: this.baseUrl, fetchFn: this.fetchFn },
+      () => this.principalRequests.signal,
+    );
     this.localUpload = new LocalUploadCapabilityController(
       this.baseUrl,
       this.fetchFn,
@@ -1547,72 +1551,6 @@ export class DinksterConnection {
     if (decoded === undefined)
       throw new Error("pack settings response is malformed");
     return decoded;
-  }
-
-  /** Read memory telemetry. Item-level consumer details are opt-in. */
-  async fetchMemoryStatus(details = false): Promise<MemoryStatus> {
-    const principal = this.principalRequests.signal;
-    const pending = this.memoryReads.get(details);
-    if (pending?.principal === principal) return pending.promise;
-    const promise = requestWithDeadline(
-      async (signal) => {
-        const res = await this.fetchFn(
-          `${this.baseUrl}/memory/status${details ? "?details=1" : ""}`,
-          { signal },
-        );
-        if (!res.ok) throw await requestFailure(res);
-        const status = decodeMemoryStatus(await res.json());
-        if (status === undefined)
-          throw new Error("GET /memory/status: malformed response");
-        return status;
-      },
-      undefined,
-      principal,
-    );
-    this.memoryReads.set(details, { principal, promise });
-    try {
-      return await promise;
-    } finally {
-      if (this.memoryReads.get(details)?.promise === promise)
-        this.memoryReads.delete(details);
-    }
-  }
-
-  async resetMemoryPeak(device: string): Promise<void> {
-    const res = await this.fetchFn(`${this.baseUrl}/memory/reset-peak`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ device }),
-    });
-    if (!res.ok) throw await requestFailure(res);
-  }
-
-  async unloadMemory(
-    device: string,
-    consumer?: string,
-    item?: string,
-  ): Promise<{ readonly requestedBytes: number; readonly freedBytes: number }> {
-    const res = await this.fetchFn(`${this.baseUrl}/cache/trim`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        device,
-        ...(consumer === undefined ? {} : { consumers: [consumer] }),
-        ...(item === undefined ? {} : { items: [item] }),
-      }),
-    });
-    if (!res.ok) throw await requestFailure(res);
-    const result: unknown = await res.json();
-    if (
-      !record(result) ||
-      typeof result["requestedBytes"] !== "number" ||
-      typeof result["freedBytes"] !== "number"
-    )
-      throw new Error("POST /cache/trim: malformed response");
-    return {
-      requestedBytes: result["requestedBytes"],
-      freedBytes: result["freedBytes"],
-    };
   }
 
   /** Update one discovered category; the server owns validation and gating. */
@@ -5211,15 +5149,7 @@ export class DinksterConnection {
 
   patchLibraryRecord(
     id: string,
-    patch: {
-      readonly scope: string;
-      readonly revision: number;
-      readonly name?: string;
-      readonly digest?: string;
-      readonly mediaType?: string;
-      readonly labels?: readonly string[];
-      readonly folder?: string;
-    },
+    patch: LibraryRecordPatch,
   ): Promise<{ ok: true; record: LibraryRecord } | { ok: false; conflict: boolean }> {
     return patchLibraryRecordApi(this.libraryContext(), id, patch);
   }
@@ -5579,4 +5509,3 @@ async function rejectionDetails(
     diagnostics: [message === undefined ? problem : { ...problem, message }],
   };
 }
-

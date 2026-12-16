@@ -132,7 +132,10 @@ for (const connected of [false, true]) test(`Painter ${connected ? 'connected fi
       window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
       return { emptyErrors, emptyValues, errors }
     }, asset as { name: string })
-    expect(imported).toEqual({ emptyErrors: [], emptyValues: { width: 128, height: 64, bg_color: '#123456' }, errors: [] })
+    expect(imported).toEqual({ emptyErrors: [], emptyValues: {
+      width: 128, height: 64, bg_color: '#123456',
+      'if_sizes_differ.antialias': false, 'if_sizes_differ.fit': 'stretch', 'if_sizes_differ.method': 'lanczos',
+    }, errors: [] })
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values.mask)).toEqual(asset)
     await waitForWorkspaceReady(page)
     await openPainter(page, 'n1')

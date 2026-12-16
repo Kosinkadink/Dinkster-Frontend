@@ -1,3 +1,5 @@
+import type { ComponentProps } from 'solid-js'
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import { Database, FolderOpen, Plug, Server, Settings, Trash2, X } from 'lucide-solid'
@@ -301,4 +303,22 @@ export function BackendsPanel(props: {
       }}</For>
     </ProductList>
   </section><ProductScrollbar /></>
+}
+
+export function backendsPanel(context: {
+  message: (key: string) => string
+  props: () => ComponentProps<typeof BackendsPanel>
+}): PanelDescriptor {
+  return {
+    id: 'backends',
+    get title() { return context.message('shell.panel.backends.title') },
+    icon: Server,
+    get description() { return context.message('shell.panel.backends.description') },
+    get ariaLabel() { return context.message('shell.panel.backends.title') },
+    placement: 'dock',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 30,
+    toggleTestId: 'backends-sidebar-toggle',
+    component: () => <BackendsPanel {...context.props()} />,
+  }
 }

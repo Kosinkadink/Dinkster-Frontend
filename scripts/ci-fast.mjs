@@ -3,16 +3,15 @@ import { join } from 'node:path'
 
 const dinksterSource = process.env.DINKSTER_SOURCE_ROOT ?? '../Dinkster'
 const ceilingBaseRef = `origin/${process.env.GITHUB_BASE_REF || 'main'}`
-execFileSync(
-  process.env.PYTHON ?? 'python3',
-  [
-    join(dinksterSource, 'tools/gen_extension_contribution_kinds.py'),
-    '--check',
-    '--frontend-root',
-    '.',
-  ],
-  { stdio: 'inherit' },
-)
+for (const tool of [
+  'tools/gen_extension_contribution_kinds.py',
+  'tools/gen_http_routes.py',
+])
+  execFileSync(
+    process.env.PYTHON ?? 'python3',
+    [join(dinksterSource, tool), '--check', '--frontend-root', '.'],
+    { stdio: 'inherit' },
+  )
 
 for (const args of [
   [
@@ -28,7 +27,12 @@ for (const args of [
     'scripts/check-network-boundaries.mjs',
     'scripts/check-main-thread-workflow-work.mjs',
     'scripts/check-browser-storage.mjs',
+    'scripts/check-panel-declarations.mjs',
+    'scripts/check-tab-kinds.mjs',
     'scripts/check-module-size-ceilings.mjs',
+    'scripts/check-data-reads.mjs',
+    'scripts/check-engine-requests.mjs',
+    'scripts/check-duplicate-code.mjs',
   ],
   ['exec', 'node', 'scripts/lucide-class-inventory.mjs'],
   ['check:uuid-calls'],
@@ -38,7 +42,12 @@ for (const args of [
   ['check:network-boundaries'],
   ['check:main-thread-workflow-work'],
   ['check:browser-storage'],
+  ['check:panel-declarations'],
+  ['check:tab-kinds'],
   ['check:module-size-ceilings'],
+  ['check:data-reads'],
+  ['check:engine-requests'],
+  ['check:duplicate-code'],
   ['check:design-system'],
   ['check:canvas-literals'],
   ['check:ui-strings'],
@@ -56,6 +65,7 @@ for (const args of [
   ],
 ]) {
   const env = { ...process.env }
+  env.DINKSTER_DUPLICATE_BASE_REF = ceilingBaseRef
   if (args[0] === 'check:extension-literals')
     env.DINKSTER_CEILING_BASE_REF = ceilingBaseRef
   else delete env.DINKSTER_CEILING_BASE_REF

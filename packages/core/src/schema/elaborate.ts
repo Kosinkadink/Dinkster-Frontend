@@ -77,7 +77,7 @@ import type {
   UseSpec,
   WidgetSpec,
 } from './model.js'
-import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, isNumberWidget, isUpstreamSpec, scopeRowsOf } from './model.js'
+import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, isNumberWidget, isUpstreamSpec, scopeRowsOf, typeChoiceDomain } from './model.js'
 import { typeExprFromDinksterWire } from './dinkster-wire.js'
 import { recordFieldTypeFits } from './type-relations.js'
 import { recordTypeLabel } from './type-presentation.js'
@@ -1015,11 +1015,7 @@ function slotTypeOf(choice: TypeChoiceSpec): TypeExpr {
   const single = variants.find((variant) => variant.type.kind === 'concrete')?.type
   if (variants.length === 2 && single !== undefined && variants.some((variant) =>
     variant.type.kind === 'list' && canonicalTypeIdOf(variant.type.element) === canonicalTypeIdOf(single))) return single
-  if (variants.length > 1 && variants.every((variant) => variant.type.kind === 'concrete')) {
-    const names = [...new Set(variants.map((variant) => (variant.type as Extract<TypeExpr, { kind: 'concrete' }>).name))]
-    return names.length === 1 ? { kind: 'concrete', name: names[0]! } : { kind: 'union', names }
-  }
-  return { kind: 'wildcard' }
+  return typeChoiceDomain(choice)
 }
 
 /** A literal label, or undefined when the label is a formula (formula labels are worked out where they are drawn). */

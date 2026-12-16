@@ -1,3 +1,6 @@
+import type { ComponentProps } from 'solid-js'
+import Blocks from 'lucide-solid/icons/blocks'
+import type { PanelDescriptor } from './panels.js'
 import type { Diagnostic, PackStatus, ReadonlySignal } from '@dinkster/core'
 import { createMemo, Index, Show } from 'solid-js'
 import { ProductFieldError, ProductPanelMessage, ProductSwitch, ProductButton, ProductScrollbar } from '@dinkster/ui'
@@ -96,4 +99,20 @@ export function ExtensionsPanel(props: {
       </div>
     </Show>
   </div><ProductScrollbar /></>
+}
+
+export function extensionsPanel(context: {
+  message: (key: string) => string
+  props: () => ComponentProps<typeof ExtensionsPanel>
+}): PanelDescriptor {
+  return {
+    id: 'extensions',
+    get title() { return context.message('shell.panel.extensions.title') },
+    icon: Blocks,
+    placement: 'dock',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 20,
+    toggleTestId: 'extensions-toggle',
+    component: () => <ExtensionsPanel {...context.props()} />,
+  }
 }

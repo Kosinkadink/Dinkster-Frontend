@@ -1,3 +1,5 @@
+import type { ComponentProps } from 'solid-js'
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import Eye from 'lucide-solid/icons/eye'
 import Check from 'lucide-solid/icons/check'
@@ -124,10 +126,18 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const [progress, setProgress] = createSignal<PackPreparationProgress>()
   let preparationController: AbortController | undefined
   let expiry: ReturnType<typeof setTimeout> | undefined
+  const [documentTick, setDocumentTick] = createSignal(0)
+  createEffect(() => {
+    const tab = tabs().find((candidate) => candidate.id === activeTabId())
+    const unsub = tab?.store.document?.subscribe(() => setDocumentTick((tick) => tick + 1))
+    if (unsub !== undefined) onCleanup(unsub)
+  })
   createEffect(() => {
     activeTabId()
     tabs()
     props.importedNodes?.()
+    // An edit keeps the tab and its imported nodes, so the review must also follow the document.
+    documentTick()
     if (install() && !install()!.current()) { preparationController?.abort(); setInstall(undefined) }
   })
   onCleanup(() => { preparationController?.abort(); clearTimeout(expiry); setInstall(undefined) })
@@ -290,12 +300,6 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       actions: entry.data?.['checking'] === true ? [] : [{ id: 'check-project-needs', label: message('problemFix.checkAgain'), icon: RotateCw }],
     })),
   }]
-  const [documentTick, setDocumentTick] = createSignal(0)
-  createEffect(() => {
-    const tab = tabs().find((candidate) => candidate.id === activeTabId())
-    const unsub = tab?.store.document?.subscribe(() => setDocumentTick((tick) => tick + 1))
-    if (unsub !== undefined) onCleanup(unsub)
-  })
   const groups = createMemo(() => {
     documentTick()
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
@@ -635,4 +639,20 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       </Show>
     </section>
   )
+}
+
+export function problemsPanel(context: {
+  message: (key: string) => string
+  indicator: NonNullable<PanelDescriptor['indicator']>
+  props: () => ComponentProps<typeof ProblemsPanel>
+}): PanelDescriptor {
+  return {
+    id: 'problems',
+    get title() { return context.message('shell.panel.problems.title') },
+    placement: 'rail',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 20,
+    indicator: context.indicator,
+    component: () => <ProblemsPanel {...context.props()} />,
+  }
 }

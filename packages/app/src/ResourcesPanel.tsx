@@ -1,3 +1,6 @@
+import type { ComponentProps } from 'solid-js'
+import Database from 'lucide-solid/icons/database'
+import type { PanelDescriptor } from './panels.js'
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import MemoryStick from 'lucide-solid/icons/memory-stick'
@@ -5,7 +8,8 @@ import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import { ProductRetryButton } from '@dinkster/ui'
 import type { DinksterConnection, MemoryGovernorDevice, MemoryStatus, RuntimeSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { createActionFailure, createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPageRefreshProblem, ProductPanelMessage, ProductReservedControl, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment, ProductScrollbar } from '@dinkster/ui'
+import { createActionFailure, createPageLoad, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPageRefreshProblem, ProductPanelMessage, ProductReservedControl, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment, ProductScrollbar } from '@dinkster/ui'
+import { dataRead, dataChanged } from './data-invalidation.js'
 import { observeMemoryStatus } from './memory-status.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { useSignal } from './solid-adapter.js'
@@ -77,10 +81,10 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     return result
   }
   const runtime = engineRead(connection(), 'fetchRuntimeSettings')
-  const readSettings = retainedPageRead(connection(), runtime.retained.key, async () => {
+  const readSettings = dataRead(connection(), 'runtime-settings', [connection().principalGeneration.get()], async () => {
     try { return await runtime() }
     catch (cause) { throw pageLoadFailure(cause, message('request.settingsLoadFailed')) }
-  })
+  }, { live: false })
   createEffect(() => {
     const next = settingsPage.value()
     if (next) setSettings(next)
@@ -162,7 +166,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     unloadFailure.clear()
     try {
       await run()
-      accept(await connection().fetchMemoryStatus(), false)
+      accept(await connection().api.memory.status(), false)
       controller?.refreshDetails()
     } catch (cause) {
       const reason = failureMessage(cause, message('request.resourcesSaveFailed'))
@@ -229,7 +233,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
                 return <div class="dinkster-resource-model"><span data-tooltip-label={model().item.displayName} data-tooltip-visible-label>{model().item.displayName}</span><span>{formatByteSize(model().bytes)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><Show when={model().item.inUse === true} fallback={<ProductButton density="panel" icon={MemoryStick} disabled={pending() || stale() || detailPage.pending() || !!detailPage.error()} aria-label={message('memory.action.unloadModel', { model: model().item.displayName })} onClick={(event) => {
                   if (detailPage.pending() || detailPage.error()) return
                   const selected = model()
-                  void act(() => connection().unloadMemory(device, selected.consumer, selected.item.itemId), event.currentTarget)
+                  void act(() => connection().api.memory.trim(device, selected.consumer, selected.item.itemId), event.currentTarget)
                 }}>{message('resources.unload')}</ProductButton>}><span>{message('resources.inUse')}</span></Show></span></div>
               }}</For>
               </div>
@@ -260,7 +264,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
           <span class="dinkster-metadata">{loadedModels().every((item) => item.inUse !== undefined) ? message('resources.loadedAndInUse', { loaded: loadedModels().length, inUse: loadedModels().filter((item) => item.inUse === true).length }) : message('resources.loadedCount', { loaded: loadedModels().length })}</span>
           <ProductReservedControl visible={unload().length > 0}><ProductButton density="panel" icon={MemoryStick} disabled={stale() || pending() || detailPage.pending() || !!detailPage.error()} onClick={(event) => {
             if (detailPage.pending() || detailPage.error()) return
-            void act(async () => { for (const device of unload()) await connection().unloadMemory(device) }, event.currentTarget)
+            void act(async () => { for (const device of unload()) await connection().api.memory.trim(device) }, event.currentTarget)
           }}>{message('resources.unloadUnused')}</ProductButton></ProductReservedControl>
         </div></Show>
       </ProductPageLoad>
@@ -273,7 +277,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
               return <div class="dinkster-stack">
                 <Show when={cards().length > 1}><strong>{graphicsCardName(row().measured?.gpuName ?? device)}</strong></Show>
                 <ProductFacts label={message('resources.cardDetails', { device })} items={[
-                  ...(row().peakUsedBytes === undefined || row().peakUsedBytes === null ? [] : [{ label: message('resources.peak'), value: <span class="dinkster-resource-peak"><ProductButton icon={RotateCcw} fill="quiet" disabled={stale() || pending()} onClick={() => void act(() => connection().resetMemoryPeak(device))}>{message('resources.reset')}</ProductButton>{formatByteSize(row().peakUsedBytes!)}</span> }]),
+                  ...(row().peakUsedBytes === undefined || row().peakUsedBytes === null ? [] : [{ label: message('resources.peak'), value: <span class="dinkster-resource-peak"><ProductButton icon={RotateCcw} fill="quiet" disabled={stale() || pending()} onClick={() => void act(() => connection().api.memory.resetPeak(device))}>{message('resources.reset')}</ProductButton>{formatByteSize(row().peakUsedBytes!)}</span> }]),
                   ...(row().measured === null ? [] : [{ label: message('resources.freeOnCard'), value: formatByteSize(row().measured!.driverFreeBytes ?? row().measured!.freeBytes) }]),
                   ...(row().availableBytes === null ? [] : [{ label: message('resources.freeUnderLimit'), value: formatByteSize(row().availableBytes!) }]),
                   ...(row().measured?.torchReservedBytes === undefined ? [] : [{ label: message('resources.heldByBackend'), value: formatByteSize(row().measured!.torchReservedBytes!) }]),
@@ -294,7 +298,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         <ProductPageLoad page={settingsPage} read={readSettings} reserve={limitsOpen() ? undefined : 'heading'} presentation="inline" feedback={page.value() !== undefined} loadingLabel={message('runtimeSettings.engine.loading')} arrival="none">
         <Show when={hasLimits()}>
           <ProductDisclosure title={message('resources.limits')} onToggle={setLimitsOpen}>
-            <ResourceLimits connection={connection()} settings={settings()!} devicesPage={page} readDevices={read} stale={stale() || settingsPage.pending() || !!settingsPage.error()} onSaved={(next) => { invalidatePageReads(connection()); setSettings(next) }}
+            <ResourceLimits connection={connection()} settings={settings()!} devicesPage={page} readDevices={read} stale={stale() || settingsPage.pending() || !!settingsPage.error()} onSaved={(next) => { dataChanged(connection(), 'runtime-settings'); setSettings(next) }}
               devices={cards().map((id, index) => ({ id, label: message('resources.cardNumber', { number: index + 1 }) }))} />
           </ProductDisclosure>
         </Show>
@@ -302,4 +306,22 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         </div>
     </Show>
   </section>
+}
+
+export function memoryPanel(context: {
+  message: (key: string) => string
+  props: () => ComponentProps<typeof ResourcesPanel>
+}): PanelDescriptor {
+  return {
+    id: 'memory',
+    get title() { return context.message('shell.panel.memory.title') },
+    icon: Database,
+    get description() { return context.message('shell.panel.memory.description') },
+    get ariaLabel() { return context.message('shell.panel.memory.ariaLabel') },
+    placement: 'dock',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 35,
+    toggleTestId: 'memory-sidebar-toggle',
+    component: () => <ResourcesPanel {...context.props()} />,
+  }
 }

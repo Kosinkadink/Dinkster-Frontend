@@ -10,12 +10,9 @@ import {
   type MountSettings,
   type SchemaRegistry,
 } from "@dinkster/client";
+import { inspectStoreEntries, versionedPageRead } from "@dinkster/ui";
 import {
-  inspectStoreEntries,
-  sharedPageRead,
-  versionedPageRead,
-} from "@dinkster/ui";
-import {
+  dataRead,
   dataStoreOwner,
   ensureStoreInvalidation,
   parseStoreDomain,
@@ -42,17 +39,23 @@ export function engineRead<K extends Entity>(
     Partial<Pick<DinksterConnection, "principalGeneration">>,
   method: K,
 ) {
-  return sharedPageRead<Awaited<ReturnType<DinksterConnection[K]>>>(
+  const domains = {
+    fetchRuntimeSettings: "runtime-settings",
+    fetchLibraryStorage: "library-storage",
+    fetchModelProvider: "model-provider",
+    fetchPrincipals: "principals",
+    fetchDelegations: "delegations",
+    fetchModelLicenseSettings: "model-licenses",
+  } as const;
+  return dataRead<Awaited<ReturnType<DinksterConnection[K]>>>(
     connection,
-    JSON.stringify([
-      "engine-entity",
-      method,
-      connection.principalGeneration?.get() ?? 0,
-    ]),
+    domains[method],
+    [connection.principalGeneration?.get() ?? 0],
     () =>
       connection[method]() as Promise<
         Awaited<ReturnType<DinksterConnection[K]>>
       >,
+    { shared: true, live: false },
   );
 }
 

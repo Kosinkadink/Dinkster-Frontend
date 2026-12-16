@@ -1,3 +1,4 @@
+import type { PanelDescriptor } from "./panels.js";
 import {
   createEffect,
   createMemo,
@@ -21,8 +22,6 @@ import { ProductNotice } from "./ProductForm.js";
 import {
   createActionFailure,
   createPageLoad,
-  retainedPageRead,
-  invalidatePageReads,
   PageLoadError,
   ProductInlineProblem,
   ProductPanelMessage,
@@ -36,6 +35,7 @@ import { useSignal } from "./solid-adapter.js";
 import { useAppMessage } from "./locale.js";
 import { failureMessage, pageLoadFailure } from "./request-failure.js";
 import { activeProjectId } from "./projects.js";
+import { dataRead, dataChanged } from "./data-invalidation.js";
 
 type CollabActionKey = "refresh" | "share" | "leave" | "end" | `join:${string}`;
 type SessionListState = "loading" | "ready" | "unavailable" | "error";
@@ -91,10 +91,11 @@ export function CollabPanel(props: {
       owner?.baseUrl,
       principal()(),
     ]);
-    return retainedPageRead(
+    return dataRead(
       owner?.connection ?? props.app,
-      `${key}:workflow`,
-      async () => {
+      'collab-sessions',
+      [key, 'workflow'],
+      async (): Promise<readonly CollabSessionDescriptor[]> => {
         if (owner === undefined) return [];
         try {
           return (await props.app.listCollabSessions()).filter(
@@ -104,6 +105,7 @@ export function CollabPanel(props: {
           throw pageLoadFailure(error, "Shared sessions could not be loaded.");
         }
       },
+      { live: false },
     );
   });
 
@@ -243,7 +245,7 @@ export function CollabPanel(props: {
         setAnnouncement(
           "The collaboration session closed. The workflow is available locally.",
         );
-        invalidatePageReads(backend()?.connection ?? props.app);
+        dataChanged(backend()?.connection ?? props.app, 'collab-sessions');
         closedSessions.add(previous.descriptor.sessionId);
         setSessions((sessions) =>
           sessions.filter(
@@ -1070,4 +1072,31 @@ export function CollabPanel(props: {
       <ProductScrollbar />
     </>
   );
+}
+
+export function collabPanel(context: {
+  message: (key: string) => string;
+  app: AppState;
+}): PanelDescriptor {
+  return {
+    id: "collab",
+    get title() {
+      return context.message("shell.panel.workspace.title");
+    },
+    get description() {
+      return context.message("shell.panel.workspace.description");
+    },
+    get ariaLabel() {
+      return context.message("shell.panel.workspace.title");
+    },
+    placement: "modal",
+    allowedPlacements: ["modal"],
+    order: 20,
+    component: (surface) => (
+      <CollabPanel
+        app={context.app}
+        requestClose={() => surface.requestClose()}
+      />
+    ),
+  };
 }

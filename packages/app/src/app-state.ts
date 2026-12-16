@@ -1,4 +1,4 @@
-import { BlueprintIcon, invalidatePageReads, retainPageValue, retainedPageValue, sharedPageRead } from "@dinkster/ui"
+import { BlueprintIcon, retainPageValue, retainedPageValue } from "@dinkster/ui"
 import { classifyLibraryChange } from "@dinkster/client"
 import { gte, valid as validVersion } from "@renovatebot/pep440"
 import { desktopSaveBridge } from "./desktop-bridge.js"
@@ -9,7 +9,7 @@ import { regionsSwitchEdit } from "./regions-edit.js"
 import { DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from "./document-names.js"
 import { isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from "./home-recovery.js"
 import { buildAssetMissing, installBuildAssetFailureListeners } from "./shell-route.js"
-import { attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
+import { dataRead, dataChanged, attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
 import { engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
 import { failureMessage, failureReason, ProjectNeedsCheckError, schemaLoadFailure, type SchemaFailureReason } from "./request-failure.js"
 import { missingAssetText } from "./asset-browser/helpers.js"
@@ -79,7 +79,7 @@ import { activeProjectId, migrateBrowserProjects, scopedSharedName, scopedStorag
 import { classifyDroppedFile } from "./file-drop.js"
 import { RecentDocuments, type RecentDocument } from "./recent-documents.js"
 import { keepSchemas, keptRegistry, newerKeptTable, readKeptSchemas } from "./kept-schemas.js"
-import { ExtensionEditorHost, HostUiContributionRegistry, HostUiProviderHost } from "./host-ui.js"
+import { extensionPanel, ExtensionEditorHost, HostUiContributionRegistry } from "./host-ui.js"
 import { ExtensionWorld } from "./extension-world.js"
 import { registerCoreWidgetEditors } from "./editors/widget-editors.js"
 import { captureWebcamFrame, webcamError } from "./webcam.js"
@@ -274,11 +274,7 @@ export class AppState {
     readonly id: string;
   }): void {
     this.settingsOpenRequest.set(request);
-    if (
-      this.pages
-        .tabs()
-        .some((tab) => isPageTab(tab) && tab.pageId === "settings")
-    ) {
+    if (this.pages.opened("settings")) {
       this.modalPanel.set("");
       this.pages.open("settings");
     } else this.modalPanel.set("settings");
@@ -571,31 +567,12 @@ export class AppState {
           panels.filter((candidate) => candidate !== panel),
         );
     }
-    const placement =
-      panel.slot === "sidebar.left"
-        ? "dock"
-        : panel.slot === "sidebar.right"
-          ? "rail"
-          : "bottom";
-    const owner = Symbol(`extension-panel:${panel.id}`);
-    return this.panels.register({
-      id: panel.id,
-      title: panel.title ?? panel.id.slice(panel.id.lastIndexOf(".") + 1),
-      placement,
-      allowedPlacements: [placement],
-      order: panel.order ?? 0,
-      component: () =>
-        createComponent(HostUiProviderHost, {
-          owner,
-          provider: panel.provider,
-          surface: "panel",
-          data: { panel: panel.id, slot: panel.slot },
-          commands: this.commands,
-          replaceProblems: (problemOwner, diagnostics) =>
-            this.replaceProblems(problemOwner, diagnostics),
-          errorText: "Unable to render extension panel.",
-        }),
-    });
+    return this.panels.register(extensionPanel({
+      panel,
+      commands: this.commands,
+      replaceProblems: (problemOwner, diagnostics) =>
+        this.replaceProblems(problemOwner, diagnostics),
+    }));
   }
 
   private async prepareExtensionWorld(
@@ -1398,10 +1375,17 @@ export class AppState {
         ...(additionalCombos ? { additionalCombos } : {}),
       });
     };
-    register("workflow.queue", "command.workflow.queue", "Ctrl+Enter", () => {
-      const tab = activeTabNow();
-      if (tab) void this.queue(tab);
-    });
+    register(
+      "workflow.queue",
+      "command.workflow.queue",
+      "Ctrl+Enter",
+      () => {
+        const tab = activeTabNow();
+        if (tab) void this.queue(tab);
+      },
+      undefined,
+      ["Meta+Enter"],
+    );
     this.frontendDoors.command("workflow.cancel", {
       get label() {
         return t("command.workflow.cancel");
@@ -1421,8 +1405,7 @@ export class AppState {
           .tabs()
           .find((tab) => tab.id === this.activeTabId.get());
         if (page && isPageTab(page)) {
-          const descriptor = this.pages.descriptor(page.pageId);
-          if (descriptor?.dirty?.() === true) void descriptor.save?.();
+          if (page.document?.dirty?.() === true) void page.document.save?.();
           return;
         }
         const tab = activeTabNow();
@@ -1432,12 +1415,11 @@ export class AppState {
         const page = this.pages
           .tabs()
           .find((tab) => tab.id === this.activeTabId.get());
-        if (page && isPageTab(page)) {
-          const descriptor = this.pages.descriptor(page.pageId);
+        if (page && isPageTab(page))
           return (
-            descriptor?.save !== undefined && descriptor.dirty?.() === true
+            page.document?.save !== undefined &&
+            page.document.dirty?.() === true
           );
-        }
         const tab = activeTabNow();
         return (
           tab !== undefined &&
@@ -1675,6 +1657,70 @@ export class AppState {
     register("search.open", "command.search.open", "Ctrl+K", () =>
       this.searchOpen.set(true),
     );
+    const canvasEnabled = () => this.canvasBridge.get() !== undefined;
+    register(
+      "edit.copy",
+      "command.edit.copy",
+      "Ctrl+C",
+      () => {
+        void this.canvasBridge.get()?.copySelection?.();
+      },
+      canvasEnabled,
+      ["Meta+C"],
+    );
+    register(
+      "edit.paste",
+      "command.edit.paste",
+      "Ctrl+V",
+      () => {
+        void this.canvasBridge.get()?.pasteSelection?.(false);
+      },
+      canvasEnabled,
+      ["Meta+V"],
+    );
+    register(
+      "edit.pasteConnected",
+      "command.edit.pasteConnected",
+      "Ctrl+Shift+V",
+      () => {
+        void this.canvasBridge.get()?.pasteSelection?.(true);
+      },
+      canvasEnabled,
+      ["Meta+Shift+V"],
+    );
+    register(
+      "view.toggleDataLens",
+      "command.view.toggleDataLens",
+      "D",
+      () => {
+        const tab = activeTabNow();
+        if (tab) this.toggleLens(tab.id, "data");
+      },
+      canvasEnabled,
+      ["Shift+D"],
+    );
+    for (let slot = 1; slot <= 10; slot++) {
+      for (const save of [false, true]) {
+        const id = `view.${save ? "save" : "jumpTo"}Bookmark${slot}`;
+        this.frontendDoors.command(id, {
+          get label() {
+            return t(
+              save
+                ? "command.view.saveBookmark"
+                : "command.view.jumpToBookmark",
+              { slot },
+            );
+          },
+          run: () => this.canvasBridge.get()?.cameraBookmark?.(slot, save),
+          enabled: canvasEnabled,
+          repeat: false,
+        });
+        this.keybindings.register({
+          command: id,
+          combo: `${save ? "Shift+" : ""}${slot % 10}`,
+        });
+      }
+    }
     this.settings.register({
       id: "search.recentActivations",
       get name() {
@@ -3364,19 +3410,19 @@ export class AppState {
     ]);
     if (backend.protocol !== "dinkster" || wanted.length === 0) return;
     const requirements = wanted.map(({ name, kind }) => ({ name, kind }));
-    const read = sharedPageRead(
+    const read = dataRead(
       backend.connection,
-      JSON.stringify([
-        "model-presence",
+      "model-presence",
+      [
         backend.connection.principalGeneration.get(),
         requirements,
-      ]),
+      ],
       () =>
         backend.connection.checkModelPresence(
           requirements,
           AbortSignal.timeout(5000),
         ),
-      () => !this.workflowCatalogPending(tab),
+      { shared: () => !this.workflowCatalogPending(tab), live: false },
     );
     const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {
       publish([
@@ -4091,20 +4137,20 @@ export class AppState {
     const digests = [
       ...new Set(occurrences.map(({ asset }) => asset.digest)),
     ].sort();
-    const read = sharedPageRead(
+    const read = dataRead(
       backend.connection,
-      JSON.stringify([
-        "asset-presence",
+      "asset-presence",
+      [
         backend.connection.principalGeneration.get(),
         "local",
         digests,
-      ]),
+      ],
       () =>
         backend.connection.checkAssetAvailability(digests, {
           scope: "local",
           signal: AbortSignal.timeout(5000),
         }),
-      () => !this.workflowCatalogPending(tab),
+      { shared: () => !this.workflowCatalogPending(tab), live: false },
     );
     let latestRows = retainedPageValue(read);
     const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {
@@ -8220,8 +8266,14 @@ export class AppState {
           const scanned = await this.scanTabProblemsInBackground(
             current,
             document,
-          );
+          ).catch((error: unknown) => {
+            // Closing the workflow ends its scan; nothing is left to fix.
+            if (error instanceof Error && error.message === "Workflow closed")
+              return undefined;
+            throw error;
+          });
           if (
+            scanned !== undefined &&
             !this.disposed &&
             this.tabs.get().includes(current) &&
             current.store === currentStore &&
@@ -11576,7 +11628,7 @@ export class AppState {
     const key = `share:${tab.id}`;
     if (this.collabPending.has(key)) return "this tab is already being shared";
     this.collabPending.add(key);
-    invalidatePageReads(backend.connection);
+    dataChanged(backend.connection, "collab-sessions");
     try {
       // The snapshot is the document at THIS revision; adoption re-verifies
       // both (expect below) so edits/closure during the awaits can never be
@@ -11614,7 +11666,7 @@ export class AppState {
     } catch (e) {
       return failureMessage(e, "The workflow could not be shared.");
     } finally {
-      invalidatePageReads(backend.connection);
+      dataChanged(backend.connection, "collab-sessions");
       this.collabPending.delete(key);
     }
   }
@@ -11692,13 +11744,13 @@ export class AppState {
     const connection = this.backends
       .get()
       .find((backend) => backend.baseUrl === entry.baseUrl)?.connection;
-    if (connection) invalidatePageReads(connection);
+    if (connection) dataChanged(connection, "collab-sessions");
     try {
       await this.collabTransport.end(entry.baseUrl, entry.descriptor.sessionId);
     } catch (e) {
       return failureMessage(e, "The shared session could not be ended.");
     } finally {
-      if (connection) invalidatePageReads(connection);
+      if (connection) dataChanged(connection, "collab-sessions");
     }
     // Only downgrade the membership DELETE targeted: if the tab left and
     // joined another session while the DELETE was in flight, this stale
@@ -11981,7 +12033,7 @@ export class AppState {
     const connection = this.backends
       .get()
       .find((backend) => backend.baseUrl === entry.baseUrl)?.connection;
-    if (connection) invalidatePageReads(connection);
+    if (connection) dataChanged(connection, "collab-sessions");
     // Membership leaves the map BEFORE the session closes: closing flips
     // the status signal, and the remote-closure watcher (adoptCollabSession)
     // falls back local only while the membership is still current - removal
@@ -19383,4 +19435,3 @@ function sameExecutionDocument(
 }
 
 export type { ReadonlySignal };
-

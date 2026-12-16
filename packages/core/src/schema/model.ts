@@ -1030,6 +1030,18 @@ export interface TypeChoiceSpec {
   readonly visibleWhen?: readonly ScopedVisibility[]
 }
 
+/** The declared domain of an unselected type choice. */
+export function typeChoiceDomain(choice: TypeChoiceSpec): TypeExpr {
+  if (choice.type !== undefined) return choice.type
+  const variants = choice.variants ?? []
+  if (variants.length === 1) return variants[0]!.type
+  if (variants.length > 1 && variants.every((variant) => variant.type.kind === 'concrete')) {
+    const names = [...new Set(variants.map((variant) => (variant.type as Extract<TypeExpr, { kind: 'concrete' }>).name))]
+    return names.length === 1 ? { kind: 'concrete', name: names[0]! } : { kind: 'union', names }
+  }
+  return { kind: 'wildcard' }
+}
+
 /** Rows listed by a stored description, stored under the row's own id. */
 export interface DescribedSpec {
   readonly kind: 'described'

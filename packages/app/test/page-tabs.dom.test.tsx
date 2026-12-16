@@ -4,6 +4,7 @@ import { Images } from "lucide-solid";
 import { describe, expect, it, vi } from "vitest";
 import {
   createPageTabHost,
+  DOCUMENT_SNAPSHOT_LIMIT,
   PageTabPanel,
   type PageTab,
 } from "../src/page-tabs.js";
@@ -44,6 +45,7 @@ function fixture(
       setTabs,
       activeId,
       setActiveId,
+      reportUnrecorded: () => {},
     });
     host.register({
       id: "board",
@@ -141,6 +143,137 @@ describe("page tab host", () => {
       expect(host.tabs()).toEqual([]);
       expect(host.activeId()).toBe("");
     }));
+});
+
+describe("document pages", () => {
+  /** One window's host over its own tab row; windows share browser storage. */
+  function documentWindow() {
+    return createRoot((dispose) => {
+      const [tabs, setTabs] = createSignal<readonly (Workflow | PageTab)[]>([
+        { id: "workflow", title: "Workflow" },
+      ]);
+      const [activeId, setActiveId] = createSignal("workflow");
+      const unrecorded: (readonly string[])[] = [];
+      const host = createPageTabHost<Workflow>({
+        tabs,
+        setTabs,
+        activeId,
+        setActiveId,
+        reportUnrecorded: (titles) => unrecorded.push(titles),
+      });
+      const texts = new Map<string, (text: string) => void>();
+      const notes = (): void => {
+        host.register({
+          id: "note",
+          icon: Images,
+          document: (data) => {
+            const note = data as { title: string; text: string };
+            const [text, setText] = createSignal(note.text);
+            texts.set(note.title, setText);
+            return {
+              title: () => note.title,
+              snapshot: () => ({ title: note.title, text: text() }),
+            };
+          },
+          component: () => null,
+        });
+      };
+      return {
+        host,
+        notes,
+        unrecorded,
+        type: (title: string, text: string) => texts.get(title)!(text),
+        titles: () => host.tabs().map((tab) => tab.title),
+        active: () => host.tabs().find((tab) => tab.id === activeId())?.title,
+        snapshots: () =>
+          host.tabs().flatMap((tab) => {
+            const snapshot = (tab as PageTab).document?.snapshot();
+            return snapshot === undefined ? [] : [snapshot];
+          }),
+        close: () => {
+          host.dispose();
+          dispose();
+        },
+      };
+    });
+  }
+
+  it("opens each document in its own tab and brings back what was recorded, in order and focused", () => {
+    localStorage.clear();
+    const first = documentWindow();
+    first.host.restoreDocuments();
+    first.notes();
+    const plan = first.host.open("note", { title: "Plan", text: "" })!;
+    first.host.open("note", { title: "Draft", text: "kept" }, false);
+    const gone = first.host.open("note", { title: "Gone", text: "" })!;
+    first.type("Plan", "edited");
+    first.host.close(gone.id);
+    first.host.setActiveId(plan.id);
+    expect(first.titles()).toEqual(["Workflow", "Plan", "Draft"]);
+    first.close();
+
+    const second = documentWindow();
+    second.notes();
+    expect(second.titles()).toEqual(["Workflow"]);
+    second.host.restoreDocuments();
+    expect(second.titles()).toEqual(["Workflow", "Plan", "Draft"]);
+    expect(second.snapshots()).toEqual([
+      { title: "Plan", text: "edited" },
+      { title: "Draft", text: "kept" },
+    ]);
+    expect(second.active()).toBe("Plan");
+    expect(second.unrecorded).toEqual([]);
+    second.close();
+  });
+
+  it("refuses a snapshot over the limit and a write the browser rejects, and says which tabs will not come back", () => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    const setItem = vi.spyOn(localStorage, "setItem");
+    try {
+      const first = documentWindow();
+      first.host.restoreDocuments();
+      first.notes();
+      first.host.open("note", { title: "Small", text: "" });
+      first.host.open("note", { title: "Large", text: "" });
+      vi.runAllTimers();
+      setItem.mockClear();
+      // A burst of typing is one write.
+      for (let length = 1; length <= 50; length++)
+        first.type("Small", "s".repeat(length));
+      first.type("Large", "x".repeat(DOCUMENT_SNAPSHOT_LIMIT));
+      expect(setItem).not.toHaveBeenCalled();
+      vi.runAllTimers();
+      expect(setItem).toHaveBeenCalledTimes(1);
+      expect(first.unrecorded.at(-1)).toEqual(["Large"]);
+      first.type("Large", "x");
+      vi.runAllTimers();
+      expect(first.unrecorded.at(-1)).toEqual([]);
+      setItem.mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+      first.type("Small", "retried");
+      // The last state is written when the page goes away, not later.
+      window.dispatchEvent(new Event("pagehide"));
+      expect(first.unrecorded.at(-1)).toEqual(["Small", "Large"]);
+      setItem.mockRestore();
+      first.type("Large", "y");
+      vi.runAllTimers();
+      expect(first.unrecorded.at(-1)).toEqual([]);
+      first.type("Large", "x".repeat(DOCUMENT_SNAPSHOT_LIMIT));
+      window.dispatchEvent(new Event("pagehide"));
+      first.close();
+
+      const second = documentWindow();
+      second.host.restoreDocuments();
+      second.notes();
+      expect(second.snapshots()).toEqual([{ title: "Small", text: "retried" }]);
+      second.close();
+    } finally {
+      setItem.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("app page tabs", () => {
@@ -258,10 +391,13 @@ describe("app page tabs", () => {
     let dispose = () => {};
     const unregister = app.pages.register({
       id: "board",
-      title: "Board",
       icon: Images,
-      dirty: () => true,
-      component: (context) => <h2>{String(context.tab.parameters)}</h2>,
+      document: (data) => ({
+        title: () => "Board",
+        snapshot: () => data,
+        dirty: () => true,
+      }),
+      component: ({ document }) => <h2>{String(document.snapshot())}</h2>,
     });
     try {
       app.pages.open("board", "Selected image");
@@ -282,7 +418,7 @@ describe("app page tabs", () => {
           root.querySelector('[data-testid="close-tab-dialog"]'),
         ).not.toBeNull(),
       );
-      expect(app.pages.tabs().some((tab) => tab.id === "page:board")).toBe(
+      expect(app.pages.tabs().some((tab) => tab.title === "Board")).toBe(
         true,
       );
       const discard = [

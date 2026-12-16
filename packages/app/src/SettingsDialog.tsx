@@ -6,6 +6,8 @@
  * while a keybinding capture is active or a nonempty search is cleared.
  * Controls that own Escape handle it before the body fallback.
  */
+import type { Component } from 'solid-js'
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import FolderOpen from 'lucide-solid/icons/folder-open'
@@ -21,7 +23,8 @@ import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from '@dinkster/ui'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
 import { MachineTrustSettings } from './MachineTrustSettings.js'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductPageLoad, ProductButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
+import { copyText, createPageLoad, PageLoadError, ProductPageLoad, ProductButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
+import { dataRead, dataChanged } from './data-invalidation.js'
 import { AgentPermissionsPanel } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
@@ -54,7 +57,7 @@ function PackSettingsPage(props: {
     const generation = principal()()
     const client = props.client
     const packs = props.packs()
-    const read = retainedPageRead(client, JSON.stringify(['pack-settings', generation, packs]), async () => {
+    const read = dataRead(client, 'pack-settings', [generation, packs], async () => {
       const answers = await Promise.all(packs.map(async (pack) => {
         try { return { ...pack, settings: await client.fetchPackSettings(pack.id), error: undefined } }
         catch (cause) { return { ...pack, settings: undefined, error: pageLoadFailure(cause, message('settingsDialog.pack.loadFailed'), message('settingsDialog.pack.accessDenied')) } }
@@ -62,7 +65,7 @@ function PackSettingsPage(props: {
       if (answers.length > 0 && answers.every((pack) => pack.error && !pack.error.retryable))
         throw new PageLoadError(message('settingsDialog.pack.accessDenied'), false)
       return answers
-    }, (answers) => answers.every((pack) => pack.settings !== undefined))
+    }, { live: false, cacheable: (answers) => answers.every((pack) => pack.settings !== undefined) })
     return { page: createPageLoad<Awaited<ReturnType<typeof read>>>(), read, client }
   })
   createEffect(() => { const owner = load(); void owner.page.load(owner.read) })
@@ -125,7 +128,7 @@ function PackSettingsPanel(props: {
     if (current === undefined) return
     const owner = load()
     const active = generation
-    invalidatePageReads(owner.client)
+    dataChanged(owner.client, 'pack-settings')
     const next = { ...current.values, [name]: value }
     const submitted = ++revision
     setSettings({ ...current, values: next })
@@ -602,4 +605,18 @@ export function SettingsDialog(props: {
       <ProductToast notification={toast()} onDismiss={() => setToast(undefined)} />
     </div>
   )
+}
+
+export function settingsPanel(context: {
+  message: (key: string) => string
+  content: Component<{ modal?: boolean }>
+}): PanelDescriptor {
+  return {
+    id: 'settings',
+    get title() { return context.message('shell.panel.settings.title') },
+    placement: 'modal',
+    allowedPlacements: ['modal'],
+    order: 19,
+    component: () => <context.content modal />,
+  }
 }

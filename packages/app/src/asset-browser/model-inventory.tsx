@@ -13,7 +13,6 @@ import {
   untrack,
 } from "solid-js";
 import {
-  classifyLibraryChange,
   type DinksterConnection,
   type ModelDownloadJob,
   type ModelSettingsState,
@@ -26,12 +25,11 @@ import {
 } from "@dinkster/core";
 import {
   createPageLoad,
-  retainedPageRead,
   PageLoadError,
   type ProductModel,
 } from "@dinkster/ui";
 import { useAppMessage } from "../locale.js";
-import { mountAssetSource } from "./mountAssetSource.js";
+import { mountAssetSource, normalizeMountEntry } from "./mountAssetSource.js";
 import { localMountScanAdapter } from "./local-mount-logical-model.js";
 import { ingestLogicalModels } from "./logical-model-merge.js";
 import {
@@ -48,7 +46,9 @@ import { pageLoadFailure } from "../request-failure.js";
 import {
   invalidateModelSettingsStore,
   invalidateMountsStore,
-  watchStoreTargetKey,
+  dataRead,
+  watchData,
+  retainStoreInvalidation,
 } from "../data-invalidation.js";
 import {
   engineModelSettingsRead,
@@ -202,24 +202,7 @@ async function loadModelFiles(
                 const root =
                   parts[0] === "mounts" && parts[1] ? parts[1] : undefined;
                 if (root === undefined || !allowed.has(root)) continue;
-                items.push({
-                  id: `mount:${root}:${entry.virtualPath}`,
-                  name: entry.name,
-                  digest: entry.digest,
-                  size: entry.size,
-                  mediaType: entry.mediaType,
-                  ...(entry.kind ? { kind: entry.kind } : {}),
-                  virtualPath: entry.virtualPath,
-                  ...(entry.modifiedAt !== undefined
-                    ? { modifiedAt: entry.modifiedAt }
-                    : {}),
-                  source: {
-                    id: `mount:${root}`,
-                    label: root,
-                    path: entry.virtualPath,
-                  },
-                  rawRef: entry,
-                });
+                items.push(normalizeMountEntry(`mount:${root}`, root, entry));
               }
               return { items, ...(raw.cursor ? { cursor: raw.cursor } : {}) };
             })();
@@ -420,14 +403,15 @@ export function createModelInventory(options: ModelInventoryOptions) {
     const wantedKind = options.kind?.();
     try {
       await page.load(
-        retainedPageRead(
+        dataRead(
           connection,
-          JSON.stringify([
-            "model-inventory",
+          "model-inventory",
+          [
             connection.principalGeneration.get(),
             wantedKind ?? "",
-          ]),
+          ],
           () => read(connection, wantedKind, abort),
+          { live: false },
         ),
         { cacheable: (answer) => answer.partialError === undefined },
       );
@@ -441,17 +425,8 @@ export function createModelInventory(options: ModelInventoryOptions) {
     options.kind?.();
     setProgressive(undefined);
     untrack(() => options.onReset?.());
-    const mountsRead = engineMountsListRead(connection);
-    onCleanup(
-      watchStoreTargetKey(connection, mountsRead.retained, () => {
-        void load(connection);
-      }),
-    );
-    onCleanup(
-      connection.onLibraryChanged((kinds) => {
-        if (classifyLibraryChange(kinds) === "additions") void load(connection);
-      }),
-    );
+    onCleanup(retainStoreInvalidation(connection));
+    onCleanup(watchData(engineMountsListRead(connection), () => { void load(connection); }));
     onCleanup(() => controller?.abort());
     untrack(() => {
       invalidateModelSettingsStore(connection, { notify: false });

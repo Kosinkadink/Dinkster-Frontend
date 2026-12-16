@@ -71,7 +71,7 @@ import type {
 import { predictAllocatedId } from './alloc.js'
 import { isValidActorId, uuidv4 } from '../ids.js'
 import { applyOps, type PatchOp } from './patch.js'
-import { DocumentStore, jsonSameValue, prepareEarlierDispatch, prepareUndoneDispatch, replayHistoryOps, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommandEvaluator, type DocumentCommitPolicy, type HistorySnapshot, type ListenerErrorSink, type PreparedDocumentDispatch } from './store.js'
+import { appendHistoryRecord, DocumentStore, jsonSameValue, prepareEarlierDispatch, prepareUndoneDispatch, replayHistoryOps, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommandEvaluator, type DocumentCommitPolicy, type HistorySnapshot, type ListenerErrorSink, type PreparedDocumentDispatch } from './store.js'
 import type { GroupGeometryResolver } from '../group-membership.js'
 import { toWirePatch, type DocumentSession, type SessionOp, type WirePatchOp } from './session.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
@@ -733,9 +733,7 @@ class SharedDocumentSession implements DocumentSession {
     if (recordHistory && changes) {
       const record = { forward: prepared.forward, inverse: prepared.inverse,
         ...(group === undefined ? {} : { historyGroup: group.id }) }
-      if (owner >= 0) undo[owner] = { ...undo[owner]!, forward: [...undo[owner]!.forward, ...record.forward], inverse: [...record.inverse, ...undo[owner]!.inverse] }
-      else undo.push(record)
-      if (undo.length > this.maxUndo) undo.shift()
+      appendHistoryRecord(undo, record, owner, this.maxUndo)
     }
     const history = freezeHistory({
       revision: currentHistory.revision + (changes ? 1 : 0),

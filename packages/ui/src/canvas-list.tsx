@@ -5,6 +5,7 @@ import {
   createUniqueId,
   onCleanup,
   onMount,
+  splitProps,
   type JSX,
 } from 'solid-js'
 import Check from 'lucide-solid/icons/check'
@@ -21,6 +22,7 @@ import { ProductImage } from './image.js'
 import { ProductSearchTypeLabel } from './search.js'
 import {
   CanvasRowFrame,
+  CANVAS_ROW_FRAME_KEYS,
   CanvasRowField,
   canvasPanelLayout,
   canvasSideText,
@@ -271,6 +273,7 @@ export function CanvasRowList(
   },
 ) {
   const listboxId = createUniqueId()
+  const [frameProps] = splitProps(props, CANVAS_ROW_FRAME_KEYS)
   const optionId = (index: number) => `${listboxId}-${index}`
   let input: HTMLElement | undefined
   let root: HTMLDivElement | undefined
@@ -497,20 +500,8 @@ export function CanvasRowList(
   </CanvasRowFrame>
   return (
     <CanvasRowField
-      rowWidth={props.rowWidth}
-      {...(props.rowScale === undefined ? {} : { rowScale: props.rowScale })}
-      place={props.place}
-      {...(props.sideTop === undefined ? {} : { sideTop: props.sideTop })}
-      {...(props.sideMaxHeight === undefined ? {} : { sideMaxHeight: props.sideMaxHeight })}
-      {...(props.sideLeft === undefined ? {} : { sideLeft: props.sideLeft })}
-      {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
-      {...(props.sideFullWidth === undefined ? {} : { sideFullWidth: props.sideFullWidth })}
-      {...(props.sideHidden === undefined ? {} : { sideHidden: props.sideHidden })}
-      {...(props.side === undefined ? {} : { side: props.side })}
-      {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
+      {...frameProps}
       ref={(element) => { root = element; props.ref?.(element) }}
-      {...(props.look === undefined ? {} : { look: props.look })}
-      {...(props.zoomed === undefined ? {} : { zoomed: props.zoomed })}
       panel={listBody}
       wrapLabel
       panelPlace={props.listPlace ?? 'below'}

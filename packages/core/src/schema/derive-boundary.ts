@@ -41,7 +41,7 @@ import { typesCompatible, typesDirectlyCompatible } from './type-relations.js'
 import { buildGraphConnectivity, describedEntries, elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY, type Connectivity } from './elaborate.js'
 import { applyUse, choiceScopeRows, framesNamesOf, isRowId, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf, scopeNamesOf } from './body.js'
 import { Formula, FormulaRefused, type FormulaScope } from '../mirror/formula.js'
-import { allRowsOf, canonicalTypeIdOf, inputsOf, isNumberWidget, scopeRowsOf, typeExprFromTypeId } from './model.js'
+import { allRowsOf, canonicalTypeIdOf, inputsOf, isNumberWidget, scopeRowsOf, typeExprFromTypeId, typeChoiceDomain } from './model.js'
 import { solveGraphTypes } from './solve.js'
 import { uncounted } from '../work-counts.js'
 import { normalizedComboOptions } from './combo-options.js'
@@ -231,14 +231,7 @@ function slotTypeOf(choice: TypeChoiceSpec, selected?: string | null): TypeExpr 
   if (choice.typeVariable !== undefined && choice.default === undefined && choice.variants !== undefined) {
     return { kind: 'variable', templateId: choice.typeVariable, allowedTypes: choice.variants.map(({ type }) => type) }
   }
-  if (choice.type !== undefined) return choice.type
-  const variants = choice.variants ?? []
-  if (variants.length === 1) return variants[0]!.type
-  if (variants.length > 1 && variants.every((variant) => variant.type.kind === 'concrete')) {
-    const names = [...new Set(variants.map((variant) => (variant.type as Extract<TypeExpr, { kind: 'concrete' }>).name))]
-    return names.length === 1 ? { kind: 'concrete', name: names[0]! } : { kind: 'union', names }
-  }
-  return { kind: 'wildcard' }
+  return typeChoiceDomain(choice)
 }
 
 /**

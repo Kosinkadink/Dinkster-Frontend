@@ -1,7 +1,7 @@
 import type { DinksterConnection } from '@dinkster/client'
-import { retainedPageRead } from '@dinkster/ui'
+import { dataRead } from './data-invalidation.js'
 
 export function secretNamesRead(connection: Pick<DinksterConnection, 'fetchSecretNames' | 'principalGeneration' | 'secretRevision'>) {
-  return retainedPageRead(connection, JSON.stringify(['secret-names', connection.principalGeneration.get(), connection.secretRevision.get()]),
+  return dataRead(connection, 'secret-names', [connection.principalGeneration.get(), connection.secretRevision.get()],
     () => connection.fetchSecretNames())
 }

@@ -1,15 +1,22 @@
 /**
- * Single invalidation map from engine and Home events to shared store keys in
- * `@dinkster/ui`'s `page-load.ts` store, isolated per backend origin.
+ * The one place that says which kinds of data the app holds and which engine
+ * and Home events make each kind old. Every held read is made here
+ * (`dataRead`, or the versioned reads in `engine-reads.ts`), and every save
+ * reports what it changed with `dataChanged`. Keys live in `@dinkster/ui`'s
+ * `page-load.ts` store, isolated per backend origin.
  */
 import {
   classifyLibraryChange,
   type DinksterConnection,
 } from "@dinkster/client";
+import { createSignal, type ReadonlySignal, type Signal } from "@dinkster/core";
 import {
   invalidatePageReads,
   invalidateStoreKeys,
+  retainedPageRead,
+  sharedPageRead,
   subscribeStoreKey,
+  type PageRead,
   type PageReadKey,
   type StoreEntrySnapshot,
 } from "@dinkster/ui";
@@ -18,15 +25,231 @@ import {
   subscribeSupervisorStatus,
 } from "./shell-route.js";
 
-export type StoreDomain =
-  | "nodes"
-  | "provisional-nodes"
-  | "projects"
-  | "project"
+/** What can make a held answer old. */
+export type DataEvent =
+  /** A new engine lifetime answered on this connection. */
+  | "reconnect"
+  /** Home restarted under the same origin. */
+  | "home-restart"
+  /** An engine reached ready. */
+  | "engine-ready"
+  /** Folders, grants, or model locations changed. */
   | "mounts"
-  | "mount-locations"
-  | "model-settings"
-  | "file-facts";
+  /** A folder scan moved forward. */
+  | "mounts-progress"
+  /** Library records changed in a way that can revoke what was readable. */
+  | "library-authority"
+  /** Projects were created, renamed, or removed. */
+  | "library-projects"
+  /** Library records and their displayed details changed. */
+  | "library-view"
+  /** Files were added; nothing readable was taken away. */
+  | "library-additions"
+  /** The upload policy changed. */
+  | "upload-policy";
+
+interface DomainRule {
+  readonly on: readonly DataEvent[];
+  /** Narrows which held answers an event makes old. */
+  readonly only?: (event: DataEvent, entry: StoreEntrySnapshot) => boolean;
+}
+
+function isFileFactMissing(entry: StoreEntrySnapshot): boolean {
+  const value = entry.value as { readonly status?: unknown } | undefined;
+  return value === undefined || value.status !== "available";
+}
+
+/**
+ * Every kind of held data and the events that make it old. A new kind of
+ * read adds a row here; a read that fits an existing row reuses it.
+ */
+const DATA_DOMAINS = {
+  // These identities already carry the source attempt, choice authority,
+  // inventory scope, or desktop bridge lifetime. Engine events do not retire them.
+  "git-refs": { on: [] },
+  "remote-choices": { on: [] },
+  "text-inventory": { on: [] },
+  "workflow-search": { on: ["reconnect", "library-authority", "library-view", "library-additions"] },
+  "collab-sessions": { on: ["reconnect"] },
+  "model-presence": { on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"] },
+  "asset-presence": { on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"] },
+  "asset-locations": { on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"] },
+  "asset-reveal": { on: [] },
+  "model-inventory": { on: ["reconnect", "home-restart", "mounts", "mounts-progress", "library-authority", "library-additions"] },
+  templates: { on: ["reconnect", "library-view", "library-additions"] },
+  "project-records": { on: ["reconnect", "home-restart", "library-authority", "library-view", "library-additions"] },
+  installations: { on: ["home-restart", "engine-ready"] },
+  "installation-usage": { on: ["home-restart", "library-projects"] },
+  "installation-history": { on: ["home-restart"] },
+  "installation-facts": { on: ["home-restart", "engine-ready"] },
+  "installation-space": { on: ["home-restart"] },
+  "installation-sandbox": { on: ["home-restart"] },
+  "installation-sandbox-running": { on: ["home-restart", "engine-ready"] },
+  "installation-sandbox-packs": { on: ["home-restart", "engine-ready"] },
+  "installation-addresses": { on: ["home-restart"] },
+  nodes: { on: ["reconnect", "engine-ready", "upload-policy"] },
+  "provisional-nodes": { on: ["reconnect", "home-restart", "engine-ready"] },
+  projects: {
+    on: ["reconnect", "home-restart", "library-authority", "library-projects"],
+  },
+  project: {
+    on: ["reconnect", "home-restart", "library-authority", "library-projects"],
+  },
+  // Added files change what each folder holds, not who may read it.
+  mounts: {
+    on: [
+      "reconnect",
+      "home-restart",
+      "mounts",
+      "mounts-progress",
+      "library-authority",
+      "library-additions",
+    ],
+  },
+  "mount-locations": {
+    on: ["reconnect", "home-restart", "mounts", "library-authority"],
+  },
+  "model-settings": {
+    on: ["reconnect", "home-restart", "mounts", "library-authority"],
+  },
+  // A file that was found stays found until authority changes; one that was
+  // missing is asked about again whenever files may have appeared.
+  "file-facts": {
+    on: ["library-authority", "library-additions", "mounts", "mounts-progress"],
+    only: (event, entry) =>
+      event === "library-authority" || isFileFactMissing(entry),
+  },
+  /** Which folders can supply one kind of asset. */
+  "asset-sources": {
+    on: ["reconnect", "mounts", "library-authority", "library-additions"],
+  },
+  /** The folders the Assets panel browses. */
+  "asset-folders": {
+    on: ["reconnect", "mounts", "library-authority", "library-additions"],
+  },
+  /** The files and folders inside one folder a picker or panel lists. */
+  "mount-entries": {
+    on: ["reconnect", "mounts", "library-authority", "library-additions"],
+  },
+  /** The selectable assets of one kind. */
+  "asset-selections": {
+    on: ["reconnect", "mounts", "library-authority", "library-additions"],
+  },
+  "runtime-settings": { on: ["reconnect", "home-restart", "engine-ready"] },
+  "library-storage": {
+    on: [
+      "reconnect",
+      "home-restart",
+      "mounts",
+      "library-authority",
+      "library-additions",
+    ],
+  },
+  "model-provider": { on: ["reconnect", "home-restart"] },
+  principals: { on: ["reconnect", "home-restart"] },
+  delegations: { on: ["reconnect", "home-restart"] },
+  "model-licenses": { on: ["reconnect", "home-restart"] },
+  "machine-trust": { on: ["reconnect", "home-restart"] },
+  "pack-settings": { on: ["reconnect", "home-restart", "engine-ready"] },
+  "folder-capabilities": { on: ["reconnect", "home-restart"] },
+  "folder-places": { on: ["reconnect", "home-restart"] },
+  "secret-names": { on: ["reconnect", "home-restart"] },
+  "folder-removals": {
+    on: ["reconnect", "home-restart", "mounts", "library-authority"],
+  },
+  "model-location-children": {
+    on: ["reconnect", "home-restart", "mounts", "library-authority"],
+  },
+} as const satisfies Record<string, DomainRule>;
+
+export type StoreDomain = keyof typeof DATA_DOMAINS;
+
+const EVENT_OPTIONS: Partial<
+  Record<
+    DataEvent,
+    { readonly clearVersion?: boolean; readonly keepInFlight?: boolean }
+  >
+> = {
+  // A new server lifetime clears epoch versions while keeping ETags for conditional 304s.
+  reconnect: { clearVersion: true },
+  "home-restart": { clearVersion: true },
+  // Progress and additions refresh displays without retiring pending reads.
+  "mounts-progress": { keepInFlight: true },
+  "library-additions": { keepInFlight: true },
+};
+
+function domainRule(key: string): DomainRule | undefined {
+  const domain = parseStoreDomain(key);
+  return domain === undefined
+    ? undefined
+    : (DATA_DOMAINS as Record<string, DomainRule>)[domain];
+}
+
+const domainRevisions = new WeakMap<object, Map<StoreDomain, Signal<number>>>();
+
+function domainRevision(owner: object, domain: StoreDomain): Signal<number> {
+  let revisions = domainRevisions.get(owner);
+  if (!revisions) domainRevisions.set(owner, (revisions = new Map()));
+  let revision = revisions.get(domain);
+  if (!revision) revisions.set(domain, (revision = createSignal(0)));
+  return revision;
+}
+
+function bumpDomains(
+  owner: object,
+  reached: (domain: StoreDomain) => boolean,
+): void {
+  for (const [domain, revision] of domainRevisions.get(owner) ?? []) {
+    if (reached(domain)) revision.update((value) => value + 1);
+  }
+}
+
+/**
+ * Changes whenever one kind of data becomes old for this target, or its
+ * principal changes. For a list that pages its own reads and only needs to
+ * know when to ask again.
+ */
+export function dataRevision(
+  target: StoreTarget & {
+    readonly principalGeneration?: ReadonlySignal<number>;
+  },
+  domain: StoreDomain,
+): ReadonlySignal<number> {
+  const revision = domainRevision(dataStoreOwner(target), domain);
+  const principal = target.principalGeneration;
+  if (principal === undefined) return revision;
+  return {
+    get: () => revision.get() + principal.get(),
+    subscribe: (listener) => {
+      const notify = (): void => listener(revision.get() + principal.get());
+      const stopRevision = revision.subscribe(notify);
+      const stopPrincipal = principal.subscribe(notify);
+      return () => {
+        stopRevision();
+        stopPrincipal();
+      };
+    },
+  };
+}
+
+/** Make old every held answer the table says this event reaches. */
+function applyDataEvent(target: StoreTarget | string, event: DataEvent): void {
+  bumpDomains(dataStoreOwner(target), (domain) =>
+    (DATA_DOMAINS[domain].on as readonly DataEvent[]).includes(event),
+  );
+  invalidateStoreKeys(
+    dataStoreOwner(target),
+    (key, entry) => {
+      const rule = domainRule(key);
+      return (
+        rule !== undefined &&
+        rule.on.includes(event) &&
+        (rule.only?.(event, entry) ?? true)
+      );
+    },
+    { ...EVENT_OPTIONS[event], retainOnFailure: true },
+  );
+}
 
 export type StoreTarget = object & {
   readonly baseUrl?: string | undefined;
@@ -118,51 +341,15 @@ export function parseStoreDomain(key: string): StoreDomain | undefined {
   }
 }
 
-const RECONNECT_DOMAINS: ReadonlySet<StoreDomain> = new Set([
-  "nodes",
-  "provisional-nodes",
-  "projects",
-  "project",
-  "mounts",
-  "mount-locations",
-  "model-settings",
-]);
-
-const HOME_RESTART_DOMAINS: ReadonlySet<StoreDomain> = new Set([
-  "provisional-nodes",
-  "projects",
-  "project",
-  "mounts",
-  "mount-locations",
-  "model-settings",
-]);
-
-const MOUNT_CHANGE_DOMAINS: ReadonlySet<StoreDomain> = new Set([
-  "mounts",
-  "mount-locations",
-  "model-settings",
-]);
-
-const LIBRARY_AUTHORITY_DOMAINS: ReadonlySet<StoreDomain> = new Set([
-  "projects",
-  "project",
-  "mounts",
-  "mount-locations",
-  "model-settings",
-  "file-facts",
-]);
-
-function isFileFactMissing(entry: StoreEntrySnapshot): boolean {
-  const value = entry.value as { readonly status?: unknown } | undefined;
-  return value === undefined || value.status !== "available";
-}
-
 export function invalidateStoreDomains(
   target: StoreTarget | string,
   domains: ReadonlySet<StoreDomain> | readonly StoreDomain[],
   options?: { readonly clearVersion?: boolean; readonly notify?: boolean },
 ): void {
   const domainSet = domains instanceof Set ? domains : new Set(domains);
+  if (options?.notify !== false) {
+    bumpDomains(dataStoreOwner(target), (domain) => domainSet.has(domain));
+  }
   invalidateStoreKeys(
     dataStoreOwner(target),
     (key) => {
@@ -196,46 +383,33 @@ export function invalidateOnCompositionComplete(
   });
 }
 
-/** `library_changed`: maps library change kinds to project, mount, model-setting, and file-fact keys. */
+/** `library_changed`: change kinds carry no record identities, only what sort of change happened. */
 export function invalidateOnLibraryChanged(
   target: StoreTarget | string,
   kinds: readonly string[] | undefined,
 ): void {
   const classification = classifyLibraryChange(kinds);
   if (classification === "authority") {
-    invalidateStoreDomains(target, LIBRARY_AUTHORITY_DOMAINS);
+    applyDataEvent(target, "library-authority");
     return;
   }
-  const hasProjects =
-    kinds === undefined || kinds.length === 0 || kinds.includes("project");
-  if (hasProjects || classification === "additions") {
-    invalidateStoreKeys(dataStoreOwner(target), (key, entry) => {
-      const domain = parseStoreDomain(key);
-      if (hasProjects && (domain === "projects" || domain === "project"))
-        return true;
-      if (classification === "additions" && domain === "file-facts")
-        return isFileFactMissing(entry);
-      return false;
-    });
+  if (kinds === undefined || kinds.length === 0 || kinds.includes("project")) {
+    applyDataEvent(target, "library-projects");
+  }
+  if (classification === "additions") {
+    applyDataEvent(target, "library-additions");
+  }
+  if (classification === "view") {
+    applyDataEvent(target, "library-view");
   }
 }
 
-/** `mounts_changed`: folder scan progress coalesces mount-progress and missing file-fact checks; mount changes invalidate mount and model stores. */
+/** `mounts_changed`: scan progress refreshes displays; a real change also retires mount and model answers. */
 export function invalidateOnMountsChanged(
   target: StoreTarget | string,
   progressOnly = false,
 ): void {
-  const owner = dataStoreOwner(target);
-  if (progressOnly) {
-    invalidateStoreKeys(owner, (key) => parseStoreDomain(key) === "mounts", {
-      keepInFlight: true,
-    });
-  } else {
-    invalidateStoreDomains(target, MOUNT_CHANGE_DOMAINS);
-  }
-  invalidateStoreKeys(owner, (key, entry) => {
-    return parseStoreDomain(key) === "file-facts" && isFileFactMissing(entry);
-  });
+  applyDataEvent(target, progressOnly ? "mounts-progress" : "mounts");
 }
 
 export function invalidateMountsStore(
@@ -264,9 +438,7 @@ export function invalidateOnConnectionLifecycle(
     });
     return;
   }
-  if (event === "reconnect") {
-    invalidateStoreDomains(target, RECONNECT_DOMAINS, { clearVersion: true });
-  }
+  if (event === "reconnect") applyDataEvent(target, "reconnect");
 }
 
 /** Supervisor status observation: invalidates on a new Home `homeId` or an engine reaching `ready`. */
@@ -286,9 +458,7 @@ export function invalidateOnHomeStatus(
     const previousHomeId = scope.homeIds.get(origin);
     scope.homeIds.set(origin, status.homeId);
     if (previousHomeId !== undefined && previousHomeId !== status.homeId) {
-      invalidateStoreDomains(origin, HOME_RESTART_DOMAINS, {
-        clearVersion: true,
-      });
+      applyDataEvent(origin, "home-restart");
     }
   }
   if (typeof status.state === "string") {
@@ -299,7 +469,7 @@ export function invalidateOnHomeStatus(
       previousState !== undefined &&
       previousState !== "ready"
     ) {
-      invalidateStoreDomains(origin, ["nodes", "provisional-nodes"]);
+      applyDataEvent(origin, "engine-ready");
     }
   }
 }
@@ -322,7 +492,85 @@ export function invalidateProjectsStore(
 export function invalidateOnUploadPolicyChanged(
   target: StoreTarget | string,
 ): void {
-  invalidateStoreDomains(target, ["nodes"]);
+  applyDataEvent(target, "upload-policy");
+}
+
+/**
+ * A held read of one declared kind of data. `params` tell apart the answers
+ * of that kind (project, principal, filter). A page load that shows it reads
+ * again when the table says an event made it old, or when a save reports the
+ * kind with `dataChanged`.
+ */
+export function dataRead<T>(
+  target: StoreTarget | string,
+  domain: StoreDomain,
+  params: readonly unknown[],
+  read: () => Promise<T>,
+  options?: {
+    /** Concurrent readers share one request; `complete` says whether an answer may be kept. */
+    readonly shared?: true | ((value: T) => boolean);
+    readonly cacheable?: (value: T) => boolean;
+    /** False when a failed refresh must not supply an answer on the next open. */
+    readonly retainOnFailure?: false;
+    /** False when the caller reloads itself with `watchData` because more than the read must rerun. */
+    readonly live?: boolean;
+  },
+): PageRead<T> & { readonly retained: PageReadKey } {
+  const owner = dataStoreOwner(target);
+  const key = storeKey(domain, ...params);
+  const held =
+    options?.shared !== undefined
+      ? sharedPageRead(
+          owner,
+          key,
+          read,
+          options.shared === true ? undefined : options.shared,
+        )
+      : options?.cacheable === undefined
+        ? retainedPageRead(owner, key, read)
+        : retainedPageRead(owner, key, read, options.cacheable);
+  if (options?.retainOnFailure === false) {
+    Object.assign(held, { retainOnFailure: false as const });
+  }
+  return options?.live === false
+    ? held
+    : Object.assign(held, { live: true as const });
+}
+
+/** A save or other local write made these kinds of data old. */
+export function dataChanged(
+  target: StoreTarget | string,
+  ...domains: readonly StoreDomain[]
+): void;
+/** A custom loader can retire answers without scheduling a second reload. */
+export function dataChanged(
+  target: StoreTarget | string,
+  domains: readonly StoreDomain[],
+  options: { readonly notify: false },
+): void;
+export function dataChanged(
+  target: StoreTarget | string,
+  ...changes:
+    | readonly StoreDomain[]
+    | [readonly StoreDomain[], { readonly notify: false }]
+): void {
+  if (typeof changes[0] === "object") {
+    invalidateStoreDomains(
+      target,
+      changes[0],
+      changes[1] as { readonly notify: false },
+    );
+  } else {
+    invalidateStoreDomains(target, changes as readonly StoreDomain[]);
+  }
+}
+
+/** Run `listener` whenever the answer a read holds becomes old. */
+export function watchData(
+  read: { readonly retained: PageReadKey },
+  listener: () => void,
+): () => void {
+  return subscribeStoreKey(read.retained.owner, read.retained.key, listener);
 }
 
 /** Principal change: evicts held answers and ETags so data never crosses principal boundaries. */

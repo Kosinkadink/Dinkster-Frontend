@@ -5,7 +5,8 @@ import type { AssetSelectionOption, DinksterConnection } from '@dinkster/client'
 import { CollectionPanel } from '../CollectionPanel.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductActionFooter } from '../ProductForm.js'
-import { createPageLoad, retainedPageRead, type PageLoadError, ProductPanelMessage, ProductButton as SharedButton } from '@dinkster/ui'
+import { createPageLoad, type PageLoadError, ProductPanelMessage, ProductButton as SharedButton } from '@dinkster/ui'
+import { dataRead } from '../data-invalidation.js'
 import { pageLoadFailure } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
 import { ProductRetryButton } from '@dinkster/ui'
@@ -41,7 +42,7 @@ export function AssetSelectionEditor(props: {
       setScopeGeneration((generation) => generation + 1)
     }
     scope = { connection, kind, project, authority }
-    await page.load(retainedPageRead(connection, JSON.stringify(['source-selections', kind, project, authority]), async () => {
+    await page.load(dataRead(connection, 'asset-selections', [kind, project, authority], async () => {
       try {
         const options = await connection.listAssetSelections(kind, abort.signal, project)
         abort.signal.throwIfAborted()

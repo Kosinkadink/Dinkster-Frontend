@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DINKSTER_REF: fe1c91bb6d253b85d572764959fafe03c15c12cf
+  DINKSTER_REF: 69b993009c33a07473e341bd37297583fa5d550a
 
 jobs:
   validation-plan:
@@ -228,7 +228,8 @@ jobs:
         if: matrix.project == 'native-startup'
       - run: pnpm --filter @dinkster/e2e exec playwright install chromium
       - uses: ./.github/actions/install-software-vulkan
-      - run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.hosted.config.ts --project=${{ matrix.project }} --workers=1 --trace=retain-on-failure ${{ matrix.shard }} --reporter=line,json,./custom-widget-server-reporter.ts
+      - id: browser
+        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.hosted.config.ts --project=${{ matrix.project }} --workers=1 --trace=retain-on-failure ${{ matrix.shard }} --reporter=line,json,./custom-widget-server-reporter.ts
         env:
           # Match the software Vulkan driver available on CPU-only runners.
           VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
@@ -238,8 +239,9 @@ jobs:
           DINKSTER_E2E_NATIVE_PORT: "15412"
           DINKSTER_E2E_USE_NATIVE: "1"
           DINKSTER_NATIVE_BACKEND: http://127.0.0.1:15412
+      # Runs after a failed browser case too, so one failure does not hide the other.
       - name: Prove the ordinary third-party pack contract
-        if: matrix.name == 'backend serial 1/2'
+        if: ${{ !cancelled() && steps.browser.conclusion != 'skipped' && matrix.name == 'backend serial 1/2' }}
         run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.extension-contract.config.ts --trace=retain-on-failure --output=extension-test-results --reporter=line,json
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/.ci/extension-contract-results.json
@@ -290,6 +292,10 @@ jobs:
     needs: [validation-plan, ci, e2e]
     runs-on: ${{ fromJSON(vars.CI_RUNNERS).linux }}
     timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
+      issues: write
     steps:
       - name: Record every lane result
         env:
@@ -307,6 +313,71 @@ jobs:
           path: main-validation-status.json
           retention-days: 30
           if-no-files-found: error
+      # Nothing blocks on this workflow, so a red branch is reported where
+      # people look: one open issue per branch, closed by the next green run.
+      - name: Keep one issue open while the branch is red
+        if: always() && github.workflow == 'Full validation' && (github.event_name == 'push' || github.event_name == 'schedule')
+        uses: actions/github-script@v7
+        env:
+          RUN_HEAVY: ${{ needs.validation-plan.outputs.run-heavy }}
+          CI_RESULT: ${{ needs.ci.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+        with:
+          script: |
+            const results = [process.env.CI_RESULT, process.env.E2E_RESULT];
+            if (process.env.RUN_HEAVY !== 'true') return;
+            const red = results.includes('failure');
+            if (!red && !results.every((result) => result === 'success')) return;
+            const branch = context.ref.replace('refs/heads/', '');
+            const title = `Full validation is red on ${branch}`;
+            const open = await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo,
+              state: 'open',
+              labels: 'full-validation',
+              per_page: 100,
+            });
+            const issue = open.find((item) => item.title === title && !item.pull_request);
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            if (!red) {
+              if (!issue) return;
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: issue.number,
+                body: `Green at ${context.sha}: ${run}`,
+              });
+              await github.rest.issues.update({
+                ...context.repo,
+                issue_number: issue.number,
+                state: 'closed',
+              });
+              return;
+            }
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              ...context.repo,
+              run_id: context.runId,
+              per_page: 100,
+            });
+            const failed = jobs.filter((job) => job.conclusion === 'failure' && job.name !== 'e2e').map((job) => job.name);
+            const line = `Red at ${context.sha}: ${run}\nFailed: ${failed.join(', ') || 'see the run'}`;
+            if (issue) {
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: issue.number,
+                body: line,
+              });
+              return;
+            }
+            await github.rest.issues
+              .createLabel({ ...context.repo, name: 'full-validation', color: 'b60205' })
+              .catch((error) => {
+                if (error.status !== 422) throw error;
+              });
+            await github.rest.issues.create({
+              ...context.repo,
+              title,
+              labels: ['full-validation'],
+              body: `Full validation runs the broad browser sets after a change lands on ${branch}; pull request checks do not run them. This issue stays open while that run is red and closes on the next green run.\n\n${line}`,
+            });
       - name: Require every selected lane to pass
         env:
           RUN_HEAVY: ${{ needs.validation-plan.outputs.run-heavy }}

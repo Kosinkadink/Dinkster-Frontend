@@ -1,5 +1,6 @@
 import type { DinksterConnection, MountDescriptor, MountEntry } from '@dinkster/client'
 import type { CollectionPageRequest } from '@dinkster/core'
+import { dataRevision } from '../data-invalidation.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
 import { assetKindMatches, committableAssetRef, isCompatible } from './helpers.js'
 
@@ -27,7 +28,7 @@ export function mountAssetSource(connection: DinksterConnection, mount: string |
     readIdentity: () => ({ owner: connection, key: JSON.stringify([
       connection.principalGeneration.get(), mountId, mountIds, opts.folders, opts.names,
     ]) }),
-    readRevision: connection.principalGeneration,
+    readRevision: dataRevision(connection, 'mount-entries'),
     capabilities: { folders: mountId !== undefined, query: true, kindFilter: true, thumbnails: true, actions: false },
     async page(req) {
       const folder = req.folder ?? ''

@@ -65,9 +65,11 @@ test('whole-workflow and executing-node progress update from the same execution 
         [nodeIds[2]!]: { state: 'running', value: 0.5, max: 20 },
       },
     } as never)
-    bridge.renderer!.fitToScene()
     return { execution, runningNode: nodeIds[2]! }
   })
+  // A newly opened workflow is drawn, and framed, once its own workflow worker has built the scene.
+  await expect.poll(() => page.evaluate((runningNode) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === runningNode), seed.runningNode)).toBe(true)
   await settlePaint(page)
 
   const workflowProgress = page.getByTestId('workflow-progress')

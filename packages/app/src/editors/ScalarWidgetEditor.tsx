@@ -15,6 +15,7 @@ import {
 } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { canvasPaintTokens, defaultTokens } from '@dinkster/canvas'
+import { matchesCommandKey } from '../settings.js'
 import Check from 'lucide-solid/icons/check'
 import X from 'lucide-solid/icons/x'
 import { ProductFieldError, ProductShortcutText, useProductSpellcheck, ProductScrollbar } from '@dinkster/ui'
@@ -27,6 +28,7 @@ import { rowPlacement, visibleCanvas } from './row-placement.js'
 import { createTextCompletions, type TextControl } from './text-completions.js'
 import {
   WidgetEditorController,
+  commitEditorText,
   type WidgetEditorImplementationProps,
   type WidgetEditorProps,
   type WidgetEditorState,
@@ -34,7 +36,7 @@ import {
 import { ProductActionFooter, ProductField, productFieldIds } from '../ProductForm.js'
 import { Icon } from '../Icon.js'
 import { canvasBaselineRow, devicePixelSnap, domFirstBaseline } from '../widget-editor-position.js'
-import { parseNumericCommit, parsePrimitiveListCommit, resolveTextCommit, widgetCommitError } from '../widget-commit.js'
+import { parseNumericCommit, parsePrimitiveListCommit, widgetCommitError } from '../widget-commit.js'
 
 export function isInNodeTextEditor(ed: WidgetEditorState): boolean {
   return ed.spec?.widgetType === 'STRING' && ed.multiline
@@ -75,17 +77,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   /** Resolves true once the editor is closed, false while it stays open. */
   const commitTarget = (value: Json): Promise<boolean> => {
     if (!live || props.commitPending()) return Promise.resolve(false)
-    if (text && typeof value === 'string' && ed.target.kind === 'input') {
-      const graphId = ed.target.familyOwner?.graphId ?? ed.graphId
-      const nodeId = ed.target.familyOwner?.nodeId ?? ed.target.nodeId
-      const inputId = ed.target.familyOwner?.valueKey ?? ed.target.valueKey
-      const current = ed.tab.store.doc.graphs[graphId]?.nodes[nodeId]?.values[inputId]
-      const resolution = resolveTextCommit(ed.initial, value, current)
-      if (resolution.kind === 'none') { props.close(); return Promise.resolve(true) }
-      if (resolution.kind === 'splice') {
-        return props.commitCommand({ command: 'text.splice', params: { graphId, nodeId, inputId, ...resolution.splice } })
-      }
-    }
+    if (text && typeof value === 'string') return commitEditorText(props, value)
     return props.commitValue(value)
   }
 
@@ -150,12 +142,12 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   const completions = createTextCompletions(host, () => live)
   const { open, entries, interaction, requestCompletions, completionHandlers, completionKeyDown, Suggestions } = completions
 
-  // In the multiline box Ctrl+Enter stores the text and then runs the
+  // In the multiline box Queue stores the text and then runs the
   // workflow, as it does everywhere. Where rows are edited in place, Tab
   // stores it and opens the next or previous row of the node; a tab
   // character cannot be typed. The suggestion list keeps the first Tab.
   const multilineKeyDown = (event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }): void => {
-    if (!event.isComposing && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    if (matchesCommandKey(host.app, event, 'workflow.queue', true)) {
       event.preventDefault()
       const queue = host.app.commands.get('workflow.queue')
       void commit(event.currentTarget).then((closed) => { if ((closed || !live) && queue?.enabled?.() !== false) queue?.run() })

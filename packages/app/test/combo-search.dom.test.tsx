@@ -9,6 +9,7 @@ import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
 import { provideRowListLookups, type RowListLookupState } from '../src/editors/InRowListEditor.js'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { coreCommandRegistry, DocumentStore, elabInputsOf, elaborateInterface, loadDocument, type NodeSchema } from '@dinkster/core'
+import { shortcutApp } from './fixtures/workflow-app.js'
 
 const options = [
   { value: 'dinkster.alpha', label: 'Alpha Model', info: 'Fast baseline', folder: 'Models/Fast' },
@@ -37,6 +38,7 @@ const mountEditor = (ed: WidgetEditorState, appOverrides: Partial<AppState> = {}
   const [open, setOpen] = createSignal(true)
   let clickAway: (() => void) | undefined
   const app = {
+    ...shortcutApp(),
     backendForTab: () => ({ protocol: 'v1', scopedClient: { remoteChoiceAuthority: () => 0 } }),
     backendsTick: { get: () => 0, subscribe: () => () => {} },
     dispatchEditTo,

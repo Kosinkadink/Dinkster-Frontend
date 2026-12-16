@@ -6,6 +6,20 @@
 - Use plain 7-bit ASCII in code, comments, commits, PRs, and docs (locale resource files `en.json` and `zh.json` are the only locale catalogs; adding another locale requires a user ruling).
 - Comments explain non-obvious invariants and constraints without temporary planning jargon or history narratives.
 
+## Where things go
+
+Each entry names the one place for a kind of change and the check in `pnpm ci:fast` that fails when it goes elsewhere. When a seam does not fit, extend the seam in the same pull request instead of going around it.
+
+- **A panel:** one module that exports the component and its descriptor factory; `App.tsx` only lists the factory. `pnpm check:panel-declarations`.
+- **A tab kind (a page, or a document that opens as tabs):** one module with a page descriptor, registered with `app.pages.register`. The page tab host (`packages/app/src/page-tabs.tsx`) owns tab identity, opening, closing, restore, and save routing. `pnpm check:tab-kinds`.
+- **A request to the engine:** the route's area client; see Engine HTTP requests. `pnpm check:engine-requests`.
+- **Any other network transport (`fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest`):** `packages/client/src` only. `pnpm check:network-boundaries`.
+- **Engine data a view holds:** `dataRead` against a kind in `DATA_DOMAINS` (`packages/app/src/data-invalidation.ts`), which lists the events that make each kind old; report a local write with `dataChanged`. `pnpm check:data-reads`.
+- **Browser storage (`localStorage`, `sessionStorage`, `indexedDB`):** the storage modules listed in `scripts/check-browser-storage.mjs`; components call their helpers. `pnpm check:browser-storage`.
+- **A keyboard shortcut:** a command registered with `app.commands` and bound with `app.keybindings.register`, so the user can rebind it; an editor that must finish its draft first asks `matchesCommandKey` (`packages/app/src/settings.ts`). No check enforces this one.
+- **A control:** see UI primitives and visual verification.
+- **Code two files need:** one shared module. `pnpm check:duplicate-code` rejects cross-file copies of 10 significant logical lines in production `packages/*/src`; only shrink exact-content exceptions.
+
 ## Package performance and architectural invariants
 
 Follow the scoped invariants in each package before modifying its core paths:
@@ -14,6 +28,11 @@ Follow the scoped invariants in each package before modifying its core paths:
 - [Canvas frame budget, tile reuse, and interactive drags (`@dinkster/canvas`)](packages/canvas/AGENTS.md)
 - [Shared immutable fetches and batched reads (`@dinkster/client`)](packages/client/AGENTS.md)
 - [Virtualized lists and batched DOM measurement (`@dinkster/ui`)](packages/ui/AGENTS.md)
+
+## Engine HTTP requests
+
+- Call engine routes through `callRoute` (`packages/client/src/http-endpoint.ts`) from the route's area client in `packages/client/src/routes/<area>.ts`, exposed as `DinksterConnection.api.<area>`. Route names, methods, and paths come from `packages/client/src/http-routes.generated.ts`; regenerate it with `python <Dinkster>/tools/gen_http_routes.py --frontend-root .` whenever `DINKSTER_REF` moves, and implement every frontend-audience route it lists (typecheck enforces this).
+- Hand-written engine paths only go down (`pnpm check:engine-requests`). When a request does not fit a declared route or `callRoute`, declare or extend it in the engine first, then extend the client seam in the same pull request that uses it.
 
 ## UI primitives and visual verification
 

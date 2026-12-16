@@ -241,6 +241,7 @@ async function startEditor(
   // readiness through it, not for the kept node tables below.
   if (import.meta.env.MODE === 'test') {
     window.__dinksterTest = { app, semanticDerivations: 0, syntheticWorkflow }
+    app.pages.register((await import('../test/fixtures/note-document.js')).testNotes)
   }
   if (options.stillWanted?.() === false) {
     disposeLocale()

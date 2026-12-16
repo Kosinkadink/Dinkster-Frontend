@@ -1,6 +1,6 @@
-import type { DinksterConnection, MemoryStatus } from '@dinkster/client'
+import type { DinksterConnection, MemoryRoutes, MemoryStatus } from '@dinkster/client'
 
-type MemoryConnection = Pick<DinksterConnection, 'status' | 'fetchMemoryStatus' | 'onMemoryStatus'> & Partial<Pick<DinksterConnection, 'principalGeneration'>>
+type MemoryConnection = Pick<DinksterConnection, 'status' | 'onMemoryStatus'> & { readonly api: { readonly memory: Pick<MemoryRoutes, 'status'> } } & Partial<Pick<DinksterConnection, 'principalGeneration'>>
 type Timer = ReturnType<typeof setInterval>
 
 interface MemoryObserver {
@@ -116,7 +116,7 @@ export class MemoryStatusController {
     const requestGeneration = details ? ++this.detailRequestGeneration : ++this.baseRequestGeneration
     const pushVersion = this.pushVersion
     const detailGeneration = this.detailGeneration
-    void this.connection.fetchMemoryStatus(details).then((status) => {
+    void this.connection.api.memory.status(details).then((status) => {
       if (this.disposed || requestGeneration !== (details ? this.detailRequestGeneration : this.baseRequestGeneration) ||
         (details ? detailGeneration !== this.detailGeneration : pushVersion !== this.pushVersion)) return
       if (details && !this.hasStatus) this.baseRequestGeneration++

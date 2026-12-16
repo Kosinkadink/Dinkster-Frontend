@@ -4,7 +4,7 @@ import { useAppMessage } from './locale.js'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 
 export async function engineHasRunningOrQueuedWork(connection: DinksterConnection): Promise<boolean> {
-  const { queue } = await connection.fetchMemoryStatus()
+  const { queue } = await connection.api.memory.status()
   return queue.running.length > 0 || queue.queued > 0
 }
 

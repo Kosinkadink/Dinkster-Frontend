@@ -1,11 +1,11 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup, untrack, type Component } from 'solid-js'
+import { matchesCommandKey } from '../settings.js'
 import { createStore, reconcile } from 'solid-js/store'
 import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, type Json } from '@dinkster/core'
 import { defaultTokens, presentedType } from '@dinkster/canvas'
 import type { MountSettings } from '@dinkster/client'
 import {
   createPageLoad,
-  subscribeStoreKey,
   CanvasListSideLink,
   CanvasRowList,
   ProductRepeatChoiceLabel,
@@ -18,6 +18,7 @@ import {
   type CanvasListStatus,
 } from '@dinkster/ui'
 import { comboOptions } from '../app-view-rows.js'
+import { watchData } from '../data-invalidation.js'
 import { comboMenuEntries, comboRenderWindow, type ComboOption, type ComboRenderWindow } from '../combo-search.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { createRemoteCombo } from './ComboEditorImplementation.js'
@@ -123,7 +124,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     const backend = host.app.backendForTab(ed.tab)
     if (backend.protocol === 'dinkster') {
       const baseSettings = engineMountSettingsRead(backend.connection)
-      onCleanup(subscribeStoreKey(baseSettings.retained.owner, baseSettings.retained.key, loadMounts))
+      onCleanup(watchData(baseSettings, loadMounts))
     }
     const connection = backend.connection
     onCleanup(connection.principalGeneration.subscribe(loadMounts))
@@ -407,6 +408,15 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   const onKeyDown = (event: KeyboardEvent): void => {
     // A composed character is typed into the filter; its keys pick nothing.
     if (event.isComposing) return
+    if (matchesCommandKey(host.app, event, 'workflow.queue', true)) {
+      // Queue runs with the stored value; the highlight is not a pick.
+      event.preventDefault()
+      if (props.commitPending()) return
+      props.close()
+      const queue = host.app.commands.get('workflow.queue')
+      if (queue?.enabled?.() !== false) queue?.run()
+      return
+    }
     const total = count()
     const move = (index: number): void => {
       event.preventDefault()
@@ -420,14 +430,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     else if (event.key === 'ArrowUp') move((highlight() ?? 1) - 1)
     else if (event.key === 'Home' && !event.shiftKey) move(0)
     else if (event.key === 'End' && !event.shiftKey) move(total - 1)
-    else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-      // Ctrl+Enter runs with the stored value; the highlight is not a pick.
-      event.preventDefault()
-      if (props.commitPending()) return
-      props.close()
-      const queue = host.app.commands.get('workflow.queue')
-      if (queue?.enabled?.() !== false) queue?.run()
-    } else if (event.key === 'Enter') {
+    else if (event.key === 'Enter') {
       event.preventDefault()
       if (zone().kind !== 'list') { runZone(); return }
       const index = highlight()
