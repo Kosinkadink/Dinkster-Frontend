@@ -19,6 +19,7 @@ import {
 } from '@dinkster/ui'
 import type { WidgetEditorProps } from '../WidgetEditorController.js'
 import { dataRead } from '../data-invalidation.js'
+import { useAppMessage } from '../locale.js'
 
 interface CompletionEntry extends ProductSuggestionItem {
   readonly completion: TextCompletion
@@ -48,6 +49,7 @@ export type TextControl = HTMLInputElement | HTMLTextAreaElement
  * picked suggestion is written into the control.
  */
 export function createTextCompletions(host: WidgetEditorProps, isLive: () => boolean, onAccepted?: (control: TextControl) => void) {
+  const message = useAppMessage()
   const ed = host.ed
   const text = ed.spec?.widgetType === stringKind.type
   const [session, setSession] = createSignal<CompletionSession>({ status: 'idle' })
@@ -221,7 +223,7 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
     const state = currentSession()
     return state.status !== 'idle' && state.failure ? { id: `${interaction.statusId}-error`, message: state.failure } : undefined
   }
-  const Suggestions = () => <Show when={open() && completionAnchor !== undefined}><ProductSuggestions ariaLabel="Text suggestions" anchor={placeAt?.() ?? completionAnchor!} {...(host.boundary === undefined ? {} : { boundary: host.boundary })} alert={alert()} state={surfaceState()} interaction={interaction} onAccept={(entry) => accept(completionAnchor!, entry)} /></Show>
+  const Suggestions = () => <Show when={open() && completionAnchor !== undefined}><ProductSuggestions ariaLabel={message('widgetEditor.textSuggestions')} anchor={placeAt?.() ?? completionAnchor!} {...(host.boundary === undefined ? {} : { boundary: host.boundary })} alert={alert()} state={surfaceState()} interaction={interaction} onAccept={(entry) => accept(completionAnchor!, entry)} /></Show>
   const completionKeyDown = (event: KeyboardEvent & { currentTarget: TextControl }): boolean => interaction.onKeyDown(event, entries(), event.currentTarget, (entry) => accept(event.currentTarget, entry), closeCompletions)
   return {
     open,

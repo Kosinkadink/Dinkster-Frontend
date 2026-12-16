@@ -961,7 +961,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       <span class="collection-search-field">
         <ProductSearchInput value={modelQuery()} placeholder={message('assets.chooser.searchModels', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')) })}
           aria-label={message('assets.chooser.searchModels', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')) })}
-          clearLabel={`Clear ${message('assets.chooser.searchModels', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')) }).toLocaleLowerCase()}`}
+          clearLabel={message('assets.chooser.clearModelSearch', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')).toLocaleLowerCase() })}
           density="panel" data-testid="asset-models-search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-haspopup="listbox"
           aria-controls={modelResultsId} aria-busy={models?.loading() ?? false} autocomplete="off"
           onInput={(event) => setModelQuery(event.currentTarget.value)} />
@@ -1036,7 +1036,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             <ProductNotice tone="error" testId="asset-match-error">{text()}</ProductNotice>
           )}</Show>
           <Show when={!assetMatchPending() && assetMatchCandidates().length === 0 && assetMatchError() === undefined}>
-            <ProductPanelMessage tone="empty" message="No exact local matches. Refresh or search the assets below." />
+            <ProductPanelMessage tone="empty" message={message('assets.match.noExactLocal')} />
           </Show>
           <div class="asset-match-candidates">
             <Show when={assetMatchCandidates().length > 0}>
