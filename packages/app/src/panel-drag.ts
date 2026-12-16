@@ -1,4 +1,8 @@
-import { DOCK_ZONE_IDS, MAX_ZONE_SECTIONS, type DockZoneId } from './dock-layout.js'
+import { createSignal as createSolidSignal, onCleanup } from 'solid-js'
+import type { AppState } from './app-state.js'
+import { canDockInZone, DOCK_ZONE_IDS, MAX_ZONE_SECTIONS, type DockZoneId } from './dock-layout.js'
+import { movePanel } from './panel-location.js'
+import type { TooltipController } from './tooltips.js'
 
 export const PANEL_DRAG_THRESHOLD = 4
 export const DOCK_EDGE_TARGET_SIZE = 24
@@ -395,4 +399,367 @@ export function panelDragTargetGeometry(
   const section = zone.sections.find((candidate) => candidate.section === target.section)
   if (section === undefined) return { rect: zone.previewRect }
   return { rect: target.kind === 'zone' ? section.bodyRect : section.tabStrip.rect }
+}
+
+/** What the panel drag gesture reads from the shell. */
+export interface PanelDragHost {
+  readonly app: Pick<AppState, 'panels' | 'dock'>
+  readonly tooltips: Pick<TooltipController, 'hide'>
+  /** The shell body, read when the gesture runs; it is assigned after creation. */
+  readonly bodyElement: () => HTMLElement
+  readonly dockWidth: () => number
+  readonly railWidth: () => number
+  readonly bottomHeight: () => number
+  readonly activityBarVisible: () => boolean
+}
+
+/**
+ * The pointer gesture that drags a docked panel's tab to another place: it
+ * measures the dock, follows the pointer, publishes the drag for the overlay
+ * and the tab strips, and on release moves the panel, activates it, or rolls
+ * back. Create it while the shell component is created; its cleanup joins the
+ * component's.
+ */
+export function createPanelDrag(host: PanelDragHost) {
+  const { app, tooltips, bodyElement, dockWidth, railWidth, bottomHeight, activityBarVisible } =
+    host
+  const [panelDrag, setPanelDrag] = createSolidSignal<PanelDragModel>()
+  let panelDragWidth = 0
+  let panelDragPointerId: number | undefined
+  let disposePanelDrag: (() => void) | undefined
+  let updatePanelDragTabFit: ((fit: PanelDragTabFit | undefined) => void) | undefined
+  const publishPanelDrag = (drag: PanelDragModel | undefined): void => {
+    const active = drag?.started === true && !drag.rolledBack
+    if (active) {
+      tooltips.hide()
+      bodyElement().style.setProperty('--tab-drag-width', `${panelDragWidth}px`)
+    } else bodyElement().style.removeProperty('--tab-drag-width')
+    setPanelDrag(drag)
+    document.body.classList.toggle('panel-drag-active', active)
+    document.body.classList.toggle(
+      'panel-drag-not-allowed',
+      active && drag.preview?.allowed === false,
+    )
+  }
+  const dragRect = (value: DOMRect): PanelDragRect => ({
+    left: value.left,
+    top: value.top,
+    right: value.right,
+    bottom: value.bottom,
+  })
+  const capturePanelDragSnapshot = (): ReturnType<typeof createPanelDragSnapshot> | undefined => {
+    const center = bodyElement().querySelector<HTMLElement>(':scope > .canvas-pane')
+    const canvas = center?.querySelector<HTMLElement>(':scope > .editor-split-region')
+    if (!center || !canvas) return undefined
+    const state = app.dock.effective()
+    const visibleZones: Partial<Record<DockZoneId, PanelDragVisibleZoneGeometry>> = {}
+    for (const host of bodyElement().querySelectorAll<HTMLElement>('.dock-zone[data-zone]')) {
+      const zone = DOCK_ZONE_IDS.find((candidate) => candidate === host.dataset['zone'])
+      const hostRect = host.getBoundingClientRect()
+      if (zone === undefined || hostRect.width === 0 || hostRect.height === 0) continue
+      const sections: PanelDragSectionGeometry[] = []
+      for (const element of host.querySelectorAll<HTMLElement>(
+        '.dock-zone-section[data-section]',
+      )) {
+        const section = Number.parseInt(element.dataset['section'] ?? '', 10)
+        const tabStrip = element.querySelector<HTMLElement>('.product-tablist')
+        const body = element.querySelector<HTMLElement>('.product-tabpanel:not([hidden])')
+        const overflowButton = element.querySelector<HTMLElement>(
+          '[data-panel-title], [data-testid="dock-zone-overflow-button"]',
+        )
+        if (Number.isNaN(section) || tabStrip === null || body === null) continue
+        sections.push({
+          section,
+          bodyRect: dragRect(body.getBoundingClientRect()),
+          tabStrip: {
+            rect: dragRect(tabStrip.getBoundingClientRect()),
+            slots: [...tabStrip.querySelectorAll<HTMLElement>('.product-tab[data-tab-id]')].map(
+              (slot) => ({
+                id: slot.dataset['tabId']!,
+                rect: dragRect(slot.getBoundingClientRect()),
+              }),
+            ),
+          },
+          appendRects:
+            overflowButton === null ? [] : [dragRect(overflowButton.getBoundingClientRect())],
+        })
+      }
+      if (sections.length === 0) continue
+      visibleZones[zone] = { rect: dragRect(hostRect), sections }
+    }
+    return createPanelDragSnapshot({
+      viewportRect: {
+        left: 0,
+        top: 0,
+        right: window.innerWidth,
+        bottom: window.innerHeight,
+      },
+      centerRect: dragRect(center.getBoundingClientRect()),
+      canvasRect: dragRect(canvas.getBoundingClientRect()),
+      zoneSizes: {
+        left: dockWidth(),
+        right: railWidth(),
+        bottom: bottomHeight(),
+      },
+      zoneOrders: {
+        left: state.zones.left.sections.map((section) => section.tabs),
+        right: state.zones.right.sections.map((section) => section.tabs),
+        bottom: state.zones.bottom.sections.map((section) => section.tabs),
+      },
+      visibleZones,
+    })
+  }
+  const beginPanelDrag = (down: PointerEvent): void => {
+    const target =
+      down.target instanceof Element
+        ? down.target.closest<HTMLElement>(
+            '.dock-zone .product-tab[data-tab-id], .dock-zone [data-panel-title][data-tab-id]',
+          )
+        : null
+    if (target === null || down.button !== 0) return
+    const pointerId = down.pointerId
+    if (panelDragPointerDisposition(panelDragPointerId, pointerId) !== 'start') {
+      down.preventDefault()
+      down.stopImmediatePropagation()
+      return
+    }
+    const panelId = target.dataset['tabId']
+    const zoneElement = target.closest<HTMLElement>('.dock-zone[data-zone]')
+    const originZone = DOCK_ZONE_IDS.find((zone) => zone === zoneElement?.dataset['zone'])
+    const descriptor = panelId === undefined ? undefined : app.panels.get(panelId)
+    const snapshot = capturePanelDragSnapshot()
+    if (
+      panelId === undefined ||
+      originZone === undefined ||
+      descriptor === undefined ||
+      snapshot === undefined
+    )
+      return
+
+    disposePanelDrag?.()
+    const tab = target.matches('[data-panel-title]')
+      ? target
+          .closest('.dock-zone-section')!
+          .querySelector<HTMLElement>(`.product-tab[data-tab-id="${CSS.escape(panelId)}"]`)!
+      : target
+    const tablist = tab.closest<HTMLElement>('.product-tablist')!
+    const display = tablist.style.display
+    const tabDisplay = tab.style.display
+    // Title-only headers stretch, but their mounted tab has the landing-row size.
+    tablist.style.display = 'flex'
+    tab.style.display = 'block'
+    panelDragWidth = tab.getBoundingClientRect().width
+    tab.style.display = tabDisplay
+    tablist.style.display = display
+    panelDragPointerId = pointerId
+    let drag = beginPanelDragModel(
+      pointerId,
+      panelId,
+      { x: down.clientX, y: down.clientY },
+      snapshot,
+      {
+        zones: DOCK_ZONE_IDS.filter((zone) => canDockInZone(descriptor.allowedPlacements, zone)),
+        floating: descriptor.allowedPlacements.includes('floating'),
+      },
+    )
+    updatePanelDragTabFit = (tabFit) => {
+      if (panelDrag() === undefined || drag.rolledBack) return
+      drag = movePanelDragModel({ ...drag, tabFit }, pointerId, drag.point)
+      publishPanelDrag(drag)
+    }
+    let captured = false
+    let disposed = false
+    let clickCleanupTimer: ReturnType<typeof setTimeout> | undefined
+    const suppressNativeClick = (event: MouseEvent): void => {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      target.removeEventListener('click', suppressNativeClick, true)
+      if (clickCleanupTimer !== undefined) clearTimeout(clickCleanupTimer)
+    }
+    const releaseClickSuppressionSoon = (): void => {
+      clickCleanupTimer = setTimeout(() => {
+        target.removeEventListener('click', suppressNativeClick, true)
+        clickCleanupTimer = undefined
+      }, 0)
+    }
+    target.addEventListener('click', suppressNativeClick, true)
+    down.preventDefault()
+
+    const cleanup = (): void => {
+      if (disposed) return
+      disposed = true
+      window.removeEventListener('pointermove', move, true)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', cancelPointer)
+      window.removeEventListener('keydown', cancelKey, true)
+      window.removeEventListener('scroll', invalidateSnapshot, true)
+      window.removeEventListener('resize', invalidateSnapshot)
+      target.removeEventListener('lostpointercapture', lostCapture)
+      if (captured && target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId)
+      if (panelDragPointerId === pointerId) panelDragPointerId = undefined
+      updatePanelDragTabFit = undefined
+      if (disposePanelDrag === dispose) disposePanelDrag = undefined
+    }
+    const rollback = (): void => {
+      if (disposed || drag.rolledBack) return
+      drag = rollbackPanelDragModel(drag, pointerId)
+      window.removeEventListener('pointermove', move, true)
+      window.removeEventListener('keydown', cancelKey, true)
+      window.removeEventListener('scroll', invalidateSnapshot, true)
+      window.removeEventListener('resize', invalidateSnapshot)
+      target.removeEventListener('lostpointercapture', lostCapture)
+      if (captured && target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId)
+      captured = false
+      publishPanelDrag(undefined)
+    }
+    const dispose = (): void => {
+      cleanup()
+      publishPanelDrag(undefined)
+      target.removeEventListener('click', suppressNativeClick, true)
+      if (clickCleanupTimer !== undefined) clearTimeout(clickCleanupTimer)
+    }
+    const invalidateSnapshot = (event: Event): void => {
+      const scroller = event.target
+      if (
+        event.type === 'scroll' &&
+        scroller instanceof Element &&
+        bodyElement().contains(scroller)
+      ) {
+        // A dock tab strip scrolling its own tabs moves no drop box; the strip
+        // measures its insertion slots itself and keeps them in step.
+        if (scroller.matches('.dock-zone .product-tablist')) return
+        const panelBody = scroller.closest('.dock-zone .product-tabpanel')
+        // Scrolling panel content cannot move its enclosing drop box. Anything
+        // containing the source or measured geometry still invalidates it.
+        if (
+          panelBody !== null &&
+          scroller !== panelBody &&
+          !scroller.contains(target) &&
+          ![
+            ...bodyElement().querySelectorAll(
+              '.canvas-pane, .editor-split-region, .dock-zone, .dock-zone-section, .product-tabpanel, .product-tablist, .product-tab, [data-testid="dock-zone-overflow-button"]',
+            ),
+          ].some((element) => scroller.contains(element))
+        )
+          return
+      }
+      rollback()
+    }
+    const cancelKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      rollback()
+    }
+    const move = (event: PointerEvent): void => {
+      if (event.pointerId !== pointerId) return
+      const wasStarted = drag.started
+      drag = movePanelDragModel(drag, pointerId, {
+        x: event.clientX,
+        y: event.clientY,
+      })
+      if (!drag.started) return
+      if (!wasStarted && !captured) {
+        try {
+          target.addEventListener('lostpointercapture', lostCapture)
+          target.setPointerCapture(pointerId)
+          captured = true
+        } catch {
+          target.removeEventListener('lostpointercapture', lostCapture)
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          rollback()
+          cleanup()
+          releaseClickSuppressionSoon()
+          return
+        }
+      }
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      publishPanelDrag(drag)
+    }
+    const finish = (event: PointerEvent): void => {
+      if (event.pointerId !== pointerId) return
+      // Restore the unshifted row before the release-time geometry check.
+      publishPanelDrag(undefined)
+      const currentSnapshot = drag.started ? capturePanelDragSnapshot() : undefined
+      const action = panelDragReleaseAction(
+        drag,
+        currentSnapshot === undefined
+          ? undefined
+          : {
+              snapshot: currentSnapshot,
+              point: { x: event.clientX, y: event.clientY },
+            },
+      )
+      const preview = drag.preview
+      cleanup()
+      publishPanelDrag(undefined)
+      if (action === 'click') {
+        app.dock.activate(originZone, panelId)
+        queueMicrotask(() => target.focus({ preventScroll: true }))
+      } else if (action === 'commit' && preview !== undefined) {
+        const destinationZone = preview.target.kind === 'floating' ? undefined : preview.target.zone
+        // A split drop opens the zone's next section; an edge drop on a
+        // closed zone appends to its first section.
+        const moved =
+          preview.target.kind === 'floating'
+            ? movePanel(app.panels, app.dock, panelId, { kind: 'floating' })
+            : preview.target.kind === 'split'
+              ? movePanel(app.panels, app.dock, panelId, {
+                  kind: 'zone',
+                  zone: preview.target.zone,
+                  section: preview.target.section,
+                  index: 0,
+                })
+              : movePanel(app.panels, app.dock, panelId, {
+                  kind: 'zone',
+                  zone: preview.target.zone,
+                  section: preview.target.kind === 'edge' ? 0 : preview.target.section,
+                  index: preview.target.index,
+                })
+        if (moved && destinationZone !== undefined) {
+          queueMicrotask(() => {
+            const handle =
+              destinationZone === 'left' && activityBarVisible()
+                ? '[data-panel-title]'
+                : '.product-tab'
+            bodyElement()
+              .querySelector<HTMLElement>(
+                `.dock-zone[data-zone="${destinationZone}"] ${handle}[data-tab-id="${CSS.escape(panelId)}"]`,
+              )
+              ?.focus({ preventScroll: true })
+          })
+        }
+      }
+      releaseClickSuppressionSoon()
+    }
+    const cancelPointer = (event: PointerEvent): void => {
+      if (event.pointerId !== pointerId) return
+      rollback()
+      cleanup()
+      releaseClickSuppressionSoon()
+    }
+    const lostCapture = (event: PointerEvent): void => {
+      if (event.pointerId !== pointerId) return
+      captured = false
+      rollback()
+    }
+    window.addEventListener('pointermove', move, true)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', cancelPointer)
+    window.addEventListener('keydown', cancelKey, true)
+    window.addEventListener('scroll', invalidateSnapshot, true)
+    window.addEventListener('resize', invalidateSnapshot)
+    disposePanelDrag = dispose
+  }
+  onCleanup(() => {
+    disposePanelDrag?.()
+    document.body.classList.remove('panel-drag-active', 'panel-drag-not-allowed')
+  })
+  return {
+    panelDrag,
+    beginPanelDrag,
+    updatePanelDragTabFit: (fit: PanelDragTabFit | undefined): void => updatePanelDragTabFit?.(fit),
+  }
 }

@@ -2,7 +2,7 @@
   "defaultMaxLines": 3000,
   "files": {
     "packages/app/src/app-state.ts": 15800,
-    "packages/app/src/App.tsx": 5800,
+    "packages/app/src/App.tsx": 5400,
     "packages/app/src/CanvasHost.tsx": 17700,
     "packages/canvas/src/interaction.ts": 7800,
     "packages/canvas/src/layout.ts": 3200,
