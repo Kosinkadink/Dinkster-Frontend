@@ -78,8 +78,6 @@ import {
   validateDinksterGraph,
   type CompileArtifact,
   type ComfyTranslation,
-  type CallAnswer,
-  type CallRequest,
   type ConnectionId,
   type DecodedReplacementRules,
   type Diagnostic,
@@ -124,7 +122,6 @@ import {
 } from "./reconnecting-socket.js";
 import { DinksterValuesClient } from "./values.js";
 import { expandDynamicPrompt } from "./dynamic-prompts.js";
-import { callPackFunction } from "./pack-functions.js";
 import { createLookupClient, type LookupClient } from "./lookups.js";
 import {
   parseResultAssetOffer,
@@ -1792,20 +1789,6 @@ export class DinksterConnection {
       fetchFn: this.fetchFn,
     });
     return this.lookupClient;
-  }
-
-  /** Run a node's declared pack function for a button press, with this backend's authority. */
-  callPackFunction(
-    request: CallRequest,
-    progress: (fraction: number, text: string) => void,
-    signal: AbortSignal,
-  ): Promise<CallAnswer> {
-    return callPackFunction(
-      { baseUrl: this.baseUrl, fetchFn: this.fetchFn },
-      request,
-      progress,
-      signal,
-    );
   }
 
   async fetchResultAssetOffer(

@@ -4,7 +4,7 @@ import {
   type ExtensionEvent, type ExtensionHostOptions, type FrontendPrivilege, type PackActivationApi, type PackManifest, type PackJsonObject,
 } from '@dinkster/core'
 import { createTextWidgetEditorExtensionRegistry, createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors, type TextWidgetEditorExtension } from '@dinkster/widgets'
-import { fetchExtensionRouteText, verifyImmutableExtensionModule, type FetchLike } from '@dinkster/client'
+import { extensionModuleUrl, fetchExtensionRouteText, verifyImmutableExtensionModule, type FetchLike } from '@dinkster/client'
 import { registerCoreWidgetEditors } from './editors/widget-editors.js'
 import { HostUiContributionRegistry } from './host-ui.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry } from './settings.js'
@@ -22,13 +22,13 @@ export interface FrontendActivationContext extends PackActivationApi<TextWidgetE
   invalidateHostUi(id: string): void
 }
 
-export type FrontendModuleLoader = (module: EffectiveFrontendModule, baseUrl: string, signal: AbortSignal) => Promise<unknown>
+export type FrontendModuleLoader = (module: EffectiveFrontendModule, baseUrl: string, signal: AbortSignal, packId: string) => Promise<unknown>
 
 /** Only backend-selected immutable same-origin URLs enter the browser module graph. */
-export const loadFrontendModule: FrontendModuleLoader = async (module, baseUrl, signal) => {
-  const url = new URL(`${baseUrl}${module.moduleUrl}`, location.href)
+export const loadFrontendModule: FrontendModuleLoader = async (module, baseUrl, signal, packId) => {
+  const url = new URL(extensionModuleUrl(baseUrl, packId, module.moduleDigest, module.id), location.href)
   if (url.origin !== location.origin || url.search || url.hash || url.username || url.password) throw new Error('extension module must be same-origin')
-  await verifyImmutableExtensionModule(module.id, url.href, module.moduleDigest, signal)
+  await verifyImmutableExtensionModule(module.id, new URL(`${baseUrl}/`, location.href).href.replace(/\/$/, ''), packId, module.moduleDigest, signal)
   signal.throwIfAborted()
   return import(/* @vite-ignore */ url.href)
 }
@@ -173,7 +173,7 @@ export class ExtensionWorld {
           }
         }
         const modules = await Promise.all(admitted.map(async (entry) => {
-          if (!this.modules.has(entry.moduleUrl)) this.modules.set(entry.moduleUrl, await load(entry, baseUrl, this.controller.signal))
+          if (!this.modules.has(entry.moduleUrl)) this.modules.set(entry.moduleUrl, await load(entry, baseUrl, this.controller.signal, pack.id))
           return { entry, module: this.modules.get(entry.moduleUrl) }
         }))
         this.controller.signal.throwIfAborted()
@@ -214,11 +214,12 @@ export class ExtensionWorld {
                 const input = { ...request }
                 await Promise.resolve()
                 requireApp()
-                const url = new URL(`${baseUrl}/api/extensions/${pack.id}/routes/${route.id}`, location.href)
+                const url = new URL(`${baseUrl}/`, location.href)
                 if (url.origin !== location.origin || url.username || url.password || url.hash || url.search) throw new Error('extension route must be same-origin')
                 const text = await fetchExtensionRouteText({
+                  packId: pack.id,
                   routeId: id,
-                  urlHref: url.href,
+                  baseUrl: url.href.replace(/\/$/, ''),
                   method: route.method,
                   snapshotDigest: this.digest,
                   body: input,

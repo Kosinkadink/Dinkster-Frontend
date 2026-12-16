@@ -3,11 +3,38 @@ import { callRoute, routeUrl } from '../src/http-endpoint.js'
 import { AssetsRoutes, localUploadApi } from '../src/routes/index.js'
 import { IMAGE_DOCUMENT_MEDIA_TYPE } from '../src/dinkster-wire.js'
 import { ProjectsRoutes } from '../src/routes/projects.js'
+import { fetchExtensionRouteText } from '../src/extension-transport.js'
 import {
   requestFetch,
   subscribeRequestFailures,
   subscribeRequestOutcomes,
 } from '../src/request-failure.js'
+
+it('surfaces declared pack route refusals', async () => {
+  const signal = new AbortController().signal
+  const response = Response.json(
+    {
+      error: 'precondition-failed',
+      message: 'The extension snapshot has changed.',
+    },
+    { status: 412 },
+  )
+  await expect(
+    fetchExtensionRouteText({
+      baseUrl: '/b',
+      packId: 'demo',
+      routeId: 'policy',
+      method: 'GET',
+      snapshotDigest: 'old',
+      signal,
+      fetchFn: async () => response,
+    }),
+  ).rejects.toMatchObject({
+    status: 412,
+    code: 'precondition-failed',
+    serverMessage: 'The extension snapshot has changed.',
+  })
+})
 
 it('uses the same encoded route URL and sends JSON bodies', async () => {
   const request = {

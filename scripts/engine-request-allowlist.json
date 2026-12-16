@@ -1,13 +1,10 @@
 {
   "packages/app/src/app-state.ts": 2,
-  "packages/app/src/extension-world.ts": 1,
   "packages/app/src/home-recovery.ts": 4,
   "packages/app/src/shell-route.ts": 1,
   "packages/client/src/dinkster-connection.ts": 31,
   "packages/client/src/dinkster-library-api.ts": 5,
   "packages/client/src/dinkster-wire.ts": 6,
-  "packages/client/src/lookups.ts": 1,
-  "packages/client/src/pack-functions.ts": 1,
   "packages/client/src/template-catalog.ts": 3,
   "packages/client/src/values.ts": 2,
   "packages/core/src/extensions/manifest.ts": 1,

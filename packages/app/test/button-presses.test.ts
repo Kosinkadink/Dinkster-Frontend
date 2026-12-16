@@ -22,7 +22,7 @@ function setup(call: () => Promise<CallAnswer>, nodeSchema = schema, lookups?: L
   const tab = { id: 'tab', store } as Tab
   let tabs = [tab]
   let schemaState = { status: 'ready' }
-  const makeBackend = () => ({ connection: { callPackFunction: call }, lookups, fileFacts: new FileFacts(async () => undefined), schemaState: { get: () => schemaState } })
+  const makeBackend = () => ({ connection: { api: { packExtensions: { callFunction: call } } }, lookups, fileFacts: new FileFacts(async () => undefined), schemaState: { get: () => schemaState } })
   let backend = makeBackend()
   let registry = { resolve }
   const app = {
@@ -283,7 +283,7 @@ describe('button press authority and typed answers', () => {
     let entered!: () => void
     const waiting = new Promise<void>((resolve) => { entered = resolve })
     const response = new Promise<CallAnswer>((resolve) => { answer = resolve })
-    const backend = { schemaState: { get: () => state }, fileFacts: new FileFacts(async () => undefined), connection: { callPackFunction: () => { entered(); return response } } }
+    const backend = { schemaState: { get: () => state }, fileFacts: new FileFacts(async () => undefined), connection: { api: { packExtensions: { callFunction: () => { entered(); return response } } } } }
     const registry = { resolve }
     const app = { backendForTab: () => backend, registryForTab: () => registry, tabs: { get: () => [tab] }, recordHostLog: () => undefined } as unknown as AppState
     const presses = createButtonPresses(app, {} as ButtonSurfaces)
