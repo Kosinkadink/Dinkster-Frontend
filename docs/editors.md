@@ -363,10 +363,8 @@ definition graph and its view state in one undoable transaction. Nested
 subgraph references are intentionally retained, so nested definitions remain
 shared. The menu omits Make Unique when the definition has only one occurrence.
 
-Map, Fold, and While occurrence headers expose concise tooltips derived from
-their stored region contracts. The text names element ports, state ports,
-binding, continuation output, and iteration limit when those fields apply.
-This presentation does not change the region's preserved double outline.
+A Repeat occurrence's header tooltip names it Repeat; its count, list inputs,
+and output roles are edited on the node itself.
 
 ## Create an empty subgraph
 

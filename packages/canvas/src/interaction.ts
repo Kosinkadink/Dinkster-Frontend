@@ -204,7 +204,7 @@ export function commandForScene(
     if (!object(from) || !object(to) || typeof to.node !== 'string' || typeof to.port !== 'string') return
     const target = scene.nodes.find((node) => node.id === to.node)
     const region = target?.node.region
-    if (target === undefined || region?.kind !== 'repeat' || region.statePorts?.includes(to.port) ||
+    if (target === undefined || region === undefined || region.statePorts?.includes(to.port) ||
         !boundaryItems(document.graphs[target.node.type.slice(1)]?.boundary, 'inputs').some((item) => item.id === to.port)) return
     const type = sceneEndpointType(scene, from)
     if (type === undefined) return
@@ -235,7 +235,7 @@ function innerReroutePosition(scene: Scene, point: { x: number; y: number }, fra
   const frame = scene.nodes.find((node) => node.id === frameId)
   const margin = REROUTE_RADIUS * 2
   if (frame?.frame !== undefined) {
-    const wall = frame.regionKind === 'repeat' ? canvasPaintTokens.region.wallWidth : 0
+    const wall = frame.regionKind !== undefined ? canvasPaintTokens.region.wallWidth : 0
     const left = frame.x + wall + margin
     const right = frame.x + frame.layout.width - wall - margin
     return { x: Math.max(left, Math.min(right, point.x)),
@@ -812,7 +812,7 @@ function routeCommandForScene(
               pending.set(`${graphId}:${side}`, [...(pending.get(`${graphId}:${side}`) ?? []), item])
             }
           }
-          if (side === 'inputs' && frame.regionKind === 'repeat' && !frame.node.region?.statePorts?.includes(item.id)) {
+          if (side === 'inputs' && frame.regionKind !== undefined && !frame.node.region?.statePorts?.includes(item.id)) {
             invocations.push({ command: 'region.setPortRole', params: {
               graphId: sceneNodeTarget(scene, frame).graphId, nodeId: sceneNodeTarget(scene, frame).nodeId,
               side: 'input', portId: item.id, role: eachFrames?.has(frameId) ? 'element' : 'broadcast',
@@ -1229,7 +1229,7 @@ export function connectedSlotSpecialization(scene: Scene, invocation: CommandInv
   let type = frameCrossing(scene, { node: producer.node.id, port: producer.pin.address.port },
     { node: target.node.id, port: target.pin.address.port }, oldLink?.fromType ?? producer.pin.type).type
   const region = target.node.node.region
-  const repeatInput = region?.kind === 'repeat' && region.countPort !== target.pin.portId &&
+  const repeatInput = region !== undefined && region.countPort !== target.pin.portId &&
     target.pin.repeatControl === undefined && !region.statePorts?.includes(target.pin.portId)
   if (repeatInput && type.kind === 'list') type = type.element
   const variants = repeatInput && region.elementPorts?.includes(target.pin.portId)
@@ -1265,7 +1265,7 @@ export function frameCrossing(scene: Scene, from: BoundaryEndpointJson, to: Boun
        link.from.kind === 'widgetTap' && link.from.node === endpoint.node && link.from.input === endpoint.tap) &&
       link.to.kind === 'port' && link.to.node === frame.id)
     const port: string | undefined = link?.to.kind === 'port' ? link.to.port : undefined
-    if (frame.regionKind === 'repeat') type = port === undefined ? { kind: 'list', element: type }
+    if (frame.regionKind !== undefined) type = port === undefined ? { kind: 'list', element: type }
       : frame.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === port)!.type
     end = port === undefined ? undefined : { node: frame.id, port }
   }
@@ -1282,7 +1282,7 @@ export function frameCrossing(scene: Scene, from: BoundaryEndpointJson, to: Boun
   }
   const eachFrames = new Set<string>()
   for (const { frame, port } of inputs.reverse()) {
-    if (frame.regionKind !== 'repeat') continue
+    if (frame.regionKind === undefined) continue
     if (type.kind === 'list' && (port === undefined || !frame.node.region?.statePorts?.includes(port))) {
       type = type.element
       eachFrames.add(frame.id)
@@ -3344,7 +3344,7 @@ export class InteractionController {
     if (hit.kind === 'pin') {
       const gesture = this.beginLinkGesture(scene, hit, shiftKey, altKey)
       if (gesture === undefined) return
-      this.gesture = gesture.kind === 'link' && hit.node.frame !== undefined && hit.node.regionKind !== 'repeat' && hit.pin.innerX === undefined
+      this.gesture = gesture.kind === 'link' && hit.node.frame !== undefined && hit.node.regionKind === undefined && hit.pin.innerX === undefined
         ? { ...gesture, framePinPress: { hit, shift: shiftKey, alt: altKey } }
         : gesture
       this.pushOverlay()
@@ -3845,7 +3845,7 @@ export class InteractionController {
     acceptsList: boolean | string | undefined = false,
     allowCarry = false,
   ): Set<string> {
-    if (allowCarry && seeking === 'in' && scene.occurrence?.region?.kind === 'repeat' && scene.occurrence.parentGraph !== undefined) {
+    if (allowCarry && seeking === 'in' && scene.occurrence?.region !== undefined && scene.occurrence.parentGraph !== undefined) {
       const region = scene.occurrence.region
       const entering = scene.boundaryNodes.find((node) => node.side === 'inputs')
       for (const pin of entering?.layout.pins ?? []) {
@@ -4280,7 +4280,7 @@ export class InteractionController {
         : frameCrossing(scene, from, to, direction === 'in' ? type : targetType).type
       const target = to === undefined ? undefined : scene.nodes.find((node) => node.id === to.node)
       const pin = target?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === to?.port)
-      if (target?.regionKind === 'repeat' && pin !== undefined && target.node.region?.countPort !== pin.portId &&
+      if (target?.regionKind !== undefined && pin !== undefined && target.node.region?.countPort !== pin.portId &&
           pin.repeatControl === undefined && !target.node.region?.statePorts?.includes(pin.portId) && crossed !== undefined) {
         if (pin.dynamicSlot !== undefined) {
           return pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene,
@@ -4298,7 +4298,7 @@ export class InteractionController {
         return pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene, crossed, variant.type))
       }
       if (target?.source !== undefined && origin?.source?.frameId !== target.source.frameId &&
-          scene.nodes.some((frame) => frame.id === target.source!.frameId && frame.regionKind === 'repeat') &&
+          scene.nodes.some((frame) => frame.id === target.source!.frameId && frame.regionKind !== undefined) &&
           target.elaborated !== undefined && crossed !== undefined) {
         if (pin?.matchVariable !== undefined) {
           const replacement = this.replacementType(scene, target, pin.portId, true)
@@ -4321,7 +4321,7 @@ export class InteractionController {
       if (node.id === excludeNode) continue
       if (insideFrame !== undefined && node.source?.frameId !== insideFrame) continue
       for (const pin of node.layout.pins) {
-        if (direction === 'in' && origin?.source?.frameId === node.id && node.regionKind === 'repeat' &&
+        if (direction === 'in' && origin?.source?.frameId === node.id && node.regionKind !== undefined &&
             pin.direction === 'in' && pin.repeatControl === undefined) {
           if (allowCarry && !node.node.region?.elementPorts?.includes(pin.portId) &&
               linkTypesCompatible(scene, type, pin.innerType ?? pin.type)) {
@@ -5874,7 +5874,7 @@ export class InteractionController {
   }
 
   private frameBindingHit(scene: Scene, hit: Hit, g: Extract<Gesture, { kind: 'link' }>): Hit {
-    if (hit.kind !== 'pin' || hit.node.frame === undefined || hit.pin.innerX !== undefined || hit.node.regionKind === 'repeat') return hit
+    if (hit.kind !== 'pin' || hit.node.frame === undefined || hit.pin.innerX !== undefined || hit.node.regionKind !== undefined) return hit
     const fixed = g.intoPort ?? g.fromPort ?? g.fromTap
     if (fixed === undefined || scene.nodes.find((node) => node.id === fixed.node)?.source?.frameId !== hit.node.id) return hit
     return { ...hit, innerFace: true, direction: hit.pin.direction === 'in' ? 'out' : 'in', type: hit.pin.innerType ?? hit.type }
@@ -6086,7 +6086,7 @@ export class InteractionController {
     const dispatch = (invocation: CommandInvocation) => this.host.dispatch(invocation, pin)
     const dispatchOccurrence = (intention: OccurrenceLinkIntention) => this.host.dispatchOccurrenceMutation?.(intention, pin)
     const graphId = scene.graphId
-    if (pinLegal && hit.node.regionKind === 'repeat' && hit.node.frame !== undefined &&
+    if (pinLegal && hit.node.regionKind !== undefined && hit.node.frame !== undefined &&
         hit.pin.direction === 'in' && hit.pin.repeatControl === undefined && g.fromPort !== undefined) {
       const source = scene.nodes.find((node) => node.id === g.fromPort!.node)?.source
       if (source?.frameId === hit.node.id) {
@@ -6155,7 +6155,7 @@ export class InteractionController {
     }
 
     if (boundaryLegal && hit.bnode.side === 'inputs' && g.seeking === 'in' && g.fromPort !== undefined &&
-        scene.occurrence?.region?.kind === 'repeat' && scene.occurrence.parentGraph !== undefined) {
+        scene.occurrence?.region !== undefined && scene.occurrence.parentGraph !== undefined) {
       dispatch(composeBatch(scene.graphId, [g.fixedMaterialize], [{ command: 'region.setCarriedPair', params: {
         graphId: scene.occurrence.parentGraph, nodeId: scene.occurrence.owner.node,
         inputId: hit.item, carried: true, from: g.fromPort,

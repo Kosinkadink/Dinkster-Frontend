@@ -480,7 +480,7 @@ describe('subgraph lifecycle app plans', () => {
     expect(isFlattenSelection(doc, 'root', ['inside', 'outside'], 0)).toBe(false)
   })
 
-  it.each(['map', 'repeat'])('surfaces the %s flatten refusal without changing the workflow', async (kind) => {
+  it('surfaces the repeat flatten refusal without changing the workflow', async () => {
     const app = createWorkflowApp([schema])
     const backend = app.backends.get()[0]!
     backend.registry.set({
@@ -518,13 +518,12 @@ describe('subgraph lifecycle app plans', () => {
       params: {
         graphId: 'root', type: '#regionBody', values: { item: [] },
         position: { x: 500, y: 300 },
-        region: { kind: 'map', elementPorts: ['item'] },
+        region: { kind: 'repeat', elementPorts: ['item'] },
       },
     } as any)
     expect(added.ok).toBe(true)
     const occurrenceId = Object.keys(tab.store.doc.graphs.root!.nodes).find((id) => tab.store.doc.graphs.root!.nodes[id]!.region !== undefined)!
     const bridgeDocument = structuredClone(tab.store.doc)
-    ;(bridgeDocument.graphs.root!.nodes[occurrenceId]!.region as { kind: string }).kind = kind
     const before = JSON.stringify(bridgeDocument)
     const selected: string[][] = []
 
@@ -544,14 +543,12 @@ describe('subgraph lifecycle app plans', () => {
     })).toBe(false)
     expect(JSON.stringify(bridgeDocument)).toBe(before)
     expect(selected).toEqual([])
-    const code = kind === 'repeat' ? 'subgraph.flatten.repeatUnsupported' : 'subgraph.flatten.regionUnsupported'
+    const code = 'subgraph.flatten.repeatUnsupported'
     const refusal = app.problems.get().find((problem) => problem.code === code)!
     expect(refusal).toMatchObject({
       owner: tab.id,
       code,
-      message: kind === 'repeat'
-        ? 'A repeating subgraph cannot be flattened.'
-        : 'A subgraph with a region cannot be flattened.',
+      message: 'A repeating subgraph cannot be flattened.',
       refs: [{ graphId: 'root', nodeId: occurrenceId }],
       anchor: { occurrence: { instancePath: [], node: occurrenceId } },
     })
@@ -1107,13 +1104,13 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     for (const mode of ['active', 'muted', 'bypassed', 'loop'] as const) {
       const first = doc.graphs.root!.nodes.first!
       const before: WorkflowDocument = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: {
-        ...doc.graphs.root!.nodes, first: mode === 'loop' ? { ...first, region: { kind: 'map', elementPorts: [selection] } }
+        ...doc.graphs.root!.nodes, first: mode === 'loop' ? { ...first, region: { kind: 'repeat', elementPorts: [selection] } }
           : { ...first, mode },
       } } } }
       const result = await flatten(before, 'root', [], 'first', remoteResolve)
       if (mode === 'bypassed' || mode === 'loop') {
         expect(result.ok).toBe(false)
-        expect(result.reports.map((entry) => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.regionUnsupported' : 'subgraph.flatten.modeUnsupported')
+        expect(result.reports.map((entry) => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.repeatUnsupported' : 'subgraph.flatten.modeUnsupported')
         expect(result.session.doc).toEqual(before)
         expect(result.session.canUndo).toBe(false)
         continue
@@ -1282,7 +1279,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     check(loadDocument(JSON.parse(JSON.stringify(privateDoc))).document!, initial)
     for (const mode of ['active', 'muted', 'bypassed', 'loop'] as const) {
       const before = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: { ...doc.graphs.root!.nodes,
-        first: { ...doc.graphs.root!.nodes.first!, ...(mode === 'loop' ? { region: { kind: 'map', elementPorts: [`${key}.seed`] } } : { mode }) },
+        first: { ...doc.graphs.root!.nodes.first!, ...(mode === 'loop' ? { region: { kind: 'repeat', elementPorts: [`${key}.seed`] } } : { mode }) },
       } } } } as WorkflowDocument
       const result = await flatten(before, 'root', [], 'first', resolve)
       if (mode === 'bypassed' || mode === 'loop') {
@@ -1429,7 +1426,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     expect(detached.doc).toEqual(privateFallback)
     for (const mode of ['active', 'muted', 'bypassed', 'loop'] as const) {
       const before = { ...joined, graphs: { ...joined.graphs, root: { ...joined.graphs.root!, nodes: { ...joined.graphs.root!.nodes,
-        first: { ...joined.graphs.root!.nodes.first!, ...(mode === 'loop' ? { region: { kind: 'map', elementPorts: ['strength'] } } : { mode }) },
+        first: { ...joined.graphs.root!.nodes.first!, ...(mode === 'loop' ? { region: { kind: 'repeat', elementPorts: ['strength'] } } : { mode }) },
       } } } } as WorkflowDocument
       const result = await flatten(before, 'root', [], 'first', resolveBoundarySample)
       if (mode === 'bypassed' || mode === 'loop') {
@@ -1556,13 +1553,13 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     } else {
       const mode = operation
       const before = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: { ...doc.graphs.root!.nodes,
-        first: { ...doc.graphs.root!.nodes.first!, ...(mode === 'loop' ? { region: { kind: 'map', elementPorts: ['strength'] } } : { mode }) },
+        first: { ...doc.graphs.root!.nodes.first!, ...(mode === 'loop' ? { region: { kind: 'repeat', elementPorts: ['strength'] } } : { mode }) },
       } } } } as WorkflowDocument
       const result = await flatten(before, 'root', [], 'first', resolveBoundarySample)
       if (mode === 'bypassed' || mode === 'loop') {
         expect(result.ok).toBe(false)
         expect(result.reports.map((entry) => entry.code)).toContain(mode === 'bypassed'
-          ? 'subgraph.flatten.modeUnsupported' : 'subgraph.flatten.regionUnsupported')
+          ? 'subgraph.flatten.modeUnsupported' : 'subgraph.flatten.repeatUnsupported')
         expect(result.session.doc).toEqual(before)
         expect(result.session.canUndo).toBe(false)
         return
@@ -1689,14 +1686,14 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     }
     const before = { ...configured, graphs: { ...configured.graphs, root: { ...configured.graphs.root!, nodes: {
       ...configured.graphs.root!.nodes, first: { ...configured.graphs.root!.nodes.first!,
-        ...(operation === 'loop' ? { region: { kind: 'map', elementPorts: [caption] } } : { mode: operation }),
+        ...(operation === 'loop' ? { region: { kind: 'repeat', elementPorts: [caption] } } : { mode: operation }),
       },
     } } } } as WorkflowDocument
     const result = await flatten(before, 'root', [], 'first', resolveBoundarySample)
     if (operation === 'bypassed' || operation === 'loop') {
       expect(result.ok).toBe(false)
       expect(result.reports.map((entry) => entry.code)).toContain(operation === 'bypassed'
-        ? 'subgraph.flatten.modeUnsupported' : 'subgraph.flatten.regionUnsupported')
+        ? 'subgraph.flatten.modeUnsupported' : 'subgraph.flatten.repeatUnsupported')
       expect(result.session.doc).toEqual(before)
       expect(result.session.canUndo).toBe(false)
       return
@@ -1961,7 +1958,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
           ? { ...item, alsoBinds: [{ kind: 'port', node: depth === 1 ? 'other' : 'extra', port: 'total' },
             { kind: 'port', node: 'optional', port: 'total' }] } : item) } } } : {}),
         root: { ...doc.graphs.root!, nodes: {
-        ...doc.graphs.root!.nodes, first: mode === 'loop' ? { ...first, region: { kind: 'map', elementPorts: [depth === 1 ? 'start' : 'control'] } }
+        ...doc.graphs.root!.nodes, first: mode === 'loop' ? { ...first, region: { kind: 'repeat', elementPorts: [depth === 1 ? 'start' : 'control'] } }
           : { ...first, mode },
       } } } } as WorkflowDocument
       if (fanout) {
@@ -1975,7 +1972,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       const result = await flatten(before, 'root', [], 'first', formulaResolve)
       if (mode === 'bypassed' || mode === 'loop') {
         expect(result.ok).toBe(false)
-        expect(result.reports.map((entry) => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.regionUnsupported' : 'subgraph.flatten.modeUnsupported')
+        expect(result.reports.map((entry) => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.repeatUnsupported' : 'subgraph.flatten.modeUnsupported')
         expect(result.session.doc).toEqual(before)
         expect(result.session.canUndo).toBe(false)
         continue
@@ -2120,13 +2117,13 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       for (const mode of ['active', 'muted', 'bypassed', 'loop'] as const) {
         const before: WorkflowDocument = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: {
           ...doc.graphs.root!.nodes, first: mode === 'loop'
-            ? { ...doc.graphs.root!.nodes.first!, region: { kind: 'map', elementPorts: [field as never] } }
+            ? { ...doc.graphs.root!.nodes.first!, region: { kind: 'repeat', elementPorts: [field as never] } }
             : { ...doc.graphs.root!.nodes.first!, mode },
         } } } }
         const result = await flatten(before, 'root', [], 'first', resolve)
         if (mode === 'bypassed' || mode === 'loop') {
           expect(result.ok).toBe(false)
-          expect(result.reports.map(entry => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.regionUnsupported' : 'subgraph.flatten.modeUnsupported')
+          expect(result.reports.map(entry => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.repeatUnsupported' : 'subgraph.flatten.modeUnsupported')
           expect(result.session.doc).toEqual(before)
           expect(result.session.canUndo).toBe(false)
           continue
@@ -2200,13 +2197,13 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       const original = doc.graphs.root!.nodes.first!
       const beforeOuter: WorkflowDocument = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: {
         ...doc.graphs.root!.nodes, first: mode === 'loop'
-          ? { ...original, region: { kind: 'map', elementPorts: [field as never] } } : { ...original, mode },
+          ? { ...original, region: { kind: 'repeat', elementPorts: [field as never] } } : { ...original, mode },
       } } } }
       const outer = await flatten(beforeOuter, 'root', [], 'first', resolve)
       if (mode === 'bypassed' || mode === 'loop') {
         expect(outer.ok).toBe(false)
         expect(outer.reports.map((entry) => entry.code)).toContain(mode === 'loop'
-          ? 'subgraph.flatten.regionUnsupported' : 'subgraph.flatten.modeUnsupported')
+          ? 'subgraph.flatten.repeatUnsupported' : 'subgraph.flatten.modeUnsupported')
         expect(outer.session.doc).toEqual(beforeOuter)
         expect(outer.session.canUndo).toBe(false)
         continue
@@ -2308,13 +2305,13 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       if (mode !== 'loop') expect(changed.dispatch({ command: 'node.setMode', params: { graphId: 'detail', nodeIds: [shell.id], mode } }).ok).toBe(true)
       const beforeModeFlatten: WorkflowDocument = mode === 'loop' ? { ...changed.doc, graphs: { ...changed.doc.graphs,
         detail: { ...changed.doc.graphs.detail!, nodes: { ...changed.doc.graphs.detail!.nodes,
-          [shell.id]: { ...shell, region: { kind: 'map', elementPorts: ['amount' as never] } },
+          [shell.id]: { ...shell, region: { kind: 'repeat', elementPorts: ['amount' as never] } },
         } },
       } } : changed.doc
       const result = await flatten(beforeModeFlatten, 'detail', enteredPath, shell.id, resolve)
       if (mode === 'bypassed' || mode === 'loop') {
         expect(result.ok).toBe(false)
-        expect(result.reports.map((entry) => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.regionUnsupported' : 'subgraph.flatten.modeUnsupported')
+        expect(result.reports.map((entry) => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.repeatUnsupported' : 'subgraph.flatten.modeUnsupported')
         expect(result.session.doc).toEqual(beforeModeFlatten)
         expect(result.session.canUndo).toBe(false)
         continue

@@ -20,56 +20,8 @@
   "nodeIdExceptions": [
     {
       "kind": "nodeIdLiteral",
-      "path": "packages/app/src/app-state-workspace-events.ts",
-      "line": 756,
-      "column": 15,
-      "symbol": "dinkster.utilities.primitive_float",
-      "issue": 813
-    },
-    {
-      "kind": "nodeIdLiteral",
-      "path": "packages/app/src/app-state-workspace-events.ts",
-      "line": 785,
-      "column": 15,
-      "symbol": "dinkster.utilities.math_expression",
-      "issue": 813
-    },
-    {
-      "kind": "nodeIdLiteral",
-      "path": "packages/app/src/app-state-workspace-events.ts",
-      "line": 791,
-      "column": 15,
-      "symbol": "dinkster.utilities.primitive_int",
-      "issue": 813
-    },
-    {
-      "kind": "nodeIdLiteral",
-      "path": "packages/app/src/app-state-workspace-events.ts",
-      "line": 796,
-      "column": 15,
-      "symbol": "dinkster.utilities.primitive_int",
-      "issue": 813
-    },
-    {
-      "kind": "nodeIdLiteral",
-      "path": "packages/app/src/app-state-workspace-events.ts",
-      "line": 841,
-      "column": 15,
-      "symbol": "dinkster.utilities.primitive_float",
-      "issue": 813
-    },
-    {
-      "kind": "nodeIdLiteral",
-      "path": "packages/app/src/app-state-workspace-events.ts",
-      "line": 846,
-      "column": 15,
-      "symbol": "dinkster.utilities.primitive_boolean",
-      "issue": 813
-    },
-    {
-      "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 3495,
+      "line": 3252,
       "column": 31,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
@@ -77,7 +29,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 10623,
+      "line": 10378,
       "column": 29,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
@@ -85,7 +37,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 10673,
+      "line": 10428,
       "column": 29,
       "symbol": "dinkster.image.pick_from_batch",
       "issue": 2054

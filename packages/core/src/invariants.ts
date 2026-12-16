@@ -509,7 +509,7 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
               endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index') continue
           if (side === 'to' && isPortEndpoint(endpoint.endpoint) &&
               endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'until' &&
-              chain[chain.length - 1]!.node.region?.kind === 'repeat') continue
+              chain[chain.length - 1]!.node.region !== undefined) continue
           checkOccurrenceBodyEndpoint(body, endpoint.endpoint, side, `${where} link '${link.id}' ${side}`, diags)
           continue
         }
@@ -871,16 +871,13 @@ function checkRegion(
 
   for (const id of elements) {
     const match = matchBoundaryItem(boundaryItems(body.boundary, 'inputs'), { port: id })
-    if (!match.ok || (match.item.binds.kind === 'construct' &&
-        (region.kind !== 'repeat' || id === match.item.id)))
+    if (!match.ok || (match.item.binds.kind === 'construct' && id === match.item.id))
       report('error', 'doc.region.elementPortUndeclared', `element port '${id}' is not a boundary input`, id, 'input')
     if (states.has(id)) report('error', 'doc.region.portRoleOverlap', `input '${id}' is both an element and state port`, id, 'input')
     const boundary = boundaryItems(body.boundary, 'inputs').find((item) => item.id === id)
     if (boundary?.promoted === true) {
       report('error', 'doc.region.elementPromoted', `element port '${id}' cannot promote a scalar widget`, id, 'input')
     }
-    // Repeat inputs can be unplugged while editing; compilation still requires an outer input.
-    if (region.kind !== 'repeat' && inputIds.has(id) && !hasInput(id)) report('error', 'doc.region.inputMissing', `element port '${id}' has no outer input`, id, 'input')
   }
   for (const id of states) {
     if (!inputIds.has(id)) report('error', 'doc.region.statePortUndeclared', `state port '${id}' is not a boundary input`, id, 'input')
@@ -890,8 +887,8 @@ function checkRegion(
   for (const [id, role] of Object.entries(outputRoles)) {
     const declaredOutput = outputIds.has(id)
     if (!declaredOutput) report('error', 'doc.region.outputUndeclared', `${role.kind} output '${id}' is not a boundary output`, id, 'output')
-    if (id === region.continueOutput || id === region.untilOutput) {
-      report('error', 'doc.region.outputContinueOverlap', `output '${id}' cannot have a role and be the continuation output`, id, 'output')
+    if (id === region.untilOutput) {
+      report('error', 'doc.region.outputContinueOverlap', `output '${id}' cannot have a role and be the until output`, id, 'output')
     }
     if (role.kind === 'state') {
       if (!states.has(role.statePort) || !inputIds.has(role.statePort)) {
@@ -912,43 +909,13 @@ function checkRegion(
       report('error', 'doc.region.stateOutputMissing', `state port '${id}' requires exactly one state-role output`, id, 'input')
     }
   }
-  if (region.continueOutput !== undefined && !outputIds.has(region.continueOutput)) {
-    report('error', 'doc.region.continueUndeclared', `continue output '${region.continueOutput}' is not a boundary output`, region.continueOutput, 'output')
-  }
   if (region.untilOutput !== undefined && !outputIds.has(region.untilOutput)) {
     report('error', 'doc.region.untilUndeclared', `until output '${region.untilOutput}' is not a boundary output`, region.untilOutput, 'output')
   }
-  if (region.kind !== 'repeat' && ![...outputIds].some((id) => id !== region.continueOutput) && Object.keys(body.nodes).length === 0) {
-    report('error', 'doc.region.outputRequired', 'region requires an exported boundary output or a declared output node')
-  }
-  if (region.maxIterations !== undefined && region.maxIterations < 1) {
-    report('error', 'doc.region.maxIterations', 'maxIterations must be at least 1')
-  }
-  if (region.kind !== 'repeat' && (region.countPort !== undefined || region.untilOutput !== undefined)) {
-    report('error', 'doc.region.repeatSettings', 'count and until are available only on repeat')
-  }
-
-  if (region.kind === 'repeat') {
-    if (region.countPort === undefined && elements.size === 0) report('error', 'doc.region.roundsRequired', 'repeat requires a count or an each-item input')
-    if (region.countPort !== undefined && elements.size > 0) report('error', 'doc.region.countElementOverlap', 'repeat cannot combine a count and each-item inputs')
-    if (region.countPort !== undefined && (inputIds.has(region.countPort) || states.has(region.countPort))) {
-      report('error', 'doc.region.countPortOverlap', 'the repeat count cannot also be a body input', region.countPort, 'input')
-    }
-    if (region.continueOutput !== undefined || region.maxIterations !== undefined) report('error', 'doc.region.repeatLegacySettings', 'repeat uses until and its count instead of continuation and maxIterations')
-  } else if (region.kind === 'map') {
-    if (elements.size === 0) report('error', 'doc.region.mapElementRequired', 'map requires at least one element port')
-    if (states.size > 0) report('error', 'doc.region.mapStateForbidden', 'map cannot declare state ports')
-    if (region.continueOutput !== undefined) report('error', 'doc.region.continueForbidden', 'map cannot declare continueOutput')
-  } else if (region.kind === 'fold') {
-    if (elements.size === 0) report('error', 'doc.region.foldElementRequired', 'fold requires at least one element port')
-    if (region.continueOutput !== undefined) report('error', 'doc.region.continueForbidden', 'fold cannot declare continueOutput')
-  } else {
-    if (elements.size > 0) report('error', 'doc.region.whileElementForbidden', 'while cannot declare element ports')
-    if (states.size === 0) report('error', 'doc.region.whileStateRequired', 'while requires at least one state port')
-    if (region.continueOutput === undefined) report('error', 'doc.region.whileContinueRequired', 'while requires continueOutput')
-    if (region.maxIterations === undefined) report('error', 'doc.region.whileMaxIterationsRequired', 'while requires maxIterations')
-    if (region.binding === 'cross') report('error', 'doc.region.whileCross', 'while cannot use cross binding')
-    if (region.binding === 'broadcast') report('error', 'doc.region.whileBroadcast', 'while cannot use broadcast binding')
+  if (region.countPort === undefined && elements.size === 0) report('error', 'doc.region.roundsRequired', 'repeat requires a count or an each-item input')
+  if (region.countPort !== undefined && elements.size > 0) report('error', 'doc.region.countElementOverlap', 'repeat cannot combine a count and each-item inputs')
+  if (region.countPort !== undefined && (inputIds.has(region.countPort) || states.has(region.countPort))) {
+    report('error', 'doc.region.countPortOverlap', 'the repeat count cannot also be a body input', region.countPort, 'input')
   }
 }
 

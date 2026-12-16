@@ -204,7 +204,7 @@ describe('LiteGraph subgraphs', () => {
         links: [link(1, 1, 0, 2, 0), link(2, 2, 0, -20, 0), ...(unresolved ? [link(3, -10, 0, 3, 0)] : [])],
       }] },
     }, resolver)
-    expect(doc.graphs.g0!.nodes.n20!.region).toMatchObject({ kind: 'map', elementPorts: ['value'] })
+    expect(doc.graphs.g0!.nodes.n20!.region).toMatchObject({ kind: 'repeat', elementPorts: ['value'] })
     expect(boundaryItems(doc.graphs['list-map-n20']!.boundary, 'outputs')[0]!.id).toBe('output.value')
     if (unresolved) return
     const result = compile({ document: doc, revision: 1, resolve: resolver, scope: { kind: 'full' },

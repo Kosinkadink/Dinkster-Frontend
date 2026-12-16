@@ -482,7 +482,7 @@ describe("mid-flight owner loss", () => {
         id: "loop",
         type: "#body",
         values: {},
-        region: { kind: "map", elementPorts: ["value"] },
+        region: { kind: "repeat", elementPorts: ["value"] },
       },
       sink: { id: "sink", type: "std.math.add_ints", values: { b: 0 } },
     };

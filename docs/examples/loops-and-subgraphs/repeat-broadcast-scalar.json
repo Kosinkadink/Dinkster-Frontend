@@ -1,12 +1,12 @@
 {
   "format": "dinkster-workflow",
   "formatVersion": 1,
-  "lineage": "visual-programming-broadcast-a-scalar-into-every-map-iteration",
+  "lineage": "visual-programming-broadcast-a-scalar-into-every-repeat-iteration",
   "root": "root",
   "graphs": {
     "root": {
       "id": "root",
-      "name": "Broadcast a scalar into every map iteration",
+      "name": "Broadcast a scalar into every repeat iteration",
       "nodes": {
         "region": {
           "id": "region",
@@ -16,7 +16,7 @@
             "right": 100
           },
           "region": {
-            "kind": "map",
+            "kind": "repeat",
             "elementPorts": ["left"]
           }
         }
@@ -113,6 +113,6 @@
     }
   },
   "meta": {
-    "title": "Broadcast a scalar into every map iteration"
+    "title": "Broadcast a scalar into every repeat iteration"
   }
 }

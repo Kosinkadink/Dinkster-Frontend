@@ -157,9 +157,7 @@ function regionFromJson(value: Json | undefined): RegionContract | undefined {
     ...(region.elementPorts !== undefined ? { elementPorts: [...region.elementPorts] } : {}),
     ...(region.statePorts !== undefined ? { statePorts: [...region.statePorts] } : {}),
     ...(region.outputRoles !== undefined ? { outputRoles: structuredClone(region.outputRoles) } : {}),
-    ...(region.continueOutput !== undefined ? { continueOutput: region.continueOutput } : {}),
     ...(region.binding !== undefined ? { binding: region.binding } : {}),
-    ...(region.maxIterations !== undefined ? { maxIterations: region.maxIterations } : {}),
     ...(region.cachePolicy !== undefined ? { cachePolicy: region.cachePolicy } : {}),
   }
 }
@@ -252,7 +250,7 @@ const regionSetRepeat: CommandDefinition = {
     if (!node || !body) return [err('subgraph.missing', 'Repeat requires a subgraph node')]
     const { graphId, nodeId } = params
     if (params.enabled) {
-      if (node.region?.kind === 'repeat') return []
+      if (node.region !== undefined) return []
       const elementPorts = [...new Set(params.elementPorts as string[] | undefined ?? [])]
       const resolve = schemaResolverForCommand(doc, context)
       const schema = resolve && documentNodeResolver(doc, resolve)(graphId, node)
@@ -272,7 +270,7 @@ const regionSetRepeat: CommandDefinition = {
     const bodyInputs = new Set(boundaryItems(body.boundary, 'inputs').map((item) => String(item.id)))
     const countPorts = new Set([
       ...(node.region.countPort === undefined ? [] : [node.region.countPort]),
-      ...(node.region.kind === 'repeat' ? ['$times'] : []),
+      '$times',
     ])
     for (const port of countPorts) {
       if (bodyInputs.has(port)) continue
@@ -307,7 +305,6 @@ const regionSetCarriedPair: CommandDefinition = {
     const found = regionNode(doc, params, 'region.setCarriedPair')
     if (Array.isArray(found)) return found
     const { graphId, nodeId, region } = found as { graphId: string; nodeId: string; region: RegionContract }
-    if (region.kind !== 'repeat') return [err('region.notRepeating', 'Carry to next round requires Repeat')]
     const node = doc.graphs[graphId]!.nodes[nodeId]!
     const childId = subgraphDefIdOf(node.type)
     const child = childId === undefined ? undefined : doc.graphs[childId]
@@ -389,17 +386,15 @@ const regionSetPortRole: CommandDefinition = {
     if (elements.length === 0) delete next.elementPorts
     if (states.length === 0) delete next.statePorts
     if (Object.keys(outputRoles).length === 0) delete next.outputRoles
-    if (region.kind === 'repeat') {
-      if (elements.length > 0 && region.countPort !== undefined) {
-        const diagnostics = removeRegionCountInput(graphId, nodeId, region.countPort, tx, context)
-        if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
-        delete next.countPort
-      } else if (elements.length === 0 && region.countPort === undefined) {
-        next.countPort = '$times'
-      }
+    if (elements.length > 0 && region.countPort !== undefined) {
+      const diagnostics = removeRegionCountInput(graphId, nodeId, region.countPort, tx, context)
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
+      delete next.countPort
+    } else if (elements.length === 0 && region.countPort === undefined) {
+      next.countPort = '$times'
     }
     tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
-    if (region.kind === 'repeat' && (params.role === 'element' || params.role === 'broadcast')) {
+    if (params.role === 'element' || params.role === 'broadcast') {
       const resolve = schemaResolverForCommand(tx.current, context)
       if (resolve !== undefined) {
         const instancePath = Array.isArray(params.instancePath)
@@ -426,7 +421,7 @@ const regionSetPortRole: CommandDefinition = {
         }
       }
     }
-    if (region.kind === 'repeat' && params.role === 'broadcast' && region.elementPorts?.includes(params.portId)) {
+    if (params.role === 'broadcast' && region.elementPorts?.includes(params.portId)) {
       const resolve = schemaResolverForCommand(tx.current, context)
       if (resolve !== undefined) {
         const resolveNode = documentNodeResolver(tx.current, resolve)
@@ -468,30 +463,6 @@ const regionSetOutputRole: CommandDefinition = {
       outputRoles = { ...outputRoles, [params.outputId]: { kind: params.role } }
     }
     const next = { ...region } as Record<string, unknown>
-    if (region.continueOutput === params.outputId) delete next.continueOutput
-    if (Object.keys(outputRoles).length > 0) next.outputRoles = outputRoles
-    else delete next.outputRoles
-    tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
-    return []
-  },
-}
-
-const regionSetContinueOutput: CommandDefinition = {
-  id: 'region.setContinueOutput',
-  run(doc, params, tx) {
-    if (!isObj(params) || (params.outputId !== undefined && (typeof params.outputId !== 'string' || params.outputId.length === 0))) {
-      return [err('params.invalid', 'region.setContinueOutput: params must be {graphId, nodeId, outputId?}')]
-    }
-    const found = regionNode(doc, params, 'region.setContinueOutput')
-    if (Array.isArray(found)) return found
-    const { graphId, nodeId, region } = found as { graphId: string; nodeId: string; region: RegionContract }
-    const outputRoles = { ...(region.outputRoles ?? {}) }
-    const next = { ...region } as Record<string, unknown>
-    if (params.outputId === undefined) delete next.continueOutput
-    else {
-      delete outputRoles[params.outputId]
-      next.continueOutput = params.outputId
-    }
     if (Object.keys(outputRoles).length > 0) next.outputRoles = outputRoles
     else delete next.outputRoles
     tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
@@ -510,22 +481,6 @@ const regionSetBinding: CommandDefinition = {
     const next = { ...region } as Record<string, unknown>
     if (params.binding === 'zip') delete next.binding
     else next.binding = params.binding
-    tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
-    return []
-  },
-}
-
-const regionSetMaxIterations: CommandDefinition = {
-  id: 'region.setMaxIterations',
-  run(doc, params, tx) {
-    if (!isObj(params) || (params.maxIterations !== null && (!Number.isSafeInteger(params.maxIterations) || (params.maxIterations as number) < 1)))
-      return [err('params.invalid', 'region.setMaxIterations: maxIterations must be null or a safe integer >= 1')]
-    const found = regionNode(doc, params, 'region.setMaxIterations')
-    if (Array.isArray(found)) return found
-    const { graphId, nodeId, region } = found as { graphId: string; nodeId: string; region: RegionContract }
-    const next = { ...region } as Record<string, unknown>
-    if (params.maxIterations === null) delete next.maxIterations
-    else next.maxIterations = params.maxIterations
     tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
     return []
   },
@@ -1444,7 +1399,7 @@ const nodeSetMode: CommandDefinition = {
     for (const nodeId of params.nodeIds) {
       if (typeof nodeId !== 'string' || !def.nodes[nodeId])
         return [err('node.missing', `node.setMode: unknown node '${String(nodeId)}'`)]
-      if (mode === 'bypassed' && def.nodes[nodeId]!.region?.kind === 'repeat')
+      if (mode === 'bypassed' && def.nodes[nodeId]!.region !== undefined)
         return [err('compile.region.bypassUnsupported', 'A repeating frame cannot be bypassed. Mute it instead.')]
       tx.set(['graphs', graphId, 'nodes', nodeId, 'mode'], mode)
     }
@@ -3352,9 +3307,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   regionSetCarriedPair,
   regionSetPortRole,
   regionSetOutputRole,
-  regionSetContinueOutput,
   regionSetBinding,
-  regionSetMaxIterations,
   nodeRemove,
   graphDeleteItems,
   nodeMove,

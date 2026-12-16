@@ -236,7 +236,7 @@ describe('media before a run', () => {
           g0: { id: 'g0', name: 'root', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
             source: { id: 'source', type: 'Source', values: {} },
             each: { id: 'each', type: '#body', values: {}, region: {
-              kind: 'map', elementPorts: ['item'], outputRoles: { result: { kind: 'gather' } },
+              kind: 'repeat', elementPorts: ['item'], outputRoles: { result: { kind: 'gather' } },
             } },
             read: { id: 'read', type: 'Read', values: {} },
           }, links: {

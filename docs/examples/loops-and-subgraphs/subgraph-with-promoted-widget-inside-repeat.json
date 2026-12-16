@@ -1,12 +1,12 @@
 {
   "format": "dinkster-workflow",
   "formatVersion": 1,
-  "lineage": "visual-programming-subgraph-with-promoted-widget-inside-map",
+  "lineage": "visual-programming-subgraph-with-promoted-widget-inside-repeat",
   "root": "root",
   "graphs": {
     "root": {
       "id": "root",
-      "name": "Subgraph with promoted widget inside map",
+      "name": "Subgraph with promoted widget inside repeat",
       "nodes": {
         "region": {
           "id": "region",
@@ -15,7 +15,7 @@
             "value": [1, 2, 3]
           },
           "region": {
-            "kind": "map",
+            "kind": "repeat",
             "elementPorts": ["value"]
           }
         }
@@ -155,6 +155,6 @@
     }
   },
   "meta": {
-    "title": "Subgraph with promoted widget inside map"
+    "title": "Subgraph with promoted widget inside repeat"
   }
 }

@@ -2621,7 +2621,7 @@ describe('last run automatic warnings', () => {
     const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'region-automatic', root: 'root',
       graphs: {
         root: { id: 'root', name: 'Root', nodes: Object.fromEntries(['first', 'second'].map((id) => [id,
-          { id, type: '#body', values: { rate: [48] }, region: { kind: 'map', elementPorts: ['rate'] } }])),
+          { id, type: '#body', values: { rate: [48] }, region: { kind: 'repeat', elementPorts: ['rate'] } }])),
           links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
         body: { id: 'body', name: 'Body', nodes: {
           source: { id: 'source', type: 'Source', values: {} }, receiver: { id: 'receiver', type: 'Receiver', values: {} },

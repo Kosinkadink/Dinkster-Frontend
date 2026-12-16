@@ -432,8 +432,8 @@ it('counts scalar arrivals into joined lists without treating region iterations 
         tapProducer: { type: '#tapProducer' }, tapSibling: { type: '#joined' }, feedback: { type: '#joined' },
         tapRerouted: { type: '#tapRerouted' }, tapConsumer: { type: '#joined' },
         tapped: { type: sources[5]!.type }, directTap: { type: '#joined' }, routedTap: { type: '#joined' },
-        mapped: { type: '#joined', region: { kind: 'map', elementPorts: ['item'] } },
-        nested: { type: '#joined', region: { kind: 'map', elementPorts: ['item'] } },
+        mapped: { type: '#joined', region: { kind: 'repeat', elementPorts: ['item'] } },
+        nested: { type: '#joined', region: { kind: 'repeat', elementPorts: ['item'] } },
       },
       links: [
         [['scalar', 'out'], ['one', 'item']], [['optional', 'out'], ['maybe', 'item']],

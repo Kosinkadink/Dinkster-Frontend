@@ -481,12 +481,6 @@ interface DinksterTestBridge {
     executionsForTab(
       tab: DinksterBridgeTab,
     ): readonly import("@dinkster/client").ExecutionState[];
-    createRegion(
-      tab: DinksterBridgeTab,
-      graphId: string,
-      position: { x: number; y: number },
-      kind: "map" | "fold" | "while",
-    ): Promise<{ ok: boolean; diagnostics: readonly unknown[] }>;
     closeTab(id: string): void;
     adjustmentNotices: { get(): ReadonlyMap<string, unknown> };
     dispatchTo(

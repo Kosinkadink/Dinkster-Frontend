@@ -605,7 +605,7 @@ describe('explicit imported list utilities', () => {
       expect(helper !== undefined).toBe(adapted)
       if (adapted)
         expect(helper!.region).toMatchObject({
-          kind: 'map',
+          kind: 'repeat',
           outputRoles: { list: { kind: 'flatten' } },
         })
       const compiled = compile({
@@ -699,7 +699,7 @@ describe('explicit imported list utilities', () => {
     ).toEqual([])
     const document = imported.document!
     expect(document.graphs.g0!.nodes.n2!.region).toMatchObject({
-      kind: 'map',
+      kind: 'repeat',
       elementPorts: ['value'],
     })
     expect(document.graphs['list-map-n2']!.nodes.body!.type).toBe('SaveValue')
@@ -905,7 +905,7 @@ describe('explicit imported list utilities', () => {
       ).toEqual([])
       const document = imported.document!
       expect(document.graphs.g0!.nodes.n2!.region).toMatchObject({
-        kind: 'map',
+        kind: 'repeat',
         elementPorts: ['a'],
         binding: 'broadcast',
       })

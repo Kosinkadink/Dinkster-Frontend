@@ -73,12 +73,10 @@ export function disconnectUses(tx: TransactionBuilder, def: GraphDef, removed: R
         if (kept.length) tx.set([...path, field], kept)
         else {
           tx.remove([...path, field])
-          if (field === 'elementPorts' && region.kind === 'repeat') tx.set([...path, 'countPort'], '$times')
+          if (field === 'elementPorts') tx.set([...path, 'countPort'], '$times')
         }
       }
-      for (const field of ['untilOutput', 'continueOutput'] as const) {
-        if (region[field] !== undefined && matches('outputs', region[field])) tx.remove([...path, field])
-      }
+      if (region.untilOutput !== undefined && matches('outputs', region.untilOutput)) tx.remove([...path, 'untilOutput'])
     }
     for (const link of Object.values(graph.links)) {
       if (touches(graph, 'outputs', link.from) || touches(graph, 'inputs', link.to)) removeDefinitionLink(graph.id, link.id, tx)

@@ -730,7 +730,7 @@ export function documentNodeResolver(
       definitionResolve,
       node.region,
       (inner) => resolveNode(def.id, inner, childPath),
-      node.region?.kind === 'repeat' && regionUntilSource(doc, { instancePath: instancePath ?? [], node: node.id }) !== undefined,
+      node.region !== undefined && regionUntilSource(doc, { instancePath: instancePath ?? [], node: node.id }) !== undefined,
       node.region !== undefined && inputMayBeAbsent(graphId, node, instancePath),
     )
     const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
@@ -2697,7 +2697,7 @@ function compileImpl(
       if (!input) {
         if (fn.elab.statePaths.has(key)) continue
         // Lists determine the rounds while Repeat keeps the typed count for switching back.
-        if (fn.node.region?.kind === 'repeat' && key === '$times') continue
+        if (fn.node.region !== undefined && key === '$times') continue
         // Dormant dynamic-scoped values (inactive combo branches, hidden
         // dependents, removed members) are preserved-by-design state, not
         // junk - never warn, never compile.
@@ -3841,7 +3841,7 @@ function compileImpl(
     outputId: string,
     endpoint?: LinkEndpoint,
   ): { readonly node: string; readonly output: string } | undefined => {
-    if (endpoint === undefined && outputId !== region.node.region?.continueOutput && outputId !== region.node.region?.untilOutput &&
+    if (endpoint === undefined && outputId !== region.node.region?.untilOutput &&
       boundaryProblem(region.parentDefId, region.node, outputId, region.occ.instancePath)?.code === 'boundary.danglingNode') return undefined
     const source = endpoint !== undefined
       ? { structuralSource: { path: region.childPath, defId: region.childId, endpoint } }
@@ -4087,7 +4087,7 @@ function compileImpl(
       }
       const outputs: Record<string, DinksterRegionOutputWire> = {}
       for (const item of boundaryItems(child.boundary, 'outputs')) {
-        if (item.id === contract.continueOutput || item.id === contract.untilOutput) continue
+        if (item.id === contract.untilOutput) continue
         const source = sourceForRegionOutput(region, item.id)
         if (!source) continue
         const role = contract.outputRoles?.[item.id]
@@ -4099,10 +4099,7 @@ function compileImpl(
             : role?.kind === 'flatten' || role?.kind === 'compact' || role?.kind === 'last' ? { mode: role.kind } : {}),
         }
       }
-      const continueSource = contract.continueOutput === undefined
-        ? undefined
-        : sourceForRegionOutput(region, contract.continueOutput)
-      const untilEndpoint = contract.kind === 'repeat' ? regionUntilSource(doc, region.occ) : undefined
+      const untilEndpoint = regionUntilSource(doc, region.occ)
       const untilSource = untilEndpoint !== undefined
         ? sourceForRegionOutput(region, 'until', untilEndpoint)
         : contract.untilOutput === undefined ? undefined
@@ -4117,10 +4114,8 @@ function compileImpl(
           ...(contract.statePorts !== undefined ? { statePorts: contract.statePorts } : {}),
           ...(contract.binding !== undefined ? { binding: contract.binding } : {}),
           inputs: nativeInputs(compiled, scopeRegion),
-          body: buildNativeGraph(region, path, [...Object.values(outputs).map((output) => output.source), ...(continueSource ? [continueSource] : [])], regionEffective.normalized),
+          body: buildNativeGraph(region, path, Object.values(outputs).map((output) => output.source), regionEffective.normalized),
           outputs,
-          ...(contract.maxIterations !== undefined ? { maxIterations: contract.maxIterations } : {}),
-          ...(continueSource !== undefined ? { continueSource } : {}),
           ...(contract.cachePolicy !== undefined ? { cachePolicy: contract.cachePolicy } : {}),
           ...(regionWireTarget !== undefined ? { executionTarget: regionWireTarget } : {}),
         },

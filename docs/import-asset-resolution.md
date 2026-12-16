@@ -166,7 +166,7 @@ envelopes as single elements, without inspecting payload shape. A list-valued
 index is admitted only when the input declares whole-list consumption.
 
 Declared list outputs feeding ordinary scalar inputs are persisted as explicit
-map regions. Linked scalar inputs consume elements while other widget values
+Repeat regions over those lists. Linked scalar inputs consume elements while other widget values
 broadcast unchanged. Mapping propagates through connected consumers regardless
 of serialized node order, including reroutes and named nets. Output-only
 consumers are mapped as well. Expanding controls retain their native paths.

@@ -925,7 +925,7 @@ function unbindParams(doc: WorkflowDocument, params: JsonObject, context: Comman
   } else if (params.side === 'inputs') {
     if (params.keepInput !== true) return params
   } else if (params.side !== 'outputs' || !Object.values(doc.graphs).some((graph) => Object.values(graph.nodes).some((node) =>
-    node.type === `#${def.id}` && node.region?.kind === 'repeat' && node.region.outputRoles?.[String(params.itemId)]?.kind === 'state'))) return params
+    node.type === `#${def.id}` && node.region?.outputRoles?.[String(params.itemId)]?.kind === 'state'))) return params
   const resolve = schemaResolverForCommand(doc, context)
   if (resolve === undefined) return params
   const schema = deriveBoundarySchema(def, documentResolver(doc, resolve), undefined, (node) => documentNodeResolver(doc, resolve)(def.id, node)).schema

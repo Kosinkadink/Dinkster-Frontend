@@ -3875,7 +3875,7 @@ export function CanvasHost(props: {
       params: {
         graphId: sceneNodeTarget(renderer.getScene(), node).graphId,
         nodeId: sceneNodeTarget(renderer.getScene(), node).nodeId,
-        enabled: node.node.region?.kind !== "repeat",
+        enabled: node.node.region === undefined,
         elementPorts: [
           ...new Set(
             renderer
@@ -4588,7 +4588,7 @@ export function CanvasHost(props: {
                     id: "core.repeat",
                     label: "Repeat",
                     icon: "repeat",
-                    checked: targetSceneNode.node.region?.kind === "repeat",
+                    checked: targetSceneNode.node.region !== undefined,
                     action: {
                       kind: "command" as const,
                       invocation: repeatInvocation(targetSceneNode),
@@ -11315,7 +11315,7 @@ export function CanvasHost(props: {
             .filter(
               (node) =>
                 node.isSubgraph &&
-                (node.frame !== undefined || node.regionKind === "repeat"),
+                (node.frame !== undefined || node.regionKind !== undefined),
             )
             .map((node) => [
               node.id,
@@ -11339,7 +11339,7 @@ export function CanvasHost(props: {
                   placement: "title" as const,
                   color: defaultTokens.colors.label,
                   ...(node.frame !== undefined
-                    ? { pressed: node.regionKind === "repeat" }
+                    ? { pressed: node.regionKind !== undefined }
                     : { interactive: false as const }),
                 },
               ],
@@ -14184,7 +14184,7 @@ export function CanvasHost(props: {
           (diagnostics) => {
             if (diagnostics[0]?.code === "compile.region.bypassUnsupported") {
               const node = selected.find(
-                (node) => node.node.region?.kind === "repeat",
+                (node) => node.node.region !== undefined,
               )!;
               const rect = canvasEl.getBoundingClientRect();
               const viewport = editorViewport();

@@ -240,7 +240,7 @@ function resolveOccurrenceEndpoint(
     if (isPortEndpoint(endpoint.endpoint) && endpoint.endpoint.node === '$region') {
       const region = resolveOwner(document, owner)?.node.region
       const index = side === 'from' && endpoint.endpoint.port === 'index'
-      const until = side === 'to' && endpoint.endpoint.port === 'until' && region?.kind === 'repeat' && region.untilOutput === undefined
+      const until = side === 'to' && endpoint.endpoint.port === 'until' && region !== undefined && region.untilOutput === undefined
       if (!index && !until) {
         diagnostics.push(diag('error', 'compile', endpoint.endpoint.port === 'until' ? 'occurrence.topology.regionUntil' : 'occurrence.topology.regionIndex',
           'Region controls require their immediate region and declared direction'))

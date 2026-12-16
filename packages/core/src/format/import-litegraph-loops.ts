@@ -39,7 +39,7 @@ export function convertLitegraphListConsumers(
   const graph = doc['graphs'][graphId] as Mutable
   const generated = new Map<string, NodeSchema>()
   const maps = new Map(Object.values(doc['graphs']).flatMap((definition: any) =>
-    Object.values(definition.nodes).filter((node: any) => node.region?.kind === 'map')
+    Object.values(definition.nodes).filter((node: any) => node.region !== undefined)
       .map((node: any) => [node.type, node.region] as const)))
   const localResolve = (type: string): NodeSchema | undefined => {
     const known = generated.get(type)
@@ -172,7 +172,7 @@ export function convertLitegraphListConsumers(
             },
           } as unknown as GraphDef
           const region: RegionContract = {
-            kind: 'map',
+            kind: 'repeat',
             elementPorts: ['item'],
             outputRoles: { list: { kind: 'flatten' } },
           }
@@ -304,16 +304,14 @@ export function convertLitegraphListConsumers(
           })),
         ] },
       } as unknown as GraphDef
+      const listOutputs = outputs.filter((output) => output.spec.type.kind === 'list')
       const region: RegionContract = {
-        kind: 'map',
+        kind: 'repeat',
         elementPorts: [...elementInputs],
         binding: 'broadcast',
-        outputRoles: Object.fromEntries(
-          outputs.map((output) => [
-            outputKeys.get(output.address.port)!,
-            { kind: output.spec.type.kind === 'list' ? 'flatten' : 'gather' },
-          ]),
-        ),
+        ...(listOutputs.length > 0 ? { outputRoles: Object.fromEntries(
+          listOutputs.map((output) => [outputKeys.get(output.address.port)!, { kind: 'flatten' as const }]),
+        ) } : {}),
       }
       const derived = deriveBoundarySchema(body, localResolve, region)
       if (!derived.schema) continue

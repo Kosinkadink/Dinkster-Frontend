@@ -165,11 +165,11 @@ test('region occurrences author independent promoted widget state', async ({ pag
     document.graphs['g0']!.nodes = {
       i0: {
         id: 'i0', type: '#sub', values: { item: [1, 2], amount: 2 },
-        region: { kind: 'map', elementPorts: ['item'], outputRoles: { result: { kind: 'gather' } } },
+        region: { kind: 'repeat', elementPorts: ['item'], outputRoles: { result: { kind: 'gather' } } },
       },
       i1: {
         id: 'i1', type: '#sub', values: { item: [3, 4], amount: 9 },
-        region: { kind: 'map', elementPorts: ['item'], outputRoles: { result: { kind: 'gather' } } },
+        region: { kind: 'repeat', elementPorts: ['item'], outputRoles: { result: { kind: 'gather' } } },
       },
     }
     document.graphs['sub']!.nodes['pass'] = { id: 'pass', type: 'RegionPassTest', values: {} }

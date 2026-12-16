@@ -876,17 +876,51 @@ describe("AppState multi-window workspace", () => {
     };
     const author = createEditableApp();
     author.registry.set(registry);
-    const tab = await author.createWorkflow();
-    expect(
-      (
-        await author.createRegion(
-          tab,
-          tab.store.doc.root,
-          { x: 0, y: 0 },
-          "map",
-        )
-      ).ok,
-    ).toBe(true);
+    await author.openDocument(
+      {
+        ...workflow(),
+        graphs: {
+          g0: {
+            ...workflow().graphs.g0!,
+            nodes: {
+              loop: {
+                id: asNodeId("loop"),
+                type: "#body",
+                values: { $times: 2 },
+                region: { kind: "repeat", countPort: "$times" },
+              },
+            },
+          },
+          body: {
+            id: asGraphDefId("body"),
+            name: "Repeat body",
+            nodes: {
+              n0: {
+                id: asNodeId("n0"),
+                type: "dinkster.utilities.primitive_float",
+                values: { value: 0 },
+              },
+            },
+            links: {},
+            nets: {},
+            reroutes: {},
+            nextOrdinal: 1,
+            boundary: {
+              body: [
+                {
+                  kind: "output",
+                  id: "result",
+                  displayName: "Result",
+                  binds: { kind: "port", node: "n0", port: "FLOAT" },
+                },
+              ],
+            },
+          },
+        },
+      },
+      "Repeat",
+    );
+    const tab = author.activeTab()!;
     const result = author.compileTab(tab);
     if (!result?.ok) throw new Error(JSON.stringify(result?.diagnostics));
     const ref = {

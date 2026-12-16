@@ -2,7 +2,7 @@ import { defaultTokens, presentedType, type PinLayout } from '@dinkster/canvas'
 import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, formatWidgetDisplayValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
 import { wireDescription } from './wire-description.js'
-import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, RegionOutputMetadata, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
+import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionOutputMetadata, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
 import type { TooltipContent, TooltipResolveOptions } from '@dinkster/ui'
 export { attachDomTooltips, DOM_TOOLTIP_SESSION_GRACE_MS, TooltipController, type DomTooltipTarget, type TooltipContent, type TooltipResolveOptions, type TooltipProvider, type TooltipAnchor, type VisibleTooltip } from '@dinkster/ui'
 
@@ -45,7 +45,6 @@ function widgetValueLines(readout: readonly string[], context: CanvasTooltipCont
   return [heading, ...items.slice(0, shown), ...(shown < items.length && used + measure(more) <= room ? [more] : [])]
 }
 
-const joinedPorts = (ports: readonly string[] | undefined): string => ports?.join(', ') || translate('canvas.hover.region.inputs')
 
 function repeatMarkTooltip(pin: PinLayout): TooltipContent | undefined {
   const choice = pin.repeatChoice
@@ -79,26 +78,6 @@ const absentPolicyLine = (input: InputSpec): readonly string[] => {
       : policy === 'accept'
         ? translate('canvas.absence.behavior.accept')
         : translate('canvas.absence.behavior.fail')]
-}
-
-export function regionContractTooltip(region: RegionContract, continuationLabel?: string): TooltipContent {
-  if (region.kind === 'repeat') return { title: translate('canvas.hover.region.repeatTitle'), lines: [] }
-  const detail = Object.entries(region.outputRoles ?? {}).flatMap(([id, role]) => role.kind === 'flatten'
-    ? [translate('canvas.hover.region.flatten', { id })]
-    : role.kind === 'compact'
-      ? [translate('canvas.hover.region.compact', { id })]
-      : role.kind === 'state'
-        ? [translate('canvas.hover.region.state', { id, port: role.statePort })]
-        : [])
-  return {
-    title: translate(region.kind === 'map' ? 'canvas.hover.region.mapTitle' : region.kind === 'fold' ? 'canvas.hover.region.foldTitle' : 'canvas.hover.region.whileTitle'),
-    lines: [
-      translate(`canvas.hover.region.${region.kind}`, { ports: joinedPorts(region.elementPorts), state: joinedPorts(region.statePorts), output: continuationLabel ?? translate('canvas.hover.region.continuation') }),
-      ...((region.elementPorts?.length ?? 0) > 1 ? [translate(region.binding === 'cross' ? 'canvas.hover.region.cross' : 'canvas.hover.region.zip')] : []),
-      ...(region.maxIterations === undefined ? [] : [translate('canvas.hover.region.limit', { count: String(region.maxIterations) })]),
-    ],
-    ...(detail.length > 0 ? { detail } : {}),
-  }
 }
 
 /** Original title only when the target is a genuinely renamed node header. */
@@ -339,8 +318,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     }
   }
   if (t.kind === 'header') {
-    if (t.hit.node.node.region !== undefined) return regionContractTooltip(t.hit.node.node.region,
-      t.hit.node.layout.pins.find((pin: any) => pin.direction === 'out' && pin.portId === t.hit.node.node.region.continueOutput)?.label)
+    if (t.hit.node.node.region !== undefined) return { title: translate('canvas.hover.region.repeatTitle'), lines: [] }
     const unrecognized = t.hit.node.unrecognized === true || t.hit.node.missingSchema === true
     const schema = context.resolveSchema?.(t.hit.node.node.type)
     const pack = schema?.pack ? context.resolvePack?.(schema.pack) : undefined

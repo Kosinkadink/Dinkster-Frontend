@@ -5213,7 +5213,7 @@ function elaboratePass(
   }
   // Whole groups keep their growth declaration; only the selected concrete
   // member sockets take lists at the Repeat's outer face.
-  if (schema.source === 'subgraph' && node.region?.kind === 'repeat') {
+  if (schema.source === 'subgraph' && node.region !== undefined) {
     for (const [index, item] of items.entries()) {
       if (item.kind !== 'input' || !node.region.elementPorts?.includes(item.address.port) ||
           item.origin.kind !== 'member') continue

@@ -317,7 +317,7 @@ function memberRemoveAt(node: SceneNode, wx: number, wy: number): MemberRemoval 
 export function minimizeArrowRect(node: SceneNode): { x: number; y: number; width: number; height: number } {
   const { left, target } = canvasPaintTokens.node.minimizeArrow
   const size = Math.min(target, node.layout.headerHeight)
-  const inset = node.frame !== undefined && node.regionKind === 'repeat' ? canvasPaintTokens.region.inset : 0
+  const inset = node.frame !== undefined && node.regionKind !== undefined ? canvasPaintTokens.region.inset : 0
   return { x: node.x + (node.frame?.header?.x ?? 0) + left + inset,
     y: node.y + (node.layout.headerHeight - size) / 2, width: size, height: size }
 }

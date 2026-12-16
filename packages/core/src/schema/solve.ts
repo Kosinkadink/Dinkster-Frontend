@@ -2524,7 +2524,7 @@ function solvePreparedGraphTypes(
 
   for (const node of Object.values(def.nodes)) {
     const region = node.region
-    if (region?.kind !== 'repeat' || (region.binding ?? 'zip') !== 'zip' ||
+    if (region === undefined || (region.binding ?? 'zip') !== 'zip' ||
         node.mode !== undefined && node.mode !== 'active') continue
     let first: { port: string; count: number } | undefined
     for (const port of region.elementPorts ?? []) {
