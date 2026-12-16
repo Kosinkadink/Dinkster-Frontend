@@ -918,7 +918,10 @@ describe("AppState multi-window workspace", () => {
     expect(app.store.get(ref)?.queuedAt).toBe(7);
   });
 
-  it("keeps a locally opened workflow active while the shared inventory is opening", async () => {
+  it.each([
+    ["written", false],
+    ["still being written", true],
+  ])("keeps a locally opened workflow active while the shared inventory is opening, its tab change %s", async (_, slowJournal) => {
     const authority = new SharedWorkerTabAuthority();
     const renderer = new MemoryPort();
     const worker = new MemoryPort();
@@ -927,6 +930,21 @@ describe("AppState multi-window workspace", () => {
     renderer.paused = true;
     authority.connect(worker);
     const app = createEditableApp();
+    let writeJournal = (): void => {};
+    if (slowJournal) {
+      // Browser journals reach IndexedDB asynchronously; hold them past the opening reply.
+      const journal = app as unknown as {
+        persistWorkspaceOperation(mutation: unknown): Promise<void>;
+      };
+      const persist = journal.persistWorkspaceOperation.bind(app);
+      const written = new Promise<void>((resolve) => (writeJournal = resolve));
+      vi.spyOn(journal, "persistWorkspaceOperation").mockImplementation(
+        async (mutation) => {
+          await written;
+          return persist(mutation);
+        },
+      );
+    }
     const opening = app.enableWorkspaceAuthority(
       authorityFactories().document,
       () => renderer,
@@ -934,6 +952,8 @@ describe("AppState multi-window workspace", () => {
     await app.openDocument(workflow(), "Opened during startup");
     const selected = app.activeTab()!;
     renderer.release();
+    await drainTasks();
+    writeJournal();
     await opening;
     await drainTasks();
     expect(app.activeTab()!.id).toBe(selected.id);
