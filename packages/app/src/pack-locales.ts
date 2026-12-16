@@ -7,6 +7,7 @@ import {
   type OutputSpec,
   type PackInfo,
   type WidgetSpec,
+  widgetValueOf,
 } from '@dinkster/core'
 
 export interface PackLocalePort {
@@ -187,7 +188,8 @@ const translatedWidget = (
   widget: WidgetSpec | undefined,
   labelsFor: (value: string) => string | undefined,
 ): WidgetSpec | undefined => {
-  if (widget === undefined || (widget.widgetType !== 'COMBO' && widget.widgetType !== 'MULTI_COMBO')) return widget
+  const stored = widgetValueOf(widget)
+  if (widget === undefined || (stored !== 'choice' && stored !== 'choices')) return widget
   const options = widget.options['options']
   if (!Array.isArray(options)) return widget
   let changed = false

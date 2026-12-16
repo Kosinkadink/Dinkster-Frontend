@@ -94,6 +94,7 @@ import { activateProblem } from './ProblemsPanel.js'
 import {
   currentGraphId,
   editedSubgraphDefinition,
+  isFrozenTab,
   isReadOnlyTab,
   occurrenceReferencesDefinition,
   pushGraph,
@@ -1570,7 +1571,9 @@ export function BoundaryPanel(props: { app: AppState }) {
             onChange={(event) => void dispatch('boundary.setKeepUnusedPins', { keep: event.currentTarget.checked }, 'keepUnusedPins')}
           />
           <Show when={frozen()}>
-            <p class="boundary-frozen" data-testid="boundary-frozen" role="status">{message('boundaryPanel.frozen')}</p>
+            <p class="boundary-frozen" data-testid="boundary-frozen" role="status">
+              {message(isFrozenTab(activeTab()) ? 'boundaryPanel.frozen' : 'session.viewOnly')}
+            </p>
           </Show>
           <Show when={regionCtx()?.region.kind !== 'repeat' ? regionCtx() : undefined}>
             {(region) => (

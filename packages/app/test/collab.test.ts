@@ -53,7 +53,7 @@ import {
   stableActorId,
   type CollabTransport,
 } from "../src/collab.js";
-import { APP_EDITOR_KIND } from "../src/editors.js";
+import { APP_EDITOR_KIND, isFrozenTab, isReadOnlyTab } from "../src/editors.js";
 import { flattenInvocation } from "../src/subgraph-lifecycle.js";
 import { prepareWorkflowApp } from "./fixtures/workflow-app.js";
 
@@ -687,7 +687,7 @@ describe("background edit authority", () => {
         .get()
         .filter((problem) => problem.code.startsWith("command.")),
     ).toEqual([]);
-    app.reportProblems(tab.id, [
+    app.problems.report(tab.id, [
       {
         severity: "error",
         origin: "command",
@@ -1945,6 +1945,31 @@ describe("leave, end, and disposal", () => {
     },
   );
 
+  it("a participant who may only view gets a read-only tab that follows the edit right", async () => {
+    const server = new FakeCollabServer();
+    const appA = makeApp(server);
+    const appB = makeApp(server);
+    expect(await appA.shareActiveTab()).toBeUndefined();
+    const sessionId = appA.collabFor(activeTab(appA).id)!.descriptor.sessionId;
+    expect(await appB.joinCollabSession(sessionId)).toBeUndefined();
+    const serverSession = [...server.sessions.values()][0]!;
+    const connectionB = [...serverSession.connections].at(-1)!;
+
+    connectionB.emit({ kind: "session-permissions", canEdit: false });
+    const viewer = activeTab(appB);
+    expect(isReadOnlyTab(viewer)).toBe(true);
+    // A viewer still sees the live workflow, not a run snapshot.
+    expect(isFrozenTab(viewer)).toBe(false);
+    expect(isReadOnlyTab(activeTab(appA))).toBe(false);
+    expect((await addNode(appB, viewer)).ok).toBe(false);
+    expect(appB.frozenEditRefusal.get()).toEqual({ tabId: viewer.id });
+    expect(serverSession.log).toHaveLength(0);
+
+    connectionB.emit({ kind: "session-permissions", canEdit: true });
+    expect(isReadOnlyTab(activeTab(appB))).toBe(false);
+    expect((await addNode(appB, activeTab(appB))).ok).toBe(true);
+  });
+
   it("leave keeps the current document as a local tab in place", async () => {
     const server = new FakeCollabServer();
     const appA = makeApp(server);
@@ -3092,6 +3117,22 @@ describe("reload rejoin", () => {
     );
   });
 
+  it("unloading the page keeps the membership, and the reloaded page rejoins it", async () => {
+    const server = new FakeCollabServer();
+    const app1 = makeApp(server);
+    expect(await app1.shareActiveTab()).toBeUndefined();
+    const sessionId = app1.collabFor(activeTab(app1).id)!.descriptor.sessionId;
+    app1.dispose(); // pagehide disposes the unloading page's app
+    expect(storedSessions()).toMatchObject([{ sessionId }]);
+    const app2 = makeApp(server);
+    await app2.rejoinCollabSessions();
+    expect(
+      app2.tabs
+        .get()
+        .some((t) => app2.collabFor(t.id)?.descriptor.sessionId === sessionId),
+    ).toBe(true);
+  });
+
   it("a session that ended while we were away cleans its record silently", async () => {
     const server = new FakeCollabServer();
     const app1 = makeApp(server);
@@ -3152,7 +3193,7 @@ describe("reload rejoin", () => {
     expect(connections[0]!.closed).toBe(true); // no leaked transport
   });
 
-  it("a transient probe failure keeps the record for the next reload", async () => {
+  it("a transient probe failure keeps the record and reports the tab as waiting to rejoin", async () => {
     const server = new FakeCollabServer();
     const app1 = makeApp(server);
     expect(await app1.shareActiveTab()).toBeUndefined();
@@ -3171,6 +3212,9 @@ describe("reload rejoin", () => {
       app2.tabs.get().every((t) => app2.collabFor(t.id) === undefined),
     ).toBe(true);
     expect(storedSessions()).toMatchObject([{ sessionId }]);
+    expect(app2.problems.get()).toContainEqual(
+      expect.objectContaining({ code: "collab.rejoin.pending" }),
+    );
   });
 
   it("leaving a session removes its persisted record", async () => {

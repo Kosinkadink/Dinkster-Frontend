@@ -411,7 +411,7 @@ describe("saveWorkflow", () => {
         record: record({ digest: DIGEST2, revision: 2 }),
       });
 
-    app.reportProblems(tab.id, [
+    app.problems.report(tab.id, [
       diag(
         "info",
         "import",
@@ -660,7 +660,7 @@ describe("saveWorkflow", () => {
 
   it("failures land in Problems and return false", async () => {
     const { backend, tab } = await nativeSetup();
-    app.reportProblems(tab.id, [
+    app.problems.report(tab.id, [
       diag(
         "info",
         "import",

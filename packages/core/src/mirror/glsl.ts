@@ -34,6 +34,7 @@ import {
 } from '../schema/elaborate.js'
 import { scopeRowsOf, type ChoiceSpec, type NodeSchema } from '../schema/model.js'
 import { effectiveWidgetDefault } from '../schema/widget-defaults.js'
+import { widgetValueOf } from '../schema/widget-value.js'
 
 /** Whether this frontend can evaluate `schema`'s declared mirror on a GPU. */
 export const supportsGlslMirror = (schema: NodeSchema): boolean =>
@@ -74,7 +75,7 @@ const uniformKindOf = (item: ElaboratedInput): 'image' | 'float' | 'int' | 'bool
     case 'FLOAT': return 'float'
     case 'INT': return 'int'
     case 'BOOLEAN': return 'bool'
-    case 'COMBO': return item.spec.widget?.widgetType === 'COMBO' ? 'combo' : undefined
+    case 'COMBO': return widgetValueOf(item.spec.widget) === 'choice' ? 'combo' : undefined
     default: return undefined
   }
 }

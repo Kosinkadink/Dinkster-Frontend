@@ -55,7 +55,7 @@ import { assetGuessCandidateToRef, installAssetConsent, type AssetConsentRequest
 import { decodePackLocaleCatalog, overlayPackLocales, preferredPackLocaleKeys, type PackLocaleCatalog } from "./pack-locales.js"
 import { importAssetBasenamesForNames, importAssetDigestHintsForNames, isAbsoluteImportAssetPath, planImportAssetAutoresolution, type ImportAssetDigestHint } from "./import-asset-autoresolve.js"
 import { createCoreLensRegistry } from "./lenses.js"
-import { APP_EDITOR_KIND, EditorBindingRegistry, EditorRegistry, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, isReadOnlyTab, type EditorBindingContext, type EditorKindDescriptor } from "./editors.js"
+import { APP_EDITOR_KIND, EditorBindingRegistry, EditorRegistry, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, isFrozenTab, isReadOnlyTab, type EditorBindingContext, type EditorKindDescriptor } from "./editors.js"
 import { validFile3dAsset } from "./file3d-preview.js"
 import { savedAssetLocation, stampAssetLocations, workflowModelOccurrences, workflowDependencies, type AssetLocationHint, type WorkflowAssetOccurrence, type WorkflowDependencies, type WorkflowDependenciesInput, type WorkflowNamedAssetOccurrence } from "./workflow-asset-locations.js"
 import { DockLayout } from "./dock-layout.js"
@@ -64,6 +64,7 @@ import { setPanelOpen } from "./panel-location.js"
 import { PanelRegistry, type PanelDescriptor } from "./panels.js"
 import { isObsoleteLayoutDiagnostic, isRepeatOutputTypeProblem, resolveNodeOccurrence } from "./problem-display.js"
 import { problemWireRemoval } from "./problem-box.js"
+import { createProblemsStore } from "./problems.js"
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from "./list-input-repairs.js"
 import { extractInvocation, importedRepeatGeometry, repeatExtractInvocation } from "./subgraph-lifecycle.js"
 import { ShellLayout } from "./shell-layout.js"
@@ -91,14 +92,14 @@ import type { WorkspaceSavedWorkflow, WorkspaceTabMutation, WorkspaceTabRecord, 
 import { boundaryItems, occurrenceWalker, widgetValueOf, type OccurrencePlace } from "@dinkster/core"
 import Library from "lucide-solid/icons/library"
 import { workspaceRecord, workspaceString, decodeWorkspaceRegistration, decodeWorkspaceExecutionEvent, isMachineRefusal, randomWorkspaceId, sharedBackendClientId, REGION_DEFINITIONS, REGION_VIEWS, regionContract, regionValues, LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename, type RegionKind, type WorkspaceEventChannel, type WorkspaceExecutionMessage, type WorkspaceRegistration } from "./app-state-workspace-events.js"
-import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, LEGACY_BOOLEAN_TOKENS, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, sameProblemIdentity, dedupedReportDiagnostics, currentGraphId, pushGraph, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type ComparisonCompileEntry, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
-import { FRONTEND_VERSION, loadGates, saveGates, tabsKey, tabsCandidatePrefix, documentCandidatePrefix, workspaceOperationPrefix, workspacePersistenceLock, tabViewPrefix, readTabViewState, tabViewStateForDocument, persistedTabId, mergePersistedTabs, loadPersistedTabStates, loadWorkspaceOperations, removeWorkspaceOperation, commitPersistedTabs, backendsKey, canonicalBackendUrl, decodePersistedBackends, readPersistedBackends, loadPersistedBackends, rebaseBackendLists, savePersistedBackends, loadPersistedCollabMemberships, savePersistedCollabMemberships, collabMembershipKey, CollabRejoinTabGoneError, CollabSessionEndedDuringJoinError, descriptorWithId, readableRegionTemplateLayout, offscreenContainer, type PersistedTabs, type PersistedBackend, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
+import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, LEGACY_BOOLEAN_TOKENS, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, currentGraphId, pushGraph, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type ComparisonCompileEntry, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
+import { FRONTEND_VERSION, loadGates, saveGates, tabsKey, tabsCandidatePrefix, documentCandidatePrefix, workspaceOperationPrefix, workspacePersistenceLock, tabViewPrefix, readTabViewState, tabViewStateForDocument, persistedTabId, mergePersistedTabs, loadPersistedTabStates, loadWorkspaceOperations, removeWorkspaceOperation, commitPersistedTabs, backendsKey, canonicalBackendUrl, decodePersistedBackends, readPersistedBackends, loadPersistedBackends, rebaseBackendLists, savePersistedBackends, loadPersistedCollabMemberships, savePersistedCollabMemberships, collabMembershipKey, PendingCollabRejoins, CollabRejoinTabGoneError, CollabSessionEndedDuringJoinError, descriptorWithId, readableRegionTemplateLayout, offscreenContainer, type PersistedTabs, type PersistedBackend, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
 export type {
   AssetConsentRequest,
   ImportAssetReference,
 } from "./dialog-requests.js";
-export { isReadOnlyTab } from "./editors.js";
+export { isFrozenTab, isReadOnlyTab } from "./editors.js";
 export { LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename, type RegionKind } from "./app-state-workspace-events.js"
 export { comboRefreshAdvancementPlan, comboRefreshAdvancement, controllerAdvancement, advancementInvocation, controllerAdvancementPlan, EMPTY_CANVAS_SELECTION, toggledSelectionMode, toggledSelectionCollapsed, GLOBAL_PROBLEMS_OWNER, visibleProblems, firstOccurrencePaths, currentGraphId, editedSubgraphDefinition, pushGraph, truncateGraphStack, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, diagnosticFocusPlan, diagnosticFocusTarget, type AdvancementStep, type AdvancementPlan, type ComboRefreshStep, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type NodeMode, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState, type DiagnosticFocusPlan } from "./app-state-navigation.js"
 export { projectUnsavedWorkflowCount, orderWorkspaceOperations, BACKENDS_KEY, canonicalBackendUrl, rebaseBackendLists, backendConnectionStatus, backendMetadataError, type PersistedBackend, type BackendListRebase, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
@@ -399,7 +400,7 @@ export class AppState {
         );
         const owner = this.nodeDecorationProblemOwners.get(id);
         if (owner !== undefined) {
-          this.clearProblems(owner);
+          this.problems.clear(owner);
           this.nodeDecorationProblemOwners.delete(id);
         }
         this.extensionRevision.update((revision) => revision + 1);
@@ -588,7 +589,7 @@ export class AppState {
       connection,
       pair.digest,
       { ...this.extensionTargets, initialGates: loadGates() },
-      (diagnostic) => this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diagnostic]),
+      (diagnostic) => this.problems.report(GLOBAL_PROBLEMS_OWNER, [diagnostic]),
     );
     if (worlds === undefined) {
       worlds = new Map();
@@ -709,7 +710,7 @@ export class AppState {
       next?.select(true);
     } catch (error) {
       this.selectedExtensionWorld = undefined;
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "extension",
@@ -800,9 +801,7 @@ export class AppState {
   readonly clearedTabResults = createSignal<ReadonlyMap<string, string>>(
     new Map(),
   );
-  readonly problems: Signal<readonly OwnedDiagnostic[]> = createSignal<
-    readonly OwnedDiagnostic[]
-  >([]);
+  readonly problems = createProblemsStore();
   readonly problemReveal = createSignal<Diagnostic | undefined>(undefined);
   readonly runProblems = createSignal<
     { readonly tabId: string; readonly document: WorkflowDocument } | undefined
@@ -1290,18 +1289,8 @@ export class AppState {
   private readonly unsubscribePackLocale: () => void;
   private readonly unsubscribeAppView: () => void;
 
-  /**
-   * Persisted memberships whose startup rejoin failed TRANSIENTLY (backend
-   * unreachable), keyed by membership identity (baseUrl + sessionId):
-   * carried so persistCollabMemberships keeps writing them for a later
-   * reload to retry. A record leaves this map on ANY definite outcome -
-   * successful adoption, confirmed-gone (404), a restored tab closed before
-   * the rejoin, or an explicit leave/end/close of the same membership.
-   */
-  private readonly collabRejoinPending = new Map<
-    string,
-    PersistedCollabMembership
-  >();
+  /** Memberships whose rejoin is unresolved; see rejoinCollabSessions. */
+  private readonly collabRejoinPending = new PendingCollabRejoins();
 
   constructor(options?: {
     /** Injectable collab session transport (tests); defaults to HTTP + WS. */
@@ -1465,7 +1454,7 @@ export class AppState {
       },
       enabled: () => {
         const tab = activeTabNow();
-        return tab !== undefined && !isReadOnlyTab(tab);
+        return tab !== undefined && !isFrozenTab(tab);
       },
     });
     register(
@@ -1788,7 +1777,7 @@ export class AppState {
       new LiveEmbeddingAndLoraInventoryProvider({
         capture: () => {
           const tab = this.activeTab();
-          if (tab === undefined || isReadOnlyTab(tab)) return undefined;
+          if (tab === undefined || isFrozenTab(tab)) return undefined;
           const backend = this.backendForTab(tab);
           const client = backend.scopedClient;
           const authority = client.remoteChoiceAuthority();
@@ -2108,7 +2097,7 @@ export class AppState {
       },
     );
     if (incomplete.length > 0) {
-      this.reportProblems(this.recoveryStorageProblemsOwner, [
+      this.problems.report(this.recoveryStorageProblemsOwner, [
         diag(
           "warning",
           "command",
@@ -2295,6 +2284,7 @@ export class AppState {
       controller.abort();
     this.projectNeedsChecks.clear();
     this.flushPersistTabs(true);
+    this.collabRejoinPending.dispose();
     this.unsubscribeRecoveryChanges();
     this.unsubscribePageRecovery();
     this.unsubscribeRequestFailures();
@@ -2457,7 +2447,7 @@ export class AppState {
       this.workspaceAuthorityEnabled = false;
       this.pendingEditRecoveryDeferred = false;
       this.resumePendingEdits();
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "command",
@@ -2476,7 +2466,7 @@ export class AppState {
     tabs: readonly Tab[] = this.tabs.get(),
   ): readonly WorkspaceTabRecord[] {
     return tabs
-      .filter((tab) => !isReadOnlyTab(tab))
+      .filter((tab) => !isFrozenTab(tab))
       .map((tab) => ({
         id: tab.id,
         title: tab.title,
@@ -2645,7 +2635,7 @@ export class AppState {
         },
         (error: unknown) => {
           if (this.workspaceTabConnection === connection)
-            this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+            this.problems.report(GLOBAL_PROBLEMS_OWNER, [
               diag(
                 "error",
                 "command",
@@ -2703,7 +2693,7 @@ export class AppState {
     const current = this.tabs.get();
     const active = this.activeTabId.get();
     const liveById = new Map(
-      current.filter((tab) => !isReadOnlyTab(tab)).map((tab) => [tab.id, tab]),
+      current.filter((tab) => !isFrozenTab(tab)).map((tab) => [tab.id, tab]),
     );
     const incoming = snapshot.tabs.map((record) => {
       const recovery = liveById.has(record.id)
@@ -2729,7 +2719,7 @@ export class AppState {
     // Keep its local document while independent accepted operations reconcile.
     const unacknowledged = current.filter(
       (tab) =>
-        !isReadOnlyTab(tab) &&
+        !isFrozenTab(tab) &&
         this.workspaceUnacknowledgedTabAdditions.has(tab.id),
     );
     this.workspaceTabBaseline = [
@@ -2775,14 +2765,14 @@ export class AppState {
       nextLive.push(...unacknowledged);
       const retained = new Set(nextLive.map((tab) => tab.id));
       for (const tab of current)
-        if (!isReadOnlyTab(tab) && !retained.has(tab.id)) {
+        if (!isFrozenTab(tab) && !retained.has(tab.id)) {
           this.cleanupClosedTab(tab.id);
         }
       // A shared live tab whose lineage collides with a local frozen tab id
       // displaces the frozen view; drop it and release its pin exactly once,
       // or the duplicate id would leak the pin when the tab closes.
       const frozen = current.filter((tab) => {
-        if (!isReadOnlyTab(tab)) return false;
+        if (!isFrozenTab(tab)) return false;
         if (!retained.has(tab.id)) return true;
         if (tab.execution) this.store.release(tab.execution);
         return false;
@@ -2880,7 +2870,7 @@ export class AppState {
       this.workspaceReconnectPromise
     )
       return;
-    this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+    this.problems.report(GLOBAL_PROBLEMS_OWNER, [
       diag(
         "warning",
         "command",
@@ -2930,7 +2920,7 @@ export class AppState {
     const pending = current
       .filter(
         (tab) =>
-          !isReadOnlyTab(tab) &&
+          !isFrozenTab(tab) &&
           this.workspaceSessions.get(tab.id)?.tab !== tab &&
           !("status" in tab.store),
       )
@@ -2998,9 +2988,9 @@ export class AppState {
           schemaResolverFor: (document) => documentResolver(document, resolve),
           ...this.geometryResolvers(resolve),
           onConflict: (conflict) =>
-            this.reportProblems(tab.id, conflict.diagnostics),
+            this.problems.report(tab.id, conflict.diagnostics),
           onError: (message) =>
-            this.reportProblems(tab.id, [
+            this.problems.report(tab.id, [
               diag("error", "command", "workspace.authority.failed", message),
             ]),
         },
@@ -3030,7 +3020,7 @@ export class AppState {
       ) {
         session.close();
         if (live?.store === tab.store && sourceChanged) {
-          this.reportProblems(tab.id, [
+          this.problems.report(tab.id, [
             diag(
               "error",
               "command",
@@ -3148,7 +3138,7 @@ export class AppState {
     } catch (error) {
       session?.close();
       if (signal.aborted) return;
-      this.reportProblems(tab.id, [
+      this.problems.report(tab.id, [
         diag(
           "error",
           "command",
@@ -3580,7 +3570,7 @@ export class AppState {
     previous: WorkflowDocument,
     current: WorkflowDocument,
   ): boolean {
-    if (previous === current || isReadOnlyTab(tab)) return false;
+    if (previous === current || isFrozenTab(tab)) return false;
     const check = this.workflowAssetChecks.get(tab.store);
     if (check === undefined) return false;
     if (previous.root !== current.root) return true;
@@ -3650,7 +3640,7 @@ export class AppState {
   } {
     const check = this.workflowAssetChecks.get(tab.store);
     const backend = this.backendForTab(tab);
-    if (isReadOnlyTab(tab) || check?.backend !== backend)
+    if (isFrozenTab(tab) || check?.backend !== backend)
       return { files: 0, models: 0, diagnostics: [] };
     const currentResult = this.previewComparisonCompile(tab);
     const cached =
@@ -4019,7 +4009,7 @@ export class AppState {
   }
 
   private refreshWorkflowAssets(tab: Tab): Promise<void> {
-    if (this.disposed || isReadOnlyTab(tab)) return Promise.resolve();
+    if (this.disposed || isFrozenTab(tab)) return Promise.resolve();
     const backend = this.backendForTab(tab);
     if (this.workflowCatalogPending(tab)) {
       const assets = this.workflowAssetChecks.get(tab.store);
@@ -4449,7 +4439,7 @@ export class AppState {
     const live = new Map(
       this.tabs
         .get()
-        .filter((t) => !isReadOnlyTab(t))
+        .filter((t) => !isFrozenTab(t))
         .map((t) => [t.id, t]),
     );
     this.conversionNotices.update((notices) =>
@@ -4692,7 +4682,7 @@ export class AppState {
       workspaceOperationWatermarks: this.workspaceOperationWatermarks,
       tabs: this.tabs
         .get()
-        .filter((t) => !isReadOnlyTab(t))
+        .filter((t) => !isFrozenTab(t))
         .map((t) => {
           const localViewState = this.tabViewStates.get().get(t.id);
           const viewState = tabViewStateForDocument(
@@ -4768,7 +4758,7 @@ export class AppState {
                 problem.data["tabIds"].includes(tabId))),
         )
     ) {
-      this.clearProblems(this.recoveryStorageProblemsOwner);
+      this.problems.clear(this.recoveryStorageProblemsOwner);
     }
   }
 
@@ -4887,7 +4877,7 @@ export class AppState {
             completeImport &&
             this.tabs
               .get()
-              .filter((tab) => !isReadOnlyTab(tab))
+              .filter((tab) => !isFrozenTab(tab))
               .every((tab) =>
                 state.tabs.some((saved) => saved.doc === tab.store.doc),
               ) &&
@@ -4899,7 +4889,7 @@ export class AppState {
                   problem.code === "workspace.recovery.storageFailed",
               )
           ) {
-            this.clearProblems(this.recoveryStorageProblemsOwner);
+            this.problems.clear(this.recoveryStorageProblemsOwner);
           }
           return stored;
         } catch {
@@ -4909,12 +4899,12 @@ export class AppState {
               .get()
               .filter(
                 (tab) =>
-                  !isReadOnlyTab(tab) &&
+                  !isFrozenTab(tab) &&
                   this.isTabDirty(tab.id) &&
                   !this.isEmptyUnsavedTab(tab),
               );
             if (unprotected.length === 0) return undefined;
-            this.reportProblems(this.recoveryStorageProblemsOwner, [
+            this.problems.report(this.recoveryStorageProblemsOwner, [
               diag(
                 "warning",
                 "command",
@@ -4966,7 +4956,7 @@ export class AppState {
             ) &&
           this.tabs
             .get()
-            .filter((tab) => !isReadOnlyTab(tab))
+            .filter((tab) => !isFrozenTab(tab))
             .every((tab) =>
               committed.tabs.some(
                 (saved) =>
@@ -4976,7 +4966,7 @@ export class AppState {
               ),
             )
         ) {
-          this.clearProblems(this.recoveryStorageProblemsOwner);
+          this.problems.clear(this.recoveryStorageProblemsOwner);
         }
         for (const opId of retired) {
           if (
@@ -5230,7 +5220,7 @@ export class AppState {
       const reconcileConnected = (): void => {
         if (connection.status.get() !== "connected") return;
         reconcile().catch((e: unknown) => {
-          this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+          this.problems.report(GLOBAL_PROBLEMS_OWNER, [
             diag(
               "error",
               "runtime",
@@ -5314,7 +5304,7 @@ export class AppState {
                 label,
                 `pack "${e.pack}" failed to load: ${e.error}`,
               );
-              this.reportProblems(packProblemsOwner, [
+              this.problems.report(packProblemsOwner, [
                 diag(
                   "error",
                   "schema",
@@ -5361,7 +5351,7 @@ export class AppState {
           );
           for (const tab of this.tabs.get()) {
             if (
-              isReadOnlyTab(tab) ||
+              isFrozenTab(tab) ||
               this.backendForTab(tab).id !== id ||
               this.schemaDiagnosticsPending.has(tab.id)
             )
@@ -5371,7 +5361,7 @@ export class AppState {
             // its unresolved types once the upgrade lands.
             if (!this.pendingSchemaProcessing.has(tab.id))
               this.reportUnresolvedTypes(tab);
-            if (beforeRegistry !== undefined) {
+            if (beforeRegistry !== undefined && !isReadOnlyTab(tab)) {
               void this.applyNewExternalNumberFixes(tab, {
                 resolve: beforeRegistry.resolve,
               });
@@ -5879,7 +5869,7 @@ export class AppState {
         if (!additionsOnly) this.problemFixes.invalidateMounts(nativeBackend);
         lookups.filesChanged();
         for (const tab of this.tabs.get()) {
-          if (isReadOnlyTab(tab) || this.backendForTab(tab) !== nativeBackend)
+          if (isFrozenTab(tab) || this.backendForTab(tab) !== nativeBackend)
             continue;
           this.workflowAssetChecks.get(tab.store)?.controller.abort();
           this.workflowModelChecks.get(tab.store)?.controller.abort();
@@ -5921,7 +5911,7 @@ export class AppState {
           ref,
           prepareHydration,
         ).catch((error: unknown) => {
-          this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+          this.problems.report(GLOBAL_PROBLEMS_OWNER, [
             diag(
               "error",
               "runtime",
@@ -5942,8 +5932,8 @@ export class AppState {
         refreshDiagnostics: () => refreshDiagnostics(),
         dispose: () => {
           compositionRequest += 1;
-          this.clearProblems(schemaProblemsOwner);
-          this.clearProblems(packProblemsOwner);
+          this.problems.clear(schemaProblemsOwner);
+          this.problems.clear(packProblemsOwner);
           disposeCatalogSetting();
           disposeTerminalHydration();
           disposeLibraryChanges();
@@ -5980,7 +5970,7 @@ export class AppState {
     const trimmed = canonicalBackendUrl(baseUrl);
     const id = asConnectionId(trimmed || "local");
     if (this.backends.get().some((b) => b.id === id)) {
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "schema",
@@ -6356,7 +6346,7 @@ export class AppState {
 
   /** The kept node table the canvas draws from while `registryForTab` has none. */
   keptRegistryForTab(tab: Tab): SchemaRegistry | undefined {
-    return isReadOnlyTab(tab)
+    return isFrozenTab(tab)
       ? undefined
       : this.backendForTab(tab).keptRegistry.get();
   }
@@ -6364,7 +6354,7 @@ export class AppState {
   /** Saved schemas can draw a workflow, but cannot settle a new engine-dependent derivation. */
   workflowCatalogPending(tab: Tab): boolean {
     return (
-      !isReadOnlyTab(tab) && this.backendCatalogPending(this.backendForTab(tab))
+      !isFrozenTab(tab) && this.backendCatalogPending(this.backendForTab(tab))
     );
   }
 
@@ -6479,7 +6469,7 @@ export class AppState {
     )
       .then((decoded) => {
         if (decoded.diagnostics.length > 0)
-          this.reportProblems(GLOBAL_PROBLEMS_OWNER, decoded.diagnostics);
+          this.problems.report(GLOBAL_PROBLEMS_OWNER, decoded.diagnostics);
         const schemas = attachReplacementRules(registry.schemas, decoded);
         const resolve: SchemaResolver = Object.assign(
           (type: string) => schemas.get(type),
@@ -6512,7 +6502,7 @@ export class AppState {
   ): readonly Diagnostic[] {
     const diagnostics = createReplacementRegistry().register(layer, rule);
     if (diagnostics.length > 0) {
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, diagnostics);
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, diagnostics);
       return diagnostics;
     }
     this.extraRules.push({ layer, rule });
@@ -6576,7 +6566,7 @@ export class AppState {
     ];
     for (const { layer, rule } of extraRules)
       diagnostics.push(...registry.register(layer, rule));
-    this.reportProblems(GLOBAL_PROBLEMS_OWNER, diagnostics);
+    this.problems.report(GLOBAL_PROBLEMS_OWNER, diagnostics);
     const result = {
       registry,
       version: this.extraRulesVersion,
@@ -6685,11 +6675,11 @@ export class AppState {
         typeAcceptance: resolve.typeAcceptance?.(),
       },
       {
-        lookupAnswers: isReadOnlyTab(tab)
+        lookupAnswers: isFrozenTab(tab)
           ? undefined
           : (options.lookupAnswers ??
             lookupAnswersOf({ entry: backend.lookups.snapshot() })),
-        fileFacts: isReadOnlyTab(tab)
+        fileFacts: isFrozenTab(tab)
           ? undefined
           : (options.fileFacts ?? backend.fileFacts.snapshot()),
       },
@@ -7679,7 +7669,7 @@ export class AppState {
             ...(anchor === undefined ? {} : { anchor }),
           });
       }
-    if (problems.length > 0) this.reportProblems(tab.id, problems);
+    if (problems.length > 0) this.problems.report(tab.id, problems);
     if (wireInvocations.length === 0 && invocations.length === 0) return;
     const batch = (list: readonly CommandInvocation[]) =>
       Promise.resolve(
@@ -7693,7 +7683,7 @@ export class AppState {
         ? Promise.resolve(true)
         : batch(wireInvocations).then((outcome) => {
             if (outcome.ok && this.tabs.get().includes(tab))
-              this.reportProblems(tab.id, wireProblems);
+              this.problems.report(tab.id, wireProblems);
             return outcome.ok;
           });
     return wiresRemoved.then((ok) => {
@@ -7897,7 +7887,7 @@ export class AppState {
     const pending = this.replacementWorker.snapshot(key, input, "");
     if (!pending.pending && pending.result?.invocation === undefined) {
       if (pending.result !== undefined)
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, pending.result.diagnostics);
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, pending.result.diagnostics);
       this.replacementWorker.release(key);
       return;
     }
@@ -7942,7 +7932,7 @@ export class AppState {
               ),
             ],
           };
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, result.diagnostics);
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, result.diagnostics);
         if (invocation === undefined) return;
         const prepared = await this.prepareEditInBackground(
           tab,
@@ -7996,7 +7986,7 @@ export class AppState {
             return this.upgradeOnOpen(current, yieldControl, onlyNodes);
         }
         if (outcome !== undefined && !outcome.ok)
-          this.reportProblems(tab.id, outcome.diagnostics);
+          this.problems.report(tab.id, outcome.diagnostics);
         if (
           !outcome?.ok ||
           !this.tabs.get().includes(tab) ||
@@ -8178,7 +8168,7 @@ export class AppState {
             )
               continue;
             if (!outcome.ok)
-              this.reportProblems(
+              this.problems.report(
                 current.id,
                 outcome.diagnostics.map((diagnostic) =>
                   diagnostic.code === "command.threw"
@@ -8226,13 +8216,18 @@ export class AppState {
           deferred.registry === registry)
       )
         continue;
-      if (isReadOnlyTab(tab)) {
+      if (isFrozenTab(tab)) {
         this.schemaDiagnosticsPending.delete(tab.id);
         continue;
       }
       if (this.workflowCatalogPending(tab) || registry === undefined) continue;
       this.schemaDiagnosticsPending.delete(tab.id);
       this.reportEnvironmentDrift(tab);
+      // A viewer reports what it finds; adjusting the document is its editors' job.
+      if (isReadOnlyTab(tab)) {
+        this.reportUnresolvedTypes(tab);
+        continue;
+      }
       const store = tab.store;
       const onlyNodes = initial ? undefined : new Set(deferred!.nodes);
       const rulesLoad =
@@ -8503,7 +8498,7 @@ export class AppState {
           owner: tab.id,
         })),
       ]);
-      this.reportProblems(
+      this.problems.report(
         tab.id,
         [...missing].map(([type, count]) =>
           diag(
@@ -8583,7 +8578,7 @@ export class AppState {
       this.tabs.get().includes(tab) &&
       tab.store === store
     ) {
-      this.reportProblems(tab.id, [
+      this.problems.report(tab.id, [
         diag(
           "info",
           "command",
@@ -8717,7 +8712,7 @@ export class AppState {
   setTabTarget(tabId: string, id: ConnectionId): void {
     const tab = this.tabs.get().find((t) => t.id === tabId);
     const backend = this.backendFor(id);
-    if (!tab || isReadOnlyTab(tab) || !backend) return;
+    if (!tab || isFrozenTab(tab) || !backend) return;
     this.tabTargets.update((m) => new Map(m).set(tabId, id));
     // The new target's schemas now interpret the document: re-arm the
     // legacy-boolean pass (idempotent; see legacyBooleanPending). The tick
@@ -8737,7 +8732,7 @@ export class AppState {
   setTabEditorKind(tabId: string, editorKind: string): void {
     editorKind = this.availableEditorKind(editorKind);
     const tab = this.tabs.get().find((t) => t.id === tabId);
-    if (!tab || isReadOnlyTab(tab) || tab.editorKind === editorKind) return;
+    if (!tab || isFrozenTab(tab) || tab.editorKind === editorKind) return;
     if (
       editorKind !== GLSL_EDITOR_KIND &&
       this.glslEditorTarget.get()?.tabId === tabId
@@ -8787,7 +8782,7 @@ export class AppState {
         .some(
           (other) =>
             other.id !== tab.id &&
-            !isReadOnlyTab(other) &&
+            !isFrozenTab(other) &&
             other.title === title,
         )
     )
@@ -8862,7 +8857,7 @@ export class AppState {
       stillWanted,
       backend,
       true,
-      replaceFrozen && isReadOnlyTab(source) ? source : undefined,
+      replaceFrozen && isFrozenTab(source) ? source : undefined,
     );
     if (copy && !source.execution && source.editorKind === APP_EDITOR_KIND)
       this.setTabEditorKind(copy.id, APP_EDITOR_KIND);
@@ -8899,7 +8894,7 @@ export class AppState {
     );
     if (
       records.some((record) => record.name === title) ||
-      this.tabs.get().some((tab) => !isReadOnlyTab(tab) && tab.title === title)
+      this.tabs.get().some((tab) => !isFrozenTab(tab) && tab.title === title)
     )
       return DUPLICATE_WORKFLOW_NAME;
     // The tab may have been promoted or renamed while names loaded; follow its document.
@@ -9158,7 +9153,7 @@ export class AppState {
         .get()
         .find(
           (candidate) =>
-            !isReadOnlyTab(candidate) &&
+            !isFrozenTab(candidate) &&
             candidate.store.doc.lineage === document.lineage,
         );
       const measurements = canvasMeasures(
@@ -9223,7 +9218,7 @@ export class AppState {
         .get()
         .find(
           (candidate) =>
-            !isReadOnlyTab(candidate) &&
+            !isFrozenTab(candidate) &&
             candidate.store.doc.lineage === document.lineage,
         );
       return tab
@@ -9296,7 +9291,7 @@ export class AppState {
     notice: NonNullable<PersistedTabs["tabs"][number]["recoveredFrom"]>,
   ): void {
     this.recoveredWorkflowNotices.set(tab.id, notice);
-    this.reportProblems(Symbol("workspace-recovered-workflow"), [
+    this.problems.report(Symbol("workspace-recovered-workflow"), [
       diag(
         "warning",
         "command",
@@ -9326,7 +9321,7 @@ export class AppState {
   private markTabClean(tabId: string): void {
     this.dismissImportProblems(tabId);
     this.recoveredWorkflowNotices.delete(tabId);
-    this.keepProblems(
+    this.problems.keep(
       (problem) =>
         problem.code !== "workspace.recovery.differingWindow" ||
         problem.data?.["recoveredTabId"] !== tabId,
@@ -9345,46 +9340,9 @@ export class AppState {
     this.problemReveal.set({ ...diagnostic });
   }
 
-  /**
-   * Append diagnostics to the Problems log under a tab id or app-scoped
-   * symbol owner. See visibleProblems.
-   */
-  reportProblems(owner: ProblemOwner, diags: readonly Diagnostic[]): void {
-    if (diags.length === 0) return;
-    this.problems.update((problems) => {
-      // These failures belong to the live occurrence check, not the Run log.
-      const additions = dedupedReportDiagnostics(
-        owner,
-        diags.filter((diagnostic) => !isRepeatOutputTypeProblem(diagnostic)),
-      ).filter(
-        (entry) =>
-          !problems.some((candidate) => sameProblemIdentity(candidate, entry)),
-      );
-      return additions.length === 0 ? problems : [...problems, ...additions];
-    });
-  }
-
-  clearProblems(owner: ProblemOwner): void {
-    this.problems.update((problems) =>
-      problems.filter((problem) => problem.owner !== owner),
-    );
-  }
-
   dismissImportProblems(tabId: string = this.activeTabId.get()): void {
-    this.keepProblems(
+    this.problems.keep(
       (problem) => problem.owner !== tabId || problem.origin !== "import",
-    );
-  }
-
-  /**
-   * Drop the problems `keep` refuses. The list stays the same object when none is dropped: every save marks its tab
-   * clean, and a new list each time made everything that reads problems work them out again over every node.
-   */
-  private keepProblems(
-    keep: (problem: ReturnType<typeof this.problems.get>[number]) => boolean,
-  ): void {
-    this.problems.update((problems) =>
-      problems.every(keep) ? problems : problems.filter(keep),
     );
   }
 
@@ -9392,7 +9350,7 @@ export class AppState {
     const owner = this.nodeDecorationProblemOwners.get(id);
     if (error === undefined) {
       if (owner !== undefined) {
-        this.clearProblems(owner);
+        this.problems.clear(owner);
         this.nodeDecorationProblemOwners.delete(id);
       }
       return;
@@ -9459,12 +9417,6 @@ export class AppState {
         ))
     )
       this.reportUnresolvedTypes(tab);
-  }
-
-  /** Drop an owner's Problems entries (tab close/replace). */
-  private dropProblems(owner: ProblemOwner): void {
-    if (!this.problems.get().some((d) => d.owner === owner)) return;
-    this.problems.update((p) => p.filter((d) => d.owner !== owner));
   }
 
   refuseFrozenEdit(tab: Tab): Extract<CommandOutcome, { ok: false }> {
@@ -9580,7 +9532,7 @@ export class AppState {
       instancePath,
       this.listCountSolveOptions(tab),
     );
-    if (!planned.ok) this.reportProblems(tab.id, planned.diagnostics);
+    if (!planned.ok) this.problems.report(tab.id, planned.diagnostics);
     else if (planned.invocation !== undefined)
       void this.dispatchTo(tab, planned.invocation);
   }
@@ -9654,7 +9606,7 @@ export class AppState {
       const prepared = tab.store.prepareDispatch?.(invocation);
       if (prepared === undefined) return;
       if (!prepared.ok) {
-        this.reportProblems(tab.id, prepared.diagnostics);
+        this.problems.report(tab.id, prepared.diagnostics);
         return;
       }
       document = prepared.document;
@@ -9763,7 +9715,7 @@ export class AppState {
       this.settings.get<boolean>("canvas.moveNodesAsideForSubgraphs"),
     );
     if (planned.invocation === undefined)
-      this.reportProblems(tab.id, planned.diagnostics);
+      this.problems.report(tab.id, planned.diagnostics);
     else dispatch(planned.invocation);
   }
 
@@ -9772,11 +9724,12 @@ export class AppState {
     tab: Tab,
     invocation: CommandInvocation,
     reportFailure = (diagnostics: readonly Diagnostic[]) =>
-      this.reportProblems(tab.id, diagnostics),
+      this.problems.report(tab.id, diagnostics),
     origin: "edit" | "automatic" = "edit",
     yieldControl?: () => Promise<void>,
   ): CommandOutcome | Promise<CommandOutcome> {
-    if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation))
+    if (isReadOnlyTab(tab) &&
+          !(isFrozenTab(tab) && this.frozenPresentationCommand(invocation)))
       return this.refuseFrozenEdit(tab);
     if (origin === "edit")
       invocation = this.withListCountAnswers(tab, invocation);
@@ -9854,7 +9807,8 @@ export class AppState {
           tab.store !== store ||
           this.backendForTab(tab) !== backend ||
           backend?.registry.get() !== registry ||
-          (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)))
+          (isReadOnlyTab(tab) &&
+          !(isFrozenTab(tab) && this.frozenPresentationCommand(invocation))))
           ? {
               ok: false,
               diagnostics: [
@@ -11008,7 +10962,7 @@ export class AppState {
     tab: Tab,
     invocation: CommandInvocation,
     reportFailure = (diagnostics: readonly Diagnostic[]) =>
-      this.reportProblems(tab.id, diagnostics),
+      this.problems.report(tab.id, diagnostics),
   ): CommandOutcome | Promise<CommandOutcome> {
     const regions = isReadOnlyTab(tab)
       ? undefined
@@ -11400,7 +11354,7 @@ export class AppState {
       occurrence: { position },
     });
     if (!plan.ok) {
-      this.reportProblems(tab.id, plan.diagnostics);
+      this.problems.report(tab.id, plan.diagnostics);
       return { ok: false, diagnostics: plan.diagnostics };
     }
     const store = tab.store;
@@ -11455,7 +11409,7 @@ export class AppState {
       name: `${kind[0]!.toUpperCase()}${kind.slice(1)} region`,
     });
     if (!plan.ok) {
-      this.reportProblems(tab.id, plan.diagnostics);
+      this.problems.report(tab.id, plan.diagnostics);
       return { ok: false, diagnostics: plan.diagnostics };
     }
     return await this.dispatchTo(tab, plan.invocation);
@@ -11523,7 +11477,7 @@ export class AppState {
     if (this.glslEditorTarget.get()?.tabId === id)
       this.glslEditorTarget.set(undefined);
     this.dropCollabFor(id); // leave the shared session; the server session survives
-    this.dropProblems(id); // its diagnostics may not outlive the tab
+    this.problems.drop(id); // its diagnostics may not outlive the tab
     this.followLatestExecution(id); // drop view state; no leak for reused ids
     this.dropTabTarget(id);
     this.schemaDiagnosticsPending.delete(id);
@@ -11583,7 +11537,7 @@ export class AppState {
       ...records.map((record) => record.name),
       ...this.tabs
         .get()
-        .filter((tab) => !isReadOnlyTab(tab))
+        .filter((tab) => !isFrozenTab(tab))
         .map((tab) => tab.title),
     ]);
     if (backend !== undefined && !this.backends.get().includes(backend))
@@ -11657,7 +11611,7 @@ export class AppState {
    */
   async shareActiveTab(): Promise<string | undefined> {
     const tab = this.activeTab();
-    if (tab === undefined || isReadOnlyTab(tab))
+    if (tab === undefined || isFrozenTab(tab))
       return "only a live workflow tab can be shared";
     if (this.collabTabs.get().has(tab.id))
       return "this tab is already in a shared session";
@@ -11860,13 +11814,13 @@ export class AppState {
     // and errors need ingress, which needs the session to exist.
     let owner: string | undefined;
     const report = (d: Diagnostic) =>
-      this.reportProblems(owner ?? GLOBAL_PROBLEMS_OWNER, [d]);
+      this.problems.report(owner ?? GLOBAL_PROBLEMS_OWNER, [d]);
     const sessionRegistry = (): SchemaRegistry | undefined => {
       const tab = this.tabs
         .get()
         .find(
           (candidate) =>
-            !isReadOnlyTab(candidate) && candidate.store.doc.lineage === owner,
+            !isFrozenTab(candidate) && candidate.store.doc.lineage === owner,
         );
       return tab
         ? (this.registryForTab(tab) ?? this.keptRegistryForTab(tab))
@@ -11937,7 +11891,7 @@ export class AppState {
     }
     let prior = this.tabs
       .get()
-      .find((t) => t.id === owner && !isReadOnlyTab(t));
+      .find((t) => t.id === owner && !isFrozenTab(t));
     if (
       expect !== undefined &&
       (prior === undefined ||
@@ -11986,13 +11940,16 @@ export class AppState {
         session.doc,
       );
     }
-    const tab = this.makeTab(
+    const made = this.makeTab(
       session.doc,
       title,
       undefined,
       prior?.editorKind ?? GRAPH_EDITOR_KIND,
       session,
     );
+    const tab: Tab = session.canEdit.get()
+      ? made
+      : { ...made, viewOnly: true };
     if (
       prior !== undefined &&
       prior.graphStack.get().every((g) => session.doc.graphs[g] !== undefined)
@@ -12014,21 +11971,30 @@ export class AppState {
     );
     if (opts?.activate !== false) this.activeTabId.set(tab.id);
     const presence = new PresenceChannel(session, actorId);
-    // The session title is the shared tab's name: a rename by any
-    // participant renames the tab for everyone, with the effects of a rename.
-    const untitle = session.title.subscribe((shared) => {
-      const current = this.tabs
-        .get()
-        .find((candidate) => candidate.store === session);
-      if (
-        shared === undefined ||
-        current === undefined ||
-        current.title === shared ||
-        this.collabTabs.get().get(current.id)?.session !== session
-      )
-        return;
-      this.applyTabTitle(current, shared);
-    });
+    // The shared tab follows its session: the title is the tab's name (a
+    // rename by any participant renames it for everyone, with the effects of
+    // a rename), and a participant who may only view gets a read-only tab.
+    const follow = <V>(
+      signal: ReadonlySignal<V>,
+      apply: (current: Tab, value: V) => void,
+    ) =>
+      signal.subscribe((value) => {
+        const current = this.tabs.get().find((t) => t.store === session);
+        if (current && this.collabTabs.get().get(current.id)?.session === session)
+          apply(current, value);
+      });
+    const unfollow = [
+      follow(session.title, (current, shared) => {
+        if (shared !== undefined && current.title !== shared)
+          this.applyTabTitle(current, shared);
+      }),
+      follow(session.canEdit, (current, canEdit) => {
+        if ((current.viewOnly !== true) === canEdit) return;
+        const { viewOnly: _viewOnly, ...editable } = current;
+        const next: Tab = canEdit ? editable : { ...current, viewOnly: true };
+        this.tabs.update((list) => list.map((t) => (t === current ? next : t)));
+      }),
+    ];
     // A session that ends REMOTELY (session_closed, terminal error) never
     // passes through dropCollabFor's explicit dispose, which would leave the
     // channel's timers and listener running against a dead membership - so
@@ -12037,7 +12003,7 @@ export class AppState {
     const unwatch = session.status.subscribe((status) => {
       if (status === "closed" || status === "error") {
         unwatch();
-        untitle();
+        for (const stop of unfollow) stop();
         presence.dispose();
         // A session that settles closed REMOTELY (session_closed) falls
         // back local as in leave (docs/collaboration.md). The membership
@@ -12045,8 +12011,11 @@ export class AppState {
         // path, where dropCollabFor removes the entry BEFORE closing the
         // session. A terminal ERROR keeps the membership: the red status
         // stays visible and the user chooses when to leave.
+        // Disposal (page unload, project switch) closes the session too, and
+        // is not leaving: the membership stays stored for the next load.
         if (
           status === "closed" &&
+          !this.disposed &&
           this.collabTabs.get().get(tab.id)?.session === session
         ) {
           this.leaveCollabSession(tab.id);
@@ -12056,7 +12025,7 @@ export class AppState {
     const status = session.status.get(); // subscribe is not called on subscribe
     if (status === "closed" || status === "error") {
       unwatch();
-      untitle();
+      for (const stop of unfollow) stop();
       presence.dispose();
     }
     this.collabTabs.update((m) =>
@@ -12075,13 +12044,7 @@ export class AppState {
     // membership whose rejoin is still pending on this document: without
     // this, a transiently-failed record would outlive the user closing the
     // tab and resurrect it on a later reload.
-    let pendingDropped = false;
-    for (const [key, record] of this.collabRejoinPending) {
-      if (record.documentId === tabId) {
-        this.collabRejoinPending.delete(key);
-        pendingDropped = true;
-      }
-    }
+    const pendingDropped = this.collabRejoinPending.releaseDocument(tabId);
     const entry = this.collabTabs.get().get(tabId);
     if (entry === undefined) {
       if (pendingDropped) this.persistCollabMemberships();
@@ -12127,9 +12090,7 @@ export class AppState {
     );
     savePersistedCollabMemberships([
       ...live,
-      ...[...this.collabRejoinPending.entries()]
-        .filter(([key]) => !liveKeys.has(key))
-        .map(([, r]) => r),
+      ...this.collabRejoinPending.except(liveKeys),
     ]);
   }
 
@@ -12171,27 +12132,27 @@ export class AppState {
                 e.descriptor.sessionId === record.sessionId,
             )
           ) {
-            this.collabRejoinPending.delete(key); // already live: nothing pending
+            this.collabRejoinPending.release(record); // already live: nothing pending
             return;
           }
           restored = this.tabs
             .get()
-            .find((t) => t.id === record.documentId && !isReadOnlyTab(t));
+            .find((t) => t.id === record.documentId && !isFrozenTab(t));
           if (restored === undefined) {
-            this.collabRejoinPending.delete(key); // its tab was not restored: record dies
+            this.collabRejoinPending.release(record); // its tab was not restored: record dies
             return;
           }
           // Unresolved counts as pending FROM HERE: any persist that runs while
           // the probe/connect is in flight (another membership adopting, an
           // unrelated tab closing, even a crash before this settles) must keep
           // writing this record - it has no live entry yet to represent it.
-          this.collabRejoinPending.set(key, record);
+          this.collabRejoinPending.hold(record);
           const descriptor = await this.collabTransport.get(
             record.baseUrl,
             record.sessionId,
           );
           if (descriptor === undefined) {
-            this.collabRejoinPending.delete(key); // session gone (404): record dies
+            this.collabRejoinPending.release(record); // session gone (404): record dies
             return;
           }
           // Rejoin must not steal focus: the reload restored the user's active
@@ -12205,7 +12166,7 @@ export class AppState {
               activate: false,
             },
           );
-          this.collabRejoinPending.delete(key);
+          this.collabRejoinPending.release(record);
         } catch (e) {
           // Transient failures keep the record for the next reload - but only
           // while the restored store still owns the document. A tab closed or
@@ -12213,13 +12174,23 @@ export class AppState {
           // the flight itself ended.
           const current = this.tabs
             .get()
-            .find((t) => t.id === record.documentId && !isReadOnlyTab(t));
+            .find((t) => t.id === record.documentId && !isFrozenTab(t));
           if (
             e instanceof CollabRejoinTabGoneError ||
             e instanceof CollabSessionEndedDuringJoinError ||
             current?.store !== restored?.store
           ) {
-            this.collabRejoinPending.delete(key);
+            this.collabRejoinPending.release(record);
+          } else {
+            // Adoption clears this when the rejoin succeeds.
+            this.problems.report(record.documentId, [
+              diag(
+                "warning",
+                "collab",
+                "collab.rejoin.pending",
+                t("collab.rejoinPending"),
+              ),
+            ]);
           }
         } finally {
           this.collabPending.delete(flight);
@@ -12227,6 +12198,10 @@ export class AppState {
       }),
     );
     this.persistCollabMemberships(); // drops dead records, keeps pending ones
+    if (!this.disposed)
+      this.collabRejoinPending.watch(this.backends.get(), () => {
+        void this.rejoinCollabSessions();
+      });
   }
 
   private dropTabTarget(tabId: string): void {
@@ -12540,7 +12515,7 @@ export class AppState {
     if (!loaded.document) {
       // No tab exists to own a failed load; the errors are app-scoped
       // operation feedback (visible regardless of the active canvas).
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, loaded.diagnostics);
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, loaded.diagnostics);
       return { ok: false, diagnostics: loaded.diagnostics };
     }
     let document = loaded.document;
@@ -12550,7 +12525,7 @@ export class AppState {
         ext: { ...document.ext, "importer.comfyPrompt": originalPrompt },
       });
       if (!retained.document) {
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, retained.diagnostics);
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, retained.diagnostics);
         return { ok: false, diagnostics: retained.diagnostics };
       }
       if (!workspaceRecord(retained.document.ext?.["importer.comfyPrompt"])) {
@@ -12562,7 +12537,7 @@ export class AppState {
             "original PNG prompt must be a JSON object",
           ),
         ];
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, diagnostics);
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, diagnostics);
         return { ok: false, diagnostics };
       }
       document = retained.document;
@@ -12571,7 +12546,7 @@ export class AppState {
       forkOnCollision &&
       this.tabs
         .get()
-        .some((tab) => !isReadOnlyTab(tab) && tab.id === document.lineage)
+        .some((tab) => !isFrozenTab(tab) && tab.id === document.lineage)
     ) {
       let lineage: LineageId;
       do
@@ -12589,7 +12564,7 @@ export class AppState {
           .get()
           .some(
             (candidate) =>
-              !isReadOnlyTab(candidate) && candidate.id === document.lineage,
+              !isFrozenTab(candidate) && candidate.id === document.lineage,
           );
         if (replacesExisting) {
           this.markDocumentPersistenceDirty(document.lineage);
@@ -12763,7 +12738,7 @@ export class AppState {
 
   private clearProjectNeedsFailure(backend: Backend): void {
     const owner = this.projectNeedsFailureOwners.get(backend);
-    if (owner !== undefined) this.clearProblems(owner);
+    if (owner !== undefined) this.problems.clear(owner);
   }
 
   private showProjectNeedsFailure(backend: Backend, checking = false): void {
@@ -13054,7 +13029,7 @@ export class AppState {
       };
       notices.set(projectKey, notice);
       if (enable.length === 0 && changes.length === 0) {
-        this.clearProblems(notice.owner);
+        this.problems.clear(notice.owner);
         if (this.projectNeedsReview.get()?.backend === backend)
           this.projectNeedsReview.set(undefined);
         return;
@@ -13603,7 +13578,7 @@ export class AppState {
           for (const name of liveNames)
             if (Object.prototype.hasOwnProperty.call(plan.auto, name))
               appliedNames.add(name);
-          this.reportProblems(
+          this.problems.report(
             current.id,
             plan.provenance.map((entry) =>
               diag(
@@ -13642,7 +13617,7 @@ export class AppState {
     } catch (error) {
       const owner = liveTab();
       if (owner === undefined) return;
-      this.reportProblems(owner.id, [
+      this.problems.report(owner.id, [
         diag(
           "warning",
           "import",
@@ -13671,7 +13646,7 @@ export class AppState {
   /** Download a live tab through the same freshly-stamped export path as save. */
   async exportWorkflow(tabId: string): Promise<boolean> {
     const tab = this.tabs.get().find((candidate) => candidate.id === tabId);
-    if (!tab || isReadOnlyTab(tab)) return false;
+    if (!tab || isFrozenTab(tab)) return false;
     const filename = workflowExportFilename(tab.title);
     const backend = this.backendForTab(tab);
     let url: string | undefined;
@@ -13719,7 +13694,7 @@ export class AppState {
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "validation",
@@ -13796,7 +13771,7 @@ export class AppState {
     } catch (error) {
       if (!stillWanted()) return false;
       const message = error instanceof Error ? error.message : String(error);
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "validation",
@@ -13924,7 +13899,7 @@ export class AppState {
     } catch (error) {
       remove();
       const message = error instanceof Error ? error.message : String(error);
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "validation",
@@ -13940,7 +13915,7 @@ export class AppState {
   }
 
   private stampedDocumentOf(tab: Tab): WorkflowDocument {
-    if (isReadOnlyTab(tab)) return tab.store.doc;
+    if (isFrozenTab(tab)) return tab.store.doc;
     const doc = stampAssetLocations(
       tab.store.doc,
       this.workflowAssetLocations.get(tab.store),
@@ -14257,7 +14232,7 @@ export class AppState {
     const backend = this.backends.get().find((b) => b.id === owner);
     if (backend !== undefined && backend.protocol === "dinkster")
       return backend;
-    this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+    this.problems.report(GLOBAL_PROBLEMS_OWNER, [
       diag(
         "error",
         "validation",
@@ -14281,7 +14256,7 @@ export class AppState {
    */
   private ownerStillLive(backend: Backend): boolean {
     if (this.backends.get().includes(backend)) return true;
-    this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+    this.problems.report(GLOBAL_PROBLEMS_OWNER, [
       diag(
         "error",
         "validation",
@@ -14358,7 +14333,7 @@ export class AppState {
         .some(
           (other) =>
             other.id !== tab.id &&
-            !isReadOnlyTab(other) &&
+            !isFrozenTab(other) &&
             other.title === title,
         )
     )
@@ -14523,7 +14498,7 @@ export class AppState {
                 ids.includes(candidate.id) && this.isTabDirty(candidate.id),
             )
         ) {
-          this.clearProblems(this.recoveryStorageProblemsOwner);
+          this.problems.clear(this.recoveryStorageProblemsOwner);
         }
       }
       this.showTransientStatus(
@@ -14546,7 +14521,7 @@ export class AppState {
         return false;
       }
       const detail = failureMessage(e, "The workflow could not be saved.");
-      this.reportProblems(tab.id, [
+      this.problems.report(tab.id, [
         diag("error", "validation", "library.saveFailed", detail),
       ]);
       if (!isLibraryPauseErrorText(detail)) {
@@ -14589,7 +14564,7 @@ export class AppState {
       asLineageId(`blueprint-${Date.now()}-${nextNewWorkflowOrdinal()}`),
     );
     if (!built.ok) {
-      this.reportProblems(tab.id, built.diagnostics);
+      this.problems.report(tab.id, built.diagnostics);
       return false;
     }
     const name = built.document.meta?.title ?? "Blueprint";
@@ -14631,7 +14606,7 @@ export class AppState {
       return true;
     } catch (e) {
       if (!this.tabs.get().includes(tab)) return false;
-      this.reportProblems(tab.id, [
+      this.problems.report(tab.id, [
         diag(
           "error",
           "validation",
@@ -14819,7 +14794,7 @@ export class AppState {
       // A rejection from a retired backend (removal disconnects/aborts) is
       // an ownership loss, not a transport diagnosis worth surfacing.
       if (this.ownerStillLive(backend) && stillWanted()) {
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [
           diag(
             "error",
             "validation",
@@ -14866,7 +14841,7 @@ export class AppState {
       );
       if (!tab) {
         if (stillWanted())
-          this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+          this.problems.report(GLOBAL_PROBLEMS_OWNER, [
             diag(
               "error",
               "validation",
@@ -14883,7 +14858,7 @@ export class AppState {
       return true;
     } catch (e) {
       if (this.ownerStillLive(backend)) {
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [
           diag(
             "error",
             "validation",
@@ -14928,7 +14903,7 @@ export class AppState {
       return true;
     } catch (error) {
       if (this.ownerStillLive(backend)) {
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [
           diag(
             "error",
             "validation",
@@ -14959,7 +14934,7 @@ export class AppState {
       if (!this.ownerStillLive(backend)) return false;
       if (!run) return false;
       if (run.sourceDocument === undefined) {
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [
           diag(
             "warning",
             "validation",
@@ -15004,7 +14979,7 @@ export class AppState {
       );
     } catch (e) {
       if (this.ownerStillLive(backend) && stillWanted()) {
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [
           diag(
             "error",
             "validation",
@@ -15085,7 +15060,7 @@ export class AppState {
       }
       return deleted;
     } catch (e) {
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "validation",
@@ -15114,7 +15089,7 @@ export class AppState {
       clearExecutionResults(backend.id);
       return deleted;
     } catch (e) {
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "validation",
@@ -15224,7 +15199,7 @@ export class AppState {
             ].includes(entry.code),
         ),
       );
-      this.reportProblems(tab.id, drift);
+      this.problems.report(tab.id, drift);
     });
   }
 
@@ -16282,7 +16257,7 @@ export class AppState {
                 ),
             );
             this.reportAdjustments(tab, outcome, adjustments);
-          } else this.reportProblems(tab.id, outcome.diagnostics);
+          } else this.problems.report(tab.id, outcome.diagnostics);
           break;
         }
       }
@@ -16479,7 +16454,7 @@ export class AppState {
         backend.label,
         `engine restart failed: ${result.error}`,
       );
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "runtime",
@@ -18612,7 +18587,7 @@ export class AppState {
       }
       break;
     }
-    return this.tabs.get().includes(tab) && !isReadOnlyTab(tab)
+    return this.tabs.get().includes(tab) && !isFrozenTab(tab)
       ? tab
       : undefined;
   }
@@ -18622,7 +18597,7 @@ export class AppState {
     scope: ExecutionScope = { kind: "full" },
     requiredRootNodes: readonly string[] = [],
   ): Promise<void> {
-    if (this.disposed || isReadOnlyTab(tab)) return; // read-only views never queue
+    if (this.disposed || isFrozenTab(tab)) return; // read-only views never queue
     this.queueRefusal.set(undefined);
     const recovery =
       this.backendForTab(tab).id === "local"
@@ -18904,7 +18879,7 @@ export class AppState {
       // unless the tab is gone (exact object), in which case there is no
       // session left to own the report.
       if (!this.tabs.get().includes(tab)) return;
-      this.reportProblems(tab.id, [
+      this.problems.report(tab.id, [
         {
           severity: "error",
           origin: "validation",
@@ -19029,7 +19004,7 @@ export class AppState {
       },
       onTransportError: (message) => {
         if (tabLive())
-          this.reportProblems(tab.id, [
+          this.problems.report(tab.id, [
             diag(
               "error",
               "validation",
@@ -19040,7 +19015,7 @@ export class AppState {
       },
       onSuperseded: (assets) => {
         if (tabLive())
-          this.reportProblems(tab.id, [
+          this.problems.report(tab.id, [
             diag(
               "warning",
               "validation",
@@ -19221,7 +19196,7 @@ export class AppState {
    * rather than showing a foreign or empty overlay.
    */
   private pinnedExecutionFor(tab: Tab): ExecutionState | undefined {
-    if (isReadOnlyTab(tab)) return undefined;
+    if (isFrozenTab(tab)) return undefined;
     const ref = this.overlayPins.get().get(tab.id);
     if (!ref) return undefined;
     const state = this.store.get(ref);
@@ -19243,7 +19218,7 @@ export class AppState {
    */
   pinExecutionOverlay(tabId: string, ref: ExecutionRef): boolean {
     const tab = this.tabs.get().find((t) => t.id === tabId);
-    if (!tab || isReadOnlyTab(tab)) return false;
+    if (!tab || isFrozenTab(tab)) return false;
     const state = this.store.get(ref);
     if (state?.artifact?.snapshot.lineage !== tab.store.doc.lineage)
       return false;
@@ -19265,7 +19240,7 @@ export class AppState {
   liveTabFor(lineage: LineageId): Tab | undefined {
     return this.tabs
       .get()
-      .find((t) => !isReadOnlyTab(t) && t.store.doc.lineage === lineage);
+      .find((t) => !isFrozenTab(t) && t.store.doc.lineage === lineage);
   }
 
   /**
@@ -19301,7 +19276,7 @@ export class AppState {
     }
     return this.tabs
       .get()
-      .find((tab) => !isReadOnlyTab(tab) && tab.store === current);
+      .find((tab) => !isFrozenTab(tab) && tab.store === current);
   }
 
   /** View-only edits and identical-document authority swaps preserve execution answers. */
