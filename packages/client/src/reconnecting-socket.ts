@@ -46,6 +46,28 @@ export interface ReconnectingSocketConfig {
   readonly onData: (data: unknown) => void
 }
 
+/**
+ * A `resolveUrl` that asks the socket's route with an ordinary request before
+ * every upgrade. A browser hides why an upgrade was refused, so without the
+ * probe a refused socket looks like a restarting server and retries forever.
+ * `probe` resolves when the upgrade would be accepted and throws to refuse
+ * (its owner reports why and disconnects) or to retry; `ticket`, for a
+ * connection that authenticates by token, mints the one-use ticket the
+ * upgrade carries.
+ */
+export function probedUpgrade(
+  url: string,
+  probe: () => Promise<unknown>,
+  ticket?: () => Promise<{ readonly ticket: string }>,
+): () => Promise<string> {
+  return async () => {
+    await probe()
+    if (ticket === undefined) return url
+    const { ticket: value } = await ticket()
+    return `${url}${url.includes('?') ? '&' : '?'}ticket=${encodeURIComponent(value)}`
+  }
+}
+
 export class ReconnectingSocket {
   private readonly config: ReconnectingSocketConfig
   private readonly scheduleFn: ScheduleFn

@@ -1,7 +1,7 @@
 import { asNodeId, CURVE_HISTOGRAM_PREVIEW_CHANNEL, curveHistogramStream, effectiveWidgetDefault, elabInputsOf, formatByteSize, occurrenceKey, type AssetRef, type ElaboratedInterface, type Json, type JsonObject } from '@dinkster/core'
 import { productGeometry } from '@dinkster/ui'
 import { canvasPaintTokens, clampPictureHeight, defaultTokens, IN_NODE_EDITORS, type EditorSummary, type EditorSummaryMap, type LayoutRow } from '@dinkster/canvas'
-import { audioRecordKind, curveEditorInterpolations, curveInterpolator, isSaveTarget, isProjectDefaultTarget, saveTargetDraft, webcamKind, type CurvePoint, type CurveValue } from '@dinkster/widgets'
+import { audioRecordKind, curveEditorInterpolations, curveInterpolator, isSaveTarget, isProjectDefaultTarget, saveTargetDraft, saveTargetFromParts, webcamKind, type CurvePoint, type CurveValue } from '@dinkster/widgets'
 import {
   CanvasAnglePicture,
   CanvasCurvePlot,
@@ -105,7 +105,7 @@ export function editorSpaceItems(nodes: readonly {
         // The controls stop at the editor's outline, above the row's bottom band.
         space: { x: row.inset, y: row.y, width: row.width ?? node.layout.width - row.inset * 2, height: row.height - defaultTokens.rowGeometry.fieldInsetY },
         valueKey,
-        value: saveParts === undefined ? wired ? carried : node.node.values?.[valueKey] : saveTargetValue(saveParts),
+        value: saveParts === undefined ? wired ? carried : node.node.values?.[valueKey] : saveTargetFromParts({ mount: saveParts.mount.value, name: saveParts.name.value }),
         ...(saveParts === undefined ? {} : { saveTargetParts: saveParts }),
         wired,
         wiredParts: new Set(parts.flatMap(([part, partRow]) => wires.wired(node.id, partRow) ? [part] : [])),
@@ -139,11 +139,6 @@ function saveTargetParts(node: {
   return { mount: part(mountId), name: part(nameId) }
 }
 
-function saveTargetValue(parts: SaveTargetParts): Json | undefined {
-  const mount = parts.mount.value
-  const prefix = parts.name.value
-  return mount === undefined || prefix === undefined ? undefined : { ...(mount === null ? {} : { mount }), prefix }
-}
 
 /**
  * Derived closed-file pictures and editor summaries. A wire shows its own
@@ -161,7 +156,7 @@ export function wiredEditorSummaries(nodes: readonly {
       if (row.kind !== 'widget') return []
       const saveParts = saveTargetParts(node, row, wires)
       if (saveParts !== undefined) {
-        const value = saveTargetValue(saveParts)
+        const value = saveTargetFromParts({ mount: saveParts.mount.value, name: saveParts.name.value })
         return [[row.valueKey, value === undefined ? { text: notKnown, placeholder: true, value: null } : { value }]]
       }
       const wired = wires.wired(node.id, row.inputId)
@@ -301,8 +296,7 @@ export function NodeEditorSpaceOverlay(props: {
       data-view-id={props.item.row.viewId}
       inert={props.item.departing === true}
       aria-hidden={props.item.departing === true ? true : undefined}
-      style={{ opacity: props.item.opacity ?? 1 }}
-      use:productGeometry={{ ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()) }}
+      use:productGeometry={{ ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
       ref={(element) => {
         element.addEventListener('wheel', forwardWheel, { capture: true, passive: false })
         element.addEventListener('pointerdown', press, { capture: true })

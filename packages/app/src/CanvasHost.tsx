@@ -23,7 +23,7 @@ import TriangleAlert from "lucide-solid/icons/triangle-alert"
 import { ControllerModeMenu } from "./ControllerModeMenu.js"
 import { executionProgress, executionStatusLabel } from "./ExecutionActivityCard.js"
 import { runClock } from "./execution-activity.js"
-import { controllerAdvancementPlan, currentGraphId, diagnosticFocusPlan, EMPTY_CANVAS_SELECTION, isFrozenTab, isReadOnlyTab, pushGraph, restoreNavigation, toggledSelectionCollapsed, toggledSelectionMode, truncateGraphStack, viewInstancePath, BLUEPRINT_LABEL, LIBRARY_SCOPE, type AppState, type Backend, type CanvasBridge, type CanvasSelectionSnapshot, type Tab } from "./app-state.js"
+import { controllerAdvancementPlan, currentGraphId, diagnosticFocusPlan, EMPTY_CANVAS_SELECTION, isFrozenTab, isReadOnlyTab, sharedReadOnlyReason, pushGraph, restoreNavigation, toggledSelectionCollapsed, toggledSelectionMode, truncateGraphStack, viewInstancePath, BLUEPRINT_LABEL, LIBRARY_SCOPE, type AppState, type Backend, type CanvasBridge, type CanvasSelectionSnapshot, type Tab } from "./app-state.js"
 import { LookupDemand, lookupAnswersOf, rowListLookupOf } from "./lookup-demand.js"
 import { provideRowListLookups } from "./editors/InRowListEditor.js"
 import type { RowLookups } from "./WidgetEditorController.js"
@@ -285,7 +285,9 @@ export function CanvasHost(props: {
 
   /** A refused edit on a tab that cannot change, told quietly where it happened. */
   const readOnlyRefusal = (diagnostic: Diagnostic): boolean =>
-    diagnostic.code === "Frozen" || diagnostic.code === "session.viewOnly";
+    diagnostic.code === "Frozen" ||
+    diagnostic.code === "session.viewOnly" ||
+    diagnostic.code === "collab.rejoinWaiting";
   const showGestureRefusal = (
     diagnostics: readonly Diagnostic[],
     wire?: {
@@ -444,9 +446,10 @@ export function CanvasHost(props: {
       useSignal(props.app.frozenEditRefusal),
       (attempt) => {
         if (attempt?.tabId === activeTabId()) {
+          const shared = sharedReadOnlyReason(activeTab());
           showGestureRefusal([
-            activeTab()?.viewOnly === true
-              ? diag("info", "command", "session.viewOnly", message("session.viewOnly"))
+            shared !== undefined
+              ? diag("info", "command", shared, message(shared))
               : diag("info", "command", "Frozen", message("frozen.editHint")),
           ]);
         }
@@ -12479,7 +12482,10 @@ export function CanvasHost(props: {
         });
         return;
       }
-      if (spec.widgetType === "COMPOSITOR") return;
+      const rowView = widgetRegistry()
+        .viewsFor(spec.widgetType)
+        .find((view) => view.id === hit.row.viewId);
+      if (rowView?.opensNoEditor === true) return;
       // A link/net-driven input is read-only: the wire decides its value
       // (companion display), and editing would silently mutate the dormant
       // stored value underneath. Selector rows keep their own value channel
@@ -12505,12 +12511,7 @@ export function CanvasHost(props: {
         return;
       const mergeableTypes = registry()?.mergeableTypes;
       const widgetKind = widgetRegistry().kind(spec.widgetType);
-      const widgetView =
-        widgetKind === undefined
-          ? undefined
-          : widgetRegistry()
-              .viewsFor(spec.widgetType)
-              .find((view) => view.id === hit.row.viewId);
+      const widgetView = widgetKind === undefined ? undefined : rowView;
       const widgetEditorSize =
         widgetView?.editorUi === undefined
           ? undefined
@@ -12560,11 +12561,12 @@ export function CanvasHost(props: {
         }
       }
 
-      // The built-in Boolean view toggles in place. A registered declarative
-      // editor takes the ordinary expanded path instead. A ghost widget's
-      // first toggle materializes its member in the SAME batch (one undo step).
-      // An off/on choice's switch picks the other option.
-      if (spec.widgetType === "BOOLEAN" && widgetView?.editorUi === undefined) {
+      // A view that declares clickValue, such as the Boolean switch, stores
+      // it in place. A ghost widget's first click materializes its member in
+      // the SAME batch (one undo step). An off/on choice's switch picks the
+      // other option.
+      const clicked = widgetView?.clickValue?.(value, spec);
+      if (clicked !== undefined) {
         dispatchGesture(
           tab,
           hit.row.selector !== undefined
@@ -12582,7 +12584,7 @@ export function CanvasHost(props: {
                     ? { familyOwner: hit.row.familyOwner }
                     : {}),
                 },
-                value !== true,
+                clicked,
               )
             : withMaterializeFrames(
                 valueGraphId,
@@ -12594,7 +12596,7 @@ export function CanvasHost(props: {
                     graphId: valueGraphId,
                     nodeId: valueNodeId,
                     inputId: valueKey,
-                    value: value !== true,
+                    value: clicked,
                   },
                 },
               ),
@@ -13804,8 +13806,8 @@ export function CanvasHost(props: {
       const tab = activeTab();
       if (tab === undefined) return message("fileDrop.noWorkflow");
       if (isFrozenTab(tab)) return message("fileDrop.returnToWorkflow");
-      if (isReadOnlyTab(tab)) return message("session.viewOnly");
-      return undefined;
+      const shared = sharedReadOnlyReason(tab);
+      return shared === undefined ? undefined : message(shared);
     };
 
     const dropRefused = (name: string, reason: string): void => {
@@ -16155,7 +16157,7 @@ export function CanvasHost(props: {
                       <ProductLoading
                         label={
                           currentItem().media.statusMessage ??
-                          "Loading preview..."
+                          message("preview.loading")
                         }
                       />
                     </NodeMediaWorld>
@@ -19083,7 +19085,7 @@ export function CanvasHost(props: {
               : { title: { ...p.title, scale: editorViewport().scale } })}
             testid="net-prompt"
             placeholder={
-              p.mode === "create" ? "Net name..." : "New net name..."
+              message(p.mode === "create" ? "canvas.net.namePlaceholder" : "canvas.net.newNamePlaceholder")
             }
             initial={p.initial}
             onCommit={netPromptCommit}

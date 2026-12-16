@@ -547,7 +547,7 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
 
   await input.fill('')
   await palette.getByRole('button', { name: 'Category', exact: true }).click()
-  await palette.getByRole('menuitemcheckbox', { name: 'Image (29)', exact: true }).click()
+  await palette.getByRole('menuitemradio', { name: 'Image (29)', exact: true }).click()
   await expect(palette.getByRole('button', { name: 'Remove category: Image' })).toBeVisible()
   await input.fill('Palette transform')
   const inputFilter = palette.getByRole('button', { name: 'Inputs', exact: true })

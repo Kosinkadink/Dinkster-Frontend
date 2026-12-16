@@ -444,7 +444,7 @@ interface DinksterTestBridge {
       changed: { subscribe(listener: () => void): () => void };
     };
     commands: {
-      get(id: string): { id: string; run(): void | Promise<void>; enabled?: () => boolean } | undefined;
+      get(id: string): { id: string; run(): void | Promise<void> } | undefined;
       register(command: {
         id: string;
         label: string;
@@ -787,7 +787,6 @@ interface DinksterTestBridge {
           | "fetchMountSettings"
           | "fetchMountLocations"
           | "fetchModelSettings"
-          | "retryMount"
           | "principalGeneration"
           | "api"
         > & {

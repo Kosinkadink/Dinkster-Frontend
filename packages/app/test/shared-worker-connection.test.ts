@@ -239,10 +239,6 @@ describe('SharedWorker document authority', () => {
     expect((await connection.postOp({ ...valid, opId: 'stale', baseRevision: 0 })).kind).toBe('stale-base')
     const malformed = { ...valid, opId: 'bad', baseRevision: 1, patch: [{ op: 'replace', path: ['missing'], value: 1 }] } as unknown as CollabClientOp
     expect((await connection.postOp(malformed)).kind).toBe('error')
-    const before = await connection.fetchSnapshot()
-    expect(before.revision).toBe(1)
-    expect(await connection.putSnapshot(1, { ...document(), root: asGraphDefId('missing') })).toEqual({ kind: 'conflict' })
-    expect(await connection.fetchSnapshot()).toEqual(before)
   })
 
   it('refuses a malformed initial snapshot atomically', async () => {

@@ -5,6 +5,7 @@ import Cpu from 'lucide-solid/icons/cpu'
 import X from 'lucide-solid/icons/x'
 import Folder from 'lucide-solid/icons/folder'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
+import { WSL2, WINDOWS } from '@dinkster/core/display-tokens'
 import { PageLoadError, ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductInlineProblem, ProductLoading, ProductMenu, ProductNotice, ProductPageAnswer, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPath, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented } from '@dinkster/ui'
 import { createFolderChooser } from './ChooseFolder.js'
 import { graphicsCardName } from './graphics-card-name.js'
@@ -235,10 +236,10 @@ export function SetupForm(props: {
           </Show>
           </Show>
           <Show when={wslSupported()}><ProductField label={message('installations.host')} layout="responsive">{() =>
-            <Show when={setup.plan() && !busy() && canChange()} fallback={<span>{isWsl() ? 'WSL2' : 'Windows'}</span>}>
+            <Show when={setup.plan() && !busy() && canChange()} fallback={<span>{isWsl() ? WSL2 : WINDOWS}</span>}>
               <div><ProductSegmented label={message('installations.host')} value={isWsl() ? 'wsl' : 'windows'} options={[
-                { value: 'windows', label: 'Windows' },
-                { value: 'wsl', label: 'WSL2' },
+                { value: 'windows', label: WINDOWS },
+                { value: 'wsl', label: WSL2 },
               ]} onChange={(value) => { void changeHost(value) }} /></div>
             </Show>
           }</ProductField></Show>
@@ -315,7 +316,7 @@ export function SetupForm(props: {
               <Show when={setup.plan() && canChange() && !busy() && plan().variant && (plan().choices?.length ?? 0) > 1}><ProductMenu fill="quiet" align="end" label={message('setup.changeBuild')} items={(plan().choices ?? []).map((choice) => ({
                 label: choice.label,
                 description: choice.reason,
-                checked: choice.variant === plan().variant,
+                selected: choice.variant === plan().variant,
                 onSelect: () => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: choice.variant }) },
               }))} /></Show>
               <For each={cardNames()}>{(name) => <p class="dinkster-description">{name}</p>}</For>

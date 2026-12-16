@@ -99,7 +99,7 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
 
   const sourceSelect = assetsPanel.getByRole('button', { name: 'Place', exact: true })
   await assetsPanel.getByRole('button', { name: 'Options', exact: true }).click()
-  await page.getByRole('menuitemcheckbox', { name: 'Name', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: 'Name', exact: true }).click()
   await page.keyboard.press('Escape')
   const titles = page.locator('[data-testid="collection-entry"] .asset-card-name')
   await expect(titles).toHaveText(['amber.png', 'blue.png', 'zeta.safetensors'])

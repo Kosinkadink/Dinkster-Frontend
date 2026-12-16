@@ -11,7 +11,9 @@ export function DeleteFolderDialog(props: {
   readonly name: string
   readonly trackingOnly?: boolean
   readonly location?: string | undefined
-  readonly connection: Pick<DinksterConnection, 'folderRemovals' | 'deleteFolder' | 'forgetFolder'>
+  readonly connection: Pick<DinksterConnection, 'folderRemovals'> & {
+    readonly api: { readonly mounts: Pick<DinksterConnection['api']['mounts'], 'deleteFolder' | 'forgetFolder'> }
+  }
   readonly blocked: (folder: FolderRemovalPreview) => string | undefined
   readonly onDeleted: (folder: FolderRemovalPreview, result: FolderDeletion) => Promise<void>
   readonly onCancel: () => void
@@ -42,8 +44,8 @@ export function DeleteFolderDialog(props: {
     try {
       const preview = page.value()!
       const result = props.trackingOnly
-        ? await props.connection.forgetFolder(preview.folder.id, preview.revision, props.location)
-        : await props.connection.deleteFolder(preview.folder.id, preview.revision)
+        ? await props.connection.api.mounts.forgetFolder(preview.folder.id, preview.revision, props.location)
+        : await props.connection.api.mounts.deleteFolder(preview.folder.id, preview.revision)
       if (current) await props.onDeleted(preview.folder, result)
     } catch (cause) {
       if (current) setError(failureMessage(cause))

@@ -919,10 +919,10 @@ it("renders backend targeting, review state and live shared-session tooltip hint
       '[data-testid="tab-collab"]',
     )!;
     expect(shared.getAttribute("aria-label")).toBe(
-      "Shared session (catching-up)",
+      "Shared session (receiving changes)",
     );
     expect(shared.getAttribute("data-tooltip-label")).toBe(
-      "Shared session (catching-up)",
+      "Shared session (receiving changes)",
     );
     expect(shared.tabIndex).toBe(0);
     expect(shared.hasAttribute("title")).toBe(false);

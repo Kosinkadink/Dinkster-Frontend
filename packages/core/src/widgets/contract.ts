@@ -37,7 +37,12 @@ export interface ValueSchema<V extends Json = Json> {
   /** Version of the value shape; bump + provide migrate on change. */
   readonly version: number
   validate(value: unknown, spec?: WidgetSpec): value is V
-  migrate?(value: Json, fromVersion: number): V
+  /**
+   * A stored value `validate` refuses, in the shape the kind stores now, or
+   * undefined to leave it as stored. The host offers every such value when a
+   * document opens; a stored value records no version, so `fromVersion` is 0.
+   */
+  migrate?(value: Json, fromVersion: number): V | undefined
 }
 
 export interface WidgetKind<V extends Json = Json> {
@@ -48,6 +53,12 @@ export interface WidgetKind<V extends Json = Json> {
   validate(value: V, spec: WidgetSpec): readonly Diagnostic[]
   /** Default view chosen from schema hints (multiline, display: slider, ...). */
   defaultView(spec: WidgetSpec): string
+  /**
+   * An editor that writes its value as separate inputs (its `parts.writes`)
+   * shows the value assembled from what each part holds, keyed by part name.
+   * Undefined while the parts do not make a value.
+   */
+  fromParts?(parts: Readonly<Record<string, Json | undefined>>): Json | undefined
   /** Compatible looks offered when the schema has no explicit representation set. */
   representations?(spec: WidgetSpec): WidgetRepresentationsSpec | undefined
 }
@@ -118,6 +129,13 @@ export interface WidgetView<V extends Json = Json> {
    * The view stores a whole number or a decimal.
    */
   readonly numberField?: true
+  /**
+   * A click on the closed row stores the value this returns, in place,
+   * instead of opening an editor: a switch flips.
+   */
+  clickValue?(value: V | undefined, spec: WidgetSpec): V
+  /** A click on the closed row opens nothing: the widget is edited elsewhere. */
+  readonly opensNoEditor?: true
 }
 
 // ---------------------------------------------------------------------------

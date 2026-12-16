@@ -28,11 +28,19 @@ export function isFrozenTab(tab: Tab | undefined): boolean {
 }
 
 /**
- * A tab whose document cannot change here: a snapshot, or a shared tab whose
- * participant may only view it. Every edit is refused.
+ * A tab whose document cannot change here: a snapshot, a shared tab whose
+ * participant may only view it, or a shared tab waiting to rejoin its
+ * session. Every edit is refused.
  */
 export function isReadOnlyTab(tab: Tab | undefined): boolean {
-  return isFrozenTab(tab) || tab?.viewOnly === true
+  return isFrozenTab(tab) || sharedReadOnlyReason(tab) !== undefined
+}
+
+/** The message key saying why a shared tab refuses edits, or undefined when it does not. */
+export function sharedReadOnlyReason(tab: Tab | undefined): 'collab.rejoinWaiting' | 'session.viewOnly' | undefined {
+  if (tab?.awaitingRejoin === true) return 'collab.rejoinWaiting'
+  if (tab?.viewOnly === true) return 'session.viewOnly'
+  return undefined
 }
 
 /** The built-in node-graph editor kind. */

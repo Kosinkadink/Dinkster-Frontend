@@ -5,6 +5,7 @@ import type { ControllerMode, Diagnostic } from '@dinkster/core'
 import { ProductButton } from './ProductControls.js'
 import { Icon } from './Icon.js'
 import { ProductNotice } from './ProductForm.js'
+import { useAppMessage } from './locale.js'
 
 /** Shared canvas/card after-run menu; the caller owns placement and dispatch. */
 export function ControllerModeMenu(props: {
@@ -16,9 +17,10 @@ export function ControllerModeMenu(props: {
   readonly refusal?: Diagnostic | undefined
   readonly onMode: (mode: ControllerMode) => void
 }) {
+  const message = useAppMessage()
   return <div ref={props.ref} class="dinkster-menu seed-controller-menu" data-testid="seed-controller-menu"
     role="menu" aria-busy={props.pending}>
-    <div class="dinkster-menu-note">{props.trigger === 'after_refresh' ? 'After refresh' : 'After each run'}</div>
+    <div class="dinkster-menu-note">{message(props.trigger === 'after_refresh' ? 'controller.afterRefresh' : 'fieldSide.fieldAfterRun')}</div>
     <For each={[
       { mode: 'fixed' as const, label: 'Fixed' },
       { mode: 'increment' as const, label: props.choice ? 'Next' : 'Increment' },

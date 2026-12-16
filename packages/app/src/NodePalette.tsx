@@ -390,10 +390,10 @@ export function NodePalette(props: {
     <ProductMenu fill="quiet" align="end" label={message('palette.filter.category')}
       filter={{ label: message('palette.filter.categories'), placeholder: message('palette.filter.findCategory') }}
       items={[
-        { label: message('palette.category.back'), checked: category() === undefined,
+        { label: message('palette.category.back'), selected: category() === undefined,
           onSelect: () => { setCategory(undefined); setCurrent(undefined) } },
         ...categoryOptions().map((option) => ({
-          label: `${option.label} (${option.count})`, checked: category() === option.value,
+          label: `${option.label} (${option.count})`, selected: category() === option.value,
           onSelect: () => { setCategory(option.value); setCurrent(undefined); searchInput.focus({ preventScroll: true }) },
         })),
       ]} />

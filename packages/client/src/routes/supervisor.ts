@@ -29,8 +29,11 @@ export class SupervisorRoutes implements RouteMethods<'supervisor'> {
     })
   }
 
-  /** Restart the open engine; a refusal throws its message or code. */
-  async restartEngine(): Promise<void> {
-    await callRoute(this.transport, 'supervisor', 'restartEngine', {})
+  /**
+   * Restart the open engine; a refusal throws its message or code, and
+   * `logDetail` also records the message in the Log.
+   */
+  async restartEngine(options: { readonly logDetail?: true } = {}): Promise<void> {
+    await callRoute(this.transport, 'supervisor', 'restartEngine', options)
   }
 }

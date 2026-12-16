@@ -1323,7 +1323,7 @@ describe('buildScene', () => {
         : await connectSharedSession({
           sessionId: 'fold-heights',
           fetchSnapshot: async () => ({ revision: 0, document }), fetchOps: async () => ({ kind: 'ops', ops: [] }),
-          postOp: () => new Promise(() => {}), putSnapshot: async () => ({ kind: 'ok' }),
+          postOp: () => new Promise(() => {}),
           sendPresence: () => {}, onEvent: (listener) => { receive = listener; return () => {} }, close: () => {},
         }, coreCommandRegistry(), { ...options, actorId: 'fold-heights' })
       const scene = () => layoutFor(session.doc)
@@ -3533,7 +3533,7 @@ describe('boundary pseudo-nodes', () => {
         fetchSnapshot: async () => ({ revision: 0, document: doc }),
         fetchOps: async () => ({ kind: 'ops', ops: [] }),
         postOp: () => new Promise(() => {}),
-        putSnapshot: async () => ({ kind: 'ok' }),
+       
         sendPresence: () => {}, onEvent: () => () => {}, close: () => {},
       }, coreCommandRegistry(), { ...options, actorId: 'panels' })
     const scene = () => buildScene({

@@ -1,4 +1,4 @@
-import { BlueprintIcon, retainPageValue, retainedPageValue } from "@dinkster/ui"
+import { BlueprintIcon } from "@dinkster/ui"
 import { classifyLibraryChange, PresenceChannel } from "@dinkster/client"
 import { desktopSaveBridge } from "./desktop-bridge.js"
 import { adjustmentKeys, adjustmentUndoReplay, adjustmentWiresSurvive, holdsRecorded, pathsOverlap } from "./adjustment-replay.js"
@@ -8,19 +8,18 @@ import { regionsSwitchEdit } from "./regions-edit.js"
 import { DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from "./document-names.js"
 import { isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from "./home-recovery.js"
 import { buildAssetMissing, installBuildAssetFailureListeners } from "./shell-route.js"
-import { dataRead, dataChanged, attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
+import { dataChanged, attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
 import { engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
 import { failureMessage, failureReason, schemaLoadFailure, type SchemaFailureReason } from "./request-failure.js"
-import { missingAssetText } from "./asset-browser/helpers.js"
 import { createAppPageTabs } from "./app-page-tabs.js"
 import type { ProductToastItem, ProductToastNotification } from "@dinkster/ui"
 import Workflow from "lucide-solid/icons/workflow"
 import { isPageTab, type PageTab } from "./page-tabs.js"
-import { CORE_VIRTUAL_NODE_KINDS, activeLocale, applyOps, asConnectionId, asLineageId, blueprintFromSubgraph, asNodeId, asPortId, uuidv4, canonicalJson, formatDate, regionOutputMetadataOf, automaticValuesOfJob, supportsFormulaMirror, compile, documentResolver, coreCommandRegistry, ownJson, predictAllocatedId, initializeBoundaryViews, coreMenuContributions, createMenuRegistry, createTransactionBuilder, createReplacementRegistry, createSearchRegistry, createSignal, effectiveOccurrenceTopology, planClearUnusedSlots, type OccurrenceSolveOptions, effectiveTopologyDrivesPort, effectiveWidgetDefault, elaborateInterface, type ElaborateOptions, elabInputsOf, elabOutputsOf, buildGraphConnectivity, documentNodeResolver, detectFormat, diag, createLocalSession, connectSharedSession, type HistorySnapshotRecord, type PreparedDocumentDispatch, type PatchOp, replayHistoryOps, jsonSameValue, invertOps, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, type SessionConflict, type SessionOp, type NumericCorrection, environmentDrift, executionKey, ExtensionHost, type ExtensionHostOptions, type ExtensionEditorKind, type EditorBinding, type ExtensionPanelContributionV1, type CanvasLayerContribution, type NodeDecorationContribution, type FrontendPrivilege, stampEnvironment, t, importLitegraphAsync, INCOMPLETE_IMPORT_EXT_KEY, type ImportLitegraphResult, type ComfyTranslation, loadDocument, inputsOf, isPortEndpoint, nodeStatesFromDinksterJob, occurrenceDynamicView, occurrenceKey, EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, planFreshSubgraphCreate, parseOccurrenceKey, projectWorkspaceCompileArtifact, registerSchemaRules, attachReplacementRules, documentNeedsReplacementRules, litegraphNeedsReplacementRules, isImportRule, isSameTypeMigration, planReplacement, replacementInvocation, scanReplacements, defaultNumberProblems, storedNumberFixes, storedSaveTargetFixes, type StoredSaveTargetFix, storedRuleFixes, applyStoredProblemFixes, onEditParts, runSteps, type StoredNumberFix, type StoredProblemFix, type PressOutcome, type StepPlace, subgraphDefIdOf, resetMenuContributions, schemaForEditorRole, resolvePreviewPolicy, semanticHashOf, type CommandInvocation, type CommandOutcome, type CompileInput, type CompileResult, type ConnectionId, type ControllerInputProvenance, inGoneMember, wiresFromNode, type Diagnostic, type ExecutionRef, type ExecutionScope, type JsonObject, type Json, type LineageId, type NodeData, type NodeId, type NodeOutputSummary, type NodeProgress, type NodeSchema, type SchemaResolver, type NormalizedEvent, type ReadonlySignal, type ReplacementRegistry, type ReplacementRule, type ReplacementScanItem, type SelectorChoice, type GraphDef, type Signal, type WorkflowDocument, type VirtualNodeKind, type Vec2, type CompileArtifact } from "@dinkster/core"
+import { CORE_VIRTUAL_NODE_KINDS, activeLocale, applyOps, asConnectionId, asLineageId, blueprintFromSubgraph, asNodeId, asPortId, uuidv4, canonicalJson, formatDate, regionOutputMetadataOf, automaticValuesOfJob, supportsFormulaMirror, compile, documentResolver, coreCommandRegistry, ownJson, predictAllocatedId, initializeBoundaryViews, coreMenuContributions, createMenuRegistry, createTransactionBuilder, createReplacementRegistry, createSearchRegistry, createSignal, effectiveOccurrenceTopology, planClearUnusedSlots, type OccurrenceSolveOptions, effectiveTopologyDrivesPort, effectiveWidgetDefault, elaborateInterface, type ElaborateOptions, elabInputsOf, elabOutputsOf, buildGraphConnectivity, documentNodeResolver, detectFormat, diag, createLocalSession, connectSharedSession, type HistorySnapshotRecord, type PreparedDocumentDispatch, type PatchOp, replayHistoryOps, jsonSameValue, invertOps, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, type SessionConflict, type SessionOp, type NumericCorrection, environmentDrift, executionKey, ExtensionHost, type ExtensionHostOptions, type ExtensionEditorKind, type EditorBinding, type ExtensionPanelContributionV1, type CanvasLayerContribution, type NodeDecorationContribution, type FrontendPrivilege, t, importLitegraphAsync, INCOMPLETE_IMPORT_EXT_KEY, type ImportLitegraphResult, type ComfyTranslation, loadDocument, inputsOf, isPortEndpoint, nodeStatesFromDinksterJob, occurrenceDynamicView, occurrenceKey, EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, planFreshSubgraphCreate, parseOccurrenceKey, projectWorkspaceCompileArtifact, registerSchemaRules, attachReplacementRules, documentNeedsReplacementRules, litegraphNeedsReplacementRules, isImportRule, isSameTypeMigration, planReplacement, replacementInvocation, scanReplacements, defaultNumberProblems, storedNumberFixes, storedSaveTargetFixes, type StoredSaveTargetFix, storedRuleFixes, applyStoredProblemFixes, onEditParts, runSteps, type StoredNumberFix, type StoredProblemFix, type PressOutcome, type StepPlace, subgraphDefIdOf, resetMenuContributions, schemaForEditorRole, resolvePreviewPolicy, semanticHashOf, type CommandInvocation, type CommandOutcome, type CompileInput, type CompileResult, type ConnectionId, type ControllerInputProvenance, inGoneMember, wiresFromNode, type Diagnostic, type ExecutionRef, type ExecutionScope, type JsonObject, type Json, type LineageId, type NodeData, type NodeId, type NodeOutputSummary, type NodeProgress, type NodeSchema, type SchemaResolver, type NormalizedEvent, type ReadonlySignal, type ReplacementRegistry, type ReplacementRule, type ReplacementScanItem, type SelectorChoice, type GraphDef, type Signal, type WorkflowDocument, type VirtualNodeKind, type Vec2, type CompileArtifact } from "@dinkster/core"
 import { lookupAnswersOf, recordRunAnswers } from "./lookup-demand.js"
 import { FileFacts } from "./file-facts.js"
 import { VideoPlaybackMemory } from "./video-preview.js"
-import { DINKSTER_GRAPH_FEATURE_PLACEMENT, DinksterConnection, EngineNotReadyError, SchemaVersionMismatchError, ExecutionStore, createScopedClient, createLookupClient, discoverBackend, hydrateDinksterTerminalExecution, noEngineOpen, reconcileDinksterExecutions, restartSupervisorEngine, requestWithDeadline, subscribeRequestFailures, type ConnectionStatus, type ModelDownloadJob, type ModelDownloadRequirement, type ExecutionState, type ExecutionSubmitter, type ExecutionStatus, type LibraryRecord, type BackendDiscovery, type DinksterSubmitResult, type DinksterValuesClient, type PreviewMode, type PrepareExecutionHydration, type CompatSkip, type PackInferenceUnavailable, type RefreshableScopedClient, type ReplacementProblem, type SchemaRegistry, type SupervisorProgress, type SupervisorStatus } from "@dinkster/client"
+import { DINKSTER_GRAPH_FEATURE_PLACEMENT, DinksterConnection, EngineNotReadyError, SchemaVersionMismatchError, ExecutionStore, createScopedClient, createLookupClient, discoverBackend, hydrateDinksterTerminalExecution, noEngineOpen, reconcileDinksterExecutions, restartSupervisorEngine, subscribeRequestFailures, type ConnectionStatus, type ModelDownloadJob, type ModelDownloadRequirement, type ExecutionState, type ExecutionSubmitter, type ExecutionStatus, type LibraryRecord, type BackendDiscovery, type DinksterSubmitResult, type DinksterValuesClient, type PreviewMode, type PrepareExecutionHydration, type CompatSkip, type PackInferenceUnavailable, type RefreshableScopedClient, type ReplacementProblem, type SchemaRegistry, type SupervisorProgress, type SupervisorStatus } from "@dinkster/client"
 import { createTextWidgetEditorExtensionRegistry, createWidgetRegistry, LiveEmbeddingAndLoraInventoryProvider, registerCoreWidgets, SchemaTextCompletionProvider, webcamKind, type TextWidgetEditorExtension } from "@dinkster/widgets"
 import { BYPASSED_BADGE, buildScene, canvasGridLayer, CanvasRenderer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from "@dinkster/canvas"
 import { canvasMeasures } from "./canvas-measures.js"
@@ -33,7 +32,7 @@ import { WorkflowCommandWorker } from "./workflow-command-worker.js"
 import type { WorkflowCommandResult, WorkflowEditAnalysis } from "./workflow-command.js"
 import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from "./workflow-thread.js"
 import { WorkflowViewWorker, type ViewRead } from "./workflow-view-worker.js"
-import { usedSchemasForDocument, usedSchemasForMap } from "./workflow-worker-snapshot.js"
+import { usedSchemasForDocument } from "./workflow-worker-snapshot.js"
 import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowReplacements } from "./workflow-replacements.js"
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from "./workflow-scenes.js"
 import { receiveWorkflowScenes } from "./workflow-scene-transfer.js"
@@ -53,7 +52,7 @@ import { importAssetBasenamesForNames, importAssetDigestHintsForNames, isAbsolut
 import { createCoreLensRegistry } from "./lenses.js"
 import { APP_EDITOR_KIND, EditorBindingRegistry, EditorRegistry, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, isFrozenTab, isReadOnlyTab, type EditorBindingContext, type EditorKindDescriptor } from "./editors.js"
 import { validFile3dAsset } from "./file3d-preview.js"
-import { savedAssetLocation, stampAssetLocations, workflowModelOccurrences, workflowDependencies, type AssetLocationHint, type WorkflowAssetOccurrence, type WorkflowDependencies, type WorkflowDependenciesInput, type WorkflowNamedAssetOccurrence } from "./workflow-asset-locations.js"
+import { workflowModelOccurrences } from "./workflow-asset-locations.js"
 import { DockLayout } from "./dock-layout.js"
 import { EditorSplitStore } from "./editor-split-store.js"
 import { setPanelOpen } from "./panel-location.js"
@@ -63,6 +62,8 @@ import { problemWireRemoval } from "./problem-box.js"
 import { createProblemsStore } from "./problems.js"
 import { ProjectNeedsController } from "./project-needs.js"
 import { CompilePreviews } from "./compile-previews.js"
+import { WorkflowChecks } from "./workflow-checks.js"
+import type { TabLifecycle } from "./app-state-piece.js"
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from "./list-input-repairs.js"
 import { extractInvocation, importedRepeatGeometry, repeatExtractInvocation } from "./subgraph-lifecycle.js"
 import { ShellLayout } from "./shell-layout.js"
@@ -90,14 +91,14 @@ import type { WorkspaceSavedWorkflow, WorkspaceTabMutation, WorkspaceTabRecord, 
 import { boundaryItems, widgetValueOf } from "@dinkster/core"
 import Library from "lucide-solid/icons/library"
 import { workspaceRecord, workspaceString, decodeWorkspaceRegistration, decodeWorkspaceExecutionEvent, isMachineRefusal, randomWorkspaceId, sharedBackendClientId, REGION_DEFINITIONS, REGION_VIEWS, regionContract, regionValues, LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename, type RegionKind, type WorkspaceEventChannel, type WorkspaceExecutionMessage, type WorkspaceRegistration } from "./app-state-workspace-events.js"
-import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, LEGACY_BOOLEAN_TOKENS, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, currentGraphId, pushGraph, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
-import { FRONTEND_VERSION, loadGates, saveGates, tabsKey, tabsCandidatePrefix, documentCandidatePrefix, workspaceOperationPrefix, workspacePersistenceLock, tabViewPrefix, readTabViewState, tabViewStateForDocument, persistedTabId, mergePersistedTabs, loadPersistedTabStates, loadWorkspaceOperations, removeWorkspaceOperation, commitPersistedTabs, backendsKey, canonicalBackendUrl, decodePersistedBackends, readPersistedBackends, loadPersistedBackends, rebaseBackendLists, savePersistedBackends, loadPersistedCollabMemberships, savePersistedCollabMemberships, collabMembershipKey, PendingCollabRejoins, CollabRejoinTabGoneError, CollabSessionEndedDuringJoinError, descriptorWithId, readableRegionTemplateLayout, offscreenContainer, type PersistedTabs, type PersistedBackend, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
+import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, currentGraphId, pushGraph, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
+import { loadGates, saveGates, tabsKey, tabsCandidatePrefix, documentCandidatePrefix, workspaceOperationPrefix, workspacePersistenceLock, tabViewPrefix, readTabViewState, tabViewStateForDocument, persistedTabId, mergePersistedTabs, loadPersistedTabStates, loadWorkspaceOperations, removeWorkspaceOperation, commitPersistedTabs, backendsKey, canonicalBackendUrl, decodePersistedBackends, readPersistedBackends, loadPersistedBackends, rebaseBackendLists, savePersistedBackends, loadPersistedCollabMemberships, savePersistedCollabMemberships, collabMembershipKey, PendingCollabRejoins, CollabRejoinTabGoneError, CollabSessionEndedDuringJoinError, descriptorWithId, readableRegionTemplateLayout, offscreenContainer, type PersistedTabs, type PersistedBackend, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
 export type {
   AssetConsentRequest,
   ImportAssetReference,
 } from "./dialog-requests.js";
-export { isFrozenTab, isReadOnlyTab } from "./editors.js";
+export { isFrozenTab, isReadOnlyTab, sharedReadOnlyReason } from "./editors.js";
 export { LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename, type RegionKind } from "./app-state-workspace-events.js"
 export { comboRefreshAdvancementPlan, comboRefreshAdvancement, controllerAdvancement, advancementInvocation, controllerAdvancementPlan, EMPTY_CANVAS_SELECTION, toggledSelectionMode, toggledSelectionCollapsed, GLOBAL_PROBLEMS_OWNER, visibleProblems, firstOccurrencePaths, currentGraphId, editedSubgraphDefinition, pushGraph, truncateGraphStack, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, diagnosticFocusPlan, diagnosticFocusTarget, type AdvancementStep, type AdvancementPlan, type ComboRefreshStep, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type NodeMode, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState, type DiagnosticFocusPlan } from "./app-state-navigation.js"
 export { projectUnsavedWorkflowCount, orderWorkspaceOperations, BACKENDS_KEY, canonicalBackendUrl, rebaseBackendLists, backendConnectionStatus, backendMetadataError, type PersistedBackend, type BackendListRebase, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
@@ -2119,7 +2120,7 @@ export class AppState {
     // Seed tabs open before schemas arrive; defer schema-dependent processing.
     for (const tab of tabs) {
       this.schemaDiagnosticsPending.add(tab.id);
-      this.legacyBooleanPending.add(tab.id);
+      this.storedValueMigrationPending.add(tab.id);
     }
     try {
       const pending: unknown = JSON.parse(
@@ -2147,10 +2148,10 @@ export class AppState {
     this.backendsTick.subscribe(() => {
       this.selectExtensionWorld();
       this.pruneExtensionWorlds();
-      this.drainLegacyBooleans();
+      this.drainStoredValueMigrations();
       this.drainSchemaDiagnostics();
       this.resumePendingEdits();
-      for (const tab of this.tabs.get()) this.refreshWorkflowAssets(tab);
+      for (const tab of this.tabs.get()) this.workflowChecks.refreshWorkflowAssets(tab);
     });
     // Mirror tab, document, and active-tab changes back into storage.
     this.tabs.subscribe(() => {
@@ -2294,18 +2295,12 @@ export class AppState {
     this.workspaceAuthorityDesired = false;
     this.workflowPersistenceCodec.dispose();
     this.workflowCommandWorker.dispose();
-    this.workflowDependenciesWorker.dispose();
+    this.workflowChecks.dispose();
     this.disableWorkspaceAuthority(false);
     if (this.persistTimer !== undefined) clearTimeout(this.persistTimer);
     this.persistTimer = undefined;
     for (const watcher of this.persistWatchers.values()) watcher.unsubscribe();
     this.persistWatchers.clear();
-    for (const check of this.workflowAssetChecks.values())
-      check.controller.abort();
-    this.workflowAssetChecks.clear();
-    for (const check of this.workflowModelChecks.values())
-      check.controller.abort();
-    this.workflowModelChecks.clear();
     this.modelReview?.abort();
     this.workspaceEvents?.removeEventListener?.(
       "message",
@@ -3026,7 +3021,8 @@ export class AppState {
       const current = live;
       const backend = this.backendForTab(current);
       const replacement: Tab = { ...current, store: session };
-      this.compilePreviews.continueTab(current, replacement, session, sameDocument, backend);
+      for (const piece of this.tabPieces)
+        piece.sessionContinued?.(current, replacement, session, sameDocument, backend);
       // The swap strands in-flight advancement plans keyed to the old store
       // identity (combo refresh responses, queued run completions); record
       // the continuation so they follow the live session instead of dying,
@@ -3152,606 +3148,15 @@ export class AppState {
     if (changed) this.documentPersistenceDirty.add(tabId);
   }
 
-  private readonly workflowAssetChecks = new Map<
-    DocumentSession,
-    {
-      readonly backend: Backend;
-      readonly registry: SchemaRegistry | undefined;
-      readonly generation: number;
-      document: WorkflowDocument;
-      readonly unresolvedFiles: readonly WorkflowNamedAssetOccurrence[];
-      readonly wiredOccurrences: ReadonlySet<string>;
-      readonly signature: string;
-      readonly status: ConnectionStatus;
-      readonly controller: AbortController;
-      completion: Promise<void>;
-      retryMissing: (() => void) | undefined;
-    }
-  >();
-  private readonly workflowAssetLocations = new WeakMap<
-    DocumentSession,
-    Map<string, AssetLocationHint>
-  >();
   private workflowOpenIntent = 0;
   private cancelPendingDocumentOpen: (() => void) | undefined;
 
-  private readonly workflowModelChecks = new Map<
-    DocumentSession,
-    {
-      readonly backend: Backend;
-      readonly registry: SchemaRegistry | undefined;
-      document: WorkflowDocument;
-      models: readonly WorkflowNamedAssetOccurrence[];
-      readonly signature: string;
-      readonly status: ConnectionStatus;
-      readonly controller: AbortController;
-    }
-  >();
-
   readonly workflowThreads = new WorkflowThreadPool();
-  private readonly emptyDependencySchemas = new Map<string, NodeSchema>();
-  readonly workflowDependenciesChanged = createSignal(0);
-  private readonly workflowDependenciesWorker = new WorkflowViewWorker<
-    WorkflowDependenciesInput,
-    WorkflowDependencies
-  >(
-    () => {
-      throw new Error("Workflow dependencies run on the workflow thread");
-    },
-    workflowDependencies,
-    () => {
-      if (!this.disposed) {
-        for (const tab of this.tabs.get()) void this.refreshWorkflowAssets(tab);
-        this.workflowDependenciesChanged.update((version) => version + 1);
-      }
-    },
-    {
-      executionOnly: true,
-      thread: {
-        pool: this.workflowThreads,
-        kind: "dependencies",
-        priority: WORKFLOW_PRIORITY_READERS,
-      },
-    },
-  );
-
-  private refreshWorkflowModels(
-    tab: Tab,
-    models: readonly WorkflowNamedAssetOccurrence[],
-  ): void {
-    const backend = this.backendForTab(tab);
-    const registry = this.registryForTab(tab);
-    const document = tab.store.doc;
-    const occurrences =
-      registry === undefined || backend.protocol !== "dinkster"
-        ? []
-        : models.filter((occurrence) => occurrence.asset === undefined);
-    const signature = JSON.stringify(occurrences);
-    const status = backend.connection.status.get();
-    const previous = this.workflowModelChecks.get(tab.store);
-    if (
-      previous?.backend === backend &&
-      !previous.controller.signal.aborted &&
-      previous.registry === registry &&
-      previous.signature === signature &&
-      previous.status === status
-    ) {
-      previous.document = document;
-      previous.models = models;
-      return;
-    }
-    previous?.controller.abort();
-    const check = {
-      backend,
-      registry,
-      document,
-      models,
-      signature,
-      status,
-      controller: new AbortController(),
-    };
-    this.workflowModelChecks.set(tab.store, check);
-    const isCurrent = (): boolean =>
-      !this.disposed &&
-      !check.controller.signal.aborted &&
-      this.workflowModelChecks.get(tab.store) === check &&
-      this.tabs.get().includes(tab) &&
-      tab.store.doc === check.document &&
-      this.backendForTab(tab) === backend &&
-      this.registryForTab(tab) === registry &&
-      !this.workflowCatalogPending(tab);
-    const publish = (diagnostics: readonly Diagnostic[]): void => {
-      if (!isCurrent()) return;
-      const existing = this.problems
-        .get()
-        .filter(
-          (problem) =>
-            problem.owner === tab.id &&
-            problem.code.startsWith("model.availability."),
-        );
-      if (
-        JSON.stringify(
-          existing.map(({ owner: _owner, ...problem }) => problem),
-        ) === JSON.stringify(diagnostics)
-      )
-        return;
-      this.problems.update((problems) => [
-        ...problems.filter(
-          (problem) =>
-            problem.owner !== tab.id ||
-            !problem.code.startsWith("model.availability."),
-        ),
-        ...diagnostics.map((diagnostic) => ({ ...diagnostic, owner: tab.id })),
-      ]);
-    };
-    const problem = (
-      occurrence: WorkflowNamedAssetOccurrence,
-      state: string,
-      params: Record<string, string> = {},
-      plannable = false,
-    ): Diagnostic =>
-      diag(
-        "error",
-        "validation",
-        `model.availability.${state}`,
-        t(`modelPresence.${state}`, {
-          name: occurrence.name,
-          backend: backend.label,
-          ...params,
-        }),
-        {
-          refs: [
-            {
-              graphId: occurrence.graph,
-              nodeId: occurrence.node,
-              valueKey: occurrence.input,
-              direction: "input",
-            },
-          ],
-          ...(occurrence.instancePath === undefined
-            ? {}
-            : {
-                anchor: {
-                  occurrence: {
-                    instancePath: occurrence.instancePath.map(asNodeId),
-                    node: asNodeId(occurrence.node),
-                  },
-                },
-              }),
-          data: {
-            name: occurrence.name,
-            kind: occurrence.kind,
-            graph: occurrence.graph,
-            node: occurrence.node,
-            input: occurrence.input,
-            backend: backend.id,
-            plannable,
-          },
-        },
-      );
-    const invalid = occurrences
-      .filter((occurrence) => !occurrence.valid)
-      .map((occurrence) => problem(occurrence, "invalid"));
-    const wanted = occurrences.filter((occurrence) => occurrence.valid);
-    // Keep an open problem box stable during a fresh read, but never retain another binding's result.
-    publish([
-      ...invalid,
-      ...this.problems
-        .get()
-        .filter(
-          (entry) =>
-            entry.owner === tab.id &&
-            entry.code.startsWith("model.availability.") &&
-            entry.code !== "model.availability.invalid" &&
-            entry.data?.["backend"] === backend.id &&
-            wanted.some(
-              (item) =>
-                item.graph === entry.data?.["graph"] &&
-                item.node === entry.data["node"] &&
-                item.input === entry.data["input"] &&
-                item.name === entry.data["name"] &&
-                item.kind === entry.data["kind"] &&
-                JSON.stringify(item.instancePath) ===
-                  JSON.stringify(entry.anchor?.occurrence?.instancePath),
-            ),
-        ),
-    ]);
-    if (backend.protocol !== "dinkster" || wanted.length === 0) return;
-    const requirements = wanted.map(({ name, kind }) => ({ name, kind }));
-    const read = dataRead(
-      backend.connection,
-      "model-presence",
-      [
-        backend.connection.principalGeneration.get(),
-        requirements,
-      ],
-      () =>
-        backend.connection.api.models.modelPresence(
-          requirements,
-          AbortSignal.timeout(5000),
-        ),
-      { shared: () => !this.workflowCatalogPending(tab), live: false },
-    );
-    const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {
-      publish([
-        ...invalid,
-        ...rows.flatMap((row, index) => {
-          if (row.status === "local") return [];
-          const locations =
-            row.status === "folder-disabled" ? row.disabledLocations : [];
-          const folder = locations[0] ?? "";
-          return [
-            problem(
-              wanted[index]!,
-              row.status,
-              {
-                folder:
-                  locations.length > 1
-                    ? t("modelPresence.moreFolders", {
-                        folder,
-                        count: locations.length - 1,
-                      })
-                    : folder,
-              },
-              row.status === "missing" && row.plannable,
-            ),
-          ];
-        }),
-      ]);
-    };
-    const retained = retainedPageValue(read);
-    if (retained !== undefined) publishRows(retained);
-    const unchecked = (): void => {
-      if (retained !== undefined) return;
-      publish([
-        ...invalid,
-        diag(
-          "warning",
-          "validation",
-          "model.availability.unchecked",
-          t("modelPresence.unchecked", { backend: backend.label }),
-        ),
-      ]);
-    };
-    if (status !== "connected") return;
-    const signal = AbortSignal.any([
-      check.controller.signal,
-      AbortSignal.timeout(5000),
-    ]);
-    void read()
-      .then((rows) => {
-        if (!isCurrent()) return;
-        if (signal.aborted) return unchecked();
-        publishRows(rows);
-      })
-      .catch(unchecked);
-  }
-
-  /** Missing model identities and their diagnostics from the current workflow checks. */
-  missingWorkflowModels(tab: Tab):
-    | {
-        readonly models: readonly ModelDownloadRequirement[];
-        readonly diagnostics: readonly Diagnostic[];
-      }
-    | undefined {
-    const check = this.workflowModelChecks.get(tab.store);
-    const backend = this.backendForTab(tab);
-    const current = (): boolean =>
-      !this.disposed &&
-      this.tabs.get().includes(tab) &&
-      check?.document === tab.store.doc &&
-      check.backend === this.backendForTab(tab) &&
-      check.registry === this.registryForTab(tab);
-    if (!current() || backend.protocol !== "dinkster") return undefined;
-    const ownedProblems = this.problems
-      .get()
-      .filter((entry) => entry.owner === tab.id);
-    const problems = ownedProblems.filter(
-      (entry) =>
-        entry.code === "model.availability.missing" &&
-        entry.data?.["backend"] === backend.id &&
-        typeof entry.data["name"] === "string" &&
-        typeof entry.data["kind"] === "string",
-    );
-    const registry = this.registryForTab(tab);
-    const exactProblems =
-      this.workflowAssetChecks.get(tab.store)?.backend === backend
-        ? ownedProblems.filter(
-            (entry) => entry.code === "asset.availability.missing",
-          )
-        : [];
-    const matches = (
-      entry: Diagnostic,
-      occurrence: WorkflowNamedAssetOccurrence,
-    ): boolean =>
-      occurrence.asset !== undefined &&
-      entry.data?.["digest"] === occurrence.asset.digest &&
-      entry.data["graph"] === occurrence.graph &&
-      entry.data["node"] === occurrence.node &&
-      entry.data["input"] === occurrence.input;
-    const exactOccurrences =
-      exactProblems.length === 0
-        ? []
-        : check!.models.filter((occurrence) =>
-            exactProblems.some((entry) => matches(entry, occurrence)),
-          );
-    const exactModels = exactOccurrences.map(
-      (occurrence): ModelDownloadRequirement => ({
-        name: occurrence.name,
-        kind: occurrence.kind,
-        asset: occurrence.asset!,
-      }),
-    );
-    const keys = new Set<string>();
-    const models = [
-      ...problems.map(
-        (entry): ModelDownloadRequirement => ({
-          name: entry.data!["name"] as string,
-          kind: entry.data!["kind"] as string,
-        }),
-      ),
-      ...exactModels,
-    ].filter((requirement) => {
-      const key = JSON.stringify([
-        requirement.name,
-        requirement.kind,
-        requirement.asset?.digest,
-      ]);
-      if (keys.has(key)) return false;
-      keys.add(key);
-      return true;
-    });
-    return {
-      models,
-      diagnostics: [
-        ...problems,
-        ...exactProblems.filter((entry) =>
-          exactOccurrences.some((occurrence) => matches(entry, occurrence)),
-        ),
-      ],
-    };
-  }
-
-  /** Reuse current availability and background compile results; edits never compile on the page. */
-  /** Whether an edit touched any node or enclosing subgraph instance referenced by active missing-asset checks. */
-  missingRunAssetChanged(
-    tab: Tab,
-    previous: WorkflowDocument,
-    current: WorkflowDocument,
-  ): boolean {
-    if (previous === current || isFrozenTab(tab)) return false;
-    const check = this.workflowAssetChecks.get(tab.store);
-    if (check === undefined) return false;
-    if (previous.root !== current.root) return true;
-    const pathTouched = (
-      graph: string,
-      node: string,
-      path: readonly string[] | undefined,
-    ): boolean => {
-      const beforeGraph = previous.graphs[graph];
-      const afterGraph = current.graphs[graph];
-      if (
-        beforeGraph?.nodes[node] !== afterGraph?.nodes[node] ||
-        beforeGraph?.links !== afterGraph?.links ||
-        beforeGraph?.nets !== afterGraph?.nets ||
-        beforeGraph?.boundary !== afterGraph?.boundary
-      )
-        return true;
-      let parent: string = current.root;
-      for (const instance of path ?? []) {
-        const oldParentGraph = previous.graphs[parent];
-        const newParentGraph = current.graphs[parent];
-        const oldParent = oldParentGraph?.nodes[instance];
-        const newParent = newParentGraph?.nodes[instance];
-        if (
-          oldParent !== newParent ||
-          oldParentGraph?.links !== newParentGraph?.links ||
-          oldParentGraph?.nets !== newParentGraph?.nets ||
-          oldParentGraph?.boundary !== newParentGraph?.boundary
-        )
-          return true;
-        const child =
-          newParent === undefined ? undefined : subgraphDefIdOf(newParent.type);
-        if (child === undefined) return true;
-        parent = child;
-      }
-      return false;
-    };
-    for (const field of check.unresolvedFiles) {
-      if (pathTouched(field.graph, field.node, field.instancePath)) return true;
-    }
-    for (const problem of this.problems.get()) {
-      if (
-        problem.owner !== tab.id ||
-        (problem.code !== "model.availability.missing" &&
-          problem.code !== "asset.availability.missing")
-      )
-        continue;
-      const ref = problem.refs?.[0];
-      if (
-        ref?.graphId !== undefined &&
-        ref.nodeId !== undefined &&
-        pathTouched(
-          ref.graphId,
-          ref.nodeId,
-          problem.anchor?.occurrence?.instancePath,
-        )
-      )
-        return true;
-    }
-    return false;
-  }
-
-  missingRunAssets(tab: Tab): {
-    readonly files: number;
-    readonly models: number;
-    readonly diagnostics: readonly Diagnostic[];
-  } {
-    const check = this.workflowAssetChecks.get(tab.store);
-    const backend = this.backendForTab(tab);
-    if (isFrozenTab(tab) || check?.backend !== backend)
-      return { files: 0, models: 0, diagnostics: [] };
-    const currentResult = this.compilePreviews.previewComparisonCompile(tab);
-    const cached =
-      this.compilePreviews.liveRecipes.get(tab) ?? this.compilePreviews.comparisonCompiles.get(tab);
-    const held = cached?.connection === backend.id ? cached : undefined;
-    const result = currentResult ?? held?.result;
-    if (result === undefined) return { files: 0, models: 0, diagnostics: [] };
-    const observations =
-      currentResult === undefined && held
-        ? [check.document, held.document]
-        : [check.document];
-    const unchangedBinding = (
-      graph: string,
-      node: string,
-      input: string,
-      path: readonly string[] = [],
-    ): boolean =>
-      observations.every((document) => {
-        const current = tab.store.doc;
-        if (current.root !== document.root) return false;
-        const before = document.graphs[graph];
-        const after = current.graphs[graph];
-        const oldNode = before?.nodes[node];
-        const newNode = after?.nodes[node];
-        if (
-          !oldNode ||
-          !newNode ||
-          oldNode.type !== newNode.type ||
-          oldNode.mode !== newNode.mode ||
-          oldNode.dynamic !== newNode.dynamic ||
-          oldNode.values[input] !== newNode.values[input] ||
-          before?.links !== after?.links ||
-          before?.nets !== after?.nets ||
-          before?.boundary !== after?.boundary
-        )
-          return false;
-        let parent: string = current.root;
-        for (const instance of path) {
-          const oldGraph = document.graphs[parent];
-          const newGraph = current.graphs[parent];
-          if (
-            oldGraph?.links !== newGraph?.links ||
-            oldGraph?.nets !== newGraph?.nets ||
-            oldGraph?.boundary !== newGraph?.boundary
-          )
-            return false;
-          const oldParent = oldGraph?.nodes[instance];
-          const newParent = newGraph?.nodes[instance];
-          if (
-            !oldParent ||
-            !newParent ||
-            oldParent.type !== newParent.type ||
-            oldParent.mode !== newParent.mode ||
-            oldParent.values !== newParent.values ||
-            oldParent.dynamic !== newParent.dynamic
-          )
-            return false;
-          const child = subgraphDefIdOf(newParent.type);
-          if (child === undefined) return false;
-          parent = child;
-        }
-        return parent === graph;
-      });
-    const included = result.ok
-      ? new Set(Object.values(result.artifact.provenance.toSource))
-      : undefined;
-    const wanted = (nodeId: string, path?: readonly string[]): boolean =>
-      path !== undefined &&
-      (included ?? check.wiredOccurrences).has(
-        occurrenceKey({
-          instancePath: path.map(asNodeId),
-          node: asNodeId(nodeId),
-        }),
-      );
-    const diagnostics: Diagnostic[] = check.unresolvedFiles
-      .filter(
-        (field) =>
-          wanted(field.node, field.instancePath) &&
-          unchangedBinding(
-            field.graph,
-            field.node,
-            field.input,
-            field.instancePath,
-          ),
-      )
-      .map((field) => {
-        const name =
-          field.name.split(/[\\/]/).filter(Boolean).at(-1) ?? field.name;
-        return diag(
-          "warning",
-          "schema",
-          "widget.ASSET.unresolvedImport",
-          `${name} could not be found. Click to choose a file.`,
-          {
-            refs: [
-              {
-                graphId: field.graph,
-                nodeId: field.node,
-                valueKey: field.input,
-                direction: "input",
-              },
-            ],
-            anchor: {
-              occurrence: {
-                instancePath: (field.instancePath ?? []).map(asNodeId),
-                node: asNodeId(field.node),
-              },
-            },
-            data: {
-              requested: field.name,
-              expectedKind: field.kind || "unspecified",
-            },
-          },
-        );
-      });
-    for (const problem of this.problems.get()) {
-      if (
-        problem.owner !== tab.id ||
-        (problem.code !== "model.availability.missing" &&
-          problem.code !== "asset.availability.missing")
-      )
-        continue;
-      const ref = problem.refs?.[0];
-      if (
-        ref?.graphId !== undefined &&
-        ref.nodeId !== undefined &&
-        ref.valueKey !== undefined &&
-        unchangedBinding(
-          ref.graphId,
-          ref.nodeId,
-          ref.valueKey,
-          problem.anchor?.occurrence?.instancePath,
-        ) &&
-        wanted(
-          ref.nodeId,
-          problem.anchor?.occurrence?.instancePath ??
-            (ref.graphId === tab.store.doc.root ? [] : undefined),
-        )
-      )
-        diagnostics.push(problem);
-    }
-    const files = new Set<string>(),
-      models = new Set<string>();
-    for (const problem of diagnostics) {
-      const model =
-        problem.code === "model.availability.missing" ||
-        String(problem.data?.["kind"] ?? "").startsWith("model/");
-      const key = String(
-        problem.data?.["digest"] ??
-          JSON.stringify([
-            problem.data?.["kind"] ?? problem.data?.["expectedKind"],
-            problem.data?.["requested"] ?? problem.data?.["name"],
-          ]),
-      );
-      (model ? models : files).add(key);
-    }
-    return { files: files.size, models: models.size, diagnostics };
-  }
+  readonly workflowChecks: WorkflowChecks = new WorkflowChecks(this);
 
   /** Review this workflow's missing models only while its checked document and backend remain current. */
   reviewModelDownload(tab: Tab, diagnostic?: Diagnostic): void {
-    const missing = this.missingWorkflowModels(tab);
+    const missing = this.workflowChecks.missingWorkflowModels(tab);
     if (
       !missing?.models.length ||
       (diagnostic !== undefined && !missing.diagnostics.includes(diagnostic))
@@ -3957,432 +3362,6 @@ export class AppState {
     });
   }
 
-  private refreshWorkflowAssets(tab: Tab): Promise<void> {
-    if (this.disposed || isFrozenTab(tab)) return Promise.resolve();
-    const backend = this.backendForTab(tab);
-    if (this.workflowCatalogPending(tab)) {
-      const assets = this.workflowAssetChecks.get(tab.store);
-      const models = this.workflowModelChecks.get(tab.store);
-      assets?.controller.abort();
-      models?.controller.abort();
-      if (
-        (assets && assets.backend !== backend) ||
-        (models && models.backend !== backend)
-      ) {
-        this.problems.update((problems) =>
-          problems.filter(
-            (problem) =>
-              problem.owner !== tab.id ||
-              (!problem.code.startsWith("asset.availability.") &&
-                !problem.code.startsWith("model.availability.") &&
-                problem.code !== "asset.facts.failed"),
-          ),
-        );
-      }
-      return Promise.resolve();
-    }
-    const registry = this.registryForTab(tab);
-    const document = tab.store.doc;
-    const generation = backend.lookupGeneration.get();
-    const status = backend.connection.status.get();
-    const previous = this.workflowAssetChecks.get(tab.store);
-    if (
-      previous?.backend === backend &&
-      !previous.controller.signal.aborted &&
-      previous.registry === registry &&
-      previous.generation === generation &&
-      previous.status === status &&
-      sameExecutionDocument(previous.document, document)
-    ) {
-      previous.document = document;
-      const modelCheck = this.workflowModelChecks.get(tab.store);
-      if (
-        modelCheck?.backend === backend &&
-        modelCheck.registry === registry &&
-        modelCheck.status === status
-      ) {
-        modelCheck.document = document;
-      }
-      return previous.completion;
-    }
-    const snapshot = this.workflowDependenciesWorker.snapshot(
-      tab.id,
-      {
-        document,
-        schemas: usedSchemasForMap(
-          document,
-          registry?.schemas ?? this.emptyDependencySchemas,
-          this.virtualNodeSchemas(),
-        ),
-        authoritativeSchemas: registry !== undefined,
-        typeDisplayNames: registry?.resolve.typeDisplayNames,
-        typeAcceptance: registry?.resolve.typeAcceptance?.(),
-        lookupEntries: backend.lookups.snapshotEntries(),
-      },
-      JSON.stringify([backend.id, generation]),
-    );
-    if (snapshot.pending || snapshot.result === undefined) {
-      return snapshot.completion.then(
-        () => this.workflowAssetChecks.get(tab.store)?.completion,
-      );
-    }
-    const occurrences = snapshot.result.assets;
-    const models = snapshot.result.models;
-    const unresolvedFiles = snapshot.result.unresolvedFiles;
-    const wiredOccurrences = snapshot.result.wiredOccurrences;
-    this.refreshWorkflowModels(tab, models);
-    const signature = JSON.stringify([
-      occurrences,
-      models,
-      unresolvedFiles,
-      [...wiredOccurrences],
-    ]);
-    if (
-      previous?.backend === backend &&
-      !previous.controller.signal.aborted &&
-      previous.registry === registry &&
-      previous.generation === generation &&
-      previous.signature === signature &&
-      previous.status === status
-    ) {
-      previous.document = document;
-      this.refreshWorkflowFileFacts(tab, occurrences);
-      return previous.completion;
-    }
-    previous?.controller.abort();
-    const check = {
-      backend,
-      registry,
-      generation,
-      document,
-      unresolvedFiles,
-      wiredOccurrences,
-      signature,
-      status,
-      controller: new AbortController(),
-      completion: Promise.resolve(),
-      retryMissing: undefined as (() => void) | undefined,
-    };
-    this.workflowAssetChecks.set(tab.store, check);
-    const isCurrent = (): boolean =>
-      !this.disposed &&
-      !check.controller.signal.aborted &&
-      this.workflowAssetChecks.get(tab.store) === check &&
-      this.tabs.get().includes(tab) &&
-      this.backendForTab(tab) === backend &&
-      tab.store.doc === check.document &&
-      this.registryForTab(tab) === registry &&
-      backend.lookupGeneration.get() === generation &&
-      !this.workflowCatalogPending(tab);
-    const publish = (diagnostics: readonly Diagnostic[]): void => {
-      if (!isCurrent()) return;
-      this.refreshWorkflowFileFacts(tab, occurrences, diagnostics);
-    };
-    if (backend.protocol !== "dinkster" || occurrences.length === 0) {
-      publish([]);
-      return check.completion;
-    }
-    const digests = [
-      ...new Set(occurrences.map(({ asset }) => asset.digest)),
-    ].sort();
-    const read = dataRead(
-      backend.connection,
-      "asset-presence",
-      [
-        backend.connection.principalGeneration.get(),
-        "local",
-        digests,
-      ],
-      () =>
-        backend.connection.checkAssetAvailability(digests, {
-          scope: "local",
-          signal: AbortSignal.timeout(5000),
-        }),
-      { shared: () => !this.workflowCatalogPending(tab), live: false },
-    );
-    let latestRows = retainedPageValue(read);
-    const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {
-      latestRows = rows;
-      const missing = new Set(
-        rows.filter((row) => row.status === "missing").map((row) => row.digest),
-      );
-      publish(
-        occurrences
-          .filter(({ asset }) => missing.has(asset.digest))
-          .map((occurrence) => {
-            const { graph, node, input, index, asset } = occurrence;
-            const hint =
-              this.workflowAssetLocations.get(tab.store)?.get(asset.digest) ??
-              savedAssetLocation(tab.store.doc, occurrence);
-            const model = models.find(
-              (entry) =>
-                entry.graph === graph &&
-                entry.node === node &&
-                entry.input === input &&
-                entry.asset?.digest === asset.digest,
-            );
-            return diag(
-              "warning",
-              "validation",
-              "asset.availability.missing",
-              `${asset.name} is missing on ${backend.label}: ${graph}/${node}/${input} [${index + 1}].`,
-              {
-                refs: [
-                  {
-                    graphId: graph,
-                    nodeId: node,
-                    valueKey: input,
-                    direction: "input",
-                  },
-                ],
-                ...(occurrence.instancePath === undefined
-                  ? {}
-                  : {
-                      anchor: {
-                        occurrence: {
-                          instancePath: occurrence.instancePath.map(asNodeId),
-                          node: asNodeId(node),
-                        },
-                      },
-                    }),
-                data: {
-                  name: asset.name,
-                  backend: backend.label,
-                  graph,
-                  node,
-                  input,
-                  nodeMessage: missingAssetText(asset.name, backend.label),
-                  digest: asset.digest,
-                  virtualPath: asset.virtualPath,
-                  index,
-                  ...(model === undefined ? {} : { kind: model.kind }),
-                  ...(hint
-                    ? {
-                        lastKnownMachine: hint.machine,
-                        lastKnownPaths: [...hint.paths],
-                      }
-                    : {}),
-                },
-              },
-            );
-          }),
-      );
-    };
-    const retained = retainedPageValue(read);
-    if (retained !== undefined) publishRows(retained);
-    else publish([]);
-    const unchecked = (): void => {
-      if (retained !== undefined) return;
-      publish([
-        diag(
-          "warning",
-          "validation",
-          "asset.availability.unchecked",
-          `Could not check workflow asset presence on ${backend.label}. No files were acquired.`,
-        ),
-      ]);
-    };
-    if (status !== "connected") return check.completion;
-    let retrying = true;
-    let retryRequested = false;
-    const finishPresenceRead = (): void => {
-      retrying = false;
-      if (!retryRequested) return;
-      retryRequested = false;
-      check.retryMissing?.();
-    };
-    check.retryMissing = () => {
-      if (!isCurrent()) return;
-      if (retrying) {
-        retryRequested = true;
-        return;
-      }
-      const missing =
-        latestRows
-          ?.filter((row) => row.status === "missing")
-          .map((row) => row.digest) ?? [];
-      if (missing.length === 0) return;
-      retrying = true;
-      void requestWithDeadline(
-        (signal) =>
-          backend.connection.checkAssetAvailability(missing, {
-            scope: "local",
-            signal,
-          }),
-        undefined,
-        check.controller.signal,
-      )
-        .then((answers) => {
-          if (!isCurrent()) return;
-          const byDigest = new Map(
-            answers.map((answer) => [answer.digest, answer]),
-          );
-          const rows = latestRows!.map(
-            (row) => byDigest.get(row.digest) ?? row,
-          );
-          retainPageValue(read.retained, rows);
-          publishRows(rows);
-        })
-        .catch(() => {
-          // An unanswered scan observation leaves the last presence answer visible.
-        })
-        .finally(finishPresenceRead);
-    };
-    const signal = AbortSignal.any([
-      check.controller.signal,
-      AbortSignal.timeout(5000),
-    ]);
-    const observation = read()
-      .then(async (rows) => {
-        if (!isCurrent()) return;
-        if (signal.aborted) return unchecked();
-        publishRows(rows);
-        const availableDigests = [
-          ...new Set(
-            rows
-              .filter((row) => row.status === "available")
-              .map((row) => row.digest),
-          ),
-        ];
-        if (availableDigests.length === 0) return;
-        const recordLocations = (digest: string, paths: readonly string[]) => {
-          if (!isCurrent() || signal.aborted || paths.length === 0) return;
-          let observed = this.workflowAssetLocations.get(tab.store);
-          if (!observed)
-            this.workflowAssetLocations.set(tab.store, (observed = new Map()));
-          observed.set(digest, { machine: backend.label, paths: [...paths] });
-        };
-        if (
-          availableDigests.length > 1 &&
-          typeof backend.connection.fetchAssetLocationsBatch === "function"
-        ) {
-          await backend.connection
-            .fetchAssetLocationsBatch(availableDigests, signal)
-            .then((batch) => {
-              for (const [digest, locations] of batch) {
-                recordLocations(
-                  digest,
-                  locations.map((location) => location.path),
-                );
-              }
-            })
-            .catch(() => undefined); // Operator location access is optional; presence remains authoritative.
-        } else {
-          await Promise.all(
-            availableDigests.map((digest) =>
-              backend.connection
-                .fetchAssetLocations(digest, signal)
-                .then((paths) => {
-                  recordLocations(digest, paths);
-                })
-                .catch(() => undefined),
-            ),
-          ); // Operator location access is optional; presence remains authoritative.
-        }
-      }, unchecked)
-      .finally(finishPresenceRead);
-    // Cancellation also settles saves when a transport ignores its signal.
-    check.completion = new Promise<void>((resolve) => {
-      signal.addEventListener("abort", () => resolve(), { once: true });
-      void observation.then(resolve, resolve);
-    });
-    return check.completion;
-  }
-
-  private refreshWorkflowFileFacts(
-    tab: Tab,
-    occurrences: readonly WorkflowAssetOccurrence[],
-    availability?: readonly Diagnostic[],
-  ): void {
-    const backend = this.backendForTab(tab);
-    const provider = backend.fileFacts;
-    const owned = this.problems
-      .get()
-      .filter((problem) => problem.owner === tab.id);
-    const missing = new Set(
-      (availability ?? owned)
-        .filter((problem) => problem.code === "asset.availability.missing")
-        .map((problem) => problem.data?.["digest"]),
-    );
-    if (backend.connection.status.get() === "connected") {
-      for (const digest of new Set(
-        occurrences.map(({ asset }) => asset.digest),
-      ))
-        void provider.ensure(digest);
-    }
-    const diagnostics = occurrences.flatMap(
-      ({ graph, node, input, asset, instancePath }) => {
-        const reason = provider.reason(asset.digest);
-        return reason === undefined || missing.has(asset.digest)
-          ? []
-          : [
-              diag(
-                "warning",
-                "validation",
-                "asset.facts.failed",
-                `${asset.name}: ${reason}`,
-                {
-                  refs: [
-                    {
-                      graphId: graph,
-                      nodeId: node,
-                      valueKey: input,
-                      direction: "input",
-                    },
-                  ],
-                  ...(instancePath === undefined
-                    ? {}
-                    : {
-                        anchor: {
-                          occurrence: {
-                            instancePath: instancePath.map(asNodeId),
-                            node: asNodeId(node),
-                          },
-                        },
-                      }),
-                },
-              ),
-            ];
-      },
-    );
-    const nextManaged = [
-      ...(availability ??
-        owned
-          .filter(
-            (problem) =>
-              problem.code === "asset.availability.missing" ||
-              problem.code === "asset.availability.unchecked",
-          )
-          .map(({ owner: _owner, ...problem }) => problem)),
-      ...diagnostics,
-    ];
-    const previousManaged = owned
-      .filter(
-        (problem) =>
-          problem.code === "asset.facts.failed" ||
-          problem.code === "asset.availability.missing" ||
-          problem.code === "asset.availability.unchecked",
-      )
-      .map(({ owner: _owner, ...problem }) => problem);
-    if (JSON.stringify(previousManaged) !== JSON.stringify(nextManaged)) {
-      // Publish presence and read failures together so a missing file never counts twice.
-      this.problems.update((problems) => [
-        ...problems.filter(
-          (problem) =>
-            problem.owner !== tab.id ||
-            (problem.code !== "asset.facts.failed" &&
-              (availability === undefined ||
-                (problem.code !== "asset.availability.missing" &&
-                  problem.code !== "asset.availability.unchecked"))),
-        ),
-        ...[...(availability ?? []), ...diagnostics].map((problem) => ({
-          ...problem,
-          owner: tab.id,
-        })),
-      ]);
-    }
-  }
-
   /** Rebind document watchers when a tab id starts naming a different session. */
   private watchTabDocuments(): void {
     const live = new Map(
@@ -4406,18 +3385,13 @@ export class AppState {
     for (const [id, watcher] of this.persistWatchers) {
       if (live.get(id) === watcher.tab) continue; // same session, still good
       watcher.unsubscribe();
-      this.workflowDependenciesWorker.release(id);
-      this.compilePreviews.releaseTab(id, watcher.tab);
+      for (const piece of this.tabPieces) piece.sessionReleased?.(id, watcher.tab);
       const lineage = watcher.tab.store.doc.lineage;
       if (
         ![...live.values()].some((tab) => tab.store.doc.lineage === lineage)
       ) {
         this.workflowCommandWorker.release(lineage);
       }
-      this.workflowAssetChecks.get(watcher.tab.store)?.controller.abort();
-      this.workflowAssetChecks.delete(watcher.tab.store);
-      this.workflowModelChecks.get(watcher.tab.store)?.controller.abort();
-      this.workflowModelChecks.delete(watcher.tab.store);
       this.persistWatchers.delete(id);
     }
     for (const [id, tab] of live) {
@@ -4522,7 +3496,7 @@ export class AppState {
         reconcileGraphNavigation(tab);
         this.markTabDirty(tab);
         this.schedulePersistTabs();
-        this.refreshWorkflowAssets(tab);
+        this.workflowChecks.refreshWorkflowAssets(tab);
         this.problemFixes.refreshImportJoins(tab);
         if (this.problemWireChecks.has(tab.store))
           this.refreshProblemWires(tab);
@@ -4536,7 +3510,7 @@ export class AppState {
           stopNoticeEdits();
         },
       });
-      this.refreshWorkflowAssets(tab);
+      this.workflowChecks.refreshWorkflowAssets(tab);
     }
   }
 
@@ -5085,7 +4059,7 @@ export class AppState {
         const currentAnswers = lookupAnswersOf({ entry: lookups.snapshot() });
         for (const tab of this.tabs.get()) {
           if (this.backendForTab(tab).id !== id) continue;
-          this.refreshWorkflowAssets(tab);
+          this.workflowChecks.refreshWorkflowAssets(tab);
           if (isReadOnlyTab(tab)) continue;
           // Only a new external cause follows Apply; existing personal Ask me problems stay offered.
           void this.applyNewExternalNumberFixes(
@@ -5777,11 +4751,7 @@ export class AppState {
           base.invalidateRemoteChoices();
           for (const tab of this.tabs.get()) {
             if (this.backendForTab(tab) !== nativeBackend) continue;
-            this.compilePreviews.forgetTab(tab);
-            this.workflowAssetChecks.get(tab.store)?.controller.abort();
-            this.workflowAssetChecks.delete(tab.store);
-            this.workflowModelChecks.get(tab.store)?.controller.abort();
-            this.workflowModelChecks.delete(tab.store);
+            for (const piece of this.tabPieces) piece.principalChanged?.(tab);
             this.problems.update((problems) =>
               problems.filter(
                 (problem) =>
@@ -5813,16 +4783,13 @@ export class AppState {
         for (const tab of this.tabs.get()) {
           if (isFrozenTab(tab) || this.backendForTab(tab) !== nativeBackend)
             continue;
-          this.workflowAssetChecks.get(tab.store)?.controller.abort();
-          this.workflowModelChecks.get(tab.store)?.controller.abort();
+          for (const piece of this.tabPieces) piece.filesChanged?.(tab);
         }
         this.backendsTick.update((value) => value + 1);
       };
       const disposeLookupFiles = connection.onMountsChanged((progressOnly) => {
         if (progressOnly) {
-          for (const check of this.workflowAssetChecks.values()) {
-            if (check.backend === nativeBackend) check.retryMissing?.();
-          }
+          this.workflowChecks.retryMissingAssets(nativeBackend);
           void fileFacts.retryAvailable(availableFileDigests);
           return;
         }
@@ -8054,25 +7021,25 @@ export class AppState {
   private readonly schemaDiagnosticsPending = new Set<string>();
 
   /**
-   * Tabs awaiting a legacy-boolean normalization pass, followed by storing the
+   * Tabs awaiting a stored-value migration pass, followed by storing the
    * start key of each required choice with nothing stored. Unlike schema diagnostics
    * this RE-ARMS on retarget: which schemas interpret the document is the
    * tab's target backend, and a document opened while targeting one backend
    * (where its types may not even resolve) can be pointed at another whose
-   * BOOLEAN-widget inputs its stored strings were written for. The pass is
-   * idempotent (converted values are booleans, no longer strings) and only
-   * ever rewrites the eight exact recognized tokens, so re-running on an
-   * explicit retarget is safe; it never re-runs on mere schema refreshes,
+   * widgets its stored values were written for. The pass is idempotent
+   * (a migrated value is one its kind accepts, so it is not migrated again),
+   * so re-running on an explicit retarget is safe; it never re-runs on mere
+   * schema refreshes,
    * so an undone migration stays undone within a session.
    */
-  private readonly legacyBooleanPending = new Set<string>();
+  private readonly storedValueMigrationPending = new Set<string>();
   private readonly pendingStartStateProcessing = new Map<
     string,
     Promise<void>
   >();
 
   /** Normalize pending tabs whose target backend has schemas (see above). */
-  private async drainLegacyBooleans(): Promise<void> {
+  private async drainStoredValueMigrations(): Promise<void> {
     const completions: Promise<unknown>[] = [];
     for (const tab of this.tabs.get()) {
       const pending = this.pendingStartStateProcessing.get(tab.id);
@@ -8080,15 +7047,15 @@ export class AppState {
         completions.push(pending);
         continue;
       }
-      if (!this.legacyBooleanPending.has(tab.id)) continue;
+      if (!this.storedValueMigrationPending.has(tab.id)) continue;
       if (isReadOnlyTab(tab)) {
-        this.legacyBooleanPending.delete(tab.id); // frozen snapshots never migrate
+        this.storedValueMigrationPending.delete(tab.id); // frozen snapshots never migrate
         continue;
       }
       if (!this.registryForTab(tab)) continue; // still waiting for schemas
-      this.legacyBooleanPending.delete(tab.id);
+      this.storedValueMigrationPending.delete(tab.id);
       const store = tab.store;
-      const completion = this.normalizeLegacyBooleans(tab)
+      const completion = this.migrateStoredValues(tab)
         .then(async () => {
           // A required choice saved with nothing stored gets its start key.
           const invocation = { command: "dynamic.storeStartState", params: {} };
@@ -8131,7 +7098,7 @@ export class AppState {
           // A tab whose schemas vanish keeps its document as saved.
           if (this.pendingStartStateProcessing.get(tab.id) === completion)
             this.pendingStartStateProcessing.delete(tab.id);
-          if (!this.disposed) void this.drainLegacyBooleans();
+          if (!this.disposed) void this.drainStoredValueMigrations();
         });
       this.pendingStartStateProcessing.set(tab.id, completion);
       completions.push(completion);
@@ -8474,28 +7441,34 @@ export class AppState {
   }
 
   /**
-   * Wire v10 moved boolean-like two-option combos to real BOOLEAN
-   * inputs; documents saved before the flip stored the option STRING. On the
-   * open boundary (and again on explicit retarget - see legacyBooleanPending),
-   * rewrite exactly the recognized
-   * legacy tokens on BOOLEAN-widget inputs to real booleans (one undo step),
-   * so the widget.BOOLEAN.badValue advisory self-heals on load. Anything not
-   * an exact recognized token is left alone - the advisory keeps reporting
-   * it, and the value still submits unchanged (value-never-hostage).
+   * A widget kind whose value shape changed declares `valueSchema.migrate`.
+   * On the open boundary (and again on explicit retarget - see
+   * storedValueMigrationPending), every stored value its kind does not accept
+   * is offered to `migrate`, and each value it returns is stored (one undo
+   * step), so the kind's bad-value advisory self-heals on load. A value
+   * `migrate` declines is left alone - the advisory keeps reporting it, and
+   * the value still submits unchanged (value-never-hostage).
    */
-  private async normalizeLegacyBooleans(tab: Tab): Promise<void> {
+  private async migrateStoredValues(tab: Tab): Promise<void> {
     const registry = this.registryForTab(tab);
     if (!registry) return;
+    const widgets = this.widgetRegistryForTab(tab);
     const invocations: CommandInvocation[] = [];
     for (const [graphId, graph] of Object.entries(tab.store.doc.graphs))
       for (const node of Object.values(graph.nodes)) {
         const schema = registry.resolve(node.type);
         if (!schema) continue;
         for (const item of inputsOf(schema)) {
-          if (item.widget?.widgetType !== "BOOLEAN") continue;
           const value = node.values[item.id];
-          if (typeof value !== "string") continue;
-          const mapped = LEGACY_BOOLEAN_TOKENS.get(value.toLowerCase());
+          if (item.widget === undefined || value === undefined) continue;
+          const valueSchema = widgets.kind(item.widget.widgetType)
+            ?.valueSchema;
+          if (
+            valueSchema?.migrate === undefined ||
+            valueSchema.validate(value, item.widget)
+          )
+            continue;
+          const mapped = valueSchema.migrate(value, 0);
           if (mapped === undefined) continue;
           invocations.push({
             command: "node.setValue",
@@ -8524,8 +7497,8 @@ export class AppState {
         diag(
           "info",
           "command",
-          "upgrade.legacyBoolean",
-          `converted ${invocations.length} legacy boolean string value(s) to real booleans (one undo step)`,
+          "upgrade.storedValue",
+          `converted ${invocations.length} stored value(s) saved in an older form (one undo step)`,
         ),
       ]);
     }
@@ -8657,9 +7630,9 @@ export class AppState {
     if (!tab || isFrozenTab(tab) || !backend) return;
     this.tabTargets.update((m) => new Map(m).set(tabId, id));
     // The new target's schemas now interpret the document: re-arm the
-    // legacy-boolean pass (idempotent; see legacyBooleanPending). The tick
+    // stored-value migration (idempotent; see storedValueMigrationPending). The tick
     // below drains it once the target's registry is available.
-    this.legacyBooleanPending.add(tabId);
+    this.storedValueMigrationPending.add(tabId);
     this.backendsTick.update((v) => v + 1);
   }
 
@@ -11424,9 +10397,10 @@ export class AppState {
     this.followLatestExecution(id); // drop view state; no leak for reused ids
     this.dropTabTarget(id);
     this.schemaDiagnosticsPending.delete(id);
-    this.legacyBooleanPending.delete(id);
-    // comparisonCompiles / sourceDocCache / hashCache are WeakMaps keyed by
-    // the Tab object itself: dropping the tab drops its cache entries.
+    this.storedValueMigrationPending.delete(id);
+    // hashCache, CompilePreviews' comparisonCompiles and WorkflowChecks'
+    // sourceDocCache are WeakMaps keyed by the Tab object itself: dropping
+    // the tab drops its cache entries.
     this.libraryLinks.delete(id);
     this.savedWorkflows.delete(id);
     this.savedWorkflowRevisions.delete(id);
@@ -12089,7 +11063,9 @@ export class AppState {
           // the probe/connect is in flight (another membership adopting, an
           // unrelated tab closing, even a crash before this settles) must keep
           // writing this record - it has no live entry yet to represent it.
+          // Its tab refuses edits meanwhile: rejoining replaces the document.
           this.collabRejoinPending.hold(record);
+          this.markAwaitingRejoin(restored, true);
           const descriptor = await this.collabTransport.get(
             record.baseUrl,
             record.sessionId,
@@ -12137,6 +11113,8 @@ export class AppState {
           }
         } finally {
           this.collabPending.delete(flight);
+          if (restored !== undefined && !this.collabRejoinPending.holdsDocument(record.documentId))
+            this.markAwaitingRejoin(restored, false);
         }
       }),
     );
@@ -12145,6 +11123,17 @@ export class AppState {
       this.collabRejoinPending.watch(this.backends.get(), () => {
         void this.rejoinCollabSessions();
       });
+  }
+
+  /** Sets whether the tab holding ``restored``'s document waits to rejoin its session. */
+  private markAwaitingRejoin(restored: Tab, awaiting: boolean): void {
+    this.tabs.update((tabs) =>
+      tabs.map((tab) => {
+        if (tab.store !== restored.store || (tab.awaitingRejoin === true) === awaiting) return tab;
+        const { awaitingRejoin: _awaiting, ...rest } = tab;
+        return awaiting ? { ...rest, awaitingRejoin: true } : rest;
+      }),
+    );
   }
 
   private dropTabTarget(tabId: string): void {
@@ -12642,8 +11631,8 @@ export class AppState {
           if (this.disposed || this.liveTabContinuing(tab.store) === undefined)
             return tab;
           this.schemaDiagnosticsPending.add(tab.id);
-          this.legacyBooleanPending.add(tab.id);
-          await this.drainLegacyBooleans();
+          this.storedValueMigrationPending.add(tab.id);
+          await this.drainStoredValueMigrations();
           const diagnostics = this.drainSchemaDiagnostics(
             legacy
               ? () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -12888,7 +11877,7 @@ export class AppState {
    */
   exportDocument(tabId: string): WorkflowDocument | undefined {
     const tab = this.tabs.get().find((t) => t.id === tabId);
-    return tab ? this.stampedDocumentOf(tab) : undefined;
+    return tab ? this.workflowChecks.stampedDocumentOf(tab) : undefined;
   }
 
   /** Download a live tab through the same freshly-stamped export path as save. */
@@ -12900,7 +11889,7 @@ export class AppState {
     let url: string | undefined;
     let anchor: HTMLAnchorElement | undefined;
     try {
-      const snapshot = await this.documentWithAssetLocations(tab);
+      const snapshot = await this.workflowChecks.documentWithAssetLocations(tab);
       if (
         this.disposed ||
         !this.tabs.get().includes(tab) ||
@@ -13162,53 +12151,6 @@ export class AppState {
     }
   }
 
-  private stampedDocumentOf(tab: Tab): WorkflowDocument {
-    if (isFrozenTab(tab)) return tab.store.doc;
-    const doc = stampAssetLocations(
-      tab.store.doc,
-      this.workflowAssetLocations.get(tab.store),
-    );
-    const reg = this.registryForTab(tab);
-    if (!reg) return doc;
-    const stamp = stampEnvironment(doc, {
-      resolve: reg.resolve,
-      ...(reg.packs !== undefined ? { packs: reg.packs } : {}),
-      ...(reg.server !== undefined ? { server: reg.server } : {}),
-      frontendVersion: FRONTEND_VERSION,
-    });
-    return stamp !== undefined ? { ...doc, environment: stamp } : doc;
-  }
-
-  private async documentWithAssetLocations(
-    tab: Tab,
-  ): Promise<WorkflowDocument> {
-    const document = tab.store.doc;
-    const snapshot = this.stampedDocumentOf(tab);
-    await this.refreshWorkflowAssets(tab);
-    if (
-      this.disposed ||
-      tab.store.doc !== document ||
-      !this.tabs.get().includes(tab)
-    )
-      return snapshot;
-    const check = this.workflowAssetChecks.get(tab.store);
-    if (!check) return snapshot;
-    await check.completion;
-    if (
-      this.disposed ||
-      tab.store.doc !== document ||
-      check.controller.signal.aborted ||
-      this.workflowAssetChecks.get(tab.store) !== check ||
-      !this.tabs.get().includes(tab) ||
-      this.backendForTab(tab) !== check.backend
-    )
-      return snapshot;
-    return stampAssetLocations(
-      snapshot,
-      this.workflowAssetLocations.get(tab.store),
-    );
-  }
-
   // -- Workflow library -------------------------------------------------------
 
   /**
@@ -13425,28 +12367,6 @@ export class AppState {
     this.flushPersistTabs(true);
   }
 
-  /**
-   * Per-tab digest of the last uploaded source document, validated by the
-   * connection lifetime, document and schema the stamp depends on. Repeated
-   * queues reuse the uploaded bytes. Keyed by
-   * the Tab OBJECT, not its id: tab ids are lineages, a same-lineage
-   * replacement session starts back at revision 0, and an id-keyed entry
-   * could answer with the OLD session's digest for a revision-0 lookup.
-   * The WeakMap also owns the async write - a digest uploaded for a tab
-   * replaced mid-flight lands on the dead object and is simply collected.
-   */
-  private readonly sourceDocCache = new WeakMap<
-    Tab,
-    {
-      connection: DinksterConnection;
-      revision: number;
-      schemaHash: string;
-      digest: string;
-      document: WorkflowDocument;
-      project: string;
-      generation: number | undefined;
-    }
-  >();
   readonly assetConnectionGenerations = new WeakMap<
     DinksterConnection,
     number
@@ -13631,7 +12551,7 @@ export class AppState {
         }
       }
       const payload = JSON.stringify(
-        await this.documentWithAssetLocations(tab),
+        await this.workflowChecks.documentWithAssetLocations(tab),
       );
       const digest = await backend.connection.uploadAsset(payload);
       let record: LibraryRecord | undefined;
@@ -13806,7 +12726,7 @@ export class AppState {
       return false;
     }
     const built = blueprintFromSubgraph(
-      this.stampedDocumentOf(tab),
+      this.workflowChecks.stampedDocumentOf(tab),
       graphId,
       nodeId,
       asLineageId(`blueprint-${Date.now()}-${nextNewWorkflowOrdinal()}`),
@@ -14349,58 +13269,6 @@ export class AppState {
     } finally {
       await this.confirmRemovedHistoryExecutions(backend);
       this.backendsTick.update((v) => v + 1);
-    }
-  }
-
-  /**
-   * The submit-time sourceDocument stamp for a native backend: upload the
-   * stamped document (content-addressed and cached per revision+schema, so
-   * an unchanged document never re-uploads) and hand back its digest.
-   * ADVISORY by contract - any failure, including a server without
-   * --library-root, degrades to an unstamped submission, never a blocked
-   * queue.
-   */
-  private async sourceDocumentFor(
-    tab: Tab,
-    backend: Extract<Backend, { protocol: "dinkster" }>,
-  ): Promise<{ sourceDocument: string } | undefined> {
-    const revision = tab.store.revision;
-    const snapshot = tab.store.doc;
-    const registry = this.registryForTab(tab);
-    const schemaHash = registry?.hash;
-    const project = activeProjectId();
-    const generation = this.assetConnectionGenerations.get(backend.connection);
-    const current = (): boolean =>
-      !this.disposed &&
-      activeProjectId() === project &&
-      this.backendFor(backend.id) === backend &&
-      this.assetConnectionGenerations.get(backend.connection) === generation;
-    const cached = this.sourceDocCache.get(tab);
-    try {
-      const document = this.stampedDocumentOf(tab);
-      const digest =
-        cached?.connection === backend.connection &&
-        cached.revision === revision &&
-        cached.schemaHash === schemaHash &&
-        cached.document === snapshot &&
-        cached.project === project &&
-        cached.generation === generation
-          ? cached.digest
-          : await backend.connection.uploadAsset(JSON.stringify(document));
-      if (!current()) return undefined;
-      if (schemaHash !== undefined)
-        this.sourceDocCache.set(tab, {
-          connection: backend.connection,
-          revision,
-          schemaHash,
-          digest,
-          document: snapshot,
-          project,
-          generation,
-        });
-      return { sourceDocument: digest };
-    } catch {
-      return undefined; // absence of a stamp is fully valid
     }
   }
 
@@ -15717,6 +14585,11 @@ export class AppState {
   }
 
   readonly compilePreviews: CompilePreviews = new CompilePreviews(this);
+  /** The pieces that keep per-tab state, in the order they hear tab events. */
+  private readonly tabPieces: readonly TabLifecycle[] = [
+    this.compilePreviews,
+    this.workflowChecks,
+  ];
   /** Compile against the tab's TARGET backend: its registry, its identity. */
   compileTab(
     tab: Tab,
@@ -17101,7 +15974,7 @@ export class AppState {
                 : {}),
             }
           : undefined;
-      const sourceDocument = await this.sourceDocumentFor(tab, backend);
+      const sourceDocument = await this.workflowChecks.sourceDocumentFor(tab, backend);
       // The name the run is recorded under, as the tab read when it was sent.
       const workflowName = tab.title;
       if (lease.signal.aborted) return;
@@ -17236,7 +16109,7 @@ export class AppState {
     compiledDocument: WorkflowDocument,
     modelReferences: readonly ModelDownloadRequirement[],
     backend: Backend,
-    sourceDocument: Awaited<ReturnType<AppState["sourceDocumentFor"]>>,
+    sourceDocument: Awaited<ReturnType<AppState["workflowChecks"]["sourceDocumentFor"]>>,
     workflowName: string,
     lease: { readonly signal: AbortSignal; readonly release: () => void },
   ): void {

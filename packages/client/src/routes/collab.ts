@@ -120,19 +120,6 @@ export class CollabRoutes implements RouteMethods<'collab'> {
     })
   }
 
-  putSnapshot(
-    sessionId: string,
-    revision: number,
-    document: WorkflowDocument,
-    call: CollabCall = {},
-  ): Promise<Response> {
-    return callRoute(this.transport, 'collab', 'putSnapshot', {
-      params: { sessionId },
-      body: { revision, document },
-      ...call,
-    })
-  }
-
   /** The session's event socket URL (ws or wss, following the base URL). */
   sessionEventsUrl(sessionId: string): string {
     return routeUrl(this.transport.baseUrl, 'collab', 'sessionEvents', {

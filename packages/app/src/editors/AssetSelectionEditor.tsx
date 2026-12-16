@@ -82,14 +82,14 @@ export function AssetSelectionEditor(props: {
       </section>
       <section class="asset-selection-summary" aria-label={message('assetSelection.selection')}>
         <header class="asset-section-heading"><div><span class="asset-section-eyebrow">{message('assetSelection.selection')}</span>
-          <h3>{selected() ?? 'Nothing selected'}</h3></div></header>
+          <h3>{selected() ?? message('assets.selection.empty.title')}</h3></div></header>
         <Show when={displayed()} fallback={<p class="asset-source-description">{options() === undefined
           ? message('assets.sourceReading') : selected() === undefined
-            ? 'Choose a source option from the list.' : 'This option is not currently available under the granted roots.'}</p>}>
-          {(option) => <p class="asset-source-description">{option().shape === 'literal' ? 'This option opens no file.'
-            : option().shape === 'pair' ? 'Both files are resolved together inside one granted root.'
-              : option().shape === 'directory' ? 'Read-only directory selection inside a granted root.'
-                : 'File selected by its original source name.'}</p>}
+            ? message('assetSelection.chooseSource') : message('assetSelection.optionUnavailable')}</p>}>
+          {(option) => <p class="asset-source-description">{message(option().shape === 'literal' ? 'assetSelection.literalDescription'
+            : option().shape === 'pair' ? 'assetSelection.pairDescription'
+              : option().shape === 'directory' ? 'assetSelection.directoryDescription'
+                : 'assetSelection.fileDescription')}</p>}
         </Show>
       </section>
     </div>

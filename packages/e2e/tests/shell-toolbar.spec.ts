@@ -218,7 +218,7 @@ nativeTest('editor bar holds the project menu and the left bar holds the account
 
   await trigger.click()
   const menu = page.getByRole('menu', { name: 'Projects', exact: true })
-  await menu.getByRole('menuitem', { name: 'Teapot product shots', exact: true }).hover()
+  await menu.getByRole('menuitemradio', { name: 'Teapot product shots', exact: true }).hover()
   await menu.getByRole('menuitem', { name: 'Open in a new window: Teapot product shots' }).click()
   await expect.poll(() => opened.at(-1)).toContain('dinksterProject=p-teapot')
 

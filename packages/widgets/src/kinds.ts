@@ -24,6 +24,7 @@ import type {
   ProjectDefaultTarget,
 } from '@dinkster/core'
 import { isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetDisplayValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
+import { saveTargetFromParts } from './save-target.js'
 
 // ---------------------------------------------------------------------------
 // Kind helpers
@@ -37,9 +38,18 @@ const stringSchema = {
   version: 1,
   validate: (v: unknown): v is string => typeof v === 'string',
 }
+/**
+ * Two-option combos the engine now declares as BOOLEAN (wire v10): documents
+ * saved before stored the option string. Only these exact words migrate.
+ */
+const LEGACY_BOOLEAN_TOKENS: ReadonlyMap<string, boolean> = new Map([
+  ['enable', true], ['on', true], ['true', true], ['yes', true],
+  ['disable', false], ['off', false], ['false', false], ['no', false],
+])
 const booleanSchema = {
   version: 1,
   validate: (v: unknown): v is boolean => typeof v === 'boolean',
+  migrate: (v: Json): boolean | undefined => typeof v === 'string' ? LEGACY_BOOLEAN_TOKENS.get(v.toLowerCase()) : undefined,
 }
 
 export interface AssetRef {
@@ -210,6 +220,7 @@ export const saveTargetKind: WidgetKind<SaveTarget | ProjectDefaultTarget | null
   defaultValue: (spec) => isSaveTarget(spec.default) || isProjectDefaultTarget(spec.default) ? { ...spec.default } : null,
   validate: () => [],
   defaultView: () => 'core.saveTarget',
+  fromParts: saveTargetFromParts,
 }
 
 export type BoundingBox = { x: number; y: number; width: number; height: number }
@@ -820,6 +831,7 @@ export const textView: WidgetView<string> = {
 /** Custom toggle labels (wire v10): labelOn/labelOff replace true/false. */
 export const toggleView: WidgetView<boolean> = {
   ...makeCompactView<boolean>('core.toggle', 'BOOLEAN'),
+  clickValue: (value) => value !== true,
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     const custom = spec.options[value ? 'labelOn' : 'labelOff']
@@ -962,6 +974,8 @@ export const curveView: WidgetView<Json> = {
 export const compositorView: WidgetView<Json> = {
   id: 'core.compositor',
   kind: 'COMPOSITOR',
+  // The image document editor edits the recipe.
+  opensNoEditor: true,
   isCompatible: () => true,
   measure: () => ({ rows: 2 }),
   drawCompact(ctx, value, spec) {

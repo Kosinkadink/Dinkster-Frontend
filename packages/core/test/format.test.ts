@@ -202,6 +202,22 @@ describe('shape validation failures', () => {
 })
 
 describe('document shape rejection', () => {
+  it('judges stored node shapes as the engine does (shared case file)', () => {
+    // Byte-identical copy of Dinkster tests/fixtures/workflow-node-shapes.json
+    // (pnpm ci:fast compares them); the engine refuses these shapes in session writes.
+    const { cases } = JSON.parse(
+      readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../fixtures/workflow-node-shapes.json'), 'utf8'),
+    ) as { cases: { name: string; accepted: boolean; key: string; node: Json }[] }
+    for (const { name, accepted, key, node } of cases) {
+      const raw = loadFixture('minimal') as Record<string, Json>
+      const graph = (raw['graphs'] as Record<string, Record<string, Json>>)['g0']!
+      Object.assign(graph, { nodes: { [key]: node }, links: {}, nets: {}, reroutes: {} })
+      raw['view'] = { graphs: {} }
+      const errors = errorsOf(loadDocument(raw).diagnostics)
+      expect({ name, accepted: errors.length === 0 }, JSON.stringify(errors)).toEqual({ name, accepted })
+    }
+  })
+
   it('rejects a boundary binding without kind rather than guessing a port binding', () => {
     const raw = structuredClone(loadFixture('subgraph')) as JsonObject
     const graph = (raw['graphs'] as JsonObject)['g1'] as JsonObject

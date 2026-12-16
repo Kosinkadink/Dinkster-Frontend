@@ -33,6 +33,7 @@ import {
   RequestFailure,
   requestFailure,
   requestFailureReason,
+  routeFailure,
 } from "@dinkster/client";
 import { sharedShellSession, type ShellSession } from "./shell-session.js";
 import { activeProjectId, clearProjectBrowserState } from "./projects.js";
@@ -195,7 +196,7 @@ export function Shell(props: {
       await wait(ENGINE_POLL_MS);
     }
     if (alive && wanted())
-      throw new RequestFailure("GET", "/supervisor/status");
+      throw routeFailure("supervisor", "status");
     throw new DOMException("The project view was closed", "AbortError");
   };
   const recovery = createHomeRecovery(props.home, async (installation) => {
@@ -414,7 +415,7 @@ export function Shell(props: {
       const status = await recovery.read(async () => {
         const answer = await readHomeStatus();
         if (answer === undefined)
-          throw new RequestFailure("GET", "/supervisor/status");
+          throw routeFailure("supervisor", "status");
         return answer;
       });
       recovery.observeStatus(status);
@@ -427,12 +428,7 @@ export function Shell(props: {
         continue;
       }
       if (status.state === "failed" && isLibraryPauseErrorText(status.detail)) {
-        throw new RequestFailure(
-          "GET",
-          "/supervisor/status",
-          503,
-          status.detail,
-        );
+        throw routeFailure("supervisor", "status", 503, status.detail);
       }
       home = status;
       return waited;
@@ -453,9 +449,9 @@ export function Shell(props: {
     if (run !== attempt || answer === undefined) return;
     recovery.observeStatus(answer);
     if (answer.error !== undefined)
-      throw new RequestFailure(
-        "POST",
-        "/supervisor/engine",
+      throw routeFailure(
+        "home",
+        "openEngine",
         200,
         answer.message ?? answer.error,
       );
@@ -490,16 +486,11 @@ export function Shell(props: {
         status = await recovery.read(async () => {
           const answer = await readHomeStatus();
           if (answer === undefined)
-            throw new RequestFailure("GET", "/supervisor/status");
+            throw routeFailure("supervisor", "status");
           return answer;
         });
         if (status?.state === "failed")
-          throw new RequestFailure(
-            "GET",
-            "/supervisor/status",
-            200,
-            status.detail,
-          );
+          throw routeFailure("supervisor", "status", 200, status.detail);
         if (
           status?.state === "ready" &&
           status.installationFrontend !== undefined

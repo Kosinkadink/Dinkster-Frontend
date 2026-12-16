@@ -195,7 +195,6 @@ async function installProductionCollabTransport(page: Page): Promise<void> {
           return { revision: 0, document: snapshot };
         },
         fetchOps: async () => ({ kind: "ops" as const, ops: [] }),
-        putSnapshot: async () => ({ kind: "ok" as const }),
         sendPresence: () => {},
         onEvent: (listener: (event: FixtureEvent) => void) => {
           state.listeners.add(listener);

@@ -1,6 +1,6 @@
 import type { FetchLike } from './connection-contract.js'
 import { ENGINE_ROUTES, SUPERVISOR_ROUTES } from './http-routes.generated.js'
-import { requestFailure } from './request-failure.js'
+import { RequestFailure, requestFailure } from './request-failure.js'
 
 /**
  * The one way the client calls a declared route. Route names, methods, and
@@ -34,7 +34,7 @@ type ParamNames<P extends string> =
   P extends `${string}{${infer K}}${infer Rest}` ? K | ParamNames<Rest> : never
 
 type RouteLocation<P extends string> = {
-  readonly query?: Readonly<Record<string, string>>
+  readonly query?: Readonly<Record<string, string | readonly string[]>>
 } & ([ParamNames<P>] extends [never]
   ? { readonly params?: undefined }
   : { readonly params: Readonly<Record<ParamNames<P>, string>> })
@@ -47,6 +47,8 @@ export type RouteRequest<P extends string> = RouteLocation<P> & {
   readonly redirect?: RequestRedirect
   readonly expectedStatuses?: readonly number[]
   readonly errorDetail?: false
+  /** Record a refusal's message in the Log, for a caller that shows its own text. */
+  readonly logDetail?: true
 }
 
 /** An area client: one method per frontend-audience route, named as the route. */
@@ -79,13 +81,38 @@ export function routeUrl<A extends RouteArea, N extends RouteName<A>>(
   name: N,
   request: RouteLocation<RoutePath<A, N>>,
 ): string {
-  const route = (ROUTES[area] as Readonly<Record<string, { readonly path: string }>>)[name]!
+  const route = (
+    ROUTES[area] as Readonly<Record<string, { readonly path: string }>>
+  )[name]!
   const params = (request.params ?? {}) as Readonly<Record<string, string>>
   const path = route.path.replace(/\{([^}]+)\}/g, (_, key: string) =>
     encodeURIComponent(params[key]!),
   )
-  const query = new URLSearchParams(request.query).toString()
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(request.query ?? {})) {
+    for (const item of typeof value === 'string' ? [value] : value)
+      search.append(key, item)
+  }
+  const query = search.toString()
   return `${baseUrl}${path}${query === '' ? '' : `?${query}`}`
+}
+
+/**
+ * A failure of a declared route that the caller found in an answer it read,
+ * labeled with the route's method and path template.
+ */
+export function routeFailure<A extends RouteArea, N extends RouteName<A>>(
+  area: A,
+  name: N,
+  status?: number,
+  serverMessage?: string,
+): RequestFailure {
+  const route = (
+    ROUTES[area] as Readonly<
+      Record<string, { readonly method: string; readonly path: string }>
+    >
+  )[name]!
+  return new RequestFailure(route.method, route.path, status, serverMessage)
 }
 
 /**
@@ -98,7 +125,9 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
   name: N,
   request: RouteRequest<RoutePath<A, N>>,
 ): Promise<Response> {
-  const route = (ROUTES[area] as Readonly<Record<string, { readonly method: string }>>)[name]!
+  const route = (
+    ROUTES[area] as Readonly<Record<string, { readonly method: string }>>
+  )[name]!
   const response = await transport.fetchFn(
     routeUrl(transport.baseUrl, area, name, request),
     {
@@ -113,7 +142,9 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
                 : { 'Content-Type': 'application/json' }),
             },
           }),
-      ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
+      ...(request.body === undefined
+        ? {}
+        : { body: JSON.stringify(request.body) }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       ...(request.cache === undefined ? {} : { cache: request.cache }),
       ...(request.redirect === undefined ? {} : { redirect: request.redirect }),
@@ -123,6 +154,10 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
     },
   )
   if (!response.ok && !request.expectedStatuses?.includes(response.status))
-    throw await requestFailure(response, request.errorDetail ?? 'envelope')
+    throw await requestFailure(
+      response,
+      request.errorDetail ?? 'envelope',
+      request.logDetail ? { logDetail: true } : undefined,
+    )
   return response
 }

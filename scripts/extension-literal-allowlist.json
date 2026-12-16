@@ -1,45 +1,13 @@
 {
   "ceilings": {
     "nodeIdLiteral": 0,
-    "widgetTypeComparison": 9
+    "widgetTypeComparison": 5
   },
   "slack": {
     "nodeIdLiteral": 0,
     "widgetTypeComparison": 0
   },
   "sites": [
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/app-state.ts",
-      "line": 8527,
-      "column": 15,
-      "symbol": "widgetType:BOOLEAN",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/app-view-rows.ts",
-      "line": 147,
-      "column": 36,
-      "symbol": "widgetType:SAVE_TARGET",
-      "issue": 1740
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/CanvasHost.tsx",
-      "line": 12481,
-      "column": 11,
-      "symbol": "widgetType:COMPOSITOR",
-      "issue": 1112
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/CanvasHost.tsx",
-      "line": 12566,
-      "column": 11,
-      "symbol": "widgetType:BOOLEAN",
-      "issue": 122
-    },
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/regions-edit.ts",
@@ -133,7 +101,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 3480,
+      "line": 3484,
       "column": 31,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
@@ -141,7 +109,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 10584,
+      "line": 10588,
       "column": 29,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
@@ -149,7 +117,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 10634,
+      "line": 10638,
       "column": 29,
       "symbol": "dinkster.image.pick_from_batch",
       "issue": 2054

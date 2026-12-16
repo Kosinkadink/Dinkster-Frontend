@@ -617,7 +617,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     lookupTick()
     const backend = props.app.backendForTab(tab)
     return buildParamRows(tab.store.doc, resolve, !isFrozenTab(tab) ? lookupAnswersOf(backend.lookups) : undefined,
-      !isFrozenTab(tab) ? backend.fileFacts.read : undefined, true)
+      !isFrozenTab(tab) ? backend.fileFacts.read : undefined, true, props.app.widgetRegistryForTab(tab))
   })
   const rows = createMemo(() => resolvedRows().filter((row) => row.kind !== 'live' || row.item.spec.hidden !== true))
 
@@ -2359,7 +2359,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         data-grid-w={gridProps.item.grid.w}
         data-grid-h={gridProps.item.grid.h}
         aria-busy={gestureEdit.pending()}
-        style={gridStyle(gridProps.item.grid)}
+        use:productGeometry={gridStyle(gridProps.item.grid)}
         tabindex={arrange() ? 0 : undefined}
         aria-label={message('appView.grid.placement', { label: flowLabel(gridProps.item) })}
         aria-description={arrange()
@@ -2690,7 +2690,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
                         <div
                           class="app-layout-grid-ghost"
                           data-testid="app-layout-grid-ghost"
-                          style={gridStyle(gesture.pending)}
+                          use:productGeometry={gridStyle(gesture.pending)}
                           aria-hidden="true"
                         />
                       )}

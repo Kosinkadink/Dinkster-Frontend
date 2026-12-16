@@ -34,7 +34,7 @@ const colorProperty =
   /^(?:color|background(?:-color)?|(?:border|outline)(?:-(?:top|right|bottom|left|block|inline|start|end|color|width|style))*|fill|stroke|(?:box|text)-shadow|accent-color|caret-color|text-decoration-color)$/u
 // Navigation and exclusive choices are selections, not independent toggles.
 const pressedSelections = new Set([
-  ".sidebar-button[aria-pressed='true']",
+  ":is(.left-sidebar, .left-sidebar .sidebar-toggle-group) > .dinkster-button[aria-pressed='true']",
   ".dinkster-editor-preview[data-page='projects'] .dinkster-editor-preview-rail .dinkster-button[data-icon-only][aria-pressed='true']",
   ".dinkster-canvas-side-mode[aria-pressed='true']",
   ".dinkster-problem-group .dinkster-button[aria-pressed='true']",
@@ -433,6 +433,102 @@ export async function checkDesignSystem(args = []) {
       )
     const line = (node) =>
       source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
+    const geometryNames = new Set(['productGeometry'])
+    const geometryDeclarations = new Map()
+    const collectGeometryDeclarations = (node) => {
+      if (
+        ts.isImportSpecifier(node) &&
+        (node.propertyName ?? node.name).text === 'productGeometry'
+      )
+        geometryNames.add(node.name.text)
+      if (
+        (ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node)) &&
+        node.name &&
+        ts.isIdentifier(node.name)
+      )
+        geometryDeclarations.set(node.name.text, node)
+      ts.forEachChild(node, collectGeometryDeclarations)
+    }
+    collectGeometryDeclarations(source)
+    const checkedGeometry = new Set()
+    const checkGeometry = (node) => {
+      if (!node || checkedGeometry.has(node)) return
+      checkedGeometry.add(node)
+      if (ts.isObjectLiteralExpression(node)) {
+        for (const property of node.properties) {
+          if (ts.isSpreadAssignment(property))
+            checkGeometry(property.expression)
+          else if (ts.isPropertyAssignment(property)) {
+            let value = property.initializer
+            while (
+              ts.isParenthesizedExpression(value) ||
+              ts.isAsExpression(value) ||
+              ts.isSatisfiesExpression(value)
+            )
+              value = value.expression
+            if (
+              ts.isStringLiteralLike(value) ||
+              ts.isNumericLiteral(value) ||
+              (ts.isPrefixUnaryExpression(value) &&
+                ts.isNumericLiteral(value.operand))
+            )
+              report(
+                path,
+                line(property),
+                'Fixed geometry value; use the shared stylesheet instead of productGeometry',
+              )
+          }
+        }
+      } else if (ts.isIdentifier(node)) {
+        const declarations = app
+          ? (appProgram.getTypeChecker().getSymbolAtLocation(node)
+              ?.declarations ?? [])
+          : [geometryDeclarations.get(node.text)]
+        for (const declaration of declarations) checkGeometry(declaration)
+      } else if (ts.isCallExpression(node)) {
+        checkGeometry(node.expression)
+      } else if (ts.isVariableDeclaration(node)) {
+        checkGeometry(node.initializer)
+      } else if (
+        ts.isArrowFunction(node) ||
+        ts.isFunctionExpression(node) ||
+        ts.isFunctionDeclaration(node)
+      ) {
+        checkGeometry(node.body)
+      } else if (ts.isBlock(node)) {
+        const returns = (child) => {
+          if (ts.isReturnStatement(child)) checkGeometry(child.expression)
+          else if (!ts.isFunctionLike(child)) ts.forEachChild(child, returns)
+        }
+        ts.forEachChild(node, returns)
+      } else if (ts.isConditionalExpression(node)) {
+        checkGeometry(node.whenTrue)
+        checkGeometry(node.whenFalse)
+      } else if (
+        ts.isParenthesizedExpression(node) ||
+        ts.isAsExpression(node) ||
+        ts.isSatisfiesExpression(node)
+      ) {
+        checkGeometry(node.expression)
+      }
+    }
+    const visitGeometry = (node) => {
+      if (
+        ts.isJsxAttribute(node) &&
+        geometryNames.has(node.name.getText(source).replace(/^use:/u, '')) &&
+        node.initializer &&
+        ts.isJsxExpression(node.initializer)
+      )
+        checkGeometry(node.initializer.expression)
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        geometryNames.has(node.expression.text)
+      )
+        checkGeometry(node.arguments[1])
+      ts.forEachChild(node, visitGeometry)
+    }
+    visitGeometry(source)
     checkParserReferences(source, path)
     const shortcutSource = resolve(repository, 'packages/ui/src/shortcut.tsx')
     const checkRenderedShortcut = (node) => {

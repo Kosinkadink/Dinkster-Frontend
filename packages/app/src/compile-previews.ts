@@ -15,7 +15,7 @@ import { workspaceRecord } from "./app-state-workspace-events.js"
 import { type ComparisonCompileEntry, type Tab } from "./app-state-navigation.js"
 import type { Backend } from "./app-state-persistence.js"
 import { sameExecutionDocument, type AppState } from "./app-state.js";
-import { AppStatePiece } from "./app-state-piece.js";
+import { AppStatePiece, type TabLifecycle } from "./app-state-piece.js";
 
 type CompilePreviewsHost = Pick<
   AppState,
@@ -42,7 +42,10 @@ type CompilePreviewsHost = Pick<
  * previews, selection execution scopes, and the media facts and last-run
  * estimates they read. Each tab's previews live here until the tab closes.
  */
-export class CompilePreviews extends AppStatePiece<CompilePreviewsHost> {
+export class CompilePreviews
+  extends AppStatePiece<CompilePreviewsHost>
+  implements TabLifecycle
+{
   /** Held media facts for one use of a node; reading never starts a request or decodes a picture. */
   inputFactsForTab(
     tab: Tab,
@@ -1008,7 +1011,7 @@ export class CompilePreviews extends AppStatePiece<CompilePreviewsHost> {
    * A proven continuation replaces the tab's session with the same document:
    * its comparison recipes carry over to the replacement tab.
    */
-  continueTab(
+  sessionContinued(
     current: Tab,
     replacement: Tab,
     session: DocumentSession,
@@ -1045,7 +1048,7 @@ export class CompilePreviews extends AppStatePiece<CompilePreviewsHost> {
   }
 
   /** A tab id that no longer names this session stops its work on the workflow threads. */
-  releaseTab(id: string, tab: Tab): void {
+  sessionReleased(id: string, tab: Tab): void {
     this.comparisonCompileWorker.release(id);
     this.availabilityStandsWorker.release(id);
     this.scopeClosureWorker.release(id);
@@ -1055,7 +1058,7 @@ export class CompilePreviews extends AppStatePiece<CompilePreviewsHost> {
   }
 
   /** A tab whose backend now answers for another signed-in person keeps no comparison or availability preview. */
-  forgetTab(tab: Tab): void {
+  principalChanged(tab: Tab): void {
     this.comparisonCompiles.delete(tab);
     this.availabilityPreviews.delete(tab);
   }

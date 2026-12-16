@@ -8,8 +8,8 @@
  *
  * Proves the transport end to end: session create/discover, snapshot join,
  * HTTP op submission, descriptor-first WS delivery, cross-client
- * convergence in both directions, client checkpoint publication and a join
- * from that checkpoint, presence relay (never echoed), and the session_closed
+ * convergence in both directions, a join from the server-folded snapshot,
+ * presence relay (never echoed), and the session_closed
  * broadcast on DELETE.
  */
 import { afterAll, describe, expect, it } from 'vitest'
@@ -80,7 +80,7 @@ describe.skipIf(!LIVE_URL)('live collab loop (:8765)', () => {
     for (const fn of cleanups) await fn()
   })
 
-  it('two clients converge, publish a checkpoint, join from it, relay presence, and see the close', async () => {
+  it('two clients converge, join from the server-folded snapshot, relay presence, and see the close', async () => {
     const documentId = `live-collab-${Date.now()}`
     const created = await createCollabSession(api, {
       scope: 'local',
@@ -137,10 +137,10 @@ describe.skipIf(!LIVE_URL)('live collab loop (:8765)', () => {
       "alice to see bob's title",
     )
 
-    // Reach the hard checkpoint threshold. The publisher always sends its
-    // confirmed document, and a subsequent client joins from that revision
-    // rather than replaying the folded prefix.
-    for (let i = 3; i <= 200; i++) {
+    // Revision 257 crosses the server's fold threshold (more than 256
+    // retained ops): it folds all but the newest 128 into its snapshot, and a
+    // later client joins from that revision instead of replaying the prefix.
+    for (let i = 3; i <= 257; i++) {
       expect(
         alice.dispatch({
           command: 'node.setTitle',
@@ -149,14 +149,11 @@ describe.skipIf(!LIVE_URL)('live collab loop (:8765)', () => {
       ).toBe(true)
     }
     await alice.settle()
-    await until(() => (bob.revision === 200 ? true : undefined), 'bob at revision 200')
-    await until(async () => {
-      const snapshot = await connA.fetchSnapshot()
-      return snapshot.revision === 200 ? true : undefined
-    }, 'client-published revision 200 checkpoint')
+    await until(() => (bob.revision === 257 ? true : undefined), 'bob at revision 257')
+    expect((await connA.fetchSnapshot()).revision).toBe(129)
     const [, charlie] = await connect('charlie')
-    await until(() => (charlie.revision === 200 ? true : undefined), 'charlie joined at checkpoint')
-    expect(charlie.doc.graphs.g0!.nodes.n1!.title).toBe('checkpoint-200')
+    await until(() => (charlie.revision === 257 ? true : undefined), 'charlie joined past the fold')
+    expect(charlie.doc.graphs.g0!.nodes.n1!.title).toBe('checkpoint-257')
 
     // Presence: relayed to the OTHER subscriber, never echoed.
     const bobSaw: { actorId: string; payload?: Json }[] = []

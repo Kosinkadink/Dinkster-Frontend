@@ -163,6 +163,14 @@ describe('UniversalSearch', () => {
     expect(titles(root, 'tabs')).toEqual(['tab-0', 'tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5'])
     expect(current(root)?.textContent).toContain('tab-3')
     expect(document.activeElement).toBe(input(root))
+    const showMore = () => root.querySelector<HTMLButtonElement>('[data-group="tabs"] button')!.textContent
+    app.searchRegistry.register({ id: 'late', label: 'Late', priority: 1, query: () => [] })
+    await settle()
+    expect(showMore()).toBe('Show fewer')
+    expect(current(root)?.textContent).toContain('tab-3')
+    type(input(root), 'ab')
+    await settle()
+    expect(showMore()).toBe('Show all')
     app.searchOpen.set(true)
     key(root, 'Escape')
     expect(app.searchOpen.get()).toBe(false)
@@ -284,6 +292,29 @@ describe('UniversalSearch', () => {
     await vi.waitFor(() => expect(root.querySelector('[data-testid="search-preview"] canvas')?.getAttribute('aria-label')).toBe('Upscale blueprint preview'))
     dispose()
     unregister.forEach((stop) => stop())
+    app.dispose()
+  })
+
+  it('offers a command only while it can run, and adds its row once it can', async () => {
+    const app = new AppState()
+    const unregister = registerCoreSearchProviders(app)
+    let ready = false
+    let ran = 0
+    const stop = app.commands.register({ id: 'test.later', label: 'Open the later thing', enabled: () => ready, run: () => { ran += 1 } })
+    const { root, dispose } = fixture([], app)
+    app.searchOpen.set(true)
+    type(input(root), 'later thing')
+    await settle()
+    expect(titles(root, 'core.commands')).toEqual([])
+    // The machine reports what it offers while search is open.
+    ready = true
+    app.backendsTick.update((value) => value + 1)
+    await vi.waitFor(() => expect(titles(root, 'core.commands')).toEqual(['Open the later thing']))
+    options(root, 'core.commands')[0]!.click()
+    await vi.waitFor(() => expect(ran).toBe(1))
+    dispose()
+    stop()
+    unregister.forEach((unsubscribe) => unsubscribe())
     app.dispose()
   })
 

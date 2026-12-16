@@ -31,9 +31,8 @@ export type WidgetValue =
 
 /**
  * Keyed by the widget types the schema decoder mints. A built-in widget kind
- * registers only with an entry here. A pack's widget type has no entry: when
- * a pack needs a value fact, its engine descriptor declares it, the decoder
- * copies it onto the spec, and `widgetValueOf` reads that first.
+ * registers only with an entry here. A widget type with no entry, such as a
+ * pack's, stores 'none': only the widget itself reads its value.
  */
 export const BUILT_IN_WIDGET_VALUES: ReadonlyMap<string, WidgetValue> = new Map<string, WidgetValue>([
   ['INT', 'integer'],

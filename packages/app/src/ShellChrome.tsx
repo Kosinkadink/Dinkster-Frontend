@@ -4,7 +4,7 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import X from 'lucide-solid/icons/x'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import Settings from 'lucide-solid/icons/settings'
-import { ProductCascadingMenu, ProductIconButton, productGeometry } from '@dinkster/ui'
+import { ProductCascadingMenu, ProductIconButton, ProductMenu, productGeometry } from '@dinkster/ui'
 import { ProductButton } from './ProductControls.js'
 import { menuFlat } from './menu-target.js'
 import { Icon } from './Icon.js'
@@ -57,26 +57,23 @@ export function ActivityBarButton(props: {
   readonly pressed: boolean | undefined
   readonly panelId?: string | undefined
   readonly testId?: string | undefined
-  readonly class?: string | undefined
   readonly onActivate: () => void
 }) {
   const tooltip = () => props.tooltip !== props.label
     ? `${props.label}\n${props.tooltip}`
     : props.tooltip
   return (
-    <button
-      class={`sidebar-button${props.class ? ` ${props.class}` : ''}`}
+    <ProductIconButton
+      icon={props.icon ?? PanelLeft}
       data-testid={props.testId}
       data-panel-toggle={props.panelId}
       data-tooltip-label={tooltip()}
       data-tooltip-shortcut={props.tooltipShortcut}
       data-tooltip-immediate="true"
-      aria-label={props.accessibleName === props.label ? props.label : `${props.label}: ${props.accessibleName}`}
+      label={props.accessibleName === props.label ? props.label : `${props.label}: ${props.accessibleName}`}
       aria-pressed={props.pressed}
       onClick={props.onActivate}
-    >
-      <span class="sidebar-button-icon" aria-hidden="true"><Icon icon={props.icon ?? PanelLeft} /></span>
-    </button>
+    />
   )
 }
 
@@ -123,7 +120,6 @@ export function IconBar(props: {
         tooltipShortcut="Ctrl+,"
         pressed={undefined}
         testId="settings-button"
-        class="sidebar-settings-button"
         onActivate={props.onSettings}
       />
     </nav>
@@ -382,10 +378,7 @@ function DockZoneSection(props: {
         .filter((panel) => clippedTabIds().has(panel.id))
         .map((panel) => panel.indicator?.()),
     )
-  const [overflowOpen, setOverflowOpen] = createSignal(false)
   let root!: HTMLDivElement
-  let overflowRoot: HTMLDivElement | undefined
-  let overflowButton: HTMLButtonElement | undefined
   const [slotReserved, setSlotReserved] = createSignal(false)
   const tablistOf = (): HTMLElement | null => root.querySelector<HTMLElement>('[role="tablist"]')
   // Rendered tabs, skipping the dragged one, which takes no space.
@@ -484,36 +477,13 @@ function DockZoneSection(props: {
   // Panel and active-tab changes can move tabs in or out of view without
   // resizing the strip itself, which the observer cannot see.
   createEffect(on([() => props.panels, () => props.activeId, () => props.titleOnly, () => props.drag?.started], () => queueMicrotask(measureTabs)))
-  // When resizing clears clipping, the hidden menu must not stay logically
-  // open, or the next clip would show it without user activation.
-  createEffect(() => {
-    if (!tabsClipped()) setOverflowOpen(false)
-  })
-  createEffect(() => {
-    if (!overflowOpen()) return
-    const dismissOutside = (event: PointerEvent): void => {
-      if (!(event.target instanceof Node) || overflowRoot?.contains(event.target) !== true) setOverflowOpen(false)
-    }
-    const dismissEscape = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      setOverflowOpen(false)
-      overflowButton?.focus()
-    }
-    document.addEventListener('pointerdown', dismissOutside)
-    document.addEventListener('keydown', dismissEscape)
-    onCleanup(() => {
-      document.removeEventListener('pointerdown', dismissOutside)
-      document.removeEventListener('keydown', dismissEscape)
-    })
-  })
-
   return (
     <div
       ref={root}
       class="dock-zone-section"
       data-testid={`dock-zone-section-${props.zone}-${props.section}`}
       data-section={props.section}
-      style={props.share === undefined ? undefined : { flex: `${props.share} 1 0%` }}
+      use:productGeometry={props.share === undefined ? undefined : { flex: `${props.share} 1 0%` }}
     >
       <ProductTabs
         class={`dock-zone-tabs${props.titleOnly ? ' dock-zone-title-only' : ''}`}
@@ -542,42 +512,29 @@ function DockZoneSection(props: {
               </h2>
             </Show>
             <Show when={!props.titleOnly && tabsClipped()}>
-              <div ref={overflowRoot} class="dock-zone-overflow">
-                <button
-                  ref={overflowButton}
-                  class="shell-panel-header-action"
-                  data-testid="dock-zone-overflow-button"
-                  data-tooltip-label={overflowOpen() ? undefined : message('shell.chrome.allTabs')}
-                  aria-label={clippedIndicator() === undefined
+              <div class="dock-zone-overflow">
+                <ProductMenu
+                  label={message('shell.chrome.zoneTabs', { zone: props.label })}
+                  triggerName={clippedIndicator() === undefined
                     ? message('shell.chrome.allZoneTabs', { zone: props.label })
-                    : message('shell.chrome.allZoneTabsWithIndicator', {
-                        zone: props.label,
-                        indicator: clippedIndicator()!.label,
-                      })}
-                  aria-haspopup="menu"
-                  aria-expanded={overflowOpen()}
-                  onClick={() => setOverflowOpen((open) => !open)}
-                >
-                  <Icon icon={ChevronDown} />
-                  <Show when={clippedIndicator()} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show>
-                </button>
-                <Show when={overflowOpen()}>
-                  <div class="lens-menu dock-zone-overflow-menu" data-testid="dock-zone-overflow-menu" role="menu" aria-label={message('shell.chrome.zoneTabs', { zone: props.label })}>
-                    <For each={props.panels}>{(panel) => (
-                      <button
-                        role="menuitemradio"
-                        aria-checked={panel.id === props.activeId}
-                        onClick={() => {
-                          props.onActivate(panel.id)
-                          setOverflowOpen(false)
-                        }}
-                      >
-                        <strong>{panel.title}</strong>
-                        <Show when={activePanelIndicator(panel)} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show>
-                      </button>
-                    )}</For>
-                  </div>
-                </Show>
+                    : message('shell.chrome.allZoneTabsWithIndicator', { zone: props.label, indicator: clippedIndicator()!.label })}
+                  title={message('shell.chrome.allTabs')}
+                  icon={ChevronDown}
+                  iconOnly
+                  fill="quiet"
+                  align="end"
+                  triggerTestId="dock-zone-overflow-button"
+                  menuTestId="dock-zone-overflow-menu"
+                  triggerBadge={<Show when={clippedIndicator()} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show>}
+                  items={props.panels.map((panel) => ({
+                    label: panel.title,
+                    ...(activePanelIndicator(panel) ? { accessibleDescription: activePanelIndicator(panel)!.label } : {}),
+                    labelContent: <><strong>{panel.title}</strong>
+                      <Show when={activePanelIndicator(panel)} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show></>,
+                    selected: panel.id === props.activeId,
+                    onSelect: () => props.onActivate(panel.id),
+                  }))}
+                />
               </div>
             </Show>
             <Show when={active()?.headerAction} keyed>{(action) => (

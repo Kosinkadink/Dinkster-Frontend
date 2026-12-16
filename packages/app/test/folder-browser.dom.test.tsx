@@ -485,9 +485,9 @@ it('waits for folder capability before publishing grant controls and distinguish
       <MountFolderForm
         backendUrl={backend()}
         connection={{
-          addMount: async () => {
+          api: { mounts: { add: async () => {
             throw new Error('Not submitted')
-          },
+          } } },
         }}
       />
     ),

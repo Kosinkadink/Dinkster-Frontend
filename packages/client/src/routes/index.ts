@@ -10,7 +10,11 @@ import { IdentityRoutes } from './identity.js'
 import { ExecutionRoutes } from './execution.js'
 import { CollabRoutes } from './collab.js'
 import { ModelsRoutes, type ModelsContext } from './models.js'
+import { MountsRoutes } from './mounts.js'
 import { SupervisorRoutes } from './supervisor.js'
+import { HomeRoutes } from './home.js'
+import { FoldersRoutes } from './folders.js'
+import { InstallationsRoutes } from './installations.js'
 import type { AccountStatus } from '../dinkster-wire.js'
 import type { FetchLike } from '../connection-contract.js'
 import { fetchRequest, requestFetch } from '../request-failure.js'
@@ -21,8 +25,12 @@ export {
   IdentityRoutes,
   ExecutionRoutes,
   ModelsRoutes,
+  MountsRoutes,
   SupervisorRoutes,
   CollabRoutes,
+  HomeRoutes,
+  FoldersRoutes,
+  InstallationsRoutes,
 }
 
 /** One client per area of the engine's frontend-audience routes. */
@@ -32,6 +40,7 @@ export interface EngineApi {
   readonly identity: IdentityRoutes
   readonly memory: MemoryRoutes
   readonly models: ModelsRoutes
+  readonly mounts: MountsRoutes
   readonly runtimeSettings: RuntimeSettingsRoutes
 }
 
@@ -48,12 +57,16 @@ export function engineApi(
     identity: new IdentityRoutes(transport, onAccountStatus, onSecretChanged),
     memory: new MemoryRoutes(transport, principal),
     models: new ModelsRoutes(models),
+    mounts: new MountsRoutes(models),
     runtimeSettings: new RuntimeSettingsRoutes(transport),
   } satisfies { readonly [A in EngineArea]: RouteMethods<A> }
 }
 
 /** One client per area of the supervisor's frontend-audience routes. */
 export interface SupervisorApi {
+  readonly folders: FoldersRoutes
+  readonly home: HomeRoutes
+  readonly installations: InstallationsRoutes
   readonly supervisor: SupervisorRoutes
 }
 
@@ -71,6 +84,9 @@ export function supervisorApi(
     listener: 'supervisor',
   } as const
   return {
+    folders: new FoldersRoutes(transport),
+    home: new HomeRoutes(transport),
+    installations: new InstallationsRoutes(transport),
     supervisor: new SupervisorRoutes(transport),
   } satisfies { readonly [A in SupervisorArea]: RouteMethods<A> }
 }

@@ -9,8 +9,10 @@
   align-self: center;
 }
 
-/* Session status rides the dot (SharedSessionStatus): amber while catching
-   up, red once the session is closed or errored under the tab. */
+/* Session status rides the dot (SharedSessionStatus): amber while the event
+   socket reconnects or the session catches up, red once the session is closed
+   or errored under the tab. */
+.tab-collab[data-status='reconnecting'],
 .tab-collab[data-status='catching-up'] {
   background: var(--dinkster-warning-border);
 }
@@ -59,6 +61,7 @@
 .collab-status { display: inline-flex; align-items: center; gap: var(--dinkster-space-8); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 .collab-status > span { width: var(--dinkster-space-8); height: var(--dinkster-space-8); flex: none; background: var(--dinkster-info-border); border-radius: var(--dinkster-radius-capsule); }
 .collab-status[data-status='live'] > span { background: var(--dinkster-success-border); }
+.collab-status[data-status='reconnecting'] > span,
 .collab-status[data-status='catching-up'] > span { background: var(--dinkster-warning-border); }
 .collab-participant-section { display: grid; min-width: 0; gap: var(--dinkster-space-8); }
 .collab-participants {
