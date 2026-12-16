@@ -1096,6 +1096,10 @@ export interface PrincipalSummary {
   readonly categories: Readonly<Record<string, boolean>>;
   readonly scopes?: readonly string[];
   readonly self?: boolean;
+  /** The human whose authority an agent uses; set on agent rows only. */
+  readonly ownerId?: string;
+  /** The name the owner gave a delegated agent. */
+  readonly displayName?: string;
 }
 
 export function decodePermissionCategories(
@@ -1138,6 +1142,12 @@ export function decodePrincipalSummary(value: unknown): PrincipalSummary | undef
       : {}),
     ...(typeof principal["self"] === "boolean"
       ? { self: principal["self"] }
+      : {}),
+    ...(typeof principal["ownerId"] === "string"
+      ? { ownerId: principal["ownerId"] }
+      : {}),
+    ...(typeof principal["displayName"] === "string"
+      ? { displayName: principal["displayName"] }
       : {}),
   };
 }
