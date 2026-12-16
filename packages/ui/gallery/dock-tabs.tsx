@@ -17,6 +17,8 @@ const tabs: readonly ProductTab[] = [
 export function DockTabsGallery() {
   const [closed, setClosed] = createSignal(false)
   const [dragging, setDragging] = createSignal(true)
+  const [documents, setDocuments] = createSignal(['Sketch', 'Reference'])
+  const [selectedDocument, setSelectedDocument] = createSignal('Sketch')
   return <div class="dinkster-dock-tabs-gallery"><div class="dinkster-stack">
     <h3 class="dinkster-dock-tabs-example-title">Selected, unselected and disabled</h3>
     <div class="dinkster-dock-tabs-example" data-testid="dock-tabs-default">
@@ -52,6 +54,24 @@ export function DockTabsGallery() {
         dropSlot={dragging() ? { beforeId: 'runs' } : undefined}
         trailing={<ProductIconButton label="Close drag example" icon={X} disabled />}
       />
+    </div>
+    <h3 class="dinkster-dock-tabs-example-title">Documents with separate close controls</h3>
+    <div class="dinkster-workflow-tabs-preview">
+      <div class="tab-strip"><div class="workflow-tabs">
+        <ProductTabs appearance="document" ariaLabel="Example documents"
+          selectedId={selectedDocument()} onSelect={setSelectedDocument}
+          tabs={documents().map((name) => ({
+            id: name,
+            domId: `example-document-${name}`,
+            panelId: 'example-document-panel',
+            label: <span class="tab-title">{name}</span>,
+            trailing: <span class="tab-affordance"><ProductIconButton icon={X}
+              label={`Close ${name}`} onClick={() => setDocuments((items) => items.filter((item) => item !== name))} /></span>,
+          }))} />
+      </div></div>
+      <p id="example-document-panel" role="tabpanel" aria-labelledby={documents().length ? `example-document-${selectedDocument()}` : undefined}>
+        {documents().length ? selectedDocument() : 'All documents closed'}
+      </p>
     </div>
   </div></div>
 }

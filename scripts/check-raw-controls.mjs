@@ -1,5 +1,5 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
-import { basename, dirname, relative, resolve } from 'node:path'
+import { readFile, readdir } from 'node:fs/promises'
+import { basename, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
 
@@ -10,10 +10,6 @@ export async function checkRawControls(args) {
     return index < 0 ? fallback : args[index + 1]
   }
   const root = resolve(option('--source', '.'))
-  const allowlistPath = resolve(
-    option('--allowlist', 'scripts/raw-control-allowlist.json'),
-  )
-  const write = args.includes('--write')
   const controls = new Set(['button', 'input', 'select', 'textarea'])
   const primitiveFiles = new Set([
     'packages/app/src/ProductControls.tsx',
@@ -150,84 +146,15 @@ export async function checkRawControls(args) {
   }
   if (problems.length > 0) throw new Error(problems.join('\n'))
 
-  let allowlist
-  try {
-    allowlist = JSON.parse(await readFile(allowlistPath, 'utf8'))
-  } catch (error) {
-    if (!write) {
-      throw new Error(
-        `Cannot read raw-control allowlist: ${error instanceof Error ? error.message : String(error)}`,
-      )
-    }
-    allowlist = { issue: 382, entries: [], ceilings: {} }
-  }
-
-  const kinds = ['rawControl', 'inlineStyle', 'cssLiteral']
-  const listedByKey = new Map(
-    (allowlist.entries ?? []).map((entry) => [
-      `${entry.kind}:${entry.path}`,
-      entry,
-    ]),
-  )
-  const growth = counts.filter(
-    (entry) =>
-      entry.count >
-      (listedByKey.get(`${entry.kind}:${entry.path}`)?.count ?? 0),
-  )
-  const totals = Object.fromEntries(
-    kinds.map((kind) => [
-      kind,
-      counts
-        .filter((entry) => entry.kind === kind)
-        .reduce((sum, entry) => sum + entry.count, 0),
-    ]),
-  )
-  const ceilingProblems = kinds.filter(
-    (kind) =>
-      !Number.isInteger(allowlist.ceilings?.[kind]) ||
-      allowlist.ceilings[kind] < 0 ||
-      totals[kind] > allowlist.ceilings[kind],
-  )
-  const initializing =
-    write &&
-    (allowlist.entries ?? []).length === 0 &&
-    Object.keys(allowlist.ceilings ?? {}).length === 0
-
-  if (!initializing && (growth.length > 0 || ceilingProblems.length > 0)) {
-    problems.push(
-      'Raw controls or styling literals exceed their allowlisted upper bounds:',
+  if (counts.length > 0)
+    throw new Error(
+      [
+        'Raw controls and CSS literals are forbidden; use Product controls and design tokens:',
+        ...counts.map(
+          (entry) => `  ${entry.kind} ${entry.path}: ${entry.count}`,
+        ),
+      ].join('\n'),
     )
-    for (const entry of growth)
-      problems.push(
-        `  ${entry.kind} ${entry.path}: current=${entry.count}, allowed=${listedByKey.get(`${entry.kind}:${entry.path}`)?.count ?? 0}`,
-      )
-    for (const kind of ceilingProblems)
-      problems.push(
-        `  ${kind}: current=${totals[kind]}, ceiling=${String(allowlist.ceilings?.[kind])}`,
-      )
-    throw new Error(problems.join('\n'))
-  }
-
-  if (write) {
-    const entries = counts.map((entry) => ({
-      ...entry,
-      issue: allowlist.issue ?? 382,
-    }))
-    const ceilings = Object.fromEntries(
-      kinds.map((kind) => [
-        kind,
-        initializing
-          ? totals[kind]
-          : Math.min(allowlist.ceilings[kind], totals[kind]),
-      ]),
-    )
-    await mkdir(dirname(allowlistPath), { recursive: true })
-    await writeFile(
-      allowlistPath,
-      `${JSON.stringify({ issue: allowlist.issue ?? 382, ceilings, entries }, null, 2)}\n`,
-    )
-    return
-  }
 }
 
 if (

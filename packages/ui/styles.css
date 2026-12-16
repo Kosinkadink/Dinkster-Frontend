@@ -3573,6 +3573,7 @@ button.dinkster-row-main { cursor: pointer; }
 }
 
 .product-tabs { min-width: 0; color: var(--dinkster-text-primary); }
+.product-tabs[data-appearance='document'] { display: contents; }
 .product-tablist { position: relative; display: flex; gap: var(--dinkster-space-4); border-bottom: 1px solid var(--dinkster-border-subtle); }
 .product-tablist[aria-orientation='vertical'] { flex-direction: column; border-right: 1px solid var(--dinkster-border-subtle); border-bottom: 0; }
 .product-tab {

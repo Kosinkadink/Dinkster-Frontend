@@ -1,10 +1,19 @@
 import { children, createRenderEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { useFieldFocus } from './field-focus.js'
 import { ProductScrollbar } from './scroll.js'
+import { scrollTabRow } from './tab-scroll.js'
 
 export interface ProductTab {
   readonly id: string
   readonly label: JSX.Element
+  readonly domId?: string
+  readonly panelId?: string
+  readonly accessibleName?: string
+  /** Document adornments stay outside the tab button. */
+  readonly leading?: JSX.Element
+  readonly trailing?: JSX.Element
+  /** A name editor replaces the button rather than nesting a field inside it. */
+  readonly editor?: JSX.Element
   readonly panel?: JSX.Element
   readonly disabled?: boolean
   readonly dataAttributes?: Readonly<Record<`data-${string}`, string | undefined>>
@@ -25,19 +34,22 @@ type ProductTabsAccessibleName =
   | { readonly ariaLabel: string; readonly ariaLabelledBy?: never }
   | { readonly ariaLabel?: never; readonly ariaLabelledBy: string }
 
-type ProductTabsSelection =
+type ProductTabsSelection<Select = (id: string) => void> =
   | {
       readonly selectedId: string | undefined
       readonly defaultSelectedId?: never
-      readonly onSelect: (id: string) => void
+      readonly onSelect: Select
     }
   | {
       readonly selectedId?: never
       readonly defaultSelectedId?: string
-      readonly onSelect?: (id: string) => void
+      readonly onSelect?: Select
     }
 
-export type ProductTabsProps = ProductTabsBaseProps & ProductTabsAccessibleName & ProductTabsSelection
+export type ProductTabsProps = ProductTabsBaseProps & ProductTabsAccessibleName & (
+  | ({ readonly appearance: 'document' } & ProductTabsSelection<(id: string, event?: MouseEvent | KeyboardEvent) => void>)
+  | ({ readonly appearance?: never } & ProductTabsSelection)
+)
 
 const enabled = (tabs: readonly ProductTab[], id: string | undefined): id is string =>
   id !== undefined && tabs.some((tab) => tab.id === id && tab.disabled !== true)
@@ -81,6 +93,7 @@ export function ProductTabs(props: ProductTabsProps) {
   const [scrolling, setScrolling] = createSignal(false)
   let motionSelected = resolvedSelected()
   const measureMark = () => {
+    if (props.appearance === 'document') return
     const selected = tablist.querySelector<HTMLElement>('[aria-selected="true"]')
     marker.hidden = !selected || selected.hidden
     if (!selected || selected.hidden) return
@@ -110,21 +123,22 @@ export function ProductTabs(props: ProductTabsProps) {
   let reportedRepair: string | undefined
   const isControlled = Object.prototype.hasOwnProperty.call(props, 'selectedId')
 
-  const tabId = (id: string): string => `${baseId()}-tab-${encodeURIComponent(id)}`
-  const panelId = (id: string): string => `${baseId()}-panel-${encodeURIComponent(id)}`
+  const tabId = (id: string): string => tabOf(id).domId ?? `${baseId()}-tab-${encodeURIComponent(id)}`
+  const panelId = (id: string): string => tabOf(id).panelId ?? `${baseId()}-panel-${encodeURIComponent(id)}`
   const tabIds = (): readonly string[] => props.tabs.map((tab) => tab.id)
   const tabOf = (id: string): ProductTab => props.tabs.find((tab) => tab.id === id)!
 
-  const select = (id: string): void => {
-    if (!enabled(props.tabs, id) || resolvedSelected() === id) return
+  const select = (id: string, event?: MouseEvent | KeyboardEvent): void => {
+    if (!enabled(props.tabs, id) || (resolvedSelected() === id && !(props.appearance === 'document' && event))) return
     if (!isControlled) {
       setUncontrolledSelected(id)
       setResolvedSelected(id)
     }
-    props.onSelect?.(id)
+    if (props.appearance === 'document' && event) props.onSelect?.(id, event)
+    else props.onSelect?.(id)
   }
 
-  const focusTab = (fromId: string, direction: -1 | 1 | 'first' | 'last'): void => {
+  const focusTab = (fromId: string, direction: -1 | 1 | 'first' | 'last', event: KeyboardEvent): void => {
     const available = props.tabs.filter((tab) => tab.disabled !== true)
     if (available.length === 0) return
     const current = available.findIndex((tab) => tab.id === fromId)
@@ -133,7 +147,8 @@ export function ProductTabs(props: ProductTabsProps) {
       : direction === 'last'
         ? available.at(-1)
         : available[(current + direction + available.length) % available.length]
-    tablist.querySelector<HTMLButtonElement>(`[data-tab-id="${CSS.escape(next!.id)}"]`)?.focus()
+    tablist.querySelector<HTMLButtonElement>(`[role="tab"][data-tab-id="${CSS.escape(next!.id)}"]`)?.focus()
+    if (props.appearance === 'document') select(next!.id, event)
   }
 
   createRenderEffect(() => {
@@ -164,7 +179,7 @@ export function ProductTabs(props: ProductTabsProps) {
       queueMicrotask(() => {
         const active = document.activeElement
         if (active !== null && active !== document.body && !root.contains(active)) return
-        root.querySelector<HTMLButtonElement>(`[data-tab-id="${CSS.escape(replacement)}"]`)?.focus()
+        root.querySelector<HTMLButtonElement>(`[role="tab"][data-tab-id="${CSS.escape(replacement)}"]`)?.focus()
       })
     }
     previousTabs = tabs
@@ -172,11 +187,12 @@ export function ProductTabs(props: ProductTabsProps) {
   })
 
   createRenderEffect(() => {
+    if (props.appearance === 'document') return
     const selected = resolvedSelected()
     if (selected === undefined) return
     queueMicrotask(() => {
       tablist
-        .querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(selected)}"]`)
+        .querySelector<HTMLElement>(`[role="tab"][data-tab-id="${CSS.escape(selected)}"]`)
         ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     })
   })
@@ -186,43 +202,54 @@ export function ProductTabs(props: ProductTabsProps) {
     queueMicrotask(() => slot.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }))
   }
 
+  // Cache action slots: JSX getters can otherwise recreate controls and overwrite refs.
+  const trailing = children(() => props.trailing)
   const tablistRow = (<>
+    <Show when={props.appearance === 'document'}>
+      <div class="dinkster-visually-hidden" role="tablist" aria-label={props.ariaLabel}
+        aria-labelledby={props.ariaLabelledBy} aria-owns={tabIds().map(tabId).join(' ')} />
+    </Show>
     <div
       ref={tablist}
-      class="product-tablist"
-      role="tablist"
-      aria-label={props.ariaLabel}
-      aria-labelledby={props.ariaLabelledBy}
-      aria-orientation={props.orientation ?? 'horizontal'}
+      class={props.appearance === 'document' ? 'workflow-tablist' : 'product-tablist'}
+      role={props.appearance === 'document' ? undefined : 'tablist'}
+      aria-label={props.appearance === 'document' ? undefined : props.ariaLabel}
+      aria-labelledby={props.appearance === 'document' ? undefined : props.ariaLabelledBy}
+      aria-orientation={props.appearance === 'document' ? undefined : props.orientation ?? 'horizontal'}
+      data-tooltip-session={props.appearance === 'document' ? 'workflow-tabs' : undefined}
+      data-tooltip-session-return={props.appearance === 'document' ? '' : undefined}
+      on:wheel={props.appearance === 'document' ? scrollTabRow : undefined}
       data-scrolling={scrolling() ? '' : undefined}
       onScroll={() => setScrolling(true)}
       onScrollEnd={() => setScrolling(false)}
     >
         <For each={tabIds()}>
-          {(id) => (<>
-            <Show when={props.dropSlot !== undefined && props.dropSlot.beforeId === id}>
-              <div ref={revealSlot} class="panel-tab-drop-slot" aria-hidden="true" />
-            </Show>
-            <button
+          {(id) => {
+            const label = children(() => tabOf(id).label)
+            const leading = children(() => tabOf(id).leading)
+            const actions = children(() => tabOf(id).trailing)
+            const editor = children(() => tabOf(id).editor)
+            const trigger = (<button
               {...tabOf(id).dataAttributes}
               id={tabId(id)}
               type="button"
-              class="product-tab"
+              class={props.appearance === 'document' ? 'tab-select' : 'product-tab'}
               data-tab-id={id}
               data-dragged={props.draggedId === id ? 'true' : undefined}
               role="tab"
+              aria-label={tabOf(id).accessibleName}
               aria-selected={resolvedSelected() === id}
-              aria-controls={tabOf(id).panel === undefined ? undefined : panelId(id)}
+              aria-controls={tabOf(id).panel === undefined && tabOf(id).panelId === undefined ? undefined : panelId(id)}
               disabled={tabOf(id).disabled}
               tabindex={resolvedSelected() === id ? 0 : -1}
               onFocus={() => {
                 focusedId = id
-                select(id)
+                if (props.appearance !== 'document') select(id)
               }}
               onFocusOut={() => {
                 if (focusedId === id) focusedId = undefined
               }}
-              onClick={() => select(id)}
+              onClick={(event) => select(id, event)}
               onKeyDown={(event) => {
                 const orientation = props.orientation ?? 'horizontal'
                 const direction = event.key === (orientation === 'horizontal' ? 'ArrowRight' : 'ArrowDown')
@@ -236,25 +263,39 @@ export function ProductTabs(props: ProductTabsProps) {
                         : undefined
                 if (direction === undefined) return
                 event.preventDefault()
-                focusTab(id, direction)
+                focusTab(id, direction, event)
               }}
             >
-              {tabOf(id).label}
-            </button>
-          </>)}
+              {label()}
+            </button>)
+            return <>
+              <Show when={props.dropSlot !== undefined && props.dropSlot.beforeId === id}>
+                <div ref={revealSlot} class={props.appearance === 'document' ? 'tab-drop-slot' : 'panel-tab-drop-slot'} aria-hidden="true" />
+              </Show>
+              <Show when={props.appearance === 'document'} fallback={trigger}>
+                <div {...tabOf(id).dataAttributes} data-tab-id={id}
+                  class={resolvedSelected() === id
+                    ? props.draggedId === id ? 'tab active dragging' : 'tab active'
+                    : props.draggedId === id ? 'tab dragging' : 'tab'}>
+                  {leading()}
+                  <Show when={editor() !== undefined} fallback={trigger}><span class="tab-select">{editor()}</span></Show>
+                  {actions()}
+                </div>
+              </Show>
+            </>
+          }}
         </For>
         <Show when={props.dropSlot !== undefined && props.dropSlot.beforeId === undefined}>
-          <div ref={revealSlot} class="panel-tab-drop-slot" aria-hidden="true" />
+          <div ref={revealSlot} class={props.appearance === 'document' ? 'tab-drop-slot' : 'panel-tab-drop-slot'} aria-hidden="true" />
         </Show>
+        <Show when={props.appearance === 'document'}>{trailing()}</Show>
         <span ref={marker} class="product-tab-mark" aria-hidden="true" hidden />
       </div>
     <ProductScrollbar />
   </>)
-  // JSX getters can create another tree on each read, overwriting action refs.
-  const trailing = children(() => props.trailing)
   return (
-    <div ref={root} id={props.id} data-tab-direction={direction()} class={props.class === 'dock-zone-tabs dock-zone-title-only' ? 'product-tabs dock-zone-tabs dock-zone-title-only' : props.class === 'dock-zone-tabs' ? 'product-tabs dock-zone-tabs' : 'product-tabs'}>
-      {trailing() !== undefined
+    <div ref={root} id={props.id} data-tab-direction={direction()} data-appearance={props.appearance} class={props.class === 'dock-zone-tabs dock-zone-title-only' ? 'product-tabs dock-zone-tabs dock-zone-title-only' : props.class === 'dock-zone-tabs' ? 'product-tabs dock-zone-tabs' : 'product-tabs'}>
+      {props.appearance !== 'document' && trailing() !== undefined
         ? <div class="product-tabs-header">{tablistRow}{trailing()}</div>
         : tablistRow}
       <For each={tabIds().filter((id) => tabOf(id).panel !== undefined)}>
