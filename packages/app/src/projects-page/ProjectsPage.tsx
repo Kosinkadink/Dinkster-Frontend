@@ -1503,7 +1503,7 @@ export function ProjectsView(props: {
         params,
         read: dataRead<SchemaResolver | undefined>(
           identity.owner,
-          "provisional-nodes",
+          "project-definitions",
           params,
           async () => {
             try {
@@ -1526,7 +1526,7 @@ export function ProjectsView(props: {
         return provisionalPage.load(next.read, { loading: false });
       }
       if (force) {
-        dataChanged(next.owner, ["provisional-nodes"], {
+        dataChanged(next.owner, ["project-definitions"], {
           params: next.params,
           notify: false,
         });

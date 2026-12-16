@@ -90,6 +90,7 @@ const DATA_DOMAINS = {
   "installation-addresses": { on: ["home-restart"] },
   nodes: { on: ["reconnect", "engine-ready", "upload-policy"] },
   "provisional-nodes": { on: ["reconnect", "home-restart", "engine-ready"] },
+  "project-definitions": { on: ["reconnect", "home-restart", "engine-ready"] },
   projects: {
     on: ["reconnect", "home-restart", "library-authority", "library-projects"],
   },
