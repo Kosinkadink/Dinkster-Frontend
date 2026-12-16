@@ -1,6 +1,43 @@
 import { PackSnapshotError, RequestFailure, RuntimeSettingsError, SchemaVersionMismatchError, requestFailureReason } from '@dinkster/client'
-import { t } from '@dinkster/core'
+import { t, type MessageParams } from '@dinkster/core'
 import { PageLoadError } from '@dinkster/ui'
+import type { AppMessageKey } from './locale.js'
+
+export interface AppFailure {
+  readonly key: AppMessageKey
+  readonly params?: MessageParams
+  readonly retryable: boolean
+  readonly detail?: string
+  readonly cause?: unknown
+}
+
+export class AppFailureError extends Error {
+  constructor(readonly failure: AppFailure) {
+    super(failure.key, { cause: failure.cause })
+    this.name = 'AppFailureError'
+  }
+}
+
+/** Keep application meaning until rendering; transport failures already enter the request Log. */
+export function appFailure(error: unknown, key: AppMessageKey = 'request.failure', params?: MessageParams): AppFailure {
+  if (error instanceof AppFailureError) return error.failure
+  if (error instanceof ProjectNeedsCheckError) return { key: 'projectNeeds.checkFailed', retryable: false, cause: error }
+  const request = error instanceof RequestFailure ? error : undefined
+  const status = request?.status ?? (error instanceof RuntimeSettingsError ? error.status : undefined)
+  const denied = status === 401 || status === 403 || request?.code === 'capability-required'
+  const unanswered = request !== undefined && status === undefined || error instanceof Error && error.name === 'TimeoutError'
+  const explanation = denied ? 'request.reason.access' : unanswered ? 'request.reason.unanswered'
+    : status !== undefined && status >= 500 ? 'request.reason.server' : key
+  return {
+    key: explanation,
+    ...(explanation === key && params !== undefined ? { params } : {}),
+    retryable: !denied && !(error instanceof SchemaVersionMismatchError) &&
+      (status === undefined || status === 408 || status === 429 || status >= 500),
+    // Do not copy remote prose, response bodies or query values into a control.
+    ...(request === undefined ? {} : { detail: request.message }),
+    cause: error,
+  }
+}
 
 export type SchemaFailureReason = 'older' | 'newer' | 'incompatible' | 'access' | 'unanswered' | 'server' | 'unreadable' | 'packs'
 
