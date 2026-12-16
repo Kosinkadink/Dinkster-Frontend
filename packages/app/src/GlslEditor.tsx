@@ -253,7 +253,7 @@ export function GlslEditor(props: {
             </div>
             <div class="glsl-preview-viewport" data-testid="glsl-preview">
               <Show when={result()?.ok} fallback={
-                <ProductEmptyState title={state() ? 'Browser preview unavailable.' : 'Run the node to load authoritative input previews.'} />
+                <ProductEmptyState title={message(state() ? 'glsl.browserUnavailable' : 'glsl.runForInputs')} />
               }>
                 <canvas ref={canvas} class="dinkster-transparency-checker" aria-label={message('glsl.preview')} />
               </Show>

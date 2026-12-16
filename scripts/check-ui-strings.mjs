@@ -28,6 +28,34 @@ function normalized(value) {
   return value.replace(/\s+/gu, ' ').trim()
 }
 
+const tokens = ts.createSourceFile(
+  'display-tokens.ts',
+  await readFile(
+    new URL('../packages/core/src/ui/display-tokens.ts', import.meta.url),
+    'utf8',
+  ),
+  ts.ScriptTarget.Latest,
+  true,
+)
+for (const statement of tokens.statements) {
+  if (
+    !ts.isVariableStatement(statement) ||
+    !statement.modifiers?.some(
+      (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
+    ) ||
+    !(statement.declarationList.flags & ts.NodeFlags.Const) ||
+    statement.declarationList.declarations.some(
+      (declaration) =>
+        !ts.isIdentifier(declaration.name) ||
+        !declaration.initializer ||
+        !ts.isStringLiteral(declaration.initializer),
+    )
+  )
+    throw new Error(
+      'display-tokens.ts must contain only exported string constants, never helpers',
+    )
+}
+
 function literals(sourceText, canvasHover = false) {
   const found = []
   const source = ts.createSourceFile(
@@ -45,7 +73,35 @@ function literals(sourceText, canvasHover = false) {
     'alt',
     'data-tooltip-label',
     'data-tooltip-detail',
+    'fallback',
   ])
+  const displayed = (node) => {
+    if (!node) return
+    if (ts.isStringLiteralLike(node)) {
+      const value = normalized(node.text)
+      if (/[A-Za-z]/u.test(value)) found.push(`expression:${value}`)
+    } else if (ts.isConditionalExpression(node)) {
+      displayed(node.whenTrue)
+      displayed(node.whenFalse)
+    } else if (
+      ts.isBinaryExpression(node) &&
+      [
+        ts.SyntaxKind.QuestionQuestionToken,
+        ts.SyntaxKind.BarBarToken,
+        ts.SyntaxKind.AmpersandAmpersandToken,
+      ].includes(node.operatorToken.kind)
+    ) {
+      if (node.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken)
+        displayed(node.left)
+      displayed(node.right)
+    } else if (
+      ts.isParenthesizedExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node)
+    ) {
+      displayed(node.expression)
+    }
+  }
   const visit = (node) => {
     if (
       canvasHover &&
@@ -108,6 +164,14 @@ function literals(sourceText, canvasHover = false) {
       if (/[A-Za-z]/u.test(value))
         found.push(`attribute:${node.name.text}:${value}`)
     }
+    if (
+      ts.isJsxExpression(node) &&
+      (ts.isJsxElement(node.parent) ||
+        ts.isJsxFragment(node.parent) ||
+        (ts.isJsxAttribute(node.parent) &&
+          attributes.has(node.parent.name.text)))
+    )
+      displayed(node.expression)
     ts.forEachChild(node, visit)
   }
   visit(source)

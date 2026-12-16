@@ -1,5 +1,6 @@
 import Library from "lucide-solid/icons/library";
 import type { PanelDescriptor } from "./panels.js";
+import { DINKSTER, COMFY_UI } from "@dinkster/core/display-tokens";
 import {
   createEffect,
   createSignal,
@@ -584,7 +585,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
         <span>{message("library.backend")}</span>
         <strong>{props.backend().label}</strong>
         <span role="status">
-          {props.backend().protocol === "dinkster" ? "Dinkster" : "ComfyUI"} -{" "}
+          {props.backend().protocol === "dinkster" ? DINKSTER : COMFY_UI} -{" "}
           {props.backend().status}
         </span>
       </div>

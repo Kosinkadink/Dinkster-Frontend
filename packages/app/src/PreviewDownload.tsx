@@ -5,6 +5,7 @@ import { fetchMediaBlob } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
 import { createActionFailure, ProductIcon } from '@dinkster/ui'
 import type { LucideIcon } from 'lucide-solid'
+import { useAppMessage } from './locale.js'
 
 export function PreviewDownload(props: {
   readonly download: NonNullable<NodePreview['download']>
@@ -14,6 +15,7 @@ export function PreviewDownload(props: {
   /** Draws only this icon; the label becomes the name and tooltip. */
   readonly icon?: LucideIcon
 }) {
+  const message = useAppMessage()
   let request: AbortController | undefined
   let url: string | undefined
   const [busy, setBusy] = createSignal(false)
@@ -64,11 +66,11 @@ export function PreviewDownload(props: {
   const link = () => <a class={`dinkster-button${props.class ? ` ${props.class}` : ''}`} data-fill="outline" data-role="neutral" data-testid={props.testId} href={props.download.src} download={props.download.name}
       data-download-error={failure.visible() ? '' : undefined}
       data-icon-only={props.icon === undefined ? undefined : ''}
-      aria-label={props.icon === undefined ? undefined : busy() ? 'Downloading...' : props.label}
+      aria-label={props.icon === undefined ? undefined : busy() ? message('preview.downloading') : props.label}
       data-tooltip-label={props.icon === undefined || failure.visible() ? undefined : props.label}
       aria-busy={busy() ? 'true' : undefined}
       aria-disabled={busy()} onClick={(event) => void save(event)}>
-      <Show when={props.icon} fallback={busy() ? 'Downloading...' : props.label}>{(icon) => <ProductIcon icon={icon()} />}</Show>
+      <Show when={props.icon} fallback={busy() ? message('preview.downloading') : props.label}>{(icon) => <ProductIcon icon={icon()} />}</Show>
     </a>
   return <>
     {link()}

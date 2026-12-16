@@ -4,6 +4,7 @@ import { t } from '@dinkster/core'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import { ProductButton } from './ProductControls.js'
 import { Icon } from './Icon.js'
+import { useAppMessage } from './locale.js'
 
 const STATUS_LABELS: Readonly<Record<ExecutionState['status'], string>> = {
   queued: 'Queued',
@@ -74,11 +75,12 @@ export function ExecutionOpenButton(props: {
   readonly title: string
   readonly onOpen?: (() => void) | undefined
 }) {
+  const message = useAppMessage()
   const label = () => props.entry.artifact
     ? `Open ${props.title}, execution ${props.entry.ref.prompt}, ${executionStatusLabel(props.entry.status).toLocaleLowerCase()}`
     : 'Snapshot unavailable - submitted by another client'
   return <ProductButton type="button" variant="ghost" size="compact" class="execution-open"
     aria-label={label()}
-    data-tooltip-label={props.entry.artifact ? 'Open frozen view' : label()}
+    data-tooltip-label={props.entry.artifact ? message('execution.openFrozenView') : label()}
     disabled={!props.entry.artifact} onClick={props.onOpen}><Icon icon={Snowflake} /></ProductButton>
 }
