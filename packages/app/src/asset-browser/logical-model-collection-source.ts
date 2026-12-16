@@ -1,5 +1,6 @@
 import {
   formatByteSize,
+  t,
   localCollectionSource,
   type AssetRef,
   type CollectionEntry,
@@ -73,7 +74,7 @@ const logicalModelEntryRef = (entry: CollectionEntry | undefined): LogicalModelE
 const variantEntry = (model: LogicalModel, variant: LogicalModelVariant, grouped: boolean): CollectionEntry => ({
   id: `logical-model-variant:${JSON.stringify([model.logicalId, variant.variantId, variant.digest ?? null])}`,
   title: grouped ? logicalModelVariantName(variant) : model.displayName,
-  badges: [variant.availability, ...(variant.size !== undefined ? [formatByteSize(variant.size)] : [])],
+  badges: [t(`assets.logicalModel.state.${variant.availability}`), ...(variant.size !== undefined ? [formatByteSize(variant.size)] : [])],
   ref: {
     kind: 'logical-model-variant',
     detail: { modelName: model.displayName, aliases: model.aliases, variant },
@@ -87,7 +88,7 @@ export function logicalModelEntries(models: readonly LogicalModel[]): readonly C
     return [{
       id: `logical-model-group:${JSON.stringify(model.logicalId)}`,
       title: model.displayName,
-      badges: [`${model.variants.length} variants`],
+      badges: [t('assets.logicalModel.variants', { count: model.variants.length })],
       children: model.variants.map((variant) => variantEntry(model, variant, true)),
       ref: {
         kind: 'logical-model-group',
@@ -121,7 +122,7 @@ const searchFields = (entry: CollectionEntry): readonly SearchField[] => {
 export function logicalModelCollectionSource(models: () => readonly LogicalModel[]): CollectionSource {
   return localCollectionSource({
     id: 'logical-models',
-    label: 'Models',
+    label: t('assets.kind.models'),
     corpus: () => logicalModelEntries(models()),
     fieldsOf: searchFields,
   })

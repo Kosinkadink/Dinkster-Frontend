@@ -11,7 +11,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
 import EyeOff from 'lucide-solid/icons/eye-off'
 import Undo2 from 'lucide-solid/icons/undo-2'
-import { formatByteSize, type CollectionEntry } from '@dinkster/core'
+import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
 import { ProductDisclosure, ProductErrorBanner, ProductPath, ProductToast, type ProductToastNotification } from '@dinkster/ui'
 import { AssetFileLocation } from '../AssetFileLocation.js'
@@ -24,7 +24,7 @@ import { useAppMessage } from '../locale.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
 import { committableAssetRef, isBrowserPreviewable } from './helpers.js'
 import { inspectAssetMetadata, METADATA_INSPECTION_UNSUPPORTED } from './metadata.js'
-import { assetEntryKindOf, assetItemOf, assetKindOf } from './collection-adapter.js'
+import { assetEntryKindOf, assetItemOf, assetKindOf, assetKindLabel } from './collection-adapter.js'
 import { AssetModifiedTime } from './presentation.js'
 
 const likelyModel = (item: AssetBrowserItem | undefined): boolean =>
@@ -45,7 +45,7 @@ function selectionItemOf(entry: CollectionEntry | undefined): AssetBrowserItem |
     ...(typeof ref['mediaType'] === 'string' ? { mediaType: ref['mediaType'] } : {}),
     ...(typeof ref['size'] === 'number' ? { size: ref['size'] } : {}),
     ...(digest !== undefined ? { digest } : {}),
-    source: { id: 'all-assets', label: 'All assets' },
+    source: { id: 'all-assets', label: t('assets.source.all') },
     ...(typeof ref['virtualPath'] === 'string' ? { virtualPath: ref['virtualPath'] } : {}),
     rawRef: entry.ref,
   }
@@ -54,7 +54,7 @@ function selectionItemOf(entry: CollectionEntry | undefined): AssetBrowserItem |
 const selectionDetailsOf = (entry: CollectionEntry | undefined): NonNullable<CollectionEntry['details']> =>
   (entry?.details ?? []).flatMap((fact) => {
     if (['Name', 'Kind', 'Size', 'Media type', 'Virtual path', 'Digest'].includes(fact.label)) return []
-    return [{ ...fact, label: fact.label === 'Source' ? 'Provider source' : fact.label }]
+    return [{ ...fact, label: fact.label === 'Source' ? t('assets.fact.providerSource') : fact.label }]
   })
 
 interface AssetDimensions {
@@ -82,7 +82,7 @@ function AssetFacts(props: {
             kind: message(`assets.fileType.${/^(image|video|audio|text)\//.exec(props.item.mediaType ?? '')?.[1] ?? 'file'}`),
           })}</dd>
         </>}>
-        <dt>{message('assets.fact.kind')}</dt><dd>{assetKindOf(props.item) ?? message('assets.value.unknown')}</dd>
+        <dt>{message('assets.fact.kind')}</dt><dd>{assetKindLabel(assetKindOf(props.item) ?? message('assets.value.unknown'))}</dd>
         <dt>{message('assets.fact.mediaType')}</dt><dd>{props.item.mediaType ?? message('assets.value.unknown')}</dd>
         <Show when={props.dimensions}>{(dimensions) => <><dt>{message('assets.fact.resolution')}</dt><dd>{message('assets.selection.dimensions', { width: dimensions().width, height: dimensions().height })}</dd></>}</Show>
         <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>

@@ -7,7 +7,7 @@
  */
 
 import { children, createEffect, createSignal, Match, onCleanup, Show, Switch, type JSX } from 'solid-js'
-import { formatByteSize, type CollectionEntry } from '@dinkster/core'
+import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
 import {
   createMediaPreviewStore,
   fetchAssetTextPreview,
@@ -180,7 +180,7 @@ export function assetFacts(entry: CollectionEntry, preview: AssetPreview | undef
   const family = assetFamilyOf(entry)
   const item = assetItemOf(entry)
   const size = item?.size !== undefined ? formatByteSize(item.size) : undefined
-  const pixels = preview?.width !== undefined && preview.height !== undefined ? `${preview.width} x ${preview.height}` : undefined
+  const pixels = preview?.width !== undefined && preview.height !== undefined ? t('assets.selection.dimensions', { width: String(preview.width), height: String(preview.height) }) : undefined
   const length = preview?.duration !== undefined ? formatAssetLength(preview.duration) : undefined
   const facts = family === 'image' ? [pixels]
     : family === 'video' ? [pixels, length]

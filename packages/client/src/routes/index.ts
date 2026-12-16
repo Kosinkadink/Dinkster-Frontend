@@ -1,10 +1,14 @@
 import type {
   EngineArea,
+  LocalUploadArea,
+  LocalUploadTransport,
   RouteMethods,
   RouteTransport,
   SupervisorArea,
 } from '../http-endpoint.js'
 import { MemoryRoutes } from './memory.js'
+import { AssetsRoutes } from './assets.js'
+import { LocalUploadProofRoutes } from './local-upload-proof.js'
 import { CatalogRoutes } from './catalog.js'
 import { StorageCleanupRoutes } from './storage-cleanup.js'
 import { RuntimeSettingsRoutes } from './runtime-settings.js'
@@ -26,6 +30,8 @@ import type { FetchLike } from '../connection-contract.js'
 import { fetchRequest, requestFetch } from '../request-failure.js'
 
 export {
+  AssetsRoutes,
+  LocalUploadProofRoutes,
   MemoryRoutes,
   CatalogRoutes,
   StorageCleanupRoutes,
@@ -47,6 +53,7 @@ export {
 
 /** One client per area of the engine's frontend-audience routes. */
 export interface EngineApi {
+  readonly assets: AssetsRoutes
   readonly catalog: CatalogRoutes
   readonly collab: CollabRoutes
   readonly execution: ExecutionRoutes
@@ -69,6 +76,7 @@ export function engineApi(
   models: () => ModelsContext,
 ): EngineApi {
   return {
+    assets: new AssetsRoutes(transport),
     catalog: new CatalogRoutes(transport),
     collab: new CollabRoutes(transport),
     execution: new ExecutionRoutes(transport),
@@ -82,6 +90,27 @@ export function engineApi(
     runtimeSettings: new RuntimeSettingsRoutes(transport),
     storageCleanup: new StorageCleanupRoutes(transport),
   } satisfies { readonly [A in EngineArea]: RouteMethods<A> }
+}
+
+/** The private proof always bypasses the engine proxy and signed-in fetch. */
+export function localUploadApi(port: number): {
+  readonly localUploadProof: LocalUploadProofRoutes
+} {
+  const transport = {
+    baseUrl: `http://127.0.0.1:${port}`,
+    listener: 'local-upload',
+    fetchFn: (url, init) =>
+      fetch(url, {
+        ...init,
+        credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
+        mode: 'cors',
+      }),
+  } satisfies LocalUploadTransport
+  return {
+    localUploadProof: new LocalUploadProofRoutes(transport),
+  } satisfies { readonly [A in LocalUploadArea]: RouteMethods<A> }
 }
 
 /** One client per area of the supervisor's frontend-audience routes. */
