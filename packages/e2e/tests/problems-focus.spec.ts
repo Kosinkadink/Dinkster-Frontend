@@ -169,7 +169,7 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
       },
       view: { graphs: {} },
     }, 'Diagnostic contexts')
-    app.reportProblems(app.activeTab()!.id, [
+    app.problems.report(app.activeTab()!.id, [
       { severity: 'warning', origin: 'runtime', code: 'runtime.rootPort', message: 'Root output warning',
         refs: [{ graphId: 'root', nodeId: 'target', portId: 'out', direction: 'output' }],
         anchor: { port: { node: 'target', port: 'out' } } },
@@ -256,7 +256,7 @@ test('Problems groups shared rule causes and edits their intended fields', async
       view: { graphs: {} },
     }, 'Repeated rule causes')
     await app.queue(app.activeTab()!)
-    app.reportProblems(app.activeTab()!.id, [
+    app.problems.report(app.activeTab()!.id, [
       { severity: 'warning', origin: 'runtime', code: 'runtime.root',
         message: 'Root notice', refs: [{ graphId: 'root', nodeId: 'target' }] },
       { severity: 'info', origin: 'runtime', code: 'runtime.info', message: 'Workflow information' },
@@ -324,7 +324,7 @@ test('Problems groups shared rule causes and edits their intended fields', async
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['inner']!.nodes['target']!.values['w'])).toBe(4)
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.reportProblems(app.activeTab()!.id, ['flag', 'curve'].map((valueKey) => ({
+    app.problems.report(app.activeTab()!.id, ['flag', 'curve'].map((valueKey) => ({
       severity: 'error' as const, origin: 'runtime' as const, code: 'runtime.field', message: `${valueKey} needs editing`,
       refs: [{ graphId: 'root', nodeId: 'target', valueKey }],
     })))
@@ -346,7 +346,7 @@ test('Problems groups shared rule causes and edits their intended fields', async
 test('a link-only problem selects and centers the anchored link', async ({ page }) => {
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.reportProblems(app.activeTab()!.id, [{
+    app.problems.report(app.activeTab()!.id, [{
       severity: 'error', origin: 'runtime', code: 'runtime.link',
       message: 'Target input: connected types do not match', anchor: { link: 'bad' },
     }])
@@ -378,7 +378,7 @@ test('Problems locale, text selection, Copy details, and canvas activation remai
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.reportProblems(app.activeTab()!.id, [
+    app.problems.report(app.activeTab()!.id, [
       {
         severity: 'error', origin: 'runtime', code: 'runtime.browserProof',
         message: 'A long selectable browser proof error message.',

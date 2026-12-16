@@ -1,5 +1,5 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack, type JSX } from "solid-js"
-import { classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from "@dinkster/client"
+import { classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag, type PreviewData } from "@dinkster/client"
 import { engineMountSettingsRead } from "./engine-reads.js"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, layoutNode, withPreviewRegion, type NodeLayout, projectNodeLayoutWidth, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
@@ -27,7 +27,7 @@ import { LookupDemand, lookupAnswersOf, rowListLookupOf } from "./lookup-demand.
 import { provideRowListLookups } from "./editors/InRowListEditor.js"
 import type { RowLookups } from "./WidgetEditorController.js"
 import { panelDockZone, setPanelOpen } from "./panel-location.js"
-import { actorColor, actorLabel, PresenceProjector, type PresenceChannel, type PresenceLinkDrag } from "./collab-presence.js"
+import { actorColor, actorLabel, PresenceProjector } from "./collab-presence.js"
 import { lastRunListCountChoices, lastRunListCounts, liveExactnessFor } from "./companion-display.js"
 import { drawnAnewInputs, RunStandingMemory, runStandingFor } from "./run-problem-standing.js"
 import { createGlslMirrorRunner } from "./mirror-glsl-runner.js"
@@ -3699,7 +3699,7 @@ export function CanvasHost(props: {
     createEffect(() => {
       extensionRevision();
       renderer.setCanvasLayers(props.app.canvasLayers.get(), (id, error) => {
-        props.app.reportProblems(`canvas-layer:${id}`, [
+        props.app.problems.report(`canvas-layer:${id}`, [
           diag(
             "error",
             "extension",
@@ -7943,7 +7943,7 @@ export function CanvasHost(props: {
           bp.descriptor.name,
           "packId" in bp ? bp.packId : undefined,
         );
-        if (failure) props.app.reportProblems(tab.id, [failure]);
+        if (failure) props.app.problems.report(tab.id, [failure]);
       } finally {
         unsubscribe();
         target.dispose();
@@ -15141,7 +15141,7 @@ export function CanvasHost(props: {
                     )
                   ) {
                     if (target.isCurrent()) reportGestureRefusal(diagnostics);
-                  } else props.app.reportProblems(tab.id, diagnostics);
+                  } else props.app.problems.report(tab.id, diagnostics);
                 },
               )
             ).ok,
@@ -15352,7 +15352,7 @@ export function CanvasHost(props: {
                 nodeTop: rect.top + viewport.y + node.y * viewport.scale,
                 nodeBottom: bottom,
               });
-            } else props.app.reportProblems(tab.id, diagnostics);
+            } else props.app.problems.report(tab.id, diagnostics);
           },
         );
       },

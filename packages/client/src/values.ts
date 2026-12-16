@@ -24,6 +24,7 @@
 import { parseAssetTypeId } from '@dinkster/core'
 import type { FetchLike } from './connection-contract.js'
 import { fetchRequest, RequestFailure, requestFetch, requestFailureReason } from './request-failure.js'
+import { ExecutionRoutes, type ExecutionValueQuery } from './routes/execution.js'
 import { parseResultAssetOffer, type ResultAssetOffer } from './result-asset-offer.js'
 
 // ---------------------------------------------------------------------------
@@ -251,7 +252,9 @@ const isAbort = (error: unknown, signal?: AbortSignal): boolean =>
 const transportRefusal = (error: unknown, signal?: AbortSignal): ValueRefusal =>
   isAbort(error, signal)
     ? aborted()
-    : localRefusal('http-error', requestFailureReason(error) ?? 'The engine did not answer.')
+    : error instanceof RequestFailure && error.status !== undefined
+      ? refusalOf(error.status, error.body)
+      : localRefusal('http-error', requestFailureReason(error) ?? 'The engine did not answer.')
 
 async function responseJson(
   response: Response,
@@ -367,9 +370,8 @@ interface PeekIdentity {
 }
 
 export class DinksterValuesClient {
-  private readonly baseUrl: string
   private readonly clientId: string
-  private readonly fetchFn: FetchLike
+  private readonly execution: ExecutionRoutes
   private readonly lifetime: AbortSignal | undefined
   /** Normalized selectors plus ETag (or advertised/legacy fallback) -> bytes. */
   private readonly renditionCache = new Map<string, CachedRendition>()
@@ -384,21 +386,20 @@ export class DinksterValuesClient {
   private peekEpoch = 0
 
   constructor(opts: { baseUrl: string; clientId: string; fetchFn?: FetchLike; lifetime?: AbortSignal }) {
-    this.baseUrl = opts.baseUrl
     this.clientId = opts.clientId
-    this.fetchFn = opts.fetchFn === undefined ? fetchRequest : requestFetch(opts.fetchFn)
+    this.execution = new ExecutionRoutes({ baseUrl: opts.baseUrl,
+      fetchFn: opts.fetchFn === undefined ? fetchRequest : requestFetch(opts.fetchFn) })
     this.lifetime = opts.lifetime
   }
 
-  private url(query: ValueQuery, rendition?: string, options?: NormalizedRenditionOptions): string {
-    const params = new URLSearchParams({
+  private query(query: ValueQuery, rendition?: string, options?: NormalizedRenditionOptions): ExecutionValueQuery {
+    return {
       clientId: this.clientId,
       jobId: query.jobId,
       nodeId: query.nodeId,
       outputId: query.outputId,
-    })
-    DinksterValuesClient.selectorParams(query, rendition, options).forEach((value, key) => params.set(key, value))
-    return `${this.baseUrl}/api/values?${params.toString()}`
+      ...Object.fromEntries(DinksterValuesClient.selectorParams(query, rendition, options)),
+    }
   }
 
   private static renditionOptions(options: RenditionOptions): NormalizedRenditionOptions | ValueRefusal {
@@ -495,12 +496,13 @@ export class DinksterValuesClient {
     if (options.signal?.aborted === true) return aborted()
     const bad = DinksterValuesClient.badElement(query)
     if (bad) return bad
-    const queryUrl = this.url(query)
+    const params = this.query(query)
+    const queryUrl = this.execution.valueUrl(params)
     const sequence = ++this.peekSequence
     const peekEpoch = this.peekEpoch
     let res: Response
     try {
-      res = await this.fetchFn(queryUrl, { cache: 'no-store', ...(options.signal === undefined ? {} : { signal: options.signal }) })
+      res = await this.execution.value(params, { cache: 'no-store', ...(options.signal === undefined ? {} : { signal: options.signal }) })
     } catch (error) {
       return transportRefusal(error, options.signal)
     }
@@ -560,7 +562,7 @@ export class DinksterValuesClient {
   async read<T>(query: ValueQuery, descriptor: ValueDescriptor, consume: () => Promise<T>): Promise<T> {
     this.lifetime?.throwIfAborted()
     const reader = this.descriptorReaders.get(descriptor)
-    if (reader?.queryUrl !== this.url(query)) throw new Error('Read requires its value descriptor')
+    if (reader?.queryUrl !== this.execution.valueUrl(this.query(query))) throw new Error('Read requires its value descriptor')
     const value = await consume()
     this.lifetime?.throwIfAborted()
     return value
@@ -582,7 +584,7 @@ export class DinksterValuesClient {
     if (bad) return bad
     const normalized = DinksterValuesClient.renditionOptions(options)
     if ('available' in normalized) return normalized
-    const queryUrl = this.url(query)
+    const queryUrl = this.execution.valueUrl(this.query(query))
     const captured = options.descriptor === undefined ? undefined : this.descriptorReaders.get(options.descriptor)
     const announcement = captured?.queryUrl === queryUrl ? captured.identity : this.peekIdentity.get(queryUrl)
     const announcedIdentity = announcement?.identity
@@ -591,7 +593,8 @@ export class DinksterValuesClient {
       : announcement?.cacheKeys.get(kind)
     const selector = advertisedCacheKey ?? kind
     const peekEpoch = this.peekEpoch
-    const url = this.url(query, selector, normalized)
+    const params = this.query(query, selector, normalized)
+    const url = this.execution.valueUrl(params)
     const requestKey = JSON.stringify([url, announcedIdentity, options.rendererVersion, peekEpoch])
     const cachedKey = this.urlCacheKey.get(requestKey)
     if (cachedKey !== undefined) {
@@ -604,7 +607,7 @@ export class DinksterValuesClient {
     }
     let res: Response
     try {
-      res = await this.fetchFn(url, normalized.signal === undefined ? undefined : { signal: normalized.signal })
+      res = await this.execution.value(params, normalized.signal === undefined ? {} : { signal: normalized.signal })
     } catch (error) {
       return transportRefusal(error, normalized.signal)
     }

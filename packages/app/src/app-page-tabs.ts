@@ -7,6 +7,7 @@ import {
 } from '@dinkster/core'
 import type { Tab } from './app-state.js'
 import type { EditorSplitStore } from './editor-split-store.js'
+import type { ProblemsStore } from './problems.js'
 import {
   focusGroup,
   focusedGroup,
@@ -23,8 +24,7 @@ export function createAppPageTabs(state: {
   readonly tabs: Signal<readonly Tab[]>
   readonly activeTabId: Signal<string>
   readonly editorSplits: EditorSplitStore
-  reportProblems(owner: symbol, diags: readonly Diagnostic[]): void
-  clearProblems(owner: symbol): void
+  readonly problems: Pick<ProblemsStore, 'report' | 'clear'>
 }) {
   const recordProblems = Symbol('document-tab-record')
   const tabs = createSignal<readonly AppTab[]>(state.tabs.get())
@@ -81,9 +81,9 @@ export function createAppPageTabs(state: {
     activeId: () => state.activeTabId.get(),
     setActiveId: (id) => state.activeTabId.set(id),
     reportUnrecorded: (titles) => {
-      if (titles.length === 0) state.clearProblems(recordProblems)
+      if (titles.length === 0) state.problems.clear(recordProblems)
       else
-        state.reportProblems(recordProblems, [
+        state.problems.report(recordProblems, [
           diag(
             'warning',
             'command',

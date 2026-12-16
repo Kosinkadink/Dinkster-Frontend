@@ -101,7 +101,7 @@ test('Problems groups run errors and draws whole messages without codes', async 
       } },
       view: { graphs: { g0: { nodes: { sampler: { position: { x: 100, y: 80 } } } } } },
     }, 'Problems')
-    app.reportProblems(app.activeTab()!.id, [
+    app.problems.report(app.activeTab()!.id, [
       { severity: 'warning', origin: 'collab', code: 'collab.disconnected', message: 'Shared session: connection lost' },
       { severity: 'info', origin: 'import', code: 'import.fixture', message: 'Sampler: saved seed format is upgraded' },
       { severity: 'warning', origin: 'compile', code: 'compile.input.missing', message: 'Sampler model: required input has no connection' },

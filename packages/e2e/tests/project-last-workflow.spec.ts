@@ -832,7 +832,7 @@ for (const scenario of [
           "click",
           () =>
             setTimeout(() => {
-              window.__dinksterTest!.app.reportProblems("dismiss-refresh", [
+              window.__dinksterTest!.app.problems.report("dismiss-refresh", [
                 {
                   severity: "info",
                   origin: "runtime",

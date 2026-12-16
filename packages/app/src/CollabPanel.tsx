@@ -45,11 +45,34 @@ const nextTask = (): Promise<void> =>
 const settingValueLabel = (value: unknown): string =>
   typeof value === "boolean" ? (value ? "on" : "off") : String(value ?? "");
 
+/** The actor's color comes from its id, so it reaches CSS as a custom property. */
+function ActorSwatch(props: { readonly actorId: string }) {
+  return (
+    <span
+      class="collab-swatch"
+      ref={(element) =>
+        createEffect(() =>
+          element.style.setProperty(
+            "--collab-actor-color",
+            actorColor(props.actorId),
+          ),
+        )
+      }
+    />
+  );
+}
+
 export function CollabPanel(props: {
   app: AppState;
   requestClose: () => void;
 }) {
   const message = useAppMessage();
+  const agentOrigin = (owner?: string, harness?: string): string =>
+    owner === undefined
+      ? message("collab.agentHarness", { harness: harness ?? "" })
+      : harness === undefined
+        ? message("collab.agentOwner", { owner })
+        : message("collab.agentOwnerHarness", { owner, harness });
   const actionFailure = createActionFailure();
   const [closedEndError, setClosedEndError] = createSignal<string>();
   let endConfirmation!: HTMLDivElement;
@@ -495,7 +518,7 @@ export function CollabPanel(props: {
                       tone="info"
                       testId="collab-backend-unavailable"
                     >
-                      Connect a Dinkster backend to host collaboration sessions.
+                      {message("collab.noBackend.host")}
                     </ProductNotice>
                   </Show>
                 </article>
@@ -626,17 +649,10 @@ export function CollabPanel(props: {
                             class="collab-participants"
                             data-testid="collab-participants"
                             tabindex="0"
-                            aria-label="Participants in this collaboration session"
+                            aria-label={message("collab.participants")}
                           >
                             <li>
-                              <span
-                                class="collab-swatch"
-                                style={{
-                                  background: actorColor(
-                                    props.app.collabActorId,
-                                  ),
-                                }}
-                              />
+                              <ActorSwatch actorId={props.app.collabActorId} />
                               <span>
                                 {actorLabel(
                                   props.app.collabActorId,
@@ -654,12 +670,7 @@ export function CollabPanel(props: {
                                   data-testid="collab-participant"
                                   data-actor-id={remote.actorId}
                                 >
-                                  <span
-                                    class="collab-swatch"
-                                    style={{
-                                      background: actorColor(remote.actorId),
-                                    }}
-                                  />
+                                  <ActorSwatch actorId={remote.actorId} />
                                   <span class="collab-participant-identity">
                                     <span>
                                       {actorLabel(
@@ -705,19 +716,19 @@ export function CollabPanel(props: {
                                       }
                                     >
                                       <small>
-                                        {remote.identity?.owner !== undefined
-                                          ? `run by ${remote.identity.owner}`
-                                          : ""}
-                                        {remote.identity?.harness !== undefined
-                                          ? `${remote.identity.owner !== undefined ? " " : ""}(${remote.identity.harness})`
-                                          : ""}
+                                        {agentOrigin(
+                                          remote.identity?.owner,
+                                          remote.identity?.harness,
+                                        )}
                                       </small>
                                     </Show>
                                   </span>
                                   <Show
                                     when={remote.identity?.kind === "agent"}
                                   >
-                                    <span class="collab-agent">agent</span>
+                                    <span class="collab-agent">
+                                      {message("runs.agent")}
+                                    </span>
                                   </Show>
                                 </li>
                               )}
@@ -858,7 +869,7 @@ export function CollabPanel(props: {
                                     </span>
                                     <Show when={definition() === undefined}>
                                       <p class="collab-proposal-error">
-                                        Not available in this client
+                                        {message("collab.proposal.unavailable")}
                                       </p>
                                     </Show>
                                     <Show
@@ -867,7 +878,7 @@ export function CollabPanel(props: {
                                       }
                                     >
                                       <p class="collab-proposal-error">
-                                        Invalid value
+                                        {message("widgetSummary.invalid")}
                                       </p>
                                     </Show>
                                     <Show when={proposal.note !== undefined}>
@@ -885,7 +896,7 @@ export function CollabPanel(props: {
                                           )
                                         }
                                       >
-                                        Dismiss
+                                        {message("problemBox.dismiss")}
                                       </SharedButton>
                                       <SharedButton
                                         intent="add"
@@ -906,7 +917,9 @@ export function CollabPanel(props: {
                                           );
                                         }}
                                       >
-                                        {applied() ? "Applied" : "Apply"}
+                                        {applied()
+                                          ? message("collab.proposal.applied")
+                                          : message("common.apply")}
                                       </SharedButton>
                                     </div>
                                   </li>
@@ -926,7 +939,7 @@ export function CollabPanel(props: {
           <Show when={closedEndError()}>
             {(reason) => (
               <ProductNotice tone="error" testId="collab-end-error">
-                End failed: {reason()}
+                {message("collab.end.failed", { reason: reason() })}
               </ProductNotice>
             )}
           </Show>
@@ -964,8 +977,8 @@ export function CollabPanel(props: {
               <Show when={backend() === undefined}>
                 <ProductEmptyState
                   testId="collab-no-backend"
-                  title="No collaboration backend"
-                  hint="Connect a Dinkster backend to discover and host shared sessions."
+                  title={message("collab.noBackend.title")}
+                  hint={message("collab.noBackend.discover")}
                 />
               </Show>
               <Show when={backend() !== undefined}>

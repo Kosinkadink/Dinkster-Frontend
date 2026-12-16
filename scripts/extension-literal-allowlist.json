@@ -11,7 +11,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/app-state.ts",
-      "line": 8559,
+      "line": 8557,
       "column": 15,
       "symbol": "widgetType:BOOLEAN",
       "issue": 122
@@ -19,7 +19,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/app-state.ts",
-      "line": 9013,
+      "line": 9038,
       "column": 7,
       "symbol": "widgetType:STRING",
       "issue": 122

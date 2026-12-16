@@ -1815,7 +1815,7 @@ export function StorageFolders(props: {
                   </Show>
                 }
               >
-                {(current) => readingLabel(current())}
+                {(current) => <>{readingLabel(current())}</>}
               </Show>
             }
             {...disclosure()}
@@ -1826,7 +1826,9 @@ export function StorageFolders(props: {
               mount?.state === "failed" ||
               mount?.saveError ? (
                 <>
-                  <Show when={progress()}>{(current) => scan(current())}</Show>
+                  <Show when={progress()}>
+                    {(current) => <>{scan(current())}</>}
+                  </Show>
                   <Show
                     when={location.readError !== undefined}
                     fallback={
@@ -2095,15 +2097,21 @@ export function StorageFolders(props: {
     color: () => string | undefined,
     used: boolean,
   ) => {
-    const hasLocation = createMemo(() => lookup()?.location !== undefined);
+    // Every read returns new place objects, about once a second while a folder
+    // is being read. Rebuilding an unchanged row would close its open menu.
+    const current = createMemo(lookup, undefined, {
+      equals: (previous, next) =>
+        JSON.stringify(previous) === JSON.stringify(next),
+    });
+    const hasLocation = createMemo(() => current()?.location !== undefined);
     return (
-      <Show when={lookup()}>
+      <Show when={current()}>
         <Show
           when={hasLocation()}
-          fallback={folderRow(() => lookup()!.mount!, used, color)}
+          fallback={folderRow(() => current()!.mount!, used, color)}
         >
           {(() => {
-            const place = lookup()!;
+            const place = current()!;
             return modelRow(place.location!, place.mount, color(), used);
           })()}
         </Show>
