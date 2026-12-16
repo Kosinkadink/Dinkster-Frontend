@@ -1,7 +1,7 @@
 {
   "ceilings": {
     "nodeIdLiteral": 0,
-    "widgetTypeComparison": 39
+    "widgetTypeComparison": 28
   },
   "slack": {
     "nodeIdLiteral": 0,
@@ -10,32 +10,8 @@
   "sites": [
     {
       "kind": "widgetTypeComparison",
-      "path": "packages/app/src/app-state-navigation.ts",
-      "line": 195,
-      "column": 11,
-      "symbol": "widgetType:COMBO",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/app-state-navigation.ts",
-      "line": 276,
-      "column": 7,
-      "symbol": "widgetType:COMBO",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/app-state-navigation.ts",
-      "line": 423,
-      "column": 9,
-      "symbol": "widgetType:COMBO",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
       "path": "packages/app/src/app-state.ts",
-      "line": 8559,
+      "line": 8557,
       "column": 15,
       "symbol": "widgetType:BOOLEAN",
       "issue": 122
@@ -43,7 +19,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/app-state.ts",
-      "line": 9040,
+      "line": 9038,
       "column": 7,
       "symbol": "widgetType:STRING",
       "issue": 122
@@ -79,14 +55,6 @@
       "column": 18,
       "symbol": "widgetType:COLOR",
       "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/AppView.tsx",
-      "line": 416,
-      "column": 18,
-      "symbol": "widgetType:MULTI_COMBO",
-      "issue": 1740
     },
     {
       "kind": "widgetTypeComparison",
@@ -130,35 +98,11 @@
     },
     {
       "kind": "widgetTypeComparison",
-      "path": "packages/app/src/pack-locales.ts",
-      "line": 190,
-      "column": 32,
-      "symbol": "widgetType:COMBO",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/pack-locales.ts",
-      "line": 190,
-      "column": 65,
-      "symbol": "widgetType:MULTI_COMBO",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
       "path": "packages/app/src/regions-edit.ts",
       "line": 38,
       "column": 37,
       "symbol": "widgetType:REGIONS",
       "issue": 2134
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/widget-commit.ts",
-      "line": 231,
-      "column": 7,
-      "symbol": "widgetType:MULTI_COMBO",
-      "issue": 122
     },
     {
       "kind": "widgetTypeComparison",
@@ -258,14 +202,6 @@
     },
     {
       "kind": "widgetTypeComparison",
-      "path": "packages/core/src/mirror/glsl.ts",
-      "line": 77,
-      "column": 26,
-      "symbol": "widgetType:COMBO",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/model.ts",
       "line": 412,
       "column": 7,
@@ -278,30 +214,6 @@
       "line": 429,
       "column": 7,
       "symbol": "widgetType:STRING",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/core/src/schema/model.ts",
-      "line": 1492,
-      "column": 3,
-      "symbol": "widgetType:COMBO",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/core/src/schema/numeric-step.ts",
-      "line": 362,
-      "column": 7,
-      "symbol": "widgetType:COMBO",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/core/src/schema/numeric-step.ts",
-      "line": 365,
-      "column": 7,
-      "symbol": "widgetType:MULTI_COMBO",
       "issue": 122
     },
     {

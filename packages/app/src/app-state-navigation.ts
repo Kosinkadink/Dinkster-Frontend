@@ -191,7 +191,8 @@ export function comboRefreshAdvancementPlan(
       for (const input of inputsOf(schema)) {
         const widget = input.widget;
         if (
-          widget?.widgetType !== "COMBO" ||
+          widget === undefined ||
+          widgetValueOf(widget) !== "choice" ||
           widget.controller !== "after_refresh" ||
           widget.remote?.route !== route
         )
@@ -272,7 +273,8 @@ export function comboRefreshAdvancement(
         : inputsOf(schema).find((item) => item.id === step.inputId);
     const widget = input?.widget;
     if (
-      widget?.widgetType !== "COMBO" ||
+      widget === undefined ||
+      widgetValueOf(widget) !== "choice" ||
       widget.controller !== "after_refresh" ||
       widget.remote?.route !== plan.route
     )
@@ -419,7 +421,7 @@ export function controllerAdvancementPlan(
     );
     if (state.current === undefined || state.mode === "fixed") continue;
     let value: Json;
-    if (input.widget.widgetType === "COMBO") {
+    if (widgetValueOf(input.widget) === "choice") {
       const options = input.widget.options["options"];
       if (
         !Array.isArray(options) ||
