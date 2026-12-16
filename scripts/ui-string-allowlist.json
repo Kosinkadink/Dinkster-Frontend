@@ -1,6 +1,6 @@
 {
   "packages/app/src/app-state-workspace-events.ts": 1,
-  "packages/app/src/app-state.ts": 2,
+  "packages/app/src/app-state.ts": 1,
   "packages/app/src/App.tsx": 5,
   "packages/app/src/AppPreviewSurface.tsx": 4,
   "packages/app/src/AppView.tsx": 7,
