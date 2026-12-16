@@ -2,7 +2,7 @@ import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
-import { connectSharedSession, coreCommandRegistry, messagePlainText, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
+import { connectSharedSession, coreCommandRegistry, messagePlainText, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject, builtInWidgetLooks } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
 import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
@@ -489,7 +489,7 @@ describe('native open-time replacement', () => {
     }
     const scene = buildScene({ document: tab.store.doc, graphId: 'g0', resolve: backend.registry.get()!.resolve,
       tokens: defaultTokens, measure: (text) => text.length * 8,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
     const helper = scene.nodes.find((node) => node.id === 'n2:helper')!
     for (const node of scene.nodes.filter((node) => node !== helper)) {
       expect(helper.x >= node.x + node.layout.width || helper.x + helper.layout.width <= node.x ||

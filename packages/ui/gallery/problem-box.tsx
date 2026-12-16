@@ -13,8 +13,7 @@ import {
   PROBLEM_WARNING_BADGE,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import {
   createWidgetRegistry,
@@ -251,11 +250,7 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
       measureContext.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
       return measureContext.measureText(text).width
     }
-    const widgetMeasure: WidgetMeasure = (spec) => {
-      const kind = registry.kind(spec.widgetType)
-      const view = registry.viewsFor(spec.widgetType).find((candidate) => candidate.id === kind?.defaultView(spec))
-      return view ? viewMeasure(view, spec) : undefined
-    }
+    const widgetMeasure = registryWidgetMeasure(registry)
     return problemBoxGallery(tokens, measure, widgetMeasure)
   }
   const ids = cardsFor(defaultTokens).map((card) => card.id)

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildScene, defaultTokens, CONVERSION_REVIEW_BADGE, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, occurrenceWalker, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, occurrenceWalker, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument, builtInWidgetLooks } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { ExecutionStore } from '@dinkster/client'
 import { DinksterNormalizer, asPromptId } from '@dinkster/core'
@@ -204,7 +204,7 @@ describe('represented output previews', () => {
       const previews = (document = store.doc) => {
         const resolve = documentResolver(document, resolveAssets)
         const built = buildScene({ document, graphId: 'root', resolve, tokens: defaultTokens,
-          measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.asset', rows: 1 }) })
+          measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.asset', rows: 1 }), { representations: builtInWidgetLooks }) })
         return ['first', 'second'].map((id) => representedPreviewAssetForNode(built.nodes.find((node) => node.id === id)!,
           resolve(document.graphs.root!.nodes[id]!.type)!, previewRegistry.previewRendererFor))
       }
@@ -2735,7 +2735,7 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     const document = boundarySample(1)
     const original: WorkflowScenes = [{ path: [], scene: buildScene({ document, graphId: document.root,
       resolve: documentResolver(document, resolveBoundarySample), tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => undefined }) }]
+      measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => undefined, { representations: builtInWidgetLooks }) }) }]
     const input = { document, schemas: new Map<string, NodeSchema>() }
     const posted: { id: number }[] = []
     class FakeWorker {

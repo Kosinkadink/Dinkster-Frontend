@@ -18,6 +18,8 @@ import {
   parseDinksterSchema,
   type NodeSchema,
   type WorkflowDocument,
+  builtInWidgetLooks,
+  type WidgetSpec,
 } from '@dinkster/core'
 import { historicalSchemas as schemas } from './historical-schemas.js'
 import {
@@ -33,8 +35,8 @@ const coreRoot = join(dirname(fileURLToPath(import.meta.url)), '../../core')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(coreRoot, rel), 'utf8'))
 
 const measure: TextMeasurer = (text) => text.length * 6
-const widgetMeasure: WidgetMeasure = (spec) =>
-  spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
+const widgetMeasure: WidgetMeasure = Object.assign((spec: WidgetSpec) =>
+  spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }, { representations: builtInWidgetLooks })
 
 function linkPoint(x1: number, y1: number, x2: number, y2: number, t: number): { x: number; y: number } {
   const dx = linkControlOffset(x1, x2)

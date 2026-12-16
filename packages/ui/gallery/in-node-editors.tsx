@@ -13,8 +13,7 @@ import {
   type Scene,
   type SceneNode,
   type TextMeasurer,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import { createWidgetRegistry, curveEditorInterpolations, curveInterpolator, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import {
@@ -516,22 +515,19 @@ export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; t
         measureContext.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
         return measureContext.measureText(text).width
       }
-      const widgetMeasure: WidgetMeasure = (spec) => {
-        const kind = props.registry.kind(spec.widgetType)
-        const view = props.registry.viewsFor(spec.widgetType).find((view) => view.id === kind?.defaultView(spec))
-        if (!view) return undefined
+      const widgetMeasure = registryWidgetMeasure(props.registry, (measured) => {
         // On a backend that cannot take uploads the recorder is its one sentence.
-        const noBackend = view.id === 'core.audioRecord' &&
+        const noBackend = measured.viewId === 'core.audioRecord' &&
           Object.values(example.states ?? {}).some((state) => state['status'] === 'noBackend')
         const space = (example.width ?? GALLERY_NODE_WIDTH) - tokens.rowGeometry.fieldInsetX * 2 - canvasPaintTokens.node.editorSpace.pad * 2
         // The shape picture shows the picked point's x and y for a polygon, the frame ruler over time, else no rows.
-        const shape = view.id === 'core.shape' ? example.states?.['picture'] : undefined
+        const shape = measured.viewId === 'core.shape' ? example.states?.['picture'] : undefined
         const shapeRows = shape === undefined ? undefined
           : (shape['shape'] === 'polygon' && shape['wired'] !== true) || shape['shape'] === 'points' ? 2 : num(shape, 'frames') !== undefined ? 1 : 0
-        return { ...viewMeasure(view, spec),
-          ...(view.id === 'core.regions' ? { editorControls: heights['picture'] ?? 0 }
+        return { ...measured,
+          ...(measured.viewId === 'core.regions' ? { editorControls: heights['picture'] ?? 0 }
             : noBackend ? { editorControls: noBackendHeight(space) } : shapeRows !== undefined ? { editorControls: shapeRows * tokens.rowHeight } : {}) }
-      }
+      })
       const built = createInNodeEditorScene(tokens, measure, widgetMeasure, example, { x: MARGIN, y: MARGIN })
       const node = boxOf(built, example)!
       canvas.style.width = `${node.layout.width + MARGIN * 2}px`

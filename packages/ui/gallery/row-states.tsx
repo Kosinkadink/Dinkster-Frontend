@@ -11,8 +11,7 @@ import {
   sceneVisualBounds,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import type { WidgetRegistry } from '@dinkster/core'
 import {
@@ -62,14 +61,7 @@ function measurers(tokens: DesignTokens, registry: WidgetRegistry) {
     context.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
     return context.measureText(text).width
   }
-  const widgetMeasure: WidgetMeasure = (spec) => {
-    const kind = registry.kind(spec.widgetType)
-    const view = registry
-      .viewsFor(spec.widgetType)
-      .find((candidate) => candidate.id === kind?.defaultView(spec))
-    return view ? viewMeasure(view, spec) : undefined
-  }
-  widgetMeasure.representations = (spec) => registry.kind(spec.widgetType)?.representations?.(spec)
+  const widgetMeasure = registryWidgetMeasure(registry)
   return { measure, widgetMeasure }
 }
 

@@ -10,8 +10,7 @@ import {
   defaultTokens,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import { assetRowThumbnails, createPreviewLoader } from '../../app/src/node-previews.js'
 import pictureUrl from '../../e2e/fixtures/media-overlay/with_metadata.png?url'
@@ -118,11 +117,7 @@ function FilePreviewCard(props: { example: FileExample; theme: 'dark' | 'light';
       context.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
       return context.measureText(text).width
     }
-    const widgetMeasure: WidgetMeasure = (spec) => {
-      const kind = registry.kind(spec.widgetType)
-      const view = registry.viewsFor(spec.widgetType).find((view) => view.id === kind?.defaultView(spec))
-      return view ? viewMeasure(view, spec) : undefined
-    }
+    const widgetMeasure = registryWidgetMeasure(registry)
     const scene = buildScene({ document: loaded.document, graphId: 'gallery', tokens, measure, widgetMeasure,
       ...(copying ? { fieldStatus: { files: { files:
         tokens.rowHeight * 2 + canvasPaintTokens.node.editorSpace.pad * 2 } } } : {}),

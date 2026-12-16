@@ -31,7 +31,7 @@ import {
   type Scene,
   type TextMeasurer,
   type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import {
   createWidgetRegistry,
@@ -448,17 +448,7 @@ export function RowEditingExample(props: {
           measureContext.font = `${role === 'title' || role === 'renamedTitle' ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${role === 'title' || role === 'renamedTitle' ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
           return measureContext.measureText(text).width
         }
-        const widgetMeasure: WidgetMeasure = (spec) => {
-          const kind = props.registry.kind(spec.widgetType)
-          const view = props.registry
-            .viewsFor(spec.widgetType)
-            .find((view) => view.id === kind?.defaultView(spec))
-          return view
-            ? viewMeasure(view, spec)
-            : undefined
-        }
-        widgetMeasure.representations = (spec) =>
-          props.registry.kind(spec.widgetType)?.representations?.(spec)
+        const widgetMeasure = registryWidgetMeasure(props.registry)
         const width = example.nodeWidth ?? NODE_WIDTH
         const built =
           example.build !== undefined

@@ -15,8 +15,7 @@ import {
   createRegistryPainter,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import {
   createWidgetRegistry,
@@ -374,15 +373,7 @@ function NodeCanvas(props: {
         measureContext.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
         return measureContext.measureText(text).width
       }
-      const widgetMeasure: WidgetMeasure = (spec) => {
-        const kind = props.registry.kind(spec.widgetType)
-        const view = props.registry
-          .viewsFor(spec.widgetType)
-          .find((view) => view.id === kind?.defaultView(spec))
-        return view
-          ? viewMeasure(view, spec)
-          : undefined
-      }
+      const widgetMeasure = registryWidgetMeasure(props.registry)
       const fixture = createNodeLookFixture(
         'sample',
         tokens,

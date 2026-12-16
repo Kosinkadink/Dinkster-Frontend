@@ -104,7 +104,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
   })
   const widgetMeasure: WidgetMeasure = (spec) => ask('widgetMeasure', [spec]) as ReturnType<WidgetMeasure>
-  widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<NonNullable<WidgetMeasure['representations']>>
+  widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<WidgetMeasure['representations']>
   widgetMeasure.unavailable = (spec) => ask('unavailable', [spec]) as boolean
   const sceneInput = (document: WorkflowDocument, graphId: string): BuildSceneInput => {
     const path = input.graphId === graphId ? input.path : []

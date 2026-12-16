@@ -1,4 +1,4 @@
-import { isNumberWidget, type WidgetSpec } from '@dinkster/core'
+import { isNumberWidget, type WidgetSpec, builtInWidgetLooks } from '@dinkster/core'
 import { viewMeasure, type ViewMeasure, type WidgetMeasure } from '../src/layout.js'
 import { floatNumberView, numberView } from '../../widgets/src/kinds.js'
 
@@ -17,5 +17,5 @@ export const numberRow = (spec: WidgetSpec): ViewMeasure & { readonly spec: Widg
  * other spec `other`, a plain stub the host draws by its view id.
  */
 export function measureNumbers(other: ViewMeasure = { viewId: 'core.number', rows: 1 }): WidgetMeasure {
-  return (spec) => isNumberWidget(spec) ? numberMeasure(spec) : other
+  return Object.assign((spec: WidgetSpec) => isNumberWidget(spec) ? numberMeasure(spec) : other, { representations: builtInWidgetLooks })
 }

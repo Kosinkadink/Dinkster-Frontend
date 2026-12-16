@@ -4,8 +4,8 @@
  * get dedicated rows, auto-size is a pure function of the row stack.
  */
 import { describe, expect, it } from 'vitest'
-import type { ButtonSpec, InputSpec, NodeData, NodeSchema, NoteSpec, OutputSpec } from '@dinkster/core'
-import { asNodeId, elaborateInterface, EMPTY_CONNECTIVITY, registerCatalog } from '@dinkster/core'
+import type { ButtonSpec, InputSpec, NodeData, NodeSchema, NoteSpec, OutputSpec, WidgetSpec } from '@dinkster/core'
+import { asNodeId, elaborateInterface, EMPTY_CONNECTIVITY, registerCatalog, builtInWidgetLooks } from '@dinkster/core'
 import { connectedPortKey, layoutNode, rowSideEdges, TITLE_START, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, withCompactPreviewRegion, withPreviewRegion, withTextOutputRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import english from '../../app/src/locales/en.json'
@@ -13,10 +13,10 @@ import english from '../../app/src/locales/en.json'
 registerCatalog('en', english)
 
 const measure: TextMeasurer = (text) => text.length * 6
-const widgetMeasure: WidgetMeasure = (spec) =>
+const widgetMeasure: WidgetMeasure = Object.assign((spec: WidgetSpec) =>
   spec.options['multiline'] === true
     ? { viewId: 'core.text', rows: 2 }
-    : { viewId: spec.widgetType === 'STRING' ? 'core.line' : 'core.number', rows: 1 }
+    : { viewId: spec.widgetType === 'STRING' ? 'core.line' : 'core.number', rows: 1 }, { representations: builtInWidgetLooks })
 
 const input = (id: string, over: Partial<InputSpec> = {}): InputSpec => ({
   kind: 'input',
@@ -95,7 +95,7 @@ describe('pairing', () => {
       schemaOf([{ kind: 'row', rows: fields }]),
       schemaOf([{ kind: 'row', rows: [fields[0]!, { kind: 'button', id: 'run', label: 'Run', icon: 'play', steps: [] }, fields[1]!] }]),
     ]
-    const wm: WidgetMeasure = (spec) => spec.widgetType === 'CURVE' ? { viewId: 'core.curve', rows: 2 } : widgetMeasure(spec)
+    const wm: WidgetMeasure = Object.assign((spec: WidgetSpec) => spec.widgetType === 'CURVE' ? { viewId: 'core.curve', rows: 2 } : widgetMeasure(spec), { representations: builtInWidgetLooks })
     for (const schema of schemas) {
       for (const folded of [true, false]) {
         const options = { editorUnfolded: { 'curves.1.curve': true }, lineFolds: { short: folded } }
@@ -870,7 +870,7 @@ describe('sizing', () => {
     for (const [rows, expected] of [[Number.NaN, 1], [0, 1], [-3, 1], [2.5, 2]] as const) {
       const layout = layoutNode(
         schemaOf([widget('w')]), nodeData, defaultTokens, measure,
-        () => ({ viewId: 'test', rows }),
+        Object.assign(() => ({ viewId: 'test', rows }), { representations: builtInWidgetLooks }),
       )
       expect(layout.rows[0]).toMatchObject({ kind: 'widget', height: expected * defaultTokens.rowHeight })
     }
@@ -1870,10 +1870,10 @@ describe('secret rows', () => {
 })
 
 describe('editors shown in the node', () => {
-  const editorMeasure: WidgetMeasure = (spec) =>
+  const editorMeasure: WidgetMeasure = Object.assign((spec: WidgetSpec) =>
     spec.widgetType === 'WEBCAM' ? { viewId: 'core.webcam', rows: 1 }
       : spec.widgetType === 'AUDIO_RECORD' ? { viewId: 'core.audioRecord', rows: 1 }
-        : widgetMeasure(spec)
+        : widgetMeasure(spec), { representations: builtInWidgetLooks })
   const editor = (id: string, widgetType: string, options: Record<string, unknown> = {}) =>
     input(id, { type: { kind: 'concrete', name: widgetType }, widget: { widgetType, options } })
   const body = [editor('frame', 'WEBCAM'), editor('clip', 'AUDIO_RECORD', { unfolded: true }), widget('width'), widget('height')]
@@ -1931,7 +1931,7 @@ describe('editors shown in the node', () => {
   })
 
   describe("a curve's histogram", () => {
-    const curveMeasure: WidgetMeasure = (spec) => spec.widgetType === 'CURVE' ? { viewId: 'core.curve', rows: 2 } : widgetMeasure(spec)
+    const curveMeasure: WidgetMeasure = Object.assign((spec: WidgetSpec) => spec.widgetType === 'CURVE' ? { viewId: 'core.curve', rows: 2 } : widgetMeasure(spec), { representations: builtInWidgetLooks })
     const histogram = (id: string) => input(id, { type: { kind: 'concrete', name: 'HISTOGRAM' }, optional: true })
     const tied = schemaOf([editor('curve', 'CURVE', { unfolded: true, histogram: 'bins' }), histogram('bins'), histogram('gamma')])
     const lay = (schema: NodeSchema, connected: string[], over: Parameters<typeof layoutNode>[5] = {}, node = nodeData) =>

@@ -28,7 +28,7 @@ import {
   type Scene,
   type TextMeasurer,
   type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import {
   createWidgetRegistry,
@@ -647,11 +647,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
         context.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
         return context.measureText(text).width
       }
-      const widgetMeasure: WidgetMeasure = (spec) => {
-        const kind = props.registry.kind(spec.widgetType)
-        const view = props.registry.viewsFor(spec.widgetType).find((view) => view.id === kind?.defaultView(spec))
-        return view ? viewMeasure(view, spec) : undefined
-      }
+      const widgetMeasure = registryWidgetMeasure(props.registry)
       const zoomedOut = current.scale === 0.5
       const position = {
         x: current.place === 'left' ? SIDE_ROOM : zoomedOut ? MARGIN * 2 : MARGIN,

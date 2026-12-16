@@ -1,4 +1,5 @@
 import {
+  type WidgetLooks,
   admittedInputType,
   allRowsOf,
   asLinkId,
@@ -394,6 +395,7 @@ export function replacementSlotMappings(
   graph: GraphDef,
   resolve: SchemaResolver,
   document: WorkflowDocument,
+  looks: WidgetLooks,
 ): {
   readonly mappings: readonly ReplacementSlotMapping[]
   readonly losses: readonly SceneLink[]
@@ -425,6 +427,8 @@ export function replacementSlotMappings(
   }[]
   readonly stable: boolean
 } {
+  // The wire scenes below draw no rows, but a node's chosen look still decides its ports.
+  const wiresOnly = Object.assign(() => undefined, { representations: looks })
   if (subgraphDefIdOf(schema.type) !== undefined) {
     const refs = new Map(
       Object.values(document.graphs).map((definition) => [
@@ -733,7 +737,7 @@ export function replacementSlotMappings(
       resolve: documentResolver(document, resolve),
       tokens: defaultTokens,
       measure: (text) => text.length * 6,
-      widgetMeasure: () => undefined,
+      widgetMeasure: wiresOnly,
       occurrence: { owner: topology.owner, plannerAvailable: true },
     })
     if (
@@ -762,7 +766,7 @@ export function replacementSlotMappings(
         resolve: documentResolver(document, resolve),
         tokens: defaultTokens,
         measure: (text) => text.length * 6,
-        widgetMeasure: () => undefined,
+        widgetMeasure: wiresOnly,
       }).links.filter(
         (wire) =>
           (graph.links[wire.id] !== undefined || wire.netId !== undefined) && !visibleScene.links.some((visible) => visible.id === wire.id),
@@ -1171,7 +1175,7 @@ export function replacementSlotMappings(
           resolve: documentResolver(document, resolve),
           tokens: defaultTokens,
           measure: (text) => text.length * 6,
-          widgetMeasure: () => undefined,
+          widgetMeasure: wiresOnly,
         })
         const endOf = (end: LinkEndpoint): SceneLinkEnd =>
           'reroute' in end
@@ -1495,7 +1499,7 @@ export function replacementSlotMappings(
                 resolve: documentResolver(sourceDocument, trialResolve),
                 tokens: defaultTokens,
                 measure: (text) => text.length * 6,
-                widgetMeasure: () => undefined,
+                widgetMeasure: wiresOnly,
               }).links
             : undefined,
         }
@@ -2053,7 +2057,7 @@ export function replacementSlotMappings(
         resolve: documentResolver(document, resolve),
         tokens: defaultTokens,
         measure: (text) => text.length * 6,
-        widgetMeasure: () => undefined,
+        widgetMeasure: wiresOnly,
       })
       stable &&= remote.stable
       for (const [key, target] of remote.ports) {
@@ -2118,7 +2122,7 @@ export function replacementSlotMappings(
         resolve: documentResolver(document, resolve),
         tokens: defaultTokens,
         measure: (text) => text.length * 6,
-        widgetMeasure: () => undefined,
+        widgetMeasure: wiresOnly,
         occurrence: { owner, plannerAvailable: true },
       })
       const effective = effectiveOccurrenceTopology(document, documentResolver(document, resolve), owner)

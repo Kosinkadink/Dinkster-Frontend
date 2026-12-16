@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asPromptId, DINKSTER_SCHEMA_WIRE_VERSION, resolveImportedNodePacks, setLocale, type ComfyTranslation, type DinksterNodesPayload, type ExecutionRef, type NodeSchema, boundaryOf } from '@dinkster/core'
+import { asConnectionId, asPromptId, DINKSTER_SCHEMA_WIRE_VERSION, resolveImportedNodePacks, setLocale, type ComfyTranslation, type DinksterNodesPayload, type ExecutionRef, type NodeSchema, boundaryOf, builtInWidgetLooks } from '@dinkster/core'
 import { buildDinksterRegistry, EngineNotReadyError, type DinksterJobRecord, type ModelDownloadJob, type SchemaRegistry, type WorkerInfo } from '@dinkster/client'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { AppState, type Backend, type Tab } from '../src/app-state.js'
@@ -663,7 +663,7 @@ describe('addBackend / removeBackend', () => {
       resolve: app.registryForTab(tab)!.resolve,
       tokens: defaultTokens,
       measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
     })
     const nested = buildScene({
       document: tab.store.doc,
@@ -671,7 +671,7 @@ describe('addBackend / removeBackend', () => {
       resolve: app.registryForTab(tab)!.resolve,
       tokens: defaultTokens,
       measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
     })
 
     expect(root.nodes.find((node) => node.id === 'rootChoice')?.layout.rows

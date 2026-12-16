@@ -6,7 +6,7 @@
  * file owns "given those flags, the right pixels get the right color".
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, coreCommandRegistry, DocumentStore, documentResolver, loadDocument, occurrenceDynamicView, occurrenceWalker, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, coreCommandRegistry, DocumentStore, documentResolver, loadDocument, occurrenceDynamicView, occurrenceWalker, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument, builtInWidgetLooks, type WidgetSpec } from '@dinkster/core'
 import { buildScene, frameBoundaryGrowthCommands, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET, REROUTE_SOCKET_RADIUS, type Scene, type SceneNode } from '../src/scene.js'
 import { paintToolboxIcon } from '../src/icons.js'
 import { createRegistryPainter } from '../src/registry-painter.js'
@@ -180,7 +180,7 @@ function mutableCanvas(ctx: CanvasRenderingContext2D, clientWidth: number, clien
 }
 
 const measure: TextMeasurer = (text) => text.length * 6
-const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+const widgetMeasure: WidgetMeasure = Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks })
 
 it('keeps nested gesture coordinates through late scenes without changing accepted input', () => {
   const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
@@ -204,7 +204,7 @@ it('keeps nested gesture coordinates through late scenes without changing accept
     other: { position: { x: 1200, y: 100 } } } },
   body: { nodes: { inner: { position: { x: 40, y: 40 } } } } } } }).document!
   const input = { document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure,
-    widgetMeasure: (spec: InputSpec['widget']) => ({ viewId: spec?.widgetType === 'BOOLEAN' ? 'core.toggle' : 'core.line', rows: 1 }) }
+    widgetMeasure: Object.assign((spec: InputSpec['widget']) => ({ viewId: spec?.widgetType === 'BOOLEAN' ? 'core.toggle' : 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) }
   const accepted = buildScene(input)
   const original = structuredClone(accepted)
   const child = accepted.nodes.find((node) => node.source?.nodeId === 'inner')!
@@ -646,7 +646,7 @@ it('fits long boundary names to the minimum node width in frames and entered vie
 it('dims a mapped Save header only when both real inputs are wired, open or folded', () => {
   for (const unfolded of [false, true]) {
     for (const wiredParts of [[], ['mount'], ['name'], ['mount', 'name']] as const) {
-      const scene = createSaveTargetScene(defaultTokens, measure, () => ({ viewId: 'core.saveTarget', rows: 1 }),
+      const scene = createSaveTargetScene(defaultTokens, measure, Object.assign(() => ({ viewId: 'core.saveTarget', rows: 1 }), { representations: builtInWidgetLooks }),
         { x: 0, y: 0 }, { prefix: 'renders/portrait' }, { mapped: true, unfolded, wiredParts })
       const { ctx, calls } = recordingCtx()
       const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens, (args) => {
@@ -975,7 +975,7 @@ it('fades node, section and editor content during opening and finishes with the 
     return buildScene({ document, graphId: 'g0', resolve: (type) => synthetic.get(type), tokens: defaultTokens, measure, widgetMeasure })
   }
   const editorScene = (closed: boolean) => createInNodeEditorScene(defaultTokens, measure,
-    (spec) => ({ viewId: spec.widgetType === 'CURVE' ? 'core.curve' : 'core.line', rows: 1 }),
+    Object.assign((spec: WidgetSpec) => ({ viewId: spec.widgetType === 'CURVE' ? 'core.curve' : 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
     { id: 'curve', card: 35, caption: '', type: 'Sample curve', view: { editors: { curve: { unfolded: !closed } } } }, { x: 0, y: 0 })
   const emptyShare = (node: SceneNode): number => {
     const top = node.layout.headerHeight
@@ -1048,7 +1048,7 @@ it('keeps a folding editor behind the moving row below it in both directions', (
   const { ctx } = recordingCtx()
   const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
   const scene = (unfolded: boolean) => createInNodeEditorScene(defaultTokens, measure,
-    (spec) => ({ viewId: spec.widgetType === 'CURVE' ? 'core.curve' : 'core.line', rows: 1 }),
+    Object.assign((spec: WidgetSpec) => ({ viewId: spec.widgetType === 'CURVE' ? 'core.curve' : 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
     { id: 'curve', card: 35, caption: '', type: 'Sample curve', view: { editors: { curve: { unfolded } } } }, { x: 0, y: 0 })
   try {
     const open = scene(true)
@@ -5814,10 +5814,10 @@ describe('an editor row fed a value known before a run', () => {
     viewsFor: (type) => views.filter((view) => view.kind === type),
     editorFor: () => undefined, previewRendererFor: () => undefined,
   }
-  const editorMeasure: WidgetMeasure = (spec) => {
+  const editorMeasure: WidgetMeasure = Object.assign((spec: WidgetSpec) => {
     const view = views.find((candidate) => candidate.kind === spec.widgetType)
     return view === undefined ? { viewId: 'core.line', rows: 1 } : viewMeasure(view, spec)
-  }
+  }, { representations: builtInWidgetLooks })
   const curve: Json = { interpolation: 'monotone_cubic', points: [{ position: 0, value: 0 }, { position: 0.4, value: 0.6 }, { position: 1, value: 1 }] }
   const frame: Json = { name: 'webcam.png', mediaType: 'image/png' }
 

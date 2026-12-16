@@ -21,8 +21,7 @@ import {
   type BadgeHit,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import {
   createWidgetRegistry,
@@ -740,15 +739,7 @@ export function CanvasGallery() {
         colors,
       }
       const measureContext = document.createElement('canvas').getContext('2d')!
-      const widgetMeasure: WidgetMeasure = (spec) => {
-        const kind = registry.kind(spec.widgetType)
-        const view = registry
-          .viewsFor(spec.widgetType)
-          .find((view) => view.id === kind?.defaultView(spec))
-        return view
-          ? viewMeasure(view, spec)
-          : undefined
-      }
+      const widgetMeasure = registryWidgetMeasure(registry)
       setPrepared(
         pageVariants(currentPage).map((variant) => {
           const tokens = variant.tokens(base, currentTheme)

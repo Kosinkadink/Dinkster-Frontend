@@ -1,6 +1,6 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asNodeId, boundaryItems, documentResolver, resolveImportedNodePacks } from '@dinkster/core'
+import { asNodeId, boundaryItems, documentResolver, resolveImportedNodePacks, builtInWidgetLooks } from '@dinkster/core'
 import { buildScene, CanvasRenderer, defaultTokens } from '@dinkster/canvas'
 import type { CommandOutcome, DinksterNodesPayload, NodeSchema, WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
@@ -290,7 +290,7 @@ describe('authored workflows on a native backend', () => {
     expect(positions.n4!.position).toEqual({ x: obstacles ? 350 : 1500, y: 800 })
     const imported = buildScene({ document, graphId: 'g0', resolve: app.registryForTab(app.activeTab()!)!.resolve,
       tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
     const scene = CanvasRenderer.sceneWithBodyRegions(imported, undefined, defaultTokens,
       Object.fromEntries(imported.nodes.filter((node) => node.node.type === 'TallHelper' || node.previewCapable).map((node) =>
         [node.id, { image: {} as CanvasImageSource, width: 320, height: 240 }])))
@@ -346,7 +346,7 @@ describe('authored workflows on a native backend', () => {
     const document = tab.store.doc
     const scene = buildScene({ document, graphId: 'g0', resolve: app.registryForTab(tab)!.resolve,
       tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
     const replacement = scene.nodes.find((node) => node.id === 'n1')!
     expect(replacement.node.type).toBe('TallReplacement')
     expect(replacement.layout.height).toBeGreaterThan(125)

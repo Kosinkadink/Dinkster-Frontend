@@ -12,8 +12,7 @@ import {
   subgraphBadge,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
-  viewMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import { sceneOf, type Graph } from '../../canvas/gallery/switch-primitive.js'
 import { ProductButton, ProductScrollbar } from '../src/index.js'
@@ -69,11 +68,7 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
       context.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
       return context.measureText(text).width
     }
-    const widgetMeasure: WidgetMeasure = (spec) => {
-      const kind = props.registry.kind(spec.widgetType)
-      const view = props.registry.viewsFor(spec.widgetType).find((view) => view.id === kind?.defaultView(spec))
-      return view ? viewMeasure(view, spec) : undefined
-    }
+    const widgetMeasure = registryWidgetMeasure(props.registry)
     const body: Graph = {
       name: 'Upscale pass',
       nodes: { up: { type: upscale, x: 0, y: 0 } },

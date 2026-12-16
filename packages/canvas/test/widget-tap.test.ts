@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { NodeSchema, WidgetView, WorkflowDocument } from '@dinkster/core'
+import type { NodeSchema, WidgetView, WorkflowDocument, WidgetSpec } from '@dinkster/core'
+import { builtInWidgetLooks } from '@dinkster/core'
 import { InteractionController, type InteractionHost } from '../src/interaction.js'
 import { viewMeasure, type WidgetMeasure } from '../src/layout.js'
 import { CanvasRenderer, dropTargetKey } from '../src/renderer.js'
@@ -202,7 +203,7 @@ describe('widget tap interaction', () => {
       id: 'pack.dial', kind: 'INT', isCompatible: () => true, measure: () => ({ rows: 1 }), drawCompact: () => {},
     }
     const pressPlus = (view: WidgetView) => {
-      const scene = builtNumberScene((spec) => viewMeasure(view, spec))
+      const scene = builtNumberScene(Object.assign((spec: WidgetSpec) => viewMeasure(view, spec), { representations: builtInWidgetLooks }))
       const node = scene.nodes[0]!
       const row = node.layout.rows.find((candidate) => candidate.kind === 'widget')!
       const y = node.y + row.y + row.height / 2
@@ -307,7 +308,7 @@ function builtTapScene(includeSource = true, rerouteCount: 0 | 1 | 2 = 0): Scene
   return buildScene({
     document, graphId: 'g0', resolve: (type) => type === 'Widget' ? widgetSchema : type === 'Sink' ? sinkSchema : undefined,
     tokens: defaultTokens, measure: (text) => text.length * 6,
-    widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+    widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
   })
 }
 
@@ -365,7 +366,7 @@ describe('widget tap scene links', () => {
           : undefined,
       tokens: defaultTokens,
       measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
     })
     const list = scene.nodes.find((node) => node.id === 'list')!
     const connected = list.layout.pins.find((pin) =>
@@ -440,7 +441,7 @@ describe('same-id widget tap vs real output', () => {
       document, graphId: 'g0',
       resolve: (type) => type === 'LoadLike' ? loadLikeSchema : type === 'ImageSink' ? imageSinkSchema : undefined,
       tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
     })
   }
 

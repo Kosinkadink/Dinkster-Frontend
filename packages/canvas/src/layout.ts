@@ -38,7 +38,7 @@ import {
   normalizedComboOptions,
   numericStepConstraints,
   resettableWidgetsOf,
-  builtInWidgetLooks,
+  widgetLooksOf,
   resolveWidgetRepresentation,
   selectedMember,
   selectorMembersOf,
@@ -66,6 +66,7 @@ import {
   type WidgetKind,
   type WidgetLooks,
   type WidgetView,
+  type WidgetRegistry,
   type WidgetParts,
   type WidgetSpec,
   noteWork,
@@ -162,18 +163,38 @@ export function viewMeasure(view: WidgetView, spec: WidgetSpec): ViewMeasure {
  */
 export interface WidgetMeasure {
   (spec: WidgetSpec): ViewMeasure | undefined
-  /** Kind-owned alternatives, resolved through the same registry as measurement. */
-  representations?: WidgetKind['representations']
+  /**
+   * The looks the widget kinds offer, from the same registry as measurement.
+   * Required so a measure cannot silently drop a pack's looks; a gallery or
+   * test that has no registry passes `builtInWidgetLooks` by name.
+   */
+  representations: WidgetLooks
   /** A kind this version cannot draw: the node leaves its field out, and an input keeps only its pin. */
   unavailable?: (spec: WidgetSpec) => boolean
 }
 
 /**
- * The looks a measure's widget registry offers. A measure built without the
- * registry, such as a gallery's or a test's, offers the built-in ones.
+ * The measure a widget registry gives the canvas: a field's kind picks its
+ * default view, which gives the rows and presentation flags. The measure also
+ * asks the kinds for their looks, and leaves out a field whose kind is not
+ * registered. `adjust` changes a measured view, such as a host that knows an
+ * editor's own controls take a different height.
  */
-export function measureLooks(widgetMeasure: WidgetMeasure): WidgetLooks {
-  return widgetMeasure.representations ?? builtInWidgetLooks
+export function registryWidgetMeasure(
+  registry: Pick<WidgetRegistry, 'kind' | 'viewsFor'>,
+  adjust?: (measured: ViewMeasure, spec: WidgetSpec) => ViewMeasure,
+): WidgetMeasure {
+  const measure = (spec: WidgetSpec): ViewMeasure | undefined => {
+    const viewId = registry.kind(spec.widgetType)?.defaultView(spec)
+    const view = viewId === undefined ? undefined : registry.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
+    if (view === undefined) return undefined
+    const measured = viewMeasure(view, spec)
+    return adjust === undefined ? measured : adjust(measured, spec)
+  }
+  return Object.assign(measure, {
+    representations: widgetLooksOf(registry),
+    unavailable: (spec: WidgetSpec) => registry.kind(spec.widgetType) === undefined,
+  })
 }
 
 export interface DynamicEditOwner {
@@ -1878,7 +1899,7 @@ export function layoutNode(
     const representation = resolveWidgetRepresentation(
       widget,
       options.widgetRepresentations?.[valueKey],
-      measureLooks(widgetMeasure),
+      widgetMeasure.representations,
     )
     const { editorControls, ...measured } = widgetMeasure(representation.spec) ?? { viewId: 'core.unknown', rows: 1 }
     if (editorControls !== undefined && Number.isFinite(editorControls)) editorControlHeights.set(valueKey, Math.max(0, editorControls))

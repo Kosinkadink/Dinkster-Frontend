@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { asGraphDefId, asLinkId, asNodeId, asPortId, documentResolver, loadDocument, solveGraphTypes, typeDisplayNamesForCatalog, type GraphDef, type NodeSchema, type TypeExpr } from '@dinkster/core'
+import { asGraphDefId, asLinkId, asNodeId, asPortId, documentResolver, loadDocument, solveGraphTypes, typeDisplayNamesForCatalog, type GraphDef, type NodeSchema, type TypeExpr, builtInWidgetLooks } from '@dinkster/core'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { renamedNodeHeaderOriginalTitle, resolveCanvasTooltip, TooltipController } from '../src/tooltips.js'
 import '../src/locale.js'
@@ -207,7 +207,7 @@ describe('canvas tooltip provider', () => {
           to: { node: asNodeId('c'), port: asPortId('value') } } } : {}, nets: {}, reroutes: {} }
         const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'constraints', root: 'g', graphs: { g: graph }, view: { graphs: {} } })
         const scene = buildScene({ document: loaded.document!, graphId: 'g', resolve, tokens: defaultTokens,
-          measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+          measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
         expect(scene.diagnostics).toHaveLength(connected ? 1 : 0)
         const consumer = scene.nodes.find((item) => item.node.id === 'c')!
         const pin = consumer.layout.pins.find((item) => item.portId === 'value')!
