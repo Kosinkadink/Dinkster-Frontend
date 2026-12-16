@@ -21,6 +21,7 @@
  * Framework-free; fetch and timeout are injectable. Never throws.
  */
 import type { FetchLike } from './connection-contract.js'
+import { routeUrl } from './http-endpoint.js'
 import { parseEngineNotReady, parseSupervisorStatus } from './supervisor.js'
 import { fetchRequest, requestFetch, requestFailureReason } from './request-failure.js'
 
@@ -100,8 +101,9 @@ export async function discoverBackend(
     return answer
   }
 
+  const statusPath = routeUrl('', 'supervisor', 'status', {})
   const [supAnswer, nodesAnswer] = await Promise.all([
-    probe(fetchFn, `${base}/supervisor/status`, timeoutMs),
+    probe(fetchFn, `${base}${statusPath}`, timeoutMs),
     probe(fetchFn, `${base}/api/nodes`, timeoutMs),
   ])
 
@@ -128,7 +130,7 @@ export async function discoverBackend(
     // Otherwise the catalog's answer takes precedence over the optional supervisor.
     const refused = [nodes, sup].find((answer) => answer?.status === 401 || answer?.status === 403)
     const status = (refused ?? nodes ?? sup)!.status
-    const replies = [sup && `/supervisor/status: ${sup.status}`, nodes && `/api/nodes: ${nodes.status}`].filter(Boolean).join('; ')
+    const replies = [sup && `${statusPath}: ${sup.status}`, nodes && `/api/nodes: ${nodes.status}`].filter(Boolean).join('; ')
     return {
       kind: 'unrecognized',
       status,
