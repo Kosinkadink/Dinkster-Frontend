@@ -90,7 +90,7 @@ function mountPanel(
     workflowDependenciesChanged: createSignal(0),
     comparisonCompilesChanged: createSignal(0),
     modelDownloadTasks: createSignal(new Map()),
-    projectNeedsReview: createSignal(undefined),
+    projectNeeds: { projectNeedsReview: createSignal(undefined) },
     activeTab: () => tab,
     missingWorkflowModels: () => undefined,
     registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),

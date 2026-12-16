@@ -92,7 +92,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const dependenciesChanged = useSignal(props.app.workflowDependenciesChanged)
   const comparisonChanged = useSignal(props.app.comparisonCompilesChanged)
   const modelDownloadsChanged = useSignal(props.app.modelDownloadTasks)
-  const projectNeeds = useSignal(props.app.projectNeedsReview)
+  const projectNeeds = useSignal(props.app.projectNeeds.projectNeedsReview)
   const nativeProject = () => {
     const tab = props.app.activeTab()
     return tab !== undefined && isNativeProjectBackend(props.app.backendForTab(tab).baseUrl, activeProjectId())
@@ -147,7 +147,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     const request: PackInstallReview = { current, phase: 'planning', managed: true, ...(pack === undefined ? {} : { pack }) }
     setInstall(request)
     try {
-      const prepared = await props.app.reviewProjectPackInstallation(needs, controller.signal, (value) => {
+      const prepared = await props.app.projectNeeds.reviewProjectPackInstallation(needs, controller.signal, (value) => {
         if (install() === request && current()) setProgress(value)
       }, scope)
       if (install() !== request || !current()) return
@@ -162,7 +162,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const applying: PackInstallReview = { ...request, phase: 'applying' }
         setInstall(applying)
         try {
-          await props.app.applyReviewedProjectPacks(needs, prepared)
+          await props.app.projectNeeds.applyReviewedProjectPacks(needs, prepared)
           if (install() === applying) setInstall(undefined)
         } catch (error) {
           if (install() === applying) setInstall({ ...request, phase: 'error', error: installFailure(error) })
@@ -216,13 +216,13 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         return { pack, version }
       })
       if (isProjectBackend(backend.baseUrl, activeProjectId())) {
-        await props.app.checkProjectNeeds(backend, packs, () => install() === request && current())
+        await props.app.projectNeeds.checkProjectNeeds(backend, packs, () => install() === request && current())
         if (install() === request && current()) {
-          const needs = props.app.projectNeedsReview.get()
+          const needs = props.app.projectNeeds.projectNeedsReview.get()
           if (needs?.backend !== backend || !needs.current()) throw new Error(message('projectNeeds.changed'))
           if (managed) {
             if (needs.changes.length === 0) {
-              await props.app.enableReviewedProjectPacks(needs)
+              await props.app.projectNeeds.enableReviewedProjectPacks(needs)
               if (install() === request) setInstall(undefined)
               return
             }
@@ -497,7 +497,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           ? 'problems.action.install' : 'problems.importedPacks.planOne'), icon: nativeProject() ? undefined : Eye,
           pressed: install()?.managed && install()?.pack === pack && install()?.phase === 'review',
           disabled: install()?.phase === 'planning' || install()?.phase === 'applying' ||
-            props.app.projectPackInstallations.has(props.app.backendForTab(tab)) }] }],
+            props.app.projectNeeds.projectPackInstallations.has(props.app.backendForTab(tab)) }] }],
     }))
   }
   const allBlocks = createMemo(() => [...recoveryBlock(), ...blocks(), ...packBlocks(), ...projectBlock()])
@@ -541,7 +541,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             label: message('problems.action.installAll'), run: () => void planInstall(),
             pressed: install()?.managed === true && install()?.pack === undefined && install()?.phase === 'review',
             disabled: install()?.phase === 'planning' || install()?.phase === 'applying' ||
-              props.app.projectPackInstallations.has(props.app.backendForTab(props.app.activeTab()!)),
+              props.app.projectNeeds.projectPackInstallations.has(props.app.backendForTab(props.app.activeTab()!)),
           } } : {}) },
           { key: 'run', title: message('problems.group.run'), open: false },
         ]}
@@ -565,7 +565,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             return
           }
           if (action === 'plan-pack') { void planInstall(line.key); return }
-          if (action === 'check-project-needs') { void props.app.retryProjectNeeds(line.key); return }
+          if (action === 'check-project-needs') { void props.app.projectNeeds.retryProjectNeeds(line.key); return }
           const group = groups().find((candidate) => candidate.key === block.key)
           const problem = group?.lines.find((candidate) => candidate.diagnostic.data?.['problemFixKey'] === line.key ||
             problemBoxLineKey(candidate) === line.key)

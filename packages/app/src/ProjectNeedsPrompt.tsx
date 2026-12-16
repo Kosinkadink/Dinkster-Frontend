@@ -19,7 +19,7 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
   const [busy, setBusy] = createSignal(false)
   const [checking, setChecking] = createSignal(false)
   const [checkFailed, setCheckFailed] = createSignal(false)
-  const [uncertain] = createSignal(props.app.projectPackInstallations.has(props.review.backend))
+  const [uncertain] = createSignal(props.app.projectNeeds.projectPackInstallations.has(props.review.backend))
   const [error, setError] = createSignal<string | undefined>(uncertain() ? message('search.installUnknown') : undefined)
   const [plan, setPlan] = createSignal<ProjectPackInstallationReview>()
   const [progress, setProgress] = createSignal<PackPreparationProgress>()
@@ -28,7 +28,7 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
   let expiry: ReturnType<typeof setTimeout> | undefined
   let disposed = false
   onCleanup(() => { disposed = true; controller?.abort(); clearTimeout(expiry) })
-  const close = (): void => { if (props.app.projectNeedsReview.get() === props.review) props.app.projectNeedsReview.set(undefined) }
+  const close = (): void => { if (props.app.projectNeeds.projectNeedsReview.get() === props.review) props.app.projectNeeds.projectNeedsReview.set(undefined) }
   const reviewInstallation = async (): Promise<void> => {
     if (busy() || uncertain()) return
     controller?.abort()
@@ -40,7 +40,7 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
     setPlan(undefined)
     setProgress(undefined)
     try {
-      const result = await props.app.reviewProjectPackInstallation(props.review, controller.signal, (value) => {
+      const result = await props.app.projectNeeds.reviewProjectPackInstallation(props.review, controller.signal, (value) => {
         if (!disposed) setProgress(value)
       })
       if (!disposed) {
@@ -58,7 +58,7 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
     if (busy() || uncertain()) return
     setBusy(true)
     setError(undefined)
-    try { await props.app.enableReviewedProjectPacks(props.review) }
+    try { await props.app.projectNeeds.enableReviewedProjectPacks(props.review) }
     catch (cause) { setError(failureMessage(cause)) }
     finally { setBusy(false) }
   }
@@ -69,7 +69,7 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
     setProgress(undefined)
     setBusy(true)
     setChecking(true)
-    try { await props.app.checkProjectNeeds(props.review.backend) }
+    try { await props.app.projectNeeds.checkProjectNeeds(props.review.backend) }
     catch (cause) {
       if (!disposed) {
         if (cause instanceof ProjectNeedsCheckError) setCheckFailed(true)
