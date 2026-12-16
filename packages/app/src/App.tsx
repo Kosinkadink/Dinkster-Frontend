@@ -88,6 +88,7 @@ import {
   backendConnectionStatus,
   currentGraphId,
   GLOBAL_PROBLEMS_OWNER,
+  isFrozenTab,
   isReadOnlyTab,
   LIBRARY_SCOPE,
   viewInstancePath,
@@ -2042,7 +2043,7 @@ export function App(props: {
         setTabDrag({
           tabId: tab.id,
           title: tab.title,
-          icon: workflowTabIcon(tab, !isPageTab(tab) && isReadOnlyTab(tab)),
+          icon: workflowTabIcon(tab, !isPageTab(tab) && isFrozenTab(tab)),
           sourceGroupId: groupId,
           x: event.clientX,
           y: event.clientY,
@@ -3520,7 +3521,7 @@ export function App(props: {
     const tab = activeTab();
     if (
       tab === undefined ||
-      isReadOnlyTab(tab) ||
+      isFrozenTab(tab) ||
       tab.store.doc.ext?.["importer.comfyWorkflow"] === undefined
     )
       return [];
@@ -5250,7 +5251,7 @@ export function App(props: {
       backendsTick();
       tabTargets();
       const tab = paneActiveTab();
-      return tab && !isReadOnlyTab(tab) ? app.backendForTab(tab) : undefined;
+      return tab && !isFrozenTab(tab) ? app.backendForTab(tab) : undefined;
     };
     const host: EditorHostContext = {
       tabId: () => group().activeTabId,
@@ -5350,7 +5351,7 @@ export function App(props: {
       workflowDependenciesChanged();
       comparisonCompilesChanged();
       const tab = paneActiveTab();
-      if (tab === undefined || isReadOnlyTab(tab)) return undefined;
+      if (tab === undefined || isFrozenTab(tab)) return undefined;
       const missing = app.missingRunAssets(tab);
       return {
         ...missing,
@@ -5526,7 +5527,7 @@ export function App(props: {
             ]}
             canShare={(tab) =>
               !isPageTab(tab) &&
-              !isReadOnlyTab(tab) &&
+              !isFrozenTab(tab) &&
               !collabTabs().has(tab.id) &&
               backends().some((backend) => backend.protocol === "dinkster")
             }

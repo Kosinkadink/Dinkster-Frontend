@@ -705,7 +705,7 @@ export interface Tab {
   readonly replacesFrozenTabId?: string;
 }
 
-export { isReadOnlyTab } from "./editors.js";
+export { isFrozenTab, isReadOnlyTab } from "./editors.js";
 
 export interface GlslEditorTarget {
   readonly tabId: string;
