@@ -17,7 +17,7 @@ import { ProductIcon, ProductButton } from './controls.js'
 import { ProductList, ProductListRow } from './layout.js'
 import { ProductMenu, type ProductMenuItem } from './menu.js'
 import { ProductProgress } from './messages.js'
-import { useProductStrings } from './strings.js'
+import { formatProductString, useProductStrings } from './strings.js'
 import EyeOff from 'lucide-solid/icons/eye-off'
 
 export interface ProductModelVersion {
@@ -467,9 +467,7 @@ export function ProductModelList(props: ProductModelListProps) {
           }
           description={[
             model().facts ?? (props.hideKind === true ? '' : model().kind),
-            installed() < model().versions.length ? strings.modelInstalled
-              .replace('{installed}', String(installed()))
-              .replace('{total}', String(model().versions.length)) : '',
+            installed() < model().versions.length ? formatProductString(strings.modelInstalled, { installed: installed(), total: model().versions.length }) : '',
           ]
             .filter(Boolean)
             .join(props.factsLine === true ? ', ' : ' - ')}
@@ -478,10 +476,7 @@ export function ProductModelList(props: ProductModelListProps) {
               <CheckMark />
             ) : (
               <span class="dinkster-model-size">
-                {strings.modelVersions.replace(
-                  '{count}',
-                  String(model().versions.length),
-                )}
+                {formatProductString(strings.modelVersions, { count: model().versions.length })}
               </span>
             )
           }

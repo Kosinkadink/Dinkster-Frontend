@@ -1,5 +1,5 @@
 import { createSignal, type JSX } from 'solid-js'
-import { formatMediaClock, ProductAudioWaveform, ProductByteSizeInput, ProductField } from '@dinkster/ui'
+import { formatMediaClock, formatProductString, ProductAudioWaveform, ProductByteSizeInput, ProductField } from '@dinkster/ui'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ProductButton } from '../src/ProductControls.js'
@@ -14,6 +14,15 @@ function mount(view: () => JSX.Element): HTMLElement {
 afterEach(() => document.body.replaceChildren())
 
 describe('product control primitives', () => {
+  it('fills repeated named placeholders literally and rejects incomplete product strings', () => {
+    expect(formatProductString('{label}: {count}, {count} ({value})', {
+      label: '$& {value}', count: 1200, value: '{label}',
+    })).toBe('$& {value}: 1200, 1200 ({label})')
+    expect(() => formatProductString('{label}: {value}', { label: 'Name' })).toThrow('Missing product string parameter: value')
+    expect(() => formatProductString('{label}', { label: 'Name', value: 'Value' })).toThrow('Unused product string parameter: value')
+    expect(() => formatProductString('{toString}', {})).toThrow('Missing product string parameter: toString')
+  })
+
   it('cuts player clocks down to tenths only when the whole clip is under ten seconds', () => {
     for (const [position, duration, expected] of [
       [0.48, 0.98, '0:00.4 / 0:00.9'],

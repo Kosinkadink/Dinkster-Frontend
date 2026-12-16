@@ -2,7 +2,7 @@ import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } f
 import { paintContainedImage } from '@dinkster/canvas'
 import { ProductIconButton } from './controls.js'
 import { ProductImage } from './image.js'
-import { useProductStrings } from './strings.js'
+import { formatProductString, useProductStrings } from './strings.js'
 import Play from 'lucide-solid/icons/play'
 import Pause from 'lucide-solid/icons/pause'
 
@@ -248,7 +248,7 @@ export function CanvasTrimStrip(props: {
         x1={position(props.playhead!)} x2={position(props.playhead!)} y1="0" y2="30" /></Show>
       <For each={['start', 'end'] as const}>{(handle) => <Show when={handle === 'start' ? props.startKnown !== false : props.endKnown !== false}>
         <rect class="dinkster-trim-handle" data-handle={handle} data-fixed={locked(handle)} tabindex={locked(handle) ? -1 : 0}
-          role="slider" aria-label={(handle === 'start' ? strings.trimStart : strings.trimEnd).replace('{label}', () => props.label)} aria-disabled={locked(handle)} aria-valuenow={props[handle]}
+          role="slider" aria-label={formatProductString(handle === 'start' ? strings.trimStart : strings.trimEnd, { label: props.label })} aria-disabled={locked(handle)} aria-valuenow={props[handle]}
           fill={handle === 'start' ? props.startColor : props.endColor}
           x={Math.max(0, Math.min(width() - 7, position(props[handle]) - 3))} width="7" height="30" />
       </Show>}</For>

@@ -16,7 +16,7 @@ import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { canvasPaintTokens, paintRepeatChoice } from '@dinkster/canvas'
 import type { LucideIcon } from 'lucide-solid'
 import { createListPointer } from './list-pointer.js'
-import { useProductStrings } from './strings.js'
+import { formatProductString, useProductStrings } from './strings.js'
 import { ProductButton, ProductRetryButton } from './controls.js'
 import { ProductScrollbar } from './scroll.js'
 import { ProductImage } from './image.js'
@@ -389,7 +389,7 @@ export function CanvasRowList(
       onPointerDown={(event) => event.preventDefault()}
       onClick={() => props.onPage?.(direction)}
     >
-      {direction < 0 ? props.earlierLabel?.(count) ?? strings.listEarlierOptions.replace('{count}', String(count)) : props.moreLabel?.(count) ?? strings.listMoreOptions.replace('{count}', String(count))}
+      {direction < 0 ? props.earlierLabel?.(count) ?? formatProductString(strings.listEarlierOptions, { count }) : props.moreLabel?.(count) ?? formatProductString(strings.listMoreOptions, { count })}
     </button>
   )
   const statusLine = (current: CanvasListStatus, onTop: boolean) => (
@@ -427,7 +427,7 @@ export function CanvasRowList(
         class="dinkster-canvas-list-entries"
         onScroll={() => pointer.scroll(entries)}
         role="listbox"
-        aria-label={props.listLabel ?? strings.listNamedOptions.replace('{label}', () => props.inputLabel)}
+        aria-label={props.listLabel ?? formatProductString(strings.listNamedOptions, { label: props.inputLabel })}
         aria-multiselectable={props.multiple || undefined}
       >
         <Show when={(props.hiddenBefore ?? 0) > 0}>{page(-1, props.hiddenBefore!)}</Show>

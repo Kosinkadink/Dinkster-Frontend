@@ -7,7 +7,7 @@ import {
 } from 'solid-js'
 import { useFieldFocus } from './field-focus.js'
 import { formatMediaClock } from './media-clock.js'
-import { useProductStrings } from './strings.js'
+import { formatProductString, useProductStrings } from './strings.js'
 
 export function ProductAudioWaveform(props: {
   readonly value: number
@@ -77,7 +77,7 @@ export function ProductAudioWaveform(props: {
         aria-valuetext={
           props.interactive === false
             ? undefined
-            : strings.audioPosition.replace('{position}', position().toFixed(1)).replace('{duration}', props.duration.toFixed(1))
+            : formatProductString(strings.audioPosition, { position: position().toFixed(1), duration: props.duration.toFixed(1) })
         }
         aria-orientation={
           props.interactive === false ? undefined : 'horizontal'
