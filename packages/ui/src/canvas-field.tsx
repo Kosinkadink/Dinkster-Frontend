@@ -25,7 +25,7 @@ import Minus from 'lucide-solid/icons/minus'
 import Plus from 'lucide-solid/icons/plus'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
 import { ProductButton, ProductTextArea } from './controls.js'
-import { useProductStrings } from './strings.js'
+import { formatProductString, useProductStrings } from './strings.js'
 import { ProductScrollbar } from './scroll.js'
 
 /** A box in screen pixels. */
@@ -765,7 +765,7 @@ export function CanvasRowFocus(
   return <Show when={props.readout} fallback={<CanvasRowFrame {...props} focus />}>
     {(readout) => <CanvasRowFrame {...props} focus>
       <button type="button" class="dinkster-canvas-closed-row-open" tabindex="-1"
-        aria-label={readout().label === '' ? readout().value : strings.fieldLabelValue.replace('{label}', () => readout().label).replace('{value}', () => readout().value)}
+        aria-label={readout().label === '' ? readout().value : formatProductString(strings.fieldLabelValue, { label: readout().label, value: readout().value })}
         onPointerDown={(event) => event.preventDefault()} onClick={() => readout().onOpen()}>
         <span class="dinkster-canvas-field-label">{readout().label}</span>
         <span class="dinkster-canvas-closed-row-value">{readout().value}</span>
@@ -838,7 +838,7 @@ export function CanvasClosedRow(props: {
     }>
       <div class="dinkster-canvas-field-row dinkster-canvas-closed-row" data-steppers="true">
         {stepper(-1)}
-        <button type="button" class="dinkster-canvas-closed-row-open" aria-label={props.label === '' ? props.value : strings.fieldLabelValue.replace('{label}', () => props.label).replace('{value}', () => props.value)}
+        <button type="button" class="dinkster-canvas-closed-row-open" aria-label={props.label === '' ? props.value : formatProductString(strings.fieldLabelValue, { label: props.label, value: props.value })}
           onPointerDown={(event) => {
             if (event.button !== 0 || props.onDrag === undefined) return
             drag = { x: event.clientX, steps: 0, moved: false }
@@ -996,7 +996,7 @@ export function CanvasRowAbsence(props: { state: 'nothing' | 'unknown'; stored: 
           ? strings.fieldNothingArrives
           : strings.fieldUnknownArrival}
       </p>
-      <p class="dinkster-canvas-side-result">{canvasSideText(strings.fieldStored.replace('{value}', () => props.stored))}</p>
+      <p class="dinkster-canvas-side-result">{canvasSideText(formatProductString(strings.fieldStored, { value: props.stored }))}</p>
     </>
   )
 }
@@ -1216,7 +1216,7 @@ export function CanvasSideRow(props: {
           type="button"
           class="dinkster-canvas-side-row-step"
           tabindex="-1"
-          aria-label={(direction < 0 ? strings.fieldDecreaseNamed : strings.fieldIncreaseNamed).replace('{label}', () => props.label)}
+          aria-label={formatProductString(direction < 0 ? strings.fieldDecreaseNamed : strings.fieldIncreaseNamed, { label: props.label })}
           onPointerDown={(event) => event.preventDefault()}
           onClick={(event) => onStep()(direction, event.shiftKey)}
         >
@@ -1348,7 +1348,7 @@ export function CanvasSideModes(props: {
       ? strings.fieldSeedRandomize
       : mode === 'fixed'
         ? strings.fieldSeedFixed
-        : (mode === 'increment' ? strings.fieldSeedIncrement : strings.fieldSeedDecrement).replace('{step}', props.step)
+        : formatProductString(mode === 'increment' ? strings.fieldSeedIncrement : strings.fieldSeedDecrement, { step: props.step })
   return (
     <div class="dinkster-canvas-side-modes">
       <div

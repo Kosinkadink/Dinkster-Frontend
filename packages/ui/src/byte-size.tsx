@@ -9,7 +9,7 @@ import {
   type ComponentProps,
 } from 'solid-js'
 import { ProductFieldError, ProductTextInput } from './controls.js'
-import { useProductStrings } from './strings.js'
+import { formatProductString, useProductStrings } from './strings.js'
 
 export function ProductByteSizeInput(
   props: Omit<
@@ -102,10 +102,7 @@ export function ProductByteSizeInput(
     }
     if (bytes < (local.minimum ?? 0)) {
       setInvalid(
-        strings.byteSizeMinimum.replace(
-          '{size}',
-          formatByteSize(local.minimum ?? 0),
-        ),
+        formatProductString(strings.byteSizeMinimum, { size: formatByteSize(local.minimum ?? 0) }),
       )
       return
     }

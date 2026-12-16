@@ -16,7 +16,7 @@ import {
   type ProductRole,
 } from './controls.js'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
-import { useProductStrings } from './strings.js'
+import { formatProductString, useProductStrings } from './strings.js'
 import { ProductScrollbar } from './scroll.js'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
@@ -411,7 +411,7 @@ export function ProductToastStack(props: {
     <Show when={folded() > 0}>
       <div class="dinkster-toast-fold" data-hidden={clearing() ? '' : undefined}>
         <ProductButton density="panel" icon={expanded() ? ChevronUp : ChevronDown}
-          aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}>{expanded() ? strings.showFewerNotifications : strings.moreNotifications.replace('{count}', String(folded()))}</ProductButton>
+          aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}>{expanded() ? strings.showFewerNotifications : formatProductString(strings.moreNotifications, { count: folded() })}</ProductButton>
         <ProductButton density="panel" icon={ListX} onClick={clear}>{strings.clearNotifications}</ProductButton>
       </div>
     </Show>

@@ -1,5 +1,19 @@
 import { createContext, mergeProps, useContext, type JSX } from 'solid-js'
 
+/** Fill each named placeholder once without interpreting the supplied values. */
+export function formatProductString(message: string, params: Readonly<Record<string, string | number>>): string {
+  const used = new Set<string>()
+  const rendered = message.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/gu, (_, name: string) => {
+    if (!Object.hasOwn(params, name)) throw new Error(`Missing product string parameter: ${name}`)
+    used.add(name)
+    return String(params[name])
+  })
+  for (const name of Object.keys(params)) {
+    if (!used.has(name)) throw new Error(`Unused product string parameter: ${name}`)
+  }
+  return rendered
+}
+
 export interface ProductStrings {
   readonly mainNavigation: string
   readonly toggleNavigation: string

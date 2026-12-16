@@ -22,7 +22,7 @@ import {
 } from './page-load.js'
 import { ProductPathInput } from './projects.js'
 import { ProductSelect } from './select.js'
-import { useProductStrings } from './strings.js'
+import { formatProductString, useProductStrings } from './strings.js'
 import FolderPlus from 'lucide-solid/icons/folder-plus'
 
 export interface ProductFolderPlace {
@@ -247,10 +247,7 @@ export function ProductFolderDialog(props: {
                 ...(item.freeBytes === undefined
                   ? {}
                   : {
-                      detail: strings.folderFree.replace(
-                        '{size}',
-                        formatByteSize(item.freeBytes),
-                      ),
+                      detail: formatProductString(strings.folderFree, { size: formatByteSize(item.freeBytes) }),
                     }),
               }))}
               onSelect={(path) => {
