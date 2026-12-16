@@ -146,6 +146,10 @@ describe('problems ownership', () => {
     expect(app.problems.get().some((entry) => entry.owner === appOwner)).toBe(false)
     expect(app.problems.get().some((entry) => entry.owner === otherOwner)).toBe(true)
     expect(app.problems.get().some((entry) => entry.owner === tab.id)).toBe(true)
+
+    const settled = app.problems.get()
+    app.problems.clear(appOwner)
+    expect(app.problems.get()).toBe(settled)
   })
 
   it('publishes node decoration failures only when their result changes', () => {

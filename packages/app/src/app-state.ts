@@ -10395,7 +10395,7 @@ export class AppState {
     if (this.glslEditorTarget.get()?.tabId === id)
       this.glslEditorTarget.set(undefined);
     this.dropCollabFor(id); // leave the shared session; the server session survives
-    this.problems.drop(id); // its diagnostics may not outlive the tab
+    this.problems.clear(id); // its diagnostics may not outlive the tab
     this.followLatestExecution(id); // drop view state; no leak for reused ids
     this.dropTabTarget(id);
     this.schemaDiagnosticsPending.delete(id);
