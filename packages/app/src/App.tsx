@@ -1280,7 +1280,7 @@ export function App(props: {
   ): void => {
     if (sourceId === "workflows") {
       if (entry.owner === undefined) return;
-      void app.openFromLibrary(entry.id, entry.owner).then((ok) => {
+      void app.openFromLibrary(entry.id, entry.owner, undefined, entry.title).then((ok) => {
         if (ok) setPanelOpen(app.panels, app.dock, "library", "left", false);
       });
       return;
@@ -1324,9 +1324,9 @@ export function App(props: {
       // AppState reports deletion failures in Problems before rejecting.
       void app.deleteHistoryRun(runId, entry.owner).catch(() => {});
     }
-    if (actionId === "open") void app.openRunWorkflow(runId, entry.owner);
+    if (actionId === "open") void app.openRunWorkflow(runId, entry.owner, entry.title);
     if (actionId === "resubmit")
-      void app.resubmitRunWorkflow(runId, entry.owner);
+      void app.resubmitRunWorkflow(runId, entry.owner, entry.title);
   };
   const [clearing, setClearing] = createSolidSignal(false);
   const librarySourceAction = (

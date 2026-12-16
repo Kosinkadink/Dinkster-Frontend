@@ -270,7 +270,7 @@ export class ProjectNeedsController implements BackendLifecycle {
                   this.app.libraryLinks.get(tab.id)?.recordId === record.id,
               )
               .map(({ tab }) => tab.id),
-            open: () => this.app.openFromLibrary(record.id, backend.id, owned),
+            open: () => this.app.openFromLibrary(record.id, backend.id, owned, record.name),
           });
         }
       for (const { tab, document, title } of documents) {

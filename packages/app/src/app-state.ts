@@ -10486,7 +10486,7 @@ export class AppState {
     if (!loaded.document) {
       // No tab exists to own a failed load; the errors are app-scoped
       // operation feedback (visible regardless of the active canvas).
-      this.problems.report(GLOBAL_PROBLEMS_OWNER, [failureDiagnostic({ key: "action.documentOpen", retryable: false,
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [failureDiagnostic({ key: "action.documentOpen", params: { name: title }, retryable: false,
         detail: loaded.diagnostics.map((diagnostic) => diagnostic.message).join("\n") }, "workflow.openFailed", title)]);
       return { ok: false, diagnostics: loaded.diagnostics };
     }
@@ -10497,7 +10497,7 @@ export class AppState {
         ext: { ...document.ext, "importer.comfyPrompt": originalPrompt },
       });
       if (!retained.document) {
-        this.problems.report(GLOBAL_PROBLEMS_OWNER, [failureDiagnostic({ key: "action.documentOpen", retryable: false,
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [failureDiagnostic({ key: "action.documentOpen", params: { name: title }, retryable: false,
           detail: retained.diagnostics.map((diagnostic) => diagnostic.message).join("\n") }, "workflow.openFailed", title)]);
         return { ok: false, diagnostics: retained.diagnostics };
       }
@@ -10510,7 +10510,7 @@ export class AppState {
             "original PNG prompt must be a JSON object",
           ),
         ];
-        this.problems.report(GLOBAL_PROBLEMS_OWNER, [failureDiagnostic({ key: "action.documentOpen", retryable: false,
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [failureDiagnostic({ key: "action.documentOpen", params: { name: title }, retryable: false,
           detail: diagnostics.map((diagnostic) => diagnostic.message).join("\n") }, "workflow.openFailed", title)]);
         return { ok: false, diagnostics };
       }
@@ -11090,7 +11090,7 @@ export class AppState {
       );
       return false;
     }
-    return this.openFromLibrary(entry.recordId, backend.id);
+    return this.openFromLibrary(entry.recordId, backend.id, undefined, entry.title);
   }
 
   async importWorkflowDrop(
@@ -11932,6 +11932,7 @@ export class AppState {
     recordId: string,
     owner: string,
     contextCurrent: () => boolean = () => true,
+    name?: string,
   ): Promise<boolean> {
     const intent = this.beginDocumentOpen();
     const stillWanted = () => intent() && contextCurrent();
@@ -11946,6 +11947,7 @@ export class AppState {
       // backend must still report ownerGone, not silently return.
       if (!this.ownerStillLive(backend)) return false;
       if (!record) return false;
+      name = record.name;
       const text = await backend.connection.fetchAssetText(record.digest);
       if (!this.ownerStillLive(backend) || !stillWanted() || text === undefined)
         return false;
@@ -11994,7 +11996,8 @@ export class AppState {
       // an ownership loss, not a transport diagnosis worth surfacing.
       if (this.ownerStillLive(backend) && stillWanted()) {
         this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-          failureDiagnostic(appFailure(e, "action.libraryOpen"), "library.openFailed", JSON.stringify([owner, recordId])),
+          failureDiagnostic({ ...appFailure(e), key: name ? "action.libraryOpenNamed" : "action.libraryOpen",
+            ...(name ? { params: { name } } : {}) }, "library.openFailed", JSON.stringify([owner, recordId])),
         ]);
       }
       return false;
@@ -12036,7 +12039,7 @@ export class AppState {
       if (!tab) {
         if (stillWanted())
           this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-            failureDiagnostic({ key: "action.templateOpen", retryable: false }, "template.openFailed", JSON.stringify([owner, packId, templateId])),
+            failureDiagnostic({ key: "action.templateOpen", params: { name: title }, retryable: false }, "template.openFailed", JSON.stringify([owner, packId, templateId])),
           ]);
         return false;
       }
@@ -12049,7 +12052,7 @@ export class AppState {
     } catch (e) {
       if (this.ownerStillLive(backend)) {
         this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-          failureDiagnostic(appFailure(e, "action.templateOpen"), "template.openFailed", JSON.stringify([owner, packId, templateId])),
+          failureDiagnostic({ ...appFailure(e), key: "action.templateOpen", params: { name: title } }, "template.openFailed", JSON.stringify([owner, packId, templateId])),
         ]);
       }
       return false;
@@ -12090,7 +12093,7 @@ export class AppState {
     } catch (error) {
       if (this.ownerStillLive(backend)) {
         this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-          failureDiagnostic(appFailure(error, "action.templateOpen"), "template.openFailed", JSON.stringify([owner, template.pack, template.id])),
+          failureDiagnostic({ ...appFailure(error), key: "action.templateOpen", params: { name: title } }, "template.openFailed", JSON.stringify([owner, template.pack, template.id])),
         ]);
       }
       return false;
@@ -12105,7 +12108,7 @@ export class AppState {
    * silently doing nothing. The opened tab targets the backend the run
    * came from but is NOT library-linked - saving creates a fresh record.
    */
-  async openRunWorkflow(runId: string, owner: string): Promise<boolean> {
+  async openRunWorkflow(runId: string, owner: string, name?: string): Promise<boolean> {
     const stillWanted = this.beginDocumentOpen();
     const backend = this.ownedLibraryBackend(owner);
     if (!backend) return false;
@@ -12114,6 +12117,7 @@ export class AppState {
       // Liveness BEFORE payload checks (see openFromLibrary).
       if (!this.ownerStillLive(backend)) return false;
       if (!run) return false;
+      name = run.workflowName?.trim() || name;
       if (run.sourceDocument === undefined) {
         this.problems.report(GLOBAL_PROBLEMS_OWNER, [
           diag(
@@ -12147,6 +12151,7 @@ export class AppState {
                   minute: "2-digit",
                 }),
               });
+      name = title;
       const tab = await this.openDocumentOnBackend(
         json,
         title,
@@ -12163,7 +12168,8 @@ export class AppState {
     } catch (e) {
       if (this.ownerStillLive(backend) && stillWanted()) {
         this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-          failureDiagnostic(appFailure(e, "action.runOpen"), "history.openFailed", JSON.stringify([owner, runId])),
+          failureDiagnostic({ ...appFailure(e), key: name ? "action.runOpenNamed" : "action.runOpen",
+            ...(name ? { params: { name } } : {}) }, "history.openFailed", JSON.stringify([owner, runId])),
         ]);
       }
       return false;
@@ -12179,8 +12185,8 @@ export class AppState {
    * refuse the queue exactly as a manual run would; the opened tab stays
    * so the user can inspect them.
    */
-  async resubmitRunWorkflow(runId: string, owner: string): Promise<boolean> {
-    const opened = await this.openRunWorkflow(runId, owner);
+  async resubmitRunWorkflow(runId: string, owner: string, name?: string): Promise<boolean> {
+    const opened = await this.openRunWorkflow(runId, owner, name);
     if (!opened) return false;
     const tab = this.activeTab();
     if (!tab) return false;
