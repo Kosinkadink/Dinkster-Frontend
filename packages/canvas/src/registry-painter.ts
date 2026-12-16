@@ -387,9 +387,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const stepperZone = automaticLayout?.stepperZone ?? geometry.stepperZone
     // The name sits as far from the opener icon as a row's mode icon from its label.
     const leftControl = openerIcon === undefined ? (numeric && !row.readOnly ? stepperZone : 0) : paint.opener.iconReserve
-    const combo = (row.viewId === 'core.select' && row.spec.widgetType === 'COMBO')
-      || (rowsRaisedForEditors && row.viewId === 'core.mount')
-    const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric && stepperZone > 0 ? stepperZone : combo ? geometry.stepperZone : geometry.textEndInset
+    const chevron = view.chevron === true || (rowsRaisedForEditors && row.viewId === 'core.mount')
+    const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric && stepperZone > 0 ? stepperZone : chevron ? geometry.stepperZone : geometry.textEndInset
     const lead = labelMarkReserve(row)
     const naturalLabelWidth = args.labelHidden ? 0 : lead + (row.recordSelection !== undefined && row.recordSelection.depth > 0
       ? paint.opener.iconSize : measureWidth(ctx, row.label)) + paint.labelWidthPadding
@@ -407,7 +406,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const modeIconReserve = modeIcon === undefined ? 0 : paint.modeIconLead + modeIconSize + paint.modeIconGap
     // Numbers, file rows, empty editors and valueless openers keep their label whole
     // while it fits; the value takes what is left and is cut first.
-    const labelFirst = numeric || combo || row.viewId === 'core.asset' || (args.editorSummary?.placeholder ?? (RAISED_ROW_ICONS[row.viewId] === undefined
+    const labelFirst = numeric || chevron || row.viewId === 'core.asset' || (args.editorSummary?.placeholder ?? (RAISED_ROW_ICONS[row.viewId] === undefined
       ? undefined
       : compactSummary(view, resolved, row.spec)?.labelFirst)) === true
     const nameInset = numeric && !row.readOnly && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset
