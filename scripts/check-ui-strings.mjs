@@ -1,11 +1,12 @@
 // Displayed text uses locale keys or display-tokens constants. Scan app and UI
 // .ts/.tsx sources, JSX display sinks and declared display contracts, following
-// local immutable aliases and lookup-table initializers. Count each source
-// literal/template once, even when several displays use it. The per-file
+// local immutable aliases, lookup tables and local function return values.
+// Count each source literal/template once, even when several displays use it.
+// After an approved coverage expansion establishes its baseline, the per-file
 // allowlist only shrinks; --write removes migrated sites and empty files.
-// Known limit: a literal can reach a display prop through a variable, callback
-// or mutable state that this bounded local walk cannot resolve. This is not a
-// proof that all displayed text is translated, and it does not ban Error text.
+// Known limit: this bounded walk does not substitute call arguments, connect
+// mutable state setters to readers or follow external function bodies. This is
+// not proof that all displayed text is translated, and it does not ban Error text.
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -297,6 +298,10 @@ function displayed(node, path = [], seen = new Set()) {
     displayed(node.expression, path, seen)
   } else if (ts.isIdentifier(node)) {
     displayed(localInitializer(node), path, seen)
+  } else if (ts.isCallExpression(node)) {
+    const declaration = checker.getResolvedSignature(node)?.declaration
+    if (declaration && scanned.has(declaration.getSourceFile().fileName))
+      displayed(declaration, path, seen)
   } else if (ts.isPropertyAccessExpression(node)) {
     if (path.length === 0) {
       for (const declaration of checker.getSymbolAtLocation(node.name)
@@ -370,12 +375,21 @@ function displayed(node, path = [], seen = new Set()) {
     }
   } else if (
     path.length === 0 &&
-    (ts.isArrowFunction(node) || ts.isFunctionExpression(node))
+    (ts.isArrowFunction(node) ||
+      ts.isFunctionExpression(node) ||
+      ts.isFunctionDeclaration(node) ||
+      ts.isMethodDeclaration(node)) &&
+    node.body
   ) {
     if (ts.isBlock(node.body)) {
-      for (const statement of node.body.statements)
+      const returned = (statement) => {
+        // A nested function contributes only when a displayed call reaches it.
+        if (ts.isFunctionLike(statement)) return
         if (ts.isReturnStatement(statement))
           displayed(statement.expression, [], seen)
+        else ts.forEachChild(statement, returned)
+      }
+      for (const statement of node.body.statements) returned(statement)
     } else displayed(node.body, [], seen)
   } else if (
     path.length === 0 &&
