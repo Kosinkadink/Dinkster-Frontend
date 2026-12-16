@@ -4135,6 +4135,7 @@ export class AppState {
       refreshForEpoch?: (epoch: number) => void,
       onStatusChange?: (status: ConnectionStatus) => void,
       onSchemasLoaded?: (before: SchemaRegistry | undefined) => void,
+      onExecutionEvent?: (event: NormalizedEvent) => void,
     ): (() => void) => {
       const reconcileConnected = (): void => {
         if (connection.status.get() !== "connected") return;
@@ -4164,17 +4165,6 @@ export class AppState {
           // they describe the schema surface, not a run. V1 backends never
           // emit them; refreshForEpoch exists only for the native protocol.
           switch (e.kind) {
-            case "extensionEvent": {
-              const pinned = this.registryForExecution(e.execution)
-                ?.extensionSnapshotPair?.digest;
-              if (pinned !== undefined && pinned !== e.extensionSnapshotDigest)
-                return;
-              this.extensionWorlds
-                .get(e.execution.connection)
-                ?.get(e.extensionSnapshotDigest)
-                ?.deliver(e);
-              return;
-            }
             case "schemaChanged":
               this.log(
                 "info",
@@ -4233,13 +4223,7 @@ export class AppState {
               ]);
               return;
             default:
-              this.applyWorkspaceExecutionEvent(e, () =>
-                this.workspaceEvents?.postMessage({
-                  source: this.workspaceActorId,
-                  kind: "event",
-                  event: e,
-                } satisfies WorkspaceExecutionMessage),
-              );
+              onExecutionEvent?.(e);
           }
         }),
         connection.status.subscribe((s) => {
@@ -4717,6 +4701,10 @@ export class AppState {
         (before) => {
           for (const piece of this.backendPieces)
             piece.backendSchemasLoaded?.(nativeBackend, before);
+        },
+        (event) => {
+          for (const piece of this.backendPieces)
+            piece.backendExecutionEvent?.(nativeBackend, event);
         },
       );
       const disposePrincipal = connection.principalGeneration.subscribe(
@@ -5550,12 +5538,41 @@ export class AppState {
       }
     },
   };
+  /** An extension event reaches the extension world its execution pinned. */
+  private readonly extensionEventDelivery: BackendLifecycle = {
+    backendExecutionEvent: (_backend, e) => {
+      if (e.kind !== "extensionEvent") return;
+      const pinned = this.registryForExecution(e.execution)
+        ?.extensionSnapshotPair?.digest;
+      if (pinned !== undefined && pinned !== e.extensionSnapshotDigest)
+        return;
+      this.extensionWorlds
+        .get(e.execution.connection)
+        ?.get(e.extensionSnapshotDigest)
+        ?.deliver(e);
+    },
+  };
+  /** Every other execution event updates the store and the other windows of this workspace. */
+  private readonly workspaceExecutionFeed: BackendLifecycle = {
+    backendExecutionEvent: (_backend, e) => {
+      if (e.kind === "extensionEvent") return;
+      this.applyWorkspaceExecutionEvent(e, () =>
+        this.workspaceEvents?.postMessage({
+          source: this.workspaceActorId,
+          kind: "event",
+          event: e,
+        } satisfies WorkspaceExecutionMessage),
+      );
+    },
+  };
   /** The pieces that keep per-backend state, in the order they hear connection events. */
   private readonly backendPieces: readonly BackendLifecycle[] = [
     this.projectNeeds,
     this.workflowChecks,
     this.documentSchemaChecks,
     this.problemFixes,
+    this.extensionEventDelivery,
+    this.workspaceExecutionFeed,
   ];
   private readonly keptNumberFixes = new WeakMap<
     DocumentSession,
