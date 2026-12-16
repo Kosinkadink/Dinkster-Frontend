@@ -295,6 +295,29 @@ describe('UniversalSearch', () => {
     app.dispose()
   })
 
+  it('offers a command only while it can run, and adds its row once it can', async () => {
+    const app = new AppState()
+    const unregister = registerCoreSearchProviders(app)
+    let ready = false
+    let ran = 0
+    const stop = app.commands.register({ id: 'test.later', label: 'Open the later thing', enabled: () => ready, run: () => { ran += 1 } })
+    const { root, dispose } = fixture([], app)
+    app.searchOpen.set(true)
+    type(input(root), 'later thing')
+    await settle()
+    expect(titles(root, 'core.commands')).toEqual([])
+    // The machine reports what it offers while search is open.
+    ready = true
+    app.backendsTick.update((value) => value + 1)
+    await vi.waitFor(() => expect(titles(root, 'core.commands')).toEqual(['Open the later thing']))
+    options(root, 'core.commands')[0]!.click()
+    await vi.waitFor(() => expect(ran).toBe(1))
+    dispose()
+    stop()
+    unregister.forEach((unsubscribe) => unsubscribe())
+    app.dispose()
+  })
+
   it('renders manifest-gated extension providers as kinds of their own without extension-owned markup', async () => {
     const app = new AppState()
     expect(app.extensions.register({

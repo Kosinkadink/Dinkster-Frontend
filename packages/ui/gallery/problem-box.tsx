@@ -76,11 +76,11 @@ function problemPanelApp(graphId: string, nodes: readonly NodeData[]): AppState 
   // Gallery navigation stays local; diagnostic grouping still reads an actual document.
   return {
     tabs: coreSignal<readonly Tab[]>([tab]), activeTabId: coreSignal(tab.id), activeTab: () => tab,
-    registryForTab: () => undefined, missingWorkflowModels: () => undefined, diagnosticFocus: coreSignal(undefined),
+    registryForTab: () => undefined, diagnosticFocus: coreSignal(undefined),
     problemReveal: coreSignal(undefined),
     runProblems: coreSignal(undefined),
     solveDiagnosticsLoading: coreSignal(false),
-    workflowDependenciesChanged: coreSignal(0),
+    workflowChecks: { workflowDependenciesChanged: coreSignal(0), missingWorkflowModels: () => undefined },
     compilePreviews: { comparisonCompilesChanged: coreSignal(0) },
     modelDownloadTasks: coreSignal(new Map()),
     projectNeeds: { projectNeedsReview: coreSignal(undefined) },

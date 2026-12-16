@@ -7,7 +7,7 @@ import {
   ProductField, ProductList, ProductListRow, ProductNotice, ProductPageLoad, ProductPageRefreshProblem, ProductPanel,
   ProductProjectSection, ProductSwitch, ProductTable, ProductTextInput, ProductToast,
 } from '@dinkster/ui'
-import { RequestFailure, requestSupervisorJson, sendSupervisorMutation } from '@dinkster/client'
+import { RequestFailure, requestSupervisorJson, sendSupervisorMutation, supervisorApi } from '@dinkster/client'
 import { dataRead, dataChanged } from '../data-invalidation.js'
 import { useAppMessage } from '../locale.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
@@ -65,7 +65,7 @@ export function InstallationSandbox(props: {
       .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.readFailed')) })
   }, { live: false })
   const readRunning = dataRead('', 'installation-sandbox-running', [props.root, props.engine], async () => {
-    return request<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>(`facts?${new URLSearchParams({ root: props.root })}`)
+    return supervisorApi('').installations.facts<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>(props.root)
       .catch((failure) => { throw pageLoadFailure(failure, message('installations.factsReadFailed')) })
   }, { live: false })
   const readPacks = dataRead('', 'installation-sandbox-packs', [props.root, props.engine], async () => {

@@ -23,7 +23,7 @@ import TriangleAlert from "lucide-solid/icons/triangle-alert"
 import { ControllerModeMenu } from "./ControllerModeMenu.js"
 import { executionProgress, executionStatusLabel } from "./ExecutionActivityCard.js"
 import { runClock } from "./execution-activity.js"
-import { controllerAdvancementPlan, currentGraphId, diagnosticFocusPlan, EMPTY_CANVAS_SELECTION, isFrozenTab, isReadOnlyTab, pushGraph, restoreNavigation, toggledSelectionCollapsed, toggledSelectionMode, truncateGraphStack, viewInstancePath, BLUEPRINT_LABEL, LIBRARY_SCOPE, type AppState, type Backend, type CanvasBridge, type CanvasSelectionSnapshot, type Tab } from "./app-state.js"
+import { controllerAdvancementPlan, currentGraphId, diagnosticFocusPlan, EMPTY_CANVAS_SELECTION, isFrozenTab, isReadOnlyTab, sharedReadOnlyReason, pushGraph, restoreNavigation, toggledSelectionCollapsed, toggledSelectionMode, truncateGraphStack, viewInstancePath, BLUEPRINT_LABEL, LIBRARY_SCOPE, type AppState, type Backend, type CanvasBridge, type CanvasSelectionSnapshot, type Tab } from "./app-state.js"
 import { LookupDemand, lookupAnswersOf, rowListLookupOf } from "./lookup-demand.js"
 import { provideRowListLookups } from "./editors/InRowListEditor.js"
 import type { RowLookups } from "./WidgetEditorController.js"
@@ -285,7 +285,9 @@ export function CanvasHost(props: {
 
   /** A refused edit on a tab that cannot change, told quietly where it happened. */
   const readOnlyRefusal = (diagnostic: Diagnostic): boolean =>
-    diagnostic.code === "Frozen" || diagnostic.code === "session.viewOnly";
+    diagnostic.code === "Frozen" ||
+    diagnostic.code === "session.viewOnly" ||
+    diagnostic.code === "collab.rejoinWaiting";
   const showGestureRefusal = (
     diagnostics: readonly Diagnostic[],
     wire?: {
@@ -444,9 +446,10 @@ export function CanvasHost(props: {
       useSignal(props.app.frozenEditRefusal),
       (attempt) => {
         if (attempt?.tabId === activeTabId()) {
+          const shared = sharedReadOnlyReason(activeTab());
           showGestureRefusal([
-            activeTab()?.viewOnly === true
-              ? diag("info", "command", "session.viewOnly", message("session.viewOnly"))
+            shared !== undefined
+              ? diag("info", "command", shared, message(shared))
               : diag("info", "command", "Frozen", message("frozen.editHint")),
           ]);
         }
@@ -13803,8 +13806,8 @@ export function CanvasHost(props: {
       const tab = activeTab();
       if (tab === undefined) return message("fileDrop.noWorkflow");
       if (isFrozenTab(tab)) return message("fileDrop.returnToWorkflow");
-      if (isReadOnlyTab(tab)) return message("session.viewOnly");
-      return undefined;
+      const shared = sharedReadOnlyReason(tab);
+      return shared === undefined ? undefined : message(shared);
     };
 
     const dropRefused = (name: string, reason: string): void => {
