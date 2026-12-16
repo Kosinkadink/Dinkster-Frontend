@@ -413,7 +413,7 @@ export function ExposedParameterInput(props: {
       <AppViewColorPicker value={stringValue()} draftScopeId={props.draftScopeId} label={props.row.label} onCommit={props.onCommit} />
     </Match>
     <Match when={isComboParameter(props.row)}>{props.combo}</Match>
-    <Match when={spec().widgetType === 'MULTI_COMBO'}>{props.multiCombo}</Match>
+    <Match when={widgetValueOf(spec()) === 'choices'}>{props.multiCombo}</Match>
     <Match when={exposedEditorField(spec().widgetType)}>{props.editor}</Match>
     <Match when={props.filePicker === true}>{props.asset}</Match>
   </Switch>

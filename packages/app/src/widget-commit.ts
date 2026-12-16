@@ -226,8 +226,9 @@ export function widgetCommitError(
 ): string | undefined {
   if (kind === undefined) return undefined
   if (!kind.valueSchema.validate(value, spec)) return t('fieldSide.invalidValue', { type: spec.widgetType })
-  // MULTI_COMBO vocabulary diagnostics are presentation-only: static OOV
-  // values remain authoritative and editable rather than blocking commits.
-  if (spec.widgetType === 'MULTI_COMBO') return undefined
+  // Vocabulary diagnostics on several choices are presentation-only: static
+  // out-of-vocabulary values remain authoritative and editable rather than
+  // blocking commits.
+  if (widgetValueOf(spec) === 'choices') return undefined
   return kind.validate(value, spec).find((d) => d.severity === 'error')?.message
 }
