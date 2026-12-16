@@ -100,7 +100,7 @@ export function CollectionPanel(props: {
   /** Optional handler for per-entry actions (entry.actions clicks). */
   readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string) => unknown
   /** Source-scoped toolbar operations (bulk clear, ...), host-provided. */
-  readonly sourceActions?: readonly { sourceId: string; id: string; label: string }[]
+  readonly sourceActions?: readonly { sourceId: string; id: string; label: string; visible?: (owner: string | undefined) => boolean }[]
   /** Host actions placed after the view toggle, scoped to the selected source. */
   readonly toolbarActions?: (sourceId: string, state: { readonly items: readonly CollectionEntry[]; readonly query: string }) => JSX.Element
   /**
@@ -1043,7 +1043,7 @@ export function CollectionPanel(props: {
       <div class="collection-toolbar">
         <Show when={!firstLoadFailed() || props.keepControlsOnError} fallback={<Show when={props.navigation === undefined}><SourceControl /></Show>}>
         <Controls />
-        <For each={(props.sourceActions ?? []).filter((a) => a.sourceId === sourceId())}>
+        <For each={(props.sourceActions ?? []).filter((a) => a.sourceId === sourceId() && a.visible?.(pageOwner()) !== false)}>
           {(a) => (
             <ProductButton
               class="collection-source-action"

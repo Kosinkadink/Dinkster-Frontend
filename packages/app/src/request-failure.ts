@@ -1,5 +1,5 @@
 import { PackSnapshotError, RequestFailure, RuntimeSettingsError, SchemaVersionMismatchError, requestFailureReason } from '@dinkster/client'
-import { t, type MessageParams } from '@dinkster/core'
+import { diag, t, type Diagnostic, type MessageParams } from '@dinkster/core'
 import { PageLoadError } from '@dinkster/ui'
 import type { AppMessageKey } from './locale.js'
 
@@ -16,6 +16,12 @@ export class AppFailureError extends Error {
     super(failure.key, { cause: failure.cause })
     this.name = 'AppFailureError'
   }
+}
+
+/** Problems keeps the keyed explanation after its owner and dedupe fields are copied. */
+export function failureDiagnostic(failure: AppFailure, code: string): Diagnostic {
+  const { cause: _cause, ...display } = failure
+  return diag('error', 'validation', code, t(failure.key, failure.params), { data: { appFailure: display } })
 }
 
 /** Keep application meaning until rendering; transport failures already enter the request Log. */

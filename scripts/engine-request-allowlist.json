@@ -4,7 +4,7 @@
   "packages/app/src/home-recovery.ts": 4,
   "packages/app/src/projects-page/ProjectsPage.tsx": 2,
   "packages/app/src/shell-route.ts": 1,
-  "packages/client/src/dinkster-connection.ts": 62,
+  "packages/client/src/dinkster-connection.ts": 59,
   "packages/client/src/dinkster-library-api.ts": 14,
   "packages/client/src/dinkster-local-upload.ts": 2,
   "packages/client/src/dinkster-wire.ts": 6,

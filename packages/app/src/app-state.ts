@@ -9,13 +9,13 @@ import { DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from "./d
 import { isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from "./home-recovery.js"
 import { buildAssetMissing, installBuildAssetFailureListeners } from "./shell-route.js"
 import { dataChanged, attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
-import { engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
-import { failureMessage, failureReason, schemaLoadFailure, type AppFailure, type SchemaFailureReason } from "./request-failure.js"
+import { backendAuthority, engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
+import { appFailure, AppFailureError, failureDiagnostic, failureMessage, failureReason, schemaLoadFailure, type AppFailure, type SchemaFailureReason } from "./request-failure.js"
 import { createAppPageTabs } from "./app-page-tabs.js"
 import type { ProductToastItem, ProductToastNotification } from "@dinkster/ui"
 import Workflow from "lucide-solid/icons/workflow"
 import { isPageTab, type PageTab } from "./page-tabs.js"
-import { CORE_VIRTUAL_NODE_KINDS, activeLocale, applyOps, asConnectionId, asLineageId, blueprintFromSubgraph, asNodeId, asPortId, uuidv4, canonicalJson, formatDate, regionOutputMetadataOf, automaticValuesOfJob, supportsFormulaMirror, compile, documentResolver, coreCommandRegistry, ownJson, predictAllocatedId, initializeBoundaryViews, coreMenuContributions, createMenuRegistry, createTransactionBuilder, createReplacementRegistry, createSearchRegistry, createSignal, effectiveOccurrenceTopology, planClearUnusedSlots, type OccurrenceSolveOptions, effectiveTopologyDrivesPort, effectiveWidgetDefault, elaborateInterface, type ElaborateOptions, elabInputsOf, elabOutputsOf, buildGraphConnectivity, documentNodeResolver, detectFormat, diag, createLocalSession, connectSharedSession, type PreparedDocumentDispatch, replayHistoryOps, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, type SessionConflict, type NumericCorrection, environmentDrift, executionKey, ExtensionHost, type ExtensionHostOptions, type ExtensionEditorKind, type EditorBinding, type ExtensionPanelContributionV1, type CanvasLayerContribution, type NodeDecorationContribution, type FrontendPrivilege, t, importLitegraphAsync, INCOMPLETE_IMPORT_EXT_KEY, type ImportLitegraphResult, type ComfyTranslation, loadDocument, inputsOf, isPortEndpoint, nodeStatesFromDinksterJob, occurrenceDynamicView, occurrenceKey, EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, planFreshSubgraphCreate, parseOccurrenceKey, projectWorkspaceCompileArtifact, registerSchemaRules, attachReplacementRules, documentNeedsReplacementRules, litegraphNeedsReplacementRules, isImportRule, isSameTypeMigration, planReplacement, replacementInvocation, scanReplacements, defaultNumberProblems, storedNumberFixes, storedSaveTargetFixes, type StoredSaveTargetFix, storedRuleFixes, applyStoredProblemFixes, onEditParts, runSteps, type StoredNumberFix, type StoredProblemFix, type PressOutcome, type StepPlace, subgraphDefIdOf, resetMenuContributions, schemaForEditorRole, resolvePreviewPolicy, semanticHashOf, type CommandInvocation, type CommandOutcome, type CompileInput, type CompileResult, type ConnectionId, type ControllerInputProvenance, inGoneMember, wiresFromNode, type Diagnostic, type ExecutionRef, type ExecutionScope, type JsonObject, type Json, type LineageId, type NodeData, type NodeId, type NodeOutputSummary, type NodeProgress, type NodeSchema, type SchemaResolver, type NormalizedEvent, type ReadonlySignal, type ReplacementRegistry, type ReplacementRule, type RemovedNode, type ReplacementScanItem, type SelectorChoice, type GraphDef, type Signal, type WorkflowDocument, type VirtualNodeKind, type Vec2, type CompileArtifact } from "@dinkster/core"
+import { CORE_VIRTUAL_NODE_KINDS, activeLocale, applyOps, asConnectionId, asLineageId, blueprintFromSubgraph, asNodeId, asPortId, uuidv4, canonicalJson, formatDate, supportsFormulaMirror, compile, documentResolver, coreCommandRegistry, ownJson, predictAllocatedId, initializeBoundaryViews, coreMenuContributions, createMenuRegistry, createTransactionBuilder, createReplacementRegistry, createSearchRegistry, createSignal, effectiveOccurrenceTopology, planClearUnusedSlots, type OccurrenceSolveOptions, effectiveTopologyDrivesPort, effectiveWidgetDefault, elaborateInterface, type ElaborateOptions, elabInputsOf, elabOutputsOf, buildGraphConnectivity, documentNodeResolver, detectFormat, diag, createLocalSession, connectSharedSession, type PreparedDocumentDispatch, replayHistoryOps, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, type SessionConflict, type NumericCorrection, environmentDrift, executionKey, ExtensionHost, type ExtensionHostOptions, type ExtensionEditorKind, type EditorBinding, type ExtensionPanelContributionV1, type CanvasLayerContribution, type NodeDecorationContribution, type FrontendPrivilege, t, importLitegraphAsync, INCOMPLETE_IMPORT_EXT_KEY, type ImportLitegraphResult, type ComfyTranslation, loadDocument, inputsOf, isPortEndpoint, occurrenceDynamicView, occurrenceKey, EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, planFreshSubgraphCreate, parseOccurrenceKey, projectWorkspaceCompileArtifact, registerSchemaRules, attachReplacementRules, documentNeedsReplacementRules, litegraphNeedsReplacementRules, isImportRule, isSameTypeMigration, planReplacement, replacementInvocation, scanReplacements, defaultNumberProblems, storedNumberFixes, storedSaveTargetFixes, type StoredSaveTargetFix, storedRuleFixes, applyStoredProblemFixes, onEditParts, runSteps, type StoredNumberFix, type StoredProblemFix, type PressOutcome, type StepPlace, subgraphDefIdOf, resetMenuContributions, schemaForEditorRole, resolvePreviewPolicy, semanticHashOf, type CommandInvocation, type CommandOutcome, type CompileInput, type CompileResult, type ConnectionId, type ControllerInputProvenance, inGoneMember, wiresFromNode, type Diagnostic, type ExecutionRef, type ExecutionScope, type JsonObject, type Json, type LineageId, type NodeData, type NodeId, type NodeSchema, type SchemaResolver, type NormalizedEvent, type ReadonlySignal, type ReplacementRegistry, type ReplacementRule, type RemovedNode, type ReplacementScanItem, type SelectorChoice, type GraphDef, type Signal, type WorkflowDocument, type VirtualNodeKind, type Vec2, type CompileArtifact } from "@dinkster/core"
 import { lookupAnswersOf, recordRunAnswers } from "./lookup-demand.js"
 import { FileFacts } from "./file-facts.js"
 import { VideoPlaybackMemory } from "./video-preview.js"
@@ -74,6 +74,7 @@ import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE
 import { createActionHost, type ButtonPlace } from "./button-presses.js"
 import { ProblemFixes, problemFixKey } from "./problem-fixes.js"
 import { AdjustmentNotices } from "./adjustment-notices.js"
+import { ExecutionResults } from "./execution-results.js"
 import { RemoteTemplateCatalog, type RemoteTemplateDescriptor } from "./template-catalog.js"
 import type { CatalogNode } from "./node-catalog.js"
 import { activeProjectId, scopedSharedName, scopedStorageKey } from "./projects.js"
@@ -84,7 +85,7 @@ import { extensionPanel, ExtensionEditorHost, HostUiContributionRegistry } from 
 import { ExtensionWorld } from "./extension-world.js"
 import { registerCoreWidgetEditors } from "./editors/widget-editors.js"
 import { captureWebcamFrame, webcamError } from "./webcam.js"
-import { EXECUTION_RESULTS_STORAGE_KEY, clearExecutionResultJobRef, clearExecutionResults, loadExecutionResults, persistedCompileProof, removeExecutionResult, saveExecutionResult, type ExecutionResultBackendIdentity, type PersistedExecutionResult } from "./execution-result-persistence.js"
+import { EXECUTION_RESULTS_STORAGE_KEY, clearExecutionResultJobRef, clearExecutionResults, saveExecutionResult } from "./execution-result-persistence.js"
 import { COLLAB_SCOPE, httpCollabTransport, stableActorId, type CollabTransport } from "./collab.js"
 import { connectSharedWorkerSession, type SharedWorkerPortFactory } from "./shared-worker-connection.js"
 import { SharedWorkerTabConnection, type WorkspaceWorkerPortFactory } from "./workspace-worker-connection.js"
@@ -1189,7 +1190,7 @@ export class AppState {
   private readonly workspaceActorId = randomWorkspaceId("window");
   private tabViewUpdateTime = 0;
   private tabViewUpdateSequence = 0;
-  private readonly backendClientId = sharedBackendClientId();
+  readonly backendClientId = sharedBackendClientId();
   private readonly workspaceEvents: WorkspaceEventChannel | undefined;
   private readonly workspaceExecutionEvents = new Set<string>();
   private readonly pendingExecutionEvents = new Map<string, Promise<void>>();
@@ -1224,7 +1225,7 @@ export class AppState {
       event.key === scopedStorageKey(EXECUTION_RESULTS_STORAGE_KEY) &&
       event.newValue !== null
     ) {
-      this.refreshPersistedExecutionResults();
+      this.executionResults.refreshPersistedExecutionResults();
     }
     if (
       !this.disposed &&
@@ -1788,7 +1789,7 @@ export class AppState {
     }
     globalThis.addEventListener?.("storage", this.receiveStorage);
     this.store.executions.subscribe((execs) =>
-      this.hydrateCachedOutputs(execs),
+      this.executionResults.hydrateCachedOutputs(execs),
     );
     this.store.executions.subscribe(() => this.pruneExtensionWorlds());
     const persistedExecutions = new WeakSet<ExecutionState>();
@@ -1800,7 +1801,7 @@ export class AppState {
         const identity =
           backend === undefined
             ? undefined
-            : this.executionResultIdentity(backend);
+            : this.executionResults.executionResultIdentity(backend);
         if (identity !== undefined) saveExecutionResult(execution, identity);
       }
       if (
@@ -1810,7 +1811,7 @@ export class AppState {
             this.store.canRestoreCompleted(execution.ref),
         )
       )
-        this.refreshPersistedExecutionResults();
+        this.executionResults.refreshPersistedExecutionResults();
     });
     // Once per run: a recorded lookup answer the editor does not hold makes that call old.
     // Reconnects and restores hand over the same records again as new arrays.
@@ -4489,7 +4490,7 @@ export class AppState {
             void this.refreshPackLocaleOverlay(nativeBackend, fresh);
             requestCurrentDiagnostics(gen);
             freshGen = gen;
-            await this.restoreExecutionResults(
+            await this.executionResults.restoreExecutionResults(
               nativeBackend,
               layered,
               () => current() && gen === staleGen,
@@ -4679,7 +4680,7 @@ export class AppState {
         }
       };
       const prepareHydration: PrepareExecutionHydration = (ref) =>
-        this.prepareExecutionHydration(nativeBackend)(ref);
+        this.executionResults.prepareExecutionHydration(nativeBackend)(ref);
       const disposeConnection = wire(
         connection,
         () =>
@@ -12704,6 +12705,10 @@ export class AppState {
     const backend = this.ownedLibraryBackend(owner);
     if (!backend) return false;
     try {
+      dataChanged(backend.connection, "authority");
+      if (!await backendAuthority(backend, "jobs:cancel")())
+        throw new AppFailureError({ key: "history.permissionDenied", retryable: false });
+      if (!this.ownerStillLive(backend)) return false;
       const deleted = await backend.connection.deleteHistoryRun(
         runId,
         LIBRARY_SCOPE,
@@ -12713,13 +12718,11 @@ export class AppState {
       }
       return deleted;
     } catch (e) {
+      const failure = appFailure(e, "history.deleteFailed");
+      if (failure.key === "request.reason.access") dataChanged(backend.connection, "authority");
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-        diag(
-          "error",
-          "validation",
-          "history.deleteFailed",
-          failureMessage(e, "The run record could not be deleted."),
-        ),
+        failureDiagnostic(failure.key === "request.reason.access"
+          ? { ...failure, key: "history.permissionDenied" } : failure, "history.deleteFailed"),
       ]);
       throw e;
     } finally {
@@ -12734,21 +12737,23 @@ export class AppState {
    */
   async clearRunHistory(owner: string): Promise<number> {
     const backend = this.ownedLibraryBackend(owner);
-    if (!backend) throw new Error("The machine is no longer available.");
+    if (!backend) throw new AppFailureError({ key: "history.machineUnavailable", retryable: false });
     try {
+      dataChanged(backend.connection, "authority");
+      if (!await backendAuthority(backend, "jobs:cancel")())
+        throw new AppFailureError({ key: "history.permissionDenied", retryable: false });
+      if (!this.ownerStillLive(backend)) return 0;
       const deleted = await backend.connection.clearHistory({
         scope: LIBRARY_SCOPE,
       });
       clearExecutionResults(backend.id);
       return deleted;
     } catch (e) {
+      const failure = appFailure(e, "history.clearFailed");
+      if (failure.key === "request.reason.access") dataChanged(backend.connection, "authority");
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-        diag(
-          "error",
-          "validation",
-          "history.clearFailed",
-          failureMessage(e, "Run history could not be cleared."),
-        ),
+        failureDiagnostic(failure.key === "request.reason.access"
+          ? { ...failure, key: "history.permissionDenied" } : failure, "history.clearFailed"),
       ]);
       throw e;
     } finally {
@@ -13182,7 +13187,7 @@ export class AppState {
   }
 
   /** Locale labels do not change the schema snapshot used for asset admission. */
-  private readonly packLocaleSources = new WeakMap<
+  readonly packLocaleSources = new WeakMap<
     SchemaRegistry,
     SchemaRegistry
   >();
@@ -13384,330 +13389,7 @@ export class AppState {
     else await this.loadBackendSchemas(backend);
   }
 
-  private executionResultIdentity(
-    backend: Backend,
-    registry: SchemaRegistry | undefined = backend.registry.get(),
-  ): ExecutionResultBackendIdentity | undefined {
-    if (backend.protocol !== "dinkster" || registry?.server === undefined)
-      return undefined;
-    return {
-      connection: backend.id,
-      baseUrl: backend.baseUrl,
-      clientId: `${this.backendClientId}:${backend.id}`,
-      serverVersion: registry.server.version,
-      schemaWire: registry.server.schemaWire,
-    };
-  }
-
-  private async validatedExecutionResult(
-    backend: Backend & { readonly protocol: "dinkster" },
-    registry: SchemaRegistry,
-    result: PersistedExecutionResult,
-    stillCurrent: () => boolean,
-    document: WorkflowDocument,
-  ): Promise<
-    Parameters<ExecutionStore["restoreCompleted"]>[0] | null | undefined
-  > {
-    if (
-      result.ref.connection !== backend.id ||
-      result.proof.connection !== backend.id ||
-      result.proof.schemaHash !== registry.hash
-    )
-      return undefined;
-    const history = await backend.connection.getHistoryRun(
-      result.jobRef,
-      LIBRARY_SCOPE,
-    );
-    if (
-      history === undefined ||
-      history.state !== "completed" ||
-      history.jobRef !== result.jobRef ||
-      history.clientId !== result.backend.clientId ||
-      history.jobId !== result.ref.prompt ||
-      history.sourceDocument !== result.sourceDocument ||
-      history.principalId !== result.submittedBy?.principalId ||
-      history.principalKind !== result.submittedBy?.kind
-    )
-      return undefined;
-    if (!stillCurrent()) return null;
-    const job = await backend.connection.fetchJob(result.ref.prompt);
-    if (
-      job === undefined ||
-      job.state !== "completed" ||
-      job.jobRef !== result.jobRef ||
-      job.sourceDocument !== result.sourceDocument ||
-      job.submittedBy?.principalId !== result.submittedBy?.principalId ||
-      job.submittedBy?.kind !== result.submittedBy?.kind
-    )
-      return undefined;
-    if (!stillCurrent()) return null;
-    const choices = new Map(
-      (result.proof.choices ?? []).map((choice) => [
-        JSON.stringify([choice.graph, choice.selector]),
-        choice.candidate,
-      ]),
-    );
-    const compiled = compile({
-      document,
-      revision: result.proof.revision,
-      resolve: registry.resolve,
-      scope: result.proof.scope,
-      connection: backend.id,
-      schemaHash: registry.hash,
-      listCountChoices: result.proof.listCountChoices ?? {},
-      candidateOverride: ({ graph, selector, candidates }) => {
-        const choice = choices.get(JSON.stringify([graph, selector]));
-        return choice !== undefined && candidates.includes(choice)
-          ? choice
-          : undefined;
-      },
-      pickCandidate: () => 0,
-      ...(registry.graphFeatures === undefined
-        ? {}
-        : { graphFeatures: registry.graphFeatures }),
-    });
-    if (
-      !compiled.ok ||
-      canonicalJson(persistedCompileProof(compiled.artifact)) !==
-        canonicalJson(result.proof)
-    ) {
-      return undefined;
-    }
-
-    const queries = new Map<string, Set<string>>();
-    const addQueries = (
-      byNode: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
-    ): void => {
-      for (const [nodeId, outputs] of Object.entries(byNode)) {
-        let ids = queries.get(nodeId);
-        if (!ids) queries.set(nodeId, (ids = new Set()));
-        for (const outputId of Object.keys(outputs)) ids.add(outputId);
-      }
-    };
-    addQueries(result.outputs);
-    addQueries(
-      Object.fromEntries(
-        Object.entries(result.nodes).map(([nodeId, progress]) => [
-          nodeId,
-          progress.outputs ?? {},
-        ]),
-      ),
-    );
-    if (workspaceRecord(job.outputs))
-      addQueries(
-        job.outputs as Readonly<
-          Record<string, Readonly<Record<string, unknown>>>
-        >,
-      );
-    if ([...queries.values()].reduce((total, ids) => total + ids.size, 0) > 512)
-      return undefined;
-
-    const jobNodes = nodeStatesFromDinksterJob(job);
-    const nodes: Record<string, NodeProgress> = {};
-    const outputs: Record<string, Record<string, unknown>> = {};
-    for (const [nodeId, outputIds] of queries) {
-      const progress = jobNodes[nodeId];
-      if (progress?.state !== "done" && progress?.state !== "cached") continue;
-      if (progress.unmadeOutputs?.length)
-        nodes[nodeId] = {
-          state: progress.state,
-          unmadeOutputs: progress.unmadeOutputs,
-        };
-      for (const outputId of outputIds) {
-        if (!stillCurrent() || !this.store.canRestoreCompleted(result.ref))
-          return null;
-        const peek = await backend.connection
-          .values()
-          .peek({ jobId: result.ref.prompt, nodeId, outputId });
-        if (!stillCurrent() || !this.store.canRestoreCompleted(result.ref))
-          return null;
-        if (!peek.available) {
-          if (
-            peek.status === 0 ||
-            peek.status === 408 ||
-            peek.status === 429 ||
-            peek.status >= 500 ||
-            peek.reason === "malformed-response"
-          )
-            return null;
-          continue;
-        }
-        const descriptor = peek.descriptor;
-        const meta =
-          descriptor.typeId === "REGION"
-            ? regionOutputMetadataOf(descriptor.meta)
-            : undefined;
-        const summary: NodeOutputSummary = {
-          typeId: descriptor.typeId,
-          ...(descriptor.length === undefined
-            ? {}
-            : { length: descriptor.length }),
-          ...(descriptor.value === undefined
-            ? {}
-            : { value: descriptor.value }),
-          ...(meta === undefined ? {} : { meta }),
-        };
-        nodes[nodeId] = {
-          ...progress,
-          outputs: { ...nodes[nodeId]?.outputs, [outputId]: summary },
-        };
-        outputs[nodeId] = { ...outputs[nodeId], [outputId]: descriptor };
-      }
-    }
-    for (const artifact of job.artifacts ?? []) {
-      const progress = jobNodes[artifact.nodeId];
-      if (
-        (progress?.state === "done" || progress?.state === "cached") &&
-        nodes[artifact.nodeId] === undefined
-      ) {
-        nodes[artifact.nodeId] = progress;
-      }
-    }
-    if (Object.keys(nodes).length === 0) return undefined;
-    return {
-      ref: result.ref,
-      artifact: compiled.artifact,
-      nodes,
-      outputs,
-      artifacts: job.artifacts ?? [],
-      ...(result.submittedBy === undefined
-        ? {}
-        : { submittedBy: result.submittedBy }),
-      automaticValues: automaticValuesOfJob(job),
-      jobRef: result.jobRef,
-      sourceDocument: result.sourceDocument,
-      ...(history.workflowName === undefined
-        ? {}
-        : { workflowName: history.workflowName }),
-      queuedAt: result.queuedAt,
-      endedAt: result.endedAt,
-    };
-  }
-
-  private readonly resultRestorations = new WeakMap<
-    Backend,
-    { dirty: boolean }
-  >();
-  private pendingResultRestorations = 0;
-
-  private refreshPersistedExecutionResults(): void {
-    for (const backend of this.backends.get()) {
-      if (backend.protocol !== "dinkster") continue;
-      const pending = this.resultRestorations.get(backend);
-      if (pending !== undefined) {
-        pending.dirty = true;
-        continue;
-      }
-      const request = { dirty: true };
-      this.resultRestorations.set(backend, request);
-      void (async () => {
-        try {
-          while (
-            request.dirty &&
-            !this.disposed &&
-            this.backends.get().includes(backend)
-          ) {
-            request.dirty = false;
-            const registry = backend.registry.get();
-            if (
-              registry === undefined ||
-              backend.schemaState.get().status !== "ready"
-            )
-              return;
-            await this.restoreExecutionResults(
-              backend,
-              registry,
-              () => backend.schemaState.get().status === "ready",
-            );
-          }
-        } finally {
-          this.resultRestorations.delete(backend);
-        }
-      })();
-    }
-  }
-
-  private async restoreExecutionResults(
-    backend: Backend & { readonly protocol: "dinkster" },
-    registry: SchemaRegistry,
-    schemasCurrent: () => boolean,
-  ): Promise<void> {
-    const identity = this.executionResultIdentity(backend, registry);
-    if (identity === undefined || !schemasCurrent()) return;
-    const project = activeProjectId();
-    let connectionChanged = false;
-    const unsubscribe = backend.connection.status.subscribe(() => {
-      connectionChanged = true;
-    });
-    const current = (): boolean => {
-      const held = backend.registry.get();
-      return (
-        !this.disposed &&
-        !connectionChanged &&
-        activeProjectId() === project &&
-        this.backends.get().includes(backend) &&
-        schemasCurrent() &&
-        (held === registry ||
-          (held !== undefined && this.packLocaleSources.get(held) === registry))
-      );
-    };
-    this.pendingResultRestorations += 1;
-    try {
-      for (const result of loadExecutionResults(identity)) {
-        if (!current()) return;
-        if (!this.store.canRestoreCompleted(result.ref)) continue;
-        let held = this.store.get(result.ref);
-        const resultCurrent = (): boolean =>
-          current() && this.store.get(result.ref) === held;
-        try {
-          const source = await backend.connection.fetchAssetText(
-            result.sourceDocument,
-          );
-          if (!current()) return;
-          if (source === undefined) {
-            removeExecutionResult(result);
-            continue;
-          }
-          let document: WorkflowDocument;
-          try {
-            const loaded = loadDocument(JSON.parse(source) as unknown).document;
-            if (loaded === undefined) {
-              removeExecutionResult(result);
-              continue;
-            }
-            document = loaded;
-          } catch {
-            removeExecutionResult(result);
-            continue;
-          }
-          const restored = await this.validatedExecutionResult(
-            backend,
-            registry,
-            result,
-            resultCurrent,
-            document,
-          );
-          if (restored === null || !resultCurrent()) continue;
-          if (restored === undefined) removeExecutionResult(result);
-          else if (this.store.canRestoreCompleted(restored.ref)) {
-            this.retainedRegistries.set(restored.artifact, registry);
-            this.store.restoreCompleted(restored);
-            held = this.store.get(restored.ref);
-            // Hydrated results do not enter reconnect reconciliation; recover
-            // their coded warnings from the optional durable journal here.
-            void backend.connection
-              .backfillRunLog(restored.jobRef, LIBRARY_SCOPE)
-              .catch(() => {});
-          }
-        } catch {
-          // A transport failure proves nothing; retry the persisted result on a later reload.
-        }
-      }
-    } finally {
-      this.pendingResultRestorations -= 1;
-      unsubscribe();
-    }
-  }
+  readonly executionResults = new ExecutionResults(this);
 
   /** Retry one live backend's schema request without changing its connection. */
   async refreshBackendSchemas(backend: Backend): Promise<void> {
@@ -13955,7 +13637,7 @@ export class AppState {
       backend.refreshDiagnostics();
       if (backend.protocol === "dinkster") {
         void this.refreshPackLocaleOverlay(backend, registry);
-        await this.restoreExecutionResults(backend, layered, current);
+        await this.executionResults.restoreExecutionResults(backend, layered, current);
         if (current())
           void this.projectNeeds.checkProjectNeeds(backend, undefined, undefined, true);
       }
@@ -14550,7 +14232,7 @@ export class AppState {
           ? artifact
           : { ...artifact, automaticCalls: result.artifact.automaticCalls };
       this.retainedRegistries.set(registered, registry);
-      this.hydrated.delete(key);
+      this.executionResults.hydrated.delete(key);
       this.store.register(
         registration.ref,
         registered,
@@ -15702,77 +15384,6 @@ export class AppState {
     });
   }
 
-  /** Keys already hydrated (or being hydrated) from /history. */
-  private readonly hydrated = new Set<string>();
-  private pendingExecutionHydrations = 0;
-
-  private prepareExecutionHydration(
-    backend: Backend,
-  ): PrepareExecutionHydration {
-    const connection = backend.connection;
-    return (ref) => {
-      const generation = this.assetConnectionGenerations.get(connection);
-      const held = this.store.get(ref);
-      if (held === undefined) return async () => false;
-      const project = activeProjectId();
-      const current = (): boolean => {
-        const state = this.store.get(ref);
-        return (
-          !this.disposed &&
-          activeProjectId() === project &&
-          generation === this.assetConnectionGenerations.get(connection) &&
-          this.backendFor(backend.id) === backend &&
-          state !== undefined &&
-          state.artifact === held.artifact &&
-          state.jobRef === held.jobRef &&
-          state.sourceDocument === held.sourceDocument
-        );
-      };
-      return async (job) => {
-        if (!current()) return false;
-        if (job === undefined) return true;
-        if (held.jobRef !== undefined && job.jobRef !== held.jobRef)
-          return false;
-        if (job.sourceDocument !== held.sourceDocument) return false;
-        return current();
-      };
-    };
-  }
-
-  /** Cached runs fetch their output descriptors after reconnect. */
-  private hydrateCachedOutputs(
-    execs: ReadonlyMap<string, ExecutionState>,
-  ): void {
-    if (this.disposed) return;
-    for (const state of execs.values()) {
-      if (
-        !["completed", "error", "cancelled"].includes(state.status) ||
-        state.artifactsHydrated
-      )
-        continue;
-      if (this.hydrated.has(state.key)) continue;
-      // Route by the execution's OWN connection; a removed backend's runs
-      // simply stay unhydrated (retried if it is ever re-added).
-      const backend = this.backendFor(state.ref.connection);
-      if (!backend) continue;
-      this.hydrated.add(state.key);
-      this.pendingExecutionHydrations += 1;
-      void hydrateDinksterTerminalExecution(
-        backend.connection,
-        this.store,
-        state.ref,
-        this.prepareExecutionHydration(backend),
-      )
-        .then(() => {
-          if (!this.store.get(state.ref)?.artifactsHydrated)
-            this.hydrated.delete(state.key);
-        })
-        .catch(() => this.hydrated.delete(state.key))
-        .finally(() => {
-          this.pendingExecutionHydrations -= 1;
-        });
-    }
-  }
 
   /**
    * Latest execution belonging to a document lineage. Matching is by the

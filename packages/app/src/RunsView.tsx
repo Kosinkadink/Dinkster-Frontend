@@ -11,6 +11,7 @@ import {
 } from "solid-js";
 import {
   copyText,
+  createPageLoad,
   ProductDisclosure,
   ProductIcon,
   ProductImageUnavailable,
@@ -35,6 +36,7 @@ import {
   type ExecutionStatus,
 } from "@dinkster/client";
 import { failureMessage } from "./request-failure.js";
+import { backendAuthority } from "./engine-reads.js";
 import {
   LIBRARY_SCOPE,
   type AppState,
@@ -573,6 +575,7 @@ export function createRunsView(host: RunsViewHost) {
   const StoredRun = (p: {
     entry: CollectionEntry;
     selected: () => boolean;
+    canDelete: boolean;
   }) => {
     const [loaded, setLoaded] = createSolidSignal<{
       execution: ExecutionState;
@@ -870,7 +873,7 @@ export function createRunsView(host: RunsViewHost) {
           if (p.entry.diagnostics !== undefined)
             await copyText(p.entry.diagnostics);
         }}
-        onDelete={act("delete")}
+        onDelete={p.canDelete ? act("delete") : undefined}
       />
     );
     return (
@@ -985,161 +988,192 @@ export function createRunsView(host: RunsViewHost) {
       .filter((execution) => execution.status === "queued")
       .sort((a, b) => (placeInLine(a, all) ?? 0) - (placeInLine(b, all) ?? 0));
   };
-  const RunsPanel = () => (
-    <div class="rail-panel-body runs-panel" data-testid="runs-panel">
-      <Show when={props.projectOpening || activeTab()}>
-        <div data-testid="runs-scope" data-selected-id={shownRunScope()}>
-          <ProductSegmented
-            label={message("runs.scope")}
-            value={shownRunScope()}
-            options={(["workflow", "all"] as const).map((scope) => ({
-              value: scope,
-              label: message(`runs.scope.${scope}`),
-              disabled: props.projectOpening
-                ? message("collection.state.loading")
-                : undefined,
-            }))}
-            onChange={(scope) => setRunScope(scope)}
-          />
-        </div>
-      </Show>
-      <Show
-        when={!props.projectOpening}
-        fallback={
-          <ProductEmptyState
-            tone="loading"
-            title={message("collection.state.loading")}
-          />
-        }
-      >
-        <Show when={runningRuns().length > 0}>
-          <RunSection
-            title={message("runs.section.running", {
-              count: runningRuns().length,
-            })}
-            testId="runs-running"
-          >
-            <RunList runs={runningRuns()} all={app.executionList()} />
-          </RunSection>
-        </Show>
-        <Show when={queuedRuns().length > 0}>
-          <RunSection
-            title={message("runs.section.queued", {
-              count: queuedRuns().length,
-            })}
-            testId="runs-queued"
-          >
-            <RunList runs={queuedRuns()} all={app.executionList()} />
-          </RunSection>
+  const RunsPanel = () => {
+    const authorities = createMemo(() =>
+      backends().map((backend) => {
+        const principal = useSignal(backend.connection.principalGeneration);
+        const page = createPageLoad<boolean>();
+        createEffect(() => {
+          principal();
+          void page.load(backendAuthority(backend, "jobs:cancel"), {
+            retainValue: false,
+          });
+        });
+        return { backend, page };
+      }),
+    );
+    const canDelete = (owner: string | undefined): boolean => {
+      const authority = authorities().find(
+        (entry) => entry.backend.id === owner,
+      );
+      return authority?.page.value() === true && !authority.page.pending();
+    };
+    return (
+      <div class="rail-panel-body runs-panel" data-testid="runs-panel">
+        <Show when={props.projectOpening || activeTab()}>
+          <div data-testid="runs-scope" data-selected-id={shownRunScope()}>
+            <ProductSegmented
+              label={message("runs.scope")}
+              value={shownRunScope()}
+              options={(["workflow", "all"] as const).map((scope) => ({
+                value: scope,
+                label: message(`runs.scope.${scope}`),
+                disabled: props.projectOpening
+                  ? message("collection.state.loading")
+                  : undefined,
+              }))}
+              onChange={(scope) => setRunScope(scope)}
+            />
+          </div>
         </Show>
         <Show
-          when={shownRunScope() === "workflow"}
+          when={!props.projectOpening}
           fallback={
-            <>
-              <CollectionPanel
-                sources={[
-                  activeBackend().protocol === "dinkster"
-                    ? storedRuns
-                    : browserHistory,
-                ]}
-                listOnly
-                populatedTitle={message("runs.section.finished")}
-                refreshTick={libraryTick}
-                searchLabel={message("runs.search")}
-                renderState={(state) =>
-                  state.kind === "empty" ? (
-                    <Show
-                      when={
-                        runningRuns().length === 0 && queuedRuns().length === 0
-                      }
-                    >
-                      <ProductEmptyState title={message("runs.stored.empty")} />
-                    </Show>
-                  ) : undefined
-                }
-                entryContent={(entry, selected) => (
-                  <StoredRun entry={entry()} selected={selected} />
-                )}
-                onAction={libraryEntryAction}
-                sourceActions={[
-                  {
-                    sourceId: "runs",
-                    id: "clear",
-                    label: message("runs.clear.action"),
-                  },
-                ]}
-                onSourceAction={librarySourceAction}
-              />
-            </>
+            <ProductEmptyState
+              tone="loading"
+              title={message("collection.state.loading")}
+            />
           }
         >
+          <Show when={runningRuns().length > 0}>
+            <RunSection
+              title={message("runs.section.running", {
+                count: runningRuns().length,
+              })}
+              testId="runs-running"
+            >
+              <RunList runs={runningRuns()} all={app.executionList()} />
+            </RunSection>
+          </Show>
+          <Show when={queuedRuns().length > 0}>
+            <RunSection
+              title={message("runs.section.queued", {
+                count: queuedRuns().length,
+              })}
+              testId="runs-queued"
+            >
+              <RunList runs={queuedRuns()} all={app.executionList()} />
+            </RunSection>
+          </Show>
           <Show
-            when={workflowExecutions().length > 0}
-            fallback={<ProductEmptyState title={message("runs.empty")} />}
+            when={shownRunScope() === "workflow"}
+            fallback={
+              <>
+                <CollectionPanel
+                  sources={[
+                    activeBackend().protocol === "dinkster"
+                      ? storedRuns
+                      : browserHistory,
+                  ]}
+                  listOnly
+                  populatedTitle={message("runs.section.finished")}
+                  refreshTick={libraryTick}
+                  searchLabel={message("runs.search")}
+                  renderState={(state) =>
+                    state.kind === "empty" ? (
+                      <Show
+                        when={
+                          runningRuns().length === 0 &&
+                          queuedRuns().length === 0
+                        }
+                      >
+                        <ProductEmptyState
+                          title={message("runs.stored.empty")}
+                        />
+                      </Show>
+                    ) : undefined
+                  }
+                  entryContent={(entry, selected) => (
+                    <StoredRun
+                      entry={entry()}
+                      selected={selected}
+                      canDelete={canDelete(entry().owner)}
+                    />
+                  )}
+                  onAction={libraryEntryAction}
+                  sourceActions={[
+                    {
+                      sourceId: "runs",
+                      id: "clear",
+                      label: message("runs.clear.action"),
+                      visible: canDelete,
+                    },
+                  ]}
+                  onSourceAction={librarySourceAction}
+                />
+              </>
+            }
           >
             <Show
-              when={workflowExecutions().some(
-                (execution) => !runIsPending(execution),
-              )}
+              when={workflowExecutions().length > 0}
+              fallback={<ProductEmptyState title={message("runs.empty")} />}
             >
-              <RunSection
-                title={message("runs.section.finished")}
-                testId="runs-finished"
+              <Show
+                when={workflowExecutions().some(
+                  (execution) => !runIsPending(execution),
+                )}
               >
-                <For each={executionGroups().map((group) => group.id)}>
-                  {(id) => (
-                    <Show
-                      when={executionGroups().find((group) => group.id === id)}
-                    >
-                      {(group) => (
-                        <div
-                          class="backend-group"
-                          role="list"
-                          aria-label={
-                            group().backend?.label ??
-                            `${id} removed machine executions`
-                          }
-                        >
-                          <Show
-                            when={
-                              multiBackend() || group().backend === undefined
+                <RunSection
+                  title={message("runs.section.finished")}
+                  testId="runs-finished"
+                >
+                  <For each={executionGroups().map((group) => group.id)}>
+                    {(id) => (
+                      <Show
+                        when={executionGroups().find(
+                          (group) => group.id === id,
+                        )}
+                      >
+                        {(group) => (
+                          <div
+                            class="backend-group"
+                            role="list"
+                            aria-label={
+                              group().backend?.label ??
+                              `${id} removed machine executions`
                             }
                           >
-                            <h3
-                              class="backend-group-title"
-                              classList={{
-                                disconnected: group().backend === undefined,
-                              }}
-                              data-testid="backend-group"
-                              data-connection={id}
-                              role={
-                                group().backend === undefined
-                                  ? "status"
-                                  : undefined
+                            <Show
+                              when={
+                                multiBackend() || group().backend === undefined
                               }
                             >
-                              {group().backend?.label ??
-                                `${id} - machine removed or disconnected`}
-                            </h3>
-                          </Show>
-                          <RunList
-                            runs={group().execs.filter(
-                              (execution) => !runIsPending(execution),
-                            )}
-                            all={app.executionList()}
-                          />
-                        </div>
-                      )}
-                    </Show>
-                  )}
-                </For>
-              </RunSection>
+                              <h3
+                                class="backend-group-title"
+                                classList={{
+                                  disconnected: group().backend === undefined,
+                                }}
+                                data-testid="backend-group"
+                                data-connection={id}
+                                role={
+                                  group().backend === undefined
+                                    ? "status"
+                                    : undefined
+                                }
+                              >
+                                {group().backend?.label ??
+                                  `${id} - machine removed or disconnected`}
+                              </h3>
+                            </Show>
+                            <RunList
+                              runs={group().execs.filter(
+                                (execution) => !runIsPending(execution),
+                              )}
+                              all={app.executionList()}
+                            />
+                          </div>
+                        )}
+                      </Show>
+                    )}
+                  </For>
+                </RunSection>
+              </Show>
             </Show>
           </Show>
         </Show>
-      </Show>
-    </div>
-  );
+      </div>
+    );
+  };
   return {
     cancelling,
     runtimeNodeTitle,
