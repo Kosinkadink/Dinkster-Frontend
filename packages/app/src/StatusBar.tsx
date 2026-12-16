@@ -277,7 +277,7 @@ export function StatusBar(props: {
   const backendTick = useSignal(props.app.backendsTick);
   const settings = useSignal(props.app.settings.changed);
   const canvas = useSignal(props.app.canvasBridge);
-  const adjustmentNotices = useSignal(props.app.adjustmentNotices);
+  const adjustmentNotices = useSignal(props.app.adjustments.adjustmentNotices);
   // After its cross, the notice leaves only this count until the workflow is saved or closed.
   const adjusted = () => {
     const tab = props.tab();
@@ -659,7 +659,7 @@ export function StatusBar(props: {
                 size="compact"
                 count={adjusted()}
                 label={message("fixesNotice.count", { count: adjusted() })}
-                onOpen={() => props.app.reopenAdjustmentNotice(props.tab()!.id)}
+                onOpen={() => props.app.adjustments.reopenAdjustmentNotice(props.tab()!.id)}
               />
             </span>
           </Show>

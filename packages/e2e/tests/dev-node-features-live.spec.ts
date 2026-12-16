@@ -91,7 +91,7 @@ test('a late numeric lookup makes one shared correction and tells both viewers',
         return {
           revision: tab.store.revision,
           strength: tab.store.doc.graphs.g0!.nodes.picker!.values.strength,
-          corrections: (app.adjustmentNotices.get().get(tab.id) as { adjustments: readonly { kind: string }[] } | undefined)
+          corrections: (app.adjustments.adjustmentNotices.get().get(tab.id) as { adjustments: readonly { kind: string }[] } | undefined)
             ?.adjustments.filter((item) => item.kind === 'numberOutsideLimits').length ?? 0,
         }
       })).toEqual({ revision: beforeRevision + 2, strength: 2, corrections: 1 })
