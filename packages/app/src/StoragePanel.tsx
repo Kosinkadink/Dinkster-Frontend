@@ -898,7 +898,7 @@ export function StorageFolders(props: {
   const orderModels = (ids: readonly string[]) => {
     const state = models()!;
     void perform(() =>
-      props.connection.updateModelSettings(
+      props.connection.api.models.saveSettings(
         {
           ...state.settings,
           locations: reslot(state.settings.locations, (row) => row.id, ids),
@@ -927,7 +927,7 @@ export function StorageFolders(props: {
     }
     if (target.model)
       void perform(() =>
-        props.connection.setModelLocationEnabled(target.id, false),
+        props.connection.api.models.projectLocation(target.id, false),
       );
     else {
       const output =
@@ -943,7 +943,7 @@ export function StorageFolders(props: {
           output,
         );
         if (target.location)
-          await props.connection.setModelLocationEnabled(
+          await props.connection.api.models.projectLocation(
             target.location,
             false,
           );
@@ -1534,7 +1534,7 @@ export function StorageFolders(props: {
             "model-location-children",
             [principal()(), location.id, location.path, state.revision],
             async () => {
-              const result = await connection.fetchModelLocationChildren(
+              const result = await connection.api.models.locationChildren(
                 location.id,
                 state.revision,
                 controller.signal,
@@ -1587,7 +1587,7 @@ export function StorageFolders(props: {
         id = `${base}-${suffix}`;
       void perform(
         () =>
-          props.connection.updateModelSettings(
+          props.connection.api.models.saveSettings(
             {
               ...state.settings,
               locations: [
@@ -1612,7 +1612,7 @@ export function StorageFolders(props: {
       if (busy() || !state?.changesAllowed || !child) return;
       void perform(
         () =>
-          props.connection.updateModelSettings(
+          props.connection.api.models.saveSettings(
             {
               ...state.settings,
               locations: state.settings.locations.filter(
@@ -1721,7 +1721,7 @@ export function StorageFolders(props: {
               disabled: disabled(),
               onSelect: () => {
                 void perform(async () => {
-                  await props.connection.setModelLocationEnabled(
+                  await props.connection.api.models.projectLocation(
                     location.id,
                     true,
                   );
@@ -1744,7 +1744,7 @@ export function StorageFolders(props: {
               onSelect: () => {
                 const state = models()!;
                 void perform(() =>
-                  props.connection.updateModelSettings(
+                  props.connection.api.models.saveSettings(
                     { ...state.settings, downloadLocation: location.id },
                     state.revision,
                   ),

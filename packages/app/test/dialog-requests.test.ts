@@ -140,7 +140,7 @@ describe('installAssetConsent ownership', () => {
     const controller = new ModelDownloadsController(connection, 'studio')
     const slot = slotOf<AssetConsentRequest>()
     const open = () => installAssetConsent({ models, slot,
-      unhideModel: async (identity) => { await connection.unhideModel(identity) },
+      unhideModel: async (identity) => { await connection.api.models.unhideModel(identity) },
       modelDownloads: { connection, controller, project: 'studio' } })
     try {
       open()
@@ -411,22 +411,17 @@ describe('installAssetConsent ownership', () => {
       destination: '/models/vae/requested.safetensors', mount: 'models' }
     const plan = { ...selection, status: 'consent-required' as const, planId: 'opaque-plan' }
     let job: import('@dinkster/client').ModelDownloadJob = { ...selection, jobId: 'owned', status: 'downloading', received: 2048 }
-    const connection = {
-      planModelDownload: vi.fn(async () => plan), startModelDownload: vi.fn(async () => job),
-      fetchModelDownloads: vi.fn(async () => ({ instance: 'one', jobs: [] as typeof job[] })),
-      fetchModelDownload: vi.fn(async () => job),
-      cancelModelDownload: vi.fn(async () => ({ ...job, status: 'cancelled' as const })),
-    }
+    const connection = { api: { models: { planDownload: vi.fn(async () => plan), startDownload: vi.fn(async () => job), downloads: vi.fn(async () => ({ instance: 'one', jobs: [] as typeof job[] })), downloadJob: vi.fn(async () => job), cancelDownload: vi.fn(async () => ({ ...job, status: 'cancelled' as const })) } } }
     const input = { models: [requirement], slot, modelDownloads: { project: 'studio', connection } }
     installAssetConsent(input)
     expect(slot.value?.assets).toEqual([])
     expect(slot.value?.models?.map((entry) => entry.requirement)).toEqual([requirement])
     expect(slot.value).not.toHaveProperty('retry')
     await slot.value!.downloadModel!(0)
-    expect(connection.startModelDownload).not.toHaveBeenCalled()
+    expect(connection.api.models.startDownload).not.toHaveBeenCalled()
     await slot.value!.reviewModel!(0)
     expect(slot.value?.models?.[0]?.plan).toEqual(plan)
-    expect(connection.startModelDownload).not.toHaveBeenCalled()
+    expect(connection.api.models.startDownload).not.toHaveBeenCalled()
     await slot.value!.downloadModel!(0)
     expect(slot.value?.models?.[0]?.job?.received).toBe(2048)
     await slot.value!.cancelModel!(0)
@@ -441,11 +436,11 @@ describe('installAssetConsent ownership', () => {
     slot.set(undefined)
     await completed.downloadModel!(0)
     expect(slot.value).toBeUndefined()
-    expect(connection.startModelDownload).toHaveBeenCalledTimes(2)
+    expect(connection.api.models.startDownload).toHaveBeenCalledTimes(2)
 
     installAssetConsent(input)
     let finish!: (value: typeof plan) => void
-    connection.planModelDownload.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    connection.api.models.planDownload.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
     const review = slot.value!.reviewModel!(0)
     await flush()
     installAssetConsent(input)
@@ -461,8 +456,8 @@ describe('installAssetConsent ownership', () => {
     const { result, retries } = rejection([])
     const requirement = { name: 'gated.safetensors', kind: 'model/checkpoint' }
     const selected = { ...requirement, project: 'work', provider: 'huggingface' as const, source: 'https://huggingface.co/org/model', repo: 'org/model', revision: 'a'.repeat(40), file: requirement.name, sha256: 'b'.repeat(64), size: 17, license: 'test', destination: '/models/gated.safetensors', mount: 'models', status: 'consent-required' as const, planId: 'old-plan' }
-    const connection = { planModelDownload: async () => selected, startModelDownload: vi.fn(), fetchModelDownloads: async () => ({ instance: 'engine', jobs: [] }), fetchModelDownload: vi.fn(), cancelModelDownload: vi.fn() }
-    const provider = { fetchModelProvider: vi.fn(), saveModelProviderToken: vi.fn(), forgetModelProvider: vi.fn(), startModelProviderSignIn: vi.fn(), pollModelProviderSignIn: vi.fn(), cancelModelProviderSignIn: vi.fn() }
+    const connection = { api: { models: { planDownload: async () => selected, startDownload: vi.fn(), downloads: async () => ({ instance: 'engine', jobs: [] }), downloadJob: vi.fn(), cancelDownload: vi.fn() } } }
+    const provider = { api: { models: { providerCredentials: vi.fn(), saveProviderCredentials: vi.fn(), clearProviderCredentials: vi.fn(), startProviderSignIn: vi.fn(), pollProviderSignIn: vi.fn(), cancelProviderSignIn: vi.fn() } } }
     installAssetConsent({ result: { ...result, assetsMissing: { ...result.assetsMissing, models: [requirement] } }, slot,
       modelDownloads: { connection, providerConnection: provider, project: 'work' }, ...consentCallbacks() })
     await slot.value!.reviewModel!(0)
@@ -472,7 +467,7 @@ describe('installAssetConsent ownership', () => {
     expect(slot.value!.models![0]!.plan).toBeUndefined()
     await reviewed.downloadModel!(0)
     await slot.value!.retry!([])
-    expect(connection.startModelDownload).not.toHaveBeenCalled()
+    expect(connection.api.models.startDownload).not.toHaveBeenCalled()
     expect(retries).toHaveLength(0)
     slot.set(undefined)
   })
@@ -489,11 +484,10 @@ describe('installAssetConsent ownership', () => {
       sha256: 'b'.repeat(64), size: 137, license: 'test', destination: '/models/vae/custom.safetensors',
       mount: 'models', status: 'consent-required' as const, planId: 'reviewed-source' }
     const reviewedSources: (string | undefined)[] = []
-    const connection = { planModelDownload: async (_requirement: unknown, _signal?: AbortSignal, chosen?: string) => {
+    const connection = { api: { models: { planDownload: async (_requirement: unknown, _signal?: AbortSignal, chosen?: string) => {
       reviewedSources.push(chosen)
       return chosen ? selected : { status: 'picker-required' as const, sources: [source] }
-    }, startModelDownload: vi.fn(), fetchModelDownloads: async () => ({ instance: 'engine', jobs: [] }),
-    fetchModelDownload: vi.fn(), cancelModelDownload: vi.fn() }
+    }, startDownload: vi.fn(), downloads: async () => ({ instance: 'engine', jobs: [] }), downloadJob: vi.fn(), cancelDownload: vi.fn() } } }
     installAssetConsent({ result: { ...result, assetsMissing: { ...result.assetsMissing, models: [requirement] } }, slot,
       modelDownloads: { connection, project: 'work' }, ...consentCallbacks() })
     await slot.value!.reviewModel!(0)
@@ -510,7 +504,7 @@ describe('installAssetConsent ownership', () => {
     await reviewed.downloadModel!(0)
     await slot.value!.downloadModel!(0)
     await slot.value!.retry!([])
-    expect(connection.startModelDownload).not.toHaveBeenCalled()
+    expect(connection.api.models.startDownload).not.toHaveBeenCalled()
     expect(retries).toHaveLength(0)
     expect(reviewedSources).toEqual([undefined, source])
     slot.set(undefined)
@@ -600,25 +594,19 @@ describe('installAssetConsent ownership', () => {
       destination: '/models/vae/requested.safetensors', mount: 'models' }
     const plan = { ...selection, status: 'consent-required' as const, planId: 'opaque-plan' }
     let job: import('@dinkster/client').ModelDownloadJob = { ...selection, jobId: 'owned', status: 'downloading', received: 2048 }
-    const connection = {
-      planModelDownload: vi.fn(async () => plan),
-      startModelDownload: vi.fn(async () => job),
-      fetchModelDownloads: vi.fn(async () => ({ instance: 'one', jobs: [] as typeof job[] })),
-      fetchModelDownload: vi.fn(async (): Promise<typeof job | undefined> => job),
-      cancelModelDownload: vi.fn(async () => ({ ...job, status: 'cancelled' as const })),
-    }
+    const connection = { api: { models: { planDownload: vi.fn(async () => plan), startDownload: vi.fn(async () => job), downloads: vi.fn(async () => ({ instance: 'one', jobs: [] as typeof job[] })), downloadJob: vi.fn(async (): Promise<typeof job | undefined> => job), cancelDownload: vi.fn(async () => ({ ...job, status: 'cancelled' as const })) } } }
     const input = { result: { ...result, assetsMissing: { ...result.assetsMissing, models: [requirement] } },
       slot, modelDownloads: { project: 'studio', connection }, ...consentCallbacks() }
     installAssetConsent(input)
     await slot.value!.retry!([])
     expect(retries).toHaveLength(0)
     await slot.value!.downloadModel!(0)
-    expect(connection.startModelDownload).not.toHaveBeenCalled()
+    expect(connection.api.models.startDownload).not.toHaveBeenCalled()
     const staleDownload = slot.value!.downloadModel!
     await slot.value!.reviewModel!(0)
     expect(slot.value!.models![0]!.plan).toEqual(plan)
     await staleDownload(0)
-    expect(connection.startModelDownload).not.toHaveBeenCalled()
+    expect(connection.api.models.startDownload).not.toHaveBeenCalled()
     await slot.value!.downloadModel!(0)
     expect(slot.value!.models![0]!.job?.received).toBe(2048)
     await slot.value!.retry!([])
@@ -627,10 +615,10 @@ describe('installAssetConsent ownership', () => {
     expect(slot.value!.models![0]!.job?.status).toBe('cancelled')
     await slot.value!.reviewModel!(0)
     await slot.value!.downloadModel!(0)
-    connection.fetchModelDownload.mockResolvedValueOnce(undefined)
+    connection.api.models.downloadJob.mockResolvedValueOnce(undefined)
     await slot.value!.reviewModel!(0)
     expect(slot.value!.models![0]!.interrupted).toBe(true)
-    expect(connection.startModelDownload).toHaveBeenCalledTimes(2)
+    expect(connection.api.models.startDownload).toHaveBeenCalledTimes(2)
     await slot.value!.reviewModel!(0)
     await slot.value!.downloadModel!(0)
     job = { ...job, status: 'completed', received: 8192, path: '/models/odd/existing.safetensors', reused: true }
@@ -643,15 +631,15 @@ describe('installAssetConsent ownership', () => {
     expect(slot.value).toBeUndefined()
     installAssetConsent(input)
     let resolve!: (value: typeof plan) => void
-    connection.planModelDownload.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
+    connection.api.models.planDownload.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
     const review = slot.value!.reviewModel!(0)
     await flush()
     slot.set(undefined)
     resolve(plan)
     await review
     expect(slot.value).toBeUndefined()
-    expect(connection.startModelDownload).toHaveBeenCalledTimes(3)
-    connection.fetchModelDownloads.mockResolvedValueOnce({ instance: 'one', jobs: [job] })
+    expect(connection.api.models.startDownload).toHaveBeenCalledTimes(3)
+    connection.api.models.downloads.mockResolvedValueOnce({ instance: 'one', jobs: [job] })
     installAssetConsent(input)
     await slot.value!.reviewModel!(0)
     expect(slot.value!.models![0]!.plan).toEqual(plan)
@@ -678,11 +666,7 @@ describe('installAssetConsent ownership', () => {
     'owns a model submission through %s without letting stale or busy actions submit twice', async (outcome) => {
       const slot = slotOf<AssetConsentRequest>()
       const requirement = { name: 'held.safetensors', kind: 'model/checkpoint' }
-      const connection = {
-        planModelDownload: async () => ({ ...requirement, status: 'local' as const }),
-        fetchModelDownloads: async () => ({ instance: 'test', jobs: [] }),
-        startModelDownload: vi.fn(), fetchModelDownload: vi.fn(), cancelModelDownload: vi.fn(),
-      }
+      const connection = { api: { models: { planDownload: async () => ({ ...requirement, status: 'local' as const }), downloads: async () => ({ instance: 'test', jobs: [] }), startDownload: vi.fn(), downloadJob: vi.fn(), cancelDownload: vi.fn() } } }
       const a = rejection([])
       const cb = consentCallbacks()
       const onSettled = vi.fn()

@@ -1,7 +1,7 @@
 {
   "ceilings": {
     "nodeIdLiteral": 0,
-    "widgetTypeComparison": 16
+    "widgetTypeComparison": 8
   },
   "slack": {
     "nodeIdLiteral": 0,
@@ -27,7 +27,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 12568,
+      "line": 12567,
       "column": 11,
       "symbol": "widgetType:BOOLEAN",
       "issue": 122
@@ -43,73 +43,9 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/canvas/src/registry-painter.ts",
-      "line": 308,
-      "column": 22,
-      "symbol": "widgetType:INT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/registry-painter.ts",
-      "line": 308,
-      "column": 55,
-      "symbol": "widgetType:FLOAT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/registry-painter.ts",
       "line": 390,
       "column": 52,
       "symbol": "widgetType:COMBO",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/renderer.ts",
-      "line": 6761,
-      "column": 22,
-      "symbol": "widgetType:INT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/renderer.ts",
-      "line": 6761,
-      "column": 55,
-      "symbol": "widgetType:FLOAT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/renderer.ts",
-      "line": 7363,
-      "column": 22,
-      "symbol": "widgetType:INT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/renderer.ts",
-      "line": 7363,
-      "column": 55,
-      "symbol": "widgetType:FLOAT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/renderer.ts",
-      "line": 7670,
-      "column": 20,
-      "symbol": "widgetType:INT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/renderer.ts",
-      "line": 7670,
-      "column": 53,
-      "symbol": "widgetType:FLOAT",
       "issue": 122
     },
     {

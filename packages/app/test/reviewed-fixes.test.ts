@@ -11,6 +11,7 @@ import { menuStep, rootPanelPosition, submenuPanelPosition } from '@dinkster/ui'
 import { buildCategoryTree, paletteEntryMatchesLinkDrop, recentFirst } from '../src/NodePalette.js'
 import { linkDropInvocations, linkSpliceInvocations, occurrenceDeleteDecision, recordFieldInsertions, rerouteDropInvocations, selectionDeleteInvocation } from '../src/CanvasHost.js'
 import { parseNumericCommit } from '../src/WidgetEditor.js'
+import { measureNumbers } from '../../canvas/test/number-row.js'
 
 describe('occurrence delete classification', () => {
   const counts = {
@@ -548,7 +549,7 @@ describe('reviewed fixes', () => {
     for (const outward of [false, true]) {
       const store = new DocumentStore(document, coreCommandRegistry())
       const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema),
-        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
       const frame = scene.nodes.find((node) => node.frame?.graphId === 'leaf')!
       const inner = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
       const graphId = outward ? 'root' : 'leaf'

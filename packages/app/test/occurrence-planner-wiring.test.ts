@@ -10,6 +10,7 @@ vi.mock('lucide-solid', () => ({
 }))
 
 import { coreOccurrencePlanner, dispatchOccurrenceIntention } from '../src/CanvasHost.js'
+import { measureNumbers } from '../../canvas/test/number-row.js'
 
 const schema = (type: string, inputs: string[], outputs: string[]): NodeSchema => ({
   type, displayName: type, category: 'test', source: 'v3', isOutputNode: type === 'Sink',
@@ -97,7 +98,7 @@ describe('production occurrence planner wiring', () => {
     }).document!
     const store = new DocumentStore(document, coreCommandRegistry())
     const scene = buildScene({ document, graphId: 'body', resolve: documentResolver(document, resolve),
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers(),
       occurrence: { owner: owner('outer'), plannerAvailable: true } })
     const target = scene.nodes.find((node) => node.source?.nodeId === 'int')!
     const outcome = await dispatchOccurrenceIntention({

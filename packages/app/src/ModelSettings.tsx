@@ -67,24 +67,14 @@ import {
 import { engineModelSettingsRead } from "./engine-reads.js";
 
 export function ModelSettings(props: {
-  readonly connection: Pick<
-    DinksterConnection,
-    | "fetchModelSettings"
-    | "updateModelSettings"
-    | "setModelLocationEnabled"
-    | "onMountsChanged"
-    | "principalGeneration"
-  > &
-    Partial<
-      Pick<
-        DinksterConnection,
-        | "inspectModelFolder"
-        | "fetchModelLicenseSettings"
-        | "updateModelLicenseSettings"
-      >
-    >;
+  readonly connection: Pick<DinksterConnection, "fetchModelSettings" | "onMountsChanged" | "principalGeneration"> & {
+    readonly api: {
+      readonly models: Pick<DinksterConnection["api"]["models"], "saveSettings" | "projectLocation"> &
+        Partial<Pick<DinksterConnection["api"]["models"], "inspectLocation" | "licenses" | "saveLicenses">>;
+    };
+  };
   readonly providerConnection?: ModelProviderConnection;
-  readonly visibilityConnection?: Pick<DinksterConnection, "unhideModel">;
+  readonly visibilityConnection?: ({ readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "unhideModel"> } });
   readonly backendUrl?: string;
   readonly onChanged?: () => void;
   readonly editLocation?: string | undefined;
@@ -293,7 +283,7 @@ export function ModelSettings(props: {
     const current = state();
     if (!current) return Promise.resolve(false);
     return perform(() =>
-      props.connection.updateModelSettings(
+      props.connection.api.models.saveSettings(
         { ...current.settings, locations, downloadLocation },
         current.revision,
       ),
@@ -473,8 +463,8 @@ export function ModelSettings(props: {
         ] as const,
       ([target, adding]) => {
         setInspection(undefined);
-        const inspect = props.connection.inspectModelFolder?.bind(
-          props.connection,
+        const inspect = props.connection.api.models.inspectLocation?.bind(
+          props.connection.api.models,
         );
         if (!adding || !target || !inspect) return;
         const request = new AbortController();
@@ -604,18 +594,13 @@ export function ModelSettings(props: {
                     <p>{message("modelSettings.project")}</p>
                     <Show
                       when={
-                        props.connection.fetchModelLicenseSettings &&
-                        props.connection.updateModelLicenseSettings
+                        props.connection.api.models.licenses &&
+                        props.connection.api.models.saveLicenses
                       }
                     >
                       <ModelLicenseSettings
                         connection={
-                          props.connection as Pick<
-                            DinksterConnection,
-                            | "fetchModelLicenseSettings"
-                            | "updateModelLicenseSettings"
-                            | "principalGeneration"
-                          >
+                          props.connection as (Pick<DinksterConnection, "principalGeneration"> & { readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "licenses" | "saveLicenses"> } })
                         }
                         onPendingChange={setLicensesPending}
                       />
@@ -631,8 +616,8 @@ export function ModelSettings(props: {
                             if (props.providerConnection && providerPending())
                               return;
                             if (
-                              props.connection.fetchModelLicenseSettings &&
-                              props.connection.updateModelLicenseSettings &&
+                              props.connection.api.models.licenses &&
+                              props.connection.api.models.saveLicenses &&
                               licensesPending()
                             )
                               return;
@@ -668,7 +653,7 @@ export function ModelSettings(props: {
                                     disabled={disabled()}
                                     onClick={() =>
                                       void perform(() =>
-                                        props.visibilityConnection!.unhideModel(
+                                        props.visibilityConnection!.api.models.unhideModel(
                                           model.identities[0]!,
                                         ),
                                       )
@@ -808,7 +793,7 @@ export function ModelSettings(props: {
                                     )}
                                     onChange={(enabled) =>
                                       void perform(() =>
-                                        props.connection.setModelLocationEnabled(
+                                        props.connection.api.models.projectLocation(
                                           locationId,
                                           enabled,
                                         ),

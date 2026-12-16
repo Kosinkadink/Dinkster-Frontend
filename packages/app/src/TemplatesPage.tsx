@@ -243,7 +243,7 @@ export function TemplatesPage(props: {
         targets.map((row) =>
           row.queued
             ? transfers.cancel(row.requirement)
-            : owner.connection.cancelModelDownload(row.job!.jobId),
+            : owner.connection.api.models.cancelDownload(row.job!.jobId),
         ),
       );
       await transfers.refresh();

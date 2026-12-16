@@ -128,8 +128,8 @@ export function AssetModels(props: {
     if (!selected) return
     const assets = selected.variants.flatMap((variant) => models.localRef(selected.model, variant) ?? [])
     if (assets.length === 0) return
-    const show = () => change(async (connection) => { for (const asset of assets) await connection.unhideModel(asset.digest) })
-    if (await change(async (connection) => { for (const asset of assets) await connection.hideModel(asset, selected.model.kind) })) {
+    const show = () => change(async (connection) => { for (const asset of assets) await connection.api.models.unhideModel(asset.digest) })
+    if (await change(async (connection) => { for (const asset of assets) await connection.api.models.hideModel(asset, selected.model.kind) })) {
       setNotification({ message: message('modelVisibility.hidden', { name: selected.model.displayName }),
         action: { label: message('modelVisibility.undo'), icon: Undo2, onSelect: () => { void show() } } })
     }
@@ -146,7 +146,7 @@ export function AssetModels(props: {
   }
   const menu = (modelId: string, versionId: string | undefined) => modelId.startsWith(HIDDEN_PREFIX)
     ? [{ label: message('modelVisibility.show'), disabled: busy(), onSelect: () => {
-        void change((connection) => connection.unhideModel(modelId.slice(HIDDEN_PREFIX.length)).then(() => undefined))
+        void change((connection) => connection.api.models.unhideModel(modelId.slice(HIDDEN_PREFIX.length)).then(() => undefined))
       } }]
     : [
         ...(chosen(modelId, versionId)?.variants.some((variant) => models.localRef(chosen(modelId, versionId)!.model, variant) !== undefined)

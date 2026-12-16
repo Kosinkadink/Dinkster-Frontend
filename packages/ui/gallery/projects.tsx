@@ -35,6 +35,7 @@ import {
   type DesignTokens,
   type TextMeasurer,
   type WidgetMeasure,
+  viewMeasure,
 } from "@dinkster/canvas";
 import {
   createWidgetRegistry,
@@ -289,7 +290,7 @@ export function WorkflowPicture(props: { scene: CanvasGalleryPage }) {
           .viewsFor(spec.widgetType)
           .find((candidate) => candidate.id === kind?.defaultView(spec));
         return view
-          ? { viewId: view.id, rows: view.measure(spec).rows }
+          ? viewMeasure(view, spec)
           : undefined;
       };
       const { scene } = createCanvasGalleryFixture(

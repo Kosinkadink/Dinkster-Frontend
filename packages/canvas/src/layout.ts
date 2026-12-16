@@ -63,6 +63,7 @@ import {
   type SourceFilenameSpec,
   type TypeExpr,
   type WidgetKind,
+  type WidgetView,
   type WidgetParts,
   type WidgetSpec,
   noteWork,
@@ -132,6 +133,25 @@ export function noteLookupRetryRect(row: Extract<LayoutRow, { kind: 'note' }>, n
 /** Injected text measurement (canvas measureText in the app; approximate in tests). */
 export type TextMeasurer = (text: string, role: 'title' | 'renamedTitle' | 'label' | 'value') => number
 
+/** A view's rows and the host presentation its registration asks for. */
+export interface ViewMeasure {
+  viewId: string
+  rows: number
+  editorControls?: number
+  filePicker?: true
+  numberField?: true
+}
+
+/** What `view` gives the host for `spec`: its rows and its presentation flags. */
+export function viewMeasure(view: WidgetView, spec: WidgetSpec): ViewMeasure {
+  return {
+    viewId: view.id,
+    rows: view.measure(spec).rows,
+    ...(view.filePicker === true ? { filePicker: true as const } : {}),
+    ...(view.numberField === true ? { numberField: true as const } : {}),
+  }
+}
+
 /**
  * How the host draws a widget: its view and rows. `editorControls`, for an
  * editor shown in the node, is the height its own controls take when the
@@ -139,7 +159,7 @@ export type TextMeasurer = (text: string, role: 'title' | 'renamedTitle' | 'labe
  * a backend that cannot take uploads, which shows one sentence instead.
  */
 export interface WidgetMeasure {
-  (spec: WidgetSpec): { viewId: string; rows: number; editorControls?: number; filePicker?: true } | undefined
+  (spec: WidgetSpec): ViewMeasure | undefined
   /** Kind-owned alternatives, resolved through the same registry as measurement. */
   representations?: WidgetKind['representations']
   /** A kind this version cannot draw: the node leaves its field out, and an input keeps only its pin. */
@@ -286,6 +306,8 @@ export type LayoutRow = (
       readonly rows: number
       /** The row's view is edited through the host's file picker (`WidgetView.filePicker`). */
       readonly filePicker?: true
+      /** The host draws and edits the row as its number field (`WidgetView.numberField`). */
+      readonly numberField?: true
       /** The schema widget spec, so painters are self-contained. */
       readonly spec: WidgetSpec
       /** Keep the editor and outgoing value tap without an incoming socket. */
@@ -1877,6 +1899,7 @@ export function layoutNode(
         viewId: w.viewId,
         rows: w.rows,
         ...(w.filePicker === true ? { filePicker: true as const } : {}),
+        ...(w.numberField === true ? { numberField: true as const } : {}),
         spec: representation.spec,
         ...(spec.socketless ? { socketless: true as const } : {}),
         ...(spec.secret === true ? { secret: true as const } : {}),

@@ -19,6 +19,7 @@ import {
   type Scene,
   type TextMeasurer,
   type WidgetMeasure,
+  viewMeasure,
 } from '@dinkster/canvas'
 import {
   colorFieldDraft,
@@ -123,7 +124,7 @@ function ColorEditingExampleCard(props: {
           const view = props.registry
             .viewsFor(spec.widgetType)
             .find((view) => view.id === kind?.defaultView(spec))
-          return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
+          return view ? viewMeasure(view, spec) : undefined
         }
         const built = createColorEditingScene(
           tokens,

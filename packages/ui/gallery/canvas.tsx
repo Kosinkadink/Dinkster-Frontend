@@ -22,6 +22,7 @@ import {
   type DesignTokens,
   type TextMeasurer,
   type WidgetMeasure,
+  viewMeasure,
 } from '@dinkster/canvas'
 import {
   createWidgetRegistry,
@@ -745,7 +746,7 @@ export function CanvasGallery() {
           .viewsFor(spec.widgetType)
           .find((view) => view.id === kind?.defaultView(spec))
         return view
-          ? { viewId: view.id, rows: view.measure(spec).rows }
+          ? viewMeasure(view, spec)
           : undefined
       }
       setPrepared(

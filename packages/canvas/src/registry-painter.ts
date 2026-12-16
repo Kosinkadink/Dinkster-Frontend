@@ -8,7 +8,7 @@
  * layout-independent; the adapter owns pixels.
  */
 
-import { formatReadOnlyWidgetValue, formatWidgetDisplayValue, formatWidgetValue, isNumberWidget, t as translate, type Json, type WidgetRegistry, type WidgetSpec, type WidgetView } from '@dinkster/core'
+import { formatReadOnlyWidgetValue, formatWidgetDisplayValue, formatWidgetValue, t as translate, type Json, type WidgetRegistry, type WidgetSpec, type WidgetView } from '@dinkster/core'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { widgetChromeRect } from './layout.js'
 import { companionWords, defaultWidgetPainter, drawsPassedValueAsEditor, fitWidgetLabel, fitSummary, fitSummaryParts, rowSummary, summaryPartsWidth, paintSummaryParts, paintCompanionValue, INACTIVE_ROW_LABEL, PARKED_EDITOR_VIEWS, paintStaleValueStrikethrough, paintValueSwatch, type CompanionSummary, type SummaryFit, type WidgetPaintArgs, type WidgetPainter } from './renderer.js'
@@ -98,7 +98,7 @@ function compactSummary(view: WidgetView, value: Json, spec: WidgetSpec): RowSum
 export function widgetValueText(registry: WidgetRegistry, viewId: string, value: Json, spec: WidgetSpec): string | null | undefined {
   const view = registry.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
   if (view === undefined) return undefined
-  if (isNumberWidget(spec) && viewId !== 'core.integerColor') {
+  if (view.numberField === true) {
     return formatReadOnlyWidgetValue(value, spec)
   }
   try {
@@ -279,7 +279,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       ctx.fillStyle = tokens.colors.label
       ctx.textAlign = 'left'
       const words = companionWords(args.companion)
-      const numeric = isNumberWidget(row.spec) && row.viewId !== 'core.integerColor'
+      const numeric = row.numberField === true
       const compact = words === undefined && tokens.widgetRowLook === 'raised-editors'
         ? compactSummary(view, args.companion.value, row.spec)
         : undefined
@@ -305,7 +305,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     // has in use, after the word "auto". A kept row shows its own word before
     // its value instead, and then no "auto".
     const automatic = value === undefined ? row.automatic : undefined
-    const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
+    const numeric = row.numberField === true
     const unsetNumber = numeric && row.optional === true && row.spec.default === undefined
     const pairedAuto = numeric && row.spec.chain?.behavior === 'follow_picture' && (value ?? row.spec.default) === 0
     const knownAuto = pairedAuto && typeof row.spec.options['autoValue'] === 'number' ? row.spec.options['autoValue'] : undefined

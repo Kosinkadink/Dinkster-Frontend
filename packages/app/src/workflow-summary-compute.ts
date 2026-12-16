@@ -13,6 +13,7 @@ import {
   drawMinimapGraph,
   type TextMeasurer,
   type WidgetMeasure,
+  viewMeasure,
 } from '@dinkster/canvas'
 import type { ModelDownloadRequirement } from '@dinkster/client'
 import {
@@ -140,7 +141,7 @@ export function computeWorkflowMinimapSummary(
     if (!kind) return undefined
     const viewId = kind.defaultView(spec)
     const view = widgets.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
-    return view ? { viewId, rows: view.measure(spec).rows } : undefined
+    return view ? viewMeasure(view, spec) : undefined
   }
   widgetMeasure.unavailable = (spec) => widgets.kind(spec.widgetType) === undefined
   const resolver = hydrateResolver(resolverPayload)

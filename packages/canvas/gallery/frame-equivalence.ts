@@ -13,6 +13,7 @@ import {
   type Scene,
   type TextMeasurer,
   type WidgetMeasure,
+  viewMeasure,
 } from '../src/index.js'
 import {
   createWidgetRegistry,
@@ -72,7 +73,7 @@ export async function compareCanvasFrames(
     const view = registry
       .viewsFor(spec.widgetType)
       .find((view) => view.id === kind?.defaultView(spec))
-    return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
+    return view ? viewMeasure(view, spec) : undefined
   }
   const fixture = createCanvasGalleryFixture(
     page,

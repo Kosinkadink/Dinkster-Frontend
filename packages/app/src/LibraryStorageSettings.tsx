@@ -44,15 +44,7 @@ import Eraser from "lucide-solid/icons/eraser";
 import RotateCw from "lucide-solid/icons/rotate-cw";
 
 export function LibraryStorageSettings(props: {
-  readonly connection: Pick<
-    DinksterConnection,
-    | "fetchLibraryStorage"
-    | "updateLibraryStorageLimit"
-    | "clearLibraryStorage"
-    | "fetchModelSettings"
-    | "updateModelSettings"
-    | "principalGeneration"
-  >;
+  readonly connection: (Pick<DinksterConnection, "fetchLibraryStorage" | "updateLibraryStorageLimit" | "clearLibraryStorage" | "fetchModelSettings" | "principalGeneration"> & { readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "saveSettings"> } });
   readonly onCopyId?: (id: string) => void;
 }) {
   const message = useAppMessage();
@@ -209,7 +201,7 @@ export function LibraryStorageSettings(props: {
           return;
         }
         const saved = storedReading;
-        const next = await connection.updateModelSettings(
+        const next = await connection.api.models.saveSettings(
           { ...saved.settings, readFoldersWhileRunning: enabled },
           saved.revision,
         );

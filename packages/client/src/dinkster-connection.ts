@@ -38,33 +38,7 @@ import {
   requestFailure,
   requestFailureReason,
 } from "./request-failure.js";
-import {
-  decodeModelLicenseDecision,
-  decodeModelLicenseSettings,
-  type ModelLicenseDecision,
-  type ModelLicenseSettings,
-} from "./model-licenses.js";
-import {
-  decodeModelProviderStatus,
-  decodeModelProviderSignIn,
-  decodeModelProviderPoll,
-  type ModelProviderStatus,
-  type ModelProviderSignIn,
-  type ModelProviderPoll,
-} from "./model-provider.js";
-import {
-  decodeModelDownloadPlan,
-  decodeModelDownloadJob,
-  decodeModelDownloadJobs,
-  decodeModelPresence,
-  ModelDownloadBusyError,
-  type ModelRequirement,
-  type ModelDownloadRequirement,
-  type ModelDownloadPlan,
-  type ModelDownloadJob,
-  type ModelDownloadSpace,
-  type ModelPresence,
-} from "./model-downloads.js";
+import { decodeModelLicenseDecision } from "./model-licenses.js";
 import {
   asPromptId,
   uuidv4,
@@ -191,8 +165,6 @@ import {
   RUN_JOURNAL_PAGE_LIMIT,
   RUN_JOURNAL_MAX_PAGES,
   validFolderSize,
-  decodeModelLocationChildren,
-  decodeModelFolderInspection,
   decodeModelSettingsState,
   uploadedAssetRef,
   parseAssetGuessMatches,
@@ -248,10 +220,7 @@ import {
   type MountSettings,
   type ModelFolderVisibility,
   type ModelLocation,
-  type ModelSettings,
   type ModelFolderChildren,
-  type ModelLocationChildren,
-  type ModelFolderInspection,
   type ModelSettingsState,
   type MountScanProgress,
   type MountEntry,
@@ -3108,82 +3077,6 @@ export class DinksterConnection {
     };
   }
 
-  checkModelPresence(
-    models: readonly ModelRequirement[],
-    signal?: AbortSignal,
-  ): Promise<readonly ModelPresence[]> {
-    return this.api.models.modelPresence(models, signal);
-  }
-
-  planModelDownload(
-    requirement: ModelDownloadRequirement,
-    signal?: AbortSignal,
-    source?: string,
-    location?: string,
-  ): Promise<ModelDownloadPlan> {
-    return this.api.models.planDownload(requirement, signal, source, location);
-  }
-
-  startModelDownload(planId: string, signal?: AbortSignal): Promise<ModelDownloadJob> {
-    return this.api.models.startDownload(planId, signal);
-  }
-
-  fetchModelDownloads(signal?: AbortSignal): Promise<{
-    readonly instance: string;
-    readonly jobs: readonly ModelDownloadJob[];
-  }> {
-    return this.api.models.downloads(signal);
-  }
-
-  fetchModelDownload(jobId: string, signal?: AbortSignal): Promise<ModelDownloadJob | undefined> {
-    return this.api.models.downloadJob(jobId, signal);
-  }
-
-  cancelModelDownload(jobId: string, signal?: AbortSignal): Promise<ModelDownloadJob> {
-    return this.api.models.cancelDownload(jobId, signal);
-  }
-
-  fetchModelProvider(signal?: AbortSignal): Promise<ModelProviderStatus> {
-    return this.api.models.providerCredentials(signal);
-  }
-
-  saveModelProviderToken(token: string, signal?: AbortSignal): Promise<ModelProviderStatus> {
-    return this.api.models.saveProviderCredentials(token, signal);
-  }
-
-  forgetModelProvider(signal?: AbortSignal): Promise<ModelProviderStatus> {
-    return this.api.models.clearProviderCredentials(signal);
-  }
-
-  startModelProviderSignIn(
-    method: "pkce" | "device",
-    signal?: AbortSignal,
-  ): Promise<ModelProviderSignIn> {
-    return this.api.models.startProviderSignIn(method, signal);
-  }
-
-  pollModelProviderSignIn(flowId: string, signal?: AbortSignal): Promise<ModelProviderPoll> {
-    return this.api.models.pollProviderSignIn(flowId, signal);
-  }
-
-  cancelModelProviderSignIn(flowId: string): Promise<ModelProviderPoll> {
-    return this.api.models.cancelProviderSignIn(flowId);
-  }
-
-  fetchModelLicenseSettings(): Promise<ModelLicenseSettings> {
-    return this.api.models.licenses();
-  }
-
-  updateModelLicenseSettings(settings: ModelLicenseSettings): Promise<ModelLicenseSettings> {
-    return this.api.models.saveLicenses(settings);
-  }
-
-  reviewModelLicenses(
-    models: readonly ModelRequirement[],
-  ): Promise<readonly ModelLicenseDecision[]> {
-    return this.api.models.reviewLicenses(models);
-  }
-
   get modelSettingsEtag(): string | undefined {
     return this.lastModelSettingsEtag;
   }
@@ -3206,35 +3099,6 @@ export class DinksterConnection {
       this.lastModelSettingsEtag = res.headers.get("etag") ?? undefined;
       return decodeModelSettingsState(await res.json());
     });
-  }
-
-
-  fetchModelLocationChildren(
-    location: string,
-    revision: string,
-    signal?: AbortSignal,
-  ): Promise<ModelLocationChildren> {
-    return this.api.models.locationChildren(location, revision, signal);
-  }
-
-  inspectModelFolder(path: string, signal?: AbortSignal): Promise<ModelFolderInspection> {
-    return this.api.models.inspectLocation(path, signal);
-  }
-
-  updateModelSettings(settings: ModelSettings, revision: string): Promise<ModelSettingsState> {
-    return this.api.models.saveSettings(settings, revision);
-  }
-
-  setModelLocationEnabled(location: string, enabled: boolean): Promise<ModelSettingsState> {
-    return this.api.models.projectLocation(location, enabled);
-  }
-
-  hideModel(asset: Readonly<Record<string, unknown>>, kind: string): Promise<ModelSettingsState> {
-    return this.api.models.hideModel(asset, kind);
-  }
-
-  unhideModel(identity: string): Promise<ModelSettingsState> {
-    return this.api.models.unhideModel(identity);
   }
 
   get mountSettingsEtag(): string | undefined {

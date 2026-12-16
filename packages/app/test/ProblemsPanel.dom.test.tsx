@@ -288,13 +288,13 @@ describe('ProblemsPanel browser interactions', () => {
       hash: 'models', resolve: (type) => type === loader.type ? loader : undefined })
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
     vi.spyOn(backend.connection, 'guessAssets').mockResolvedValue([])
-    vi.spyOn(backend.connection, 'checkModelPresence').mockImplementation(async (wanted) =>
+    vi.spyOn(backend.connection.api.models, "modelPresence").mockImplementation(async (wanted) =>
       wanted.map((model) => ({ ...model, status: 'missing', plannable: true })))
     vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([
       { digest: asset.digest, status: 'missing' }, { digest: media.digest, status: 'missing' },
     ])
-    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
-    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ status: 'destination-required' })
+    vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
+    vi.spyOn(backend.connection.api.models, "planDownload").mockResolvedValue({ status: 'destination-required' })
     vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({
       settings: { version: 1, locations: [], downloadLocation: null }, locations: [],
       revision: 'current', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],

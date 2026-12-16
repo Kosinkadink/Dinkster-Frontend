@@ -14,6 +14,7 @@ import {
   type DesignTokens,
   type TextMeasurer,
   type WidgetMeasure,
+  viewMeasure,
 } from '@dinkster/canvas'
 import {
   createWidgetRegistry,
@@ -253,7 +254,7 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
     const widgetMeasure: WidgetMeasure = (spec) => {
       const kind = registry.kind(spec.widgetType)
       const view = registry.viewsFor(spec.widgetType).find((candidate) => candidate.id === kind?.defaultView(spec))
-      return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
+      return view ? viewMeasure(view, spec) : undefined
     }
     return problemBoxGallery(tokens, measure, widgetMeasure)
   }

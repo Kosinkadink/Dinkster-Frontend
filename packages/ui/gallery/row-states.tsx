@@ -12,6 +12,7 @@ import {
   type DesignTokens,
   type TextMeasurer,
   type WidgetMeasure,
+  viewMeasure,
 } from '@dinkster/canvas'
 import type { WidgetRegistry } from '@dinkster/core'
 import {
@@ -66,7 +67,7 @@ function measurers(tokens: DesignTokens, registry: WidgetRegistry) {
     const view = registry
       .viewsFor(spec.widgetType)
       .find((candidate) => candidate.id === kind?.defaultView(spec))
-    return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
+    return view ? viewMeasure(view, spec) : undefined
   }
   widgetMeasure.representations = (spec) => registry.kind(spec.widgetType)?.representations?.(spec)
   return { measure, widgetMeasure }
