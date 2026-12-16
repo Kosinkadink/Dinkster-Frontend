@@ -31,7 +31,7 @@ it('counts only the focused workflow and opens its explanatory panels without to
   const root = document.createElement('div')
   document.body.append(root)
   for (const owner of [backend, other]) {
-    vi.spyOn(owner.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
+    vi.spyOn(owner.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
     vi.spyOn(owner.connection, 'fetchMountSettings').mockRejectedValue(new Error('Unavailable in fixture'))
     vi.spyOn(owner.connection.api.memory, 'status').mockResolvedValue({ devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: {}, leases: [] })
   }
@@ -130,7 +130,7 @@ it('combines connected backend work, opens App log and withdraws stale work on d
   const other = app.addBackend('/status-tasks-other', 'Other backend', false, 'dinkster')!
   for (const owner of [backend, other]) {
     vi.spyOn(owner.connection, 'fetchSchemas').mockResolvedValue({ connection: owner.id, hash: 'status-test', schemas: new Map(), diagnostics: [], resolve: () => undefined })
-    vi.spyOn(owner.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
+    vi.spyOn(owner.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
     vi.spyOn(owner.connection, 'fetchMountSettings').mockRejectedValue(new Error('Unavailable in fixture'))
     vi.spyOn(owner.connection.api.memory, 'status').mockResolvedValue({ devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: {}, leases: [] })
     ;(owner.connection.status as Signal<ConnectionStatus>).set('connected')
@@ -171,15 +171,15 @@ it('combines connected backend work, opens App log and withdraws stale work on d
     source: 'https://huggingface.co/example/model', repo: 'example/model', revision: 'a'.repeat(40),
     file: 'weights.safetensors', sha256: 'b'.repeat(64), size: 8192, license: 'test',
     destination: '/models/vae/first.safetensors', mount: 'models' }
-  vi.mocked(backend.connection.fetchModelDownloads).mockImplementation(async () => ({ instance: 'test', jobs: [...jobs] }))
-  vi.spyOn(backend.connection, 'planModelDownload').mockImplementation(async (requirement) => ({ ...selection,
+  vi.mocked(backend.connection.api.models.downloads).mockImplementation(async () => ({ instance: 'test', jobs: [...jobs] }))
+  vi.spyOn(backend.connection.api.models, "planDownload").mockImplementation(async (requirement) => ({ ...selection,
     ...requirement, status: 'consent-required', planId: requirement.name }))
-  vi.spyOn(backend.connection, 'startModelDownload').mockImplementation(async () => {
+  vi.spyOn(backend.connection.api.models, "startDownload").mockImplementation(async () => {
     const job: ModelDownloadJob = { ...selection, jobId: 'download', status: 'downloading', received: 1536 }
     jobs.push(job)
     return job
   })
-  vi.spyOn(backend.connection, 'cancelModelDownload').mockImplementation(async () => {
+  vi.spyOn(backend.connection.api.models, "cancelDownload").mockImplementation(async () => {
     jobs[0] = { ...jobs[0]!, status: 'cancelled' }
     return jobs[0]
   })
@@ -237,7 +237,7 @@ it('shows the fullest measured graphics card and omits CPU, unknown and disconne
     'cuda:0': governor(1000, 700), 'cuda:1': governor(2000, 200), cpu: governor(10000, 0), 'cuda:2': { ...governor(1000, 0), measured: null },
   } }
   vi.spyOn(backend.connection.api.memory, 'status').mockResolvedValue(memory)
-  vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
+  vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
   vi.spyOn(backend.connection, 'fetchMountSettings').mockRejectedValue(new Error('Unavailable in fixture'))
   const opened: string[] = []
   const root = document.createElement('div')
@@ -267,7 +267,7 @@ it('does not poll mounts or model downloads while idle', async () => {
     app = createWorkflowApp(null)
     const backend = app.backends.get()[0]!
     const status = backend.connection.status as Signal<ConnectionStatus>
-    const downloads = vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
+    const downloads = vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
     const mounts = vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: true })
     vi.spyOn(backend.connection.api.memory, 'status').mockResolvedValue({
       devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: {}, leases: [],

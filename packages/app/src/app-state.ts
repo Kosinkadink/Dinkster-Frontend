@@ -3366,7 +3366,7 @@ export class AppState {
         requirements,
       ],
       () =>
-        backend.connection.checkModelPresence(
+        backend.connection.api.models.modelPresence(
           requirements,
           AbortSignal.timeout(5000),
         ),
@@ -3879,10 +3879,10 @@ export class AppState {
         project,
       },
       enableLocation: async (location) => {
-        await backend.connection.setModelLocationEnabled(location, true);
+        await backend.connection.api.models.projectLocation(location, true);
       },
       unhideModel: async (identity) => {
-        await backend.connection.unhideModel(identity);
+        await backend.connection.api.models.unhideModel(identity);
       },
       locateModel: (requirement, status) => {
         if (tab) this.locateModelDownload(tab, backend, requirement, status);
@@ -17263,10 +17263,10 @@ export class AppState {
         project,
       },
       enableLocation: async (location) => {
-        await backend.connection.setModelLocationEnabled(location, true);
+        await backend.connection.api.models.projectLocation(location, true);
       },
       unhideModel: async (identity) => {
-        await backend.connection.unhideModel(identity);
+        await backend.connection.api.models.unhideModel(identity);
       },
       locateModel: (requirement, status) =>
         this.locateModelDownload(tab, backend, requirement, status),

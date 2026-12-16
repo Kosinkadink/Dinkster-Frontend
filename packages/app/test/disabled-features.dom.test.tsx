@@ -477,7 +477,7 @@ it("opens Resources for the status backend before mount and on repeated backend 
       diagnostics: [],
       resolve: () => undefined,
     });
-    vi.spyOn(backend.connection, "fetchModelDownloads").mockResolvedValue({
+    vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({
       instance: "focus-test",
       jobs: [],
     });

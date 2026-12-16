@@ -9,14 +9,7 @@ afterEach(() => { document.body.replaceChildren(); vi.useRealTimers() })
 
 function fixture() {
   let configured = false
-  const connection: ModelProviderConnection = {
-    fetchModelProvider: async () => ({ provider: 'huggingface', configured }),
-    saveModelProviderToken: async () => { configured = true; return { provider: 'huggingface', configured } },
-    forgetModelProvider: async () => { configured = false; return { provider: 'huggingface', configured } },
-    startModelProviderSignIn: async () => ({ method: 'device', flowId: 'owned', verificationUri: 'https://huggingface.co/device', userCode: 'TEST-CODE', interval: 5, expiresIn: 60 }),
-    pollModelProviderSignIn: async () => ({ status: 'pending', interval: 5 }),
-    cancelModelProviderSignIn: async () => ({ status: 'cancelled' }),
-  }
+  const connection: ModelProviderConnection = { api: { models: { providerCredentials: async () => ({ provider: 'huggingface', configured }), saveProviderCredentials: async () => { configured = true; return { provider: 'huggingface', configured } }, clearProviderCredentials: async () => { configured = false; return { provider: 'huggingface', configured } }, startProviderSignIn: async () => ({ method: 'device', flowId: 'owned', verificationUri: 'https://huggingface.co/device', userCode: 'TEST-CODE', interval: 5, expiresIn: 60 }), pollProviderSignIn: async () => ({ status: 'pending', interval: 5 }), cancelProviderSignIn: async () => ({ status: 'cancelled' }) } } }
   const root = document.createElement('div'); document.body.append(root)
   const button = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === label && !row.closest('[aria-hidden="true"]'))!
   return { connection, root, button }
@@ -25,20 +18,16 @@ function fixture() {
 it('masks and clears private input, confirms forgetting, and never starts a model job', async () => {
   const { connection, root, button } = fixture()
   let supplied = ''
-  let finishStatus!: (value: Awaited<ReturnType<ModelProviderConnection['fetchModelProvider']>>) => void
-  connection.fetchModelProvider = () => new Promise((resolve) => { finishStatus = resolve })
-  const save = connection.saveModelProviderToken
-  connection.saveModelProviderToken = async (token) => { supplied = token; return save(token) }
+  let finishStatus!: (value: Awaited<ReturnType<ModelProviderConnection['api']['models']["providerCredentials"]>>) => void
+  connection.api.models.providerCredentials = () => new Promise((resolve) => { finishStatus = resolve })
+  const save = connection.api.models.saveProviderCredentials
+  connection.api.models.saveProviderCredentials = async (token) => { supplied = token; return save(token) }
   const settings = {
     settings: { version: 1 as const, locations: [], downloadLocation: null },
     locations: [], revision: 'first', project: 'default', changesAllowed: true,
     restartRequired: false, pendingRemovals: [],
   }
-  const folders = {
-    principalGeneration: createCoreSignal(0),
-    fetchModelSettings: async () => settings, onMountsChanged: () => () => {},
-    updateModelSettings: async () => settings, setModelLocationEnabled: async () => settings,
-  }
+  const folders = { principalGeneration: createCoreSignal(0), fetchModelSettings: async () => settings, onMountsChanged: () => () => {}, api: { models: { saveSettings: async () => settings, projectLocation: async () => settings } } }
   const dispose = render(() => <ModelSettings connection={folders} providerConnection={connection} backendUrl="https://remote.example" />, root)
   try {
     await vi.waitFor(() => expect(root.textContent).toContain('Default download folder'))
@@ -73,11 +62,11 @@ it('can forget expired credentials without replacing them', async () => {
   const { connection, root, button } = fixture()
   let expired = true
   let readFailed = false
-  connection.fetchModelProvider = async () => {
+  connection.api.models.providerCredentials = async () => {
     if (readFailed) throw new Error('Sign-in cannot be checked')
     return { provider: 'huggingface', configured: false, expired }
   }
-  connection.forgetModelProvider = async () => { expired = false; return { provider: 'huggingface', configured: false } }
+  connection.api.models.clearProviderCredentials = async () => { expired = false; return { provider: 'huggingface', configured: false } }
   const dispose = render(() => <ModelProvider connection={connection} />, root)
   try {
     await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain('Sign-in expired.'))
@@ -100,9 +89,9 @@ it('can forget expired credentials without replacing them', async () => {
 
 it('uses a device code remotely and cancels its owned flow without acquiring a model', async () => {
   const { connection, root, button } = fixture()
-  const start = vi.fn(connection.startModelProviderSignIn)
-  const cancel = vi.fn(connection.cancelModelProviderSignIn)
-  connection.startModelProviderSignIn = start; connection.cancelModelProviderSignIn = cancel
+  const start = vi.fn(connection.api.models.startProviderSignIn)
+  const cancel = vi.fn(connection.api.models.cancelProviderSignIn)
+  connection.api.models.startProviderSignIn = start; connection.api.models.cancelProviderSignIn = cancel
   const dispose = render(() => <ModelProvider connection={connection} backendUrl="https://remote.example" />, root)
   try {
     await vi.waitFor(() => expect(button('Sign in with Hugging Face').disabled).toBe(false))
@@ -118,10 +107,10 @@ it('uses a device code remotely and cancels its owned flow without acquiring a m
 
 it('disposes a late flow through its original engine after switching connections', async () => {
   const { connection, root, button } = fixture()
-  let finish!: (flow: Awaited<ReturnType<ModelProviderConnection['startModelProviderSignIn']>>) => void
-  connection.startModelProviderSignIn = () => new Promise((resolve) => { finish = resolve })
-  const cancelled = vi.fn(connection.cancelModelProviderSignIn)
-  connection.cancelModelProviderSignIn = cancelled
+  let finish!: (flow: Awaited<ReturnType<ModelProviderConnection['api']['models']["startProviderSignIn"]>>) => void
+  connection.api.models.startProviderSignIn = () => new Promise((resolve) => { finish = resolve })
+  const cancelled = vi.fn(connection.api.models.cancelProviderSignIn)
+  connection.api.models.cancelProviderSignIn = cancelled
   const [current, setCurrent] = createSignal(connection)
   const dispose = render(() => <ModelProvider connection={current()} backendUrl="https://remote.example" />, root)
   try {

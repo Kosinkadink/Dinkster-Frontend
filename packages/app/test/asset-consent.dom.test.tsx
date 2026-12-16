@@ -229,14 +229,10 @@ it('offers Run only after selectable models are ready without opening another as
   const assetConsent = createSignal<AssetConsentRequest | undefined>(undefined)
   const requirement = { name: 'missing.safetensors', kind: 'model/vae' }
   let failPlan = false
-  const connection = {
-    planModelDownload: async () => {
+  const connection = { api: { models: { planDownload: async () => {
       if (failPlan) throw new RequestFailure('POST', '/api/models/downloads/plan', 503, 'Source unavailable')
       return { ...requirement, status: 'local' as const }
-    },
-    startModelDownload: vi.fn(), fetchModelDownloads: async () => ({ instance: 'one', jobs: [] }),
-    fetchModelDownload: vi.fn(), cancelModelDownload: vi.fn(),
-  }
+    }, startDownload: vi.fn(), downloads: async () => ({ instance: 'one', jobs: [] }), downloadJob: vi.fn(), cancelDownload: vi.fn() } } }
   const root = document.createElement('div')
   document.body.append(root)
   const unmount = render(() => <ModelReviewDialogs app={{ assetConsent } as AppState} />, root)

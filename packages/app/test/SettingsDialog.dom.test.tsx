@@ -60,7 +60,7 @@ it.each(['runtime', 'principals'])('publishes independent engine settings while 
 const readingPreferences = () => {
   const state: ModelSettingsState = { settings: { version: 1, locations: [], downloadLocation: null },
     locations: [], revision: 'initial', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] }
-  return { principalGeneration: coreSignal(0), fetchModelSettings: async () => state, updateModelSettings: async () => state }
+  return { principalGeneration: coreSignal(0), fetchModelSettings: async () => state, api: { models: { saveSettings: async () => state } } }
 }
 
 const mountDialog = () => {
@@ -362,10 +362,7 @@ describe('SettingsDialog search', () => {
     let storageRead = Promise.resolve(status)
     let finishWrite!: (value: ModelSettingsState) => void
     const write = new Promise<ModelSettingsState>((resolve) => { finishWrite = resolve })
-    const connection = { ...preferences, fetchModelSettings: () => settingsRead,
-      updateModelSettings: () => write,
-      fetchLibraryStorage: () => storageRead, updateLibraryStorageLimit: async () => {},
-      clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } }
+    const connection = { ...preferences, fetchModelSettings: () => settingsRead, api: { models: { ...preferences.api.models, saveSettings: () => write } }, fetchLibraryStorage: () => storageRead, updateLibraryStorageLimit: async () => {}, clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } }
     const root = document.createElement('div'); document.body.append(root)
     const [visible, setVisible] = createSignal(true)
     const unmount = render(() => <Show when={visible()}><LibraryStorageSettings connection={connection} /></Show>, root)
