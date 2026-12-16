@@ -266,7 +266,10 @@ it("refuses queue on device failure or edits during capture without replacing a 
         expect(
           state.app.problems
             .get()
-            .some((problem) => problem.message.includes("NotFoundError")),
+            .some((problem) =>
+              (problem.data?.["appFailure"] as { detail?: string } | undefined)
+                ?.detail?.includes("NotFoundError"),
+            ),
           JSON.stringify(state.app.problems.get()),
         ).toBe(true);
       } else {

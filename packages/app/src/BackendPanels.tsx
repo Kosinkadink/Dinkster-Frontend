@@ -45,7 +45,7 @@ export function createBackendPanels(host: BackendPanelsHost) {
     app.modalPanel.set("");
     setPanelOpen(app.panels, app.dock, "storage", "left", true);
   };
-  const storageRequest = useSignal(app.storageOpenRequest);
+  const storageRequest = useSignal(app.modelDownloads.storageOpenRequest);
   createEffect(() => {
     const request = storageRequest();
     if (request === undefined) return;
@@ -54,7 +54,7 @@ export function createBackendPanels(host: BackendPanelsHost) {
       openStorage(backend);
       setStorageFocus(request);
     }
-    app.storageOpenRequest.set(undefined);
+    app.modelDownloads.storageOpenRequest.set(undefined);
   });
   const openBackendSettings = (backend: Backend): void => {
     app.openSettings({ category: `backend:${backend.id}`, id: "" });
@@ -110,7 +110,7 @@ export function createBackendPanels(host: BackendPanelsHost) {
                 openStorage(backend);
                 setStorageFocus({ id: backend.id, addModelFolder: true });
               }}
-              modelDownloads={app.modelDownloadJobsFor(backend, project)}
+              modelDownloads={app.modelDownloads.modelDownloadJobsFor(backend, project)}
               onModelDownload={(job) => {
                 const requirement = {
                   name: job.name,
@@ -127,7 +127,7 @@ export function createBackendPanels(host: BackendPanelsHost) {
                         },
                       }),
                 };
-                app.openModelDownloads(
+                app.modelDownloads.openModelDownloads(
                   backend,
                   [{ ...requirement, source: job.source }],
                   {

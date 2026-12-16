@@ -29,6 +29,7 @@ export type DiagnosticOrigin =
   | 'extension' // pack manifest/activation (invalid contribution, missing provider)
   | 'environment' // producing-environment stamp (malformed stamp, load-time drift)
   | 'collab' // shared-session transport/rebase (dropped intention, session error)
+  | 'action' // a past operation failed, not a condition of the workflow
 
 /** Where a diagnostic points. All fields optional; most anchors set a subset. */
 export interface DiagnosticAnchor {
@@ -116,6 +117,6 @@ export const diag = (
   rest?: Partial<Pick<Diagnostic, 'messageParts' | 'accessibleDescription' | 'blocksExecution' | 'refs' | 'hiddenRequiredField' | 'anchor' | 'runtime' | 'data'>>,
 ): Diagnostic => ({ severity, origin, code, message, ...rest })
 
-/** Error severity always blocks; selected non-errors opt in explicitly. */
+/** Failed actions never block a workflow; other errors and explicit conditions do. */
 export const diagnosticBlocksExecution = (diagnostic: Diagnostic): boolean =>
-  diagnostic.severity === 'error' || diagnostic.blocksExecution === true
+  diagnostic.origin !== 'action' && (diagnostic.severity === 'error' || diagnostic.blocksExecution === true)

@@ -40,7 +40,11 @@ export function AppToasts(props: {
     }
   })
   const items = createMemo<readonly ProductToastItem[]>((previous) => {
-    const incoming = [...notifications(), ...(project() === undefined ? [] : [project()!]),
+    const incoming = [...notifications().map(({ message: summary, detail, ...item }): ProductToastItem => ({ ...item,
+      message: typeof summary === 'string' ? summary : message(summary.key, summary.params),
+      ...(detail === undefined ? {} : { detail: typeof detail === 'string'
+        ? detail : message(detail.key, detail.params) }),
+    })), ...(project() === undefined ? [] : [project()!]),
       ...(refusal() === undefined ? [] : [refusal()!])]
     const byId = new Map(incoming.map((item) => [item.id, item]))
     const kept = new Set(previous.map((item) => item.id))

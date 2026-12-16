@@ -38,6 +38,7 @@ import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, 
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
 import type { Model3dLoadOptions } from './model3d-viewer.js'
 import { applyMediaEdits, type MediaEdit } from './media-before-run.js'
+import type { AppFailure } from './request-failure.js'
 
 // Sized for animated live previews: one video node's frame ring can hold
 // ~20 decoded slots alongside the ordinary per-node stills and thumbnails.
@@ -761,7 +762,7 @@ export function createPreviewLoader(deps: {
   const imageMisses = new Set<string>()
   const imageBatches = new Map<string, ExecutedImageBatch>()
   const listShapes = new Map<string, { readonly count: number; readonly starts?: readonly number[] }>()
-  const imageRefusals = new Map<string, string>()
+  const imageRefusals = new Map<string, AppFailure>()
   const peekTypes = new Map<string, string>()
   const peekAttribution = new WeakMap<NodePreview, { readonly runtimeId: string; readonly outputId: string }>()
   const requests = new Map<string, { readonly key: string; readonly controller: AbortController }>()
@@ -1322,7 +1323,10 @@ export function createPreviewLoader(deps: {
         get imageBatch() { return imageBatches.get(baseKey) },
         get listCount() { return listShapes.get(baseKey)?.count },
         get listStarts() { return listShapes.get(baseKey)?.starts },
-        get refusal() { return imageRefusals.get(baseKey) },
+        get refusal() {
+          const failure = imageRefusals.get(baseKey)
+          return failure === undefined ? undefined : t(failure.key, failure.params)
+        },
         get typeId() { return peekTypes.get(key) ?? initialType },
         ...(declaredIntent ? { declaredIntent: true as const } : {}),
         get mediaKind() {
@@ -1359,7 +1363,7 @@ export function createPreviewLoader(deps: {
               candidates.every((candidate) => /\[\d+\]\//.test(candidate.node))
             if ((error instanceof ImageBatchUnsupportedError || notKept) && !disposed && !signal?.aborted) {
               if (imageRefusals.size >= PREVIEW_CACHE_MAX) imageRefusals.delete(imageRefusals.keys().next().value!)
-              imageRefusals.set(baseKey, notKept ? t('repeatHistory.notKept') : (error as Error).message)
+              imageRefusals.set(baseKey, { key: notKept ? 'repeatHistory.notKept' : 'preview.imageBatchUnavailable', retryable: false })
             }
             if (error instanceof Error && 'videoNotice' in error && typeof error.videoNotice === 'string' &&
                 'negativeCache' in error && error.negativeCache === true) return error.videoNotice

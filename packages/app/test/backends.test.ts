@@ -295,8 +295,8 @@ describe('addBackend / removeBackend', () => {
     })
     const backend = addOffline('http://download-observer.test')
     if (backend.protocol !== 'dinkster') throw new Error('Expected native backend')
-    const inventory = app.modelDownloadJobsFor(backend)
-    const state = app.modelDownloadStateFor(backend, requirement)
+    const inventory = app.modelDownloads.modelDownloadJobsFor(backend)
+    const state = app.modelDownloads.modelDownloadStateFor(backend, requirement)
     let stopInventory = () => {}
     let stopState = () => {}
     try {
@@ -371,10 +371,10 @@ describe('addBackend / removeBackend', () => {
         : { instance: 'engine', jobs }))
     })
     const backend = addOffline('http://model-owner:8188')
-    const state = app.modelDownloadStateFor(backend, requirement)
+    const state = app.modelDownloads.modelDownloadStateFor(backend, requirement)
     const values: (number | undefined)[] = []
     let unsubscribe = () => {}
-    const inventory = app.modelDownloadJobsFor(backend)
+    const inventory = app.modelDownloads.modelDownloadJobsFor(backend)
     const observations: (readonly ModelDownloadJob[])[] = []
     const stopInventory = inventory.subscribe((rows) => observations.push(rows))
     try {
@@ -382,17 +382,17 @@ describe('addBackend / removeBackend', () => {
       unsubscribe = state.subscribe((row) => values.push(row?.job?.received))
       expect(state.get()?.job?.jobId).toBe('external')
       expect(inventory.get().map((job) => job.jobId)).toEqual(['external', 'wrong-hash', 'wrong-kind'])
-      expect(app.modelDownloadJobsFor(backend, 'elsewhere').get().map((job) => job.jobId)).toEqual(['wrong-project'])
-      expect(app.modelDownloadJobsFor(app.backends.get()[0]!).get()).toEqual([])
-      expect(app.modelDownloadStateFor(backend, { name, kind: requirement.kind }).get()).toBeUndefined()
-      expect(app.modelDownloadStateFor(app.backends.get()[0]!, requirement).get()).toBeUndefined()
+      expect(app.modelDownloads.modelDownloadJobsFor(backend, 'elsewhere').get().map((job) => job.jobId)).toEqual(['wrong-project'])
+      expect(app.modelDownloads.modelDownloadJobsFor(app.backends.get()[0]!).get()).toEqual([])
+      expect(app.modelDownloads.modelDownloadStateFor(backend, { name, kind: requirement.kind }).get()).toBeUndefined()
+      expect(app.modelDownloads.modelDownloadStateFor(app.backends.get()[0]!, requirement).get()).toBeUndefined()
       jobs = []
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(inventory.get()).toEqual([])
       expect(observations.at(-1)).toEqual([])
       const page = new AbortController()
       let pageCurrent = true
-      const open = () => app.openModelDownloads(backend, [{ ...requirement, source }], {
+      const open = () => app.modelDownloads.openModelDownloads(backend, [{ ...requirement, source }], {
         workflowTitle: 'Example', signal: page.signal, stillCurrent: () => pageCurrent,
       })
       open()
@@ -413,44 +413,44 @@ describe('addBackend / removeBackend', () => {
       expect(app.assetConsent.get()).toBeUndefined()
       app.assetConsent.set(undefined)
       jobs = [{ ...selection, jobId: 'external-new', status: 'downloading', received: 4093 }]
-      await app.modelDownloadsFor(backend).refresh()
-      app.openModelDownloads(backend, [requirement])
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      app.modelDownloads.openModelDownloads(backend, [requirement])
       await app.assetConsent.get()!.reviewModel!(0)
       expect(app.assetConsent.get()?.models?.[0]?.job?.received).toBe(4093)
       jobs = [{ ...jobs[0]!, status: 'completed', received: 8192, asset,
         path: selection.destination, reused: false, renamed: false }]
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(state.get()?.job?.status).toBe('completed')
       expect(inventory.get()[0]?.status).toBe('completed')
       jobs = [{ ...selection, jobId: 'another-window', status: 'downloading', received: 6053 }]
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(state.get()?.job?.received).toBe(6053)
       jobs = [{ ...jobs[0]!, status: 'completed', received: 8192, asset,
         path: selection.destination, reused: false, renamed: false }]
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(state.get()?.job?.jobId).toBe('another-window')
       expect(state.get()?.job?.status).toBe('completed')
-      app.modelDownloadsFor(backend).invalidate(requirement)
-      await app.modelDownloadsFor(backend).refresh()
+      app.modelDownloads.modelDownloadsFor(backend).invalidate(requirement)
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(state.get()?.job).toBeUndefined()
       jobs = [{ ...selection, jobId: 'after-invalidation', status: 'downloading', received: 7147 }]
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(state.get()?.job?.received).toBe(7147)
       jobs = [{ ...jobs[0]!, status: 'completed', received: 8192, asset,
         path: selection.destination, reused: false, renamed: false }]
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(state.get()?.job?.status).toBe('completed')
-      app.openModelDownloads(backend, [requirement], { missing: [requirement] })
+      app.modelDownloads.openModelDownloads(backend, [requirement], { missing: [requirement] })
       expect(app.assetConsent.get()?.models?.[0]?.job).toBeUndefined()
       await app.assetConsent.get()!.reviewModel!(0)
       expect(app.assetConsent.get()?.models?.[0]?.plan?.status).toBe('consent-required')
       jobs = [{ ...selection, jobId: 'completion-after-missing', status: 'downloading', received: 7181 }]
-      await app.modelDownloadsFor(backend).refresh()
-      app.openModelDownloads(backend, [requirement], { missing: [requirement] })
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      app.modelDownloads.openModelDownloads(backend, [requirement], { missing: [requirement] })
       expect(app.assetConsent.get()?.models?.[0]?.job?.received).toBe(7181)
       jobs = [{ ...jobs[0]!, status: 'completed', received: 8192, asset,
         path: selection.destination, reused: false, renamed: false }]
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(app.assetConsent.get()?.models?.[0]?.job).toBeUndefined()
       await vi.waitFor(() => expect(app.assetConsent.get()?.models?.[0]?.plan?.status).toBe('consent-required'))
       app.removeBackend(backend.id)
@@ -460,9 +460,9 @@ describe('addBackend / removeBackend', () => {
       expect(observations.at(-1)).toEqual([])
       expect(values.at(-1)).toBeUndefined()
       const replacement = addOffline('http://model-owner:8188')
-      app.openModelDownloads(backend, [requirement])
+      app.modelDownloads.openModelDownloads(backend, [requirement])
       expect(app.assetConsent.get()).toBeUndefined()
-      expect(app.modelDownloadStateFor(replacement, requirement).get()).toBeUndefined()
+      expect(app.modelDownloads.modelDownloadStateFor(replacement, requirement).get()).toBeUndefined()
       expect(requests.some((request) => request.url.includes('/start') || request.url.includes('/api/jobs'))).toBe(false)
     } finally { unsubscribe(); stopInventory() }
   })
@@ -470,7 +470,7 @@ describe('addBackend / removeBackend', () => {
   it('disconnect retires only its own download dialog and permits a fresh review', async () => {
     const first = addOffline('http://first:8188')
     const second = addOffline('http://second:8188')
-    const controller = app.modelDownloadsFor(first, 'studio')
+    const controller = app.modelDownloads.modelDownloadsFor(first, 'studio')
     const open = () => installAssetConsent({ models: [{ name: 'weights.safetensors', kind: 'model/vae' }],
       slot: app.assetConsent, modelDownloads: { connection: first.connection, project: 'studio', controller } })
     open()
@@ -479,7 +479,7 @@ describe('addBackend / removeBackend', () => {
     expect(app.assetConsent.get()).toBe(request)
     app.disconnectBackend(first)
     expect(app.assetConsent.get()).toBeUndefined()
-    const replacement = app.modelDownloadsFor(first, 'studio')
+    const replacement = app.modelDownloads.modelDownloadsFor(first, 'studio')
     expect(replacement).not.toBe(controller)
     installAssetConsent({ models: [{ name: 'weights.safetensors', kind: 'model/vae' }], slot: app.assetConsent,
       modelDownloads: { connection: first.connection, project: 'studio', controller: replacement } })

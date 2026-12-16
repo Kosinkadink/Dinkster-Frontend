@@ -91,7 +91,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const runRequest = useSignal(props.app.runProblems)
   const dependenciesChanged = useSignal(props.app.workflowChecks.workflowDependenciesChanged)
   const comparisonChanged = useSignal(props.app.compilePreviews.comparisonCompilesChanged)
-  const modelDownloadsChanged = useSignal(props.app.modelDownloadTasks)
+  const modelDownloadsChanged = useSignal(props.app.modelDownloads.modelDownloadTasks)
   const projectNeeds = useSignal(props.app.projectNeeds.projectNeedsReview)
   const nativeProject = () => {
     const tab = props.app.activeTab()
@@ -280,10 +280,23 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   ])
   const listedDiagnostics = createMemo(() => {
     return [...new Set([...props.diagnostics(), ...packDiagnostics(), ...(runDiagnostics() ?? [])])]
-      .filter((entry) => entry.code !== 'project.needsCheck' &&
+      .filter((entry) => entry.origin !== 'action' && entry.code !== 'project.needsCheck' &&
         !entry.code.startsWith('workspace.recovery.') &&
         !(entry.code === 'project.needs' && projectNeeds()?.changes.length && nativeProject()))
   })
+  const failedActions = () => props.diagnostics().filter((entry) => entry.origin === 'action')
+  const actionKey = (entry: Diagnostic): string => JSON.stringify([entry.code, entry.data?.['actionScope']])
+  const actionBlocks = (): ProductProblemBlock[] => failedActions().length === 0 ? [] : [{
+    key: 'failed-actions', group: 'actions', title: '', notice: true,
+    lines: failedActions().map((entry) => ({
+      key: actionKey(entry), kind: 'error', message: compilerProblemMessage(entry, undefined, undefined) ?? entry.message,
+      actions: [
+        ...((entry.data?.['appFailure'] as { detail?: string } | undefined)?.detail
+          ? [{ id: 'copy-action-details', label: message('problems.action.copyDetails') }] : []),
+        { id: 'dismiss-action', label: message('problems.action.dismiss'), icon: X },
+      ],
+    })),
+  }]
   const recoveryProblems = () => props.diagnostics().filter((entry) => entry.code.startsWith('workspace.recovery.'))
   const recoveryBlock = (): ProductProblemBlock[] => recoveryProblems().length === 0 ? [] : [{
     key: 'workflow-recovery', group: 'dinkster', title: '', notice: true, lines: recoveryProblems().map((entry) => ({
@@ -405,7 +418,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           const requirement = missingModels?.find((model) =>
             model.name === data?.['name'] && model.kind === data?.['kind'] && model.asset?.digest === data?.['digest'])
           const state = requirement === undefined ? undefined
-            : props.app.modelDownloadStateFor(props.app.backendForTab(tab), requirement).get()
+            : props.app.modelDownloads.modelDownloadStateFor(props.app.backendForTab(tab), requirement).get()
           const source = state?.source ?? (state?.plan !== undefined && 'source' in state.plan ? state.plan.source : undefined) ?? state?.job?.source
           const action = line.actions.find((action) => action.id === (source === undefined ? 'locate-asset' : 'review-model'))
           return { ...line, actions: action === undefined ? line.actions : [{ ...action,
@@ -500,7 +513,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             props.app.projectNeeds.projectPackInstallations.has(props.app.backendForTab(tab)) }] }],
     }))
   }
-  const allBlocks = createMemo(() => [...recoveryBlock(), ...blocks(), ...packBlocks(), ...projectBlock()])
+  const allBlocks = createMemo(() => [...recoveryBlock(), ...blocks(), ...packBlocks(), ...projectBlock(), ...actionBlocks()])
   const installationDetails = () => <div class="dinkster-problem-details">
     <Show when={install()?.error}>{(error) => <ProductNotice tone="error">{error()}</ProductNotice>}</Show>
     <Show when={install()?.phase === 'planning' || install()?.phase === 'applying'}>
@@ -534,6 +547,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         groups={[
           ...(recoveryProblems().length > 0 ? [{ key: 'dinkster', title: message('problems.group.dinkster'), kind: 'info' as const }] : []),
           { key: 'stops', title: message('problems.group.stops'), kind: 'error' },
+          { key: 'actions', title: message('problems.group.actions'), kind: 'error' },
           ...(recoveryProblems().length === 0 ? [{ key: 'dinkster', title: message('problems.group.dinkster'), kind: 'info' as const }] : []),
           { key: 'files', title: message('problems.group.files') },
           { key: 'models', title: message('problems.group.models') },
@@ -559,6 +573,16 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           if (group !== undefined) return copyText(JSON.stringify(group.lines.map((line) => line.diagnostic), null, 2))
         }}
         onAction={(block, line, action) => {
+          if (action === 'dismiss-action') {
+            const entry = failedActions().find((candidate) => actionKey(candidate) === line.key)
+            props.app.problems.keep((problem) => problem !== entry)
+            return
+          }
+          if (action === 'copy-action-details') {
+            const entry = failedActions().find((candidate) => actionKey(candidate) === line.key)
+            void copyText((entry?.data?.['appFailure'] as { detail?: string } | undefined)?.detail ?? '')
+            return
+          }
           if (action === 'save-recovery') {
             const ids = recoveryProblems().find((entry) => entry.code === line.key)?.data?.['tabIds']
             if (Array.isArray(ids)) for (const id of ids) if (typeof id === 'string') void props.app.saveWorkflow(id)
@@ -586,8 +610,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             if (group.nodeId !== undefined) props.app.clearUnusedSlots(tab, group.graphId, [group.nodeId], group.instancePath)
           } else if (action === 'repeat-items' || action === 'use-one-item' || action === 'put-in-list') props.app.repairListInput(tab, diagnostic, action)
           else if (action === 'remove-wires') props.app.removeProblemWires(tab, diagnostic)
-          else if (action === 'review-model') props.app.reviewModelDownload(tab, problem.diagnostic)
-          else if (action === 'model-management' || action === 'model-storage') props.app.openModelStorage(tab, diagnostic)
+          else if (action === 'review-model') props.app.modelDownloads.reviewModelDownload(tab, problem.diagnostic)
+          else if (action === 'model-management' || action === 'model-storage') props.app.modelDownloads.openModelStorage(tab, diagnostic)
           else if (action === 'edit-field' || action === 'set-secret' || action === 'replace-secret') {
             activateProblem(props.app, diagnostic, line.row === undefined ? {} : { openField: line.row })
           } else {

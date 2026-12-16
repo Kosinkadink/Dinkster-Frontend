@@ -363,7 +363,7 @@ describe('workflow model presence', () => {
     const projection = deriveProblemProjection({ diagnostics: models(tab), document: tab.store.doc, graphId: 'g0', instancePath: [] })
     expect(projection.rows).toEqual({ n0: { first: 'error', second: 'error' }, n1: { first: 'error', second: 'error' } })
     for (const diagnostic of models(tab)) {
-      app.reviewModelDownload(tab, diagnostic)
+      app.modelDownloads.reviewModelDownload(tab, diagnostic)
       expect(app.assetConsent.get()?.models?.[0]?.requirement).toEqual({ name: 'same.safetensors', kind: 'model/checkpoint' })
       app.assetConsent.set(undefined)
     }
@@ -441,7 +441,7 @@ describe('workflow model presence', () => {
     const diagnostic = models(tab).find((entry) => entry.data?.['name'] === 'second.safetensors')!
     vi.spyOn(backend.connection.api.models, "planDownload").mockResolvedValue({ status: 'destination-required' })
     vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
-    app.reviewModelDownload(tab, diagnostic)
+    app.modelDownloads.reviewModelDownload(tab, diagnostic)
     const request = app.assetConsent.get()!
     expect(request.models?.map((entry) => entry.requirement)).toEqual([
       { name: 'first.safetensors', kind: 'model/checkpoint' },
@@ -452,7 +452,7 @@ describe('workflow model presence', () => {
     expect(request.focusedModel).toEqual({ name: 'second.safetensors', kind: 'model/checkpoint' })
     expect(request.retry).toBeUndefined()
     app.assetConsent.set(undefined)
-    app.reviewModelDownload(tab)
+    app.modelDownloads.reviewModelDownload(tab)
     expect(app.assetConsent.get()?.models?.map((entry) => entry.requirement)).toEqual(request.models?.map((entry) => entry.requirement))
     expect(app.assetConsent.get()?.workflowTitle).toBe(tab.title)
     expect(app.assetConsent.get()?.focusedModel).toBeUndefined()
@@ -462,7 +462,7 @@ describe('workflow model presence', () => {
       graphId: 'g0', nodeId: 'n0', inputId: 'second', value: 'replacement.safetensors',
     } })
     expect(app.assetConsent.get()).toBeUndefined()
-    app.reviewModelDownload(tab, diagnostic)
+    app.modelDownloads.reviewModelDownload(tab, diagnostic)
     expect(app.assetConsent.get()).toBeUndefined()
   })
 
@@ -471,11 +471,11 @@ describe('workflow model presence', () => {
     vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
     vi.spyOn(backend.connection.api.models, "planDownload").mockImplementation(async (requirement) =>
       ({ status: requirement.name === 'second.safetensors' ? 'duplicate' : 'destination-required' }))
-    app.reviewModelDownload(tab)
+    app.modelDownloads.reviewModelDownload(tab)
     await app.assetConsent.get()!.reviewModel!(1)
     const stale = app.assetConsent.get()!
     app.assetConsent.set(undefined)
-    app.reviewModelDownload(tab)
+    app.modelDownloads.reviewModelDownload(tab)
     const current = app.assetConsent.get()!
     stale.locateModel!(1)
     expect(app.assetConsent.get()).toBe(current)
@@ -487,11 +487,11 @@ describe('workflow model presence', () => {
     expect(app.diagnosticFocus.get()).toEqual({ tab, openAssetInput: 'second',
       anchor: { occurrence: { instancePath: [], node: asNodeId('n0') } },
     })
-    app.reviewModelDownload(tab)
+    app.modelDownloads.reviewModelDownload(tab)
     await app.assetConsent.get()!.reviewModel!(0)
     app.assetConsent.get()!.locateModel!(0)
     expect(app.assetConsent.get()).toBeUndefined()
-    expect(app.storageOpenRequest.get()).toEqual({ id: backend.id, hiddenModels: false })
+    expect(app.modelDownloads.storageOpenRequest.get()).toEqual({ id: backend.id, hiddenModels: false })
     expect(app.store.executions.get().size).toBe(0)
   })
 
@@ -515,7 +515,7 @@ describe('workflow model presence', () => {
     app.setTabTarget(reopened.id, backend.id)
     await vi.waitFor(() => expect(app.problems.get().some((entry) => entry.owner === reopened.id &&
       entry.code === 'asset.availability.missing')).toBe(true))
-    app.reviewModelDownload(reopened)
+    app.modelDownloads.reviewModelDownload(reopened)
     expect(app.assetConsent.get()?.models?.map((entry) => entry.requirement)).toEqual([
       { name: 'active.safetensors', kind: 'model/checkpoint' },
       { name: 'stored.safetensors', kind: 'model/checkpoint', asset: tab.store.doc.graphs['g0']!.nodes['n0']!.values['digest'] },
@@ -564,14 +564,14 @@ describe('workflow model presence', () => {
     const { backend, tab } = await setup({ model: 'first.safetensors' })
     await vi.waitFor(() => expect(models(tab)).toHaveLength(1))
     const diagnostic = models(tab)[0]!
-    app.reviewModelDownload(tab, diagnostic)
+    app.modelDownloads.reviewModelDownload(tab, diagnostic)
     const request = app.assetConsent.get()!
     expect(request.models?.[0]?.requirement.name).toBe('first.safetensors')
     const other = app.backends.get().find((entry) => entry.id !== backend.id)!
     app.setTabTarget(tab.id, other.id)
     expect(app.assetConsent.get()).toBeUndefined()
     await request.reviewModel!(0)
-    app.reviewModelDownload(tab, diagnostic)
+    app.modelDownloads.reviewModelDownload(tab, diagnostic)
     expect(app.assetConsent.get()).toBeUndefined()
     expect(models(tab)).toEqual([])
     expect(app.store.executions.get().size).toBe(0)

@@ -59,7 +59,7 @@ export function TemplatesPage(props: {
   const backendTick = useSignal(props.app.backendsTick);
   const activeTabId = useSignal(props.app.activeTabId);
   const settingsTick = useSignal(props.app.settings.changed);
-  const downloadTasks = useSignal(props.app.modelDownloadTasks);
+  const downloadTasks = useSignal(props.app.modelDownloads.modelDownloadTasks);
   const backend = () => props.backend ?? props.app.libraryBackend();
   const [error, setError] = createSignal("");
   const [refresh, setRefresh] = createSignal(0);
@@ -196,7 +196,7 @@ export function TemplatesPage(props: {
     const observations = [...wanted].map(([id, models]) => ({
       id,
       rows: models.map((model) =>
-        useSignal(props.app.modelDownloadStateFor(owner, model, project)),
+        useSignal(props.app.modelDownloads.modelDownloadStateFor(owner, model, project)),
       ),
     }));
     let previous = new Map<string, readonly ModelDownloadState[]>();
@@ -238,7 +238,7 @@ export function TemplatesPage(props: {
     const targets = activeDownloads(entry).filter(cancellable);
     setStopping(true);
     try {
-      const transfers = props.app.modelDownloadsFor(owner, project);
+      const transfers = props.app.modelDownloads.modelDownloadsFor(owner, project);
       const results = await Promise.allSettled(
         targets.map((row) =>
           row.queued
@@ -254,7 +254,7 @@ export function TemplatesPage(props: {
           targets.some(
             (row) =>
               props.app
-                .modelDownloadStateFor(owner, row.requirement, project)
+                .modelDownloads.modelDownloadStateFor(owner, row.requirement, project)
                 .get()?.error !== undefined,
           ))
       ) {
@@ -568,7 +568,7 @@ export function TemplatesPage(props: {
       setRequirements(
         (previous) => new Map([...previous, [entry.id, requirements]]),
       );
-      props.app.openModelDownloads(owner, requirements, {
+      props.app.modelDownloads.openModelDownloads(owner, requirements, {
         workflowTitle: entry.title,
         signal: controller.signal,
         stillCurrent: current,

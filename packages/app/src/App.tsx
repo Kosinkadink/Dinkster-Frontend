@@ -1,4 +1,5 @@
 import { productGeometry } from '@dinkster/ui'
+import { failureDiagnostic } from './request-failure.js'
 
 /**
  * Dinkster shell: tab bar, canvas, queue rail, outputs, problems, status.
@@ -735,27 +736,18 @@ export function App(props: {
         : app.libraryBackend()?.id;
     if (owner === undefined) {
       app.problems.report(GLOBAL_PROBLEMS_OWNER, [
-        diag(
-          "error",
-          "validation",
-          "deepLink.backendNotConnected",
-          link.backendUrl !== undefined
-            ? `Workflow link: server ${link.backendUrl} is not connected`
-            : "Workflow link: default machine is unavailable",
-        ),
+        failureDiagnostic({ key: "action.linkMachine", retryable: false }, "deepLink.backendNotConnected", JSON.stringify([link.backendUrl, link.workflowId])),
       ]);
       return;
     }
     const opened = await app.openFromLibrary(link.workflowId, owner);
     if (!opened) {
       app.problems.report(GLOBAL_PROBLEMS_OWNER, [
-        diag(
-          "error",
-          "validation",
-          "deepLink.openFailed",
-          `the linked workflow could not be opened: ${link.workflowId}`,
-        ),
+        failureDiagnostic({ key: "action.linkOpen", retryable: true }, "deepLink.openFailed", JSON.stringify([link.backendUrl, link.workflowId])),
       ]);
+    } else {
+      app.problems.clearAction("deepLink.backendNotConnected", JSON.stringify([link.backendUrl, link.workflowId]));
+      app.problems.clearAction("deepLink.openFailed", JSON.stringify([link.backendUrl, link.workflowId]));
     }
   };
   onMount(() => {

@@ -1,3 +1,7 @@
+import type { MessageParams } from '@dinkster/core'
+import type { AppMessageKey } from './locale.js'
+import type { AppFailure } from './request-failure.js'
+
 const MAX_HEADER_BYTES = 4 * 1024 * 1024
 const MAX_WORKFLOW_BYTES = 2 * 1024 * 1024
 const MAX_PROMPT_BYTES = 1024 * 1024
@@ -19,7 +23,10 @@ export interface LatentMetadata {
 
 export type LatentMetadataResult =
   | { readonly ok: true; readonly metadata: LatentMetadata }
-  | { readonly ok: false; readonly message: string }
+  | { readonly ok: false; readonly failure: AppFailure }
+
+const invalidLatent = (key: AppMessageKey, params?: MessageParams): LatentMetadataResult =>
+  ({ ok: false, failure: { key, ...(params === undefined ? {} : { params }), retryable: false } })
 
 class JsonNumberToken {
   constructor(readonly text: string) {}
@@ -276,40 +283,40 @@ const displayHint = (raw: string): Pick<LatentMetadata, 'vaeHint' | 'latentSpace
 
 /** Read only the bounded safetensors header; tensor bodies never enter JavaScript state. */
 export async function readLatentMetadata(file: Pick<File, 'size' | 'slice'>): Promise<LatentMetadataResult> {
-  if (!Number.isSafeInteger(file.size) || file.size < 9) return { ok: false, message: 'Latent file is truncated' }
+  if (!Number.isSafeInteger(file.size) || file.size < 9) return invalidLatent('fileDrop.latent.truncated')
   try {
     const prefix = await file.slice(0, 8).arrayBuffer()
-    if (prefix.byteLength !== 8) return { ok: false, message: 'Latent file is truncated' }
+    if (prefix.byteLength !== 8) return invalidLatent('fileDrop.latent.truncated')
     const headerLength = new DataView(prefix).getBigUint64(0, true)
     if (headerLength === 0n || headerLength % 8n !== 0n || headerLength > BigInt(MAX_HEADER_BYTES)) {
-      return { ok: false, message: 'Latent header violates the safe size limit or alignment' }
+      return invalidLatent('fileDrop.latent.headerLimit')
     }
-    if (headerLength > BigInt(file.size - 8)) return { ok: false, message: 'Latent header extends beyond the file' }
+    if (headerLength > BigInt(file.size - 8)) return invalidLatent('fileDrop.latent.headerBeyond')
     const headerEnd = 8 + Number(headerLength)
     const headerBytes = new Uint8Array(await file.slice(8, headerEnd).arrayBuffer())
-    if (headerBytes.byteLength !== Number(headerLength)) return { ok: false, message: 'Latent header is truncated' }
+    if (headerBytes.byteLength !== Number(headerLength)) return invalidLatent('fileDrop.latent.headerTruncated')
     const decoded = new TextDecoder('utf-8', { fatal: true }).decode(headerBytes)
     if (decoded[0] !== '{' || decoded.replace(/ +$/, '').at(-1) !== '}') {
-      return { ok: false, message: 'Latent header padding is malformed' }
+      return invalidLatent('fileDrop.latent.padding')
     }
     const parsed = new StrictJsonParser(decoded, true).parse()
-    if (!object(parsed)) return { ok: false, message: 'Latent tensor table is malformed' }
+    if (!object(parsed)) return invalidLatent('fileDrop.latent.tensorTable')
     const tensors = tensorTable(parsed, file.size - headerEnd)
-    if (tensors === undefined) return { ok: false, message: 'Latent tensor table is malformed' }
+    if (tensors === undefined) return invalidLatent('fileDrop.latent.tensorTable')
     const rawMetadata = parsed['__metadata__']
-    if (rawMetadata !== undefined && !object(rawMetadata)) return { ok: false, message: 'Latent metadata is malformed' }
+    if (rawMetadata !== undefined && !object(rawMetadata)) return invalidLatent('fileDrop.latent.metadata')
     const retained: Record<string, string> = {}
     if (rawMetadata !== undefined) {
       for (const [key, value] of Object.entries(rawMetadata)) {
-        if (typeof value !== 'string') return { ok: false, message: 'Latent metadata is malformed' }
+        if (typeof value !== 'string') return invalidLatent('fileDrop.latent.metadata')
         const limit = RETAINED_LIMITS[key]
         if (limit !== undefined) {
-          if (new TextEncoder().encode(value).byteLength > limit) return { ok: false, message: `Latent ${key} metadata exceeds the safe size limit` }
+          if (new TextEncoder().encode(value).byteLength > limit) return invalidLatent('fileDrop.latent.metadataTooLarge', { keyword: key })
           retained[key] = value
         }
       }
     }
-    if (!validProfile(rawMetadata, tensors)) return { ok: false, message: 'Latent tensor profile is unsupported or malformed' }
+    if (!validProfile(rawMetadata, tensors)) return invalidLatent('fileDrop.latent.profile')
     let workflow: unknown | undefined
     if (retained['workflow'] !== undefined) {
       try { workflow = new StrictJsonParser(retained['workflow']).parse() }
@@ -318,6 +325,6 @@ export async function readLatentMetadata(file: Pick<File, 'size' | 'slice'>): Pr
     const hint = retained['dinkster_vae_hint'] === undefined ? {} : displayHint(retained['dinkster_vae_hint'])
     return { ok: true, metadata: { ...(workflow !== undefined ? { workflow } : {}), ...hint } }
   } catch {
-    return { ok: false, message: 'Latent header is not valid strict UTF-8 JSON' }
+    return invalidLatent('fileDrop.latent.invalidJson')
   }
 }

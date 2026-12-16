@@ -17299,12 +17299,12 @@ export function CanvasHost(props: {
                       if (tab === undefined) return;
                       closeProblemBox();
                       if (action === "review-model")
-                        props.app.reviewModelDownload(
+                        props.app.modelDownloads.reviewModelDownload(
                           tab,
                           line.problem!.diagnostic,
                         );
                       else
-                        props.app.openModelStorage(
+                        props.app.modelDownloads.openModelStorage(
                           tab,
                           line.problem!.diagnostic,
                         );

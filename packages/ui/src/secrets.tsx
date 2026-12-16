@@ -4,7 +4,7 @@ import Trash2 from 'lucide-solid/icons/trash-2'
 import { ProductButton, ProductField, ProductRetryButton, ProductTextInput } from './controls.js'
 import { ProductSelect } from './select.js'
 import { ProductConfirmation, ProductDialog, ProductErrorBanner } from './messages.js'
-import { useProductStrings } from './strings.js'
+import { formatProductString, useProductStrings } from './strings.js'
 import { createPageLoad, PageLoadError, type PageRead } from './page-load.js'
 import { ProductPageLoad } from './page-load-content.js'
 
@@ -117,7 +117,7 @@ export function ProductSecretDialog(props: {
     }
   }
   return (
-    <ProductDialog title={removing() ? strings.removeSecretTitle.replace('{name}', name()) : strings.setSecretTitle} onDismiss={cancel} pending={pending()} size="confirmation" modalId="secret"
+    <ProductDialog title={removing() ? formatProductString(strings.removeSecretTitle, { name: name() }) : strings.setSecretTitle} onDismiss={cancel} pending={pending()} size="confirmation" modalId="secret"
       secondaryAction={available.value() === undefined || removing() || presence()?.source !== 'account' || scope() !== 'account' ? undefined :
         <ProductButton icon={Trash2} data-remove-on-hover disabled={pending() || available.pending() || available.error() !== undefined} onClick={() => {
           clear()
