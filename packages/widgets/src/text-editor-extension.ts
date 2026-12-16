@@ -1,4 +1,4 @@
-import type { WidgetSpec } from '@dinkster/core'
+import { widgetValueOf, type WidgetSpec } from '@dinkster/core'
 
 export interface TextWidgetEditorContext {
   readonly graphId: string
@@ -98,7 +98,7 @@ export class SchemaTextCompletionProvider implements TextWidgetEditorExtension {
   readonly id = 'core.schema-text-completions'
 
   supports(context: TextWidgetEditorContext): boolean {
-    return context.spec.widgetType === 'STRING' && context.spec.textCompletions !== undefined
+    return widgetValueOf(context.spec) === 'text' && context.spec.textCompletions !== undefined
   }
 
   complete(request: TextCompletionRequest): readonly TextCompletion[] {
@@ -218,7 +218,7 @@ export class EmbeddingAndLoraCompletionProvider implements TextWidgetEditorExten
   constructor(private readonly catalog: EmbeddingAndLoraCatalog) {}
 
   supports(context: TextWidgetEditorContext): boolean {
-    return context.spec.widgetType === 'STRING'
+    return widgetValueOf(context.spec) === 'text'
   }
 
   complete(request: TextCompletionRequest): readonly TextCompletion[] {

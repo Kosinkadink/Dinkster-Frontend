@@ -1,7 +1,7 @@
 {
   "ceilings": {
     "nodeIdLiteral": 0,
-    "widgetTypeComparison": 28
+    "widgetTypeComparison": 17
   },
   "slack": {
     "nodeIdLiteral": 0,
@@ -18,43 +18,11 @@
     },
     {
       "kind": "widgetTypeComparison",
-      "path": "packages/app/src/app-state.ts",
-      "line": 9013,
-      "column": 7,
-      "symbol": "widgetType:STRING",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
       "path": "packages/app/src/app-view-rows.ts",
       "line": 147,
       "column": 36,
       "symbol": "widgetType:SAVE_TARGET",
       "issue": 1740
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/AppView.tsx",
-      "line": 333,
-      "column": 10,
-      "symbol": "widgetType:BOOLEAN",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/AppView.tsx",
-      "line": 337,
-      "column": 10,
-      "symbol": "widgetType:LIST",
-      "issue": 511
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/AppView.tsx",
-      "line": 412,
-      "column": 18,
-      "symbol": "widgetType:COLOR",
-      "issue": 122
     },
     {
       "kind": "widgetTypeComparison",
@@ -74,43 +42,11 @@
     },
     {
       "kind": "widgetTypeComparison",
-      "path": "packages/app/src/editors/ScalarWidgetEditor.tsx",
-      "line": 44,
-      "column": 10,
-      "symbol": "widgetType:STRING",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/editors/ScalarWidgetEditor.tsx",
-      "line": 52,
-      "column": 16,
-      "symbol": "widgetType:LIST",
-      "issue": 511
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/editors/ScalarWidgetEditor.tsx",
-      "line": 53,
-      "column": 16,
-      "symbol": "widgetType:STRING",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
       "path": "packages/app/src/regions-edit.ts",
       "line": 38,
       "column": 37,
       "symbol": "widgetType:REGIONS",
       "issue": 2134
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/widget-editor-anchor.ts",
-      "line": 75,
-      "column": 23,
-      "symbol": "widgetType:STRING",
-      "issue": 122
     },
     {
       "kind": "widgetTypeComparison",
@@ -194,14 +130,6 @@
     },
     {
       "kind": "widgetTypeComparison",
-      "path": "packages/core/src/format/import-litegraph.ts",
-      "line": 705,
-      "column": 5,
-      "symbol": "widgetType:STRING",
-      "issue": 511
-    },
-    {
-      "kind": "widgetTypeComparison",
       "path": "packages/core/src/schema/model.ts",
       "line": 412,
       "column": 7,
@@ -213,22 +141,6 @@
       "path": "packages/core/src/schema/model.ts",
       "line": 429,
       "column": 7,
-      "symbol": "widgetType:STRING",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/widgets/src/text-editor-extension.ts",
-      "line": 101,
-      "column": 12,
-      "symbol": "widgetType:STRING",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/widgets/src/text-editor-extension.ts",
-      "line": 221,
-      "column": 12,
       "symbol": "widgetType:STRING",
       "issue": 122
     }

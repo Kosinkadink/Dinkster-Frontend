@@ -9010,7 +9010,8 @@ export class AppState {
       !occurrenceDriven &&
       value !== undefined &&
       input?.kind === "input" &&
-      input.widget?.widgetType === "STRING" &&
+      input.widget !== undefined &&
+      widgetValueOf(input.widget) === "text" &&
       input.widget.options["multiline"] === true
       ? {
           tabId: tab.id,
