@@ -4,8 +4,7 @@ import { classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type Exe
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
 import { executionAtIterations } from "./region-iteration.js"
-import { buttonKey, createButtonPresses, type ButtonBox, type ButtonPlace, type ButtonState } from "./button-presses.js"
-import { ButtonAskForm, ButtonBoxView, ButtonLinkConfirm, type ScreenRect } from "./ButtonOverlays.js"
+import { buttonKey, type ButtonPlace, type ButtonState } from "./button-presses.js"
 import { canvasMeasures } from "./canvas-measures.js"
 import { inspectMediaMetadata } from "./media-metadata.js"
 import { fileVideoInspection } from "./video-preview.js"
@@ -15,7 +14,7 @@ import { placeFloatingSurface } from "@dinkster/core/floating-surface"
 import { isCurveValue, isProjectDefaultTarget, isSaveTarget, saveTargetDraft, type CurveValue } from "@dinkster/widgets"
 import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, canvasSideText, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
 import { secretNamesRead } from "./secret-names.js"
-import { activeLocale, coreCommandRegistry, createTransactionBuilder, executeCommand, defaultValuesOf, initialValuesOf, formatByteProgress, typeProblemWords, cardinalityOf, normalizedComboOptions, initialGroupMembership, remapGroupMembership, buildRerouteIndex, portRefKey, initialDynamicStateOf, ruleProblemRefs, documentResolver, documentNodeResolver, elaborateInterface, primitiveForField, primitiveOf, valueKeyOf, elabOutputsOf, effectiveWidgetDefault, parseTypedLiteralWire, elabInputsOf, lookupAnswerFits, lookupSitesOf, formatReadOnlyWidgetValue, flattenShellRefusalDiagnostic, scopeClosure, parseOccurrenceKey, asPortId, asNodeId, subgraphDefIdOf, graphAtInstancePath, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalJson, semanticDesignTokens, occurrenceKey, jsonSameValue, canonicalTypeIdOf, nodeSearchFields, searchVisibilityOf, isComboWidgetInput, sameEndpoint, serializeSelection, serializeSurfaceSelections, exposedParameters, exposedKey, exposedPreviews, exposedPreviewKey, type AskRequest, type AssetRef, type CommandInvocation, type CommandOutcome, type ControllerMode, type AutomaticState, type Diagnostic, type ExternalIncomingStub, type ExecutionScope, type Json, type JsonObject, type MenuActionItem, type MenuTarget, type ResolvedMenuGroup, type NodeSchema, type NodeData, type CompanionSourceMap, type ViewBookmark, type WorkflowDocument, type TypeExpr, widgetLooksOf, widgetRepresentationChoices } from "@dinkster/core"
+import { activeLocale, coreCommandRegistry, createTransactionBuilder, executeCommand, defaultValuesOf, initialValuesOf, formatByteProgress, typeProblemWords, cardinalityOf, normalizedComboOptions, initialGroupMembership, remapGroupMembership, buildRerouteIndex, portRefKey, initialDynamicStateOf, ruleProblemRefs, documentResolver, documentNodeResolver, elaborateInterface, primitiveForField, primitiveOf, valueKeyOf, elabOutputsOf, effectiveWidgetDefault, parseTypedLiteralWire, elabInputsOf, lookupAnswerFits, lookupSitesOf, formatReadOnlyWidgetValue, flattenShellRefusalDiagnostic, scopeClosure, parseOccurrenceKey, asPortId, asNodeId, subgraphDefIdOf, graphAtInstancePath, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalJson, semanticDesignTokens, occurrenceKey, jsonSameValue, canonicalTypeIdOf, nodeSearchFields, searchVisibilityOf, isComboWidgetInput, sameEndpoint, serializeSelection, serializeSurfaceSelections, exposedParameters, exposedKey, exposedPreviews, exposedPreviewKey, type AssetRef, type CommandInvocation, type CommandOutcome, type ControllerMode, type AutomaticState, type Diagnostic, type ExternalIncomingStub, type ExecutionScope, type Json, type JsonObject, type MenuActionItem, type MenuTarget, type ResolvedMenuGroup, type NodeSchema, type NodeData, type CompanionSourceMap, type ViewBookmark, type WorkflowDocument, type TypeExpr, widgetLooksOf, widgetRepresentationChoices } from "@dinkster/core"
 import { ArrowDownToLine, CopyPlus, Film, Image as ImageIcon, Plus, Workflow } from "lucide-solid"
 import Snowflake from "lucide-solid/icons/snowflake"
 import TriangleAlert from "lucide-solid/icons/triangle-alert"
@@ -73,12 +72,13 @@ import { BadgePopover, type BadgeAnchor } from "./BadgePopover.js"
 import { NamePrompt } from "./NamePrompt.js"
 import { nodeHeaderTooltipImmediate, type TooltipController } from "./tooltips.js"
 import { deprecationBadgeInfo, subgraphBadgeInfo } from "./badge-info.js"
-import { isInNodeTextEditor, WidgetEditor, withMaterializeFrames, type EditorTarget, type WidgetEditorState } from "./WidgetEditor.js"
+import { isInNodeTextEditor, WidgetEditor, withMaterializeFrames, type WidgetEditorState } from "./WidgetEditor.js"
 import { widgetInputValueCommand } from "./widget-editor-command.js"
 import { assetQuickListAllowed } from "./editors/AssetQuickList.js"
 import { GLSL_EDITOR_KIND, type EditorHostContext } from "./editors.js"
 import { commitExtract, hasExtractSelection, isFlattenSelection, repeatExtractInvocation } from "./subgraph-lifecycle.js"
 import { createCanvasFileDrop, type DropWorkflowChoice } from "./canvas-file-drop.js"
+import { createCanvasNodeButtons } from "./canvas-node-buttons.js"
 import { mediaKindForAccept } from "./asset-browser/helpers.js"
 import { firstAssetFile } from "./asset-browser/mountAssetSource.js"
 import { firstModelFile } from "./asset-browser/model-inventory.js"
@@ -1366,23 +1366,6 @@ export function CanvasHost(props: {
   onCleanup(retractWidgetFocus);
   let editorClickAway: (() => unknown) | undefined;
   let openAssetWidgetAt = (_clientX: number, _clientY: number): void => {};
-
-  // Declared buttons: their presses, the boxes they leave, and the list,
-  // form, editor or address they open at the button.
-  const [askForm, setAskForm] = createSolidSignal<{
-    place: ButtonPlace;
-    request: AskRequest;
-    answer: (values: Readonly<Record<string, Json>> | undefined) => void;
-  }>();
-  const [linkConfirm, setLinkConfirm] = createSolidSignal<{
-    place: ButtonPlace;
-    url: string;
-    answer: (open: boolean) => void;
-  }>();
-  const [buttonHover, setButtonHover] = createSolidSignal<{
-    place: ButtonPlace;
-    box: ButtonBox;
-  }>();
   const [sceneVersion, setSceneVersion] = createSolidSignal(0);
   let assetFieldTargetCurrent = (_editor: WidgetEditorState): boolean => false;
   const assetFieldImports = createAssetFieldImports(props.app, (ed) =>
@@ -1443,259 +1426,33 @@ export function CanvasHost(props: {
    * the menu's work shows.
    */
   let buttonFieldBox = (_place: ButtonPlace): RowBox | undefined => undefined;
-  const buttonScreenRect = (
-    place: ButtonPlace,
-    notice = false,
-  ): ScreenRect | undefined => {
-    sceneVersion();
-    const rect = buttonWorldRect(place, notice);
-    if (rect === undefined) return undefined;
-    const viewport = editorViewport();
-    const canvas = canvasClientRect();
-    return {
-      x: canvas.left + rect.x * viewport.scale + viewport.x,
-      y: canvas.top + rect.y * viewport.scale + viewport.y,
-      width: rect.width * viewport.scale,
-      height: rect.height * viewport.scale,
-    };
-  };
-  /** Settles once: with the user's answer, or undefined when the press is cancelled. */
-  const answerOnce = <T,>(
-    signal: AbortSignal,
-    open: (answer: (value: T | undefined) => void) => void,
-    close: () => void,
-  ): Promise<T | undefined> =>
-    new Promise((resolve) => {
-      let settled = false;
-      const answer = (value: T | undefined): void => {
-        if (settled) return;
-        settled = true;
-        signal.removeEventListener("abort", onAbort);
-        close();
-        resolve(value);
-      };
-      const onAbort = (): void => answer(undefined);
-      if (signal.aborted) {
-        resolve(undefined);
-        return;
-      }
-      signal.addEventListener("abort", onAbort, { once: true });
-      open(answer);
-    });
-  /** The button each open press editor answers to, so it closes when its node goes. */
-  const pressEditorPlaces = new WeakMap<EditorTarget, ButtonPlace>();
-  /** The field editor an Ask form's row opened, which closes with the form. */
-  let askRowTarget: EditorTarget | undefined;
-  const buttonBodyRegions = new WeakMap<
-    Tab,
-    Map<string, (scene: Scene) => Scene>
-  >();
-  const buttonPresses = createButtonPresses(props.app, {
-    projectScene: (place, scene) =>
-      buttonBodyRegions
-        .get(place.tab)
-        ?.get(
-          JSON.stringify([
-            place.tab.store.doc.lineage,
-            place.graphId,
-            place.instancePath ?? [],
-          ]),
-        )?.(scene) ?? scene,
-    edit: (request, signal) => {
-      let target: Extract<EditorTarget, { kind: "local" }> | undefined;
-      return answerOnce<Json>(
-        signal,
-        (answer) => {
-          // A list opens in place, as a choice row's does: the button's row becomes its filter.
-          const view = props.app
-            .widgetRegistryForTab(request.place.tab)
-            .kind(request.spec.widgetType)
-            ?.defaultView(request.spec);
-          const box =
-            editsRowsInPlace() && view === "core.select"
-              ? buttonFieldBox(request.place)
-              : undefined;
-          const rect = box?.rect ?? buttonWorldRect(request.place);
-          if (rect === undefined) {
-            answer(undefined);
-            return;
-          }
-          target = {
-            kind: "local",
-            commit: answer,
-            cancel: () => answer(undefined),
-            ...(request.list ? { list: request.list } : {}),
-          };
-          pressEditorPlaces.set(target, request.place);
-          setEditor({
-            tab: request.place.tab,
-            graphId: request.place.graphId,
-            label: request.label,
-            target,
-            spec: request.spec,
-            multiline: false,
-            rect,
-            ...(box === undefined
-              ? {}
-              : { inRow: { ...box, storedAtOpen: request.initial ?? null } }),
-            initial: request.initial,
-            ...(request.stagedFile ? { stagedFile: request.stagedFile } : {}),
-          });
-        },
-        () => {
-          if (target !== undefined && untrack(editor)?.target === target)
-            setEditor(undefined);
-        },
-      );
-    },
-    // One form and one address question show at a time: a newer one closes the older as Cancel would.
-    ask: (place, request, signal) => {
-      let entry: ReturnType<typeof askForm>;
-      return answerOnce<Readonly<Record<string, Json>>>(
-        signal,
-        (answer) => {
-          untrack(askForm)?.answer(undefined);
-          entry = { place, request, answer };
-          setAskForm(entry);
-        },
-        () => {
-          if (untrack(askForm) !== entry) return;
-          setAskForm(undefined);
-          if (
-            askRowTarget !== undefined &&
-            untrack(editor)?.target === askRowTarget
-          )
-            setEditor(undefined);
-        },
-      );
-    },
-    confirmLink: async (place, url, signal) => {
-      let entry: ReturnType<typeof linkConfirm>;
-      return (
-        (await answerOnce<boolean>(
-          signal,
-          (answer) => {
-            untrack(linkConfirm)?.answer(false);
-            entry = { place, url, answer: (open: boolean) => answer(open) };
-            setLinkConfirm(entry);
-          },
-          () => {
-            if (untrack(linkConfirm) === entry) setLinkConfirm(undefined);
-          },
-        )) === true
-      );
-    },
-  });
-  // A list or editor a press opened closes, as Cancel would, when its node leaves the view.
-  createEffect(() => {
-    const current = editor();
-    const place =
-      current === undefined ? undefined : pressEditorPlaces.get(current.target);
-    if (
-      current !== undefined &&
-      place !== undefined &&
-      buttonScreenRect({ ...place, menu: true }) === undefined
-    ) {
-      untrack(() => current.target.kind === "local" && current.target.cancel());
-    }
-  });
-  // An editor a press opened and something else replaced hands nothing back.
-  let lastEditor: WidgetEditorState | undefined;
-  createEffect(() => {
-    const current = editor();
-    if (
-      lastEditor !== undefined &&
-      lastEditor !== current &&
-      lastEditor.target.kind === "local"
-    )
-      lastEditor.target.cancel();
-    lastEditor = current;
-  });
   let buttonScene = (): Scene | undefined => undefined;
-  const buttonPlaceOf = (
-    tab: Tab,
-    nodeId: string,
-    button: string,
-    menu = false,
-    label?: string,
-  ): ButtonPlace => {
-    const scene = buttonScene();
-    const target = sceneNodeTarget(
-      scene ?? { graphId: currentGraphId(tab) },
-      scene?.nodes.find((node) => node.id === nodeId) ?? { id: nodeId },
-    );
-    return {
-      tab,
-      graphId: target.graphId,
-      nodeId: target.nodeId,
-      button,
-      ...(label !== undefined ? { label } : {}),
-      ...(menu ? { menu: true as const } : {}),
-      ...(target.instancePath.length > 0
-        ? { instancePath: target.instancePath }
-        : {}),
-    };
-  };
-  const buttonAvailabilityOf = buttonPresses.availability;
-  // A form or address whose node left the view is closed, as Cancel would.
-  createEffect(() => {
-    const form = askForm();
-    if (
-      form !== undefined &&
-      buttonScreenRect({ ...form.place, menu: true }) === undefined
-    )
-      untrack(() => form.answer(undefined));
-    const confirm = linkConfirm();
-    if (confirm !== undefined && buttonScreenRect(confirm.place) === undefined)
-      untrack(() => confirm.answer(false));
+  const {
+    setButtonHover,
+    buttonScreenRect,
+    buttonBodyRegions,
+    buttonPresses,
+    buttonPlaceOf,
+    buttonAvailabilityOf,
+    buttonNodeOf,
+    shownOnThisGraph,
+    buttonNoticeHeights,
+    overlays,
+  } = createCanvasNodeButtons({
+    props,
+    sceneVersion,
+    editorViewport,
+    canvasClientRect,
+    activeTab,
+    editor,
+    setEditor,
+    canvasEl: () => canvasEl,
+    clientRectToWorld: (rect) => clientRectToWorld(rect),
+    buttonWorldRect: (place, notice) => buttonWorldRect(place, notice),
+    buttonFieldBox: (place) => buttonFieldBox(place),
+    buttonScene: () => buttonScene(),
+    editsRowsInPlace: () => editsRowsInPlace(),
   });
-  const buttonNodeOf = (place: ButtonPlace): SceneNode | undefined => {
-    const tab = activeTab();
-    if (
-      tab === undefined ||
-      (place.tab !== tab &&
-        props.app.liveTabContinuing(place.tab.store) !== tab)
-    )
-      return undefined;
-    const scene = buttonScene();
-    return scene?.nodes.find((node) => {
-      const target = sceneNodeTarget(scene, node);
-      return (
-        target.graphId === place.graphId &&
-        target.nodeId === place.nodeId &&
-        JSON.stringify(target.instancePath) ===
-          JSON.stringify(place.instancePath ?? [])
-      );
-    });
-  };
-  const shownOnThisGraph = (place: ButtonPlace): boolean =>
-    buttonNodeOf(place) !== undefined;
-  const buttonBoxHeights = new WeakMap<ButtonBox, number>();
-  const [buttonBoxMeasureVersion, setButtonBoxMeasureVersion] =
-    createSolidSignal(0);
-  const buttonNoticeHeights = createMemo(
-    () => {
-      buttonBoxMeasureVersion();
-      const heights: Record<string, Record<string, number>> = {};
-      const scale = editorViewport().scale;
-      for (const state of buttonPresses.states().values()) {
-        const node = buttonNodeOf(state.place);
-        if (state.box === undefined || state.place.menu || node === undefined)
-          continue;
-        const height = buttonBoxHeights.get(state.box);
-        if (height !== undefined)
-          (heights[node.id] ??= {})[state.place.button] = height / scale;
-      }
-      return heights;
-    },
-    undefined,
-    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
-  );
-  const measureButtonBox = (box: ButtonBox, height: number): void => {
-    if (buttonBoxHeights.get(box) === height) return;
-    buttonBoxHeights.set(box, height);
-    setButtonBoxMeasureVersion((version) => version + 1);
-  };
   let moveEditorRow = (
     _from: {
       readonly nodeId: string;
@@ -18465,171 +18222,7 @@ export function CanvasHost(props: {
           );
         }}
       </For>
-      <For
-        each={[...buttonPresses.states().values()].filter(
-          (state) => state.box !== undefined && shownOnThisGraph(state.place),
-        )}
-      >
-        {(state) => (
-          <Show when={buttonScreenRect(state.place, true)}>
-            {(rect) => (
-              <ButtonBoxView
-                box={state.box!}
-                under={rect()}
-                {...(state.place.menu
-                  ? {}
-                  : {
-                      gap:
-                        defaultTokens.rowGeometry.fieldInsetY *
-                        editorViewport().scale,
-                      onHeight: (height: number) =>
-                        measureButtonBox(state.box!, height),
-                    })}
-              />
-            )}
-          </Show>
-        )}
-      </For>
-      {/* A menu button has no row to draw its work on, so it shows under its node with Cancel. */}
-      <For
-        each={[...buttonPresses.states().values()].filter(
-          (state) =>
-            state.place.menu &&
-            state.box === undefined &&
-            shownOnThisGraph(state.place),
-        )}
-      >
-        {(state) => (
-          <Show when={buttonScreenRect(state.place)}>
-            {(rect) => (
-              <ButtonBoxView
-                box={{
-                  tone: "info",
-                  message: `${state.busy ?? state.place.label ?? state.place.button}...`,
-                }}
-                under={rect()}
-                testId="button-menu-working"
-                onCancel={() => buttonPresses.cancel(state.place)}
-              />
-            )}
-          </Show>
-        )}
-      </For>
-      <Show when={buttonHover()} keyed>
-        {(hover) => (
-          <Show
-            when={
-              shownOnThisGraph(hover.place)
-                ? buttonScreenRect(hover.place)
-                : undefined
-            }
-          >
-            {(rect) => (
-              <ButtonBoxView
-                box={hover.box}
-                under={rect()}
-                testId="button-reason"
-              />
-            )}
-          </Show>
-        )}
-      </Show>
-      <Show when={askForm()} keyed>
-        {(form) => (
-          <Show when={(sceneVersion(), buttonFieldBox(form.place))}>
-            {(box) => (
-              <ButtonAskForm
-                request={form.request}
-                box={box()}
-                menu={form.place.menu === true}
-                viewport={editorViewport}
-                boundary={canvasEl.parentElement!}
-                widgetKind={(type) =>
-                  props.app.widgetRegistryForTab(form.place.tab).kind(type)
-                }
-                editRow={(row, at, value, set) => {
-                  const world = clientRectToWorld(at.row);
-                  const formWorld = clientRectToWorld(at.form);
-                  if (world === undefined || formWorld === undefined) return;
-                  const spec = row.widget;
-                  // The rows a node edits in place open in place here too; the form stands for the node.
-                  const view =
-                    spec === undefined
-                      ? undefined
-                      : props.app
-                          .widgetRegistryForTab(form.place.tab)
-                          .kind(spec.widgetType)
-                          ?.defaultView(spec);
-                  const inRow =
-                    view !== undefined &&
-                    editsRowsInPlace() &&
-                    [
-                      "core.number",
-                      "core.slider",
-                      "core.line",
-                      "core.color",
-                      "core.integerColor",
-                      "core.select",
-                    ].includes(view);
-                  // A form drawn at normal size while zoomed out spans more of the world than it covers on screen.
-                  const zoom = Math.max(1, editorViewport().scale);
-                  askRowTarget = {
-                    kind: "local",
-                    commit: set,
-                    cancel: () => {},
-                  };
-                  setEditor({
-                    tab: form.place.tab,
-                    graphId: form.place.graphId,
-                    label: row.displayName ?? row.id,
-                    target: askRowTarget,
-                    spec,
-                    multiline: false,
-                    rect: inRow
-                      ? {
-                          x: world.x,
-                          y: world.y,
-                          width: at.row.width / zoom,
-                          height: at.row.height / zoom,
-                        }
-                      : world,
-                    ...(inRow
-                      ? {
-                          inRow: {
-                            look: box().look,
-                            nodeTop: formWorld.y,
-                            nodeBottom: formWorld.y + formWorld.height,
-                            nodeLeft: formWorld.x,
-                            nodeRight: formWorld.x + formWorld.width,
-                            storedAtOpen: value ?? null,
-                            ...(row.tooltip === undefined
-                              ? {}
-                              : { help: row.tooltip }),
-                          },
-                        }
-                      : {}),
-                    initial: value,
-                  });
-                }}
-                onAnswer={form.answer}
-              />
-            )}
-          </Show>
-        )}
-      </Show>
-      <Show when={linkConfirm()} keyed>
-        {(confirm) => (
-          <Show when={buttonScreenRect(confirm.place)}>
-            {(rect) => (
-              <ButtonLinkConfirm
-                url={confirm.url}
-                under={rect()}
-                onAnswer={confirm.answer}
-              />
-            )}
-          </Show>
-        )}
-      </Show>
+      {overlays()}
     </>
   );
 }
