@@ -317,6 +317,28 @@ describe('registry painter label/value split', () => {
     expect(thumb!.x).toBe(checked ? track!.x + 11 : track!.x + 1)
   })
 
+  it('keeps the end of a pack view\'s row clear for its chevron once the view declares it', () => {
+    const kind: WidgetKind = { ...stubKind, type: 'pack.choice', defaultView: () => 'pack.picker' }
+    const picker: WidgetView = {
+      id: 'pack.picker', kind: 'pack.choice', isCompatible: () => true, measure: () => ({ rows: 1 }),
+      drawCompact: (scene, value) => {
+        scene.rect(1, 0, 0, 1, { role: 'comboChevron' })
+        scene.text(1, 0, String(value), { role: 'widgetValue', align: 'right', width: 1 })
+      },
+    }
+    const valueRight = (view: WidgetView): number => {
+      const painted = fakeCtx()
+      createRegistryPainter({ ...registry, kind: () => kind, viewsFor: () => [view] })({
+        ctx: painted.ctx, row: { ...rowWith('euler'), label: 'sampler', viewId: 'pack.picker', spec: { widgetType: 'pack.choice', options: {} } },
+        value: 'euler', x: 10, y: 20, width: 200, rowHeight: 24, connected: false, tokens: defaultTokens,
+      })
+      return painted.textCalls.find((call) => call.text === 'euler')!.x
+    }
+    const geometry = defaultTokens.rowGeometry
+    // The chevron's zone replaces the plain end inset; everything else stays put.
+    expect(valueRight(picker) - valueRight({ ...picker, chevron: true })).toBe(geometry.stepperZone - geometry.textEndInset)
+  })
+
   it('clips declared slider fill to the whole chrome independent of label width and paints text afterward', () => {
     const rangeView: WidgetView = {
       ...stubView,

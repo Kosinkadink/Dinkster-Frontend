@@ -1,21 +1,13 @@
 {
   "ceilings": {
     "nodeIdLiteral": 0,
-    "widgetTypeComparison": 2
+    "widgetTypeComparison": 1
   },
   "slack": {
     "nodeIdLiteral": 0,
     "widgetTypeComparison": 0
   },
   "sites": [
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/registry-painter.ts",
-      "line": 390,
-      "column": 52,
-      "symbol": "widgetType:COMBO",
-      "issue": 122
-    },
     {
       "kind": "widgetTypeComparison",
       "path": "packages/core/src/actions/runner.ts",
@@ -77,7 +69,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 3507,
+      "line": 3494,
       "column": 31,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
@@ -85,7 +77,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 10636,
+      "line": 10623,
       "column": 29,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
@@ -93,7 +85,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 10686,
+      "line": 10673,
       "column": 29,
       "symbol": "dinkster.image.pick_from_batch",
       "issue": 2054

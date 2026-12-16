@@ -837,6 +837,7 @@ export const toggleView: WidgetView<boolean> = {
 }
 export const selectView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.select', 'COMBO'),
+  chevron: true,
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     if (value === '' && typeof spec.options['placeholder'] === 'string') {

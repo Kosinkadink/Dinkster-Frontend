@@ -133,6 +133,12 @@ export interface WidgetView<V extends Json = Json> {
    */
   readonly numberField?: true
   /**
+   * The closed row ends in the host's chevron, which the view draws with
+   * the `comboChevron` role: the host keeps the end of the row clear for it
+   * and keeps the name whole before cutting the value.
+   */
+  readonly chevron?: true
+  /**
    * A click on the closed row stores the value this returns, in place,
    * instead of opening an editor: a switch flips.
    */
