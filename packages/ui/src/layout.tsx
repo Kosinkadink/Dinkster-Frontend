@@ -10,6 +10,7 @@ import {
   type JSX,
 } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
+import { DINKSTER } from '@dinkster/core/display-tokens'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Menu from 'lucide-solid/icons/menu'
 import components from '@dinkster/branding/components' with { type: 'json' }
@@ -34,7 +35,7 @@ export function ProductWordmark(props: { theme?: 'dark' | 'light' }) {
     <img
       class="dinkster-wordmark"
       src={props.theme === 'light' ? lightWordmarkUrl : wordmarkUrl}
-      alt="Dinkster"
+      alt={DINKSTER}
     />
   )
 }
@@ -511,7 +512,7 @@ export function ProductShell(props: {
               </button>
             </Show>
             <span class="dinkster-brand-mark" aria-hidden="true" innerHTML={shellSymbol.replaceAll('id="', 'id="shell-symbol-').replaceAll('url(#', 'url(#shell-symbol-')} />
-            <span class="dinkster-wordmark" role="img" aria-label="Dinkster" innerHTML={shellWordmark.replaceAll('id="', 'id="shell-wordmark-').replaceAll('url(#', 'url(#shell-wordmark-')} />
+            <span class="dinkster-wordmark" role="img" aria-label={DINKSTER} innerHTML={shellWordmark.replaceAll('id="', 'id="shell-wordmark-').replaceAll('url(#', 'url(#shell-wordmark-')} />
             <strong class="dinkster-brand-title">{props.title}</strong>
           </div>
           {props.account}
