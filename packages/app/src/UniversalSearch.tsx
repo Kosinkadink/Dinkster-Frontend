@@ -164,7 +164,6 @@ export function UniversalSearch(props: { app: AppState }) {
       groupOrder = [];
       initialPending = new Set();
       firstPublication = true;
-      setExpanded(new Set<string>());
     },
     onGroups: (next) => {
       // Complete initial answers keep priority; later groups only append.
@@ -204,6 +203,11 @@ export function UniversalSearch(props: { app: AppState }) {
     principal()();
     searchRevision++;
     session.query(query());
+  });
+  // Only new text collapses sections; providers changing under the same text keep them.
+  createEffect(() => {
+    query();
+    setExpanded(new Set<string>());
   });
 
   /** Every row drawn, in order, with what it stands for. */
