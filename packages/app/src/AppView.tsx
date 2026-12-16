@@ -47,6 +47,7 @@ import {
   type ExposedParameter,
   type ExposedPreview,
   type Json,
+  widgetValueOf,
 } from '@dinkster/core'
 import type { LookupClient } from '@dinkster/client'
 import {
@@ -379,6 +380,7 @@ export function ExposedParameterInput(props: {
   }
   const stringValue = () => typeof props.row.value === 'string' ? props.row.value : ''
   const numberValue = () => typeof props.row.value === 'number' || isCanonicalUnsafeInteger(props.row.value) ? props.row.value : ''
+  const integer = () => widgetValueOf(spec()) === 'integer'
   return <Switch fallback={<AppViewStringInput value={stringValue()} multiline={spec().options['multiline'] === true}
     placeholder={typeof spec().options['placeholder'] === 'string' ? spec().options['placeholder'] as string : undefined}
     ariaLabelledBy={props.labelId} onCommit={props.onCommit} onRevert={() => props.onError(undefined)} onDraftActive={props.onDraftActive} />}>
@@ -391,13 +393,13 @@ export function ExposedParameterInput(props: {
           return false
         }} onRevert={() => props.onError(undefined)} onDraftActive={props.onDraftActive} />
     </Match>
-    <Match when={spec().widgetType === 'INT' || spec().widgetType === 'FLOAT'}>
+    <Match when={isNumberWidget(spec())}>
       <ProductNumberInput ref={(element) => element.classList.add('app-view-control')} testId="app-view-number"
-        inputMode={spec().widgetType === 'INT' ? 'numeric' : 'decimal'} integer={spec().widgetType === 'INT'}
+        inputMode={integer() ? 'numeric' : 'decimal'} integer={integer()}
         ariaLabelledBy={props.labelId} value={numberValue()} min={numberAttr(spec(), 'min')} max={numberAttr(spec(), 'max')}
-        step={numberAttr(spec(), 'step') ?? (spec().widgetType === 'INT' ? 1 : 'any')}
+        step={numberAttr(spec(), 'step') ?? (integer() ? 1 : 'any')}
         onCommitAsync={async (raw, current) => {
-          const parsed = parseNumericCommit(raw, spec().widgetType as 'INT' | 'FLOAT', spec().options['precision'], spec().options['multiple'])
+          const parsed = parseNumericCommit(raw, integer() ? 'integer' : 'decimal', spec().options['precision'], spec().options['multiple'])
           if (parsed.ok) return props.onCommit(parsed.value, current)
           props.onError(parsed.error)
           return false

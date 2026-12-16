@@ -686,7 +686,7 @@ describe('composition narration and pack failures', () => {
       compatSkips: [],
       packInferenceUnavailable: [],
     })
-    app.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+    app.problems.report(GLOBAL_PROBLEMS_OWNER, [
       { severity: 'error', origin: 'schema', code: 'other.problem', message: 'keep me' },
     ])
     push(backend, { type: 'pack_failed', pack: 'bad.pack', error: 'boom' })

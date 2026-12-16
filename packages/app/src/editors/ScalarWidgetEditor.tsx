@@ -12,6 +12,7 @@ import {
   jsonSameValue,
   numericStepConstraints,
   type Json,
+  widgetValueOf,
 } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { canvasPaintTokens, defaultTokens } from '@dinkster/canvas'
@@ -45,18 +46,14 @@ export function isInNodeTextEditor(ed: WidgetEditorState): boolean {
 }
 
 
-const scalarStrategies = {
-  INT: (raw: string) => parseNumericCommit(raw, 'INT'),
-  FLOAT: (raw: string, precision?: unknown, multiple?: unknown) => parseNumericCommit(raw, 'FLOAT', precision, multiple),
-} as const
-
 const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props) => {
   const message = useAppMessage()
   const host = props.editor
   const ed = host.ed
   const list = ed.spec?.widgetType === 'LIST'
   const text = ed.spec?.widgetType === 'STRING'
-  const numeric = ed.spec !== undefined && Object.hasOwn(scalarStrategies, ed.spec.widgetType)
+  const stored = widgetValueOf(ed.spec)
+  const numeric = stored === 'integer' || stored === 'decimal'
   const spellingEnabled = useProductSpellcheck()
   const spellcheck = (): boolean => {
     if (!text || !spellingEnabled()) return false
@@ -95,12 +92,12 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
       const parsed = parsePrimitiveListCommit(raw, ed.spec)
       if (!parsed.ok) { setError(parsed.error); return undefined }
       value = parsed.value
-    } else if (ed.spec.widgetType === 'INT') {
-      const parsed = scalarStrategies.INT(raw)
+    } else if (stored === 'integer') {
+      const parsed = parseNumericCommit(raw, 'integer')
       if (!parsed.ok) { setError(parsed.error); return undefined }
       value = parsed.value
-    } else if (ed.spec.widgetType === floatKind.type) {
-      const parsed = scalarStrategies.FLOAT(raw, ed.spec.options['precision'], ed.spec.options['multiple'])
+    } else if (stored === 'decimal') {
+      const parsed = parseNumericCommit(raw, 'decimal', ed.spec.options['precision'], ed.spec.options['multiple'])
       if (!parsed.ok) { setError(parsed.error); return undefined }
       const min = ed.spec.options['min']
       const max = ed.spec.options['max']

@@ -2,6 +2,7 @@
 import { formatReadOnlyValue } from '../value-display.js'
 import { comboOptionLabel, isComboValue } from './combo-options.js'
 import { isNumberWidget, type WidgetSpec } from './model.js'
+import { widgetValueOf } from './widget-value.js'
 
 const MAX_SAFE_INTEGER = BigInt(Number.MAX_SAFE_INTEGER)
 const MIN_SAFE_INTEGER = BigInt(Number.MIN_SAFE_INTEGER)
@@ -74,7 +75,7 @@ function integerOption(value: unknown): bigint | undefined {
 }
 
 export function numericStepConstraints(widget: Pick<WidgetSpec, 'widgetType' | 'options'>): NumericStepConstraints {
-  const integer = widget.widgetType === 'INT'
+  const integer = widgetValueOf(widget) === 'integer'
   if (integer) {
     let min = integerOption(widget.options['min'])
     let max = integerOption(widget.options['max'])
@@ -347,7 +348,8 @@ export function formatWidgetDisplayValue(value: unknown, spec: Pick<WidgetSpec, 
 export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>, showSpecialLabel = true): string {
   const special = showSpecialLabel ? specialValueLabel(value, spec) : undefined
   if (special !== undefined) return special
-  if (spec.widgetType === 'FLOAT' && typeof value === 'number') {
+  const stored = widgetValueOf(spec)
+  if (stored === 'decimal' && typeof value === 'number') {
     if (!Number.isFinite(value)) return String(value)
     const declared = spec.options['precision']
     const precision = typeof declared === 'number' && Number.isInteger(declared) && declared >= 0 && declared <= 100 ? declared : 6
@@ -355,8 +357,8 @@ export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widget
     const shown = String(rounded)
     return Number.isInteger(rounded) && precision !== 0 && !shown.includes('e') ? `${shown}.0` : shown
   }
-  if (spec.widgetType === 'INT' && typeof value === 'number' && Number.isFinite(value)) return String(Math.round(value))
-  if (spec.widgetType === 'INT' && isCanonicalUnsafeInteger(value)) return value
+  if (stored === 'integer' && typeof value === 'number' && Number.isFinite(value)) return String(Math.round(value))
+  if (stored === 'integer' && isCanonicalUnsafeInteger(value)) return value
   if (spec.widgetType === 'COMBO' && isComboValue(value)) {
     return comboOptionLabel(value, spec)
   }
