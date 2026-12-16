@@ -3,6 +3,7 @@ import type { AssetBrowserItem, AssetSourceAdapter } from '../src/asset-browser/
 import { allAssetsCollectionSource } from '../src/asset-browser/cross-mount-collection-source.js'
 import { assetItemOf } from '../src/asset-browser/collection-adapter.js'
 import { RequestFailure } from '@dinkster/client'
+import '../src/locale.js'
 
 const asset = (source: string, name: string, virtualPath = name): AssetBrowserItem => ({
   id: `${source}:${virtualPath}`,
