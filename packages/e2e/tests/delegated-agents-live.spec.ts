@@ -32,6 +32,8 @@ ${SCOPE} = ["sessions:read", "sessions:write", "jobs:read", "jobs:submit", "sett
     '--engine-state-root', join(root, 'state'), '--execution-cache-mode', 'memory',
     '--execution-python', python, '--auth', join(root, 'auth.toml'),
   ], { cwd: resolve(process.env['DINKSTER_E2E_DINKSTER_ROOT']!), env: { ...process.env, CUDA_VISIBLE_DEVICES: '' }, stdio: 'ignore' })
+  // The engine and its workers write under root until the process is gone.
+  const exited = new Promise<void>((done) => engine.once('exit', () => done()))
   const agents: SharedDocumentSession[] = []
   try {
     await expect.poll(async () => (await fetch(`${BACKEND}/api/health`).catch(() => undefined))?.status, { timeout: 180_000 }).toBe(200)
@@ -73,6 +75,7 @@ ${SCOPE} = ["sessions:read", "sessions:write", "jobs:read", "jobs:submit", "sett
   } finally {
     for (const agent of agents) agent.close()
     engine.kill()
+    await exited
     await rm(root, { recursive: true, force: true })
   }
 })

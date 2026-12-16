@@ -32,11 +32,7 @@ import { failureMessage, pageLoadFailure } from './request-failure.js'
 import { DinksterPackGroup, isDinksterPack, packDisplayName } from './pack-display.js'
 
 export interface PackSettingsClient extends Pick<DinksterConnection, 'principalGeneration'> {
-  fetchPackSettings(packId: string): Promise<PackSettings>
-  updatePackSettings(
-    packId: string,
-    values: Readonly<Record<string, string | number | boolean>>,
-  ): Promise<PackSettings>
+  readonly api: { readonly packs: Pick<DinksterConnection['api']['packs'], 'settings' | 'updateSettings'> }
 }
 
 interface PackSettingsLoad {
@@ -59,7 +55,7 @@ function PackSettingsPage(props: {
     const packs = props.packs()
     const read = dataRead(client, 'pack-settings', [generation, packs], async () => {
       const answers = await Promise.all(packs.map(async (pack) => {
-        try { return { ...pack, settings: await client.fetchPackSettings(pack.id), error: undefined } }
+        try { return { ...pack, settings: await client.api.packs.settings(pack.id), error: undefined } }
         catch (cause) { return { ...pack, settings: undefined, error: pageLoadFailure(cause, message('settingsDialog.pack.loadFailed'), message('settingsDialog.pack.accessDenied')) } }
       }))
       if (answers.length > 0 && answers.every((pack) => pack.error && !pack.error.retryable))
@@ -78,7 +74,7 @@ function PackSettingsPage(props: {
         const client = load().client
         const page = createPageLoad<PackSettings>(pack.settings)
         const read = async () => {
-          try { return await client.fetchPackSettings(pack.id) }
+          try { return await client.api.packs.settings(pack.id) }
           catch (cause) { throw pageLoadFailure(cause, message('settingsDialog.pack.loadFailed'), message('settingsDialog.pack.accessDenied')) }
         }
         if (pack.error) void page.load(async () => { throw pack.error })
@@ -137,7 +133,7 @@ function PackSettingsPanel(props: {
     writes = writes.then(async () => {
       if (active !== generation) return
       try {
-        const saved = await owner.client.updatePackSettings(owner.packId, next)
+        const saved = await owner.client.api.packs.updateSettings(owner.packId, next)
         if (active !== generation) return
         stored = saved
         if (submitted === revision) setSettings(stored)

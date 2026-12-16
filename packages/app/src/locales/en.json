@@ -1197,6 +1197,7 @@
   "agentPermissions.personOnly.secrets": "Save or delete secrets",
   "agentPermissions.personOnly.machines": "Trust a machine or stop trusting it",
   "agentPermissions.personOnly.huggingFace": "Sign in to Hugging Face or change its token",
+  "agentPermissions.personOnly.packs": "Review and confirm pack installation",
   "agentPermissions.personOnly.security": "Answer security questions",
   "agentPermissions.revoke": "Revoke",
   "agentPermissions.scope": "Scope",
