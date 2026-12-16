@@ -112,6 +112,12 @@ export interface WidgetView<V extends Json = Json> {
    * name or a folder.
    */
   readonly filePicker?: true
+  /**
+   * The host draws and edits the closed row as its number field: steppers,
+   * dragging, and the value formatted from the spec's precision and unit.
+   * The view stores a whole number or a decimal.
+   */
+  readonly numberField?: true
 }
 
 // ---------------------------------------------------------------------------

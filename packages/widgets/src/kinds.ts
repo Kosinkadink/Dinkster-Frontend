@@ -715,18 +715,21 @@ function drawCompactNumber(
 
 export const numberView: WidgetView<IntegerWidgetValue> = {
   ...makeCompactView<IntegerWidgetValue>('core.number', 'INT'),
+  numberField: true,
   drawCompact(ctx, value, spec, state) {
     drawCompactNumber(ctx, value, spec, state, formatWidgetDisplayValue(value, spec))
   },
 }
 export const floatNumberView: WidgetView<number> = {
   ...makeCompactView<number>('core.number', 'FLOAT'),
+  numberField: true,
   drawCompact(ctx, value, spec, state) {
     drawCompactNumber(ctx, value, spec, state, formatCompactFloat(value, spec), false)
   },
 }
 export const floatSliderView: WidgetView<number> = {
   ...makeCompactView<number>('core.slider', 'FLOAT'),
+  numberField: true,
   isCompatible(spec) {
     const { min, max } = spec.options
     return typeof min === 'number' && typeof max === 'number'

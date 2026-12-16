@@ -19,6 +19,7 @@ import { commandForScene } from '../src/interaction.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasColorsForTheme, canvasPaintTokens, canvasTypePaintForTheme, defaultTokens, typeColor, type DesignTokens } from '../src/tokens.js'
 import { layoutBoundaryNode, projectNodeLayoutHeight, TITLE_START, widgetChromeRect, withPreviewRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import type { NodePreview } from '../src/previews.js'
+import { measureNumbers } from './number-row.js'
 
 // Crisp edges center a side pin on the node's 1 px border, half a pixel
 // inside the box's edge, and half a pixel below its row's center.
@@ -5518,7 +5519,7 @@ describe('boundary pseudo-node paint on the live renderer', () => {
     }, view: { graphs: { detail: { nodes: { sample: { position: { x: 500, y: 100 } } },
       boundary: { inputs: { position: { x: 50, y: 100 } } } } } } }).document!
     const scene = buildScene({ document, graphId: 'detail', resolve: documentResolver(document, (type) => type === schema.type ? schema : undefined),
-      tokens: defaultTokens, measure, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      tokens: defaultTokens, measure, widgetMeasure: measureNumbers() })
     const calls = paint(scene)
     const innerText = calls.filter((call) => call.method === 'fillText' && Number(call.args[1]) >= 500).map((call) => call.args[0])
     expect(innerText).toContain('42')

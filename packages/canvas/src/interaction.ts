@@ -62,7 +62,6 @@ import {
   dragNumericValue,
   elabInputsOf,
   isIntegerWidgetValue,
-  isNumberWidget,
   widgetValueOf,
   numericStepConstraints,
   numericStepPrecision,
@@ -1946,9 +1945,8 @@ type Gesture =
       moved: boolean
     }
 
-/** A row drawn and stepped as a number; an integer color is drawn as a color. */
-const isNumberRow = (row: Extract<LayoutRow, { kind: 'widget' }>): boolean =>
-  isNumberWidget(row.spec) && row.viewId !== 'core.integerColor'
+/** A row drawn and stepped as the host's number field. */
+const isNumberRow = (row: Extract<LayoutRow, { kind: 'widget' }>): boolean => row.numberField === true
 
 export class InteractionController {
   private selection = new Set<string>()
@@ -4719,7 +4717,7 @@ export class InteractionController {
     if (hit.shapeChain) return undefined
     if (this.renderer.getDesignTokens().widgetEditing !== 'in-row' || pointerType === 'touch') return undefined
     const row = hit.row
-    if (row.viewId !== 'core.number' && row.viewId !== 'core.slider') return undefined
+    if (row.numberField !== true) return undefined
     if (row.derivedValue !== undefined || row.ghost || row.readOnly || row.disabled || row.inert) return undefined
     if (Object.hasOwn(hit.bnode?.fields?.wired ?? {}, row.valueKey)) return undefined
     const scene = this.renderer.getScene()

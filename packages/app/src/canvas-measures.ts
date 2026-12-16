@@ -1,5 +1,5 @@
 import { t, type WidgetRegistry } from '@dinkster/core'
-import { canvasPaintTokens, defaultTokens, type TextMeasurer, type WidgetMeasure } from '@dinkster/canvas'
+import { canvasPaintTokens, defaultTokens, viewMeasure, type TextMeasurer, type WidgetMeasure } from '@dinkster/canvas'
 
 /**
  * The height of the recorder's one sentence on a backend that cannot take
@@ -50,8 +50,7 @@ export function canvasMeasures(registry: () => WidgetRegistry, uploadsRefused?: 
     const viewId = kind.defaultView(spec)
     const view = registry().viewsFor(spec.widgetType).find((v) => v.id === viewId)
     if (!view) return undefined
-    const rows = view.measure(spec).rows
-    const measured = view.filePicker === true ? { viewId, rows, filePicker: true as const } : { viewId, rows }
+    const measured = viewMeasure(view, spec)
     return viewId === 'core.audioRecord' && uploadsRefused?.() === true ? { ...measured, editorControls: noUploadsHeight() } : measured
   }
   widgetMeasure.representations = (spec) => registry().kind(spec.widgetType)?.representations?.(spec)

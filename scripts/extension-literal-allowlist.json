@@ -1,7 +1,7 @@
 {
   "ceilings": {
     "nodeIdLiteral": 0,
-    "widgetTypeComparison": 28
+    "widgetTypeComparison": 20
   },
   "slack": {
     "nodeIdLiteral": 0,
@@ -11,7 +11,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/app-state.ts",
-      "line": 8557,
+      "line": 8553,
       "column": 15,
       "symbol": "widgetType:BOOLEAN",
       "issue": 122
@@ -19,7 +19,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/app-state.ts",
-      "line": 9038,
+      "line": 9034,
       "column": 7,
       "symbol": "widgetType:STRING",
       "issue": 122
@@ -59,7 +59,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 12476,
+      "line": 12481,
       "column": 11,
       "symbol": "widgetType:COMPOSITOR",
       "issue": 1112
@@ -67,7 +67,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 12562,
+      "line": 12566,
       "column": 11,
       "symbol": "widgetType:BOOLEAN",
       "issue": 122
@@ -115,73 +115,9 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/canvas/src/registry-painter.ts",
-      "line": 308,
-      "column": 22,
-      "symbol": "widgetType:INT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/registry-painter.ts",
-      "line": 308,
-      "column": 55,
-      "symbol": "widgetType:FLOAT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/registry-painter.ts",
       "line": 390,
       "column": 52,
       "symbol": "widgetType:COMBO",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/renderer.ts",
-      "line": 6761,
-      "column": 22,
-      "symbol": "widgetType:INT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/renderer.ts",
-      "line": 6761,
-      "column": 55,
-      "symbol": "widgetType:FLOAT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/renderer.ts",
-      "line": 7363,
-      "column": 22,
-      "symbol": "widgetType:INT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/renderer.ts",
-      "line": 7363,
-      "column": 55,
-      "symbol": "widgetType:FLOAT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/renderer.ts",
-      "line": 7670,
-      "column": 20,
-      "symbol": "widgetType:INT",
-      "issue": 122
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/canvas/src/renderer.ts",
-      "line": 7670,
-      "column": 53,
-      "symbol": "widgetType:FLOAT",
       "issue": 122
     },
     {
@@ -285,7 +221,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 3475,
+      "line": 3480,
       "column": 31,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
@@ -293,7 +229,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 10579,
+      "line": 10584,
       "column": 29,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
@@ -301,7 +237,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 10629,
+      "line": 10634,
       "column": 29,
       "symbol": "dinkster.image.pick_from_batch",
       "issue": 2054

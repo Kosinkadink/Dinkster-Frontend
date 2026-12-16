@@ -20,6 +20,7 @@ import { executionAtIterations } from '../src/region-iteration.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
 import '../src/locale.js'
+import { measureNumbers } from '../../canvas/test/number-row.js'
 
 // The derivation reads scene.nodes (id/isSubgraph/node.type/layout.rows), execution
 // nodes/outputs/previews/artifact, and schema type/pack/deprecation;
@@ -518,7 +519,7 @@ describe('Preview before an input can arrive', () => {
         view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 0 } }, preview: { position: { x: 400, y: 0 } } } } } },
       }).document!
       const viewed = buildScene({ document: doc, graphId: 'root', resolve,
-        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
       const derive = (loader: PreviewLoader, execution?: ExecutionState) => deriveSceneOverlays({ ...base, scene: viewed, doc,
         graphId: 'root', def: doc.graphs.root, resolveSchema: resolve, loader, exec: execution, exactProducer: () => true })
       expect(derive(noLoader).previews.preview).toEqual(editorType === undefined ? { statusMessage: 'nothing yet' } : undefined)
@@ -679,7 +680,7 @@ describe('recorded text output overlay', () => {
     const shown = (entered: boolean) => {
       const viewed = buildScene({ document: doc, graphId: entered ? 'body' : 'root', resolve,
         ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('frame') }, plannerAvailable: false } } : {}),
-        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
       const model = deriveSceneOverlays({ ...base, scene: viewed, doc, graphId: entered ? 'body' : 'root',
         def: doc.graphs[entered ? 'body' : 'root'], instancePath: entered ? ['frame'] : [], resolveSchema: resolve,
         mirrorPreviews: true, frozen: false })
@@ -733,7 +734,7 @@ describe('recorded text output overlay', () => {
       const viewed = buildScene({ document: doc, graphId: entered ? 'body' : 'root', resolve,
         ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('loop') }, plannerAvailable: false } } : {}),
         tokens: defaultTokens, measure: (text) => text.length * 6,
-        widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+        widgetMeasure: measureNumbers() })
       const output = (run = execution, frozen = true, exact = true, iterationSelections?: Record<string, number>) => deriveSceneOverlays({ ...base, scene: viewed, exec: run, doc,
         graphId: entered ? 'body' : 'root', def: doc.graphs[entered ? 'body' : 'root'],
         instancePath: entered ? ['loop'] : [], resolveSchema: resolve, frozen,
@@ -1598,7 +1599,7 @@ describe('deriveSceneOverlays', () => {
     expect(sent).toBe(12)
 
     const built = buildScene({ document: doc, graphId: 'g0', resolve: resolveSchema, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     expect(deriveSceneOverlays({ ...base, scene: built, doc, def, resolveSchema }).companions).toEqual({ sink: { rate: { value: sent } } })
   })
 
@@ -2643,7 +2644,7 @@ describe('last run automatic warnings', () => {
     ] }
     const viewed = buildScene({ document: doc, graphId: 'body', resolve, tokens: defaultTokens,
       occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: false },
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     expect(lastRunAutomaticDiagnostics({ scene: viewed, execution, instancePath: ['first'] })
       .map((d) => [d.code, d.anchor?.port])).toEqual([
         ['automatic.lastRunDefault', { node: 'source', port: 'fps' }],
@@ -2659,7 +2660,7 @@ describe('last run automatic warnings', () => {
       first: { position: { x: 0, y: 0 }, frame: { open: true } },
       second: { position: { x: 900, y: 0 }, frame: { open: true } },
     } } } } }, graphId: 'root', resolve, tokens: defaultTokens,
-    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     const firstSource = opened.nodes.find((node) => node.source?.nodeId === 'source' && node.source.instancePath[0] === 'first')!
     expect(lastRunAutomaticDiagnostics({ scene: opened, execution, instancePath: [] })
       .filter((d) => d.anchor?.port?.node === firstSource.id).map((d) => d.code))
@@ -3129,7 +3130,7 @@ describe('formula-mirrored non-inline completed output summary', () => {
     }).document!
     const viewed = buildScene({
       document: doc, graphId: 'root', resolve,
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers(),
     })
 
     const beforeRun = deriveSceneOverlays({

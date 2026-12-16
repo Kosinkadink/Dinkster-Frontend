@@ -5,6 +5,7 @@ import { AppState, diagnosticFocusPlan } from '../src/app-state.js'
 import { storedValueProblems } from '../src/CanvasHost.js'
 import { deriveProblemProjection } from '../src/problem-display.js'
 import { problemBoxLines, problemBoxRows } from '../src/problem-box.js'
+import { measureNumbers } from '../../canvas/test/number-row.js'
 
 // AppState builds its WS url from the page origin; give the node test env one.
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
@@ -100,7 +101,7 @@ describe('a hidden row with a problem', () => {
         resolve: () => schema,
         tokens: defaultTokens,
         measure: (text) => text.length * 7,
-        widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+        widgetMeasure: measureNumbers(),
         storedValueProblem: (row, value) => storedValueProblems(registry, 'g', row, value).some((d) => d.severity !== 'info'),
       })
       return scene.nodes[0]!.layout.rows.flatMap((row) => row.kind === 'widget' ? [row.valueKey] : [])
@@ -152,7 +153,7 @@ describe('a hidden row with a problem', () => {
         resolve: () => schema,
         tokens: defaultTokens,
         measure: (text) => text.length * 7,
-        widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+        widgetMeasure: measureNumbers(),
         storedValueProblem: (row, value) => storedValueProblems(registry, 'g', row, value).some((d) => d.severity !== 'info'),
       })
       return scene.nodes[0]!.layout.rows.flatMap((row) => row.kind === 'widget' ? [row.valueKey] : [])
