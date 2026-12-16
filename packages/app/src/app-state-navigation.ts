@@ -1,12 +1,11 @@
 import type { PaletteEntry } from "./NodePalette.js"
 import { asNodeId, canonicalJson, effectiveWidgetDefault, type HistorySnapshotRecord, type PatchOp, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, isIntegerWidgetValue, inputsOf, numericStepConstraints, randomNumericValue, stepNumericValue, type StoredNumberFix, subgraphDefIdOf, type CommandInvocation, type ConnectionId, type ControllerInputProvenance, type ControllerInputSource, type ControllerNodeInputSource, type ControllerMode, type Diagnostic, type DiagnosticAnchor, type ExecutionRef, type JsonObject, type Json, type NodeData, type NodeId, type NodeSchema, type GraphDef, type Signal, type WorkflowDocument, type WidgetSpec, type Vec2, type CompileArtifact, widgetValueOf } from "@dinkster/core"
-import type { ExecutionState, SchemaRegistry } from "@dinkster/client"
+import type { ExecutionState, PresenceChannel, SchemaRegistry } from "@dinkster/client"
 import type { Viewport } from "@dinkster/canvas"
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
 import type { ImportAssetDigestHint } from "./import-asset-autoresolve.js"
 import { GLSL_EDITOR_KIND, isReadOnlyTab } from "./editors.js"
 import { resolveNodeOccurrence } from "./problem-display.js"
-import type { PresenceChannel } from "./collab-presence.js"
 import type { Backend } from "./app-state-persistence.js"
 
 export function legacyAssetDigestHints(
