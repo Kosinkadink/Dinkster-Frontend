@@ -175,3 +175,22 @@ export const SUPERVISOR_ROUTES = {
     status: { method: 'GET', path: '/supervisor/status' },
   },
 } as const
+
+// Routes that refuse every agent, whatever its owner switched on,
+// named as area.route; some have no frontend audience.
+export const PERSON_ONLY_ROUTES = [
+  'identity.accountSignInCode',
+  'identity.cancelAccountSignIn',
+  'identity.deleteSecret',
+  'identity.signOutAccount',
+  'identity.startAccountSignIn',
+  'identity.stopMachineTrust',
+  'identity.trustMachine',
+  'identity.writeSecret',
+  'models.cancelProviderSignIn',
+  'models.clearProviderCredentials',
+  'models.pollProviderSignIn',
+  'models.saveProviderCredentials',
+  'models.startProviderSignIn',
+  'runtimeSettings.answerSecurity',
+] as const
