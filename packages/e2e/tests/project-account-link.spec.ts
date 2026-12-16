@@ -1,21 +1,22 @@
 import type { Page } from '@playwright/test'
-import type { AccountStatus } from '@dinkster/client'
 import { expect, nativeTest as test } from './fixtures.js'
 import { chooseOption } from '../choices.js'
 
 const accountId = '48bb018e-5b17-4e68-bd81-c6412c4bcd72'
 const issuer = 'https://identity.example.test'
 
-async function openProjects(page: Page): Promise<void> {
+// The app reads the account itself while it starts, and the newer of two
+// overlapping account reads supersedes the older one, so the fixture's own
+// answer decides whether account controls show instead of a second read.
+async function openProjects(page: Page, accountAvailable = true): Promise<void> {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.waitForFunction(() => window.__dinksterTest?.app.backends.get().length)
-  await page.evaluate(async () => {
+  await page.evaluate(async (accountAvailable) => {
     const componentPath = '/src/projects-page/ProjectsPage.tsx'
     const rendererPath = '/@id/solid-js/web'
     const { ProjectsView, processSource } = await import(componentPath)
     const { render } = await import(rendererPath)
     const connection = window.__dinksterTest!.app.backends.get()[0]!.connection
-    const status = await connection.api.identity.account() as AccountStatus
     const host = document.createElement('section')
     host.style.cssText = 'position:fixed;inset:0;z-index:100;background:var(--dinkster-surface-panel)'
     host.dataset['testid'] = 'projects-fixture'
@@ -36,11 +37,11 @@ async function openProjects(page: Page): Promise<void> {
         editorProjectName: () => undefined,
         openProject: () => {}, showProjects: () => {}, returnToEditor: () => {}, cancelOpening: () => {},
       },
-      accountConnection: status.available ? connection : undefined,
+      accountConnection: accountAvailable ? connection : undefined,
       onSignIn: () => { host.dataset['signInRequested'] = 'true' },
       onOpenWindow: (id: string) => { host.dataset['opened'] = id },
     }), host)
-  })
+  }, accountAvailable)
   await expect(page.getByTestId('projects-content')).toBeVisible()
 }
 
@@ -78,7 +79,7 @@ async function accountFixture(page: Page) {
     return route.fulfill({ json: { project: project() } })
   })
   const open = async () => {
-    if (!await page.getByTestId('projects-content').isVisible()) await openProjects(page)
+    if (!await page.getByTestId('projects-content').isVisible()) await openProjects(page, state.available)
     await page.getByRole('button', { name: 'Project actions', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Account link', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Account link', exact: true })
@@ -230,7 +231,7 @@ test('hides account controls when account services are unconfigured', async ({ p
   const { state } = await accountFixture(page)
   state.available = false
   await page.goto('/?dinksterProject=default')
-  await openProjects(page)
+  await openProjects(page, false)
   const projects = page.getByTestId('projects-content')
   await expect(projects).toContainText('Other project')
   await projects.getByRole('button', { name: 'Project actions', exact: true }).click()
