@@ -37,7 +37,8 @@ test('status readings follow workflow state and open their explanatory panels', 
   })
   const capture = async (name: string) => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-    await page.mouse.move(700, 50)
+    // Rest the pointer on empty canvas; the tab row shows tab tooltips.
+    await page.mouse.move(700, 500)
     await expect(page.getByTestId('app-tooltip')).toBeHidden()
     if (proof) { mkdirSync(proof, { recursive: true }); await page.screenshot({ path: join(proof, `${name}.png`), animations: 'disabled' }) }
   }
