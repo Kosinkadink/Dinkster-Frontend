@@ -213,7 +213,7 @@ export class ProblemFixes implements BackendLifecycle {
       readonly backend: Backend;
       readonly generation: number;
       readonly fileGeneration: number;
-      readonly notices: ReturnType<AppState["adjustmentNotices"]["get"]>;
+      readonly notices: ReturnType<AppState["adjustments"]["adjustmentNotices"]["get"]>;
       readonly controller: AbortController;
       pending: boolean;
       result: WorkflowProblems;
@@ -351,7 +351,7 @@ export class ProblemFixes implements BackendLifecycle {
     const registry = this.app.registryForTab(tab);
     const generation = backend.lookupGeneration.get();
     const fileGeneration = backend.fileFacts.generation.get();
-    const notices = this.app.adjustmentNotices.get();
+    const notices = this.app.adjustments.adjustmentNotices.get();
     const previous = this.scans.get(store);
     if (
       previous !== undefined &&
@@ -396,7 +396,7 @@ export class ProblemFixes implements BackendLifecycle {
           this.app.backendForTab(tab) !== backend ||
           backend.lookupGeneration.get() !== generation ||
           backend.fileFacts.generation.get() !== fileGeneration ||
-          this.app.adjustmentNotices.get() !== notices ||
+          this.app.adjustments.adjustmentNotices.get() !== notices ||
           !this.app.tabs.get().includes(tab)
         )
           return;

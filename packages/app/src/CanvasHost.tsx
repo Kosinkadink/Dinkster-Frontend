@@ -200,7 +200,7 @@ export function CanvasHost(props: {
   const pendingImports = useSignal(props.app.pendingImports);
   const settingsTick = useSignal(props.app.settings.changed);
   const problemFixesChanged = useSignal(props.app.problemFixes.changed);
-  const adjustmentNotices = useSignal(props.app.adjustmentNotices);
+  const adjustmentNotices = useSignal(props.app.adjustments.adjustmentNotices);
   const conversionNotices = useSignal(props.app.conversionNotices);
   const [detailMinScale, setDetailMinScale] = createSolidSignal(
     defaultTokens.detailMinScale,

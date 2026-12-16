@@ -2159,12 +2159,12 @@ describe("AppState multi-window workspace", () => {
     await drainTasks();
     expect(tab.store.doc.graphs.g0!.nodes.n1!.values.amount).toBe(12);
     expect(
-      app.adjustmentNotices
+      app.adjustments.adjustmentNotices
         .get()
         .get(tab.id)
         ?.adjustments.map((item) => item.details),
     ).toEqual([["amount: 14 to 12"]]);
-    expect(app.adjustmentNoticeState(tab.id)).toBe("ready");
+    expect(app.adjustments.adjustmentNoticeState(tab.id)).toBe("ready");
     const revision = tab.store.revision;
     for (const invocation of [
       {
@@ -2191,9 +2191,9 @@ describe("AppState multi-window workspace", () => {
       await (tab.store as unknown as { settle(): Promise<void> }).settle();
       await drainTasks();
       expect(tab.store.revision).toBe(revision);
-      expect(app.adjustmentNoticeState(tab.id)).toBe("ready");
+      expect(app.adjustments.adjustmentNoticeState(tab.id)).toBe("ready");
       expect(
-        app.adjustmentNotices
+        app.adjustments.adjustmentNotices
           .get()
           .get(tab.id)
           ?.adjustments.map((item) => item.details),
@@ -2214,7 +2214,7 @@ describe("AppState multi-window workspace", () => {
     ).toBe(true);
     await (tab.store as unknown as { settle(): Promise<void> }).settle();
     await drainTasks();
-    expect(app.adjustmentNotices.get().has(tab.id)).toBe(false);
+    expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(false);
   });
 
   it("keeps an undone numeric correction suppressed when its document session is promoted", async () => {
@@ -2265,7 +2265,7 @@ describe("AppState multi-window workspace", () => {
       factory.document,
       factory.workspace,
     );
-    expect(app.undoAdjustments(local.id)).toBe(true);
+    expect(app.adjustments.undoAdjustments(local.id)).toBe(true);
     await promotion;
     const promoted = app.activeTab()!;
     expect(promoted.store).not.toBe(local.store);
@@ -2278,9 +2278,9 @@ describe("AppState multi-window workspace", () => {
         .scanTabProblemFixes(promoted, promoted.store.doc, { keptOnly: true })
         .map((fix) => (fix.kind === "number" ? fix.valueKey : fix.rule)),
     ).toEqual(["amount"]);
-    expect(app.redoAdjustments(promoted.id)).toBe(true);
+    expect(app.adjustments.redoAdjustments(promoted.id)).toBe(true);
     expect(promoted.store.doc.graphs.g0!.nodes.n1!.values.amount).toBe(12);
-    expect(app.undoAdjustments(promoted.id)).toBe(true);
+    expect(app.adjustments.undoAdjustments(promoted.id)).toBe(true);
     expect(
       (
         await app.dispatchEditTo(promoted, {

@@ -49,7 +49,7 @@ export function AppToasts(props: {
   }, [])
   const dismissAdjusted = createMemo(() => {
     const tab = props.tab()
-    return () => { if (tab !== undefined) props.app.dismissAdjustmentNotice(tab.id) }
+    return () => { if (tab !== undefined) props.app.adjustments.dismissAdjustmentNotice(tab.id) }
   })
   return <ProductToastStack placement="canvas" notifications={items()} onDismiss={(id) => {
     props.app.toastNotifications.update((current) => current.filter((item) => item.id !== id))

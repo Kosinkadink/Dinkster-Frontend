@@ -481,7 +481,7 @@ interface DinksterTestBridge {
       tab: DinksterBridgeTab,
     ): readonly import("@dinkster/client").ExecutionState[];
     closeTab(id: string): void;
-    adjustmentNotices: { get(): ReadonlyMap<string, unknown> };
+    adjustments: { adjustmentNotices: { get(): ReadonlyMap<string, unknown> } };
     dispatchTo(
       tab: DinksterBridgeTab,
       invocation: { command: string; params: unknown },
