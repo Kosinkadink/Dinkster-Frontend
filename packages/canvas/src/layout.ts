@@ -139,7 +139,7 @@ export type TextMeasurer = (text: string, role: 'title' | 'renamedTitle' | 'labe
  * a backend that cannot take uploads, which shows one sentence instead.
  */
 export interface WidgetMeasure {
-  (spec: WidgetSpec): { viewId: string; rows: number; editorControls?: number } | undefined
+  (spec: WidgetSpec): { viewId: string; rows: number; editorControls?: number; filePicker?: true } | undefined
   /** Kind-owned alternatives, resolved through the same registry as measurement. */
   representations?: WidgetKind['representations']
   /** A kind this version cannot draw: the node leaves its field out, and an input keeps only its pin. */
@@ -284,6 +284,8 @@ export type LayoutRow = (
       readonly type: TypeExpr
       readonly viewId: string
       readonly rows: number
+      /** The row's view is edited through the host's file picker (`WidgetView.filePicker`). */
+      readonly filePicker?: true
       /** The schema widget spec, so painters are self-contained. */
       readonly spec: WidgetSpec
       /** Keep the editor and outgoing value tap without an incoming socket. */
@@ -1874,6 +1876,7 @@ export function layoutNode(
         type: pinType,
         viewId: w.viewId,
         rows: w.rows,
+        ...(w.filePicker === true ? { filePicker: true as const } : {}),
         spec: representation.spec,
         ...(spec.socketless ? { socketless: true as const } : {}),
         ...(spec.secret === true ? { secret: true as const } : {}),

@@ -15,6 +15,7 @@ import type { ReplacementRule } from '../replace/model.js'
 import type { ImportRule } from '../replace/import-model.js'
 import type { GraphDef, Json, NodeData } from '../format/document.js'
 import { t } from '../i18n/index.js'
+import { widgetValueOf } from './widget-value.js'
 
 export type SchemaSource = 'v3' | 'v1' | 'subgraph'
 
@@ -1490,9 +1491,6 @@ export function allRowsOf(rows: readonly OptionRow[]): readonly OptionRow[] {
 export const isComboWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
   spec.widget?.widgetType === 'COMBO'
 
-export const isAssetWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
-  spec.widget?.widgetType === 'ASSET'
-
 /** File rows draw their content type, not their stored file reference. */
 export const fileRowPinType = (spec: InputSpec): TypeExpr => {
   if (spec.fileReader === undefined) return spec.type
@@ -1514,7 +1512,7 @@ export const isNumberWidget = (widget: Pick<WidgetSpec, 'widgetType'> | undefine
 
 export const isImageAssetInput = (spec: InputSpec): boolean => {
   const type = canonicalTypeIdOf(spec.type)
-  return spec.hidden !== true && isAssetWidgetInput(spec) &&
+  return spec.hidden !== true && widgetValueOf(spec.widget) === 'file' &&
     (type === 'asset<IMAGE>' || type === 'asset<comfy.IMAGE>' ||
       ((type === 'ASSET' || spec.fileReader !== undefined) && spec.widget?.kind === 'media/image'))
 }
