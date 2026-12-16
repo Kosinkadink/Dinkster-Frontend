@@ -988,7 +988,7 @@ export function CollectionPanel(props: {
         aria-activedescendant={selectedElementId()}
         aria-busy={loading()}
         aria-label={props.searchLabel ?? message('collection.search.label')}
-        clearLabel={`Clear ${(props.searchLabel ?? message('collection.search.label')).toLocaleLowerCase()}`}
+        clearLabel={message('collection.search.clear', { label: (props.searchLabel ?? message('collection.search.label')).toLocaleLowerCase() })}
         data-testid="collection-search"
         density="panel"
         autocomplete="off"
