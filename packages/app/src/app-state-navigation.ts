@@ -688,11 +688,16 @@ export interface Tab {
     readonly backend: Backend;
     readonly registry: SchemaRegistry | undefined;
   };
+  /**
+   * Present on a shared tab whose participant may view the session but not
+   * change it (the session's canEdit is false); follows the session.
+   */
+  readonly viewOnly?: true;
   /** Canvas ownership handoff when Open as copy replaces a frozen tab. */
   readonly replacesFrozenTabId?: string;
 }
 
-export { isReadOnlyTab } from "./editors.js";
+export { isFrozenTab, isReadOnlyTab } from "./editors.js";
 
 export interface GlslEditorTarget {
   readonly tabId: string;

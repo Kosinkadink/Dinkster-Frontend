@@ -16,6 +16,7 @@ const allowedFiles = new Set([
   'packages/app/src/execution-result-persistence.ts',
   'packages/app/src/kept-schemas.ts',
   'packages/app/src/panels.ts',
+  'packages/app/src/project-needs.ts',
   'packages/app/src/projects.ts',
   'packages/app/src/recent-documents.ts',
   'packages/app/src/scoped-browser-storage.ts',
