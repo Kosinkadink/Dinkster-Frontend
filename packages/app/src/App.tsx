@@ -7106,7 +7106,7 @@ function Outputs(props: {
                             />
                           </Show>
                           <span class="output-thumbnail-position">
-                            Output {index + 1} of {images().length}
+                            {message("outputs.position", { index: index + 1, count: images().length })}
                           </span>
                         </span>
                       </ProductButton>

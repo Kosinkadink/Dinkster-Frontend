@@ -6,29 +6,31 @@ import type { AppState } from './app-state.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { useSignal } from './solid-adapter.js'
+import { useAppMessage } from './locale.js'
 
 function DefinitionRow(props: {
   readonly entry: SubgraphDefinitionCleanupEntry
   readonly state: 'unreachable' | 'reachable'
   readonly definition: (id: string) => SubgraphDefinitionCleanupEntry | undefined
 }) {
+  const message = useAppMessage()
   return (
     <li class="subgraph-definition-row dinkster-list-row" data-definition-id={props.entry.id}>
       <div class="subgraph-definition-header">
         <span class="subgraph-definition-identity"><strong>{props.entry.name}</strong><code>{props.entry.id}</code></span>
         <span class="subgraph-definition-state" data-state={props.state}>
-          {props.state === 'unreachable' ? 'Unreachable' : 'Reachable'}
+          {message(`subgraphDefinitions.${props.state}`)}
         </span>
       </div>
       <dl class="subgraph-definition-facts">
-        <div><dt>Body nodes</dt><dd>{props.entry.nodeCount}</dd></div>
-        <div><dt>Occurrences</dt><dd>{props.entry.occurrenceCount}</dd></div>
-        <div><dt>Related saved items</dt><dd>{props.entry.relatedItemCount}</dd></div>
+        <div><dt>{message('subgraphDefinitions.bodyNodes')}</dt><dd>{props.entry.nodeCount}</dd></div>
+        <div><dt>{message('subgraphDefinitions.occurrences')}</dt><dd>{props.entry.occurrenceCount}</dd></div>
+        <div><dt>{message('subgraphDefinitions.relatedItems')}</dt><dd>{props.entry.relatedItemCount}</dd></div>
       </dl>
       <div class="subgraph-definition-dependencies">
-        <span>Nested definitions ({props.entry.dependencies.length})</span>
-        <Show when={props.entry.dependencies.length > 0} fallback={<span class="subgraph-definition-none">None</span>}>
-          <ul aria-label={`Nested definitions used by ${props.entry.name}`}>
+        <span>{message('subgraphDefinitions.nested', { count: props.entry.dependencies.length })}</span>
+        <Show when={props.entry.dependencies.length > 0} fallback={<span class="subgraph-definition-none">{message('subgraphDefinitions.none')}</span>}>
+          <ul aria-label={message('subgraphDefinitions.nestedAria', { name: props.entry.name })}>
             <For each={props.entry.dependencies}>{(id) => <li>
               <strong>{props.definition(id)?.name ?? id}</strong><code>{id}</code>
             </li>}</For>
@@ -40,6 +42,7 @@ function DefinitionRow(props: {
 }
 
 export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
+  const message = useAppMessage()
   const tab = props.app.activeTab()
   const document = tab === undefined ? undefined : useSignal(tab.store.document)
   const plan = createMemo(() => document === undefined ? undefined : planSubgraphDefinitionCleanup(document()))
@@ -65,7 +68,7 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
       if (!outcome.ok || !live || props.app.activeTab() !== activeTab || props.app.modalPanel.get() !== 'subgraph-definitions') return
       props.app.modalPanel.set('')
       props.app.showTransientStatus(
-        `Removed ${current.removable.length} unused subgraph definition${current.removable.length === 1 ? '' : 's'}`,
+        message('subgraphDefinitions.removed', { count: current.removable.length }),
       )
     } finally {
       if (live) setApplying(false)
@@ -76,7 +79,7 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
     <><div class="subgraph-definitions" data-testid="subgraph-definitions">
       <Show when={plan()} fallback={
         <div data-state="unavailable">
-          <ProductEmptyState title="No editable workflow" hint="Open an editable workflow to review its subgraph definitions." />
+          <ProductEmptyState title={message('subgraphDefinitions.noWorkflow')} hint={message('subgraphDefinitions.openWorkflow')} />
         </div>
       }>
         {(current) => {
@@ -84,25 +87,24 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
             .find((entry) => entry.id === id)
           return <>
           <section aria-labelledby="subgraph-cleanup-heading">
-            <h2 id="subgraph-cleanup-heading">Unused definitions</h2>
+            <h2 id="subgraph-cleanup-heading">{message('subgraphDefinitions.unused')}</h2>
             <Show when={current().removable.length > 0} fallback={
               <div data-state="empty">
-                <ProductEmptyState title="No unused definitions" hint="Every subgraph definition is reachable from the workflow root." />
+                <ProductEmptyState title={message('subgraphDefinitions.noUnused')} hint={message('subgraphDefinitions.allReachable')} />
               </div>
             }>
               <p class="subgraph-cleanup-intro">
-                These definitions cannot be reached from the workflow root. Removing them also removes their saved
-                layout and core-owned bookmarks, app controls, net positions, and mode-panel bindings.
+                {message('subgraphDefinitions.cleanupHint')}
               </p>
               <Show when={current().removable.length > 2}>
                 <p id="subgraph-unused-scroll-hint" class="subgraph-definition-list-hint">
-                  {current().removable.length} definitions are in this cleanup set. Scroll to review every row.
+                  {message('subgraphDefinitions.unusedHint', { count: current().removable.length })}
                 </p>
               </Show>
               <ul
                 class="subgraph-definition-list dinkster-list-rows"
                 data-testid="unused-subgraph-list"
-                aria-label={`${current().removable.length} unreachable subgraph definition${current().removable.length === 1 ? '' : 's'}`}
+                aria-label={message('subgraphDefinitions.unusedAria', { count: current().removable.length })}
                 aria-describedby={current().removable.length > 2 ? 'subgraph-unused-scroll-hint' : undefined}
                 tabIndex={0}
               >
@@ -112,26 +114,26 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
               </ul>
               <ProductScrollbar />
               <ProductActionFooter status={<span>
-                {current().removable.length} definition{current().removable.length === 1 ? '' : 's'}, {removableNodeCount()} body node{removableNodeCount() === 1 ? '' : 's'}, and {removableRelatedItemCount()} related saved item{removableRelatedItemCount() === 1 ? '' : 's'} will be removed.
+                {message('subgraphDefinitions.summary', { definitions: current().removable.length, nodes: removableNodeCount(), items: removableRelatedItemCount() })}
               </span>}>
                 <ProductButton intent="remove" data-testid="confirm-subgraph-cleanup" disabled={applying()} onClick={removeUnused}>
-                  Remove {current().removable.length} unused definition{current().removable.length === 1 ? '' : 's'}
+                  {message('subgraphDefinitions.remove', { count: current().removable.length })}
                 </ProductButton>
               </ProductActionFooter>
             </Show>
           </section>
-          <ProductDisclosure surface="retained-definitions" title={`Retained definitions (${current().retained.length})`}>
+          <ProductDisclosure surface="retained-definitions" title={message('subgraphDefinitions.retained', { count: current().retained.length })}>
             <Show when={current().retained.length > 0} fallback={
-              <ProductEmptyState title="No retained definitions" hint="No reusable subgraph definitions are reachable from the workflow root." />
+              <ProductEmptyState title={message('subgraphDefinitions.noRetained')} hint={message('subgraphDefinitions.noneReachable')} />
             }>
               <Show when={current().retained.length > 2}>
                 <p id="subgraph-retained-scroll-hint" class="subgraph-definition-list-hint">
-                  {current().retained.length} definitions are retained. Scroll to review every row.
+                  {message('subgraphDefinitions.retainedHint', { count: current().retained.length })}
                 </p>
               </Show>
               <ul
                 class="subgraph-definition-list dinkster-list-rows"
-                aria-label={`${current().retained.length} retained subgraph definition${current().retained.length === 1 ? '' : 's'}`}
+                aria-label={message('subgraphDefinitions.retainedAria', { count: current().retained.length })}
                 aria-describedby={current().retained.length > 2 ? 'subgraph-retained-scroll-hint' : undefined}
                 tabIndex={0}
               >
