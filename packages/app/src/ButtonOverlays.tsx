@@ -136,7 +136,7 @@ export function ButtonAskContent(props: {
   }
   const shown = (row: InputSpec): string => {
     const value = values()[row.id]
-    if (value === undefined) return 'Choose...'
+    if (value === undefined) return message('buttonAsk.choose')
     return row.widget === undefined ? JSON.stringify(value) : formatWidgetValue(value, row.widget)
   }
 
@@ -175,7 +175,7 @@ export function ButtonAskContent(props: {
           />
         )
       }}</For>
-      <Show when={missing().length > 0}><p class="button-ask-missing">{`Choose ${missing().join(', ')}.`}</p></Show>
+      <Show when={missing().length > 0}><p class="button-ask-missing">{message('buttonAsk.chooseMissing', { names: missing().join(', ') })}</p></Show>
       <CanvasSideActions actions={[
         { label: message('common.cancel'), onClick: () => props.onAnswer(undefined), testId: 'button-ask-cancel' },
         { label: message('common.apply'), onClick: apply, primary: true, disabled: missing().length > 0, testId: 'button-ask-apply' },

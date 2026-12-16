@@ -265,7 +265,7 @@ describe('RuntimeSettingsPanel', () => {
   it('updates mounted runtime settings from the active locale catalog', async () => {
     registerCatalog('de-DE', {
       'runtimeSettings.jobs.maximumRunning': '[Maximal laufende Auftrage]',
-      'runtimeSettings.page.immediate': '[Gilt sofort]',
+      'runtimeSettings.page.immediateTitle': '{backend} - [Gilt sofort]',
     })
     const { root } = mount({
       categories: { granted: ['jobs'], available: ['jobs'] },

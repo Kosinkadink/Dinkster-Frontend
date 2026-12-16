@@ -63,11 +63,11 @@ export function ResourceLimits(props: {
   }
   const number = (label: () => string, current: () => number | undefined, onChange: (value: number) => void) =>
     <CanvasEditorNumber label={label()} value={current()} min={0} step={64 * 1024 ** 2} draggable
-      format={(value, editing) => value === undefined ? 'auto' : formatByteSize(value, editing ? 'B' : undefined)} parse={parseByteSize} invalidMessage={message('resources.invalidBudget')} onChange={(value) => { if (value !== current()) onChange(value) }} />
+      format={(value, editing) => value === undefined ? message('resources.auto') : formatByteSize(value, editing ? 'B' : undefined)} parse={parseByteSize} invalidMessage={message('resources.invalidBudget')} onChange={(value) => { if (value !== current()) onChange(value) }} />
   const budgetControl = (id: string, sizing = false) => {
     const label = () => sizing ? message('resources.memoryLimit').toLowerCase() : id === 'ram' ? message('resources.systemMemory').toLowerCase() : id === 'disk' ? message('resources.disk').toLowerCase() : props.devices.length > 1 ? props.devices.find((device) => device.id === id)!.label : message('resources.memoryLimit').toLowerCase()
     const current = () => bytes(budgets()[id])
-    return <Show when={editable('memory-budgets')} fallback={<ProductFacts label={label()} items={[{ label: label(), value: current() === undefined ? 'auto' : formatByteSize(current()!) }]} />}>
+    return <Show when={editable('memory-budgets')} fallback={<ProductFacts label={label()} items={[{ label: label(), value: current() === undefined ? message('resources.auto') : formatByteSize(current()!) }]} />}>
       {number(label, current, (value) => budget(id, value))}
     </Show>
   }
