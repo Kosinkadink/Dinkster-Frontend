@@ -49,14 +49,15 @@ describe('CollectionPanel folder navigation', () => {
 
   it('shows finished-list controls only with entries, retaining search for no matches', async () => {
     const [tick, refresh] = createSignal(0)
+    const [allowed, setAllowed] = createSignal(true)
     let records: CollectionEntry[] = []
     const source: CollectionSource = {
       id: 'runs', label: 'Runs',
-      page: async ({ query }) => ({ items: records.filter((entry) => entry.title.includes(query)) }),
+      page: async ({ query }) => ({ owner: 'machine-a', items: records.filter((entry) => entry.title.includes(query)) }),
     }
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <CollectionPanel sources={[source]} listOnly populatedTitle="Finished"
-      refreshTick={tick} sourceActions={[{ sourceId: 'runs', id: 'clear', label: 'Clear finished' }]}
+      refreshTick={tick} sourceActions={[{ sourceId: 'runs', id: 'clear', label: 'Clear finished', visible: (owner) => owner === 'machine-a' && allowed() }]}
       renderState={(state) => state.kind === 'empty' ? <p>No runs yet</p> : undefined} />, root)
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('No runs yet'))
@@ -67,6 +68,10 @@ describe('CollectionPanel folder navigation', () => {
       refresh(1)
       await vi.waitFor(() => expect(root.querySelector('[data-entry="gradient"]')).not.toBeNull())
       expect(root.querySelector('h3')?.textContent).toBe('Finished')
+      expect(root.querySelector('[data-testid="collection-source-action"]')?.textContent).toBe('Clear finished')
+      setAllowed(false)
+      expect(root.querySelector('[data-testid="collection-source-action"]')).toBeNull()
+      setAllowed(true)
       expect(root.querySelector('[data-testid="collection-source-action"]')?.textContent).toBe('Clear finished')
       const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
       search.value = 'missing'

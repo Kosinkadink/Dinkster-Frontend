@@ -11,6 +11,8 @@ import {
   type SchemaRegistry,
 } from "@dinkster/client";
 import { inspectStoreEntries, versionedPageRead } from "@dinkster/ui";
+import type { Backend } from "./app-state-persistence.js";
+import { LIBRARY_SCOPE } from "./app-state-workspace-events.js";
 import {
   dataRead,
   dataStoreOwner,
@@ -26,6 +28,28 @@ type Reads = Pick<DinksterConnection["api"]["storageCleanup"], "status"> &
 export interface ProvisionalNodesEntry {
   readonly payload: DinksterNodesPayload;
   readonly registry: SchemaRegistry;
+}
+
+/** A control asks about its owning backend, never another principal's configured switches. */
+export function backendAuthority(backend: Backend, capability: string) {
+  const connection = backend.connection;
+  const principal = connection.principalGeneration.get();
+  return dataRead(connection, "authority", [principal, capability], async () => {
+    const raw = await connection.api.identity.authority();
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+      throw new Error("Malformed effective authority");
+    const authority = raw as Record<string, unknown>;
+    const grants = authority["grants"];
+    if (typeof authority["principalId"] !== "string" || !authority["principalId"] ||
+      typeof authority["local"] !== "boolean" || typeof grants !== "object" || grants === null || Array.isArray(grants) ||
+      !Object.values(grants).every((caps) => Array.isArray(caps) && caps.every((cap) => typeof cap === "string")) ||
+      !(authority["sessionId"] === null || typeof authority["sessionId"] === "string"))
+      throw new Error("Malformed effective authority");
+    const scoped = grants as Record<string, readonly string[]>;
+    return principal === connection.principalGeneration.get() && authority["sessionId"] === null && (authority["local"]
+      ? Object.values(scoped).some((caps) => caps.includes(capability))
+      : scoped[LIBRARY_SCOPE]?.includes(capability) === true);
+  }, { retainOnFailure: false });
 }
 
 /** A connection owns its project; principal changes and writes discard its prior authority. */

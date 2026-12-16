@@ -311,6 +311,12 @@ describe("owned entry actions", () => {
   it("clearRunHistory clears the owner scope even when another backend is active", async () => {
     const { a, b, tab } = await twoBackends();
     app.setTabTarget(tab.id, b.id);
+    vi.spyOn(a.connection.api.identity, "authority").mockResolvedValue({
+      principalId: "owner-a", local: false, grants: { local: ["jobs:cancel"] }, sessionId: null,
+    });
+    vi.spyOn(b.connection.api.identity, "authority").mockResolvedValue({
+      principalId: "reader-b", local: false, grants: { local: ["history:read"] }, sessionId: null,
+    });
     const clearA = vi.spyOn(a.connection, "clearHistory").mockResolvedValue(3);
     const clearB = vi.spyOn(b.connection, "clearHistory");
 

@@ -9,11 +9,13 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asNodeId, asPromptId, diag, DINKSTER_SCHEMA_WIRE_VERSION, type DinksterNodesPayload, type ExecutionRef } from '@dinkster/core'
+import { asConnectionId, asNodeId, asPromptId, diag, messagePlainText, registerCatalog, setLocale, DINKSTER_SCHEMA_WIRE_VERSION, type DinksterNodesPayload, type ExecutionRef } from '@dinkster/core'
 import { buildDinksterRegistry, type HistoryRunRecord } from '@dinkster/client'
 import { AppState, LIBRARY_SCOPE, type Backend, type Tab } from '../src/app-state.js'
 import { groupNoOpHistoryRuns, historySource, runIdOfEntry, runsFilterOf, runsSource } from '../src/collections.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
+import { compilerProblemMessage } from '../src/problem-display.js'
+import chinese from '../src/locales/zh.json'
 
 // AppState builds its WS url from the page origin; give the node test env one.
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
@@ -86,6 +88,7 @@ beforeEach(() => {
 
 afterEach(() => {
   app.dispose()
+  setLocale('en')
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -95,6 +98,9 @@ afterEach(() => {
 async function nativeSetup(): Promise<{ backend: Extract<Backend, { protocol: 'dinkster' }>; tab: Tab }> {
   const added = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
   if (!added || added.protocol !== 'dinkster') throw new Error('addBackend rejected')
+  vi.spyOn(added.connection.api.identity, 'authority').mockResolvedValue({
+    principalId: 'history-user', local: false, grants: { local: ['history:read', 'jobs:cancel'] }, sessionId: null,
+  })
   added.registry.set(buildDinksterRegistry(added.id, nodesPayload))
   app.registry.set(buildDinksterRegistry(app.connection.id, nodesPayload))
   expect((await app.openDocument(CHAIN_DOC, 'Chain'))).toEqual([])
@@ -426,10 +432,23 @@ describe('resubmitRunWorkflow', () => {
 describe('delete and clear', () => {
   it('deleteHistoryRun removes the record and re-pages open collections', async () => {
     const { backend } = (await nativeSetup())
-    vi.spyOn(backend.connection, 'deleteHistoryRun').mockResolvedValue(true)
+    let retained = true
+    vi.spyOn(backend.connection, 'deleteHistoryRun').mockImplementation(async () => { retained = false; return true })
     const before = app.backendsTick.get()
     expect(await app.deleteHistoryRun('run-1', backend.id)).toBe(true)
+    expect(retained).toBe(false)
     expect(app.backendsTick.get()).toBe(before + 1)
+    retained = true
+    vi.mocked(backend.connection.api.identity.authority).mockResolvedValue({
+      principalId: 'history-user', local: false, grants: { local: ['history:read'], other: ['jobs:cancel'] }, sessionId: null,
+    })
+    await expect(app.deleteHistoryRun('run-2', backend.id)).rejects.toThrow('history.permissionDenied')
+    expect(retained).toBe(true)
+    const refusal = app.problems.get().find((problem) => problem.code === 'history.deleteFailed')!
+    expect(messagePlainText(compilerProblemMessage(refusal, undefined, undefined)!)).toBe('You do not have permission to delete run history.')
+    registerCatalog('zh', chinese)
+    setLocale('zh')
+    expect(messagePlainText(compilerProblemMessage(refusal, undefined, undefined)!)).toBe(chinese['history.permissionDenied'])
   })
 
   it('delete failures land in Problems', async () => {

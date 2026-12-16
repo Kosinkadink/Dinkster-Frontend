@@ -9,8 +9,8 @@ import { DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from "./d
 import { isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from "./home-recovery.js"
 import { buildAssetMissing, installBuildAssetFailureListeners } from "./shell-route.js"
 import { dataChanged, attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
-import { engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
-import { failureMessage, failureReason, schemaLoadFailure, type AppFailure, type SchemaFailureReason } from "./request-failure.js"
+import { backendAuthority, engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
+import { appFailure, AppFailureError, failureDiagnostic, failureMessage, failureReason, schemaLoadFailure, type AppFailure, type SchemaFailureReason } from "./request-failure.js"
 import { createAppPageTabs } from "./app-page-tabs.js"
 import type { ProductToastItem, ProductToastNotification } from "@dinkster/ui"
 import Workflow from "lucide-solid/icons/workflow"
@@ -13159,6 +13159,10 @@ export class AppState {
     const backend = this.ownedLibraryBackend(owner);
     if (!backend) return false;
     try {
+      dataChanged(backend.connection, "authority");
+      if (!await backendAuthority(backend, "jobs:cancel")())
+        throw new AppFailureError({ key: "history.permissionDenied", retryable: false });
+      if (!this.ownerStillLive(backend)) return false;
       const deleted = await backend.connection.deleteHistoryRun(
         runId,
         LIBRARY_SCOPE,
@@ -13168,13 +13172,11 @@ export class AppState {
       }
       return deleted;
     } catch (e) {
+      const failure = appFailure(e, "history.deleteFailed");
+      if (failure.key === "request.reason.access") dataChanged(backend.connection, "authority");
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-        diag(
-          "error",
-          "validation",
-          "history.deleteFailed",
-          failureMessage(e, "The run record could not be deleted."),
-        ),
+        failureDiagnostic(failure.key === "request.reason.access"
+          ? { ...failure, key: "history.permissionDenied" } : failure, "history.deleteFailed"),
       ]);
       throw e;
     } finally {
@@ -13189,21 +13191,23 @@ export class AppState {
    */
   async clearRunHistory(owner: string): Promise<number> {
     const backend = this.ownedLibraryBackend(owner);
-    if (!backend) throw new Error("The machine is no longer available.");
+    if (!backend) throw new AppFailureError({ key: "history.machineUnavailable", retryable: false });
     try {
+      dataChanged(backend.connection, "authority");
+      if (!await backendAuthority(backend, "jobs:cancel")())
+        throw new AppFailureError({ key: "history.permissionDenied", retryable: false });
+      if (!this.ownerStillLive(backend)) return 0;
       const deleted = await backend.connection.clearHistory({
         scope: LIBRARY_SCOPE,
       });
       clearExecutionResults(backend.id);
       return deleted;
     } catch (e) {
+      const failure = appFailure(e, "history.clearFailed");
+      if (failure.key === "request.reason.access") dataChanged(backend.connection, "authority");
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-        diag(
-          "error",
-          "validation",
-          "history.clearFailed",
-          failureMessage(e, "Run history could not be cleared."),
-        ),
+        failureDiagnostic(failure.key === "request.reason.access"
+          ? { ...failure, key: "history.permissionDenied" } : failure, "history.clearFailed"),
       ]);
       throw e;
     } finally {
