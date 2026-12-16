@@ -14,7 +14,8 @@ import { occurrenceWalker, type OccurrencePlace } from "@dinkster/core"
 import { workspaceRecord } from "./app-state-workspace-events.js"
 import { type ComparisonCompileEntry, type Tab } from "./app-state-navigation.js"
 import type { Backend } from "./app-state-persistence.js"
-import { sameExecutionDocument, type AppState } from "./app-state.js";
+import type { AppState } from "./app-state.js";
+import { sameExecutionDocument } from "./workflow-view-worker.js";
 import { AppStatePiece, type TabLifecycle } from "./app-state-piece.js";
 
 type CompilePreviewsHost = Pick<
