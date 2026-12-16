@@ -846,32 +846,6 @@ export const firstOccurrencePaths = (
   return paths;
 };
 
-export const sameProblemIdentity = (a: OwnedDiagnostic, b: OwnedDiagnostic): boolean =>
-  a.owner === b.owner &&
-  a.origin === b.origin &&
-  a.code === b.code &&
-  a.message === b.message;
-
-/**
- * Report-ingress dedupe only: gesture refusals repeat the identical
- * {owner, origin, code, message} tuple on every attempt and must keep one
- * live row. Replacement batches (compile/submit) bypass this because
- * identical tuples there can carry distinct anchors that each need their
- * own activatable entry.
- */
-export const dedupedReportDiagnostics = (
-  owner: ProblemOwner,
-  diagnostics: readonly Diagnostic[],
-): readonly OwnedDiagnostic[] => {
-  const entries: OwnedDiagnostic[] = [];
-  for (const diagnostic of diagnostics) {
-    const entry: OwnedDiagnostic = { ...diagnostic, owner };
-    if (!entries.some((candidate) => sameProblemIdentity(candidate, entry)))
-      entries.push(entry);
-  }
-  return entries;
-};
-
 /**
  * The Problems projection for a set of visible canvases: their own entries
  * plus all app-scoped symbol owners, in log order. The caller supplies every

@@ -85,10 +85,10 @@ test('panel window headers render and clear live indicators', async ({ page }) =
     const app = window.__dinksterTest!.app as unknown as {
       activeTab(): { id: string } | undefined
       createWorkflow(): Promise<{ id: string }>
-      reportProblems(owner: string, diagnostics: readonly unknown[]): void
+      problems: { report(owner: string, diagnostics: readonly unknown[]): void }
     }
     const id = (app.activeTab() ?? await app.createWorkflow()).id
-    app.reportProblems(id, [{
+    app.problems.report(id, [{
       severity: 'warning', source: 'runtime', code: 'proof.panelWindowIndicator',
       message: 'Detached panel indicator proof.',
     }])
@@ -98,6 +98,6 @@ test('panel window headers render and clear live indicators', async ({ page }) =
   await expect(indicator).toHaveAttribute('data-severity', 'warning')
   await expect(indicator.locator('.visually-hidden')).toHaveText('1 problem, worst severity warning')
 
-  await page.evaluate((id) => { window.__dinksterTest!.app.clearProblems(id) }, owner)
+  await page.evaluate((id) => { window.__dinksterTest!.app.problems.clear(id) }, owner)
   await expect(indicator).toHaveCount(0)
 })

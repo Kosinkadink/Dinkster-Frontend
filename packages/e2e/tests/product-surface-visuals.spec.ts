@@ -461,7 +461,7 @@ for (const theme of ["dark"] as const) {
     }
     await page.evaluate(() => {
       const app = window.__dinksterTest!.app;
-      app.reportProblems(app.activeTab()!.id, [
+      app.problems.report(app.activeTab()!.id, [
         {
           severity: "error",
           origin: "runtime",

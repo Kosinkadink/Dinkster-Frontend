@@ -120,7 +120,7 @@ test('selected log, problem and failure text keeps its normal color on neutral f
   await setEntries(page, [{ timestamp: Date.UTC(2026, 10, 30), severity: 'info', source: 'Local', message: 'Connecting to the local engine' }])
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.reportProblems(app.activeTab()!.id, [{ severity: 'warning', origin: 'runtime', code: 'runtime.connection', message: 'Connection interrupted while loading the model' }])
+    app.problems.report(app.activeTab()!.id, [{ severity: 'warning', origin: 'runtime', code: 'runtime.connection', message: 'Connection interrupted while loading the model' }])
   })
   await page.getByTestId('bottom-panel-toggle').click()
   const surfaces = [

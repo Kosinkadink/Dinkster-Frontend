@@ -38,7 +38,7 @@ test('subgraph badges count problems but never information', async ({ page }, te
 
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.reportProblems(app.activeTab()!.id, [
+    app.problems.report(app.activeTab()!.id, [
       { severity: 'info', origin: 'runtime', code: 'badge.info', message: 'Subgraph information.', refs: [{ graphId: 'sub', nodeId: 'node' }] },
       { severity: 'error', origin: 'runtime', code: 'badge.problem', message: 'This node needs attention.', refs: [{ graphId: 'sub', nodeId: 'node' }] },
     ])
@@ -52,8 +52,8 @@ test('subgraph badges count problems but never information', async ({ page }, te
 
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.clearProblems(app.activeTab()!.id)
-    app.reportProblems(app.activeTab()!.id, [{ severity: 'info', origin: 'runtime', code: 'badge.info', message: 'Subgraph information.', refs: [{ graphId: 'sub', nodeId: 'node' }] }])
+    app.problems.clear(app.activeTab()!.id)
+    app.problems.report(app.activeTab()!.id, [{ severity: 'info', origin: 'runtime', code: 'badge.info', message: 'Subgraph information.', refs: [{ graphId: 'sub', nodeId: 'node' }] }])
   })
   await page.getByTestId('problems-panel').locator('[data-group="run"] summary').click()
   await expect(page.getByTestId('problems-panel')).toContainText('Subgraph information.')
