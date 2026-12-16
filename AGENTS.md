@@ -19,6 +19,7 @@ Each entry names the one place for a kind of change and the check in `pnpm ci:fa
 - **A keyboard shortcut:** a command registered with `app.commands` and bound with `app.keybindings.register`, so the user can rebind it; an editor that must finish its draft first asks `matchesCommandKey` (`packages/app/src/settings.ts`). No check enforces this one.
 - **What a widget stores (a number, a choice, a file, text):** ask `widgetValueOf(spec)` (`packages/core/src/schema/widget-value.ts`), never the widget type. Its table is the one declaration for built-in types; a built-in kind without an entry fails `packages/widgets/test/widgets.test.ts`. A pack's widget type that needs a value fact declares it on its engine `CustomWidgetDescriptor`; the decoder copies it onto the spec and `widgetValueOf` reads it before the table. How a row is shown or edited (for example `WidgetView.filePicker`) is a flag on the view registration that canvas reads through `WidgetMeasure`. `pnpm check:extension-literals` only lets `widgetType` comparisons go down.
 - **A control:** see UI primitives and visual verification.
+- **Measured JSX position and size:** use `productGeometry` from `@dinkster/ui`; nothing else may set inline style. Host decoration uses design tokens in the shared stylesheet. `pnpm check:raw-controls` ratchets legacy inline styles down.
 - **Code two files need:** one shared module. `pnpm check:duplicate-code` rejects cross-file copies of 10 significant logical lines in production `packages/*/src`; only shrink exact-content exceptions.
 
 ## Package performance and architectural invariants
@@ -32,7 +33,7 @@ Follow the scoped invariants in each package before modifying its core paths:
 
 ## Engine HTTP requests
 
-- Call engine routes through `callRoute` (`packages/client/src/http-endpoint.ts`) from the route's area client in `packages/client/src/routes/<area>.ts`, exposed as `DinksterConnection.api.<area>`. Route names, methods, and paths come from `packages/client/src/http-routes.generated.ts`; regenerate it with `python <Dinkster>/tools/gen_http_routes.py --frontend-root .` whenever `DINKSTER_REF` moves, and implement every frontend-audience route it lists (typecheck enforces this).
+- Call declared routes through `callRoute` (`packages/client/src/http-endpoint.ts`) from the route's area client in `packages/client/src/routes/<area>.ts`. Engine areas are exposed as `DinksterConnection.api.<area>`; supervisor areas (the `SUPERVISOR_ROUTES` table) as `supervisorApi(baseUrl).<area>`. The table an area sits in fixes its transport, and the transport types keep an area on its own listener. Route names, methods, and paths come from `packages/client/src/http-routes.generated.ts`; regenerate it with `python <Dinkster>/tools/gen_http_routes.py --frontend-root .` whenever `DINKSTER_REF` moves, and implement every frontend-audience route it lists (typecheck enforces this).
 - Hand-written engine paths only go down (`pnpm check:engine-requests`). When a request does not fit a declared route or `callRoute`, declare or extend it in the engine first, then extend the client seam in the same pull request that uses it.
 
 ## UI primitives and visual verification

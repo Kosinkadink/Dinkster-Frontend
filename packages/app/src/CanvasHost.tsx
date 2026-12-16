@@ -1,4 +1,5 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack, type JSX } from "solid-js"
+import { productGeometry } from '@dinkster/ui'
 import { classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag, type PreviewData } from "@dinkster/client"
 import { engineMountSettingsRead } from "./engine-reads.js"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, layoutNode, withPreviewRegion, type NodeLayout, projectNodeLayoutWidth, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
@@ -22,7 +23,7 @@ import TriangleAlert from "lucide-solid/icons/triangle-alert"
 import { ControllerModeMenu } from "./ControllerModeMenu.js"
 import { executionProgress, executionStatusLabel } from "./ExecutionActivityCard.js"
 import { runClock } from "./execution-activity.js"
-import { controllerAdvancementPlan, currentGraphId, diagnosticFocusPlan, EMPTY_CANVAS_SELECTION, isReadOnlyTab, pushGraph, restoreNavigation, toggledSelectionCollapsed, toggledSelectionMode, truncateGraphStack, viewInstancePath, BLUEPRINT_LABEL, LIBRARY_SCOPE, type AppState, type Backend, type CanvasBridge, type CanvasSelectionSnapshot, type Tab } from "./app-state.js"
+import { controllerAdvancementPlan, currentGraphId, diagnosticFocusPlan, EMPTY_CANVAS_SELECTION, isFrozenTab, isReadOnlyTab, pushGraph, restoreNavigation, toggledSelectionCollapsed, toggledSelectionMode, truncateGraphStack, viewInstancePath, BLUEPRINT_LABEL, LIBRARY_SCOPE, type AppState, type Backend, type CanvasBridge, type CanvasSelectionSnapshot, type Tab } from "./app-state.js"
 import { LookupDemand, lookupAnswersOf, rowListLookupOf } from "./lookup-demand.js"
 import { provideRowListLookups } from "./editors/InRowListEditor.js"
 import type { RowLookups } from "./WidgetEditorController.js"
@@ -282,6 +283,9 @@ export function CanvasHost(props: {
     });
   });
 
+  /** A refused edit on a tab that cannot change, told quietly where it happened. */
+  const readOnlyRefusal = (diagnostic: Diagnostic): boolean =>
+    diagnostic.code === "Frozen" || diagnostic.code === "session.viewOnly";
   const showGestureRefusal = (
     diagnostics: readonly Diagnostic[],
     wire?: {
@@ -292,7 +296,7 @@ export function CanvasHost(props: {
     const diagnostic = diagnostics[0];
     if (diagnostic === undefined) return;
     if (
-      diagnostic.code !== "Frozen" &&
+      !readOnlyRefusal(diagnostic) &&
       diagnostic.code !== "subgraph.extract.mixedSurfaces" &&
       diagnostic.code !== "replacement.unstable" &&
       diagnostic.code !== "compile.region.bypassUnsupported" &&
@@ -395,7 +399,7 @@ export function CanvasHost(props: {
   ): void => {
     const diagnostic = diagnostics[0];
     if (diagnostic === undefined) return;
-    if (diagnostic.code === "Frozen") {
+    if (readOnlyRefusal(diagnostic)) {
       showGestureRefusal(diagnostics);
       return;
     }
@@ -441,7 +445,9 @@ export function CanvasHost(props: {
       (attempt) => {
         if (attempt?.tabId === activeTabId()) {
           showGestureRefusal([
-            diag("info", "command", "Frozen", message("frozen.editHint")),
+            activeTab()?.viewOnly === true
+              ? diag("info", "command", "session.viewOnly", message("session.viewOnly"))
+              : diag("info", "command", "Frozen", message("frozen.editHint")),
           ]);
         }
       },
@@ -518,7 +524,7 @@ export function CanvasHost(props: {
     // A saved table can draw the editable workflow while the live catalog loads.
     return (
       tab !== undefined &&
-      !isReadOnlyTab(tab) &&
+      !isFrozenTab(tab) &&
       ([...pendingImports()].some(
         (store) => props.app.liveTabContinuing(store) === tab,
       ) ||
@@ -1978,7 +1984,7 @@ export function CanvasHost(props: {
   let zoomCanvasTo: ((scale: number) => void) | undefined;
   let fitCanvas: (() => void) | undefined;
 
-  const frozen = (): boolean => isReadOnlyTab(activeTab());
+  const readOnly = (): boolean => isReadOnlyTab(activeTab());
 
   createEffect(() => {
     tabs();
@@ -3647,7 +3653,7 @@ export function CanvasHost(props: {
       const abort = new AbortController();
       setSecretFacts({});
       onCleanup(() => abort.abort());
-      if (backend === undefined || isReadOnlyTab(tab)) return;
+      if (backend === undefined || isFrozenTab(tab)) return;
       const principal = backend.connection.principalGeneration.get();
       for (const name of names) {
         void backend.connection.api.identity
@@ -4767,7 +4773,7 @@ export function CanvasHost(props: {
                     id: "core.node.replace",
                     label: message("palette.replace.menu"),
                     icon: "arrow-left-right",
-                    disabled: tab.execution !== undefined,
+                    disabled: isReadOnlyTab(tab),
                     action: {
                       kind: "host" as const,
                       action: "replaceSelection",
@@ -4897,7 +4903,7 @@ export function CanvasHost(props: {
         tab.store.doc,
         tab.graphStack.get(),
         viewInstancePath(tab),
-        tab.execution !== undefined,
+        isReadOnlyTab(tab),
         target,
       );
       if (ancestorGroup !== undefined) resolvedGroups.push(ancestorGroup);
@@ -5119,7 +5125,7 @@ export function CanvasHost(props: {
             state === undefined ||
             !("call" in state) ||
             state.call === undefined ||
-            isReadOnlyTab(tab)
+            isFrozenTab(tab)
           )
             return;
           const site = lookupSitesOf([found.item]).find(
@@ -5139,7 +5145,7 @@ export function CanvasHost(props: {
     const showLookups = (): void => {
       const tab = activeTab();
       const lookups =
-        tab !== undefined && !isReadOnlyTab(tab)
+        tab !== undefined && !isFrozenTab(tab)
           ? props.app.backendForTab(tab).lookups
           : undefined;
       for (const [client, demand] of lookupDemands) {
@@ -5255,7 +5261,7 @@ export function CanvasHost(props: {
         onLinkTypeRefused: (context) => {
           const tab = activeTab();
           const reg = tab && props.app.registryForTab(tab);
-          if (!tab || tab.execution !== undefined || !reg) return;
+          if (!tab || isReadOnlyTab(tab) || !reg) return;
           const graphId = currentGraphId(tab);
           const nodeId = tab.store.predictedNodeId(graphId);
           const document = tab.store.doc;
@@ -5351,7 +5357,7 @@ export function CanvasHost(props: {
           displayedSceneTypes?.(sockets) ?? Promise.resolve(undefined),
         retryLookup: (node, call) => {
           const tab = activeTab();
-          if (tab === undefined || isReadOnlyTab(tab)) return;
+          if (tab === undefined || isFrozenTab(tab)) return;
           lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(
             node.node.type,
             lookupNodeKey(tab, node.id),
@@ -5359,7 +5365,7 @@ export function CanvasHost(props: {
             (answer) => typeof answer === "string",
           );
         },
-        frozen,
+        frozen: readOnly,
         dispatchOccurrenceMutation: (intention, pin) => {
           const tab = activeTab();
           const reg = tab ? props.app.registryForTab(tab) : undefined;
@@ -5723,7 +5729,7 @@ export function CanvasHost(props: {
         },
         onToolboxAction: (hit) => {
           const tab = activeTab();
-          if (!tab || frozen() || hit.button.disabled === true) return;
+          if (!tab || readOnly() || hit.button.disabled === true) return;
           const b = hit.button;
           if (
             b.reason !== undefined &&
@@ -6900,7 +6906,7 @@ export function CanvasHost(props: {
       if (target.kind === "minimize") {
         // A button, not a place: it acts on its node alone and keeps the selection.
         const tab = activeTab();
-        if (tab && !frozen()) toggleSelectedNodes(tab, [target.nodeId]);
+        if (tab && !readOnly()) toggleSelectedNodes(tab, [target.nodeId]);
         return;
       }
       const source = renderer.getScene();
@@ -7260,7 +7266,7 @@ export function CanvasHost(props: {
       (params: Json | undefined, m: OwnedMenuAnchor) => void
     > = {
       showButtonOnSubgraph: (params, m) => {
-        if (params === undefined || m.tab.execution !== undefined) return;
+        if (params === undefined || isReadOnlyTab(m.tab)) return;
         const reg = props.app.registryForTab(m.tab);
         if (reg === undefined) return;
         const before = m.tab.store.doc;
@@ -7290,7 +7296,7 @@ export function CanvasHost(props: {
         const target = captureLifecycleTarget(m.tab, m.graphId);
         const valid = () =>
           target.isCurrent() &&
-          m.tab.execution === undefined &&
+          !isReadOnlyTab(m.tab) &&
           m.tab.store.doc === before &&
           props.app.registryForTab(m.tab) === reg;
         const cancel = () => {
@@ -7335,7 +7341,7 @@ export function CanvasHost(props: {
         });
       },
       showOnAncestor: (params, m) => {
-        if (params === undefined || m.tab.execution !== undefined) return;
+        if (params === undefined || isReadOnlyTab(m.tab)) return;
         const reg = props.app.registryForTab(m.tab);
         if (reg === undefined) return;
         const before = m.tab.store.doc;
@@ -7371,7 +7377,7 @@ export function CanvasHost(props: {
         const target = captureLifecycleTarget(m.tab, m.graphId);
         const valid = () =>
           target.isCurrent() &&
-          m.tab.execution === undefined &&
+          !isReadOnlyTab(m.tab) &&
           m.tab.store.doc === before &&
           props.app.registryForTab(m.tab) === reg;
         const cancel = () => {
@@ -8314,7 +8320,7 @@ export function CanvasHost(props: {
       const valid =
         tab !== undefined &&
         activeTab() === tab &&
-        tab.execution === undefined &&
+        !isReadOnlyTab(tab) &&
         currentGraphId(tab) === graphId &&
         (tab.store.doc === owner.document ||
           (tab.store !== owner.tab.store &&
@@ -8393,7 +8399,7 @@ export function CanvasHost(props: {
                   icon: Undo2,
                   onSelect: () => {
                     if (
-                      tab.execution === undefined &&
+                      !isReadOnlyTab(tab) &&
                       tab.store === store &&
                       store.revision === revision &&
                       activeTab() === tab &&
@@ -9207,13 +9213,13 @@ export function CanvasHost(props: {
       const countEstimates = lastRunCounts();
       const countFallback = lastRunCountFallback();
       executions();
-      const execution = isReadOnlyTab(tab)
+      const execution = isFrozenTab(tab)
         ? undefined
         : props.app.executionForTab(tab);
       const inputFactsExecution =
         execution?.status === "completed" ? execution : undefined;
       // A read-only view calls no lookups.
-      const lookupBackend = !isReadOnlyTab(tab)
+      const lookupBackend = !isFrozenTab(tab)
         ? props.app.backendForTab(tab)
         : undefined;
       const lookups = lookupBackend?.lookups;
@@ -10332,7 +10338,7 @@ export function CanvasHost(props: {
     const availabilityDiagnosticsFor = (
       tab: Tab,
     ): readonly Diagnostic[] | undefined => {
-      if (isReadOnlyTab(tab)) return noAvailabilityDiagnostics;
+      if (isFrozenTab(tab)) return noAvailabilityDiagnostics;
       const reg = props.app.registryForTab(tab);
       if (
         residentMetadata?.scenes !== workflowScenes ||
@@ -10360,11 +10366,11 @@ export function CanvasHost(props: {
     const wouldRunFor = (
       tab: Tab,
     ): ReturnType<AppState["scopeClosureCached"]> =>
-      isReadOnlyTab(tab) ? undefined : props.app.scopeClosureCached(tab);
+      isFrozenTab(tab) ? undefined : props.app.scopeClosureCached(tab);
     const liveCompileFor = (
       tab: Tab,
     ): ReturnType<AppState["previewComparisonCompile"]> =>
-      isReadOnlyTab(tab) ||
+      isFrozenTab(tab) ||
       props.app.executionForTab(tab)?.artifact === undefined
         ? undefined
         : props.app.previewComparisonCompile(tab);
@@ -10469,7 +10475,7 @@ export function CanvasHost(props: {
           ? folders.ready
           : undefined;
       const mountDiags =
-        isReadOnlyTab(tab) ||
+        isFrozenTab(tab) ||
         !mountsKnown() ||
         mountReadFailed() ||
         !Array.isArray(readyFolders)
@@ -10524,7 +10530,7 @@ export function CanvasHost(props: {
                 ];
               }),
             );
-      const secretDiags = isReadOnlyTab(tab)
+      const secretDiags = isFrozenTab(tab)
         ? []
         : scene.nodes.flatMap((node) =>
             (node.fieldRows ?? node.layout.rows).flatMap(
@@ -10572,7 +10578,7 @@ export function CanvasHost(props: {
               },
             ),
           );
-      const emptyFolderDiags = isReadOnlyTab(tab)
+      const emptyFolderDiags = isFrozenTab(tab)
         ? []
         : scene.nodes.flatMap(({ node, layout }): Diagnostic[] => {
             if (
@@ -10622,7 +10628,7 @@ export function CanvasHost(props: {
               ),
             ];
           });
-      const batchCountDiags = isReadOnlyTab(tab)
+      const batchCountDiags = isFrozenTab(tab)
         ? []
         : scene.nodes.flatMap(({ node, layout }): Diagnostic[] => {
             if (
@@ -10810,7 +10816,7 @@ export function CanvasHost(props: {
       readonly lastRunKey: string;
     } => {
       const execution = props.app.executionForTab(tab);
-      const lastRun = isReadOnlyTab(tab)
+      const lastRun = isFrozenTab(tab)
         ? []
         : workflowScenes.flatMap(({ scene, path }) =>
             lastRunAutomaticDiagnostics({
@@ -10906,7 +10912,7 @@ export function CanvasHost(props: {
       // cached comparison compile of the CURRENT document proves the
       // producer's upstream recipe unchanged since the run (liveExactnessFor
       // gates + prompt-space comparison).
-      const frozen = isReadOnlyTab(tab);
+      const frozen = isFrozenTab(tab);
       const viewedPath = viewInstancePath(tab);
       const wouldRun = wouldRunFor(tab);
       closureRead = wouldRun;
@@ -12107,7 +12113,7 @@ export function CanvasHost(props: {
     ): ScopeHighlight | undefined {
       const reg = registry();
       const tab = activeTab();
-      if (!tab || isReadOnlyTab(tab) || !reg) return undefined;
+      if (!tab || isFrozenTab(tab) || !reg) return undefined;
       const graphId = currentGraphId(tab);
       if (graphId !== tab.store.doc.root) return undefined;
       const def = tab.store.doc.graphs[graphId];
@@ -12828,7 +12834,7 @@ export function CanvasHost(props: {
                       automatic,
                       retryAutomatic: () => {
                         const call = automatic().call;
-                        if (call === undefined || isReadOnlyTab(tab)) return;
+                        if (call === undefined || isFrozenTab(tab)) return;
                         return lookupDemandFor(
                           props.app.backendForTab(tab).lookups,
                         ).refresh(
@@ -13707,7 +13713,7 @@ export function CanvasHost(props: {
       const tab = activeTab();
       if (
         !tab ||
-        frozen() ||
+        readOnly() ||
         entry.install !== undefined ||
         entry.type === "__dinkster.reroute"
       ) {
@@ -13798,7 +13804,8 @@ export function CanvasHost(props: {
       if (externallyModalLocked()) return message("fileDrop.closeDialog");
       const tab = activeTab();
       if (tab === undefined) return message("fileDrop.noWorkflow");
-      if (isReadOnlyTab(tab)) return message("fileDrop.returnToWorkflow");
+      if (isFrozenTab(tab)) return message("fileDrop.returnToWorkflow");
+      if (isReadOnlyTab(tab)) return message("session.viewOnly");
       return undefined;
     };
 
@@ -15924,9 +15931,9 @@ export function CanvasHost(props: {
           <ProductRefusal
             data-testid="gesture-refusal-toast"
             data-refusal-id={refusal.id}
-            compact={refusal.diagnostic.code === "Frozen"}
+            compact={readOnlyRefusal(refusal.diagnostic)}
             balanced={refusal.input !== undefined}
-            role={refusal.diagnostic.code === "Frozen" ? "status" : "alert"}
+            role={readOnlyRefusal(refusal.diagnostic) ? "status" : "alert"}
             aria-description={refusal.diagnostic.accessibleDescription}
             messageMaxHeight={refusal.contentMaxHeight}
             onDismiss={() => dismissRefusal(true)}
@@ -15992,12 +15999,8 @@ export function CanvasHost(props: {
                 </Show>
               )
             }
-            style={{
-              left: `${refusal.x}px`,
-              top: `${refusal.y}px`,
-              "max-height": `${refusal.maxHeight}px`,
-            }}
             ref={(element) => {
+              productGeometry(element, () => ({ left: `${refusal.x}px`, top: `${refusal.y}px`, 'max-height': `${refusal.maxHeight}px` }));
               refusalElement = element;
               if (refusal.input === undefined) return;
               const input = refusal.input;
@@ -18760,7 +18763,7 @@ export function CanvasHost(props: {
             <div
               class="link-double-click-menu"
               data-testid="link-double-click-menu"
-              style={{ left: `${linkMenu.x}px`, top: `${linkMenu.y}px` }}
+              use:productGeometry={{ left: `${linkMenu.x}px`, top: `${linkMenu.y}px` }}
             >
               <div class="link-menu-heading">
                 {wireDescription(

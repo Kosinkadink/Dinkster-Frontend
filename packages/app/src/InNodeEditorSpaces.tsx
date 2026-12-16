@@ -1,4 +1,5 @@
 import { asNodeId, CURVE_HISTOGRAM_PREVIEW_CHANNEL, curveHistogramStream, effectiveWidgetDefault, elabInputsOf, formatByteSize, occurrenceKey, type AssetRef, type ElaboratedInterface, type Json, type JsonObject } from '@dinkster/core'
+import { productGeometry } from '@dinkster/ui'
 import { canvasPaintTokens, clampPictureHeight, defaultTokens, IN_NODE_EDITORS, type EditorSummary, type EditorSummaryMap, type LayoutRow } from '@dinkster/canvas'
 import { audioRecordKind, curveEditorInterpolations, curveInterpolator, isSaveTarget, isProjectDefaultTarget, saveTargetDraft, webcamKind, type CurvePoint, type CurveValue } from '@dinkster/widgets'
 import {
@@ -300,14 +301,15 @@ export function NodeEditorSpaceOverlay(props: {
       data-view-id={props.item.row.viewId}
       inert={props.item.departing === true}
       aria-hidden={props.item.departing === true ? true : undefined}
-      style={{ ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
+      style={{ opacity: props.item.opacity ?? 1 }}
+      use:productGeometry={{ ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()) }}
       ref={(element) => {
         element.addEventListener('wheel', forwardWheel, { capture: true, passive: false })
         element.addEventListener('pointerdown', press, { capture: true })
         element.addEventListener('contextmenu', forwardContextMenu, { capture: true })
       }}
       onPointerMove={move} onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release} onKeyDown={step}>
-      <div class="node-editor-space-world" style={{
+      <div class="node-editor-space-world" use:productGeometry={{
         width: `${props.item.space.width}px`,
         height: `${props.item.space.height + grown()}px`,
         transform: `scale(${props.scale})`,

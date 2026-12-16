@@ -1,4 +1,4 @@
-import { assetMultiSelect, fileRowLiteralType, jsonSameValue, type Json, type WorkflowDocument } from '@dinkster/core'
+import { assetMultiSelect, fileRowLiteralType, jsonSameValue, widgetValueOf, type Json, type WorkflowDocument } from '@dinkster/core'
 import type { LayoutRow } from '@dinkster/canvas'
 import type { Tab } from './app-state.js'
 import type { WidgetEditorState } from './WidgetEditor.js'
@@ -72,7 +72,7 @@ export function widgetEditorAnchorAlive(
     if (target.selector !== undefined && !jsonSameValue((row.derivedValue ?? null) as Json, (ed.initial ?? null) as Json)) return false
     return true
   }
-  if (ed.multiline && ed.spec?.widgetType === 'STRING') return true
+  if (ed.multiline && widgetValueOf(ed.spec) === 'text') return true
   if (ed.contentCurrent !== undefined) return ed.contentCurrent()
   if (ed.filePicker !== true) return documentUnchanged
   const multiAtOpen = ed.declaredType !== undefined && assetMultiSelect(ed.declaredType, ed.mergeableTypes)

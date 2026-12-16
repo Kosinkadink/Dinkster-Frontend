@@ -30,7 +30,6 @@
     "check:extension-literals": "node scripts/check-extension-literals.mjs",
     "check:extension-literals:write": "node scripts/check-extension-literals.mjs --write",
     "check:ui-strings": "node scripts/check-ui-strings.mjs",
-    "check:ui-strings:write": "node scripts/check-ui-strings.mjs --write",
     "coverage:subgraphs": "tsx scripts/comfy-subgraph-coverage.mjs",
     "typecheck": "node scripts/check-path-case.mjs && pnpm -r typecheck"
   },

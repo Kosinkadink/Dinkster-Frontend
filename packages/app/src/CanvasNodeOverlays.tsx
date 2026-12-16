@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, Show, For, Switch, Match, type JSX } from "solid-js"
+import { productGeometry } from '@dinkster/ui'
 import { canvasPaintTokens, defaultTokens, presentedType, commandForScene, pictureCaptionControls, type Scene, type NodePreview, type NodeValueContent, type NodeValueRegion, type OccurrenceLinkIntention, type OccurrenceMutationPlanner } from "@dinkster/canvas"
 import { VideoPreview } from "./VideoPreview.js"
 import { videoInspectionOf, type VideoPlaybackState, type VideoPreferences } from "./video-preview.js"
@@ -27,7 +28,7 @@ export function NodeMediaWorld(props: {
   return (
     <div
       class="node-media-world"
-      style={{
+      use:productGeometry={{
         width: `${props.rect.width / props.scale}px`,
         height: `${props.rect.height / props.scale}px`,
         transform: `scale(${props.scale})`,
@@ -57,9 +58,9 @@ export function NodeOverlayRoot(props: {
       data-node-id={props.ownerId}
       data-media-kind={props.kind.media}
       data-value-kind={props.kind.value}
-      style={{
+      style={{ opacity: props.opacity ?? 1 }}
+      use:productGeometry={{
         ...overlayClipStyle(props.rect, props.canvas, props.covers),
-        opacity: props.opacity ?? 1,
       }}
     >
       {props.children}
@@ -111,7 +112,6 @@ export function NodeMediaOverlay(props: {
   });
   const style = () => ({
     ...overlayClipStyle(area(), props.canvas, props.covers),
-    opacity: props.opacity ?? 1,
     "--node-output-caption-height": `${defaultTokens.previewCaptionHeight}px`,
   });
   const [videoFacts, setVideoFacts] = createSolidSignal<string>();
@@ -205,7 +205,8 @@ export function NodeMediaOverlay(props: {
       class="node-media-overlay"
       data-node-id={props.ownerId}
       data-media-kind={props.media.kind}
-      style={style()}
+      style={{ opacity: props.opacity ?? 1 }}
+      use:productGeometry={style()}
       onWheel={forwardWheel}
     >
       <NodeMediaWorld rect={area()} scale={props.scale}>
@@ -223,10 +224,9 @@ export function NodeMediaOverlay(props: {
               data-tooltip-label={[heading().state, ...headingFacts()]
                 .filter(Boolean)
                 .join(" ")}
-              style={{
+              use:productGeometry={{
                 left: `${headingLeft()}px`,
                 height: `${caption()}px`,
-                font: previewHeadingFonts().detail,
               }}
               onFocusIn={(event) =>
                 setActionFocused(
@@ -425,7 +425,6 @@ export function NodeValueOverlay(props: {
         vars={{
           "--node-output-caption-height": `${caption}px`,
           "--node-value-heading-left": `${headingLeft()}px`,
-          "--node-value-heading-font": previewHeadingFonts().detail,
         }}
       >
         <div
@@ -928,7 +927,7 @@ export function EditorSpaceOverlay(props: {
       }
       data-testid={props.testId}
       data-phase={props.phase}
-      style={overlayClipStyle(props.rect, props.canvas, props.covers)}
+      use:productGeometry={overlayClipStyle(props.rect, props.canvas, props.covers)}
       onWheel={(event) => forwardOverlayWheel(event, props.canvas)}
     >
       {props.under}
@@ -938,7 +937,7 @@ export function EditorSpaceOverlay(props: {
             ? "node-editor-space-world"
             : `node-editor-space-world ${props.worldClass}`
         }
-        style={{
+        use:productGeometry={{
           left: `${props.world.x * props.scale}px`,
           top: `${props.world.y * props.scale}px`,
           width: `${props.world.width}px`,
@@ -1031,7 +1030,6 @@ export function NodeOutputPager(props: {
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
   const style = () => ({
     ...overlayClipStyle(props.rect, props.canvas, props.covers),
-    opacity: props.opacity ?? 1,
     "--node-output-caption-inset": `${canvasPaintTokens.preview.caption.padLeft}px`,
     "--node-output-caption-height": `${defaultTokens.previewCaptionHeight}px`,
     "--node-output-strip-height": `${PREVIEW_STRIP_HEIGHT}px`,
@@ -1105,7 +1103,8 @@ export function NodeOutputPager(props: {
       data-media-kind={mediaKind()}
       data-heading={inHeading() ? "" : undefined}
       data-saved={savedPaths().length > 0 ? "" : undefined}
-      style={style()}
+      style={{ opacity: props.opacity ?? 1 }}
+      use:productGeometry={style()}
       onWheel={(event) => forwardOverlayWheel(event, props.canvas)}
       onKeyDown={(event) => {
         if (
@@ -1153,11 +1152,10 @@ export function NodeOutputPager(props: {
             data-rate-without-room={fit().hideRate ? "" : undefined}
             data-count-without-room={fit().hideCount ? "" : undefined}
             data-arrows-without-room={fit().hideArrows ? "" : undefined}
-            style={{
+            use:productGeometry={{
               left: `${fit().left}px`,
               right: `${fit().padRight}px`,
               height: `${defaultTokens.previewCaptionHeight}px`,
-              font: previewHeadingFonts().detail,
             }}
             onFocusIn={(event) => {
               const target = event.target as Element;

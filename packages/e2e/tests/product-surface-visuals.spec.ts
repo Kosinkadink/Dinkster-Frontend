@@ -2555,7 +2555,7 @@ test("Storage settings distinguish accounting policy and permission failures", a
   await expect(amount).toHaveAttribute("aria-invalid", "true");
   expect(limit).toBe(4097);
   await amount.press("Escape");
-  await expect(amount).toHaveValue("0 GB");
+  await expect(amount).toHaveValue("4 KB");
   await expect(amount).not.toHaveAttribute("aria-invalid", "true");
   await expect(panel.getByRole("alert")).toHaveCount(0);
   refusePolicy = false;

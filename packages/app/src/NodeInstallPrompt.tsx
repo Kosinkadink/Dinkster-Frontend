@@ -66,10 +66,10 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
     try {
       const target = backend()
       if (isNativeProjectBackend(target.baseUrl, activeProjectId())) {
-        await props.app.checkProjectNeeds(target, [{ pack: props.request.pack.name, version: props.request.pack.version }],
+        await props.app.projectNeeds.checkProjectNeeds(target, [{ pack: props.request.pack.name, version: props.request.pack.version }],
           () => !disposed && props.app.nodeInstallRequest.get() === props.request)
         backend()
-        const needs = props.app.projectNeedsReview.get()
+        const needs = props.app.projectNeeds.projectNeedsReview.get()
         if (needs?.backend !== target || !needs.current()) throw new Error(message('projectNeeds.changed'))
         if (!disposed) close()
         return

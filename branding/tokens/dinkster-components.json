@@ -10,7 +10,7 @@
     "title": { "fontSize": 18, "lineHeight": 24, "fontWeight": 700 },
     "weight": { "regular": 400, "bold": 700 }
   },
-  "shape": { "small": 4, "control": 6, "card": 8, "capsule": 999 },
+  "shape": { "none": 0, "small": 4, "control": 6, "card": 8, "capsule": 999 },
   "interaction": {
     "compactControlHeight": 32,
     "primaryInputHeight": 32,

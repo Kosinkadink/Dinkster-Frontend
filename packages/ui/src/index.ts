@@ -58,3 +58,4 @@ export * from "./tooltip.js";
 export * from "./tab-scroll.js";
 export * from "./dock-tabs.js";
 export * from "./virtual-list.js";
+export * from "./geometry.js";

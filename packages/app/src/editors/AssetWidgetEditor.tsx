@@ -1029,8 +1029,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           <dl class="widget-modal-metadata">
             <dt>{message('assetImport.requested')}</dt><dd><ProductFullPath value={unresolvedAsset!} /></dd>
             <dt>{message('assetImport.fileName')}</dt><dd>{unresolvedAssetBasename(unresolvedAsset!)}</dd>
-            <dt>{message('assetImport.expectedKind')}</dt><dd>{assetKind() ?? 'unspecified'}</dd>
-            <dt>{message('assetImport.acceptedTypes')}</dt><dd>{assetAccept().length > 0 ? assetAccept().join(', ') : 'unspecified'}</dd>
+            <dt>{message('assetImport.expectedKind')}</dt><dd>{assetKind() ?? message('assetImport.unspecified')}</dd>
+            <dt>{message('assetImport.acceptedTypes')}</dt><dd>{assetAccept().length > 0 ? assetAccept().join(', ') : message('assetImport.unspecified')}</dd>
           </dl>
           <Show when={assetMatchError()}>{(text) => (
             <ProductNotice tone="error" testId="asset-match-error">{text()}</ProductNotice>

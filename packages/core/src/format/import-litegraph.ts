@@ -346,8 +346,8 @@ function normalizeLegacyWidgetValue(
   // An empty name names no file: the field keeps no value, as on a node just added.
   if (value === '' && widgetValueOf(item.widget) === 'file' && item.widget?.selection !== true) return undefined
   if (typeof value !== 'string') return value
-  const floating = item.widget?.widgetType === 'FLOAT'
-  if (item.widget?.widgetType === 'INT' || floating) {
+  const floating = widgetValueOf(item.widget) === 'decimal'
+  if (floating || widgetValueOf(item.widget) === 'integer') {
     const numericText = value.trim()
     const numeric = Number(numericText)
     const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(numericText)
@@ -702,7 +702,7 @@ const saveVideoRowsOf = (schema: NodeSchema): SaveVideoRows | undefined => {
   const format = rows.find((row) => row.id === 'format')
   const mount = rows.find((row) => row.id === 'mount')
   if (prefix?.kind !== 'input' || prefix.type.kind !== 'concrete' || prefix.type.name !== 'STRING' ||
-    prefix.widget?.widgetType !== 'STRING' || prefix.widget.controller !== undefined) return undefined
+    widgetValueOf(prefix.widget) !== 'text' || prefix.widget?.controller !== undefined) return undefined
   if (format?.kind !== 'choice' || format.leader !== undefined) return undefined
   if (mount !== undefined && (mount.kind !== 'input' || !mount.optional || mount.widget?.controller !== undefined)) return undefined
   if (rows.length !== (mount === undefined ? 2 : 3)) return undefined

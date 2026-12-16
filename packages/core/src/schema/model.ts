@@ -1487,9 +1487,9 @@ export function allRowsOf(rows: readonly OptionRow[]): readonly OptionRow[] {
   return found
 }
 
-/** An input whose concrete COMBO value is edited by a combo dropdown. */
+/** An input whose widget stores one of its offered choices. */
 export const isComboWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
-  spec.widget?.widgetType === 'COMBO'
+  widgetValueOf(spec.widget) === 'choice'
 
 /** File rows draw their content type, not their stored file reference. */
 export const fileRowPinType = (spec: InputSpec): TypeExpr => {
@@ -1506,9 +1506,11 @@ export const fileRowLiteralType = (spec: { readonly type: TypeExpr; readonly fil
   : spec.type.kind === 'list' ? { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } }
     : { kind: 'concrete', name: 'ASSET' }
 
-/** A widget edited as a number field: INT or FLOAT. */
-export const isNumberWidget = (widget: Pick<WidgetSpec, 'widgetType'> | undefined): boolean =>
-  widget?.widgetType === 'INT' || widget?.widgetType === 'FLOAT'
+/** A widget that stores a number, whole or with a fraction. */
+export const isNumberWidget = (widget: Pick<WidgetSpec, 'widgetType'> | undefined): boolean => {
+  const stored = widgetValueOf(widget)
+  return stored === 'integer' || stored === 'decimal'
+}
 
 export const isImageAssetInput = (spec: InputSpec): boolean => {
   const type = canonicalTypeIdOf(spec.type)

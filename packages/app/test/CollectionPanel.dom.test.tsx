@@ -478,7 +478,7 @@ describe('CollectionPanel folder navigation', () => {
     expect(root.querySelector('[data-testid="collection-source-select"]')?.textContent).toContain('RAW Source')
     expect(root.querySelector('[data-testid="collection-mode"]')?.getAttribute('aria-label')).toBe('[Rasteransicht]')
     expect(root.querySelector('[data-testid="collection-folders"]')?.getAttribute('aria-label')).toBe('[Ordner]')
-    expect(root.querySelector('[data-testid="collection-folders"] button')?.textContent).toBe('[wurzel]')
+    expect(root.querySelector('[data-testid="collection-folders"] a')?.textContent).toBe('[wurzel]')
     expect(root.querySelector('[data-testid="collection-items"]')?.getAttribute('aria-label')).toBe('[Ergebnisse fur RAW Source]')
     expect(root.querySelector('.collection-search-description')?.textContent).toBe('[4 Eintrage in RAW Source]')
     expect(root.querySelector('[data-testid="collection-total"]')?.textContent).toBe('[1 von 4]')
@@ -621,11 +621,11 @@ describe('CollectionPanel folder navigation', () => {
     root.querySelector<HTMLElement>('[data-entry="folder:photos/trips"]')!.click()
     await vi.waitFor(() => expect(requests.at(-1)?.folder).toBe('photos/trips'))
     expect(root.querySelector('[aria-current="page"]')?.textContent).toBe('trips')
-    const crumb = [...root.querySelectorAll<HTMLButtonElement>('[data-testid="collection-folders"] button')].find((button) => button.textContent === 'photos')!
+    const crumb = [...root.querySelectorAll<HTMLAnchorElement>('[data-testid="collection-folders"] a')].find((link) => link.textContent === 'photos')!
     crumb.click()
     await vi.waitFor(() => expect(requests.at(-1)?.folder).toBe('photos'))
     expect(root.querySelector('[aria-label="Back one folder"]')).toBeNull()
-    const rootCrumb = [...root.querySelectorAll<HTMLButtonElement>('[data-testid="collection-folders"] button')].find((button) => button.textContent === 'root')!
+    const rootCrumb = [...root.querySelectorAll<HTMLAnchorElement>('[data-testid="collection-folders"] a')].find((link) => link.textContent === 'root')!
     rootCrumb.click()
     await vi.waitFor(() => expect(requests.at(-1)?.folder).toBeUndefined())
     expect(root.querySelector('[aria-current="page"]')?.textContent).toBe('root')
