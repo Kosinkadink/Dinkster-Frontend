@@ -34,8 +34,8 @@ test('select, context menu and drag release do not compile availability before t
     }, 'Canvas counting')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
     const counts = window.canvasWorkCounts = { calls: 0 } as Window['canvasWorkCounts']
-    const original = app.selectionExecutionScopes.bind(app)
-    app.selectionExecutionScopes = (...args) => { counts.calls += 1; return original(...args) }
+    const original = app.compilePreviews.selectionExecutionScopes.bind(app.compilePreviews)
+    app.compilePreviews.selectionExecutionScopes = (...args) => { counts.calls += 1; return original(...args) }
     for (const type of ['pointerdown', 'pointerup']) window.addEventListener(type, () => {
       if (counts.armed !== type) return
       // Start at event dispatch, not the earlier Playwright arming command.
@@ -272,7 +272,7 @@ test('select, context menu and drag release do not compile availability before t
   await arm('pointerdown')
   await page.mouse.click(unselected.x, unselected.y, { button: 'right' })
   await check()
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.previewSelectionExecutionScopes(
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.compilePreviews.previewSelectionExecutionScopes(
     window.__dinksterTest!.app.activeTab()!, ['n1'])?.upTo)).toEqual({ kind: 'partial', targets: [{ instancePath: [], node: 'n1' }] })
   await expect(page.getByTestId('context-menu')).toBeVisible()
   await page.locator('[data-item-id="core.node.mode"]').hover()
@@ -313,7 +313,7 @@ test('numeric increments paint without synchronous whole-workflow comparison', a
   })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
   await expect.poll(() => page.evaluate(() =>
-    window.__dinksterTest!.app.previewComparisonCompile(window.__dinksterTest!.app.activeTab()!) !== undefined)).toBe(true)
+    window.__dinksterTest!.app.compilePreviews.previewComparisonCompile(window.__dinksterTest!.app.activeTab()!) !== undefined)).toBe(true)
   expect(await page.evaluate(() => window.canvasWorkCounts.calls)).toBe(0)
   const point = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!, viewport = renderer.getViewport()

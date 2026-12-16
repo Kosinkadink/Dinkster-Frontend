@@ -35,12 +35,12 @@ export interface ProducerValue {
  * node, wherever the reader is drawn.
  */
 export function producerValue(
-  app: AppState,
+  app: EditorSourceApp,
   tab: Tab,
   source: Extract<CompanionSource, { kind: "producer" }>,
   at: OccurrencePlace,
   signal?: AbortSignal,
-  compare: () => CompileResult | undefined = () => app.compileTabCached(tab),
+  compare: () => CompileResult | undefined = () => app.compilePreviews.compileTabCached(tab),
 ): ProducerValue | undefined {
   const backend = app.backendForTab(tab);
   const execution = app.executionForTab(tab);
@@ -97,13 +97,19 @@ export function producerValue(
   };
 }
 
+/** What reading an input's source needs from the app. */
+type EditorSourceApp = Pick<
+  AppState,
+  "registryForTab" | "backendForTab" | "executionForTab" | "compilePreviews"
+>;
+
 /** A wired input's literal, or one exact runtime occurrence that can be read. */
 export function editorInputSource(
-  app: AppState,
+  app: EditorSourceApp,
   tab: Tab,
   at: EditorInputAddress,
   signal?: AbortSignal,
-  compare: () => CompileResult | undefined = () => app.compileTabCached(tab),
+  compare: () => CompileResult | undefined = () => app.compilePreviews.compileTabCached(tab),
 ):
   | { readonly kind: "literal"; readonly value: Json }
   | ({ readonly kind: "producer" } & ProducerValue)

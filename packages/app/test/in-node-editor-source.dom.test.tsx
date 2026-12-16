@@ -48,7 +48,7 @@ function fixture(value: Json, tap = false, peeked?: ValuePeekResult) {
     backendForTab: () => ({ id: 'owner', protocol: 'dinkster', connection }),
     executionForTab: () => ({ key: 'owner:job', ref: { connection: 'owner', prompt: 'job' }, status: 'completed',
       artifact, nodes: { runtime: { state: 'completed' } }, outputs: {} }),
-    compileTabCached: () => ({ ok: true, artifact: live }),
+    compilePreviews: { compileTabCached: () => ({ ok: true, artifact: live }) },
     compileTab: () => ({ ok: true, artifact: live }),
   } as unknown as AppState
   const tab = { store, graphStack: { get: () => ['g0'] }, instancePath: { get: () => [] } } as unknown as Tab

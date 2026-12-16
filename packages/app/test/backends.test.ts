@@ -264,7 +264,7 @@ describe('compileInputForTab capabilities', () => {
     const other = addOffline('http://other:8188', 'Other')
     other.registry.set(buildDinksterRegistry(other.id, withTypedLiteral(nodesPayload)))
     app.setTabTarget(basic.id, other.id)
-    const input = app.compileInputForTab(basic, { kind: 'full' })
+    const input = app.compilePreviews.compileInputForTab(basic, { kind: 'full' })
     expect(input?.connection).toBe(other.id)
     expect(input?.graphFeatures).toEqual(['typedLiteral'])
   })

@@ -74,20 +74,20 @@ describe('directed partial-execution scopes', () => {
     const tab = app.activeTab()!
     const compile = vi.spyOn(core, 'scopeClosure')
     try {
-      const initial = app.scopeClosureCached(tab)!
+      const initial = app.compilePreviews.scopeClosureCached(tab)!
       expect([...inactiveSceneNodesFor(initial.inactiveExclusive, [])]).toEqual(['right'])
       expect(compile).toHaveBeenCalledTimes(1)
       expect((await app.dispatchTo(tab, { command: 'node.move', params: {
         graphId: 'g0', positions: { choose: { x: 419, y: 173 } },
       } })).ok).toBe(true)
-      const moved = app.scopeClosureCached(tab)!
+      const moved = app.compilePreviews.scopeClosureCached(tab)!
       expect([...inactiveSceneNodesFor(moved.inactiveExclusive, [])]).toEqual(['right'])
       expect(moved.revision).toBe(tab.store.revision)
       expect(compile).toHaveBeenCalledTimes(1)
       expect((await app.dispatchTo(tab, { command: 'node.setValue', params: {
         graphId: 'g0', nodeId: 'choose', inputId: 'switch', value: true,
       } })).ok).toBe(true)
-      const changed = app.scopeClosureCached(tab)!
+      const changed = app.compilePreviews.scopeClosureCached(tab)!
       expect([...inactiveSceneNodesFor(changed.inactiveExclusive, [])]).toEqual(['left'])
       expect(compile).toHaveBeenCalledTimes(2)
     } finally {
@@ -106,7 +106,7 @@ describe('directed partial-execution scopes', () => {
   })
 
   it('maps up-to to selection minima and from-onwards to reachable outputs', () => {
-    const scopes = app.selectionExecutionScopes(basic, ['n0'])!
+    const scopes = app.compilePreviews.selectionExecutionScopes(basic, ['n0'])!
     expect(scopes.analysis.first).toEqual(['n0'])
     expect(scopes.analysis.last).toEqual(['n0'])
     expect(scopes.upTo).toEqual({
@@ -134,19 +134,19 @@ describe('directed partial-execution scopes', () => {
     }
     expect((await app.openDocument(document, 'Virtual selection'))).toEqual([])
     const tab = app.activeTab()!
-    const mixed = app.selectionExecutionScopes(tab, ['note', 'n0'])!
+    const mixed = app.compilePreviews.selectionExecutionScopes(tab, ['note', 'n0'])!
     expect([...mixed.analysis.selected]).toEqual(['n0'])
     expect(mixed.upTo).toEqual({
       kind: 'partial',
       targets: [{ instancePath: [], node: asNodeId('n0') }],
     })
-    const noteOnly = app.selectionExecutionScopes(tab, ['note'])!
+    const noteOnly = app.compilePreviews.selectionExecutionScopes(tab, ['note'])!
     expect([...noteOnly.analysis.selected]).toEqual([])
     expect(noteOnly.upTo).toBeUndefined()
   })
 
   it('maps between to direct in-selection sinks for a contiguous range', () => {
-    const scopes = app.selectionExecutionScopes(basic, ['n0', 'n1'])!
+    const scopes = app.compilePreviews.selectionExecutionScopes(basic, ['n0', 'n1'])!
     expect(scopes.analysis.sinks).toEqual(['n1'])
     expect(scopes.betweenReason).toBeUndefined()
     expect(scopes.between).toEqual({
@@ -157,7 +157,7 @@ describe('directed partial-execution scopes', () => {
 
   it('expands a selected subgraph instance to executable descendant occurrences', () => {
     const subgraph = app.tabs.get().find((tab) => tab.store.doc.graphs[tab.store.doc.root]?.nodes['n0']?.type === '#g1')!
-    const scopes = app.selectionExecutionScopes(subgraph, ['n0'])!
+    const scopes = app.compilePreviews.selectionExecutionScopes(subgraph, ['n0'])!
     expect(scopes.upTo).toEqual({
       kind: 'partial',
       targets: [{ instancePath: [asNodeId('n0')], node: asNodeId('n0') }],
@@ -172,7 +172,7 @@ describe('directed partial-execution scopes', () => {
     doc.graphs.g1.nodes['n1'] = { id: 'n1', type: 'PreviewImage', values: {} }
     doc.graphs.g1.nextOrdinal = 2
     expect((await app.openDocument(doc, 'Mixed subgraph outputs'))).toEqual([])
-    const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n0'])!
+    const scopes = app.compilePreviews.selectionExecutionScopes(app.activeTab()!, ['n0'])!
     expect(scopes.upTo).toEqual({
       kind: 'partial',
       targets: [
@@ -196,7 +196,7 @@ describe('directed partial-execution scopes', () => {
     delete doc.graphs.g0.nodes['n1']
     doc.graphs.g0.links = {}
     expect((await app.openDocument(doc, 'No output'))).toEqual([])
-    const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n0'])!
+    const scopes = app.compilePreviews.selectionExecutionScopes(app.activeTab()!, ['n0'])!
     expect(scopes.upTo).toBeDefined()
     expect(scopes.fromOnwards).toBeUndefined()
     expect(scopes.fromOnwardsReason).toBe('Nothing after this node saves or shows a result.')
@@ -211,7 +211,7 @@ describe('directed partial-execution scopes', () => {
     doc.graphs.g0.links['cycleAB'] = { id: 'cycleAB', from: { node: 'cycleA', port: 'image' }, to: { node: 'cycleB', port: 'image' } }
     doc.graphs.g0.links['cycleBA'] = { id: 'cycleBA', from: { node: 'cycleB', port: 'image' }, to: { node: 'cycleA', port: 'image' } }
     expect((await app.openDocument(doc, 'Unrelated cycle'))).toEqual([])
-    const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n0'])!
+    const scopes = app.compilePreviews.selectionExecutionScopes(app.activeTab()!, ['n0'])!
     expect([...scopes.analysis.cyclicNodes].sort()).toEqual(['cycleA', 'cycleB'])
     expect(scopes.upTo).toBeDefined()
     expect(scopes.fromOnwards).toBeDefined()
@@ -228,7 +228,7 @@ describe('directed partial-execution scopes', () => {
     delete doc.graphs.g0.links['l2']
     doc.graphs.g0.links['cycleToSelection'] = { id: 'cycleToSelection', from: { node: 'cycleA', port: 'image' }, to: { node: 'n1', port: 'images' } }
     expect((await app.openDocument(doc, 'Upstream cycle'))).toEqual([])
-    const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n1'])!
+    const scopes = app.compilePreviews.selectionExecutionScopes(app.activeTab()!, ['n1'])!
     expect(scopes.upTo).toBeUndefined()
     expect(scopes.upToReason).toBe('Some of these nodes are wired in a circle.')
   })
@@ -242,7 +242,7 @@ describe('directed partial-execution scopes', () => {
     doc.graphs.g0.links['cycleAB'] = { id: 'cycleAB', from: { node: 'cycleA', port: 'image' }, to: { node: 'cycleB', port: 'image' } }
     doc.graphs.g0.links['cycleBA'] = { id: 'cycleBA', from: { node: 'cycleB', port: 'image' }, to: { node: 'cycleA', port: 'image' } }
     expect((await app.openDocument(doc, 'Selected cycle'))).toEqual([])
-    const scopes = app.selectionExecutionScopes(app.activeTab()!, ['cycleA', 'cycleB'])!
+    const scopes = app.compilePreviews.selectionExecutionScopes(app.activeTab()!, ['cycleA', 'cycleB'])!
     expect(scopes.between).toBeUndefined()
     expect(scopes.betweenReason).toBe('Some of these nodes are wired in a circle.')
   })
@@ -253,7 +253,7 @@ describe('directed partial-execution scopes', () => {
     }
     doc.graphs.g0.nodes['n1']!.mode = 'muted'
     expect((await app.openDocument(doc, 'Muted between sink'))).toEqual([])
-    const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n0', 'n1'])!
+    const scopes = app.compilePreviews.selectionExecutionScopes(app.activeTab()!, ['n0', 'n1'])!
     expect(scopes.between).toBeUndefined()
     expect(scopes.betweenReason).toBe('Nothing selected can run.')
   })
@@ -270,7 +270,7 @@ describe('directed partial-execution scopes', () => {
     doc.graphs.g0.links['selectedToOutput'] = { id: 'selectedToOutput', from: { node: 'n0', port: 'out0' }, to: { node: 'cycleOutput', port: 'main' } }
     doc.graphs.g0.links['cycleToOutput'] = { id: 'cycleToOutput', from: { node: 'cycleA', port: 'image' }, to: { node: 'cycleOutput', port: 'side' } }
     expect((await app.openDocument(doc, 'Output closure cycle'))).toEqual([])
-    const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n0'])!
+    const scopes = app.compilePreviews.selectionExecutionScopes(app.activeTab()!, ['n0'])!
     expect(scopes.fromOnwards).toBeUndefined()
     expect(scopes.fromOnwardsReason).toBe('Some of these nodes are wired in a circle.')
   })

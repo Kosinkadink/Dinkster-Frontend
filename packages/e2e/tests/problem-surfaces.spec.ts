@@ -120,7 +120,7 @@ for (const state of ['shared', 'isolated', 'host-refused'] as const) {
     await waitForWorkspaceReady(page)
     await expect.poll(() => page.evaluate(() => {
       const app = window.__dinksterTest!.app
-      return app.previewComparisonCompile(app.activeTab()!) !== undefined
+      return app.compilePreviews.previewComparisonCompile(app.activeTab()!) !== undefined
     })).toBe(true)
     const titleCompileCounts = await page.evaluate(async () => {
       const app = window.__dinksterTest!.app
