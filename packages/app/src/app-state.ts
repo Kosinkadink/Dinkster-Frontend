@@ -11389,7 +11389,8 @@ export class AppState {
       this.problems.clearAction("workflow.exportFailed", tabId);
       return true;
     } catch (error) {
-      const failure = appFailure(error, "action.export", { name: filename });
+      const failure = { ...appFailure(error, "action.export", { name: filename }),
+        ...(error instanceof Error ? { detail: error.message } : {}) };
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         failureDiagnostic(failure, "workflow.exportFailed", tabId),
       ]);
@@ -11462,7 +11463,8 @@ export class AppState {
       return true;
     } catch (error) {
       if (!stillWanted()) return false;
-      const failure = appFailure(error, "action.import", { name: file.name });
+      const failure = { ...appFailure(error, "action.import", { name: file.name }),
+        ...(error instanceof Error ? { detail: error.message } : {}) };
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         failureDiagnostic(failure, "workflow.importFailed", file.name),
       ]);
@@ -11586,7 +11588,8 @@ export class AppState {
       this.problems.clearAction("workflow.pickerFailed");
     } catch (error) {
       remove();
-      const failure = appFailure(error, "action.filePicker");
+      const failure = { ...appFailure(error, "action.filePicker"),
+        ...(error instanceof Error ? { detail: error.message } : {}) };
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         failureDiagnostic(failure, "workflow.pickerFailed"),
       ]);
