@@ -254,7 +254,7 @@ describe('AgentPermissionsPanel', () => {
     // Worded once per action, including a person-only route the frontend never calls.
     expect([...root.querySelectorAll('[data-testid="agent-permissions-person-only"] li')].map((item) => item.textContent)).toEqual([
       'Sign in to or out of your account', 'Save or delete secrets', 'Trust a machine or stop trusting it',
-      'Sign in to Hugging Face or change its token', 'Review and confirm pack installation', 'Answer security questions',
+      'Sign in to Hugging Face or change its token', 'Call a pack function from a button', 'Review and confirm pack installation', 'Answer security questions',
     ])
   })
 

@@ -1,9 +1,6 @@
 {
-  "packages/app/src/extension-world.ts": 1,
   "packages/app/src/shell-route.ts": 1,
   "packages/client/src/dinkster-connection.ts": 1,
-  "packages/client/src/lookups.ts": 1,
-  "packages/client/src/pack-functions.ts": 1,
   "packages/client/src/template-catalog.ts": 3,
   "packages/core/src/extensions/manifest.ts": 1,
   "packages/core/src/format/schema.ts": 1,

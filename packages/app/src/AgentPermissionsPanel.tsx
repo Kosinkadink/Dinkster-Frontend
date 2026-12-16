@@ -38,6 +38,7 @@ const PERSON_ONLY_ACTIONS: Readonly<Record<typeof PERSON_ONLY_ROUTES[number], st
   'models.pollProviderSignIn': 'agentPermissions.personOnly.huggingFace',
   'models.saveProviderCredentials': 'agentPermissions.personOnly.huggingFace',
   'models.startProviderSignIn': 'agentPermissions.personOnly.huggingFace',
+  'packExtensions.callFunction': 'agentPermissions.personOnly.packFunctions',
   'packs.apply': 'agentPermissions.personOnly.packs',
   'packs.preparationCancel': 'agentPermissions.personOnly.packs',
   'packs.preparationStatus': 'agentPermissions.personOnly.packs',

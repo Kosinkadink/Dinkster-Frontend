@@ -605,7 +605,7 @@ async function installSnapshot(page: Page, options: { source?: string; privilege
   let assetRequests = 0
   let routeRequests = 0
   await page.route(`${baseUrl}/api/**`, async (route) => {
-    const path = new URL(route.request().url()).pathname
+    const path = decodeURIComponent(new URL(route.request().url()).pathname)
     if (path === `${baseUrl}/api/nodes`) return route.fulfill({ json: {
       schemaVersion: 1, epoch: 1, extensionSnapshotDigest: digest, dinkster: { version: 'proof', schemaWire: 2 },
       nodes: { 'video-preview.initialize': { schemaVersion: 2, displayName: 'Video preview initialization', body: [] } },

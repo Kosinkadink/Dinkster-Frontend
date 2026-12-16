@@ -154,6 +154,13 @@ export const ENGINE_ROUTES = {
     resolvePath: { method: 'POST', path: '/api/mounts/resolve-path' },
     retry: { method: 'POST', path: '/api/mounts/{mountId}/retry' },
   },
+  packExtensions: {
+    callFunction: { method: 'POST', path: '/api/node-functions/call' },
+    frontendModule: { method: 'GET', path: '/api/extension-assets/{pack_id}/{digest}/{entry_id}.js' },
+    getRoute: { method: 'GET', path: '/api/extensions/{pack_id}/routes/{route_id}' },
+    lookup: { method: 'POST', path: '/api/lookups' },
+    postRoute: { method: 'POST', path: '/api/extensions/{pack_id}/routes/{route_id}' },
+  },
   packs: {
     apply: { method: 'POST', path: '/api/packs/install/apply' },
     preparationCancel: { method: 'POST', path: '/api/packs/install/preparation/cancel' },
@@ -275,6 +282,7 @@ export const PERSON_ONLY_ROUTES = [
   'models.pollProviderSignIn',
   'models.saveProviderCredentials',
   'models.startProviderSignIn',
+  'packExtensions.callFunction',
   'packs.apply',
   'packs.preparationCancel',
   'packs.preparationStatus',
