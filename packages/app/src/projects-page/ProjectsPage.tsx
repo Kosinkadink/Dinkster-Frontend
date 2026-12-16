@@ -40,6 +40,7 @@ import {
   asConnectionId,
   formatByteSize,
   loadDocument,
+  t,
   type ReadonlySignal,
   type SchemaResolver,
   type WorkflowDocument,
@@ -368,7 +369,7 @@ export function processSource(
         ? undefined
         : settings.register({
             id: "templates.registryUrl",
-            name: "Template registry URL",
+            name: t("settings.templates.registryUrl.name"),
             type: "string",
             defaultValue: "",
           });
@@ -377,7 +378,7 @@ export function processSource(
       const remote = new RemoteTemplateCatalog(registryUrl);
       const backend = {
         id: connection.id,
-        label: "This computer",
+        label: t("resources.thisComputer"),
         connection,
         registry: { get: () => registry },
       };
@@ -859,7 +860,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
             <span class="status-connection-dot" aria-hidden="true" />
             <span class="status-connection-name">
               {props.shell.recovery?.updating()
-                ? `${message("projects.status.local")} - ${message("shell.status.updating")}`
+                ? message("projects.status.localUpdating")
                 : message("projects.status.local")}
             </span>
             <Show
@@ -1247,14 +1248,14 @@ export function ProjectsView(props: {
     if (!counts)
       return unsavedPage.error()
         ? opened
-        : `${opened} - ${message("projects.unsaved.reading")}`;
+        : message(time === null ? "projects.time.neverOpenedReading" : "projects.time.openedReading", { when: time === null ? "" : when(time) });
     const count = counts.get(project.id) ?? 0;
     if (count === 0) return opened;
     const unsaved = message(
       count === 1 ? "projects.unsaved.one" : "projects.unsaved.many",
       { count },
     );
-    return time === null ? unsaved : `${opened} - ${unsaved}`;
+    return time === null ? unsaved : message("projects.time.openedUnsaved", { when: when(time), count });
   };
 
   const [entries, setEntries] = createStore<ProductProjectEntry[]>([]);
@@ -1618,10 +1619,9 @@ export function ProjectsView(props: {
         value:
           unchecked > 0 && count === 0 && added.size > 0
             ? message("projects.packs.addedOnly", { count: added.size })
-            : value +
-              (added.size > 0
-                ? message("projects.packs.added", { count: added.size })
-                : ""),
+            : added.size > 0
+              ? message(unchecked > 0 ? "projects.packs.atLeastAdded" : count > 0 ? "projects.packs.neededAdded" : "projects.packs.noneAdded", { count, added: added.size })
+              : value,
         unchecked:
           unchecked > 0
             ? message("projects.packs.uncheckedYet", { count: unchecked })
@@ -2566,7 +2566,7 @@ export function ProjectsView(props: {
                 creationInstallations().length > 0
                   ? creationInstallations().map((row) => ({
                       value: row.root,
-                      label: `${row.name} - ${message("projects.facts.thisComputer")}`,
+                      label: message("projects.installationOnComputer", { name: row.name }),
                     }))
                   : [
                       {

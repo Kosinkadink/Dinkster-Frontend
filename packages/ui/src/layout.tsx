@@ -138,7 +138,7 @@ export function ProductWindowIdentity(props: {
   const marking = () =>
     [
       service() === 'qa'
-        ? 'QA'
+        ? strings.qaShort
         : service() === 'custom'
           ? strings.customServiceShort
           : '',
@@ -151,7 +151,7 @@ export function ProductWindowIdentity(props: {
       <span class="dinkster-window-identity">
         <span class="dinkster-window-identity-wide">
           <Show when={service() === 'qa'}>
-            <span>[QA]</span>
+            <span>{strings.qaMark}</span>
           </Show>
           <Show when={service() === 'custom'}>
             <span
