@@ -93,7 +93,7 @@ import { boundaryItems, occurrenceWalker, widgetValueOf, type OccurrencePlace } 
 import Library from "lucide-solid/icons/library"
 import { workspaceRecord, workspaceString, decodeWorkspaceRegistration, decodeWorkspaceExecutionEvent, isMachineRefusal, randomWorkspaceId, sharedBackendClientId, REGION_DEFINITIONS, REGION_VIEWS, regionContract, regionValues, LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename, type RegionKind, type WorkspaceEventChannel, type WorkspaceExecutionMessage, type WorkspaceRegistration } from "./app-state-workspace-events.js"
 import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, LEGACY_BOOLEAN_TOKENS, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, currentGraphId, pushGraph, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type ComparisonCompileEntry, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
-import { FRONTEND_VERSION, loadGates, saveGates, tabsKey, tabsCandidatePrefix, documentCandidatePrefix, workspaceOperationPrefix, workspacePersistenceLock, tabViewPrefix, readTabViewState, tabViewStateForDocument, persistedTabId, mergePersistedTabs, loadPersistedTabStates, loadWorkspaceOperations, removeWorkspaceOperation, commitPersistedTabs, backendsKey, canonicalBackendUrl, decodePersistedBackends, readPersistedBackends, loadPersistedBackends, rebaseBackendLists, savePersistedBackends, loadPersistedCollabMemberships, savePersistedCollabMemberships, collabMembershipKey, CollabRejoinTabGoneError, CollabSessionEndedDuringJoinError, descriptorWithId, readableRegionTemplateLayout, offscreenContainer, type PersistedTabs, type PersistedBackend, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
+import { FRONTEND_VERSION, loadGates, saveGates, tabsKey, tabsCandidatePrefix, documentCandidatePrefix, workspaceOperationPrefix, workspacePersistenceLock, tabViewPrefix, readTabViewState, tabViewStateForDocument, persistedTabId, mergePersistedTabs, loadPersistedTabStates, loadWorkspaceOperations, removeWorkspaceOperation, commitPersistedTabs, backendsKey, canonicalBackendUrl, decodePersistedBackends, readPersistedBackends, loadPersistedBackends, rebaseBackendLists, savePersistedBackends, loadPersistedCollabMemberships, savePersistedCollabMemberships, collabMembershipKey, PendingCollabRejoins, CollabRejoinTabGoneError, CollabSessionEndedDuringJoinError, descriptorWithId, readableRegionTemplateLayout, offscreenContainer, type PersistedTabs, type PersistedBackend, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
 export type {
   AssetConsentRequest,
@@ -1289,18 +1289,8 @@ export class AppState {
   private readonly unsubscribePackLocale: () => void;
   private readonly unsubscribeAppView: () => void;
 
-  /**
-   * Persisted memberships whose startup rejoin failed TRANSIENTLY (backend
-   * unreachable), keyed by membership identity (baseUrl + sessionId):
-   * carried so persistCollabMemberships keeps writing them for a later
-   * reload to retry. A record leaves this map on ANY definite outcome -
-   * successful adoption, confirmed-gone (404), a restored tab closed before
-   * the rejoin, or an explicit leave/end/close of the same membership.
-   */
-  private readonly collabRejoinPending = new Map<
-    string,
-    PersistedCollabMembership
-  >();
+  /** Memberships whose rejoin is unresolved; see rejoinCollabSessions. */
+  private readonly collabRejoinPending = new PendingCollabRejoins();
 
   constructor(options?: {
     /** Injectable collab session transport (tests); defaults to HTTP + WS. */
@@ -2294,6 +2284,7 @@ export class AppState {
       controller.abort();
     this.projectNeedsChecks.clear();
     this.flushPersistTabs(true);
+    this.collabRejoinPending.dispose();
     this.unsubscribeRecoveryChanges();
     this.unsubscribePageRecovery();
     this.unsubscribeRequestFailures();
@@ -12001,8 +11992,11 @@ export class AppState {
         // path, where dropCollabFor removes the entry BEFORE closing the
         // session. A terminal ERROR keeps the membership: the red status
         // stays visible and the user chooses when to leave.
+        // Disposal (page unload, project switch) closes the session too, and
+        // is not leaving: the membership stays stored for the next load.
         if (
           status === "closed" &&
+          !this.disposed &&
           this.collabTabs.get().get(tab.id)?.session === session
         ) {
           this.leaveCollabSession(tab.id);
@@ -12031,13 +12025,7 @@ export class AppState {
     // membership whose rejoin is still pending on this document: without
     // this, a transiently-failed record would outlive the user closing the
     // tab and resurrect it on a later reload.
-    let pendingDropped = false;
-    for (const [key, record] of this.collabRejoinPending) {
-      if (record.documentId === tabId) {
-        this.collabRejoinPending.delete(key);
-        pendingDropped = true;
-      }
-    }
+    const pendingDropped = this.collabRejoinPending.releaseDocument(tabId);
     const entry = this.collabTabs.get().get(tabId);
     if (entry === undefined) {
       if (pendingDropped) this.persistCollabMemberships();
@@ -12083,9 +12071,7 @@ export class AppState {
     );
     savePersistedCollabMemberships([
       ...live,
-      ...[...this.collabRejoinPending.entries()]
-        .filter(([key]) => !liveKeys.has(key))
-        .map(([, r]) => r),
+      ...this.collabRejoinPending.except(liveKeys),
     ]);
   }
 
@@ -12127,27 +12113,27 @@ export class AppState {
                 e.descriptor.sessionId === record.sessionId,
             )
           ) {
-            this.collabRejoinPending.delete(key); // already live: nothing pending
+            this.collabRejoinPending.release(record); // already live: nothing pending
             return;
           }
           restored = this.tabs
             .get()
             .find((t) => t.id === record.documentId && !isReadOnlyTab(t));
           if (restored === undefined) {
-            this.collabRejoinPending.delete(key); // its tab was not restored: record dies
+            this.collabRejoinPending.release(record); // its tab was not restored: record dies
             return;
           }
           // Unresolved counts as pending FROM HERE: any persist that runs while
           // the probe/connect is in flight (another membership adopting, an
           // unrelated tab closing, even a crash before this settles) must keep
           // writing this record - it has no live entry yet to represent it.
-          this.collabRejoinPending.set(key, record);
+          this.collabRejoinPending.hold(record);
           const descriptor = await this.collabTransport.get(
             record.baseUrl,
             record.sessionId,
           );
           if (descriptor === undefined) {
-            this.collabRejoinPending.delete(key); // session gone (404): record dies
+            this.collabRejoinPending.release(record); // session gone (404): record dies
             return;
           }
           // Rejoin must not steal focus: the reload restored the user's active
@@ -12161,7 +12147,7 @@ export class AppState {
               activate: false,
             },
           );
-          this.collabRejoinPending.delete(key);
+          this.collabRejoinPending.release(record);
         } catch (e) {
           // Transient failures keep the record for the next reload - but only
           // while the restored store still owns the document. A tab closed or
@@ -12175,7 +12161,17 @@ export class AppState {
             e instanceof CollabSessionEndedDuringJoinError ||
             current?.store !== restored?.store
           ) {
-            this.collabRejoinPending.delete(key);
+            this.collabRejoinPending.release(record);
+          } else {
+            // Adoption clears this when the rejoin succeeds.
+            this.problems.report(record.documentId, [
+              diag(
+                "warning",
+                "collab",
+                "collab.rejoin.pending",
+                t("collab.rejoinPending"),
+              ),
+            ]);
           }
         } finally {
           this.collabPending.delete(flight);
@@ -12183,6 +12179,10 @@ export class AppState {
       }),
     );
     this.persistCollabMemberships(); // drops dead records, keeps pending ones
+    if (!this.disposed)
+      this.collabRejoinPending.watch(this.backends.get(), () => {
+        void this.rejoinCollabSessions();
+      });
   }
 
   private dropTabTarget(tabId: string): void {

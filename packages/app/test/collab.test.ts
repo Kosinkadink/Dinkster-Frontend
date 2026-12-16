@@ -3092,6 +3092,22 @@ describe("reload rejoin", () => {
     );
   });
 
+  it("unloading the page keeps the membership, and the reloaded page rejoins it", async () => {
+    const server = new FakeCollabServer();
+    const app1 = makeApp(server);
+    expect(await app1.shareActiveTab()).toBeUndefined();
+    const sessionId = app1.collabFor(activeTab(app1).id)!.descriptor.sessionId;
+    app1.dispose(); // pagehide disposes the unloading page's app
+    expect(storedSessions()).toMatchObject([{ sessionId }]);
+    const app2 = makeApp(server);
+    await app2.rejoinCollabSessions();
+    expect(
+      app2.tabs
+        .get()
+        .some((t) => app2.collabFor(t.id)?.descriptor.sessionId === sessionId),
+    ).toBe(true);
+  });
+
   it("a session that ended while we were away cleans its record silently", async () => {
     const server = new FakeCollabServer();
     const app1 = makeApp(server);
@@ -3152,7 +3168,7 @@ describe("reload rejoin", () => {
     expect(connections[0]!.closed).toBe(true); // no leaked transport
   });
 
-  it("a transient probe failure keeps the record for the next reload", async () => {
+  it("a transient probe failure keeps the record and reports the tab as waiting to rejoin", async () => {
     const server = new FakeCollabServer();
     const app1 = makeApp(server);
     expect(await app1.shareActiveTab()).toBeUndefined();
@@ -3171,6 +3187,9 @@ describe("reload rejoin", () => {
       app2.tabs.get().every((t) => app2.collabFor(t.id) === undefined),
     ).toBe(true);
     expect(storedSessions()).toMatchObject([{ sessionId }]);
+    expect(app2.problems.get()).toContainEqual(
+      expect.objectContaining({ code: "collab.rejoin.pending" }),
+    );
   });
 
   it("leaving a session removes its persisted record", async () => {
