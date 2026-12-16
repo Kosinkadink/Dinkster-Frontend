@@ -1,4 +1,4 @@
-import { render } from 'solid-js/web'
+import { render } from './render.js'
 import { ProductAbout, reportProductEvent } from '@dinkster/ui'
 import '@dinkster/ui/styles.css'
 

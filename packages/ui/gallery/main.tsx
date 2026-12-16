@@ -10,7 +10,8 @@ import {
   onMount,
   type JSX,
 } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '../test/render.js'
+import { testProductStrings } from '../test/product-strings.js'
 import {
   canvasPaintTokens,
   canvasTypePaintForTheme,
@@ -3409,7 +3410,9 @@ function Gallery() {
                 title="Replaced built-in text"
                 components="ProductStringsProvider"
               >
-                <ProductStringsProvider strings={{ cancel: 'Keep the key' }}>
+                <ProductStringsProvider
+                  strings={{ ...testProductStrings, cancel: 'Keep the key' }}
+                >
                   <ProductConfirmation
                     consequence="A product replaces the text the components supply, such as for another language."
                     actionLabel="Remove this key"

@@ -1,4 +1,4 @@
-import { render } from 'solid-js/web'
+import { render } from '../render.js'
 import { ProductMenu } from '../../src/menu.js'
 import { ProductSelect } from '../../src/select.js'
 import { ProductTextInput } from '../../src/controls.js'

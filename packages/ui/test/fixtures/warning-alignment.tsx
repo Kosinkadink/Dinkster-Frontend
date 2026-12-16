@@ -1,4 +1,4 @@
-import { render } from 'solid-js/web'
+import { render } from '../render.js'
 import { ProductFieldMessage } from '../../../app/src/ProductForm.js'
 import { ChosenRun } from '../../../app/src/RunControls.js'
 import { ButtonBoxView } from '../../../app/src/ButtonOverlays.js'

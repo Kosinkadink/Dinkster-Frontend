@@ -1,4 +1,4 @@
-import { render } from 'solid-js/web'
+import { render } from '../render.js'
 import { ProductTabs } from '../../src/dock-tabs.js'
 import { ProductPanel, ProductSection } from '../../src/layout.js'
 import { CanvasCurvePlot } from '../../src/canvas-editor.js'

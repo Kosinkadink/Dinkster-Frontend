@@ -430,13 +430,6 @@ for (const contracts of [false, true]) {
           (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))
         )
           displayed(node.expression)
-        if (
-          ts.isVariableDeclaration(node) &&
-          ts.isIdentifier(node.name) &&
-          node.name.text === 'defaultProductStrings' &&
-          file.endsWith('/packages/ui/src/strings.tsx')
-        )
-          displayed(node.initializer)
         ts.forEachChild(node, visit)
       }
       visit(source)

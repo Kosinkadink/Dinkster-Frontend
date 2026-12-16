@@ -9,7 +9,7 @@ import {
   untrack,
   type JSX,
 } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from './render.js'
 import { createStore, reconcile } from 'solid-js/store'
 import { CreditCard, KeyRound, Package, Plus, Shield, User } from 'lucide-solid'
 import {

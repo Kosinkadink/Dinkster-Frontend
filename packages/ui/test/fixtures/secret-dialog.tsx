@@ -1,4 +1,4 @@
-import { render } from 'solid-js/web'
+import { render } from '../render.js'
 import { ProductSecretDialog } from '../../src/secrets.js'
 
 export function mount() {

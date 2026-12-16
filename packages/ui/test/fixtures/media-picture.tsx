@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '../render.js'
 import { CanvasEditorPicture } from '../../src/canvas-editor.js'
 import {
   CanvasMediaPicture,
