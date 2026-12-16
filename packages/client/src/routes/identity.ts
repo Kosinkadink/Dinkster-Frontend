@@ -47,6 +47,14 @@ export class IdentityRoutes implements RouteMethods<'identity'> {
     return { ticket: body['ticket'] }
   }
 
+  async authority(signal?: AbortSignal): Promise<unknown> {
+    const res = await callRoute(this.transport, 'identity', 'authority', {
+      cache: 'no-store',
+      ...(signal === undefined ? {} : { signal }),
+    })
+    return res.json()
+  }
+
   async principals(): Promise<readonly PrincipalSummary[]> {
     const res = await callRoute(this.transport, 'identity', 'principals', {})
     const value: unknown = await res.json()
@@ -159,7 +167,7 @@ export class IdentityRoutes implements RouteMethods<'identity'> {
     route: 'secret' | 'writeSecret' | 'deleteSecret',
     request: Omit<
       Parameters<typeof callRoute<'identity', 'secret'>>[3],
-      'params'
+      'params' | 'rawBody'
     >,
   ): Promise<SecretPresence> {
     if (

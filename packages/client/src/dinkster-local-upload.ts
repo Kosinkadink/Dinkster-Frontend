@@ -1,5 +1,6 @@
 import { createSignal, type ReadonlySignal } from '@dinkster/core'
 import type { FetchLike } from './connection-contract.js'
+import { localUploadApi } from './routes/index.js'
 
 const SMALL_UPLOAD_BYPASS_BYTES = 1024 * 1024
 
@@ -170,16 +171,9 @@ export class LocalUploadCapabilityController {
         // This request must bypass every engine/frontend proxy and credential wrapper.
         let proofResponse: Response
         try {
-          proofResponse = await fetch(`http://127.0.0.1:${challenge.port}/prove`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ challenge: challenge.challenge }),
-            credentials: 'omit',
-            redirect: 'error',
-            cache: 'no-store',
-            mode: 'cors',
-            signal,
-          })
+          proofResponse = await localUploadApi(
+            challenge.port,
+          ).localUploadProof.prove(challenge.challenge, signal)
         } catch (error) {
           if (!lifetime.aborted && !principal.aborted) this.refused = true
           throw error
