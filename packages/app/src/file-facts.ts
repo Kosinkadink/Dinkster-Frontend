@@ -5,14 +5,13 @@ import {
 } from "@dinkster/core";
 import { requestWithDeadline } from "@dinkster/client";
 import {
-  invalidateStoreKeys,
   retainedPageValue,
-  versionedPageRead,
   type PageReadKey,
 } from "@dinkster/ui";
 import {
+  dataChanged,
+  dataRead,
   dataStoreOwner,
-  parseStoreDomain,
   storeKey,
   type StoreTarget,
 } from "./data-invalidation.js";
@@ -106,8 +105,8 @@ export class FileFacts {
     if (previous === undefined || !previous.reading) {
       previous?.controller.abort();
       this.entries.delete(digest);
-      const identity = this.keyFor(digest);
-      invalidateStoreKeys(identity.owner, (key) => key === identity.key, {
+      dataChanged(this.storeOwner, ["file-facts"], {
+        params: [digest],
         notify: false,
       });
     }
@@ -119,7 +118,6 @@ export class FileFacts {
     const previous = this.entries.get(digest);
     if (previous !== undefined) return previous.completion;
     const controller = new AbortController();
-    const identity = this.keyFor(digest);
     // Publish the entry before the transport can complete or another consumer asks.
     const entry: Entry = {
       controller,
@@ -128,9 +126,10 @@ export class FileFacts {
       hasFacts: false,
       completion: Promise.resolve().then(async () => {
         try {
-          await versionedPageRead<FactsAnswer>(
-            identity.owner,
-            identity.key,
+          await dataRead<FactsAnswer>(
+            this.storeOwner,
+            "file-facts",
+            [digest],
             async () => {
               const payload = await requestWithDeadline(
                 (signal) => this.fetchMetadata(digest, signal),
@@ -199,16 +198,14 @@ export class FileFacts {
               )
                 throw new Error("The engine returned invalid file facts.");
               return {
-                kind: "fresh",
-                value: {
-                  status: "available",
-                  facts: Object.freeze(facts),
-                  ...(typeof source["factsError"] === "string"
-                    ? { reason: source["factsError"] }
-                    : {}),
-                },
+                status: "available",
+                facts: Object.freeze(facts),
+                ...(typeof source["factsError"] === "string"
+                  ? { reason: source["factsError"] }
+                  : {}),
               };
             },
+            { versioned: true, live: false },
           )();
           if (this.entries.get(digest) !== entry || controller.signal.aborted)
             return;
@@ -345,9 +342,9 @@ export class FileFacts {
     this.availabilityRead = undefined;
     for (const entry of this.entries.values()) entry.controller.abort();
     this.entries.clear();
-    invalidateStoreKeys(
+    dataChanged(
       this.storeOwner,
-      (key) => parseStoreDomain(key) === "file-facts",
+      ["file-facts"],
       { dropValues: !retainDisplay, notify: false },
     );
     this.generation.update((value) => value + 1);
