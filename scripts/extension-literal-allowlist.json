@@ -1,21 +1,13 @@
 {
   "ceilings": {
     "nodeIdLiteral": 0,
-    "widgetTypeComparison": 7
+    "widgetTypeComparison": 6
   },
   "slack": {
     "nodeIdLiteral": 0,
     "widgetTypeComparison": 0
   },
   "sites": [
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/app/src/app-state.ts",
-      "line": 8495,
-      "column": 15,
-      "symbol": "widgetType:BOOLEAN",
-      "issue": 122
-    },
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/app-view-rows.ts",

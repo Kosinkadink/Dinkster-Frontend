@@ -2066,4 +2066,5 @@ describe('native open-time replacement', () => {
     if (published) expect(app.undoAdjustments(tab.id)).toBe(true)
     if (completion === 'replaced') expect(app.activeTab()!.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
   })
+
 })
