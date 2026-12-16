@@ -1,6 +1,5 @@
 import {
   credentialFetch,
-  mintDelegation,
   type CollabCredentials,
   type Delegation,
   type MintDelegation,
@@ -1056,15 +1055,6 @@ export interface PrincipalSummary {
   readonly categories: Readonly<Record<string, boolean>>;
   readonly scopes?: readonly string[];
   readonly self?: boolean;
-}
-
-export class PrincipalsError extends Error {
-  constructor(
-    readonly status: number,
-    readonly serverError?: string,
-  ) {
-    super(serverError ?? `principals request failed: ${status}`);
-  }
 }
 
 export function decodePermissionCategories(
@@ -3506,4 +3496,3 @@ export interface HistoryPage {
 }
 
 export { uuidv4 } from "@dinkster/core";
-

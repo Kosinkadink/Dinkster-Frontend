@@ -3647,8 +3647,8 @@ export function CanvasHost(props: {
       if (backend === undefined || isReadOnlyTab(tab)) return;
       const principal = backend.connection.principalGeneration.get();
       for (const name of names) {
-        void backend.connection
-          .fetchSecretPresence(name, abort.signal)
+        void backend.connection.api.identity
+          .secret(name, abort.signal)
           .then((presence) => {
             if (
               !abort.signal.aborted &&
@@ -19383,7 +19383,7 @@ export function CanvasHost(props: {
                 )
               )
                 throw new Error("Secret context changed");
-              return target.backend.connection.fetchSecretPresence(name);
+              return target.backend.connection.api.identity.secret(name);
             }}
             onRemove={async (name) => {
               if (
@@ -19394,7 +19394,7 @@ export function CanvasHost(props: {
                 )
               )
                 throw new Error("Secret context changed");
-              await target.backend.connection.removeSecret(name);
+              await target.backend.connection.api.identity.deleteSecret(name);
             }}
             onUse={async (name) => {
               if (
@@ -19406,7 +19406,7 @@ export function CanvasHost(props: {
               )
                 throw new Error("Secret context changed");
               if (
-                !(await target.backend.connection.fetchSecretPresence(name)).set
+                !(await target.backend.connection.api.identity.secret(name)).set
               )
                 throw new Error("Secret is not set");
               await target.chooseName(name);
@@ -19420,7 +19420,7 @@ export function CanvasHost(props: {
                 )
               )
                 throw new Error("Secret context changed");
-              await target.backend.connection.saveSecret(name, value, scope);
+              await target.backend.connection.api.identity.writeSecret(name, value, scope);
               await target.chooseName(name);
               if (
                 name === target.name &&

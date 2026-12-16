@@ -358,7 +358,7 @@ export function SettingsDialog(props: {
     readonly packs: () => readonly { readonly id: string; readonly displayName: string }[]
   } | undefined
   readonly machines?: {
-    readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust' | 'principalGeneration'>
+    readonly connection: Pick<DinksterConnection, 'principalGeneration'> & { readonly api: { readonly identity: Pick<DinksterConnection['api']['identity'], 'machines' | 'trustMachine' | 'stopMachineTrust'> } }
     readonly onTrusted: (machine: string) => void
   } | undefined
 }) {

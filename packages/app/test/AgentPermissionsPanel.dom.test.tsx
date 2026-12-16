@@ -3,7 +3,7 @@
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { asConnectionId, createSignal, registerCatalog, setLocale } from '@dinkster/core'
-import { DinksterConnection, PrincipalsError, RequestFailure, type Delegation, type PrincipalSummary } from '@dinkster/client'
+import { DinksterConnection, RequestFailure, type Delegation, type PrincipalSummary } from '@dinkster/client'
 import { AgentPermissionsPanel } from '../src/AgentPermissionsPanel.js'
 
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() }
@@ -24,7 +24,17 @@ function mount(fetchPrincipals: () => Promise<readonly PrincipalSummary[]>, upda
   }
   const root = document.createElement('div')
   document.body.append(root)
-  const unmount = render(() => <AgentPermissionsPanel connection={connection} backendLabel="Local" />, root)
+  const client = {
+    principalGeneration: connection.principalGeneration,
+    api: { identity: {
+      principals: connection.fetchPrincipals,
+      permissions: connection.updatePrincipalPermissions,
+      createDelegation: connection.mintDelegation,
+      delegations: connection.fetchDelegations,
+      revokeDelegation: connection.revokeDelegation,
+    } },
+  }
+  const unmount = render(() => <AgentPermissionsPanel connection={client} backendLabel="Local" />, root)
   return { connection, root, unmount }
 }
 
@@ -140,7 +150,7 @@ describe('AgentPermissionsPanel', () => {
       await flush()
       expect(root.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('false')
       for (const status of [401, 403, 503]) {
-        connection.fetchPrincipals.mockRejectedValueOnce(new PrincipalsError(status))
+        connection.fetchPrincipals.mockRejectedValueOnce(new RequestFailure('GET', '/api/principals', status))
         connection.principalGeneration.set(status)
         await flush()
         await vi.waitFor(() => expect(root.textContent).toContain(status === 503

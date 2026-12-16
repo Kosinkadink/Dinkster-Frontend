@@ -558,7 +558,7 @@ describe('SettingsDialog search', () => {
       }
       throw new Error(`Unexpected route: ${url}`)
     } })
-    await connection.accountStatus()
+    await connection.api.identity.account()
     const settings = isolatedSettings()
     const root = document.createElement('div'); document.body.append(root)
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()}
@@ -589,7 +589,7 @@ describe('SettingsDialog search', () => {
     const old = state
     state = { ...state, settings: { ...state.settings, readFoldersWhileRunning: true }, revision: 'other', changesAllowed: false }
     principal = 'other'
-    await connection.accountStatus()
+    await connection.api.identity.account()
     await vi.waitFor(() => expect(root.querySelector('output#library-storage-reading')?.textContent).toBe('On'))
     expect(readingSwitch()).toBeNull()
     finish(response(old))

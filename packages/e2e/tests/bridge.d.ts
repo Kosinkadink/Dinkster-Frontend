@@ -787,9 +787,9 @@ interface DinksterTestBridge {
           | "fetchModelSettings"
           | "retryMount"
           | "principalGeneration"
+          | "api"
         > & {
           status: { get(): string };
-          accountStatus(): Promise<unknown>;
           ingest(
             event: Readonly<Record<string, unknown>> & { type: string },
           ): void;

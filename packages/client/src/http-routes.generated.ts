@@ -2,6 +2,28 @@
 // do not edit. Every route here needs a method on its area's client.
 
 export const ENGINE_ROUTES = {
+  identity: {
+    account: { method: 'GET', path: '/api/account' },
+    accountProjects: { method: 'GET', path: '/api/account/projects' },
+    accountSignInCode: { method: 'POST', path: '/api/account/sign-in/code' },
+    cancelAccountSignIn: { method: 'DELETE', path: '/api/account/sign-in' },
+    createDelegation: { method: 'POST', path: '/api/auth/delegations' },
+    delegations: { method: 'GET', path: '/api/auth/delegations' },
+    deleteSecret: { method: 'DELETE', path: '/api/secrets/{name}' },
+    linkAccountProject: { method: 'PUT', path: '/api/account/projects/{project}' },
+    machines: { method: 'GET', path: '/api/machines' },
+    permissions: { method: 'PUT', path: '/api/principals/{principalId}/permissions' },
+    principals: { method: 'GET', path: '/api/principals' },
+    revokeDelegation: { method: 'DELETE', path: '/api/auth/delegations/{delegationId}' },
+    secret: { method: 'GET', path: '/api/secrets/{name}' },
+    secretNames: { method: 'GET', path: '/api/secrets' },
+    signOutAccount: { method: 'POST', path: '/api/account/sign-out' },
+    startAccountSignIn: { method: 'POST', path: '/api/account/sign-in' },
+    stopMachineTrust: { method: 'POST', path: '/api/machines/{name}/stop-trust' },
+    trustMachine: { method: 'PUT', path: '/api/machines/{name}/trust' },
+    writeSecret: { method: 'PUT', path: '/api/secrets/{name}' },
+    wsTicket: { method: 'POST', path: '/api/auth/ws-ticket' },
+  },
   memory: {
     resetPeak: { method: 'POST', path: '/memory/reset-peak' },
     status: { method: 'GET', path: '/memory/status' },

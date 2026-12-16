@@ -23,8 +23,6 @@ import {
 type Entity =
   | "fetchLibraryStorage"
   | "fetchModelProvider"
-  | "fetchPrincipals"
-  | "fetchDelegations"
   | "fetchModelLicenseSettings";
 
 export interface ProvisionalNodesEntry {
@@ -41,8 +39,6 @@ export function engineRead<K extends Entity>(
   const domains = {
     fetchLibraryStorage: "library-storage",
     fetchModelProvider: "model-provider",
-    fetchPrincipals: "principals",
-    fetchDelegations: "delegations",
     fetchModelLicenseSettings: "model-licenses",
   } as const;
   return dataRead<Awaited<ReturnType<DinksterConnection[K]>>>(

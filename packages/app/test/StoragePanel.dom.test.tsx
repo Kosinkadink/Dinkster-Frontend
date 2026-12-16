@@ -571,12 +571,12 @@ it('loads the current account folders when an account switch supersedes the star
       throw new Error(`Unexpected request: ${path}`)
     },
   })
-  await connection.accountStatus()
+  await connection.api.identity.account()
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   await reading
   principalRevision = 'another-account'
-  await connection.accountStatus()
+  await connection.api.identity.account()
   release(json({ mounts: [{ id: 'obsolete', mode: 'read', state: 'ready' }], mountChangesAllowed: true }))
   await vi.waitFor(() => expect(root.querySelector('[data-mount-id="current"]')).not.toBeNull())
   expect(root.querySelector('[data-mount-id="obsolete"]')).toBeNull()

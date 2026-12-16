@@ -1,0 +1,406 @@
+import type { Delegation, MintDelegation } from '../credentials.js'
+import {
+  decodeAccountStatus,
+  decodeLibraryProject,
+  decodeMachine,
+  decodePermissionCategories,
+  decodePrincipalSummary,
+  record,
+  requiredAndOptionalKeys,
+  type AccountProjectChoices,
+  type AccountStatus,
+  type LibraryProject,
+  type MachineInfo,
+  type PrincipalSummary,
+  type SecretPresence,
+  type SecretScope,
+} from '../dinkster-wire.js'
+import {
+  callRoute,
+  type RouteMethods,
+  type RouteTransport,
+} from '../http-endpoint.js'
+
+/** Account and secret authority belongs to this engine and its current principal. */
+export class IdentityRoutes implements RouteMethods<'identity'> {
+  private accountGeneration = 0
+
+  constructor(
+    private readonly transport: RouteTransport,
+    private readonly onAccountStatus: (
+      status: AccountStatus,
+    ) => void = () => {},
+    private readonly onSecretChanged: () => void = () => {},
+  ) {}
+
+  async wsTicket(
+    onResponse?: (response: Response) => Promise<void>,
+  ): Promise<{ ticket: string }> {
+    const res = await callRoute(this.transport, 'identity', 'wsTicket', {
+      ...(onResponse === undefined ? {} : { onResponse }),
+    })
+    const body: unknown = await res.json()
+    if (!record(body) || typeof body['ticket'] !== 'string')
+      throw new Error('WebSocket authentication returned no ticket')
+    return { ticket: body['ticket'] }
+  }
+
+  async principals(): Promise<readonly PrincipalSummary[]> {
+    const res = await callRoute(this.transport, 'identity', 'principals', {})
+    const value: unknown = await res.json()
+    return Array.isArray(value)
+      ? value
+          .map(decodePrincipalSummary)
+          .filter((p): p is PrincipalSummary => p !== undefined)
+      : []
+  }
+
+  async permissions(
+    principalId: string,
+    changes: Readonly<Record<string, boolean>>,
+  ): Promise<Readonly<Record<string, boolean>>> {
+    const res = await callRoute(this.transport, 'identity', 'permissions', {
+      params: { principalId },
+      body: changes,
+    })
+    return decodePermissionCategories(await res.json())
+  }
+
+  async delegations(): Promise<readonly Delegation[]> {
+    const res = await callRoute(this.transport, 'identity', 'delegations', {})
+    return res.json()
+  }
+
+  async createDelegation(
+    options: MintDelegation,
+  ): Promise<{ token: string; id: string; expiresAt?: number }> {
+    const res = await callRoute(
+      this.transport,
+      'identity',
+      'createDelegation',
+      { body: options, errorDetail: false },
+    )
+    return res.json()
+  }
+
+  async revokeDelegation(delegationId: string): Promise<void> {
+    await callRoute(this.transport, 'identity', 'revokeDelegation', {
+      params: { delegationId },
+    })
+  }
+
+  async secretNames(): Promise<{
+    names: readonly string[]
+    canManageDeployment: boolean
+  }> {
+    try {
+      const res = await callRoute(this.transport, 'identity', 'secretNames', {
+        cache: 'no-store',
+        redirect: 'error',
+        errorDetail: false,
+      })
+      const raw: unknown = await res.json()
+      if (
+        !record(raw) ||
+        !requiredAndOptionalKeys(raw, ['names', 'canManageDeployment'], []) ||
+        typeof raw['canManageDeployment'] !== 'boolean' ||
+        !Array.isArray(raw['names']) ||
+        !raw['names'].every(
+          (name: unknown) =>
+            typeof name === 'string' &&
+            name.length <= 128 &&
+            /^[A-Za-z_]/.test(name) &&
+            !/[^A-Za-z0-9_.-]/.test(name),
+        )
+      )
+        throw new Error()
+      return {
+        names: raw['names'] as string[],
+        canManageDeployment: raw['canManageDeployment'],
+      }
+    } catch {
+      throw new Error('Cannot access secret. Try again')
+    }
+  }
+
+  secret(name: string, signal?: AbortSignal): Promise<SecretPresence> {
+    return this.secretRequest(name, 'secret', {
+      ...(signal === undefined ? {} : { signal }),
+    })
+  }
+
+  async writeSecret(
+    name: string,
+    value: string | null,
+    scope: SecretScope = 'account',
+  ): Promise<SecretPresence> {
+    const presence = await this.secretRequest(name, 'writeSecret', {
+      body: { value, scope },
+    })
+    this.onSecretChanged()
+    return presence
+  }
+
+  async deleteSecret(
+    name: string,
+    scope: SecretScope = 'account',
+  ): Promise<SecretPresence> {
+    const presence = await this.secretRequest(name, 'deleteSecret', {
+      query: { scope },
+    })
+    this.onSecretChanged()
+    return presence
+  }
+
+  private async secretRequest(
+    name: string,
+    route: 'secret' | 'writeSecret' | 'deleteSecret',
+    request: Omit<
+      Parameters<typeof callRoute<'identity', 'secret'>>[3],
+      'params'
+    >,
+  ): Promise<SecretPresence> {
+    if (
+      name.length > 128 ||
+      !/^[A-Za-z_]/.test(name) ||
+      /[^A-Za-z0-9_.-]/.test(name)
+    )
+      throw new Error('Choose a secret name')
+    try {
+      request.signal?.throwIfAborted()
+      const res = await callRoute(this.transport, 'identity', route, {
+        ...request,
+        params: { name },
+        cache: 'no-store',
+        redirect: 'error',
+        errorDetail: false,
+      })
+      const raw: unknown = await res.json()
+      request.signal?.throwIfAborted()
+      if (
+        !record(raw) ||
+        !requiredAndOptionalKeys(
+          raw,
+          ['name', 'set', 'source', 'fallback'],
+          ['canManageDeployment'],
+        ) ||
+        (raw['canManageDeployment'] !== undefined &&
+          typeof raw['canManageDeployment'] !== 'boolean') ||
+        raw['name'] !== name ||
+        typeof raw['set'] !== 'boolean' ||
+        typeof raw['fallback'] !== 'boolean' ||
+        (raw['source'] !== null &&
+          raw['source'] !== 'account' &&
+          raw['source'] !== 'deployment') ||
+        raw['set'] !== (raw['source'] !== null) ||
+        (raw['fallback'] && raw['source'] !== 'account')
+      )
+        throw new Error()
+      return {
+        name,
+        set: raw['set'],
+        source: raw['source'],
+        fallback: raw['fallback'],
+        canManageDeployment: raw['canManageDeployment'] === true,
+      }
+    } catch {
+      // A remote error or transport exception must never reflect a submitted value.
+      throw new Error('Cannot access secret. Try again')
+    }
+  }
+
+  async machines(): Promise<readonly MachineInfo[]> {
+    const res = await callRoute(this.transport, 'identity', 'machines', {
+      cache: 'no-store',
+    })
+    const raw: unknown = await res.json()
+    const machines =
+      record(raw) && Array.isArray(raw['machines'])
+        ? raw['machines'].map(decodeMachine)
+        : undefined
+    if (machines === undefined || machines.some((m) => m === undefined))
+      throw new Error('Malformed machine catalog')
+    return machines as MachineInfo[]
+  }
+
+  async trustMachine(
+    name: string,
+    machineId: string,
+    trusted: boolean,
+  ): Promise<MachineInfo> {
+    const res = await callRoute(this.transport, 'identity', 'trustMachine', {
+      params: { name },
+      body: { machineId, trusted },
+    })
+    const machine = decodeMachine(await res.json())
+    if (machine === undefined) throw new Error('Malformed machine trust')
+    return machine
+  }
+
+  async stopMachineTrust(
+    name: string,
+    machineId: string,
+  ): Promise<MachineInfo> {
+    const res = await callRoute(
+      this.transport,
+      'identity',
+      'stopMachineTrust',
+      { params: { name }, body: { machineId } },
+    )
+    const machine = decodeMachine(await res.json())
+    if (machine === undefined) throw new Error('Malformed machine trust')
+    return machine
+  }
+
+  private acceptAccount(payload: unknown, generation: number): AccountStatus {
+    if (generation !== this.accountGeneration)
+      throw new DOMException('Account request superseded', 'AbortError')
+    const status = decodeAccountStatus(payload)
+    this.onAccountStatus(status)
+    return status
+  }
+
+  async account(signal?: AbortSignal): Promise<AccountStatus> {
+    const generation = ++this.accountGeneration
+    const res = await callRoute(this.transport, 'identity', 'account', {
+      cache: 'no-store',
+      ...(signal === undefined ? {} : { signal }),
+    })
+    return this.acceptAccount(await res.json(), generation)
+  }
+
+  async startAccountSignIn(
+    signal?: AbortSignal,
+  ): Promise<AccountStatus & { readonly authorizationUrl: string }> {
+    const generation = ++this.accountGeneration
+    const res = await callRoute(
+      this.transport,
+      'identity',
+      'startAccountSignIn',
+      {
+        body: {},
+        cache: 'no-store',
+        ...(signal === undefined ? {} : { signal }),
+      },
+    )
+    const payload: unknown = await res.json()
+    if (
+      !record(payload) ||
+      typeof payload['authorizationUrl'] !== 'string' ||
+      !/^https?:\/\//.test(payload['authorizationUrl'])
+    )
+      throw new Error('Malformed account sign-in')
+    return {
+      ...this.acceptAccount(payload, generation),
+      authorizationUrl: payload['authorizationUrl'],
+    }
+  }
+
+  async cancelAccountSignIn(signal?: AbortSignal): Promise<AccountStatus> {
+    const generation = ++this.accountGeneration
+    const res = await callRoute(
+      this.transport,
+      'identity',
+      'cancelAccountSignIn',
+      { cache: 'no-store', ...(signal === undefined ? {} : { signal }) },
+    )
+    return this.acceptAccount(await res.json(), generation)
+  }
+
+  async accountSignInCode(signal?: AbortSignal): Promise<string> {
+    const res = await callRoute(
+      this.transport,
+      'identity',
+      'accountSignInCode',
+      {
+        body: {},
+        cache: 'no-store',
+        ...(signal === undefined ? {} : { signal }),
+      },
+    )
+    const payload: unknown = await res.json()
+    if (
+      !record(payload) ||
+      typeof payload['code'] !== 'string' ||
+      !/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(payload['code'])
+    )
+      throw new Error('Malformed account sign-in code')
+    return payload['code']
+  }
+
+  async signOutAccount(signal?: AbortSignal): Promise<AccountStatus> {
+    const generation = ++this.accountGeneration
+    const res = await callRoute(this.transport, 'identity', 'signOutAccount', {
+      body: {},
+      cache: 'no-store',
+      ...(signal === undefined ? {} : { signal }),
+    })
+    return this.acceptAccount(await res.json(), generation)
+  }
+
+  async accountProjects(signal?: AbortSignal): Promise<AccountProjectChoices> {
+    const res = await callRoute(this.transport, 'identity', 'accountProjects', {
+      cache: 'no-store',
+      ...(signal === undefined ? {} : { signal }),
+    })
+    const raw: unknown = await res.json()
+    const invalid = () => new Error('Malformed account project choices')
+    if (
+      !record(raw) ||
+      typeof raw['issuer'] !== 'string' ||
+      !/^https?:\/\/[^\s]+$/.test(raw['issuer']) ||
+      !Array.isArray(raw['projects'])
+    )
+      throw invalid()
+    const projects = raw['projects'].map((row: unknown) => {
+      if (
+        !record(row) ||
+        typeof row['id'] !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+          row['id'],
+        ) ||
+        !(
+          row['displayName'] === null ||
+          (typeof row['displayName'] === 'string' &&
+            row['displayName'].trim().length > 0)
+        )
+      )
+        throw invalid()
+      return { id: row['id'], displayName: row['displayName'] }
+    })
+    return { issuer: raw['issuer'], projects }
+  }
+
+  async linkAccountProject(
+    id: string,
+    accountProject: string | null,
+    revision: number,
+    signal?: AbortSignal,
+  ): Promise<LibraryProject> {
+    const res = await callRoute(
+      this.transport,
+      'identity',
+      'linkAccountProject',
+      {
+        params: { project: id },
+        body: { revision, accountProject },
+        cache: 'no-store',
+        ...(signal === undefined ? {} : { signal }),
+      },
+    )
+    const payload: unknown = await res.json()
+    const project = decodeLibraryProject(
+      record(payload) ? payload['project'] : undefined,
+    )
+    if (project.id !== id) throw new Error('Library returned another project')
+    if (project.deleted) throw new Error('Project is unavailable')
+    if (
+      project.accountProject === undefined ||
+      (accountProject === null
+        ? project.accountProject !== null
+        : project.accountProject?.id !== accountProject)
+    )
+      throw new Error('Library returned another account link')
+    return project
+  }
+}

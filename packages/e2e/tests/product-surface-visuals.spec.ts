@@ -3905,7 +3905,8 @@ test("Projects page preserves names, rename drafts and per-project actions", asy
       principalGeneration:
         window.__dinksterTest!.app.backends.get()[0]!.connection
           .principalGeneration,
-      accountStatus: async () => ({
+      api: { identity: {
+      account: async () => ({
         available: true,
         signedIn: true,
         signIn: "idle",
@@ -3914,6 +3915,7 @@ test("Projects page preserves names, rename drafts and per-project actions", asy
         issuer: "https://identity.example.test",
         projects: [],
       }),
+      } },
       getProject: async (id: string) => records.get(id)!,
     };
     const installation = { root: "/studio", engine: "main", name: "Studio" };

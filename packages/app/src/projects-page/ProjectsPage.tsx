@@ -335,7 +335,7 @@ export function processSource(
     }),
     readRevision: connection.principalGeneration,
     async unsavedWorkflows(projects) {
-      const person = (await connection.fetchPrincipals()).find(
+      const person = (await connection.api.identity.principals()).find(
         (principal) => principal.self,
       );
       if (!person) return new Map();
