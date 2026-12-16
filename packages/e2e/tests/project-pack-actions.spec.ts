@@ -3,10 +3,11 @@ import catalog from '../../core/fixtures/dinkster-nodes-comfy.json' with { type:
 import { expect, nativeTest as test, openRailPanel } from './fixtures.js'
 
 for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import-all-unknown', 'browser-import'] as const) {
-  for (const scope of entry === 'browser-import' ? ['read-only'] as const
-    : entry.endsWith('unknown') ? ['every-project'] as const
-    : entry === 'import' ? ['every-project', 'only-project', 'closed-workflow'] as const : ['every-project', 'only-project'] as const) {
+  for (const scope of entry.endsWith('unknown') ? ['every-project'] as const
+    : entry === 'import' || entry === 'browser-import' ? ['every-project', 'only-project', 'closed-workflow'] as const
+    : ['every-project', 'only-project'] as const) {
     test(scope === 'closed-workflow' ? 'closing the last workflow discards its pending pack installation'
+      + (entry === 'browser-import' ? ' in a browser' : '')
       : `${entry} pack action retains ${scope} consent and enables only the current project`, async ({ page }, info) => {
       let activated = false
       let extras: string[] = []
@@ -124,33 +125,31 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
             links: {}, nets: {}, reroutes: {}, nextOrdinal: all ? 3 : 1 } }, view: { graphs: {} },
           }, 'Saved import')
         }, { all })
-        if (entry === 'browser-import') {
-          const initial = page.getByTestId('project-needs')
-          await expect(initial).toBeVisible()
-          await initial.getByRole('button', { name: 'Close', exact: true }).click()
-        }
+        await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer?.getScene().nodes.some((node) => node.id === 'n0'))).toBe(true)
         await openRailPanel(page, 'Problems')
         const report = page.getByTestId('problems-panel').locator('[data-group="packs"]')
         await expect(report).toContainText('image-tools')
         await expect(report).not.toContainText('g0/n0')
-        if (entry !== 'browser-import') {
-          await expect(report.getByRole('button', { name: 'Install all', exact: true })).toHaveCount(all ? 1 : 0)
-          await report.locator('summary').click()
-          await expect(report.locator('details')).not.toHaveAttribute('open')
-          await expect(report.getByRole('button', { name: 'Install all', exact: true })).toHaveCount(0)
-          for (const width of [400, 300]) {
-            await page.evaluate((width) => window.__dinksterTest!.app.shell.rightWidth.set(width), width)
-            await expect(page.locator('aside.rail')).toHaveCSS('width', `${width}px`)
-            await page.getByTestId('problems-panel').screenshot({ path: info.outputPath(`folded-panel-${width}.png`) })
-          }
-          await report.locator('summary').click()
-          await expect(report.locator('details')).toHaveAttribute('open')
+        if (!all) {
+          await expect(page.getByTestId('dock-zone-right').locator('[role="tab"][data-tab-id="problems"]')
+            .getByTestId('panel-indicator').locator('[aria-hidden="true"]')).toHaveText('1')
+          await expect(page.getByTestId('status-problems')).toHaveText('1 problem')
         }
-        await page.screenshot({ path: info.outputPath('before-project-review.png') })
-        await report.getByRole('button', { name: entry === 'browser-import' ? 'Review this pack' : all ? 'Install all' : 'Install', exact: true }).click()
+        await expect(report.getByRole('button', { name: 'Install all', exact: true })).toHaveCount(all ? 1 : 0)
+        await report.locator('summary').click()
+        await expect(report.locator('details')).not.toHaveAttribute('open')
+        await expect(report.getByRole('button', { name: 'Install all', exact: true })).toHaveCount(0)
+        for (const width of [400, 300]) {
+          await page.evaluate((width) => window.__dinksterTest!.app.shell.rightWidth.set(width), width)
+          await expect(page.locator('aside.rail')).toHaveCSS('width', `${width}px`)
+          await page.getByTestId('problems-panel').screenshot({ path: info.outputPath(`folded-panel-${width}.png`) })
+        }
+        await report.locator('summary').click()
+        await expect(report.locator('details')).toHaveAttribute('open')
+        await page.screenshot({ path: info.outputPath('before-project-review.png'), animations: 'disabled' })
+        await report.getByRole('button', { name: all ? 'Install all' : 'Install', exact: true }).click()
       }
-      const needs = entry === 'browser-import' ? page.getByTestId('project-needs')
-        : page.getByTestId('problems-panel').locator('[data-group="packs"]')
+      const needs = page.getByTestId('problems-panel').locator('[data-group="packs"]')
       await expect(needs).toBeVisible()
       if (scope === 'closed-workflow') {
         await expect.poll(() => preparations).toBe(1)
@@ -169,15 +168,6 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
       }
       await expect(page.getByTestId('problems-panel')).not.toContainText('The action could not be completed.')
       expect(applications).toBe(0)
-      if (entry === 'browser-import') {
-        expect(preparations).toBe(0)
-        await expect(needs.getByRole('combobox')).toHaveCount(0)
-        await expect(needs.getByRole('button', { name: 'Review installation', exact: true })).toBeEnabled()
-        await needs.getByRole('button', { name: 'Close', exact: true }).click()
-        await expect(page.getByTestId('problems-panel')).not.toContainText('The action could not be completed.')
-        await page.screenshot({ path: info.outputPath('problems-after-review-all.png') })
-        return
-      }
       if (entry === 'search') await needs.getByRole('button', { name: 'Install', exact: true }).click()
       await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.registry.get()?.schemas.has('image.catalog') === false)).toBe(true)
       await expect(needs.getByRole('combobox')).toHaveCount(0)

@@ -246,7 +246,7 @@ import {
 } from "./projects.js";
 import {
   desktopBridge,
-  isNativeProjectBackend,
+  isProjectBackend,
   type DesktopPanelPlacement,
   type DesktopWindowContext,
   type DesktopWindowLayout,
@@ -1039,7 +1039,7 @@ export function App(props: {
     if (
       review?.requested !== undefined &&
       review.changes.length > 0 &&
-      isNativeProjectBackend(review.backend.baseUrl, review.project.id)
+      isProjectBackend(review.backend.baseUrl, review.project.id)
     ) {
       setPanelOpen(app.panels, app.dock, "problems", "right", true);
     }
@@ -3535,8 +3535,16 @@ export function App(props: {
   // runs once per change and readers rerun only when the badge itself changes.
   const problemsIndicator = createMemo(
     (): PanelIndicator | undefined => {
+      const review = projectNeedsReview();
+      const projectPacks =
+        review !== undefined &&
+        isProjectBackend(review.backend.baseUrl, review.project.id)
+          ? review.changes
+          : [];
       const list = problemDiagnostics().filter(
-        (diagnostic) => diagnostic.severity !== "info",
+        (diagnostic) =>
+          diagnostic.severity !== "info" &&
+          !(diagnostic.code === "project.needs" && projectPacks.length > 0),
       );
       const tab = activeTab();
       const lines =
@@ -3551,11 +3559,12 @@ export function App(props: {
               (group) =>
                 group.members?.flatMap((member) => member.lines) ?? group.lines,
             );
-      const missingPackCount = new Set(
-        importedNodes()
+      const missingPackCount = new Set([
+        ...importedNodes()
           .filter((node) => node.status === "installable")
           .map((node) => node.pack),
-      ).size;
+        ...projectPacks.map((change) => change.pack),
+      ]).size;
       if (lines.length === 0 && missingPackCount === 0) return undefined;
       const severity = lines.some((line) => line.kind === "error")
         ? "error"
@@ -6419,10 +6428,7 @@ export function App(props: {
                 <Show
                   when={
                     review.changes.length === 0 ||
-                    !isNativeProjectBackend(
-                      review.backend.baseUrl,
-                      review.project.id,
-                    )
+                    !isProjectBackend(review.backend.baseUrl, review.project.id)
                   }
                 >
                   <ProjectNeedsPrompt app={app} review={review} />
