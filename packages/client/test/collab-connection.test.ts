@@ -9,7 +9,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { asGraphDefId, asLineageId, asNodeId, connectSharedSession, coreCommandRegistry,
   type CollabClientOp, type CollabConnectionEvent, type WorkflowDocument } from '@dinkster/core'
-import { CollabHttpConnection, closeCollabSession, createCollabSession, getCollabSession, listCollabSessions, type CollabHttpConnectionConfig, type WebSocketLike } from '../src/index.js'
+import { CollabHttpConnection, CollabRoutes, closeCollabSession, createCollabSession, getCollabSession, listCollabSessions, type CollabHttpConnectionConfig, type FetchLike, type WebSocketLike } from '../src/index.js'
+
+const routes = (fetchFn: FetchLike): CollabRoutes => new CollabRoutes({ baseUrl: 'http://test:8765', fetchFn })
 
 const jsonResponse = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -378,9 +380,9 @@ describe('session management helpers', () => {
 
   it('createCollabSession throws with the server error string on refusal', async () => {
     await expect(
-      createCollabSession('http://test:8765', { scope: '', documentId: 'd', snapshot: {} }, async () =>
-        jsonResponse(400, { error: "'scope' is required (single-user: 'local')" }),
-      ),
+      createCollabSession(routes(async () =>
+        jsonResponse(400, { error: 'invalid-request', message: "'scope' is required (single-user: 'local')" }),
+      ), { scope: '', documentId: 'd', snapshot: {} }),
     ).rejects.toMatchObject({ status: 400, serverMessage: "'scope' is required (single-user: 'local')" })
   })
 
@@ -389,7 +391,7 @@ describe('session management helpers', () => {
       error: 'delegation-revoked', delegationId: 'delegation-789',
     }))
     const onDiagnostic = vi.fn()
-    await expect(listCollabSessions('http://test:8765', 'local', fetchFn, { onDiagnostic }))
+    await expect(listCollabSessions(routes(fetchFn), 'local', { onDiagnostic }))
       .rejects.toMatchObject({ status: 403, serverMessage: 'delegation-revoked' })
     expect(fetchFn).toHaveBeenCalledTimes(1)
     expect(onDiagnostic).toHaveBeenCalledWith(expect.objectContaining({
@@ -400,27 +402,27 @@ describe('session management helpers', () => {
 
   it('getCollabSession answers undefined for a gone session (404), throws on other failures', async () => {
     expect(
-      await getCollabSession('http://test:8765', 's1', async () =>
-        jsonResponse(404, { error: 'no such session' }),
-      ),
+      await getCollabSession(routes(async () =>
+        jsonResponse(404, { error: 'unknown-session', message: 'no such session' }),
+      ), 's1'),
     ).toBeUndefined()
     await expect(
-      getCollabSession('http://test:8765', 's1', async () => jsonResponse(500, { error: 'boom' })),
+      getCollabSession(routes(async () => jsonResponse(500, { error: 'boom' })), 's1'),
     ).rejects.toThrow(/500/)
   })
 
   it('closeCollabSession issues DELETE and tolerates an already-gone session', async () => {
     let init: RequestInit | undefined
-    await closeCollabSession('http://test:8765', 's1', async (_url, i) => {
+    await closeCollabSession(routes(async (_url, i) => {
       init = i
       return jsonResponse(200, { closed: true })
-    })
+    }), 's1')
     expect(init?.method).toBe('DELETE')
-    await closeCollabSession('http://test:8765', 's1', async () =>
-      jsonResponse(404, { error: 'no such session' }),
-    )
+    await closeCollabSession(routes(async () =>
+      jsonResponse(404, { error: 'unknown-session', message: 'no such session' }),
+    ), 's1')
     await expect(
-      closeCollabSession('http://test:8765', 's1', async () => jsonResponse(500, { error: 'x' })),
+      closeCollabSession(routes(async () => jsonResponse(500, { error: 'x' })), 's1'),
     ).rejects.toThrow(/500/)
   })
 })

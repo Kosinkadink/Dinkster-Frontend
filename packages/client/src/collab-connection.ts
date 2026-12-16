@@ -55,6 +55,7 @@ import type {
 import type { FetchLike } from './connection-contract.js'
 import { credentialFetch, type CollabCredentials } from './credentials.js'
 import { IdentityRoutes } from './routes/identity.js'
+import { CollabRoutes, type CollabCall } from './routes/collab.js'
 import { fetchRequest, RequestFailure, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
 import {
   ReconnectingSocket,
@@ -119,22 +120,31 @@ function notifyDiagnostic(callback: CollabSessionRequestOptions['onDiagnostic'],
   try { callback?.(diagnostic) } catch { /* Observers cannot affect transport control flow. */ }
 }
 
+/** Statuses session management decodes; other failures throw RequestFailure. */
+const MANAGEMENT_STATUSES = [401, 403, 404] as const
+
 async function managementRequest(
-  url: string, fetchFn: FetchLike, options: CollabSessionRequestOptions,
-  context: Pick<CollabDenial, 'sessionId' | 'operation'>, init?: RequestInit,
+  send: (call: CollabCall) => Promise<Response>,
+  options: CollabSessionRequestOptions,
+  context: Pick<CollabDenial, 'sessionId' | 'operation'>,
+  retryable: boolean,
 ): Promise<Response> {
   let suspended = false
   while (true) {
     options.signal?.throwIfAborted()
     let response: Response | undefined
     try {
-      response = await requestFetch(fetchFn)(url, { ...init, ...(options.signal !== undefined && { signal: options.signal }) })
+      response = await send({
+        expectedStatuses: MANAGEMENT_STATUSES,
+        ...(options.signal !== undefined && { signal: options.signal }),
+      })
     } catch (error) {
       // A failed create may already have committed; it has no idempotency key.
-      if (!suspended || init?.method === 'POST' || options.signal?.aborted) throw error
+      // While waiting for the user's session, a server error is retried too.
+      const refused = error instanceof RequestFailure && error.status !== undefined && error.status < 500
+      if (!suspended || !retryable || refused || options.signal?.aborted) throw error
     }
-    const retryServerError = suspended && init?.method !== 'POST' && response !== undefined && response.status >= 500
-    if (response !== undefined && !retryServerError) {
+    if (response !== undefined) {
       const authorization = await authorizationBody(response)
       if (authorization?.error !== 'user-session-required') {
         if (response.status === 401 || response.status === 403) {
@@ -159,101 +169,81 @@ async function managementRequest(
   }
 }
 
-/** POST /api/sessions/{sessionId}/actors -> bind actor identity to principal. */
+/** Bind an actor identity to the caller's principal. */
 export async function bindCollabSessionActor(
-  baseUrl: string,
+  routes: CollabRoutes,
   sessionId: string,
   actorId: string,
-  fetchFn: FetchLike = defaultFetch,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly mismatch: boolean; readonly failure: RequestFailure }> {
-  const response = await requestFetch(fetchFn)(
-    `${baseUrl}/api/sessions/${encodeURIComponent(sessionId)}/actors`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actorId }),
-    },
-  )
-  if (response.ok) return { ok: true }
-  const body = (await response.clone().json().catch(() => null)) as { error?: string } | null
-  return {
-    ok: false,
-    mismatch: response.status === 409 && body?.error === 'actor-principal-mismatch',
-    failure: await requestFailure(response),
+  try {
+    await routes.bindActor(sessionId, actorId)
+    return { ok: true }
+  } catch (error) {
+    if (!(error instanceof RequestFailure)) throw error
+    return {
+      ok: false,
+      mismatch: error.status === 409 && error.code === 'actor-principal-mismatch',
+      failure: error,
+    }
   }
 }
 
-/** POST /api/sessions -> 201 descriptor. snapshot = the document at revision 0. */
+/** Open a session; snapshot = the document at revision 0. */
 export async function createCollabSession(
-  baseUrl: string,
-  args: {
-    readonly scope: string
-    readonly documentId: string
-    readonly snapshot: unknown
-    readonly documentKind?: CollabDocumentKind
-    readonly title?: string
-  },
-  fetchFn: FetchLike = defaultFetch,
+  routes: CollabRoutes,
+  args: Parameters<CollabRoutes['createSession']>[0],
   options: CollabSessionRequestOptions = {},
 ): Promise<CollabSessionDescriptor> {
-  const res = await managementRequest(`${baseUrl}/api/sessions`, fetchFn, options, { operation: 'create-session' }, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(args),
-  })
+  const res = await managementRequest((call) => routes.createSession(args, call), options,
+    { operation: 'create-session' }, false)
   return (await jsonOrThrow(res)) as CollabSessionDescriptor
 }
 
 export async function renameCollabSession(
-  baseUrl: string,
+  routes: CollabRoutes,
   sessionId: string,
   title: string,
-  fetchFn: FetchLike = defaultFetch,
   options: CollabSessionRequestOptions = {},
 ): Promise<CollabSessionDescriptor> {
-  const res = await managementRequest(`${baseUrl}/api/sessions/${encodeURIComponent(sessionId)}/title`, fetchFn, options,
-    { operation: 'rename-session', sessionId }, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }),
-    })
+  const res = await managementRequest((call) => routes.renameSession(sessionId, title, call), options,
+    { operation: 'rename-session', sessionId }, true)
   return (await jsonOrThrow(res)) as CollabSessionDescriptor
 }
 
-/** GET /api/sessions?scope= -> one scope's descriptors. */
+/** One scope's session descriptors. */
 export async function listCollabSessions(
-  baseUrl: string,
+  routes: CollabRoutes,
   scope: string,
-  fetchFn: FetchLike = defaultFetch,
   options: CollabSessionRequestOptions = {},
 ): Promise<readonly CollabSessionDescriptor[]> {
-  const res = await managementRequest(`${baseUrl}/api/sessions?scope=${encodeURIComponent(scope)}`, fetchFn, options, { operation: 'list-sessions' })
+  const res = await managementRequest((call) => routes.listSessions(scope, call), options,
+    { operation: 'list-sessions' }, true)
   const body = (await jsonOrThrow(res)) as {
     sessions?: readonly CollabSessionDescriptor[]
   }
   return Array.isArray(body.sessions) ? body.sessions : []
 }
 
-/** GET /api/sessions/{id} -> descriptor; undefined when the session is gone (404). */
+/** A session's descriptor; undefined when the session is gone (404). */
 export async function getCollabSession(
-  baseUrl: string,
+  routes: CollabRoutes,
   sessionId: string,
-  fetchFn: FetchLike = defaultFetch,
   options: CollabSessionRequestOptions = {},
 ): Promise<CollabSessionDescriptor | undefined> {
-  const res = await managementRequest(`${baseUrl}/api/sessions/${encodeURIComponent(sessionId)}`, fetchFn, options, { operation: 'get-session', sessionId })
+  const res = await managementRequest((call) => routes.getSession(sessionId, call), options,
+    { operation: 'get-session', sessionId }, true)
   if (res.status === 404) return undefined
   return (await jsonOrThrow(res)) as CollabSessionDescriptor
 }
 
-/** DELETE /api/sessions/{id}: session_closed broadcast, sockets closed. */
+/** End a session for everyone: session_closed broadcast, sockets closed. */
 export async function closeCollabSession(
-  baseUrl: string,
+  routes: CollabRoutes,
   sessionId: string,
-  fetchFn: FetchLike = defaultFetch,
   options: CollabSessionRequestOptions = {},
 ): Promise<void> {
-  const res = await managementRequest(`${baseUrl}/api/sessions/${encodeURIComponent(sessionId)}`, fetchFn, options, { operation: 'close-session', sessionId }, {
-    method: 'DELETE',
-  })
+  const res = await managementRequest((call) => routes.closeSession(sessionId, call), options,
+    { operation: 'close-session', sessionId }, true)
   if (!res.ok && res.status !== 404) {
     throw await requestFailure(res)
   }
@@ -290,7 +280,10 @@ export class CollabHttpConnection implements CollabConnection {
   private readonly baseUrl: string
   private readonly actorId: string
   private readonly fetchFn: FetchLike
-  private readonly authenticatedFetch: FetchLike
+  /** Session routes; requests wait while the user's session is suspended. */
+  private readonly routes: CollabRoutes
+  /** The same routes without that wait, to probe whether the session returned. */
+  private readonly directRoutes: CollabRoutes
   private readonly onDiagnostic: CollabHttpConnectionConfig['onDiagnostic']
   private readonly socket: ReconnectingSocket
   private readonly scheduleFn: ScheduleFn
@@ -329,7 +322,7 @@ export class CollabHttpConnection implements CollabConnection {
     this.actorId = config.actorId
     this.onDiagnostic = config.onDiagnostic
     const fetchFn = requestFetch(credentialFetch(config, config.fetchFn ?? defaultFetch))
-    this.authenticatedFetch = fetchFn
+    this.directRoutes = new CollabRoutes({ baseUrl: config.baseUrl, fetchFn })
     this.fetchFn = async (url, init) => {
       while (true) {
         if (this.userSession !== undefined) await this.waitForUserSession()
@@ -341,11 +334,10 @@ export class CollabHttpConnection implements CollabConnection {
         this.suspendForUserSession(init?.method ?? 'GET')
       }
     }
+    this.routes = new CollabRoutes({ baseUrl: config.baseUrl, fetchFn: this.fetchFn })
     this.scheduleFn = config.scheduleFn ?? ((fn, ms) => setTimeout(fn, ms))
     this.cancelFn = config.cancelFn ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>))
-    const wsUrl =
-      config.wsUrl ??
-      `${config.baseUrl.replace(/^http/, 'ws')}/api/sessions/${encodeURIComponent(config.sessionId)}/events`
+    const wsUrl = config.wsUrl ?? this.routes.sessionEventsUrl(config.sessionId)
     this.socket = new ReconnectingSocket({
       url: wsUrl,
       ...((config.token !== undefined || config.actorKind === 'agent') && {
@@ -406,7 +398,7 @@ export class CollabHttpConnection implements CollabConnection {
   }
 
   async fetchSession(): Promise<CollabSessionDescriptor | undefined> {
-    const response = await this.fetchFn(this.op(''))
+    const response = await this.routes.getSession(this.sessionId, { expectedStatuses: [401, 403, 404] })
     await this.checkAuthorization(response, 'session')
     if (response.status === 404) return undefined
     return await jsonOrThrow(response) as CollabSessionDescriptor
@@ -442,7 +434,10 @@ export class CollabHttpConnection implements CollabConnection {
     const suspended = this.userSession
     if (suspended === undefined || this.closed || this.authorizationError !== undefined) return
     try {
-      const response = await this.authenticatedFetch(this.op(''), { signal: this.requests.signal })
+      const response = await this.directRoutes.getSession(this.sessionId, {
+        expectedStatuses: [401, 403, 404],
+        signal: this.requests.signal,
+      })
       if (this.closed || this.userSession !== suspended) return
       if (!await requiresUserSession(response)) {
         await this.checkAuthorization(response, 'session')
@@ -514,7 +509,7 @@ export class CollabHttpConnection implements CollabConnection {
       while (!this.closed && this.authorizationError === undefined && this.userSession === undefined && this.socket.status.get() !== 'connected') {
         let gone = false
         try {
-          const response = await this.fetchFn(this.op(''))
+          const response = await this.routes.getSession(this.sessionId, { expectedStatuses: [401, 403, 404] })
           await this.checkAuthorization(response, 'session')
           gone = response.status === 404
         } catch {
@@ -536,18 +531,13 @@ export class CollabHttpConnection implements CollabConnection {
     }
   }
 
-  private op(path: string): string {
-    return `${this.baseUrl}/api/sessions/${encodeURIComponent(this.sessionId)}${path}`
-  }
-
   async postOp(op: CollabClientOp): Promise<PostOpOutcome> {
     if (this.denial !== undefined) return { kind: 'forbidden', diagnostic: this.denial }
     let res: Response
     try {
-      res = await this.fetchFn(this.op('/ops'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(op),
+      // The outcomes below are decoded here; other failures throw.
+      res = await this.routes.appendOp(this.sessionId, op, {
+        expectedStatuses: [401, 403, 406, 409, 422, 429],
       })
     } catch (e) {
       if (this.denial !== undefined) return { kind: 'forbidden', diagnostic: this.denial }
@@ -583,7 +573,7 @@ export class CollabHttpConnection implements CollabConnection {
         : []
       return { kind: 'protocol-unsupported', supported }
     }
-    const message = requestFailureReason(new RequestFailure('POST', this.op('/ops'), res.status,
+    const message = requestFailureReason(new RequestFailure('POST', '', res.status,
       typeof body?.message === 'string' ? body.message : typeof body?.error === 'string' ? body.error : undefined,
     )) ?? 'The change could not be saved.'
     if (res.status === 401 || res.status === 403 || res.status === 429 || (res.status === 409 && body?.error === 'actor-principal-mismatch')) {
@@ -603,7 +593,7 @@ export class CollabHttpConnection implements CollabConnection {
   }
 
   async fetchSnapshot(): Promise<{ readonly revision: number; readonly document: unknown }> {
-    const res = await this.fetchFn(this.op('/snapshot'))
+    const res = await this.routes.getSnapshot(this.sessionId, { expectedStatuses: [401, 403] })
     await this.checkAuthorization(res, 'fetch-snapshot')
     const body = (await jsonOrThrow(res)) as {
       revision?: unknown
@@ -614,7 +604,7 @@ export class CollabHttpConnection implements CollabConnection {
   }
 
   async fetchOps(after: number): Promise<FetchOpsOutcome> {
-    const res = await this.fetchFn(this.op(`/ops?after=${after}`))
+    const res = await this.routes.opsAfter(this.sessionId, after, { expectedStatuses: [401, 403, 410] })
     await this.checkAuthorization(res, 'fetch-ops')
     if (res.status === 410) {
       const body = (await res.json().catch(() => null)) as { snapshotRevision?: unknown } | null
@@ -628,10 +618,8 @@ export class CollabHttpConnection implements CollabConnection {
   }
 
   async putSnapshot(revision: number, document: WorkflowDocument): Promise<PutSnapshotOutcome> {
-    const res = await this.fetchFn(this.op('/snapshot'), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision, document }),
+    const res = await this.routes.putSnapshot(this.sessionId, revision, document, {
+      expectedStatuses: [401, 403, 409],
     })
     await this.checkAuthorization(res, 'put-snapshot')
     if (res.status === 409) return { kind: 'conflict' }

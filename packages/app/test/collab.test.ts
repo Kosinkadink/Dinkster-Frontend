@@ -36,7 +36,7 @@ import {
   type SharedDocumentSession,
   type WorkflowDocument,
 } from "@dinkster/core";
-import { buildDinksterRegistry } from "@dinkster/client";
+import { buildDinksterRegistry, CollabRoutes } from "@dinkster/client";
 import {
   SharedWorkerDocumentAuthority,
   type WorkerPortLike,
@@ -511,20 +511,24 @@ const installSeedFlattenRegistry = (app: AppState): void => {
 // ---------------------------------------------------------------------------
 
 describe("stableActorId", () => {
+  const mismatch = () =>
+    new Response(
+      JSON.stringify({
+        error: "actor-principal-mismatch",
+        message: "this actor id belongs to another principal",
+      }),
+      { status: 409, headers: { "Content-Type": "application/json" } },
+    );
+
   it("recovers a squatted identity with exactly one fresh binding attempt", async () => {
     const fetchFn = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: "actor-principal-mismatch" }), {
-          status: 409,
-        }),
-      )
+      .mockResolvedValueOnce(mismatch())
       .mockResolvedValueOnce(new Response("{}", { status: 200 }));
     const id = await bindBrowserActor(
-      "http://fixture",
+      new CollabRoutes({ baseUrl: "http://fixture", fetchFn }),
       "session",
       "squatted",
-      fetchFn,
     );
     expect(id).not.toBe("squatted");
     expect(isValidActorId(id)).toBe(true);
@@ -534,14 +538,13 @@ describe("stableActorId", () => {
     });
     const refused = vi
       .fn<typeof fetch>()
-      .mockImplementation(
-        async () =>
-          new Response(JSON.stringify({ error: "actor-principal-mismatch" }), {
-            status: 409,
-          }),
-      );
+      .mockImplementation(async () => mismatch());
     await expect(
-      bindBrowserActor("http://fixture", "session", "squatted", refused),
+      bindBrowserActor(
+        new CollabRoutes({ baseUrl: "http://fixture", fetchFn: refused }),
+        "session",
+        "squatted",
+      ),
     ).rejects.toMatchObject({ status: 409 });
     expect(refused).toHaveBeenCalledTimes(2);
   });
