@@ -849,7 +849,7 @@ export function StorageFolders(props: {
     void perform(() => props.connection.selectOutputMount(mount.id));
   const setImports = (mount: MountDescriptor) =>
     void perform(() =>
-      props.connection.updateProjectFolders(
+      props.connection.api.mounts.project(
         selected().map((row) => row.id),
         settings()?.outputMount ?? null,
         mount.id,
@@ -872,11 +872,11 @@ export function StorageFolders(props: {
       }
       if (current.revision === undefined)
         throw new Error(message("request.storageLoadFailed"));
-      await connection.updateMountAccess(id, mode, current.revision);
+      await connection.api.mounts.access(id, mode, current.revision);
     });
   const useFolder = (id: string) =>
     void perform(() =>
-      props.connection.updateProjectFolders(
+      props.connection.api.mounts.project(
         [...selected().map((row) => row.id), id],
         settings()?.outputMount ?? null,
       ),
@@ -909,7 +909,7 @@ export function StorageFolders(props: {
   };
   const orderMounts = (ids: readonly string[]) =>
     void perform(() =>
-      props.connection.updateProjectFolders(
+      props.connection.api.mounts.project(
         reslot(
           selected().map((row) => row.id),
           (id) => id,
@@ -936,7 +936,7 @@ export function StorageFolders(props: {
           : (settings()?.outputMount ?? null);
       if (output === "") return;
       void perform(async () => {
-        await props.connection.updateProjectFolders(
+        await props.connection.api.mounts.project(
           selected()
             .filter((row) => row.id !== target.id)
             .map((row) => row.id),
@@ -960,7 +960,7 @@ export function StorageFolders(props: {
     });
     try {
       await perform(
-        () => Promise.all(ids.map((id) => props.connection.retryMount(id))),
+        () => Promise.all(ids.map((id) => props.connection.api.mounts.retry(id))),
         false,
       );
     } finally {
@@ -1476,7 +1476,7 @@ export function StorageFolders(props: {
             icon: RotateCw,
             disabled: disabled() || mount.state === "restart-required",
             onSelect: () => {
-              void perform(() => props.connection.retryMount(mount.id));
+              void perform(() => props.connection.api.mounts.retry(mount.id));
             },
           },
         ]
@@ -1726,7 +1726,7 @@ export function StorageFolders(props: {
                     true,
                   );
                   if (mount && !used)
-                    await props.connection.updateProjectFolders(
+                    await props.connection.api.mounts.project(
                       [...selected().map((row) => row.id), mount.id],
                       settings()?.outputMount ?? null,
                     );

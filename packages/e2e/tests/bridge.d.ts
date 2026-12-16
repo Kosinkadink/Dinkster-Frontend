@@ -787,7 +787,6 @@ interface DinksterTestBridge {
           | "fetchMountSettings"
           | "fetchMountLocations"
           | "fetchModelSettings"
-          | "retryMount"
           | "principalGeneration"
           | "api"
         > & {

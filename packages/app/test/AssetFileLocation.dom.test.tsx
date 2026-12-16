@@ -86,7 +86,7 @@ describe('exact asset location actions', () => {
     const addMount = vi.fn(() => new Promise<never>((resolve) => { finishMount = () => resolve({} as never) }))
     const root = document.createElement('div')
     document.body.append(root)
-    const dispose = render(() => <MountFolderForm variant="storage" connection={{ addMount }} backendUrl="" />, root)
+    const dispose = render(() => <MountFolderForm variant="storage" connection={{ api: { mounts: { add: addMount } } }} backendUrl="" />, root)
     const button = (name: string) => [...document.querySelectorAll('button')].find((node) => node.textContent === name)
     try {
       if (available) {
@@ -130,7 +130,7 @@ describe('exact asset location actions', () => {
     window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: false }), chooseDirectory }
     const root = document.createElement('div')
     document.body.append(root)
-    const dispose = render(() => <MountFolderForm connection={{ addMount: vi.fn() }} backendUrl="" />, root)
+    const dispose = render(() => <MountFolderForm connection={{ api: { mounts: { add: vi.fn() } } }} backendUrl="" />, root)
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('Choose folder'))
       ;[...root.querySelectorAll('button')].find((button) => button.textContent === 'Choose folder')!.click()
