@@ -1571,6 +1571,20 @@ describe('shared DocumentSession', () => {
     expect(errors).toEqual([])
   })
 
+  it('applies a confirmed rename at once, unless a newer title arrived while it was in flight', async () => {
+    const { conn, session } = await makeShared('actorA')
+    await session.rename('Mine', async (title) => ({ title }))
+    expect(session.title.get()).toBe('Mine')
+    // Another participant renames while this rename's response is on its way;
+    // the host's frames then carry both titles in its order.
+    await session.rename('Mine again', async (title) => {
+      conn.emit({ kind: 'session-title', title })
+      conn.emit({ kind: 'session-title', title: 'Theirs, later' })
+      return { title }
+    })
+    expect(session.title.get()).toBe('Theirs, later')
+  })
+
   it('drops an intention the server refuses, keeps the ones queued after it, and stays live', async () => {
     const { conn, session, conflicts } = await makeShared('actorA')
     const refusal = 'Sampler: steps = 12000 refused. Allowed: 1 to 10000. Nothing stored.'

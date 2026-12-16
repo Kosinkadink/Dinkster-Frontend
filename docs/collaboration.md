@@ -15,7 +15,9 @@ the tab when the shared session adopts the same document, and the tab's
 revision remains monotonic across that session handoff.
 
 A shared workflow's name is the session title. Renaming the tab renames the
-session, and every participant's tab follows the new title. A participant the
+session, and every participant's tab follows the new title with the effects
+of a rename, the same for the participant who renamed it: the tab's last run
+mark clears and the tab counts as changed since its last save. A participant the
 server lets view but not edit gets each local edit refused with a message, and
 the session stays live; when edit right is withdrawn while an edit is on its
 way, that edit is dropped the same way.

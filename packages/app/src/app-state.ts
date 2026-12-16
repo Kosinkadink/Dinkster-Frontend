@@ -8750,6 +8750,24 @@ export class AppState {
     this.schedulePersistTabs();
   }
 
+  /**
+   * A new name is a change to the workflow, like an edit: the tab's last run
+   * mark clears and the library copy is out of date.
+   */
+  private applyTabTitle(tab: Tab, title: string): void {
+    const latest = this.lastEndedExecutionForTab(tab);
+    if (latest !== undefined)
+      this.clearedTabResults.update((results) =>
+        new Map(results).set(tab.id, latest.key),
+      );
+    this.markTabDirty(tab);
+    this.tabs.update((list) =>
+      list.map((candidate) =>
+        candidate === tab ? { ...tab, title } : candidate,
+      ),
+    );
+  }
+
   async renameTab(tabId: string, title: string): Promise<string | undefined> {
     const tab = this.tabs.get().find((candidate) => candidate.id === tabId);
     title = title.trim();
@@ -8777,30 +8795,24 @@ export class AppState {
       return DUPLICATE_WORKFLOW_NAME;
     const shared = this.collabTabs.get().get(tab.id);
     if (shared?.session === tab.store) {
-      // A shared workflow's name is the session's title, renamed for every
-      // participant; the session_title frame renames the tabs.
+      // A shared workflow's name is the session's title: the session applies
+      // it, and its title subscriber renames the tab, the same way for the
+      // participant who renamed it and for everyone else.
       try {
-        await this.collabTransport.rename(
-          shared.baseUrl,
-          shared.descriptor.sessionId,
-          title,
+        await shared.session.rename(title, (next) =>
+          this.collabTransport.rename(
+            shared.baseUrl,
+            shared.descriptor.sessionId,
+            next,
+          ),
         );
       } catch (e) {
         return failureMessage(e, t("collab.renameFailed"));
       }
-      if (!this.tabs.get().includes(tab)) return;
+      await this.workspaceOperationSubmission;
+      return;
     }
-    const latest = this.lastEndedExecutionForTab(tab);
-    if (latest !== undefined)
-      this.clearedTabResults.update((results) =>
-        new Map(results).set(tab.id, latest.key),
-      );
-    this.markTabDirty(tab);
-    this.tabs.update((list) =>
-      list.map((candidate) =>
-        candidate === tab ? { ...tab, title } : candidate,
-      ),
-    );
+    this.applyTabTitle(tab, title);
     await this.workspaceOperationSubmission;
     if (
       this.tabs.get().find((candidate) => candidate.id === tab.id)?.title !==
@@ -12004,20 +12016,19 @@ export class AppState {
     if (opts?.activate !== false) this.activeTabId.set(tab.id);
     const presence = new PresenceChannel(session, actorId);
     // The session title is the shared tab's name: a rename by any
-    // participant renames the tab for everyone.
+    // participant renames the tab for everyone, with the effects of a rename.
     const untitle = session.title.subscribe((shared) => {
+      const current = this.tabs
+        .get()
+        .find((candidate) => candidate.store === session);
       if (
         shared === undefined ||
-        this.collabTabs.get().get(tab.id)?.session !== session
+        current === undefined ||
+        current.title === shared ||
+        this.collabTabs.get().get(current.id)?.session !== session
       )
         return;
-      this.tabs.update((list) =>
-        list.map((candidate) =>
-          candidate.store === session && candidate.title !== shared
-            ? { ...candidate, title: shared }
-            : candidate,
-        ),
-      );
+      this.applyTabTitle(current, shared);
     });
     // A session that ends REMOTELY (session_closed, terminal error) never
     // passes through dropCollabFor's explicit dispose, which would leave the

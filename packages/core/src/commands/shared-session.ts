@@ -268,6 +268,20 @@ class SharedDocumentSession implements DocumentSession {
    */
   readonly canEdit: ReadonlySignal<boolean>
 
+  /**
+   * Renames the session through `send` (the host's rename request) and
+   * applies the title it confirms at once, so the renaming participant does
+   * not wait for the socket. A session_title frame that arrived while the
+   * request was in flight wins instead: it may be a later rename, and the
+   * frame for this rename still follows, so the title ends at the host's
+   * latest either way, and a frame repeating the current title is a no-op.
+   */
+  async rename(title: string, send: (title: string) => Promise<Pick<CollabSessionDescriptor, 'title'>>): Promise<void> {
+    const frames = this.titleFrames
+    const confirmed = await send(title)
+    if (this.titleFrames === frames && isValidCollabTitle(confirmed.title)) this.titleSignal.set(confirmed.title)
+  }
+
   private readonly commands: ReadonlyMap<string, CommandDefinition>
   private readonly connection: CollabConnection
   private readonly clock: () => number
@@ -296,6 +310,8 @@ class SharedDocumentSession implements DocumentSession {
   private readonly docSignal: Signal<WorkflowDocument>
   private readonly statusSignal: Signal<SharedSessionStatus>
   private readonly titleSignal: Signal<string | undefined>
+  /** session_title frames received; a rename response checks it for newer titles. */
+  private titleFrames = 0
   private readonly canEditSignal: Signal<boolean>
   private readonly opListeners = new Set<(op: SessionOp) => void>()
   private readonly presenceListeners = new Set<(actorId: string, payload?: Json) => void>()
@@ -1111,6 +1127,7 @@ class SharedDocumentSession implements DocumentSession {
         this.cancelSnapshotTimer()
         break
       case 'session-title':
+        this.titleFrames++
         if (isValidCollabTitle(event.title)) this.titleSignal.set(event.title)
         break
       case 'session-permissions':
