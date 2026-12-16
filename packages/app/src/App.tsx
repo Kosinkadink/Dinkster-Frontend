@@ -2497,7 +2497,7 @@ export function App(props: {
         };
       })()}
       packSettings={
-        "fetchPackSettings" in app.connection
+        "api" in app.connection
           ? {
               client: app.connection,
               packs: () =>

@@ -234,7 +234,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         }
         return
       }
-      const plan = await backend.connection.planPackInstall(packs, controller.signal, (value) => {
+      const plan = await backend.connection.api.packs.planInstall(packs, controller.signal, (value) => {
         if (install() !== request || !current()) { controller.abort(); return }
         setProgress(value)
       })
@@ -249,7 +249,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const applying = { current, phase: 'applying' as const, plan }
         setInstall(applying)
         try {
-          await backend.connection.applyPackInstall(confirmation)
+          await backend.connection.api.packs.apply(confirmation)
           await props.app.refreshBackendSchemas(backend)
           if (install() === applying) setInstall(undefined)
         } catch (error) {

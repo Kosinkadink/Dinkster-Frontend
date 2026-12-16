@@ -74,7 +74,7 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
         if (!disposed) close()
         return
       }
-      const result = await target.connection.planPackInstall([{ pack: props.request.pack.name, version: props.request.pack.version }], controller.signal,
+      const result = await target.connection.api.packs.planInstall([{ pack: props.request.pack.name, version: props.request.pack.version }], controller.signal,
         (value) => { backend(); if (!disposed) setProgress(value) })
       backend()
       if (!disposed) {
@@ -98,7 +98,7 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
     try {
       const target = backend()
       setUncertain(true)
-      await target.connection.applyPackInstall(confirmed.confirmation, controller.signal)
+      await target.connection.api.packs.apply(confirmed.confirmation, controller.signal)
       if (disposed) return
       setUncertain(false)
       setApplied(true)

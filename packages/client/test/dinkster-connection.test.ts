@@ -960,7 +960,7 @@ it.each([
       fetchFn,
       webSocketFactory: () => ({}) as WebSocketLike,
     });
-    const reviewed = await connection.planPackInstall([
+    const reviewed = await connection.api.packs.planInstall([
       { pack: "sampling", version: "2.1" },
       { pack: "image", version: "3.2" },
     ]);
@@ -978,7 +978,7 @@ it.each([
     ]);
     if (reviewed.commands !== undefined)
       throw new Error("Expected a gateway confirmation");
-    expect(await connection.applyPackInstall(reviewed.confirmation)).toEqual({
+    expect(await connection.api.packs.apply(reviewed.confirmation)).toEqual({
       generation: 3,
       activation: {
         epoch: 7,
@@ -1042,7 +1042,7 @@ it.each(["every-project", "only-project"] as const)(
       },
       webSocketFactory: () => ({}) as WebSocketLike,
     });
-    const reviewed = await connection.planPackInstall(
+    const reviewed = await connection.api.packs.planInstall(
       packs,
       undefined,
       undefined,
@@ -1052,7 +1052,7 @@ it.each(["every-project", "only-project"] as const)(
     if (reviewed.commands !== undefined)
       throw new Error("Expected a gateway confirmation");
     expect(
-      (await connection.applyPackInstall(reviewed.confirmation)).activation
+      (await connection.api.packs.apply(reviewed.confirmation)).activation
         .added,
     ).toEqual(["image"]);
     expect(calls).toEqual([
@@ -1126,7 +1126,7 @@ it.each([
       webSocketFactory: () => ({}) as WebSocketLike,
     });
     await expect(
-      connection.planPackInstall([{ pack: "image", version: "3.2" }]),
+      connection.api.packs.planInstall([{ pack: "image", version: "3.2" }]),
     ).rejects.toThrow("Malformed pack installation impact");
   },
 );
@@ -1149,7 +1149,7 @@ it("retains terminal-only installation commands without granting HTTP confirmati
     webSocketFactory: () => ({}) as WebSocketLike,
   });
   expect(
-    await connection.planPackInstall([{ pack: "image", version: "3.2" }]),
+    await connection.api.packs.planInstall([{ pack: "image", version: "3.2" }]),
   ).toEqual(plan);
 });
 
@@ -1159,7 +1159,7 @@ it.each([404, 409, 422])(
     let requests = 0;
     const body = {
       error: "activation-failed",
-      detail: "Old live surface retained",
+      message: "Old live surface retained",
       generation: 4,
       activation: { failed: { image: "worker failed" } },
     };
@@ -1175,17 +1175,17 @@ it.each([404, 409, 422])(
       webSocketFactory: () => ({}) as WebSocketLike,
     });
     for (const request of [
-      () => connection.planPackInstall([{ pack: "image", version: "1" }]),
-      () => connection.applyPackInstall("token"),
+      () => connection.api.packs.planInstall([{ pack: "image", version: "1" }]),
+      () => connection.api.packs.apply("token"),
     ]) {
       await expect(request()).rejects.toMatchObject({
         status,
         body,
-        message: body.detail,
+        message: body.message,
       });
     }
     expect(requests).toBe(2);
-    await expect(connection.applyPackInstall("token")).rejects.toBeInstanceOf(
+    await expect(connection.api.packs.apply("token")).rejects.toBeInstanceOf(
       PackInstallError,
     );
   },
@@ -1232,7 +1232,7 @@ it("rejects malformed installation success and activation rollback instead of re
   ]) {
     response = invalid;
     await expect(
-      connection.planPackInstall([{ pack: "image", version: "1" }]),
+      connection.api.packs.planInstall([{ pack: "image", version: "1" }]),
     ).rejects.toThrow("Malformed");
   }
   const activation = {
@@ -1255,7 +1255,7 @@ it("rejects malformed installation success and activation rollback instead of re
     { ...activation, rolledBack: true },
   ]) {
     response = { generation: 2, activation: invalid };
-    await expect(connection.applyPackInstall("token")).rejects.toThrow(
+    await expect(connection.api.packs.apply("token")).rejects.toThrow(
       "Malformed",
     );
   }
@@ -1282,14 +1282,14 @@ it("bounds install planning and forwards cancellation without retrying apply", a
       webSocketFactory: () => ({}) as WebSocketLike,
     });
     const planning = expect(
-      connection.planPackInstall([{ pack: "image", version: "1" }]),
+      connection.api.packs.planInstall([{ pack: "image", version: "1" }]),
     ).rejects.toThrow("could not be acknowledged within 30 seconds");
     await vi.advanceTimersByTimeAsync(30_000);
     await planning;
     expect(signals[0]!.aborted).toBe(true);
     const controller = new AbortController();
     const applying = expect(
-      connection.applyPackInstall("token", controller.signal),
+      connection.api.packs.apply("token", controller.signal),
     ).rejects.toThrow("cancelled");
     controller.abort();
     await applying;
@@ -1320,7 +1320,7 @@ it("cancels a late preparation acknowledgement after the caller stops waiting", 
   });
   const controller = new AbortController();
   const stopped = expect(
-    connection.planPackInstall(
+    connection.api.packs.planInstall(
       [{ pack: "image", version: "1" }],
       controller.signal,
       undefined,
@@ -3651,13 +3651,13 @@ describe("pack settings transport", () => {
       clientId: "test",
       fetchFn: async () => jsonResponse(200, replies.shift()),
     });
-    await expect(connection.fetchPackSettings("pack")).rejects.toThrow(
+    await expect(connection.api.packs.settings("pack")).rejects.toThrow(
       "pack settings response is malformed",
     );
-    await expect(connection.fetchPackSettings("pack")).rejects.toThrow(
+    await expect(connection.api.packs.settings("pack")).rejects.toThrow(
       "pack settings response is malformed",
     );
-    await expect(connection.fetchPackSettings("pack")).rejects.toThrow(
+    await expect(connection.api.packs.settings("pack")).rejects.toThrow(
       "pack settings response is malformed",
     );
   });
@@ -3665,7 +3665,7 @@ describe("pack settings transport", () => {
   it("surfaces read status and backend mutation errors", async () => {
     const replies = [
       jsonResponse(503, {}),
-      jsonResponse(400, { error: "quality must be at most 5" }),
+      jsonResponse(400, { error: "invalid-request", message: "quality must be at most 5" }),
     ];
     const connection = new DinksterConnection({
       id: C0,
@@ -3673,12 +3673,12 @@ describe("pack settings transport", () => {
       clientId: "test",
       fetchFn: async () => replies.shift()!,
     });
-    await expect(connection.fetchPackSettings("pack")).rejects.toMatchObject({
+    await expect(connection.api.packs.settings("pack")).rejects.toMatchObject({
       status: 503,
     });
     expect(
-      await connection
-        .updatePackSettings("pack", { enabled: true, quality: 9 })
+      await connection.api.packs
+        .updateSettings("pack", { enabled: true, quality: 9 })
         .catch(requestFailureReason),
     ).toBe("quality must be at most 5");
   });

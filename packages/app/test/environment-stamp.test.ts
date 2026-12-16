@@ -583,7 +583,7 @@ describe('workflow-open requirements', () => {
     let preparedScope: string | undefined
     let enabled: readonly string[] = ['kept']
     let installed = false
-    vi.spyOn(backend.connection, 'planPackInstall').mockImplementation(async (packs, _signal, progress, requestedScope) => {
+    vi.spyOn(backend.connection.api.packs, 'planInstall').mockImplementation(async (packs, _signal, progress, requestedScope) => {
       selections = packs
       preparedScope = requestedScope
       progress?.({ stage: 'retaining-review', sequence: 1, completed: 1, total: 1 })
@@ -593,7 +593,7 @@ describe('workflow-open requirements', () => {
       enabled = extra
       return { ...project, revision: 8 }
     })
-    vi.spyOn(backend.connection, 'applyPackInstall').mockImplementation(async () => { installed = true; throw new Error('unexpected apply') })
+    vi.spyOn(backend.connection.api.packs, 'apply').mockImplementation(async () => { installed = true; throw new Error('unexpected apply') })
     const progress: string[] = []
     expect(await app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, (value) => progress.push(value.stage), scope))
       .toMatchObject({ installation: prepared, affectedProjects: null, ...(scope === undefined ? {} : { scope }) })
@@ -606,7 +606,7 @@ describe('workflow-open requirements', () => {
 
     for (const changed of [{ ...originalEnvironment, id: 'b'.repeat(32) }, { ...originalEnvironment, snapshot: '3' }]) {
       running = originalEnvironment
-      vi.spyOn(backend.connection, 'planPackInstall').mockImplementation(async () => { running = changed; return prepared })
+      vi.spyOn(backend.connection.api.packs, 'planInstall').mockImplementation(async () => { running = changed; return prepared })
       await expect(app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined)).rejects.toThrow('changed')
     }
     running = originalEnvironment
@@ -618,14 +618,14 @@ describe('workflow-open requirements', () => {
 
     let revision = 7
     vi.spyOn(backend.connection, 'getProject').mockImplementation(async () => ({ ...project, revision }))
-    vi.spyOn(backend.connection, 'planPackInstall').mockImplementation(async () => { revision = 8; return prepared })
+    vi.spyOn(backend.connection.api.packs, 'planInstall').mockImplementation(async () => { revision = 8; return prepared })
     await expect(app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined)).rejects.toThrow('changed')
 
     revision = 7
     const cancelled = new AbortController()
-    vi.spyOn(backend.connection, 'planPackInstall').mockImplementation(async () => { cancelled.abort(); return prepared })
+    vi.spyOn(backend.connection.api.packs, 'planInstall').mockImplementation(async () => { cancelled.abort(); return prepared })
     await expect(app.projectNeeds.reviewProjectPackInstallation(review, cancelled.signal, () => undefined)).rejects.toThrow()
-    vi.spyOn(backend.connection, 'planPackInstall').mockImplementation(async () => { app.projectNeeds.projectNeedsReview.set(undefined); return prepared })
+    vi.spyOn(backend.connection.api.packs, 'planInstall').mockImplementation(async () => { app.projectNeeds.projectNeedsReview.set(undefined); return prepared })
     await expect(app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined)).rejects.toThrow('changed')
   })
 
@@ -655,7 +655,7 @@ describe('workflow-open requirements', () => {
         unknown: refreshed || activated && scenario === 'unknown-needs' ? [{ scope: 'local', id: 'unreadable' }] : [],
         installed: [{ pack: 'kept', version: '1.0' }, ...(activated ? [{ pack: 'newpack', version: scenario === 'wrong-version' ? '2.0' : '2.1' }] : [])],
       }))
-      vi.spyOn(backend.connection, 'planPackInstall').mockResolvedValue({ plan: { format: 'dinkster.project-pack-plan/1' },
+      vi.spyOn(backend.connection.api.packs, 'planInstall').mockResolvedValue({ plan: { format: 'dinkster.project-pack-plan/1' },
         confirmation: 'opaque', review: 'Reviewed software', expiresInSeconds: 900 })
       const tab = await open(docJson('apply-project', ['std.a']))
       await app.projectNeeds.checkProjectNeeds(backend, scenario === 'shared' || scenario === 'isolated' ? [{ pack: 'newpack', version: '2.1' }] : undefined)
@@ -663,7 +663,7 @@ describe('workflow-open requirements', () => {
       const prepared = await app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined,
         scenario === 'unscoped' ? undefined : scenario.startsWith('isolated') ? 'only-project' : 'every-project')
       let installations = 0
-      vi.spyOn(backend.connection, 'applyPackInstall').mockImplementation(async () => {
+      vi.spyOn(backend.connection.api.packs, 'apply').mockImplementation(async () => {
         installations++
         if (scenario === 'lost-response') throw new TypeError('connection lost')
         if (scenario === 'refused') throw new PackInstallError(409, { error: 'plan-stale' })
@@ -760,7 +760,7 @@ describe('workflow-open requirements', () => {
       { pack: 'replaced', kind: 'changed' as const, sourceChanged: false, dependenciesChanged: true },
     ]
     let impact: typeof changes | null | undefined = changes
-    vi.spyOn(backend.connection, 'planPackInstall').mockImplementation(async () => ({
+    vi.spyOn(backend.connection.api.packs, 'planInstall').mockImplementation(async () => ({
       plan: { format: 'dinkster.project-pack-plan/1', ...(impact === undefined ? {} : { packChanges: impact }) },
       confirmation: 'opaque', review: 'Reviewed software', expiresInSeconds: 900,
     }))
@@ -810,7 +810,7 @@ describe('workflow-open requirements', () => {
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
     vi.spyOn(backend.connection, 'getProject').mockResolvedValue({ id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Film', created: '2026-11-18T12:00:00Z', revision: 7, deleted: false })
     let prepared = false
-    vi.spyOn(backend.connection, 'planPackInstall').mockImplementation(async () => { prepared = true; throw new Error('unexpected preparation') })
+    vi.spyOn(backend.connection.api.packs, 'planInstall').mockImplementation(async () => { prepared = true; throw new Error('unexpected preparation') })
     for (const needs of [
       { packs: [{ pack: 'absent', version: null }], unknown: [] },
       { packs: [{ pack: 'conflict', version: '1.0' }, { pack: 'conflict', version: '2.0' }], unknown: [] },

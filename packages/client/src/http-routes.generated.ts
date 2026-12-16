@@ -37,6 +37,7 @@ export const ENGINE_ROUTES = {
     account: { method: 'GET', path: '/api/account' },
     accountProjects: { method: 'GET', path: '/api/account/projects' },
     accountSignInCode: { method: 'POST', path: '/api/account/sign-in/code' },
+    authority: { method: 'GET', path: '/api/auth/authority' },
     cancelAccountSignIn: { method: 'DELETE', path: '/api/account/sign-in' },
     createDelegation: { method: 'POST', path: '/api/auth/delegations' },
     delegations: { method: 'GET', path: '/api/auth/delegations' },
@@ -105,6 +106,14 @@ export const ENGINE_ROUTES = {
     remove: { method: 'DELETE', path: '/api/mounts/{mountId}' },
     resolvePath: { method: 'POST', path: '/api/mounts/resolve-path' },
     retry: { method: 'POST', path: '/api/mounts/{mountId}/retry' },
+  },
+  packs: {
+    apply: { method: 'POST', path: '/api/packs/install/apply' },
+    preparationCancel: { method: 'POST', path: '/api/packs/install/preparation/cancel' },
+    preparationStatus: { method: 'POST', path: '/api/packs/install/preparation/status' },
+    prepare: { method: 'POST', path: '/api/packs/install/prepare' },
+    settings: { method: 'GET', path: '/api/packs/{packId}/settings' },
+    updateSettings: { method: 'PUT', path: '/api/packs/{packId}/settings' },
   },
   projectEnvironment: {
     active: { method: 'GET', path: '/api/environment' },
@@ -210,5 +219,9 @@ export const PERSON_ONLY_ROUTES = [
   'models.pollProviderSignIn',
   'models.saveProviderCredentials',
   'models.startProviderSignIn',
+  'packs.apply',
+  'packs.preparationCancel',
+  'packs.preparationStatus',
+  'packs.prepare',
   'runtimeSettings.answerSecurity',
 ] as const

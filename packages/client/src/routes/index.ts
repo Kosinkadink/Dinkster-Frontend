@@ -13,6 +13,7 @@ import { ExecutionRoutes } from './execution.js'
 import { CollabRoutes } from './collab.js'
 import { ModelsRoutes, type ModelsContext } from './models.js'
 import { MountsRoutes } from './mounts.js'
+import { PacksRoutes } from './packs.js'
 import { ProjectsRoutes } from './projects.js'
 import { ProjectEnvironmentRoutes } from './project-environment.js'
 import { LibraryBrowseRoutes } from './library-browse.js'
@@ -34,6 +35,7 @@ export {
   ExecutionRoutes,
   ModelsRoutes,
   MountsRoutes,
+  PacksRoutes,
   ProjectsRoutes,
   ProjectEnvironmentRoutes,
   LibraryBrowseRoutes,
@@ -54,6 +56,7 @@ export interface EngineApi {
   readonly memory: MemoryRoutes
   readonly models: ModelsRoutes
   readonly mounts: MountsRoutes
+  readonly packs: PacksRoutes
   readonly projects: ProjectsRoutes
   readonly projectEnvironment: ProjectEnvironmentRoutes
   readonly libraryBrowse: LibraryBrowseRoutes
@@ -76,6 +79,7 @@ export function engineApi(
     memory: new MemoryRoutes(transport, principal),
     models: new ModelsRoutes(models),
     mounts: new MountsRoutes(models),
+    packs: new PacksRoutes(transport),
     projects: new ProjectsRoutes(transport),
     projectEnvironment: new ProjectEnvironmentRoutes(transport),
     libraryBrowse: new LibraryBrowseRoutes(transport),
