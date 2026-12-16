@@ -25,7 +25,7 @@ import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
 import { isNativeProjectBackend, isProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { copyText, ProductActionInfo, ProductButton as SharedButton, ProductCommandBlock, ProductDisclosure, ProductLoading, ProductProblems, ProductRetryButton, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
+import { copyText, ProductActionInfo, ProductButton as SharedButton, ProductCodeBlock, ProductCommandBlock, ProductDisclosure, ProductLoading, ProductProblems, ProductRetryButton, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
 import { packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
@@ -286,17 +286,30 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   })
   const failedActions = () => props.diagnostics().filter((entry) => entry.origin === 'action')
   const actionKey = (entry: Diagnostic): string => JSON.stringify([entry.code, entry.data?.['actionScope']])
-  const actionBlocks = (): ProductProblemBlock[] => failedActions().length === 0 ? [] : [{
-    key: 'failed-actions', group: 'actions', title: '', notice: true,
-    lines: failedActions().map((entry) => ({
+  const actionBlocks = (): ProductProblemBlock[] => failedActions().map((entry) => ({
+    key: actionKey(entry), group: 'actions', title: '', notice: true,
+    lines: [{
       key: actionKey(entry), kind: 'error', message: compilerProblemMessage(entry, undefined, undefined) ?? entry.message,
       actions: [
         ...((entry.data?.['appFailure'] as { detail?: string } | undefined)?.detail
           ? [{ id: 'copy-action-details', label: message('problems.action.copyDetails') }] : []),
         { id: 'dismiss-action', label: message('problems.action.dismiss'), icon: X },
       ],
-    })),
-  }]
+    }],
+  }))
+  const expandedActions = new WeakSet<Diagnostic>()
+  const actionDetails = (block: ProductProblemBlock) => {
+    if (block.group !== 'actions') return undefined
+    const entry = failedActions().find((candidate) => actionKey(candidate) === block.key)
+    if (entry === undefined) return undefined
+    const detail = (entry.data?.['appFailure'] as { detail?: string } | undefined)?.detail
+    return <Show when={detail}>{(value) => <div class="dinkster-problem-details">
+      <ProductDisclosure title={message('runs.details')} open={expandedActions.has(entry)}
+        onToggle={(open) => { if (open) expandedActions.add(entry); else expandedActions.delete(entry) }}>
+        <ProductCodeBlock value={value()} />
+      </ProductDisclosure>
+    </div>}</Show>
+  }
   const recoveryProblems = () => props.diagnostics().filter((entry) => entry.code.startsWith('workspace.recovery.'))
   const recoveryBlock = (): ProductProblemBlock[] => recoveryProblems().length === 0 ? [] : [{
     key: 'workflow-recovery', group: 'dinkster', title: '', notice: true, lines: recoveryProblems().map((entry) => ({
@@ -561,7 +574,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         ]}
         blocks={allBlocks()} fixAll={fixAll()}
         groupDetails={(group) => <Show when={group.key === 'packs' && install()?.managed && install()?.pack === undefined}>{installationDetails()}</Show>}
-        details={(block) => <>{conversionDetails(block)}<Show when={install()?.managed && block.key === `pack:${install()?.pack}`}>{installationDetails()}</Show></>}
+        details={(block) => <>{actionDetails(block)}{conversionDetails(block)}<Show when={install()?.managed && block.key === `pack:${install()?.pack}`}>{installationDetails()}</Show></>}
         reveal={reveal()} onReveal={() => props.app.problemReveal.set(undefined)}
         onActivate={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)

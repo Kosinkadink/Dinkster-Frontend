@@ -113,6 +113,37 @@ afterEach(() => {
 })
 
 describe('ProblemsPanel browser interactions', () => {
+  it('keeps named failed opens independently expandable and translates the retained rows', async () => {
+    const app = prepareWorkflowApp(new AppState())
+    const root = document.createElement('div')
+    document.body.append(root)
+    const unmount = render(() => {
+      const entries = useSignal(app.problems)
+      return <ProblemsPanel app={app} diagnostics={entries} compatSkips={() => []} />
+    }, root)
+    try {
+      await app.openDocument({ format: 'invalid' }, 'Landscape.json')
+      await app.openDocument({ format: 'also-invalid' }, 'Portrait.json')
+      const actions = root.querySelector('[data-group="actions"]')!
+      expect(actions.textContent).toContain('The workflow document Landscape.json could not be opened.')
+      expect(actions.textContent).toContain('The workflow document Portrait.json could not be opened.')
+      const details = actions.querySelectorAll<HTMLDetailsElement>('.dinkster-problem-details details')
+      expect(details).toHaveLength(2)
+      expect([...details].map((entry) => entry.open)).toEqual([false, false])
+      details[0]!.open = true
+      details[0]!.dispatchEvent(new Event('toggle'))
+      expect(details[0]!.querySelector('code')?.textContent).toBe('not a recognizable workflow document')
+      expect(details[1]!.open).toBe(false)
+      expect(actions.querySelectorAll('[data-testid="problem-box-copy-action-details"]')).toHaveLength(2)
+      setLocale('zh')
+      expect(actions.textContent).toContain('\u65e0\u6cd5\u6253\u5f00\u5de5\u4f5c\u6d41\u6587\u6863 Landscape.json\u3002')
+      expect(actions.textContent).toContain('\u65e0\u6cd5\u6253\u5f00\u5de5\u4f5c\u6d41\u6587\u6863 Portrait.json\u3002')
+      const translatedDetails = actions.querySelectorAll<HTMLDetailsElement>('.dinkster-problem-details details')
+      expect(translatedDetails[0]!.querySelector('code')?.textContent).toBe('not a recognizable workflow document')
+      expect([...translatedDetails].map((entry) => entry.open)).toEqual([true, false])
+    } finally { unmount(); app.dispose(); root.remove() }
+  })
+
   it('keeps declared fix buttons short and shows their full words only through help', () => {
     for (const [label, description, buttonLabel, help] of [
       ['Use the project default.', undefined, 'Use the project default.', undefined],
