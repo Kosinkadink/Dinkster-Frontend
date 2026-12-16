@@ -8266,8 +8266,14 @@ export class AppState {
           const scanned = await this.scanTabProblemsInBackground(
             current,
             document,
-          );
+          ).catch((error: unknown) => {
+            // Closing the workflow ends its scan; nothing is left to fix.
+            if (error instanceof Error && error.message === "Workflow closed")
+              return undefined;
+            throw error;
+          });
           if (
+            scanned !== undefined &&
             !this.disposed &&
             this.tabs.get().includes(current) &&
             current.store === currentStore &&
