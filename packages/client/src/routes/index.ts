@@ -12,6 +12,8 @@ import { CollabRoutes } from './collab.js'
 import { ModelsRoutes, type ModelsContext } from './models.js'
 import { SupervisorRoutes } from './supervisor.js'
 import { HomeRoutes } from './home.js'
+import { FoldersRoutes } from './folders.js'
+import { InstallationsRoutes } from './installations.js'
 import type { AccountStatus } from '../dinkster-wire.js'
 import type { FetchLike } from '../connection-contract.js'
 import { fetchRequest, requestFetch } from '../request-failure.js'
@@ -25,6 +27,8 @@ export {
   SupervisorRoutes,
   CollabRoutes,
   HomeRoutes,
+  FoldersRoutes,
+  InstallationsRoutes,
 }
 
 /** One client per area of the engine's frontend-audience routes. */
@@ -56,7 +60,9 @@ export function engineApi(
 
 /** One client per area of the supervisor's frontend-audience routes. */
 export interface SupervisorApi {
+  readonly folders: FoldersRoutes
   readonly home: HomeRoutes
+  readonly installations: InstallationsRoutes
   readonly supervisor: SupervisorRoutes
 }
 
@@ -74,7 +80,9 @@ export function supervisorApi(
     listener: 'supervisor',
   } as const
   return {
+    folders: new FoldersRoutes(transport),
     home: new HomeRoutes(transport),
+    installations: new InstallationsRoutes(transport),
     supervisor: new SupervisorRoutes(transport),
   } satisfies { readonly [A in SupervisorArea]: RouteMethods<A> }
 }
