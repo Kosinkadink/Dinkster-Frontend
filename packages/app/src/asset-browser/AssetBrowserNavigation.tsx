@@ -1,4 +1,5 @@
 import { For, Show } from 'solid-js'
+import { PATH_SEPARATOR } from '@dinkster/core/display-tokens'
 import List from 'lucide-solid/icons/list'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import type { CollectionSource } from '@dinkster/core'
@@ -32,7 +33,7 @@ export function AssetBrowserNavigation(props: {
         onReselect={() => props.navigate('')}
         onSelect={(option) => { props.setRecursive?.(true); props.select(option.value) }} />
       <div><For each={segments()}>{(part, index) => <>
-        <span aria-hidden="true">/</span>
+        <span aria-hidden="true">{PATH_SEPARATOR}</span>
         <Show when={index() < segments().length - 1} fallback={<span aria-current="page">{part}</span>}>
           <ProductButton density="panel" icon={Folder} onClick={() => props.navigate(segments().slice(0, index() + 1).join('/'))}>{part}</ProductButton>
         </Show>

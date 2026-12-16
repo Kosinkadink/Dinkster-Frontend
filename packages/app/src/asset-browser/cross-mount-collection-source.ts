@@ -1,5 +1,6 @@
 import type { MountDescriptor } from '@dinkster/client'
 import type { CollectionEntry, CollectionPageRequest, CollectionSource } from '@dinkster/core'
+import { t } from '@dinkster/core'
 import { assetCollectionSource, assetEntryOf, assetItemOf } from './collection-adapter.js'
 import type { AssetSourceAdapter } from './types.js'
 import { failureMessage } from '../request-failure.js'
@@ -40,10 +41,10 @@ const errorText = (reason: unknown): string => failureMessage(reason, 'Assets co
 
 const errorEntry = (id: string, label: string, reason: string): CollectionEntry => ({
   id: `all-assets:error:${id}`,
-  title: `${label} unavailable`,
+  title: t('assets.source.unavailableTitle', { label }),
   subtitle: reason,
-  badges: ['unavailable'],
-  details: [{ label: 'Reason', text: reason }],
+  badges: [t('assets.source.unavailable')],
+  details: [{ label: t('assets.source.reason'), text: reason }],
 })
 
 const decodeCursor = (cursor: string, signature: string): CrossMountCursor => {
@@ -80,7 +81,7 @@ export function allAssetsCollectionSource(
   const assetGroups = new Map<string, CollectionEntry>()
   return {
     id: options.id ?? 'all-assets',
-    label: options.label ?? 'All assets',
+    label: options.label ?? t('assets.source.all'),
     folders: true,
     page: async (req) => {
       const signature = requestSignature(req)

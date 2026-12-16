@@ -73,7 +73,7 @@ export function AssetSelectionEditor(props: {
       <section class="asset-browser-section" aria-label={message('assetSelection.sourceOptions')} inert={page.pending()} aria-busy={page.pending()}>
         <Show when={scopeGeneration()} keyed>{(_scope) =>
           <CollectionPanel sources={sources()} variant="select" defaultMode="list" searchPriority="primary"
-            searchLabel="Search source options" searchPlaceholder="Search source options"
+            searchLabel={message('assetSelection.searchOptions')} searchPlaceholder={message('assetSelection.searchOptions')}
             renderState={() => options() === undefined ? <p class="asset-source-description">{message('assets.sourceReading')}</p> : undefined}
             pick={{ pickable: () => true, onPick: (entry) => setSelected(entry.id), selected: (entry) => entry.id === selected() }}
             initialSelection={(entry) => entry.id === selected()}

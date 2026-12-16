@@ -9,7 +9,8 @@
  * predicate, the commit handler, the detail rail) narrows it back.
  */
 
-import { formatByteSize, type CollectionEntry, type CollectionSource } from '@dinkster/core'
+import { formatByteSize, t, type CollectionEntry, type CollectionSource } from '@dinkster/core'
+import { IMAGE_KIND, VIDEO_KIND, AUDIO_KIND, MODEL_KIND } from '@dinkster/core/display-tokens'
 import { fetchMediaBlob } from '@dinkster/client'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
 import { committableAssetRef, isBrowserPreviewable, isCompatible } from './helpers.js'
@@ -17,10 +18,10 @@ import { isModel3dMime } from '../model3d-mime.js'
 import { activeProjectId } from '../projects.js'
 
 const EXTENSION_KINDS: Readonly<Record<string, string>> = {
-  png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image', bmp: 'image',
-  mp4: 'video', webm: 'video', mov: 'video', avi: 'video',
-  wav: 'audio', mp3: 'audio', flac: 'audio', ogg: 'audio',
-  safetensors: 'model', ckpt: 'model', pt: 'model', gguf: 'model',
+  png: IMAGE_KIND, jpg: IMAGE_KIND, jpeg: IMAGE_KIND, webp: IMAGE_KIND, gif: IMAGE_KIND, bmp: IMAGE_KIND,
+  mp4: VIDEO_KIND, webm: VIDEO_KIND, mov: VIDEO_KIND, avi: VIDEO_KIND,
+  wav: AUDIO_KIND, mp3: AUDIO_KIND, flac: AUDIO_KIND, ogg: AUDIO_KIND,
+  safetensors: MODEL_KIND, ckpt: MODEL_KIND, pt: MODEL_KIND, gguf: MODEL_KIND,
 }
 
 /** Best-effort display kind for mount entries whose backend omitted one. */
@@ -38,7 +39,7 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
     return {
       id: item.id,
       title: item.name,
-      badges: ['folder', ...(item.childCount !== undefined ? [`${item.childCount} ${item.childCount === 1 ? 'item' : 'items'}`] : [])],
+      badges: [t('assets.badge.folder'), ...(item.childCount !== undefined ? [t('assets.badge.items', { count: item.childCount })] : [])],
       folder: { path: item.virtualPath ?? '', ...(item.childCount !== undefined ? { count: item.childCount } : {}) },
     }
   }
@@ -47,7 +48,7 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
   return {
     id: item.id,
     title: item.name,
-    badges: [...(item.size !== undefined ? [formatByteSize(item.size)] : []), ...(item.availability === 'missing' ? ['missing'] : [])],
+    badges: [...(item.size !== undefined ? [formatByteSize(item.size)] : []), ...(item.availability === 'missing' ? [t('assets.badge.missing')] : [])],
     ...(item.details !== undefined ? { details: item.details } : {}),
     // Conservative preview policy: digest bytes render as a thumbnail only
     // for browser-previewable media entries; everything else stays
@@ -146,7 +147,7 @@ export function assetCollectionSource(
       ? {
           filters: [{
             id: 'kind',
-            label: 'Kinds',
+            label: t('assets.kinds'),
             options: () => [...seenKinds].sort().map((value) => ({ value, label: value })),
           }],
         }

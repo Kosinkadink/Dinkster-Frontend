@@ -1,5 +1,6 @@
 import {
   formatByteSize,
+  t,
   localCollectionSource,
   type AssetRef,
   type CollectionEntry,
@@ -7,8 +8,9 @@ import {
   type SearchField,
 } from '@dinkster/core'
 import type { LogicalModel, LogicalModelVariant } from './logical-model.js'
+import { ELLIPSIS } from '@dinkster/core/display-tokens'
 
-const shortDigest = (digest: string): string => `${digest.slice(0, 15)}...`
+const shortDigest = (digest: string): string => digest.slice(0, 15) + ELLIPSIS
 
 const digestLike = (value: string): boolean => /^(blake3:)?[0-9a-f]{64}$/i.test(value)
 
@@ -87,7 +89,7 @@ export function logicalModelEntries(models: readonly LogicalModel[]): readonly C
     return [{
       id: `logical-model-group:${JSON.stringify(model.logicalId)}`,
       title: model.displayName,
-      badges: [`${model.variants.length} variants`],
+      badges: [t('assets.logicalModel.variants', { count: model.variants.length })],
       children: model.variants.map((variant) => variantEntry(model, variant, true)),
       ref: {
         kind: 'logical-model-group',

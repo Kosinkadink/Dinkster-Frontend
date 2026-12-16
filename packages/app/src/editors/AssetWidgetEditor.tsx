@@ -1,5 +1,6 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { activeLocale, assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
+import { NATIVE_PATH } from '@dinkster/core/display-tokens'
 import { ProductFullPath, ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductPath, ProductProgress, ProductSearchInput, ProductSelect, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
@@ -721,7 +722,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     const root = parts === null ? undefined : mounts().find((mount) => mount.id === parts[1])?.path
     if (parts === null || root === undefined) return ref.virtualPath || undefined
     const separator = root.includes('\\') && !root.includes('/') ? '\\' : '/'
-    return `${root.replace(/[\\/]$/u, '')}${separator}${parts[2]!.split('/').join(separator)}`
+    return NATIVE_PATH.replace('{root}', () => root.replace(/[\\/]$/u, '')).replace('{separator}', separator).replace('{path}', () => parts[2]!.split('/').join(separator))
   }
 
   // Models: the rows of every model of the field's type, from every model folder.
@@ -961,7 +962,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       <span class="collection-search-field">
         <ProductSearchInput value={modelQuery()} placeholder={message('assets.chooser.searchModels', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')) })}
           aria-label={message('assets.chooser.searchModels', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')) })}
-          clearLabel={`Clear ${message('assets.chooser.searchModels', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')) }).toLocaleLowerCase()}`}
+          clearLabel={message('assets.chooser.clearModelSearch', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')).toLocaleLowerCase() })}
           density="panel" data-testid="asset-models-search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-haspopup="listbox"
           aria-controls={modelResultsId} aria-busy={models?.loading() ?? false} autocomplete="off"
           onInput={(event) => setModelQuery(event.currentTarget.value)} />
@@ -1036,7 +1037,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             <ProductNotice tone="error" testId="asset-match-error">{text()}</ProductNotice>
           )}</Show>
           <Show when={!assetMatchPending() && assetMatchCandidates().length === 0 && assetMatchError() === undefined}>
-            <ProductPanelMessage tone="empty" message="No exact local matches. Refresh or search the assets below." />
+            <ProductPanelMessage tone="empty" message={message('assets.match.noExactLocal')} />
           </Show>
           <div class="asset-match-candidates">
             <Show when={assetMatchCandidates().length > 0}>
