@@ -30,6 +30,11 @@ it('retains keyed failures and classifies request authority before remote prose 
   ] as const) {
     const error = new RequestFailure('DELETE', '/api/mounts/outputs', status, 'private remote diagnostic', undefined, code, { secret: 'not for display' })
     expect(appFailure(error)).toEqual({ key, retryable, detail: error.message, cause: error })
+    expect(appFailure(error, 'collection.state.failed', { source: 'Runs' })).toEqual({
+      key: key === 'request.reason.access' ? key : 'collection.state.failed',
+      ...(key === 'request.reason.access' ? {} : { params: { source: 'Runs' } }),
+      retryable, detail: error.message, cause: error,
+    })
     expect(appFailure(error).detail).not.toContain('private')
   }
   expect(appFailure(new RuntimeSettingsError(403, undefined))).toMatchObject({ key: 'request.reason.access', retryable: false })

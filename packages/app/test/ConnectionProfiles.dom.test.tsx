@@ -88,12 +88,12 @@ describe('Backend saved connections', () => {
     const { root, app } = mount(bridge)
     const backend = app.addBackend('https://host:8443', 'Studio source', false, 'dinkster')!
     ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
-    backend.schemaState.set({ status: 'error', reason: 'access', message: 'Access refused' })
+    backend.schemaState.set({ status: 'error', reason: 'access', failure: { key: 'request.reason.access', retryable: false } })
     await flush()
     const row = root.querySelector(`[data-connection="${backend.id}"]`)!
     row.querySelector<HTMLButtonElement>('button[aria-controls]')!.click()
     const notice = row.querySelector('[role="alert"]')!
-    expect([...notice.querySelectorAll('button')].map((action) => action.textContent)).toEqual(['Change access token', 'Retry'])
+    expect([...notice.querySelectorAll('button')].map((action) => action.textContent)).toEqual(['Change access token'])
     notice.querySelector<HTMLButtonElement>('button')!.click()
     ;(root.querySelector('[data-testid="profile-token-clear"]') as HTMLButtonElement).click()
     await flush()
