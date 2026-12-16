@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js'
-import type { Delegation, DinksterConnection, PrincipalSummary } from '@dinkster/client'
+import { PERSON_ONLY_ROUTES, type Delegation, type DinksterConnection, type PrincipalSummary } from '@dinkster/client'
 import { ProductCheckbox } from './ProductControls.js'
 import { copyText, createPageLoad, ProductButton, ProductCopyButton, ProductPageLoad, ProductPageRefreshProblem, ProductSelect, ProductTextInput } from '@dinkster/ui'
 import { dataRead, dataChanged } from './data-invalidation.js'
@@ -20,6 +20,27 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   queue: 'agentPermissions.category.queue',
   operate: 'agentPermissions.category.operate',
 }
+
+// The engine's route catalog decides which routes refuse every agent; this
+// only words them, and a new person-only route fails to typecheck until it
+// is worded here.
+const PERSON_ONLY_ACTIONS: Readonly<Record<typeof PERSON_ONLY_ROUTES[number], string>> = {
+  'identity.accountSignInCode': 'agentPermissions.personOnly.account',
+  'identity.cancelAccountSignIn': 'agentPermissions.personOnly.account',
+  'identity.deleteSecret': 'agentPermissions.personOnly.secrets',
+  'identity.signOutAccount': 'agentPermissions.personOnly.account',
+  'identity.startAccountSignIn': 'agentPermissions.personOnly.account',
+  'identity.stopMachineTrust': 'agentPermissions.personOnly.machines',
+  'identity.trustMachine': 'agentPermissions.personOnly.machines',
+  'identity.writeSecret': 'agentPermissions.personOnly.secrets',
+  'models.cancelProviderSignIn': 'agentPermissions.personOnly.huggingFace',
+  'models.clearProviderCredentials': 'agentPermissions.personOnly.huggingFace',
+  'models.pollProviderSignIn': 'agentPermissions.personOnly.huggingFace',
+  'models.saveProviderCredentials': 'agentPermissions.personOnly.huggingFace',
+  'models.startProviderSignIn': 'agentPermissions.personOnly.huggingFace',
+  'runtimeSettings.answerSecurity': 'agentPermissions.personOnly.security',
+}
+const personOnlyActions = [...new Set(PERSON_ONLY_ROUTES.map((route) => PERSON_ONLY_ACTIONS[route]))]
 
 const orderedCategories = (categories: Readonly<Record<string, boolean>>): readonly string[] => {
   const keys = Object.keys(categories)
@@ -229,6 +250,10 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
           <ProductPageRefreshProblem page={load().delegationsPage} read={load().readDelegations} message={message('request.refreshFailed')} />
         </div>
         <p>{message('agentPermissions.description')}</p>
+        <div class="agent-permissions-person-only" data-testid="agent-permissions-person-only">
+          <p>{message('agentPermissions.personOnly.title')}</p>
+          <ul><For each={personOnlyActions}>{(action) => <li>{message(action)}</li>}</For></ul>
+        </div>
         <Show when={self()}>
           <div class="agent-permissions-row dinkster-list-row" data-testid="connect-agent">
             <h4>{message('agentPermissions.connect')}</h4>
