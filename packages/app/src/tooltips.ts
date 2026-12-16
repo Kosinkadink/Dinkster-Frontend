@@ -181,7 +181,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     }))
     return {
       title: recordTypeLabel(record),
-      lines: record.fields.map((field, index) => `${field.name}: ${fields[index]!.tooltip}`),
+      lines: record.fields.map((field, index) => translate('canvas.hover.recordField', { name: field.name, type: fields[index]!.tooltip })),
       ...(Object.keys(lineEnds).length === 0 ? {} : { lineEnds }),
     }
   }

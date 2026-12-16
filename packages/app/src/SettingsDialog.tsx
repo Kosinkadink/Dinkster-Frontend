@@ -466,7 +466,7 @@ export function SettingsDialog(props: {
   const matches = createMemo(() => querySettingsIndex(index(), query()).flatMap((entry) => entry.matches).filter((match) => {
     if (match.id === 'canvas.detailMinPercent' && automaticDetails()) return false
     const place = match.source === 'setting' ? location(match.definition) : { group: 'shortcuts', section: match.id.split('.')[0]! }
-    const section = `${groupLabel(place.group)} - ${sectionLabel(place.group, place.section)}`
+    const section = message('settingsPage.searchSection', { group: groupLabel(place.group), section: sectionLabel(place.group, place.section) })
     const description = match.source === 'setting' ? match.definition.description ?? '' : ''
     return [match.name, description, section, match.id].some((text) => productSearchMarks(text, query()).length > 0)
   }))
@@ -540,7 +540,7 @@ export function SettingsDialog(props: {
       const key = `${place.group}:${place.section}`
       let section = groups.get(key)
       if (!section) {
-        section = { key, label: `${groupLabel(place.group)} - ${sectionLabel(place.group, place.section)}`, rows: [] }
+        section = { key, label: message('settingsPage.searchSection', { group: groupLabel(place.group), section: sectionLabel(place.group, place.section) }), rows: [] }
         groups.set(key, section)
       }
       section.rows.push({ key: `${match.source}:${match.id}`, title: match.name,
