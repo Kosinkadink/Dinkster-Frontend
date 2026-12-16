@@ -1,23 +1,30 @@
 {
   "format": "dinkster-workflow",
   "formatVersion": 1,
-  "lineage": "visual-programming-lazy-gate-inside-map",
+  "lineage": "visual-programming-repeat-a-running-sum",
   "root": "root",
   "graphs": {
     "root": {
       "id": "root",
-      "name": "Lazy gate inside map",
+      "name": "Repeat to a running sum",
       "nodes": {
         "region": {
           "id": "region",
-          "type": "#lazyBody",
+          "type": "#repeatBody",
           "values": {
-            "item": [1, 2, 3],
-            "enabled": true
+            "item": [1, 2, 3, 4],
+            "total": 0
           },
           "region": {
-            "kind": "map",
-            "elementPorts": ["item"]
+            "kind": "repeat",
+            "elementPorts": ["item"],
+            "statePorts": ["total"],
+            "outputRoles": {
+              "result": {
+                "kind": "state",
+                "statePort": "total"
+              }
+            }
           }
         }
       },
@@ -26,60 +33,37 @@
       "reroutes": {},
       "nextOrdinal": 1
     },
-    "lazyBody": {
-      "id": "lazyBody",
-      "name": "Lazy gate inside a region",
+    "repeatBody": {
+      "id": "repeatBody",
+      "name": "Accumulate a running sum",
       "nodes": {
-        "input": {
-          "id": "input",
-          "type": "dinkster.utilities.math_expression",
-          "values": { "expression": "a + 0" },
-          "dynamic": { "values": { "members": ["a"] } }
-        },
-        "gate": {
-          "id": "gate",
-          "type": "dinkster.route.gate",
-          "values": {}
-        },
         "add": {
           "id": "add",
           "type": "dinkster.utilities.math_expression",
-          "values": { "expression": "a + 0" },
-          "dynamic": { "values": { "members": ["a"] } }
+          "values": { "expression": "a + b" },
+          "dynamic": { "values": { "members": ["a", "b"] } }
         },
         "item": {
           "id": "item",
           "type": "dinkster.utilities.primitive_int",
           "values": {}
+        },
+        "total": {
+          "id": "total",
+          "type": "dinkster.utilities.primitive_int",
+          "values": {}
         }
       },
       "links": {
-        "itemToInput": {
-          "id": "itemToInput",
+        "totalToAdd": {
+          "id": "totalToAdd",
+          "from": { "node": "total", "port": "INT" },
+          "to": { "node": "add", "port": "values.a" }
+        },
+        "itemToAdd": {
+          "id": "itemToAdd",
           "from": { "node": "item", "port": "INT" },
-          "to": { "node": "input", "port": "values.a" }
-        },
-        "inputToGate": {
-          "id": "inputToGate",
-          "from": {
-            "node": "input",
-            "port": "INT"
-          },
-          "to": {
-            "node": "gate",
-            "port": "value"
-          }
-        },
-        "gateToAdd": {
-          "id": "gateToAdd",
-          "from": {
-            "node": "gate",
-            "port": "value"
-          },
-          "to": {
-            "node": "add",
-            "port": "values.a"
-          }
+          "to": { "node": "add", "port": "values.b" }
         }
       },
       "nets": {},
@@ -97,11 +81,11 @@
           },
           {
             "kind": "input",
-            "id": "enabled",
+            "id": "total",
             "binds": {
               "kind": "port",
-              "node": "gate",
-              "port": "condition"
+              "node": "total",
+              "port": "value"
             }
           },
           {
@@ -115,7 +99,7 @@
           }
         ]
       },
-      "nextOrdinal": 7
+      "nextOrdinal": 5
     }
   },
   "view": {
@@ -130,12 +114,12 @@
           }
         }
       },
-      "lazyBody": {
+      "repeatBody": {
         "nodes": {}
       }
     }
   },
   "meta": {
-    "title": "Lazy gate inside map"
+    "title": "Repeat to a running sum"
   }
 }

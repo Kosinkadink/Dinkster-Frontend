@@ -423,7 +423,7 @@ describe('fresh subgraph create planner', () => {
         position: { x: 30, y: 40 },
         values: { item: [], state: 0 },
         region: {
-          kind: 'fold',
+          kind: 'repeat',
           elementPorts: ['item'],
           statePorts: ['state'],
           outputRoles: { result: { kind: 'state', statePort: 'state' } },
@@ -437,7 +437,7 @@ describe('fresh subgraph create planner', () => {
     expect(session.doc.graphs.g0!.nodes.starter).toEqual({ id: 'starter', type: 'Starter', values: {} })
     expect(session.doc.view.graphs.g0!.nodes.starter!.position).toEqual({ x: 10, y: 20 })
     expect(session.doc.graphs.root!.nodes.n20!.region).toEqual({
-      kind: 'fold', elementPorts: ['item'], statePorts: ['state'],
+      kind: 'repeat', elementPorts: ['item'], statePorts: ['state'],
       outputRoles: { result: { kind: 'state', statePort: 'state' } },
     })
     expect(checkDocument(session.doc)).toEqual([])
@@ -2426,7 +2426,7 @@ describe('subgraph.flatten L5-L6 core command', () => {
     { name: 'nonempty occurrence ext', mutate: (doc: MutableDocument, invocation: any) => { doc.graphs.root.nodes.occurrence.ext = { pack: 1 }; refreshFlattenFingerprint(doc, invocation) }, code: 'subgraph.flatten.extensionStateUnsupported' },
     { name: 'body boundary ext', mutate: (doc: MutableDocument, invocation: any) => { doc.graphs.body.boundary.body[0].ext = { pack: 1 }; refreshFlattenFingerprint(doc, invocation) }, code: 'subgraph.flatten.boundaryExtensionUnsupported' },
     { name: 'bypassed shell', mutate: (doc: MutableDocument, invocation: any) => { doc.graphs.root.nodes.occurrence.mode = 'bypassed'; refreshFlattenFingerprint(doc, invocation) }, code: 'subgraph.flatten.modeUnsupported' },
-    { name: 'region shell', mutate: (doc: MutableDocument, invocation: any) => { doc.graphs.root.nodes.occurrence.region = { kind: 'map', elementPorts: ['input'] }; refreshFlattenFingerprint(doc, invocation) }, code: 'subgraph.flatten.regionUnsupported' },
+    { name: 'region shell', mutate: (doc: MutableDocument, invocation: any) => { doc.graphs.root.nodes.occurrence.region = { kind: 'repeat', elementPorts: ['input'] }; refreshFlattenFingerprint(doc, invocation) }, code: 'subgraph.flatten.repeatUnsupported' },
     { name: 'missing required state plan with dormant state', mutate: (doc: MutableDocument, invocation: any) => { doc.graphs.root.nodes.occurrence.values.netInput = 3; delete invocation.params.statePlan; refreshFlattenSchemaDigest(invocation); refreshFlattenFingerprint(doc, invocation) }, code: 'params.invalid' },
     { name: 'missing required state plan with dynamic state', mutate: (doc: MutableDocument, invocation: any) => { doc.graphs.root.nodes.occurrence.dynamic = { choice: { selected: 'x' } }; delete invocation.params.statePlan; refreshFlattenSchemaDigest(invocation); refreshFlattenFingerprint(doc, invocation) }, code: 'params.invalid' },
     { name: 'ready state plan paired with unresolved route', mutate: (doc: MutableDocument, invocation: any) => { invocation.params.schemaSnapshot['#child'].body[0] = { kind: 'choice', id: 'in', options: [], shared: [], required: false }; invocation.params.boundaryPlan[0].route = 'unresolved'; refreshFlattenSchemaDigest(invocation); refreshFlattenFingerprint(doc, invocation) }, code: 'params.invalid' },
@@ -2494,13 +2494,13 @@ describe('subgraph lifecycle prospective DAG and shell refusals', () => {
 
   it('builds the canonical shell refusal with a nested occurrence anchor', () => {
     expect(flattenShellRefusalDiagnostic(
-      { region: { kind: 'map', elementPorts: ['in'] } },
+      { region: { kind: 'repeat', elementPorts: ['in'] } },
       'nestedBody',
       ['outer', 'middle'],
       'region',
     )).toMatchObject({
-      code: 'subgraph.flatten.regionUnsupported',
-      message: 'A subgraph with a region cannot be flattened.',
+      code: 'subgraph.flatten.repeatUnsupported',
+      message: 'A repeating subgraph cannot be flattened.',
       refs: [{ graphId: 'nestedBody', nodeId: 'region' }],
       anchor: { occurrence: { instancePath: ['outer', 'middle'], node: 'region' } },
     })

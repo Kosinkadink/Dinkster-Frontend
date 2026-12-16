@@ -20,30 +20,13 @@ export default async function runLiveVitest(): Promise<void> {
       resolve(import.meta.dirname, "tests/withdrawn-drafts.json"),
       "utf8",
     ),
-  ) as { nodes: string[]; templates: Record<string, string[]> };
+  ) as { nodes: string[] };
   const nodeResponse = await fetch(`${native}/api/nodes?wire=45`);
   assert(nodeResponse.ok, "Live node catalog must be available");
   const { nodes } = (await nodeResponse.json()) as {
     nodes: Record<string, unknown>;
   };
-  const templateResponse = await fetch(`${native}/api/templates`);
-  assert(templateResponse.ok, "Live template catalog must be available");
-  const { templates } = (await templateResponse.json()) as {
-    templates: { pack: string; id: string }[];
-  };
   const allowedWithdrawals = new Set<string>();
-  for (const id of Object.keys(withdrawn.templates)) {
-    if (
-      !templates.some(
-        (template) =>
-          template.pack === "dinkster-nodes-foundation" && template.id === id,
-      )
-    ) {
-      allowedWithdrawals.add(
-        `live production loop templates ${id} loads, round-trips, compiles, executes, and replays`,
-      );
-    }
-  }
   const examples = resolve(root, "docs/examples/loops-and-subgraphs");
   const expected = JSON.parse(
     await readFile(resolve(examples, "expected-results.json"), "utf8"),
@@ -73,17 +56,10 @@ export default async function runLiveVitest(): Promise<void> {
       package: "@dinkster/client",
       files: [
         "test/collab-live.integration.test.ts",
-        "test/loop-templates.live.test.ts",
         "test/executable-examples.test.ts",
         "test/boundary-execution.live.test.ts",
       ],
-      count: 56,
-    },
-    {
-      name: "native-app",
-      package: "@dinkster/app",
-      files: ["test/regions-live.integration.test.ts"],
-      count: 6,
+      count: 47,
     },
   ];
   for (const suite of suites) {

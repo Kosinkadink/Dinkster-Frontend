@@ -91,12 +91,12 @@ the selection is exactly one resolvable subgraph occurrence.
 
 Lifecycle operations fail closed. A refusal changes nothing and appears in
 Problems with its stable code, human-readable message, and node or port
-anchor when supplied. Codes such as `subgraph.flatten.regionUnsupported` are
+anchor when supplied. Codes such as `subgraph.flatten.repeatUnsupported` are
 not translated or renamed. Select the anchored Problems entry to navigate to
 the affected node.
 
-Region occurrences intentionally refuse one-level flatten because ordinary
-nodes cannot preserve map, fold, or while semantics, and bypassed occurrences
+Repeat occurrences intentionally refuse one-level flatten because ordinary
+nodes cannot preserve repetition, and bypassed occurrences
 refuse it because ordinary nodes have no equivalent passthrough. A muted
 occurrence flattens to muted nodes.
 

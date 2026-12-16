@@ -154,7 +154,7 @@ export function resolveNodeMenuGroups(
     items: group.items.filter((item) => item.id !== 'core.node.groupSelection' || groupSelectionAvailable).map((item) =>
       item.id === 'core.node.queueSelection' && !queueUpToAvailable
         ? { ...item, disabled: true, ...(queueUpToReason === undefined ? {} : { disabledReason: queueUpToReason }) }
-        : (item.id === 'core.canvas.createSubgraph' || item.id.startsWith('core.canvas.create') && item.id.endsWith('Region')) && !createSubgraphAvailable
+        : item.id === 'core.canvas.createSubgraph' && !createSubgraphAvailable
           ? { ...item, disabled: true }
           : item),
   }))
@@ -294,7 +294,7 @@ export function carriedPairMenuGroup(input: {
 }): ResolvedMenuGroup | undefined {
   const node = input.document.graphs[input.graphId]?.nodes[input.nodeId]
   const region = node?.region
-  if (node === undefined || region?.kind !== 'repeat') return undefined
+  if (node === undefined || region === undefined) return undefined
   const bodyId = subgraphDefIdOf(node.type)
   const body = bodyId === undefined ? undefined : input.document.graphs[bodyId]
   if (body === undefined || input.side === 'in' &&

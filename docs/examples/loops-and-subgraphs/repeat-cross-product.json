@@ -1,12 +1,12 @@
 {
   "format": "dinkster-workflow",
   "formatVersion": 1,
-  "lineage": "visual-programming-map-two-lists-with-cross-product-binding",
+  "lineage": "visual-programming-repeat-two-lists-with-cross-product-binding",
   "root": "root",
   "graphs": {
     "root": {
       "id": "root",
-      "name": "Map two lists with cross product binding",
+      "name": "Repeat over two lists with cross product binding",
       "nodes": {
         "region": {
           "id": "region",
@@ -16,7 +16,7 @@
             "right": [10, 20, 30]
           },
           "region": {
-            "kind": "map",
+            "kind": "repeat",
             "elementPorts": ["left", "right"],
             "binding": "cross"
           }
@@ -114,6 +114,6 @@
     }
   },
   "meta": {
-    "title": "Map two lists with cross product binding"
+    "title": "Repeat over two lists with cross product binding"
   }
 }

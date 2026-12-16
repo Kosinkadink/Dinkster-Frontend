@@ -1674,11 +1674,11 @@ describe('shared DocumentSession', () => {
   })
 
   it.each([
-    ['unknown key', { kind: 'map', surprise: true }],
-    ['legacy outputModes', { kind: 'map', outputModes: { items: 'gather' } }],
-    ['wrong binding type', { kind: 'map', binding: 17 }],
-    ['non-numeric maxIterations', { kind: 'map', maxIterations: 'unbounded' }],
-    ['malformed output role', { kind: 'fold', statePorts: ['state'], outputRoles: { result: { kind: 'state' } } }],
+    ['unknown key', { kind: 'repeat', surprise: true }],
+    ['legacy outputModes', { kind: 'repeat', outputModes: { items: 'gather' } }],
+    ['wrong binding type', { kind: 'repeat', binding: 17 }],
+    ['retired kind', { kind: 'map', elementPorts: ['items'] }],
+    ['malformed output role', { kind: 'repeat', statePorts: ['state'], outputRoles: { result: { kind: 'state' } } }],
   ])('rejects a foreign op with malformed region shape and resyncs: %s', async (_label, region) => {
     const { conn, session, ops } = await makeShared()
     conn.snapshotDoc = baseDoc()

@@ -16,7 +16,6 @@
   "packages/app/src/AudioRecorder.tsx": 1,
   "packages/app/src/BackendsPanel.tsx": 1,
   "packages/app/src/BadgePopover.tsx": 4,
-  "packages/app/src/BoundaryPanel.tsx": 8,
   "packages/app/src/ButtonOverlays.tsx": 1,
   "packages/app/src/CanvasChrome.tsx": 3,
   "packages/app/src/CanvasHost.tsx": 13,

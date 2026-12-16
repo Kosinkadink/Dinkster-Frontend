@@ -216,7 +216,7 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
   }
   const root = {
     ...compileGraph({ nodes: {
-      frame: { ...typedNode('frame', '#body', { item: state === 'outside' ? 0 : [0, 1, 2] }), ...(state !== 'outside' ? { region: { kind: 'map' as const, elementPorts: ['item'] } } : {}) },
+      frame: { ...typedNode('frame', '#body', { item: state === 'outside' ? 0 : [0, 1, 2] }), ...(state !== 'outside' ? { region: { kind: 'repeat' as const, elementPorts: ['item'] } } : {}) },
       ...(boundaryWired ? { outer: typedNode('outer', 'ListSource', { value: [73, 89] }) } : {}),
     }, links: boundaryWired && state !== 'boundary-net'
       ? { incoming: link('incoming', port('outer', 'out0'), port('frame', 'item')) } : {},

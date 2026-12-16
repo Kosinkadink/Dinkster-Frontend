@@ -198,18 +198,7 @@ around a row that is already shown, is not offered and is refused
 (`boundary.constructOwned`). Boundary diagnostics, such as a row of an option
 that is not chosen, appear inline on their item.
 
-## Regions and frozen views
-
-When the definition was reached through a region occurrence, the panel shows
-that occurrence's binding and iteration limit above the rows, and the selected
-row's input role, output role, state mapping, or continuation output in its
-settings. These controls dispatch the existing region
-commands; refused combinations leave the document unchanged and appear as a
-status message. Focus or hover an output-role choice for its runtime effect:
-Gather preserves one result per iteration, Compact keeps only present results,
-Flatten concatenates list results, State returns the final carried value, and
-Continuation selects the Boolean that repeats a while region. The choices edit
-only the drilled occurrence, not the shared definition.
+## Absence and frozen views
 
 Canvas input tooltips show what the consumer does when a linked value is absent.
 They distinguish a schema-declared policy from the required-input Skip and

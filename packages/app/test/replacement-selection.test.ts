@@ -2033,7 +2033,7 @@ describe('replace a node or selection', () => {
                 id: 'sink',
                 type: consumer === 'ordinary' ? 'sink' : '#consumer',
                 values: {},
-                ...(consumer.endsWith('region') ? { region: { kind: 'map', elementPorts: ['a', 'b'] } } : {}),
+                ...(consumer.endsWith('region') ? { region: { kind: 'repeat', elementPorts: ['a', 'b'] } } : {}),
               },
             },
             links: Object.fromEntries(
@@ -3490,7 +3490,7 @@ describe('replace a node or selection', () => {
         }, {
           root: 'parent', graphs: { parent: { id: 'parent', name: 'Repeated caller', nextOrdinal: 10,
             nodes: {
-              instance: { id: 'instance', type: '#g0', values: {}, region: { kind: 'map', elementPorts: ['item'],
+              instance: { id: 'instance', type: '#g0', values: {}, region: { kind: 'repeat', elementPorts: ['item'],
                 ...(role === 'gather' ? {} : { outputRoles: { kept: { kind: role }, dropped: { kind: role } } }),
               } },
               source: { id: 'source', type: 'source', values: {} },
@@ -3515,7 +3515,7 @@ describe('replace a node or selection', () => {
       expect(test.store.doc.graphs.parent!.links).toEqual({
         incoming: test.document.graphs.parent!.links.incoming, callerKeep, ...(lossy ? {} : { callerDrop }), unrelated, unresolvedWire: unresolved,
       })
-      expect(test.store.doc.graphs.parent!.nodes.instance!.region).toEqual({ kind: 'map', elementPorts: ['item'],
+      expect(test.store.doc.graphs.parent!.nodes.instance!.region).toEqual({ kind: 'repeat', elementPorts: ['item'],
         ...(role === 'gather' ? {} : { outputRoles: { kept: { kind: role }, ...(lossy ? {} : { dropped: { kind: role } }) } }),
       })
       test.undo()
@@ -3544,7 +3544,7 @@ describe('replace a node or selection', () => {
       unused: { id: 'unused', name: 'Unused caller', nextOrdinal: 0,
         nodes: {
           instance: { id: 'instance', type: '#g0', values: { saved: 7, seed: 0 }, dynamic: {},
-            region: { kind: role === 'state' ? 'fold' : 'map', elementPorts: ['item'],
+            region: { kind: 'repeat', elementPorts: ['item'],
               ...(role === 'state' ? { statePorts: ['seed'] } : {}),
               outputRoles: { kept: { kind: 'last' }, dropped: role === 'state' ? { kind: 'state', statePort: 'seed' } : { kind: 'last' } },
             },

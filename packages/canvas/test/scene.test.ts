@@ -702,15 +702,15 @@ it('draws collected lists as present unless an incoming region value may be abse
     { kind: 'output', id: 'out', type: integer },
   ] }
   const resolve = (type: string) => [source, gate, pass].find((schema) => schema.type === type)
-  for (const kind of ['repeat', 'map'] as const) for (const role of ['gather', 'compact', 'last'] as const) {
+  for (const rounds of ['count', 'lists'] as const) for (const role of ['gather', 'compact', 'last'] as const) {
     const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'collection-presence', root: 'root', graphs: {
       root: { id: 'root', name: 'Root', nextOrdinal: 7, nets: {}, reroutes: {}, nodes: {
         source: { id: 'source', type: 'Source', values: {} },
         gate: { id: 'gate', type: 'Gate', values: {} },
         bypass: { id: 'bypass', type: 'Gate', values: {}, mode: 'bypassed' },
         pass: { id: 'pass', type: 'Pass', values: {} },
-        present: { id: 'present', type: '#body', values: {}, region: { kind, ...(kind === 'repeat' ? { countPort: '$times' } : { elementPorts: ['input'] }), outputRoles: { result: { kind: role } } } },
-        missing: { id: 'missing', type: '#body', values: {}, region: { kind, ...(kind === 'repeat' ? { countPort: '$times' } : { elementPorts: ['input'] }), outputRoles: { result: { kind: role } } } },
+        present: { id: 'present', type: '#body', values: {}, region: { kind: 'repeat', ...(rounds === 'count' ? { countPort: '$times' } : { elementPorts: ['input'] }), outputRoles: { result: { kind: role } } } },
+        missing: { id: 'missing', type: '#body', values: {}, region: { kind: 'repeat', ...(rounds === 'count' ? { countPort: '$times' } : { elementPorts: ['input'] }), outputRoles: { result: { kind: role } } } },
         sink: { id: 'sink', type: 'Gate', values: {} },
       }, links: {
         beforeBypass: { id: 'beforeBypass', from: { node: 'source', port: 'out' }, to: { node: 'bypass', port: 'in' } },
@@ -729,18 +729,18 @@ it('draws collected lists as present unless an incoming region value may be abse
     const doc = loaded.document!
     const scene = buildScene({ document: doc, graphId: 'root', resolve: documentResolver(doc, resolve),
       tokens: defaultTokens, measure, widgetMeasure })
-    const expected = role === 'last' || (kind === 'map' && role === 'gather')
-    expect(scene.links.find((link) => link.id === 'result')?.maybeAbsent === true, `${kind}/${role}`).toBe(expected)
+    const expected = role === 'last'
+    expect(scene.links.find((link) => link.id === 'result')?.maybeAbsent === true, `${rounds}/${role}`).toBe(expected)
     for (const id of ['present', 'missing']) {
       const output = scene.nodes.find((node) => node.id === id)!.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === 'result')!
-      expect(output.maybeAbsent === true, `${id}/${kind}/${role}`).toBe(id === 'missing' || expected)
+      expect(output.maybeAbsent === true, `${id}/${rounds}/${role}`).toBe(id === 'missing' || expected)
     }
     const mutedDoc = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: {
       ...doc.graphs.root!.nodes, source: { ...doc.graphs.root!.nodes.source!, mode: 'muted' as const },
     } } } }
     const muted = buildScene({ document: mutedDoc, graphId: 'root', resolve: documentResolver(mutedDoc, resolve),
       tokens: defaultTokens, measure, widgetMeasure })
-    expect(muted.links.find((link) => link.id === 'result')?.maybeAbsent, `muted/${kind}/${role}`).toBe(true)
+    expect(muted.links.find((link) => link.id === 'result')?.maybeAbsent, `muted/${rounds}/${role}`).toBe(true)
   }
 })
 
@@ -3329,8 +3329,8 @@ describe('solver verdicts on scene edges', () => {
           id: asGraphDefId('root'), name: 'Root',
           nodes: {
             source: { id: asNodeId('source'), type: source.type, values: {} },
-            loopA: { id: asNodeId('loopA'), type: '#body', values: {}, region: { kind: 'map', elementPorts: ['item'] } },
-            loopB: { id: asNodeId('loopB'), type: '#body', values: {}, region: { kind: 'map', elementPorts: ['item'] } },
+            loopA: { id: asNodeId('loopA'), type: '#body', values: {}, region: { kind: 'repeat', elementPorts: ['item'] } },
+            loopB: { id: asNodeId('loopB'), type: '#body', values: {}, region: { kind: 'repeat', elementPorts: ['item'] } },
             sink: { id: asNodeId('sink'), type: listSink.type, values: {} },
           },
           links: {
@@ -3628,12 +3628,12 @@ describe('boundary pseudo-nodes', () => {
     })
   }
 
-  it.each(['map', 'repeat'] as const)('shows the immediate round and preserves entered pin names for %s', (kind) => {
+  it('shows the immediate round and preserves entered pin names', () => {
     const original = loadDocument(readJson('fixtures/workflows/exec-subgraph.json')).document as WorkflowDocument
     const document = structuredClone(original)
     ;(document.graphs.g0!.nodes as Record<string, unknown>).n0 = {
       ...document.graphs.g0!.nodes.n0!,
-      region: { kind, elementPorts: ['color'] },
+      region: { kind: 'repeat', elementPorts: ['color'] },
     }
     ;(document as any).occurrenceTopologies = {
       n0: {
@@ -3662,7 +3662,7 @@ describe('boundary pseudo-nodes', () => {
       type: { kind: 'concrete', name: 'INT' },
     })
     expect(drilled.boundaryNodes.find((node) => node.side === 'inputs')!.layout.rows).toContainEqual(expect.objectContaining({
-      output: expect.objectContaining({ portId: '@region:index', label: kind === 'repeat' ? 'counter' : 'round', regionIndex: true }),
+      output: expect.objectContaining({ portId: '@region:index', label: 'counter', regionIndex: true }),
     }))
     expect(drilled.links).toContainEqual(expect.objectContaining({
       from: { kind: 'boundary', side: 'inputs', item: '@region:index' },
@@ -3680,15 +3680,13 @@ describe('boundary pseudo-nodes', () => {
       occurrence: { owner: { instancePath: [], node: asNodeId('n0') }, plannerAvailable: true },
     })
     expect(ordinary.boundaryNodes.flatMap((node) => node.layout.pins).some((pin) => pin.regionIndex)).toBe(false)
-    if (kind === 'repeat') {
-      expect(drilled.boundaryNodes.find((node) => node.side === 'outputs')!.layout.rows).toContainEqual(expect.objectContaining({
-        input: expect.objectContaining({ portId: '@region:until', label: 'until', regionUntil: true }),
-      }))
-      const labels = (scene: Scene) => scene.boundaryNodes.flatMap((node) => node.layout.rows
-        .flatMap((row) => row.kind !== 'ports' ? [] : [row.input, row.output]
-          .flatMap((pin) => pin === undefined || pin.regionIndex || pin.regionUntil ? [] : [[node.side, pin.portId, pin.label]])))
-      expect(labels(drilled)).toEqual(labels(ordinary))
-    }
+    expect(drilled.boundaryNodes.find((node) => node.side === 'outputs')!.layout.rows).toContainEqual(expect.objectContaining({
+      input: expect.objectContaining({ portId: '@region:until', label: 'until', regionUntil: true }),
+    }))
+    const labels = (scene: Scene) => scene.boundaryNodes.flatMap((node) => node.layout.rows
+      .flatMap((row) => row.kind !== 'ports' ? [] : [row.input, row.output]
+        .flatMap((pin) => pin === undefined || pin.regionIndex || pin.regionUntil ? [] : [[node.side, pin.portId, pin.label]])))
+    expect(labels(drilled)).toEqual(labels(ordinary))
     expect(sceneOf('exec-subgraph').boundaryNodes).toEqual([])
   })
 

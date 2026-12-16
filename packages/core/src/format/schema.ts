@@ -556,7 +556,9 @@ export const WORKFLOW_SCHEMA = {
       additionalProperties: false,
       required: ['kind'],
       properties: {
-        kind: { enum: ['map', 'fold', 'while'] },
+        kind: { const: 'repeat' },
+        countPort: { type: 'string', minLength: 1 },
+        untilOutput: { type: 'string', minLength: 1 },
         elementPorts: { type: 'array', uniqueItems: true, items: { type: 'string', minLength: 1 } },
         statePorts: { type: 'array', uniqueItems: true, items: { type: 'string', minLength: 1 } },
         outputRoles: {
@@ -600,10 +602,9 @@ export const WORKFLOW_SCHEMA = {
             ],
           },
         },
-        continueOutput: { type: 'string', minLength: 1 },
         binding: { enum: ['zip', 'cross', 'broadcast'] },
-        maxIterations: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
         cachePolicy: { enum: ['reuse', 'rerun'] },
+        executionTarget: { type: 'string', minLength: 1, pattern: '^\\S+$' },
       },
     },
     linkData: {

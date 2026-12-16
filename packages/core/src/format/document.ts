@@ -146,7 +146,7 @@ export function resolveDynamicAddress(
 
 /** Occurrence-local repetition contract for a subgraph instance. */
 export interface RegionContract {
-  readonly kind: 'map' | 'fold' | 'while' | 'repeat'
+  readonly kind: 'repeat'
   /** Occurrence-owned whole-number input used instead of element lists. */
   readonly countPort?: string
   /** Boundary output checked after the round; true stops repetition. */
@@ -166,10 +166,7 @@ export interface RegionContract {
     | { readonly kind: 'last' }
     | { readonly kind: 'state'; readonly statePort: string }
   >>
-  /** Boundary output consumed as the while continuation condition. */
-  readonly continueOutput?: string
   readonly binding?: 'zip' | 'cross' | 'broadcast'
-  readonly maxIterations?: number
   readonly cachePolicy?: 'reuse' | 'rerun'
   /** Execution target ('auto' | 'local' | '@machine' | '@pool'). */
   readonly executionTarget?: string
@@ -203,13 +200,11 @@ export function regionContractShapeProblems(value: unknown): readonly RegionShap
   }
   const region = value as Record<string, unknown>
   const problems: RegionShapeProblem[] = []
-  const known = new Set(['kind', 'countPort', 'untilOutput', 'elementPorts', 'statePorts', 'outputRoles', 'continueOutput', 'binding', 'maxIterations', 'cachePolicy', 'executionTarget'])
+  const known = new Set(['kind', 'countPort', 'untilOutput', 'elementPorts', 'statePorts', 'outputRoles', 'binding', 'cachePolicy', 'executionTarget'])
   for (const key of Object.keys(region)) {
     if (!known.has(key)) problems.push({ field: `.${key}`, message: 'unknown region property' })
   }
-  if (region.kind !== 'map' && region.kind !== 'fold' && region.kind !== 'while' && region.kind !== 'repeat') {
-    problems.push({ field: '.kind', message: "expected one of 'map'|'fold'|'while'|'repeat'" })
-  }
+  if (region.kind !== 'repeat') problems.push({ field: '.kind', message: "expected 'repeat'" })
   for (const field of ['countPort', 'untilOutput'] as const) {
     if (region[field] !== undefined && (typeof region[field] !== 'string' || region[field].length === 0)) {
       problems.push({ field: `.${field}`, message: 'expected a non-empty string' })
@@ -263,15 +258,8 @@ export function regionContractShapeProblems(value: unknown): readonly RegionShap
       }
     }
   }
-  if (region.continueOutput !== undefined && (typeof region.continueOutput !== 'string' || region.continueOutput.length === 0)) {
-    problems.push({ field: '.continueOutput', message: 'expected a non-empty string' })
-  }
   if (region.binding !== undefined && region.binding !== 'zip' && region.binding !== 'cross' && region.binding !== 'broadcast') {
     problems.push({ field: '.binding', message: "expected 'zip', 'cross', or 'broadcast'" })
-  }
-  if (region.maxIterations !== undefined &&
-      (typeof region.maxIterations !== 'number' || !Number.isSafeInteger(region.maxIterations) || region.maxIterations < 0)) {
-    problems.push({ field: '.maxIterations', message: 'expected a safe integer >= 0' })
   }
   if (region.cachePolicy !== undefined && region.cachePolicy !== 'reuse' && region.cachePolicy !== 'rerun') {
     problems.push({ field: '.cachePolicy', message: "expected 'reuse' or 'rerun'" })

@@ -8,7 +8,6 @@
  */
 
 import type { PanelDescriptor } from './panels.js'
-import { ZIP } from '@dinkster/core/display-tokens'
 import { createEffect, createMemo, createSignal as createSolidSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import Plus from 'lucide-solid/icons/plus'
 import { Crosshair, Eraser, Group } from 'lucide-solid'
@@ -779,13 +778,6 @@ export function BoundaryPanel(props: { app: AppState }) {
     return ctx ? run({ command, params: { graphId: ctx.def.id, ...params } }, key) : Promise.resolve(false)
   }
 
-  const regionDispatch = (command: string, params: JsonObject): Promise<boolean> => {
-    const occurrence = regionCtx()
-    return occurrence
-      ? run({ command, params: { graphId: occurrence.parentGraphId, nodeId: occurrence.occurrenceNodeId, ...params } }, 'region')
-      : Promise.resolve(false)
-  }
-
   const rowKey = (row: Row): string => `item:${row.item.id}`
 
   const commitVisible = async (row: Row, value: string): Promise<void> => {
@@ -889,35 +881,6 @@ export function BoundaryPanel(props: { app: AppState }) {
     if (!row) return
     void remove(row)
   }))
-
-  // -- Region roles (unchanged controls, shown for the selected row) -------
-
-  const roleOf = (side: Side, item: BoundaryItem, region: RegionContract): string => {
-    if (side === 'inputs') {
-      if (region.elementPorts?.includes(item.id)) return 'element'
-      if (region.statePorts?.includes(item.id)) return 'state'
-      return 'capture'
-    }
-    if (region.continueOutput === item.id) return 'continuation'
-    return region.outputRoles?.[item.id]?.kind ?? 'gather'
-  }
-
-  const outputRoleExplanation = (role: 'gather' | 'compact' | 'flatten'): string => role === 'gather'
-    ? message('boundary.region.output.gather')
-    : role === 'compact'
-      ? message('boundary.region.output.compact')
-      : message('boundary.region.output.flatten')
-
-  const outputRoleTitle = (role: 'gather' | 'compact' | 'flatten'): string => role === 'gather'
-    ? message('boundary.region.output.gather.title')
-    : role === 'compact'
-      ? message('boundary.region.output.compact.title')
-      : message('boundary.region.output.flatten.title')
-
-  const statePortOf = (item: BoundaryItem, region: RegionContract): string | undefined => {
-    const role = region.outputRoles?.[item.id]
-    return role?.kind === 'state' ? role.statePort : undefined
-  }
 
   // -- Settings ------------------------------------------------------------
 
@@ -1079,101 +1042,6 @@ export function BoundaryPanel(props: { app: AppState }) {
           }}
         />
         <span class="boundary-quiet">{message('boundaryPanel.default.hint')}</span>
-      </Show>
-    )
-  }
-
-  const RegionRoles = (rolesProps: { row: Row; region: RegionContract }) => {
-    const row = () => rolesProps.row
-    const item = () => rolesProps.row.item
-    const region = () => rolesProps.region
-    return (
-      <Show
-        when={row().side === 'inputs'}
-        fallback={
-          <div role="group" class="region-role-controls" data-tooltip-session="region-output-role" aria-label={`Output ${itemName(row())} role`}>
-            <For each={['gather', 'compact', 'flatten'] as const}>
-              {(role) => (
-                <ProductButton size="compact"
-                  type="button"
-                  class="boundary-button"
-                  data-region-output={item().id}
-                  data-role-choice={role}
-                  data-tooltip-label={message('boundary.region.output.explanation', {
-                    role: outputRoleTitle(role),
-                    explanation: outputRoleExplanation(role),
-                  })}
-                  data-tooltip-detail={message('boundary.region.output.occurrenceOnly')}
-                  aria-label={`Set output ${itemName(row())} role to ${role}`}
-                  aria-pressed={roleOf(row().side, item(), region()) === role}
-                  disabled={editingDisabled()}
-                  onClick={() => regionDispatch('region.setOutputRole', { outputId: item().id, role })}
-                >
-                  {role}
-                </ProductButton>
-              )}
-            </For>
-            <For each={region().statePorts ?? []}>
-              {(statePort) => (
-                <ProductButton size="compact"
-                  type="button"
-                  class="boundary-button"
-                  data-region-output={item().id}
-                  data-state-port={statePort}
-                  data-tooltip-label={message('boundary.region.output.state', { statePort })}
-                  data-tooltip-detail={message('boundary.region.output.occurrenceOnly')}
-                  aria-label={`Set output ${itemName(row())} role to state ${statePort}`}
-                  aria-pressed={statePortOf(item(), region()) === statePort}
-                  disabled={editingDisabled()}
-                  onClick={() => regionDispatch('region.setOutputRole', { outputId: item().id, role: 'state', statePort })}
-                >
-                  {message('boundary.region.statePort', { port: statePort })}
-                </ProductButton>
-              )}
-            </For>
-            <Show when={region().kind !== 'repeat'}>
-              <ProductButton size="compact"
-                type="button"
-                class="boundary-button"
-                data-region-output={item().id}
-                data-role-choice="continue"
-                data-tooltip-label={message('boundary.region.output.continuation')}
-                data-tooltip-detail={message('boundary.region.output.occurrenceOnly')}
-                aria-label={`Use output ${item().displayName ?? item().id} as continuation`}
-                aria-pressed={region().continueOutput === item().id}
-                disabled={editingDisabled()}
-                onClick={() => regionDispatch('region.setContinueOutput', {
-                  ...(region().continueOutput === item().id ? {} : { outputId: item().id }),
-                })}
-              >
-                {message('boundary.region.continuation')}
-              </ProductButton>
-            </Show>
-          </div>
-        }
-      >
-        <div role="group" class="region-role-controls" aria-label={`Input ${item().displayName ?? item().id} role`}>
-          <For each={[
-            ['element', 'Element'],
-            ['state', 'State'],
-            ['broadcast', 'Capture'],
-          ] as const}>
-            {([role, label]) => (
-              <ProductButton size="compact"
-                type="button"
-                class="boundary-button"
-                data-region-input={item().id}
-                data-role-choice={role === 'broadcast' ? 'capture' : role}
-                aria-label={`Set input ${item().displayName ?? item().id} role to ${label.toLowerCase()}`}
-                aria-pressed={roleOf(row().side, item(), region()) === label.toLowerCase()}
-                disabled={editingDisabled()}
-                onClick={() => regionDispatch('region.setPortRole', { side: 'input', portId: item().id, role })}
-              >
-                {label}
-              </ProductButton>
-            )}
-          </For>
-        </div>
       </Show>
     )
   }
@@ -1408,13 +1276,6 @@ export function BoundaryPanel(props: { app: AppState }) {
               : message('boundaryPanel.empty.required')}</span>
           </Setting>
         </Show>
-        <Show when={regionCtx()?.region.kind !== 'repeat' ? regionCtx() : undefined}>
-          {(ctx) => (
-            <Setting label={message('boundaryPanel.role')}>
-              <RegionRoles row={row()} region={ctx().region} />
-            </Setting>
-          )}
-        </Show>
             <div class="dinkster-actions boundary-tree-actions">
               <UiButton
                 type="button"
@@ -1575,66 +1436,6 @@ export function BoundaryPanel(props: { app: AppState }) {
             <p class="boundary-frozen" data-testid="boundary-frozen" role="status">
               {message(sharedReadOnlyReason(activeTab()) ?? 'boundaryPanel.frozen')}
             </p>
-          </Show>
-          <Show when={regionCtx()?.region.kind !== 'repeat' ? regionCtx() : undefined}>
-            {(region) => (
-              <div
-                class="region-panel"
-                data-testid="region-panel"
-                role="group"
-                aria-label={`${region().region.kind[0]!.toUpperCase()}${region().region.kind.slice(1)} region settings`}
-              >
-                <div class="boundary-section-heading">
-                  <div>
-                    <p class="boundary-eyebrow">{message('boundary.region.occurrenceSettings')}</p>
-                    <h3>{message(`canvas.hover.region.${region().region.kind}Title`)}</h3>
-                  </div>
-                  <span class="boundary-state-badge">{region().region.binding ?? ZIP}</span>
-                </div>
-                <div class="region-control" role="group" aria-label={message('boundary.region.bindingAria')}>
-                  <span class="region-control-label">{message('boundary.region.binding')}</span>
-                  <For each={['zip', 'cross', 'broadcast'] as const}>
-                    {(binding) => (
-                      <ProductButton size="compact"
-                        type="button"
-                        class="boundary-button"
-                        data-region-binding={binding}
-                        aria-label={`Set binding to ${binding}`}
-                        aria-pressed={(region().region.binding ?? 'zip') === binding}
-                        disabled={editingDisabled()}
-                        onClick={() => regionDispatch('region.setBinding', { binding })}
-                      >
-                        {binding}
-                      </ProductButton>
-                    )}
-                  </For>
-                </div>
-                <Show when={region().region.kind !== 'repeat'}>
-                  <div class="region-control" role="group" aria-label={message('boundary.region.maxIterations')}>
-                    <label class="region-control-label" for="region-max-iterations">{message('boundary.region.maxIterations')}</label>
-                    <ProductNumberInput
-                      id="region-max-iterations"
-                      testId="region-max-iterations"
-                      inputMode="numeric"
-                      min={1}
-                      step={1}
-                      ariaLabel={message('boundary.region.maxIterations')}
-                      disabled={editingDisabled()}
-                      value={region().region.maxIterations ?? ''}
-                      onCommit={(raw) => {
-                        const value = raw.trim()
-                        regionDispatch('region.setMaxIterations', {
-                          maxIterations: value === '' ? null : Number(value),
-                        })
-                      }}
-                    />
-                  </div>
-                </Show>
-                <Show when={notice()?.key === 'region'}>
-                  <p class="boundary-message" data-tone="notice" data-testid="region-notice" role="status">{notice()!.text}</p>
-                </Show>
-              </div>
-            )}
           </Show>
           <div class="boundary-rows-heading">{message('boundaryPanel.rows')}</div>
           <Show

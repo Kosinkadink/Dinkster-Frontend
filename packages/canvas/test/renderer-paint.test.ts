@@ -3945,40 +3945,6 @@ describe('node chrome paint on the live renderer', () => {
     expect(brightText?.globalAlpha).toBe(1)
   })
 
-  it('paints region identity with a loop glyph, kind label, and doubled border without changing plain nodes', () => {
-    const scene = fixtureScene('clean')
-    const ordinary = nodeOf(scene, 'c1')
-    const region: SceneNode = {
-      ...ordinary,
-      node: { ...ordinary.node, region: { kind: 'map', elementPorts: ['value'] } },
-      regionKind: 'map',
-    }
-    const regionScene = { ...scene, nodes: scene.nodes.map((node) => node.id === region.id ? region : node) }
-    const regionCalls = paint(regionScene)
-    expect(regionCalls.some((call) => call.method === 'fillText' && call.args[0] === 'map')).toBe(true)
-    expect(nodeBorder(regionCalls, region)).toBeDefined()
-    expect(regionCalls.some((call) =>
-      call.method === 'roundRect' && call.args[0] === region.x + 3 && call.args[1] === region.y + 3 &&
-      call.args[2] === region.layout.width - 6 && call.args[3] === region.layout.height - 6
-    )).toBe(true)
-    expect(regionCalls.some((call) => call.method === 'arc' && call.strokeStyle === defaultTokens.colors.title)).toBe(true)
-
-    const ordinaryCalls = paint(scene)
-    expect(ordinaryCalls.some((call) => call.method === 'fillText' && call.args[0] === 'map')).toBe(false)
-    expect(ordinaryCalls.some((call) =>
-      call.method === 'roundRect' && call.args[0] === ordinary.x + 3 && call.args[1] === ordinary.y + 3 &&
-      call.args[2] === ordinary.layout.width - 6 && call.args[3] === ordinary.layout.height - 6
-    )).toBe(false)
-
-    const repeat: SceneNode = { ...region, node: { ...ordinary.node, region: { kind: 'repeat' } }, regionKind: 'repeat' }
-    const repeatCalls = paint({ ...scene, nodes: scene.nodes.map((node) => node.id === repeat.id ? repeat : node) })
-    expect(nodeBorder(repeatCalls, repeat)).toBeDefined()
-    expect(repeatCalls.some((call) =>
-      call.method === 'roundRect' && call.args[0] === repeat.x + 3 && call.args[1] === repeat.y + 3 &&
-      call.args[2] === repeat.layout.width - 6 && call.args[3] === repeat.layout.height - 6
-    )).toBe(false)
-  })
-
   it('keeps state outline precedence on a colored node', () => {
     const base = fixtureScene('clean')
     const scene: Scene = {

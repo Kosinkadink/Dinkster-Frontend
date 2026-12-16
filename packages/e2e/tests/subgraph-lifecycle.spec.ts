@@ -1779,7 +1779,7 @@ nativeTest('keyboard flatten explains bypass and repeat without exposing other r
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  for (const mode of ['map', 'repeat', 'bypassed'] as const) {
+  for (const mode of ['repeat', 'bypassed'] as const) {
     expect(await page.evaluate((mode) => {
       const app = window.__dinksterTest!.app
       app.registerSchemas([{
@@ -1792,7 +1792,7 @@ nativeTest('keyboard flatten explains bypass and repeat without exposing other r
         graphs: {
           root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
             box: { id: 'box', type: '#sub', values: { image: [], $times: 2 }, ...(mode === 'bypassed' ? { mode }
-              : { region: mode === 'repeat' ? { kind: 'repeat', countPort: '$times' } : { kind: 'map', elementPorts: ['image'] } }) },
+              : { region: { kind: 'repeat', countPort: '$times' } }) },
           } },
           sub: { id: 'sub', name: 'Image tools', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
             inner: { id: 'inner', type: 'FlattenImage', values: {} },
@@ -1812,13 +1812,8 @@ nativeTest('keyboard flatten explains bypass and repeat without exposing other r
     const refusal = page.locator('.dinkster-toast-message:not([data-message-measuring])')
     await expect(refusal).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`flatten-${mode}.png`), animations: 'disabled' })
-    if (mode === 'map') {
-      await expect(refusal).toContainText('That change cannot be made here.')
-      await expect(refusal).not.toContainText('region')
-    } else {
-      await expect(refusal).toContainText(mode === 'bypassed'
-        ? 'A bypassed subgraph cannot be flattened.' : 'A repeating subgraph cannot be flattened.')
-    }
+    await expect(refusal).toContainText(mode === 'bypassed'
+      ? 'A bypassed subgraph cannot be flattened.' : 'A repeating subgraph cannot be flattened.')
     expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
     await refusal.getByRole('button').click()
     await expect(refusal).toBeHidden()
@@ -1888,7 +1883,7 @@ test('region occurrence disables toolbox flatten with its refusal reason', async
         type: '#regionBody',
         values: { item: [] },
         position,
-        region: { kind: 'map', elementPorts: ['item'] },
+        region: { kind: 'repeat', elementPorts: ['item'] },
       },
     })
     if (!added.ok) throw new Error(`node.add refused: ${JSON.stringify(added.diagnostics)}`)
@@ -1909,5 +1904,5 @@ test('region occurrence disables toolbox flatten with its refusal reason', async
   const flattenButton = await page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons
     .find((entry) => entry.button.id === 'core.flattenSubgraph')!.button)
   expect(flattenButton.disabled).toBe(true)
-  expect(flattenButton.reason).toContain('A subgraph with a region cannot be flattened.')
+  expect(flattenButton.reason).toContain('A repeating subgraph cannot be flattened.')
 })

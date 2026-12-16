@@ -62,7 +62,6 @@ import {
   outerConstructAddress,
   portAddressKey,
   portRefKey,
-  regionBoundaryLabels,
   repeatPinChoices,
   resolveBoundaryRoute,
   resolveOccurrenceLinkEndpoint,
@@ -527,7 +526,7 @@ export interface SceneNode {
   /** '#<defId>' instance nodes get the subgraph badge. */
   readonly isSubgraph: boolean
   /** Presentation-only projection of an occurrence-local repetition contract. */
-  readonly regionKind?: 'map' | 'fold' | 'while' | 'repeat'
+  readonly regionKind?: 'repeat'
   /** Set when the document resolver has no schema for the node type. */
   readonly unrecognized?: true
   /** Set when the node's schema could not be resolved (rendered as an error shell). */
@@ -2009,7 +2008,7 @@ function buildSceneWithPrimitives(
           if (isSub) nextSubgraphNodeIds.add(id)
           else nextSubgraphNodeIds.delete(id)
         }
-        const isRepeat = node.region?.kind === 'repeat'
+        const isRepeat = node.region !== undefined
         if (isRepeat !== priorBlock!.repeatNodeIds.has(id)) {
           nextRepeatNodeIds ??= new Set(priorBlock!.repeatNodeIds)
           if (isRepeat) nextRepeatNodeIds.add(id)
@@ -2206,7 +2205,7 @@ function buildSceneWithPrimitives(
               if (names.length === 1) type = typeExprFromTypeId(names[0]!)
               else if (names.length > 1) type = { kind: 'union', names }
             }
-            if (node.region?.kind === 'repeat' && pin.direction === 'out' && pin.widgetTap !== true && sourcePath !== undefined) {
+            if (node.region !== undefined && pin.direction === 'out' && pin.widgetTap !== true && sourcePath !== undefined) {
               const body = definitionId === undefined ? undefined : input.document.graphs[definitionId]
               const item = boundaryItems(body?.boundary, 'outputs').find((item) => item.id === pin.portId)
               const owner = { instancePath: sourcePath, node: asNodeId(node.id) }
@@ -2314,7 +2313,7 @@ function buildSceneWithPrimitives(
       : (input.tokens.headerHeight - mark.size) / 2 + canvasPaintTokens.node.titleBadgeGap
         + titleBadgeWidth(occurrences >= 2 ? occurrences : undefined,
           (text) => measure(text, 'title') * input.tokens.badgeTab.fontSize / input.tokens.titleFontSize)
-        + (node.region?.kind === 'repeat' ? mark.size + canvasPaintTokens.badge.tab.gap : 0)
+        + (node.region !== undefined ? mark.size + canvasPaintTokens.badge.tab.gap : 0)
     const missingTitle = node.title ?? definitionName ?? input.missingNodeTitles?.get(node.type)
     const elaborated = schema
       ? elaborateShown(schema, occurrenceNode, liveConnectivity(live, node.id), node.id, problemPorts.get(node.id), view?.views,
@@ -3366,7 +3365,7 @@ function buildSceneWithPrimitives(
           primSet.add(id)
         }
         if (isSub) subIds.add(id)
-        if (node.region?.kind === 'repeat') repIds.add(id)
+        if (node.region !== undefined) repIds.add(id)
         if (node.virtual === true) virtIds.add(id)
         const resolvedForCounts = input.resolve(node.type)
         if (resolvedForCounts !== undefined && inputsOf(resolvedForCounts).some((f) => f.listCountOf !== undefined)) listCountIds.add(id)
@@ -3487,7 +3486,7 @@ function buildSceneWithPrimitives(
     const derivedInputs = derived ? inputsOf(derived) : []
     const derivedOutputs = derived ? outputsOf(derived) : []
     const enteringChoice = (port: string, type: TypeExpr | undefined): PinLayout['repeatChoice'] => {
-      if (ownerNode?.region?.kind !== 'repeat') return undefined
+      if (ownerNode?.region === undefined) return undefined
       const incoming = ownerGraph === undefined || input.occurrence === undefined ? undefined
         : projectionSolver.incomingCardinalityOf(ownerGraph.id, input.occurrence.owner.instancePath, ownerNode.id, port)
       const repeatType: TypeExpr | undefined = incoming === 'list'
@@ -3842,10 +3841,8 @@ function buildSceneWithPrimitives(
       item: BoundaryItem,
       derivedLabel: string | undefined,
       defaults: ReadonlyMap<string, string>,
-      roles: ReadonlyMap<string, string> | undefined,
     ): string => {
       if (item.displayName !== undefined) return item.displayName
-      if (roles !== undefined) return roles.get(item.id) ?? 'Boundary'
       if (derivedLabel !== undefined) return derivedLabel
       return defaults.get(item.id) ?? 'Boundary'
     }
@@ -3855,8 +3852,6 @@ function buildSceneWithPrimitives(
     const markLabels = new Map<string, string>()
     const slotsOf = (items: readonly BoundaryItem[], side: 'inputs' | 'outputs'): BoundarySlotInfo[] => {
       const defaults = defaultBoundaryLabels(items)
-      const roles = ownerNode?.region === undefined || ownerNode.region.kind === 'repeat'
-        ? undefined : regionBoundaryLabels(items, ownerNode.region, side)
       return items.map((item) => {
         const spec =
           side === 'inputs'
@@ -3886,7 +3881,7 @@ function buildSceneWithPrimitives(
           (row.kind === 'section' && row.sectionId === `group:${item.id}`) || (row.kind === 'widget' && row.inputId === item.id))
         const inheritedLabel = constructHead !== undefined && 'label' in constructHead ? constructHead.label : undefined
         const label = boundaryLabel(item,
-          (tree === undefined ? fields?.[0]?.label : undefined) ?? spec?.displayName ?? inheritedLabel, defaults, roles)
+          (tree === undefined ? fields?.[0]?.label : undefined) ?? spec?.displayName ?? inheritedLabel, defaults)
         const editorSpaces = fields === undefined ? undefined : outsideSpaces.get(item.id)
         const fieldStatus = fields === undefined ? undefined : input.fieldStatus?.[boundarySceneId('inputs')]
         const pinless = side === 'inputs' && item.wireHidden === true
@@ -3895,7 +3890,7 @@ function buildSceneWithPrimitives(
           id: item.id,
           label,
           ...(type === undefined ? {} : { type }),
-          ...(ownerNode?.region?.kind === 'repeat'
+          ...(ownerNode?.region !== undefined
             ? { repeatChoice: side === 'inputs' ? enteringChoice(item.id, type)
               : repeatPinChoices(ownerNode.region, 'out', item.id, type) } : {}),
           ...(spec?.kind === 'input' && spec.acceptsList ? { acceptsList: spec.acceptsList } : {}),
@@ -3914,12 +3909,12 @@ function buildSceneWithPrimitives(
       connection.from.node === DINKSTER_REGION_PSEUDO_NODE && connection.from.port === 'index')
     const regionIndexSlots: BoundarySlotInfo[] = ownerNode?.region === undefined && !hasCounter ? [] : [{
       id: REGION_INDEX_SLOT,
-      label: ownerNode?.region === undefined || ownerNode.region.kind === 'repeat' ? 'counter' : 'round',
+      label: 'counter',
       type: { kind: 'concrete', name: 'INT' },
       regionIndex: true,
     }]
     const inputsLayout = layoutBoundaryNode('inputs', [...slotsOf(boundaryItems(def.boundary, 'inputs'), 'inputs'), ...regionIndexSlots], input.tokens, measure, boundarySubtitle)
-    const untilSlots: BoundarySlotInfo[] = ownerNode?.region?.kind !== 'repeat' ? [] : [{
+    const untilSlots: BoundarySlotInfo[] = ownerNode?.region === undefined ? [] : [{
       id: REGION_UNTIL_SLOT, label: 'until', type: { kind: 'concrete', name: 'BOOLEAN' }, regionUntil: true,
     }]
     const outputsLayout = layoutBoundaryNode('outputs', [...slotsOf(boundaryItems(def.boundary, 'outputs'), 'outputs'), ...untilSlots], input.tokens, measure, boundarySubtitle)
@@ -4361,9 +4356,9 @@ function projectSubgraphFrames(
   resolvePrimitive: ReturnType<typeof documentPrimitiveResolver>,
   projectionSolver: ReturnType<typeof occurrenceTypeSolver>,
 ): Scene {
-  if (scene.nodes.some((node) => node.node.region?.kind === 'repeat')) scene = { ...scene, nodes: scene.nodes.map((node) => {
+  if (scene.nodes.some((node) => node.node.region !== undefined)) scene = { ...scene, nodes: scene.nodes.map((node) => {
     const region = node.node.region
-    if (region?.kind !== 'repeat') return node
+    if (region === undefined) return node
     return { ...node, layout: { ...node.layout,
       rows: node.layout.rows.map((row) => row.kind === 'widget' && row.inputId === '$lists'
         ? { ...row, repeatBinding: true as const, derivedValue: region.binding ?? 'zip' } : row),
@@ -4410,8 +4405,8 @@ function projectSubgraphFrames(
       occurrenceView: occurrenceDynamicView(input.document, input.resolve, instancePath,
         path.length === 0 ? input.graphId : input.document.root),
     }, resolvePrimitive, projectionSolver)
-    const countPort = node.node.region?.kind === 'repeat' ? node.node.region.countPort : undefined
-    const wallWidth = node.regionKind === 'repeat' ? canvasPaintTokens.region.wallWidth : 0
+    const countPort = node.node.region !== undefined ? node.node.region.countPort : undefined
+    const wallWidth = node.regionKind !== undefined ? canvasPaintTokens.region.wallWidth : 0
     const wallPadding = (direction?: 'in' | 'out'): number => wallWidth + Math.max(input.tokens.padX * 2,
       ...node.layout.pins.filter((pin) => pin.portId !== countPort &&
         (direction === undefined || (pin.widgetTap !== true && pin.direction === direction)))
@@ -4446,11 +4441,11 @@ function projectSubgraphFrames(
     const stripRow = node.layout.rows.find((row) => row.kind === 'widget' && (row.inputId === countPort || row.repeatBinding === true))
     const stripHeight = stripRow?.kind === 'widget'
       ? stripRow.height + stripRow.inset - input.tokens.rowGeometry.fieldInsetY : 0
-    const repeatInset = node.regionKind === 'repeat' ? canvasPaintTokens.region.inset : 0
+    const repeatInset = node.regionKind !== undefined ? canvasPaintTokens.region.inset : 0
     const headerExtra = repeatInset * 2
     const headerHeight = node.layout.headerHeight + headerExtra
     const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
-    const header = node.regionKind === 'repeat' ? undefined : view?.header
+    const header = node.regionKind !== undefined ? undefined : view?.header
     const stripWidth = header?.stripWidth ?? (stripRow?.kind !== 'widget' ? 0 : stripRow.repeatBinding === true
       ? input.measure(stripRow.label, 'label') + canvasPaintTokens.widget.labelWidthPadding
         + Math.max(...normalizedComboOptions(stripRow.spec).map((choice) => input.measure(choice.label, 'value')))
@@ -4464,7 +4459,7 @@ function projectSubgraphFrames(
     const offsetY = node.y + origin.y
     const minWidth = Math.max(node.layout.minWidth, stripWidth + (stripRow?.kind === 'widget' ? stripRow.inset * 2 : 0),
       origin.x + right + (view?.header === undefined ? edgePad : rightPad))
-    const carriedPairs = node.regionKind === 'repeat'
+    const carriedPairs = node.regionKind !== undefined
       ? Object.values(node.node.region?.outputRoles ?? {}).filter((role) => role.kind === 'state').length : 0
     const returnRoom = carriedPairs === 0 ? 0 : canvasPaintTokens.region.returnLine.inset
       + carriedPairs * canvasPaintTokens.region.returnLine.trackGap
@@ -4527,7 +4522,7 @@ function projectSubgraphFrames(
       if (y !== undefined) pinY.set(key, y + offsetY - node.y)
     }
     for (const pin of keptPins) pinY.set(`${pin.side === 'inputs' ? 'in' : 'out'}:${pin.id}`, pin.y + offsetY - node.y)
-    const carriedInputs = new Set(node.node.region?.kind === 'repeat'
+    const carriedInputs = new Set(node.node.region !== undefined
       ? node.node.region.statePorts ?? [] : [])
     const wireless = new Set(boundaryItems(input.document.graphs[graphId]!.boundary, 'inputs')
       .filter((item) => item.wireHidden === true && !carriedInputs.has(item.id) && !scene.links.some((link) =>
@@ -4544,7 +4539,7 @@ function projectSubgraphFrames(
         ? scene.links.find((link) => link.drivesValue !== false && link.to.kind === 'port' &&
           link.to.node === node.id && link.to.port === pin.portId)?.fromType
         : body.links.find((link) => link.to.kind === 'boundary' && link.to.item === pin.portId)?.fromType
-      const round = crossing?.kind === 'list' && pin.direction === 'in' && region?.kind === 'repeat' &&
+      const round = crossing?.kind === 'list' && pin.direction === 'in' && region !== undefined &&
         region.elementPorts?.includes(pin.portId) === true ? crossing.element : crossing
       return {
         innerX: pin.direction === 'in' ? wallWidth : width - wallWidth,
@@ -4575,7 +4570,7 @@ function projectSubgraphFrames(
     frameSceneInputs.set(frame.frame!, () => input)
     // Closed-node previews and minimization do not occupy the opened body.
     const layout = { ...frame.layout }
-    if (node.node.region?.kind === 'repeat') layout.pins = [...layout.pins, {
+    if (node.node.region !== undefined) layout.pins = [...layout.pins, {
       portId: REGION_INDEX_SLOT, address: { port: REGION_INDEX_SLOT }, label: 'counter',
       direction: 'out', repeatControl: 'round', x: frame.frame!.header!.x + wallWidth,
       y: headerHeight + stripHeight + verticalPad,

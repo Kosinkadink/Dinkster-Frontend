@@ -1993,14 +1993,6 @@ export class CanvasRenderer {
     const t = this.tokens
     const headerX = node.x + (node.frame?.header?.x ?? 0)
     let x = headerX + TITLE_START
-    if (node.regionKind !== undefined && node.regionKind !== 'repeat' && this.getDetailLevel() !== 'overview') {
-      const paint = canvasPaintTokens.region
-      const ctx = this.canvas.getContext('2d')!
-      ctx.save()
-      ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${Math.max(paint.fontMinSize, t.titleFontSize - paint.fontReduction)}px ${t.fontFamily}`
-      x += paint.labelInset + ctx.measureText(node.regionKind).width + paint.titleGap
-      ctx.restore()
-    }
     const marks = badges.filter((entry) => entry.badge.placement === 'title')
     const right = marks.length > 0 ? Math.min(...marks.map((entry) => entry.x))
       : headerX + (node.frame?.header?.width ?? node.layout.width) - t.padX
@@ -5006,7 +4998,7 @@ export class CanvasRenderer {
           y = bindingY ?? y
         }
         return { ...pin, y,
-          ...(pin.x === undefined ? {} : { x: node.regionKind === 'repeat'
+          ...(pin.x === undefined ? {} : { x: node.regionKind !== undefined
             ? pin.repeatControl === 'round' ? canvasPaintTokens.region.wallWidth
               : pin.repeatControl === 'until' ? frameBounds.width - canvasPaintTokens.region.wallWidth
                 : pin.direction === 'in' ? 0 : frameBounds.width
@@ -5256,7 +5248,7 @@ export class CanvasRenderer {
   }
 
   private hasAnimatedCarryLines(): boolean {
-    return !this.reducedMotion && this.scene.nodes.some((node) => node.frame !== undefined && node.regionKind === 'repeat' &&
+    return !this.reducedMotion && this.scene.nodes.some((node) => node.frame !== undefined && node.regionKind !== undefined &&
       Object.values(node.node.region?.outputRoles ?? {}).some((role) => role.kind === 'state') && this.carryLineActive(node))
   }
 
@@ -5266,7 +5258,7 @@ export class CanvasRenderer {
   }
 
   private drawCarryLines(ctx: CanvasRenderingContext2D, node: SceneNode, dx: number, dy: number): void {
-    if (node.regionKind !== 'repeat') return
+    if (node.regionKind === undefined) return
     const paint = canvasPaintTokens.region.returnLine
     const roles = Object.entries(node.node.region?.outputRoles ?? {}).filter(([, role]) => role.kind === 'state')
     ctx.save()
@@ -5375,7 +5367,7 @@ export class CanvasRenderer {
     // Body/header colors are pre-mixed into one opaque color so mode alpha is
     // applied exactly once. Unrecognized paint outranks identity color.
     const headerColor = selected ? t.colors.nodeSelectedHeader : t.colors.nodeHeader
-    const repeatFrame = node.frame !== undefined && node.regionKind === 'repeat'
+    const repeatFrame = node.frame !== undefined && node.regionKind !== undefined
     ctx.beginPath()
     ctx.roundRect(node.x, node.y, l.width, l.height, t.cornerRadius)
     if (scopeDimmed) {
@@ -5502,16 +5494,6 @@ export class CanvasRenderer {
       ctx.stroke()
     }
     if (running && !this.reducedMotion) this.drawRunningAccent(ctx, node.x, node.y, l.width, l.height)
-    // A Repeat node is drawn with the ordinary border, closed or open; its
-    // title bar's Repeat icon says it repeats.
-    if (node.regionKind !== undefined && node.regionKind !== 'repeat') {
-      const paint = canvasPaintTokens.region
-      ctx.beginPath()
-      ctx.roundRect(node.x + paint.inset, node.y + paint.inset, l.width - paint.inset * 2, l.height - paint.inset * 2, Math.max(0, t.cornerRadius - paint.inset))
-      ctx.strokeStyle = outlineColor
-      ctx.lineWidth = screenAwareStroke(paint.stroke, scale, paint.stroke)
-      ctx.stroke()
-    }
 
     this.drawMinimizeArrow(ctx, node)
     if (!contentDetail) {
@@ -5536,28 +5518,8 @@ export class CanvasRenderer {
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'left'
       const badgeLayout = this.getNodeBadgeLayout(node)
-      let titleX = node.x + (node.frame?.header?.x ?? 0) + TITLE_START
-      if (node.regionKind !== undefined && node.regionKind !== 'repeat') {
-        const paint = canvasPaintTokens.region
-        const glyphX = titleX + paint.glyphInset
-        const glyphY = node.y + l.headerHeight / 2
-        ctx.beginPath()
-        ctx.arc(glyphX, glyphY, paint.glyphRadius, Math.PI * paint.glyphStartAngle, Math.PI * paint.glyphEndAngle)
-        ctx.strokeStyle = t.colors.title
-        ctx.lineWidth = paint.glyphStroke
-        ctx.stroke()
-        ctx.beginPath()
-        ctx.moveTo(glyphX + paint.arrow.startX, glyphY + paint.arrow.startY)
-        ctx.lineTo(glyphX + paint.arrow.tipX, glyphY + paint.arrow.tipY)
-        ctx.lineTo(glyphX + paint.arrow.endX, glyphY + paint.arrow.endY)
-        ctx.fillStyle = t.colors.title
-        ctx.fill()
-        ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${Math.max(paint.fontMinSize, t.titleFontSize - paint.fontReduction)}px ${t.fontFamily}`
-        paintCenteredText(ctx, node.regionKind, titleX + paint.labelInset, glyphY, Math.max(paint.fontMinSize, t.titleFontSize - paint.fontReduction))
-        ctx.font = `${l.titleRenamed ? 'italic ' : ''}${canvasPaintTokens.type.semiboldWeight} ${t.titleFontSize}px ${t.fontFamily}`
-      }
       const titleRect = this.getNodeTitleRect(node, badgeLayout)
-      titleX = titleRect.x
+      const titleX = titleRect.x
       const titleWidth = measureWidth(ctx, title)
       // The title gets its room first; a bare mark's words follow only when they fit after the whole title.
       const words = this.drawTitleMarkWords(ctx, badgeLayout, titleWidth, titleX + titleRect.width, node.y + l.headerHeight / 2, titleRect.width)

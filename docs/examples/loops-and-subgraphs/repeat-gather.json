@@ -1,24 +1,23 @@
 {
   "format": "dinkster-workflow",
   "formatVersion": 1,
-  "lineage": "visual-programming-map-two-equal-lists-with-zip-binding",
+  "lineage": "visual-programming-repeat-and-gather",
   "root": "root",
   "graphs": {
     "root": {
       "id": "root",
-      "name": "Map two equal lists with zip binding",
+      "name": "Repeat and gather",
       "nodes": {
         "region": {
           "id": "region",
           "type": "#addBody",
           "values": {
-            "left": [1, 2, 3],
-            "right": [10, 20, 30]
+            "left": [2, 4, 8],
+            "right": 10
           },
           "region": {
-            "kind": "map",
-            "elementPorts": ["left", "right"],
-            "binding": "zip"
+            "kind": "repeat",
+            "elementPorts": ["left"]
           }
         }
       },
@@ -114,6 +113,6 @@
     }
   },
   "meta": {
-    "title": "Map two equal lists with zip binding"
+    "title": "Repeat and gather"
   }
 }

@@ -286,9 +286,8 @@ test("canvas hover sentences follow Chinese and English while retaining workflow
                 type: "#body",
                 values: { item: [2, 5] },
                 region: {
-                  kind: "map",
+                  kind: "repeat",
                   elementPorts: ["item"],
-                  maxIterations: 7,
                 },
               },
             },
@@ -348,14 +347,14 @@ test("canvas hover sentences follow Chinese and English while retaining workflow
     "result",
     "Renamed from Example source",
     "Goes up by its step after each run.",
-    "Runs what is inside once for each item of item",
+    "Repeat",
   ];
   const chinese = [
     "\u503c\uff1a39",
     "result",
     "\u539f\u540d\u4e3a Example source",
     "\u6bcf\u6b21\u8fd0\u884c\u540e\u589e\u52a0\u4e00\u4e2a\u6b65\u957f\u3002",
-    "\u4e3a item \u4e2d\u7684\u6bcf\u4e2a\u9879\u76ee\u8fd0\u884c\u4e00\u6b21\u5185\u90e8\u5185\u5bb9",
+    "\u91cd\u590d",
   ];
   for (const locale of ["en", "zh", "fr"]) {
     await page.evaluate(
