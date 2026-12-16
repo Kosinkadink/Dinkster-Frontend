@@ -8753,6 +8753,24 @@ export class AppState {
     this.schedulePersistTabs();
   }
 
+  /**
+   * A new name is a change to the workflow, like an edit: the tab's last run
+   * mark clears and the library copy is out of date.
+   */
+  private applyTabTitle(tab: Tab, title: string): void {
+    const latest = this.lastEndedExecutionForTab(tab);
+    if (latest !== undefined)
+      this.clearedTabResults.update((results) =>
+        new Map(results).set(tab.id, latest.key),
+      );
+    this.markTabDirty(tab);
+    this.tabs.update((list) =>
+      list.map((candidate) =>
+        candidate === tab ? { ...tab, title } : candidate,
+      ),
+    );
+  }
+
   async renameTab(tabId: string, title: string): Promise<string | undefined> {
     const tab = this.tabs.get().find((candidate) => candidate.id === tabId);
     title = title.trim();
@@ -8778,17 +8796,26 @@ export class AppState {
         )
     )
       return DUPLICATE_WORKFLOW_NAME;
-    const latest = this.lastEndedExecutionForTab(tab);
-    if (latest !== undefined)
-      this.clearedTabResults.update((results) =>
-        new Map(results).set(tab.id, latest.key),
-      );
-    this.markTabDirty(tab);
-    this.tabs.update((list) =>
-      list.map((candidate) =>
-        candidate === tab ? { ...tab, title } : candidate,
-      ),
-    );
+    const shared = this.collabTabs.get().get(tab.id);
+    if (shared?.session === tab.store) {
+      // A shared workflow's name is the session's title: the session applies
+      // it, and its title subscriber renames the tab, the same way for the
+      // participant who renamed it and for everyone else.
+      try {
+        await shared.session.rename(title, (next) =>
+          this.collabTransport.rename(
+            shared.baseUrl,
+            shared.descriptor.sessionId,
+            next,
+          ),
+        );
+      } catch (e) {
+        return failureMessage(e, t("collab.renameFailed"));
+      }
+      await this.workspaceOperationSubmission;
+      return;
+    }
+    this.applyTabTitle(tab, title);
     await this.workspaceOperationSubmission;
     if (
       this.tabs.get().find((candidate) => candidate.id === tab.id)?.title !==
@@ -11867,6 +11894,7 @@ export class AppState {
         coreCommandRegistry([], sessionResolver),
         {
           actorId,
+          descriptor,
           schemaResolverFor: (currentDoc) =>
             documentResolver(currentDoc, sessionResolver),
           ...this.geometryResolvers(sessionResolver),
@@ -11990,6 +12018,21 @@ export class AppState {
     );
     if (opts?.activate !== false) this.activeTabId.set(tab.id);
     const presence = new PresenceChannel(session, actorId);
+    // The session title is the shared tab's name: a rename by any
+    // participant renames the tab for everyone, with the effects of a rename.
+    const untitle = session.title.subscribe((shared) => {
+      const current = this.tabs
+        .get()
+        .find((candidate) => candidate.store === session);
+      if (
+        shared === undefined ||
+        current === undefined ||
+        current.title === shared ||
+        this.collabTabs.get().get(current.id)?.session !== session
+      )
+        return;
+      this.applyTabTitle(current, shared);
+    });
     // A session that ends REMOTELY (session_closed, terminal error) never
     // passes through dropCollabFor's explicit dispose, which would leave the
     // channel's timers and listener running against a dead membership - so
@@ -11998,6 +12041,7 @@ export class AppState {
     const unwatch = session.status.subscribe((status) => {
       if (status === "closed" || status === "error") {
         unwatch();
+        untitle();
         presence.dispose();
         // A session that settles closed REMOTELY (session_closed) falls
         // back local as in leave (docs/collaboration.md). The membership
@@ -12019,6 +12063,7 @@ export class AppState {
     const status = session.status.get(); // subscribe is not called on subscribe
     if (status === "closed" || status === "error") {
       unwatch();
+      untitle();
       presence.dispose();
     }
     this.collabTabs.update((m) =>

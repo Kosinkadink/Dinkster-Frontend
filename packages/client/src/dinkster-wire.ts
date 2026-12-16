@@ -766,6 +766,23 @@ export interface MemoryStatus {
   readonly consumerDetails?: Readonly<
     Record<string, readonly MemoryConsumerItem[]>
   >;
+  /** The execution result cache's RAM, optional RAM cap, and disk layer. */
+  readonly executionCache?: {
+    readonly ramBytes: number;
+    readonly capBytes: number | null;
+    readonly disk: {
+      readonly enabled: boolean;
+      readonly budgetBytes: number | null;
+      readonly usedBytes: number | null;
+    };
+  };
+  /** Available-RAM thresholds the engine sheds cached results to, with the reading they apply to. */
+  readonly ramHeadroom?: {
+    readonly activeBytes: number;
+    readonly inactiveBytes: number;
+    readonly availableBytes: number;
+    readonly totalBytes: number;
+  } | null;
   readonly acceleratorPolicy?: {
     readonly physicalHeadroomBytes: number;
     readonly aimdoConfiguredPolicy?: string;
@@ -880,6 +897,30 @@ export function decodeMemoryStatus(value: unknown): MemoryStatus | undefined {
         finite(lease["bytes"]) &&
         finite(lease["expiresInSeconds"]),
     )
+  )
+    return undefined;
+  const cache = status["executionCache"];
+  const nullableFinite = (item: unknown): boolean =>
+    item === null || finite(item);
+  if (
+    cache !== undefined &&
+    (!record(cache) ||
+      !finite(cache["ramBytes"]) ||
+      !nullableFinite(cache["capBytes"]) ||
+      !record(cache["disk"]) ||
+      typeof cache["disk"]["enabled"] !== "boolean" ||
+      !nullableFinite(cache["disk"]["budgetBytes"]) ||
+      !nullableFinite(cache["disk"]["usedBytes"]))
+  )
+    return undefined;
+  const headroom = status["ramHeadroom"];
+  if (
+    headroom !== undefined &&
+    headroom !== null &&
+    (!record(headroom) ||
+      !["activeBytes", "inactiveBytes", "availableBytes", "totalBytes"].every(
+        (key) => finite(headroom[key]),
+      ))
   )
     return undefined;
   const policy = status["acceleratorPolicy"];

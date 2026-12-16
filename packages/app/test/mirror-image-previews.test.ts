@@ -16,7 +16,7 @@ const fakeImageData = {} as ImageData
 
 const binding = (over: Partial<GlslMirrorBinding> = {}): GlslMirrorBinding => ({
   source: 'void main() {}',
-  images: [{ name: 'u_image', inputId: 'image', driver: { node: 'src', output: 'out' } }],
+  images: [{ name: 'u_image', inputId: 'image', driver: { graphId: 'g0', instancePath: [], node: 'src', output: 'out' } }],
   scalars: [{ name: 'factor', glslType: 'float', value: 1.5 }],
   ...over,
 })

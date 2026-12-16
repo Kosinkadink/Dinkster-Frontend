@@ -1010,11 +1010,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           before this body sees the event, so the refusal is advertised
           through data-dismiss-blocked. */}
       <Show when={connected() && usesLogicalModelSource() && unresolvedAsset !== undefined}>
-        <section class="asset-unresolved-import" data-testid="asset-unresolved-import" aria-label="Missing model resolution">
+        <section class="asset-unresolved-import" data-testid="asset-unresolved-import" aria-label={message('assetImport.resolution')}>
           <header class="asset-section-heading">
             <div>
-              <span class="asset-section-eyebrow">Unresolved import</span>
-              <h3>Choose a local replacement</h3>
+              <span class="asset-section-eyebrow">{message('assetImport.unresolved')}</span>
+              <h3>{message('assetImport.chooseReplacement')}</h3>
             </div>
             <Show when={assetMatchError() !== undefined} fallback={<ProductButton size="compact"
               type="button"
@@ -1026,12 +1026,12 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               {message('common.refresh')}
             </ProductButton>}><ProductRetryButton data-testid="asset-retry-match" pending={assetMatchPending()} disabled={assetUploading()} onClick={retryAssetMatch} /></Show>
           </header>
-          <p>The imported reference is not available. Select an exact local asset below.</p>
+          <p>{message('assetImport.hint')}</p>
           <dl class="widget-modal-metadata">
-            <dt>Requested</dt><dd><ProductFullPath value={unresolvedAsset!} /></dd>
-            <dt>File name</dt><dd>{unresolvedAssetBasename(unresolvedAsset!)}</dd>
-            <dt>Expected kind</dt><dd>{assetKind() ?? 'unspecified'}</dd>
-            <dt>Accepted types</dt><dd>{assetAccept().length > 0 ? assetAccept().join(', ') : 'unspecified'}</dd>
+            <dt>{message('assetImport.requested')}</dt><dd><ProductFullPath value={unresolvedAsset!} /></dd>
+            <dt>{message('assetImport.fileName')}</dt><dd>{unresolvedAssetBasename(unresolvedAsset!)}</dd>
+            <dt>{message('assetImport.expectedKind')}</dt><dd>{assetKind() ?? 'unspecified'}</dd>
+            <dt>{message('assetImport.acceptedTypes')}</dt><dd>{assetAccept().length > 0 ? assetAccept().join(', ') : 'unspecified'}</dd>
           </dl>
           <Show when={assetMatchError()}>{(text) => (
             <ProductNotice tone="error" testId="asset-match-error">{text()}</ProductNotice>
@@ -1207,7 +1207,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
       <div class="widget-commit-content" inert={props.commitPending()} aria-busy={props.commitPending()}>
       <Show when={filesVisited()}><div class="asset-editor-mode" hidden={!browseFiles()}>
         <Show when={ed.spec?.selection === true}>
-          <ProductButton icon={ArrowLeft} onClick={() => { setSourceVisited(true); setBrowseFiles(false) }}>Back to source options</ProductButton>
+          <ProductButton icon={ArrowLeft} onClick={() => { setSourceVisited(true); setBrowseFiles(false) }}>{message('assetSelection.back')}</ProductButton>
         </Show>
         <AssetFilePicker {...props} state={file() === undefined ? ed : { ...ed, stagedFile: file()! }}
           visible={browseFiles()}
@@ -1218,7 +1218,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
         />
       </div></Show>
       <Show when={sourceVisited()}><div class="asset-editor-mode" hidden={browseFiles()}>
-        <Show when={props.backend().connection} fallback={<ProductNotice tone="error">Source selections require a native Dinkster engine.</ProductNotice>}>
+        <Show when={props.backend().connection} fallback={<ProductNotice tone="error">{message('assetSelection.nativeRequired')}</ProductNotice>}>
           {(connection) =>
           <AssetSelectionEditor
             connection={connection()}
