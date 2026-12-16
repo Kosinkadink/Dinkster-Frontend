@@ -266,11 +266,6 @@ function resolveSupervisorFetch(fetchFn: FetchLike | undefined): FetchLike {
   return fetchFn === undefined ? fetchRequest : requestFetch(fetchFn)
 }
 
-function joinSupervisorBase(baseUrl: string | undefined, path: string): string {
-  const base = (baseUrl ?? '').replace(/\/$/, '')
-  return `${base}${path}`
-}
-
 /**
  * Read the supervisor status at `origin`. A standalone engine's 404 or 410
  * returns unread for `classifySupervisorResponse`; other refusals throw
@@ -458,102 +453,16 @@ export async function createSupervisorFolder(
   }
 }
 
-/** `GET /supervisor/setup/active` returning `undefined` on non-OK or unreachable supervisor. */
+/** The job Home is running or last ran; `undefined` when Home refuses or does not answer. */
 export async function fetchSupervisorActiveSetupJob<T>(options?: {
   readonly baseUrl?: string | undefined
   readonly fetchFn?: FetchLike | undefined
 }): Promise<T | null | undefined> {
   try {
-    const response = await resolveSupervisorFetch(options?.fetchFn)(
-      joinSupervisorBase(options?.baseUrl, '/supervisor/setup/active'),
-      { cache: 'no-store' },
-    )
-    if (!response.ok) return undefined
-    const body = (await response.json()) as { readonly activeJob?: T | null }
+    const body = await supervisorApi(options?.baseUrl ?? '', options?.fetchFn)
+      .setup.activeJob<{ readonly activeJob?: T | null }>()
     return body.activeJob ?? null
   } catch {
     return undefined
-  }
-}
-
-/** Perform a `/supervisor/setup{path}` request, parsing structured error codes on refusal. */
-export async function requestSupervisorSetup<T>(
-  path: string,
-  init?: RequestInit,
-  options?: {
-    readonly baseUrl?: string | undefined
-    readonly fetchFn?: FetchLike | undefined
-  },
-): Promise<
-  | { readonly ok: true; readonly body: T }
-  | { readonly ok: false; readonly code: string; readonly failure: RequestFailure }
-> {
-  const response = await resolveSupervisorFetch(options?.fetchFn)(
-    joinSupervisorBase(options?.baseUrl, `/supervisor/setup${path}`),
-    { ...init, cache: 'no-store' },
-  )
-  if (!response.ok) {
-    const body = (await response.clone().json().catch(() => undefined)) as { error?: unknown } | undefined
-    const code = typeof body?.error === 'string' ? body.error : 'connection-failed'
-    return { ok: false, code, failure: await requestFailure(response) }
-  }
-  return { ok: true, body: (await response.json()) as T }
-}
-
-/**
- * Perform a JSON `/supervisor/{subpath}` request (installations facts, space,
- * history, usage, git-refs, sandbox, jobs, removal/restore/update plans).
- */
-export async function requestSupervisorJson<T>(
-  subpath: string,
-  init?: RequestInit,
-  options?: {
-    readonly baseUrl?: string | undefined
-    readonly logDetail?: boolean | undefined
-    readonly onConflictBody?: ((body: unknown) => void) | undefined
-    readonly returnBadRequestFailure?: boolean | undefined
-    readonly fetchFn?: FetchLike | undefined
-  },
-): Promise<T> {
-  const normalized = subpath.startsWith('/') ? subpath.slice(1) : subpath
-  const response = await resolveSupervisorFetch(options?.fetchFn)(
-    joinSupervisorBase(options?.baseUrl, `/supervisor/${normalized}`),
-    { ...init, cache: 'no-store' },
-  )
-  if (!response.ok) {
-    if (options?.onConflictBody && response.status === 409) {
-      const body: unknown = await response.clone().json().catch(() => undefined)
-      options.onConflictBody(body)
-    }
-    throw await requestFailure(
-      response,
-      true,
-      options?.logDetail ? { logDetail: true } : undefined,
-    )
-  }
-  return (await response.json()) as T
-}
-
-/** Perform a `/supervisor/{subpath}` mutation whose success response body is unused. */
-export async function sendSupervisorMutation(
-  subpath: string,
-  init: RequestInit,
-  options?: {
-    readonly baseUrl?: string | undefined
-    readonly logDetail?: boolean | undefined
-    readonly fetchFn?: FetchLike | undefined
-  },
-): Promise<void> {
-  const normalized = subpath.startsWith('/') ? subpath.slice(1) : subpath
-  const response = await resolveSupervisorFetch(options?.fetchFn)(
-    joinSupervisorBase(options?.baseUrl, `/supervisor/${normalized}`),
-    { ...init, cache: 'no-store' },
-  )
-  if (!response.ok) {
-    throw await requestFailure(
-      response,
-      true,
-      options?.logDetail ? { logDetail: true } : undefined,
-    )
   }
 }

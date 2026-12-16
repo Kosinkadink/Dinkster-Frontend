@@ -27,7 +27,7 @@ import {
   useProductStrings,
 } from '@dinkster/ui'
 import { activeLocale, formatByteSize } from '@dinkster/core'
-import { controlSupervisorEngine, requestSupervisorJson, supervisorApi } from '@dinkster/client'
+import { controlSupervisorEngine, supervisorApi } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
 import { dataRead, dataChanged } from '../data-invalidation.js'
 import { useSignal } from '../solid-adapter.js'
@@ -180,7 +180,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   }, { live: false }))
   const loadUpdate = () => {
     void update.load(async () => {
-      return await requestSupervisorJson(`installations/update?${new URLSearchParams({ root: props.root })}`)
+      return await supervisorApi('').setup.planUpdate(props.root)
     })
   }
   const refresh = () => {

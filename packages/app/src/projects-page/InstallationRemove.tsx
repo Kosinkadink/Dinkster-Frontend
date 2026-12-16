@@ -3,7 +3,7 @@ import Trash2 from 'lucide-solid/icons/trash-2'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Eye from 'lucide-solid/icons/eye'
 import { formatByteSize } from '@dinkster/core'
-import { requestSupervisorJson } from '@dinkster/client'
+import { supervisorApi } from '@dinkster/client'
 import {
   createPageLoad, ProductButton, ProductDialog, ProductErrorBanner,
   ProductPageLoad, ProductPanel, ProductPath, ProductProjectSection,
@@ -35,13 +35,8 @@ export function InstallationRemove(props: {
     setInvalid(true)
     setError(undefined)
     try {
-      const result = await requestSupervisorJson<{ plan: RemovalPlan }>(
-        'installations/remove/plan',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ root: props.root }),
-        },
+      const result = await supervisorApi('').setup.planRemove<{ plan: RemovalPlan }>(
+        props.root,
         { logDetail: true },
       )
       await props.jobs.refresh()

@@ -3,7 +3,7 @@ import { createPageLoad } from '@dinkster/ui'
 import {
   fetchSupervisorActiveSetupJob,
   RequestFailure,
-  requestSupervisorSetup,
+  supervisorApi,
 } from '@dinkster/client'
 import { t } from '@dinkster/core'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
@@ -137,13 +137,17 @@ export function createSetupController(options: {
   const requests = new Set<AbortController>()
   const completed = new Set<string>()
 
-  async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const setup = supervisorApi('').setup
+
+  async function request<T>(send: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const abort = new AbortController()
     requests.add(abort)
     try {
-      const outcome = await requestSupervisorSetup<T>(path, { ...init, signal: abort.signal })
-      if (!outcome.ok) throw new SetupRequestError(outcome.code, outcome.failure)
-      return outcome.body
+      return await send(abort.signal)
+    } catch (failure) {
+      if (failure instanceof RequestFailure && failure.status !== undefined)
+        throw new SetupRequestError(failure.code ?? 'connection-failed', failure)
+      throw failure
     } finally {
       requests.delete(abort)
     }
@@ -153,12 +157,13 @@ export function createSetupController(options: {
     query = next
     const current = ++generation
     setError(undefined)
-    const params = new URLSearchParams()
-    if (next.root !== undefined) params.set('root', next.root)
-    if (next.channel !== undefined) params.set('channel', next.channel)
-    if (next.variant !== undefined) params.set('variant', next.variant)
+    const params: Record<string, string> = {}
+    if (next.root !== undefined) params['root'] = next.root
+    if (next.channel !== undefined) params['channel'] = next.channel
+    if (next.variant !== undefined) params['variant'] = next.variant
     try {
-      const result = await request<{ plan: SetupPlan; activeJob: SetupJob | null }>(`?${params}`)
+      const result = await request((signal) =>
+        setup.planSetup<{ plan: SetupPlan; activeJob: SetupJob | null }>(params, { signal }))
       if (!disposed && current === generation) setJob(result.activeJob)
       return result.plan
     } catch (cause) {
@@ -180,9 +185,8 @@ export function createSetupController(options: {
     setChanging(true)
     setError(undefined)
     try {
-      const result = await request<SetupJob>('', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ planId: plan()!.id }),
-      })
+      const planId = plan()!.id
+      const result = await request((signal) => setup.startSetup<SetupJob>(planId, { signal }))
       if (!disposed) setJob(result)
     } catch (failure) {
       // A lost reply may hide a successful start. Discover it; never repeat POST.
@@ -201,7 +205,7 @@ export function createSetupController(options: {
     setChanging(true)
     setError(undefined)
     try {
-      const result = await request<SetupJob>(`/${encodeURIComponent(current.id)}`, { method: 'DELETE' })
+      const result = await request((signal) => setup.cancelSetupJob<SetupJob>(current.id, { signal }))
       if (!disposed) setJob(result)
     } catch (failure) {
       if (!disposed) setError(problem(failure))
@@ -220,7 +224,7 @@ export function createSetupController(options: {
     if (!current || !setupJobActive(current) || changing() || planning()) return
     let stale = false
     const timer = setTimeout(() => {
-      void request<SetupJob>(`/${encodeURIComponent(current.id)}`).then((result) => {
+      void request((signal) => setup.setupJob<SetupJob>(current.id, { signal })).then((result) => {
         if (!stale) setJob(result)
       }).catch((failure: unknown) => {
         if (stale) return
