@@ -3196,28 +3196,52 @@ describe("reload rejoin", () => {
     expect(connections[0]!.closed).toBe(true); // no leaked transport
   });
 
-  it("a transient probe failure keeps the record and reports the tab as waiting to rejoin", async () => {
+  it("a tab waiting to rejoin refuses edits until its machine reconnects and it rejoins", async () => {
     const server = new FakeCollabServer();
     const app1 = makeApp(server);
     expect(await app1.shareActiveTab()).toBeUndefined();
     const sessionId = app1.collabFor(activeTab(app1).id)!.descriptor.sessionId;
 
+    let reachable = false;
     const app2 = prepareWorkflowApp(
       new AppState({
         collabTransport: {
           ...server.transport,
-          get: () => Promise.reject(new Error("backend unreachable")),
+          get: (...args) =>
+            reachable
+              ? server.transport.get(...args)
+              : Promise.reject(new Error("backend unreachable")),
         },
       }),
     );
+    editableApps.push(app2);
+    const backend =
+      app2.backends.get().find((candidate) => candidate.baseUrl === "http://collab") ??
+      app2.addBackend("http://collab", "collab", false, "dinkster")!;
+    const statusListeners: ((status: string) => void)[] = [];
+    vi.spyOn(backend.connection.status, "subscribe").mockImplementation((listener) => {
+      statusListeners.push(listener as (status: string) => void);
+      return () => {};
+    });
     await app2.rejoinCollabSessions();
-    expect(
-      app2.tabs.get().every((t) => app2.collabFor(t.id) === undefined),
-    ).toBe(true);
+    const waiting = app2.tabs.get().find((tab) => tab.awaitingRejoin === true)!;
+    expect(isReadOnlyTab(waiting)).toBe(true);
     expect(storedSessions()).toMatchObject([{ sessionId }]);
     expect(app2.problems.get()).toContainEqual(
       expect.objectContaining({ code: "collab.rejoin.pending" }),
     );
+    expect((await addNode(app2, waiting)).ok).toBe(false);
+    expect(app2.frozenEditRefusal.get()).toEqual({ tabId: waiting.id });
+
+    reachable = true;
+    for (const listener of statusListeners) listener("connected");
+    await until(() => app2.collabFor(waiting.id) !== undefined, "rejoin after reconnect");
+    const rejoined = app2.tabs.get().find((tab) => tab.id === waiting.id)!;
+    expect(isReadOnlyTab(rejoined)).toBe(false);
+    expect(app2.problems.get()).not.toContainEqual(
+      expect.objectContaining({ code: "collab.rejoin.pending" }),
+    );
+    expect((await addNode(app2, rejoined)).ok).toBe(true);
   });
 
   it("leaving a session removes its persisted record", async () => {
