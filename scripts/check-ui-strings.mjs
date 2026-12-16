@@ -114,6 +114,30 @@ function literals(sourceText, canvasHover = false) {
   return found.sort()
 }
 
+const catalogs = await Promise.all(
+  ['en', 'zh'].map(async (locale) => [
+    locale,
+    JSON.parse(
+      await readFile(
+        new URL(`../packages/app/src/locales/${locale}.json`, import.meta.url),
+        'utf8',
+      ),
+    ),
+  ]),
+)
+const keys = new Set(catalogs.flatMap(([, catalog]) => Object.keys(catalog)))
+const missingKeys = catalogs.flatMap(([locale, catalog]) =>
+  [...keys]
+    .filter((key) => !Object.hasOwn(catalog, key))
+    .map((key) => `  ${locale}: ${key}`),
+)
+if (missingKeys.length > 0) {
+  console.error(
+    `Locale catalogs must have the same keys:\n${missingKeys.join('\n')}`,
+  )
+  process.exit(1)
+}
+
 const snapshot = {}
 for (const file of (await sourceFiles(sourceRoot)).sort()) {
   const found = literals(
