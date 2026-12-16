@@ -11,6 +11,8 @@ test('opening and resizing panels preserves their neighbours and restores sizes 
   } }))
   await page.route('/supervisor/**', (route) => route.fulfill({ status: 404 }))
   await page.routeWebSocket('**/api/events?*', () => {})
+  // Opening a side panel slides its content in; widths read mid-slide are off by a float step.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
   await expect(page.getByTestId('queue-button')).toBeEnabled()
   const left = page.getByTestId('dock-panel')
