@@ -6,12 +6,15 @@ export const sameProblemIdentity = (a: OwnedDiagnostic, b: OwnedDiagnostic): boo
   a.owner === b.owner &&
   a.origin === b.origin &&
   a.code === b.code &&
-  a.message === b.message;
+  (a.origin === 'action'
+    ? a.data?.['actionScope'] === b.data?.['actionScope']
+    : a.message === b.message);
 
 /**
  * Report-ingress dedupe only: gesture refusals repeat the identical
  * {owner, origin, code, message} tuple on every attempt and must keep one
- * live row. Replacement batches (compile/submit) bypass this because
+ * live row. Failed actions use their scope instead of the translated message.
+ * Replacement batches (compile/submit) bypass this because
  * identical tuples there can carry distinct anchors that each need their
  * own activatable entry.
  */
@@ -40,14 +43,17 @@ export function createProblemsStore() {
       if (diags.length === 0) return;
       problems.update((problems) => {
         // These failures belong to the live occurrence check, not the Run log.
-        const additions = dedupedReportDiagnostics(
+        const incoming = dedupedReportDiagnostics(
           owner,
           diags.filter((diagnostic) => !isRepeatOutputTypeProblem(diagnostic)),
-        ).filter(
-          (entry) =>
-            !problems.some((candidate) => sameProblemIdentity(candidate, entry)),
         );
-        return additions.length === 0 ? problems : [...problems, ...additions];
+        const kept = problems.filter((entry) => entry.origin !== 'action' ||
+          !incoming.some((candidate) => sameProblemIdentity(candidate, entry)));
+        const additions = incoming.filter(
+          (entry) =>
+            !kept.some((candidate) => sameProblemIdentity(candidate, entry)),
+        );
+        return additions.length === 0 ? problems : [...kept, ...additions];
       });
     },
 
@@ -60,6 +66,11 @@ export function createProblemsStore() {
       problems.update((problems) =>
         problems.filter((problem) => problem.owner !== owner),
       );
+    },
+
+    /** A successful action retires its earlier failure without dropping workflow diagnoses. */
+    clearAction(code: string, scope = ''): void {
+      this.keep((problem) => problem.origin !== 'action' || problem.code !== code || problem.data?.['actionScope'] !== scope);
     },
 
     /**
