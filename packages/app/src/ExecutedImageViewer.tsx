@@ -1,7 +1,8 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { productGeometry } from '@dinkster/ui'
 import { fetchMediaBlob, fetchMediaBytes, probeMediaStatus, type ConnectionStatus, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
-import { documentIdentityOf, documentResolver } from '@dinkster/core'
+import { documentIdentityOf, documentResolver, t } from '@dinkster/core'
+import { CLOCK_SEPARATOR, PERCENT_SIGN, UNNAMED_OUTPUT_BASENAME } from '@dinkster/core/display-tokens'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -75,7 +76,7 @@ export function executionOutputProvenance(
 }
 
 /** What a result without a file name or a known node is called. */
-const UNNAMED_OUTPUT = 'Output'
+const unnamedOutput = (): string => t('viewer.unnamedOutput')
 
 /** The engine's facts for a saved file, by digest: size, frame count, frame rate and length. */
 export type ViewerVideoFacts = (digest: string) => Promise<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> | undefined>
@@ -214,7 +215,7 @@ function ViewerMedia(props: {
 
 const clock = (seconds: number): string => {
   const whole = Math.max(0, Math.floor(seconds))
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+  return [Math.floor(whole / 60), String(whole % 60).padStart(2, '0')].join(CLOCK_SEPARATOR)
 }
 
 /** Fitted to the window, or a scale of the picture's own pixels. */
@@ -331,7 +332,7 @@ function registerViewerTab(host: ViewerTabHost, pageId: string, results: ViewerR
   const shown = results.images.find((image) => image.key === opened) ?? imageAt(shownIndex)!
   const unregister = host.register({
     id: pageId,
-    title: shown.name ?? results.provenance.nodeTitle(shown.runtimeId) ?? UNNAMED_OUTPUT,
+    title: shown.name ?? results.provenance.nodeTitle(shown.runtimeId) ?? unnamedOutput(),
     icon: kindIcon(kindOf(shown.mediaType)),
     component: () => <ViewerBody images={results.images} batch={results.batch} provenance={results.provenance}
       backendUrl={results.backendUrl} videoFacts={results.videoFacts} videoPlayback={videoPlayback}
@@ -606,7 +607,7 @@ function ResultStrip(props: {
           return <Show when={image()}>{(item) => (
             <div role="listitem">
               <ProductButton class="viewer-strip-tile" type="button" size="compact"
-                aria-label={`${props.title(item())}, ${message('outputs.image.position', { index: index + 1, count: props.count })}`}
+                aria-label={message('viewer.namedPosition', { title: props.title(item()), index: index + 1, count: props.count })}
                 aria-current={props.compared === undefined && index === props.shown ? 'true' : undefined}
                 data-mark={mark()}
                 onClick={() => props.onChoose(index)}>
@@ -753,7 +754,7 @@ export function ViewerBody(props: ViewerResults & {
     navigator.clipboard.write([new ClipboardItem({ 'image/png': pictureBlob(image).then(pngOf) })])
   const download = (image: ExecutedImage): NonNullable<NodePreview['download']> | undefined => {
     if (image.media !== undefined && image.mediaType.startsWith('video/')) return videoDownload()
-    const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId) ?? UNNAMED_OUTPUT}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
+    const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId) ?? UNNAMED_OUTPUT_BASENAME}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
     const media = image.media?.download
     if (media !== undefined) return media
     if (image.load !== undefined) return { src: image.url || '#', name, load: (signal) => pictureBlob(image, signal) }
@@ -763,7 +764,7 @@ export function ViewerBody(props: ViewerResults & {
   const title = (image: ExecutedImage) => {
     const name = image.mediaType.startsWith('video/') && image.media !== undefined
       ? originalVideoDownload(image, inspections().get(image.key))?.name : image.name
-    return name ?? props.provenance.nodeTitle(image.runtimeId) ?? UNNAMED_OUTPUT
+    return name ?? props.provenance.nodeTitle(image.runtimeId) ?? unnamedOutput()
   }
   const facts = createMemo(() => {
     const image = current()
@@ -779,7 +780,7 @@ export function ViewerBody(props: ViewerResults & {
       count() > 1 && compare() === undefined ? message('outputs.image.position', { index: index() + 1, count: count() }) : undefined,
     ].filter((fact): fact is string => fact !== undefined && fact !== '')
   })
-  const zoomLabel = () => { const value = zoom(); return value === 'fit' ? message('viewer.zoom.fit') : `${Math.round(value * 100)}%` }
+  const zoomLabel = () => { const value = zoom(); return value === 'fit' ? message('viewer.zoom.fit') : [Math.round(value * 100), PERCENT_SIGN].join('') }
 
   // The wheel zooms around the pointer; a drag moves the picture.
   const paneScale = (pane: HTMLElement, image: ExecutedImage | undefined): number | undefined => {

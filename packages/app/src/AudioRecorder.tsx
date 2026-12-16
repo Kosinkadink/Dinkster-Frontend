@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { SPACED_SLASH } from '@dinkster/core/display-tokens'
 import Square from 'lucide-solid/icons/square'
 import Save from 'lucide-solid/icons/save'
 import { ProductPanelMessage } from '@dinkster/ui'
@@ -185,7 +186,7 @@ export function AudioRecorder(props: {
       <Show when={state() !== 'failed'}>
         <div class="audio-recorder-wave"><Waveform peaks={peaks().length ? [...Array<number>(Math.max(0, BARS - peaks().length)).fill(0), ...peaks()] : undefined} bars={BARS} /></div>
         <span role="status" data-testid="audio-recording-time" class="dinkster-audio-time">
-          {state() === 'permission' ? message('audioRecorder.waiting') : `${time(elapsed())} / ${time(limit())}`}
+          {state() === 'permission' ? message('audioRecorder.waiting') : [time(elapsed()), time(limit())].join(SPACED_SLASH)}
         </span>
         <Show when={state() === 'unsaved'} fallback={
           <ProductButton icon={Square} variant="accent" data-testid="audio-recorder-stop" loading={state() === 'saving'}

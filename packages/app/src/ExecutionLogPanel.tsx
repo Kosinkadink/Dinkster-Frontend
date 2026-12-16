@@ -10,6 +10,7 @@ import ArrowDownToLine from 'lucide-solid/icons/arrow-down-to-line'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import LocateFixed from 'lucide-solid/icons/locate-fixed'
 import { activeLocale, formatDate, formatNumber, type RuntimeErrorDetail } from '@dinkster/core'
+import { COMMA_SPACE } from '@dinkster/core/display-tokens'
 import type { ExecutionLogEntry, ExecutionState } from '@dinkster/client'
 import { VirtualSpacer, createVirtualWindow, ProductButton as SharedProductButton, ProductLogRow, ProductProgress, ProductScrollbar } from '@dinkster/ui'
 import { createLogTail, LogCopyButton, LogTimestamp } from './ActivityLog.js'
@@ -343,10 +344,10 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                       : progress().state === 'stopped' ? message('executionLog.progress.stopped', { count: count(true) })
                         : message('executionLog.progress.completed', { count: progress().step ?? 0, seconds: formatNumber(progress().seconds, { style: 'unit', unit: 'second', unitDisplay: 'narrow', maximumFractionDigits: 0 }) })
                     return <>
-                      <Show when={progress().text && progress().state === 'running' && (progress().total ?? 0) > 0}>{progress().text}, </Show>{text()}
+                      <Show when={progress().text && progress().state === 'running' && (progress().total ?? 0) > 0}>{progress().text}{COMMA_SPACE}</Show>{text()}
                       <Show when={progress().state === 'running'}>
                         <span class="execution-log-pace">
-                          <Show when={progress().rate}>{(rate) => <>{message(rate() >= 1 ? 'executionLog.progress.fast' : 'executionLog.progress.slow', { rate: formatNumber(rate() >= 1 ? rate() : 1 / rate(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}, </>}</Show>
+                          <Show when={progress().rate}>{(rate) => <>{message(rate() >= 1 ? 'executionLog.progress.fast' : 'executionLog.progress.slow', { rate: formatNumber(rate() >= 1 ? rate() : 1 / rate(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}{COMMA_SPACE}</>}</Show>
                           {message('executionLog.progress.elapsed', { seconds: formatNumber(progress().seconds, { style: 'unit', unit: 'second', unitDisplay: 'narrow', maximumFractionDigits: 0 }) })}
                         </span>
                         <Show when={progress().total !== undefined && progress().total! > 0}>

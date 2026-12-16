@@ -20,6 +20,7 @@
 
 import { For, Match, Show, Switch, batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, untrack, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { SLASH, WHITE_HEX } from '@dinkster/core/display-tokens'
 import { CanvasColorSquare, productGeometry } from '@dinkster/ui'
 import { createStore, reconcile } from 'solid-js/store'
 import {
@@ -215,7 +216,7 @@ function AppViewColorPicker(props: {
 }) {
   const message = useAppMessage()
   const popupId = `app-view-color-popup-${createUniqueId()}`
-  const displayed = (): string => /^#[0-9a-f]{6}$/i.test(props.value) ? props.value : '#ffffff'
+  const displayed = (): string => /^#[0-9a-f]{6}$/i.test(props.value) ? props.value : WHITE_HEX
   const [open, setOpen] = createSolidSignal(false)
   const [draft, setDraft] = createSolidSignal(props.value)
   const [position, setPosition] = createSolidSignal({ left: 0, top: 0 })
@@ -289,7 +290,7 @@ function AppViewColorPicker(props: {
         type="button"
         class="app-view-color product-color-trigger"
         data-testid="app-view-color"
-        aria-label={`${props.label}: ${displayed()}`}
+        aria-label={message('appView.colorLabel', { label: props.label, color: displayed() })}
         aria-haspopup="dialog"
         aria-controls={popupId}
         aria-expanded={open()}
@@ -1003,12 +1004,12 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     }
     if (item.kind === 'preview') {
       const row = renderedPreviewsByKey().get(item.previewKey)
-      return row?.kind === 'live' ? row.label : (row?.entry.label ?? row?.entry.nodeId ?? 'Preview')
+      return row?.kind === 'live' ? row.label : (row?.entry.label ?? row?.entry.nodeId ?? message('appView.placement.preview'))
     }
     if (item.kind === 'queue') return item.item.label
-    if (item.kind === 'text') return item.item.text || 'Text'
+    if (item.kind === 'text') return item.item.text || message('appView.placement.text')
     if (item.kind === 'group') return item.item.title
-    return `Unavailable placement: ${item.reason}`
+    return message('appView.placement.unavailable', { reason: item.reason })
   }
 
   const defaultGridFor = (item: FlowItem): AppLayoutGrid => {
@@ -2006,7 +2007,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               when={editable(liveRow())}
               fallback={
                 <><Show when={filePicker()}><AssetControl /></Show>
-                <Show when={!summaryOnly() && !exposedInlineEditor(liveRow().spec?.widgetType)}><p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && !filePicker() ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
+                <Show when={!summaryOnly() && !exposedInlineEditor(liveRow().spec?.widgetType)}><p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={message('appView.readOnlyLabel', { value: productControl() && !booleanControl() && !filePicker() ? readOnlyValue() : label(), hint: readOnlyHint(liveRow()) })} data-tooltip-label={readOnlyHint(liveRow())}>
                   <Show when={productControl() && !booleanControl() && !filePicker()}>{readOnlyValue()}</Show>
                   <span class="app-view-hint">{readOnlyHint(liveRow())}</span>
                 </p></Show></>
@@ -2156,7 +2157,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               </Show>
               <Show when={(output()?.count ?? 0) > 1 ? output() : undefined}>{(selected) => <>
                 <ProductButton icon={ChevronLeft} size="compact" type="button" class="app-preview-action" aria-label={message('appView.images.previous')} onClick={() => pageImage(-1)} />
-                <span class="app-preview-count" aria-live="polite">{selected().index + 1}/{selected().count}</span>
+                <span class="app-preview-count" aria-live="polite">{selected().index + 1}{SLASH}{selected().count}</span>
                 <ProductButton icon={ChevronRight} size="compact" type="button" class="app-preview-action" aria-label={message('appView.images.next')} onClick={() => pageImage(1)} />
               </>}</Show>
             </span>

@@ -1,4 +1,5 @@
 import type { WidgetParts } from '@dinkster/core'
+import { DIMENSION_SEPARATOR, MISSING_FRAME_POSITION, SPACED_SLASH } from '@dinkster/core/display-tokens'
 import { fetchMediaBlob, requestWithDeadline } from '@dinkster/client'
 import { isAssetRefValue, occurrenceWalker, parseTypedLiteralWire, type OccurrencePlace } from '@dinkster/core'
 import { CanvasEditorButtons, CanvasEditorControls, CanvasEditorLine, CanvasEditorNote, CanvasEditorPicture } from '@dinkster/ui'
@@ -143,8 +144,8 @@ export function VideoFramesSpace(props: {
         { label: message('inNodeFrames.previous'), icon: ChevronLeft, iconOnly: true, disabled: loading() || !props.picture || typeof props.picture === 'string' || index() === 0, onClick: () => setIndex(index() - 1) },
         { label: message('inNodeFrames.next'), icon: ChevronRight, iconOnly: true, disabled: loading() || !props.picture || typeof props.picture === 'string' || index() >= props.picture.count - 1, onClick: () => setIndex(index() + 1) },
       ]} />
-      <CanvasEditorNote>{props.picture && typeof props.picture !== 'string' ? `${index() + 1} / ${props.picture.count}` : '- / -'}</CanvasEditorNote>
-      <CanvasEditorNote>{props.picture && typeof props.picture !== 'string' ? `${props.picture.width} x ${props.picture.height}` : ''}</CanvasEditorNote>
+      <CanvasEditorNote>{props.picture && typeof props.picture !== 'string' ? [index() + 1, props.picture.count].join(SPACED_SLASH) : MISSING_FRAME_POSITION}</CanvasEditorNote>
+      <CanvasEditorNote>{props.picture && typeof props.picture !== 'string' ? [props.picture.width, props.picture.height].join(DIMENSION_SEPARATOR) : ''}</CanvasEditorNote>
     </CanvasEditorLine></CanvasEditorControls>
   </>
 }

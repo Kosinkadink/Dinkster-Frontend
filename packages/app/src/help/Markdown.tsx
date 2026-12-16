@@ -1,6 +1,7 @@
 import { For, Match, Show, Switch, createEffect, createSignal, type JSX } from 'solid-js'
 import { ProductCommandBlock, ProductScrollbar } from '@dinkster/ui'
 import { t } from '@dinkster/core'
+import { SPACED_DASH } from '@dinkster/core/display-tokens'
 import { VideoPreview } from '../VideoPreview.js'
 import type { VideoPlaybackState } from '../video-preview.js'
 import type { MarkdownBlock, MarkdownInline } from './markdownParser.js'
@@ -64,7 +65,7 @@ const Inline = (props: { readonly value: MarkdownInline; readonly assets: Markdo
       return <Switch fallback={<span>{value().alt}</span>}><Match when={asset()}>
         <span class="dinkster-markdown-media" aria-busy={asset()?.pending === true} data-sized={asset()?.width !== undefined}
           ref={(element) => applyMediaDimensions(element, asset)}>
-          <Switch fallback={<span>{value().alt}{' - '}{t(asset()?.pending ? 'nodeHelp.state.loadingMedia' : 'nodeHelp.state.mediaError')}</span>}>
+          <Switch fallback={<span>{value().alt}{SPACED_DASH}{t(asset()?.pending ? 'nodeHelp.state.loadingMedia' : 'nodeHelp.state.mediaError')}</span>}>
             <Match when={image()}>{(resolved) => <img src={resolved().url} alt={value().alt} width={resolved().width} height={resolved().height} />}</Match>
           </Switch>
         </span>

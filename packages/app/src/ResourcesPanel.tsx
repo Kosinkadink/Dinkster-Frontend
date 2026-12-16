@@ -8,6 +8,7 @@ import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import { ProductRetryButton } from '@dinkster/ui'
 import type { DinksterConnection, MemoryGovernorDevice, MemoryStatus, RuntimeSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
+import { PERCENT_SIGN } from '@dinkster/core/display-tokens'
 import { createActionFailure, createPageLoad, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPageRefreshProblem, ProductPanelMessage, ProductReservedControl, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment, ProductScrollbar } from '@dinkster/ui'
 import { dataRead, dataChanged } from './data-invalidation.js'
 import { observeMemoryStatus } from './memory-status.js'
@@ -275,7 +276,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
               { label: message('resources.otherMemory'), value: undefined, tone: 'other' },
             ] : segments(device)} samples={history()[device] ?? []} now={clock()} {...(limit(device) === undefined ? {} : { limit: limit(device)! })} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={!cardProps.sizing && cards().length > 1} />}</Show>
             <dl class="dinkster-resource-live">
-              <Show when={row().measured?.gpuUtilizationPercent !== undefined}><div><dt>{message('resources.busyLabel')}</dt><dd>{row().measured!.gpuUtilizationPercent!}%</dd></div></Show>
+              <Show when={row().measured?.gpuUtilizationPercent !== undefined}><div><dt>{message('resources.busyLabel')}</dt><dd>{row().measured!.gpuUtilizationPercent!}{PERCENT_SIGN}</dd></div></Show>
               <Show when={row().measured?.gpuTemperatureCelsius !== undefined}><div><dt>{message('resources.temperatureLabel')}</dt><dd>{message('resources.temperature', { value: row().measured!.gpuTemperatureCelsius! })}</dd></div></Show>
               <Show when={row().measured?.gpuPowerMilliwatts !== undefined}><div><dt>{message('resources.powerLabel')}</dt><dd>{message('resources.power', { value: (row().measured!.gpuPowerMilliwatts! / 1000).toFixed(0) })}</dd></div></Show>
             </dl>

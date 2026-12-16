@@ -10,6 +10,7 @@ import {
   type JSX,
 } from "solid-js";
 import type { CommandOutcome } from "@dinkster/core";
+import { ELLIPSIS, PERCENT_SIGN } from "@dinkster/core/display-tokens";
 import { SUBGRAPH_ICON } from "@dinkster/canvas";
 import { Icon as LucideBaseIcon, type IconNode } from "lucide-solid";
 import ChevronRight from "lucide-solid/icons/chevron-right";
@@ -191,7 +192,7 @@ export function CanvasGraphPath(props: {
               <span class="crumb-overflow">
                 <Icon icon={ChevronRight} />
                 <ProductMenu
-                  label="..."
+                  label={ELLIPSIS}
                   title=""
                   icon={Ellipsis}
                   iconOnly
@@ -737,7 +738,7 @@ export function CanvasCornerControls(props: {
                 : props.onOpenMenu("zoom")
             }
           >
-            <span>{percent()}%</span>
+            <span>{percent()}{PERCENT_SIGN}</span>
             <Icon icon={ChevronDown} />
           </ProductButton>
         </div>
@@ -850,7 +851,7 @@ export function CanvasCornerControls(props: {
                       }
                     }}
                   />
-                  <span aria-hidden="true">%</span>
+                  <span aria-hidden="true">{PERCENT_SIGN}</span>
                 </label>
               </Show>
             </div>
