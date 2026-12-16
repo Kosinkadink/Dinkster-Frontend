@@ -26,6 +26,25 @@ importers:
 
   branding/tokens: {}
 
+  docs/examples/headless-collaboration:
+    dependencies:
+      '@dinkster/client':
+        specifier: workspace:*
+        version: link:../../../packages/client
+      '@dinkster/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.1
+      tsx:
+        specifier: ^4.20.3
+        version: 4.23.12
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+
   packages/app:
     dependencies:
       '@dinkster/canvas':

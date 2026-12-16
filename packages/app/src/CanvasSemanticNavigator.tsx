@@ -553,7 +553,7 @@ export function CanvasSemanticNavigator(props: {
         class="dinkster-list-rows"
         ref={listbox}
         role="listbox"
-        aria-label="Canvas scene navigator"
+        aria-label={message('canvas.navigator')}
         aria-describedby={helpId()}
         aria-multiselectable="true"
         aria-activedescendant={active() === undefined ? undefined : optionId(props.owner, active()!.key)}

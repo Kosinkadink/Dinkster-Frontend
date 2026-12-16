@@ -1125,7 +1125,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                   disabled={editingDisabled()}
                   onClick={() => regionDispatch('region.setOutputRole', { outputId: item().id, role: 'state', statePort })}
                 >
-                  state: {statePort}
+                  {message('boundary.region.statePort', { port: statePort })}
                 </ProductButton>
               )}
             </For>
@@ -1144,7 +1144,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                   ...(region().continueOutput === item().id ? {} : { outputId: item().id }),
                 })}
               >
-                continuation
+                {message('boundary.region.continuation')}
               </ProductButton>
             </Show>
           </div>
@@ -1582,13 +1582,13 @@ export function BoundaryPanel(props: { app: AppState }) {
               >
                 <div class="boundary-section-heading">
                   <div>
-                    <p class="boundary-eyebrow">Occurrence settings</p>
-                    <h3>{region().region.kind} region</h3>
+                    <p class="boundary-eyebrow">{message('boundary.region.occurrenceSettings')}</p>
+                    <h3>{message('boundary.region.title', { kind: region().region.kind })}</h3>
                   </div>
                   <span class="boundary-state-badge">{region().region.binding ?? 'zip'}</span>
                 </div>
-                <div class="region-control" role="group" aria-label="Region binding">
-                  <span class="region-control-label">Binding</span>
+                <div class="region-control" role="group" aria-label={message('boundary.region.bindingAria')}>
+                  <span class="region-control-label">{message('boundary.region.binding')}</span>
                   <For each={['zip', 'cross', 'broadcast'] as const}>
                     {(binding) => (
                       <ProductButton size="compact"
@@ -1606,15 +1606,15 @@ export function BoundaryPanel(props: { app: AppState }) {
                   </For>
                 </div>
                 <Show when={region().region.kind !== 'repeat'}>
-                  <div class="region-control" role="group" aria-label="Maximum iterations">
-                    <label class="region-control-label" for="region-max-iterations">Maximum iterations</label>
+                  <div class="region-control" role="group" aria-label={message('boundary.region.maxIterations')}>
+                    <label class="region-control-label" for="region-max-iterations">{message('boundary.region.maxIterations')}</label>
                     <ProductNumberInput
                       id="region-max-iterations"
                       testId="region-max-iterations"
                       inputMode="numeric"
                       min={1}
                       step={1}
-                      ariaLabel="Maximum iterations"
+                      ariaLabel={message('boundary.region.maxIterations')}
                       disabled={editingDisabled()}
                       value={region().region.maxIterations ?? ''}
                       onCommit={(raw) => {
