@@ -352,7 +352,7 @@ export async function controlSupervisorEngine(
     : api.supervisor.restartEngine({ logDetail: true }))
 }
 
-/** `GET /supervisor/installations` returning the supervisor's registered installations payload. */
+/** The installations Home knows; `allowNonOk` returns a refusal's status in place of throwing. */
 export async function fetchSupervisorInstallations<T = {
   readonly installations: readonly {
     readonly root: string
@@ -366,18 +366,15 @@ export async function fetchSupervisorInstallations<T = {
   readonly allowNonOk?: boolean | undefined
   readonly fetchFn?: FetchLike | undefined
 }): Promise<{ readonly ok: boolean; readonly status: number; readonly data: T | undefined }> {
-  const response = await resolveSupervisorFetch(options?.fetchFn)(
-    joinSupervisorBase(options?.baseUrl, '/supervisor/installations'),
-    {
-      cache: 'no-store',
-      ...(options?.signal === undefined ? {} : { signal: options.signal }),
-    },
-  )
-  if (!response.ok) {
-    if (options?.allowNonOk) return { ok: false, status: response.status, data: undefined }
-    throw await requestFailure(response)
+  try {
+    const data = await supervisorApi(options?.baseUrl ?? '', options?.fetchFn)
+      .installations.listInstallations<T>({ signal: options?.signal })
+    return { ok: true, status: 200, data }
+  } catch (failure) {
+    if (options?.allowNonOk && failure instanceof RequestFailure && failure.status !== undefined)
+      return { ok: false, status: failure.status, data: undefined }
+    throw failure
   }
-  return { ok: true, status: response.status, data: (await response.json()) as T }
 }
 
 /** The installation the project opens in; `root` is null when it has none. */
@@ -414,24 +411,16 @@ export async function openSupervisorProjectFolder(
   await supervisorApi(options?.baseUrl ?? '', options?.fetchFn).home.openProjectFolder(project)
 }
 
-/** `GET /supervisor/folders/places`. */
+/** The places Home's folder chooser starts from. */
 export async function fetchSupervisorFolderPlaces<T>(options?: {
   readonly baseUrl?: string | undefined
   readonly signal?: AbortSignal | undefined
   readonly fetchFn?: FetchLike | undefined
 }): Promise<T> {
-  const response = await resolveSupervisorFetch(options?.fetchFn)(
-    joinSupervisorBase(options?.baseUrl, '/supervisor/folders/places'),
-    {
-      cache: 'no-store',
-      ...(options?.signal === undefined ? {} : { signal: options.signal }),
-    },
-  )
-  if (!response.ok) throw await requestFailure(response)
-  return (await response.json()) as T
+  return supervisorApi(options?.baseUrl ?? '', options?.fetchFn).folders.places<T>(options?.signal)
 }
 
-/** `GET /supervisor/folders?...`. */
+/** A folder's child folders; a refusal returns its status. */
 export async function fetchSupervisorFolderListing<T>(
   query: { readonly path: string; readonly nearest?: boolean | undefined },
   options?: {
@@ -440,19 +429,18 @@ export async function fetchSupervisorFolderListing<T>(
     readonly fetchFn?: FetchLike | undefined
   },
 ): Promise<{ readonly ok: true; readonly listing: T } | { readonly ok: false; readonly status: number }> {
-  const params = new URLSearchParams({
-    path: query.path,
-    ...(query.nearest ? { nearest: 'true' } : {}),
-  })
-  const response = await resolveSupervisorFetch(options?.fetchFn)(
-    joinSupervisorBase(options?.baseUrl, `/supervisor/folders?${params}`),
-    { cache: 'no-store', signal: options?.signal ?? null },
-  )
-  if (!response.ok) return { ok: false, status: response.status }
-  return { ok: true, listing: (await response.json()) as T }
+  try {
+    const listing = await supervisorApi(options?.baseUrl ?? '', options?.fetchFn)
+      .folders.listing<T>(query, options?.signal ?? undefined)
+    return { ok: true, listing }
+  } catch (failure) {
+    if (failure instanceof RequestFailure && failure.status !== undefined)
+      return { ok: false, status: failure.status }
+    throw failure
+  }
 }
 
-/** `POST /supervisor/folders/create`. */
+/** Make a child folder in Home's folder chooser. */
 export async function createSupervisorFolder(
   parent: string,
   name: string,
@@ -461,16 +449,13 @@ export async function createSupervisorFolder(
     readonly fetchFn?: FetchLike | undefined
   },
 ): Promise<{ readonly path: string }> {
-  const response = await resolveSupervisorFetch(options?.fetchFn)(
-    joinSupervisorBase(options?.baseUrl, '/supervisor/folders/create'),
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ parent, name }),
-    },
-  )
-  if (!response.ok) throw new Error('Could not make the folder.')
-  return (await response.json()) as { readonly path: string }
+  try {
+    return await supervisorApi(options?.baseUrl ?? '', options?.fetchFn).folders.create(parent, name)
+  } catch (failure) {
+    if (failure instanceof RequestFailure && failure.status !== undefined)
+      throw new Error('Could not make the folder.')
+    throw failure
+  }
 }
 
 /** `GET /supervisor/setup/active` returning `undefined` on non-OK or unreachable supervisor. */
