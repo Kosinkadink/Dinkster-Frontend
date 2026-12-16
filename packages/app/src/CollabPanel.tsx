@@ -587,12 +587,14 @@ export function CollabPanel(props: {
                             aria-live="polite"
                           >
                             <span aria-hidden="true" />
-                            {message(
-                              status() === "catching-up"
-                                ? remotes()?.size ? "sharing.receivingPeople" : "sharing.receivingPerson"
-                                : remotes()?.size ? "sharing.sharedPeople" : "sharing.sharedPerson",
-                              { count: (remotes()?.size ?? 0) + 1 },
-                            )}
+                            {status() === "reconnecting"
+                              ? message("sharing.reconnecting")
+                              : message(
+                                  status() === "catching-up"
+                                    ? remotes()?.size ? "sharing.receivingPeople" : "sharing.receivingPerson"
+                                    : remotes()?.size ? "sharing.sharedPeople" : "sharing.sharedPerson",
+                                  { count: (remotes()?.size ?? 0) + 1 },
+                                )}
                           </span>
                         </Show>
                       </header>

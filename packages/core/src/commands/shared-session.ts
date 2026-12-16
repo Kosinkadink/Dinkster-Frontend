@@ -133,7 +133,12 @@ const sessionPatchCommand: CommandDefinition = {
 // Session
 // ---------------------------------------------------------------------------
 
-export type SharedSessionStatus = 'live' | 'catching-up' | 'closed' | 'error'
+/**
+ * 'live' = the event socket is open and the session holds the server's head;
+ * 'reconnecting' = the socket is not open (edits stay pending and are still
+ * submitted over HTTP); 'catching-up' = fetching ops the socket announced.
+ */
+export type SharedSessionStatus = 'live' | 'reconnecting' | 'catching-up' | 'closed' | 'error'
 
 /** A pending intention dropped because it no longer applies or the server refused it. */
 export interface SessionConflict {
@@ -414,7 +419,7 @@ class SharedDocumentSession implements DocumentSession {
     // rebases as forward-op intentions, per the undo-as-forward-op pin.
     this.store = this.createStore(this.confirmed)
     this.docSignal = createSignal<WorkflowDocument>(this.store.doc)
-    this.statusSignal = createSignal<SharedSessionStatus>('live')
+    this.statusSignal = createSignal<SharedSessionStatus>('reconnecting')
     this.status = this.statusSignal
     this.titleSignal = createSignal<string | undefined>(options?.descriptor?.title)
     this.title = this.titleSignal
@@ -966,14 +971,14 @@ class SharedDocumentSession implements DocumentSession {
         // Lost-wakeup guard: a pump() call that raced this finalizer saw the
         // old promise and returned. Every loop exit path with work left is
         // gated (sync loop running, terminal status), so this cannot spin.
-        if (this.pending.length > 0 && this.statusSignal.get() === 'live' && !this.syncing) {
+        if (this.pending.length > 0 && this.submitting() && !this.syncing) {
           this.pump()
         }
       })
   }
 
   private async pumpLoop(): Promise<void> {
-    while (this.pending.length > 0 && this.statusSignal.get() === 'live' && !this.syncing) {
+    while (this.pending.length > 0 && this.submitting() && !this.syncing) {
       const head = this.pending[0]!
       const submittedOpId = head.opId
       const submittedBase = this.confirmedRevision
@@ -999,7 +1004,7 @@ class SharedDocumentSession implements DocumentSession {
       } catch (e) {
         outcome = { kind: 'error', message: e instanceof Error ? e.message : String(e) }
       }
-      if (this.statusSignal.get() !== 'live') break // closed/failed during the await
+      if (!this.submitting()) break // closed/failed/catching up during the await
       if (outcome.kind === 'accepted') {
         // The response is server input like any other: full envelope
         // validation, then the SAME ordered-ingress path the WS uses -
@@ -1032,7 +1037,7 @@ class SharedDocumentSession implements DocumentSession {
         // (contiguity, pending-head equality, invariant gate; a gap repairs
         // via catch-up rather than a destructive snapshot resync).
         this.handleServerOp(outcome.op)
-        if (this.syncing || this.statusSignal.get() !== 'live') break
+        if (this.syncing || !this.submitting()) break
         continue
       }
       if (outcome.kind === 'stale-base') {
@@ -1125,6 +1130,7 @@ class SharedDocumentSession implements DocumentSession {
           break
         }
         this.connected = true
+        if (this.statusSignal.get() === 'reconnecting') this.statusSignal.set('live')
         if (event.descriptor.title !== undefined) this.titleSignal.set(event.descriptor.title)
         this.canEditSignal.set(event.descriptor.canEdit ?? true)
         this.snapshotPolicy.observeSnapshot(event.descriptor.snapshotRevision, this.clock())
@@ -1141,6 +1147,7 @@ class SharedDocumentSession implements DocumentSession {
       case 'disconnected':
         // Reconnection is the transport's job; catch-up happens on 'connected'.
         this.connected = false
+        if (this.statusSignal.get() === 'live') this.statusSignal.set('reconnecting')
         this.cancelSnapshotTimer()
         break
       case 'session-title':
@@ -1596,11 +1603,11 @@ class SharedDocumentSession implements DocumentSession {
       .finally(() => {
         this.syncPromise = undefined
         this.syncing = false
-        if (this.statusSignal.get() === 'catching-up') this.statusSignal.set('live')
+        if (this.statusSignal.get() === 'catching-up') this.statusSignal.set(this.connected ? 'live' : 'reconnecting')
         // Lost-wakeup guard: a request that raced the loop's exit check saw
         // `syncing` still true and returned. Re-enter rather than strand it.
         if (
-          this.statusSignal.get() === 'live' &&
+          this.submitting() &&
           (this.resyncRequested || this.confirmedRevision < this.syncTarget)
         ) {
           this.startSync()
@@ -1736,6 +1743,12 @@ class SharedDocumentSession implements DocumentSession {
         await this.retryDelay()
       }
     }
+  }
+
+  /** Pending intentions are submitted over HTTP whether or not the socket is open. */
+  private submitting(): boolean {
+    const status = this.statusSignal.get()
+    return status === 'live' || status === 'reconnecting'
   }
 
   private fail(message: string): void {

@@ -27,15 +27,14 @@
  * - A server-side slow-subscriber drop closes the socket; reconnect +
  *   catch-up is lossless (duplicates possible, gaps impossible - the
  *   session dedups by revision).
- * - A DELETED session refuses the WS upgrade before it becomes a socket
- *   (404), which a reconnect-forever policy cannot distinguish from a
- *   restarting server - and while the backend guarantees session_closed
- *   is queued ahead of the server-initiated close for every registered
- *   subscriber, that is an in-process ordering guarantee only: transport failure can still
- *   lose any WS frame. So while the WS is down, the adapter probes
- *   GET /api/sessions/{id}: a definite 404 resolves to a session-closed
- *   event; transient probe failures (server down) keep polling, symmetric
- *   with the socket's retry-forever backoff.
+ * - A refused upgrade (401, 403, or 404 for a DELETED session) never
+ *   becomes a socket, and a browser hides its status, so a reconnect-forever
+ *   policy cannot tell it from a restarting server; session_closed frames
+ *   can also be lost with the transport. So every upgrade is preceded by a
+ *   plain GET of the events route (`probedUpgrade`, shared with the
+ *   execution stream): 400 means the upgrade would be accepted, 401/403
+ *   become the connection's denial, 404 a session-closed event, and
+ *   transport failures (server down) keep the socket's retry-forever backoff.
  */
 
 import type {
@@ -58,6 +57,7 @@ import { IdentityRoutes } from './routes/identity.js'
 import { CollabRoutes, type CollabCall } from './routes/collab.js'
 import { fetchRequest, RequestFailure, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
 import {
+  probedUpgrade,
   ReconnectingSocket,
   type CancelFn,
   type ScheduleFn,
@@ -268,8 +268,6 @@ export interface CollabHttpConnectionConfig extends CollabCredentials {
   readonly onDiagnostic?: ((diagnostic: CollabDenial) => void) | undefined
 }
 
-/** Delay between gone-session probes while the WS is down. */
-const PROBE_INTERVAL_MS = 2000
 const USER_SESSION_RETRY_MS = 30_000
 
 /** Pre-first-subscriber event buffer bound (matches server op retention). */
@@ -292,7 +290,6 @@ export class CollabHttpConnection implements CollabConnection {
   private authorizationError: (Error & { diagnostic: NonNullable<CollabConnection['denial']> }) | undefined
   private userSession: { wait: Promise<void>; resolve: () => void; reject: (error: Error) => void } | undefined
   private userSessionTimer: unknown
-  private cancelProbe: (() => void) | undefined
   private readonly listeners = new Set<(event: CollabConnectionEvent) => void>()
   /**
    * Events that arrived before the FIRST subscriber, replayed to it in
@@ -307,7 +304,6 @@ export class CollabHttpConnection implements CollabConnection {
    * events, so arrival order survives reentrancy.
    */
   private draining: CollabConnectionEvent[] | undefined
-  private probing = false
   /**
    * Send seam captured from the socket's onOpen; undefined while the WS is
    * down. Presence is ephemeral noise-tolerant fan-out, so frames sent while
@@ -340,19 +336,8 @@ export class CollabHttpConnection implements CollabConnection {
     const wsUrl = config.wsUrl ?? this.routes.sessionEventsUrl(config.sessionId)
     this.socket = new ReconnectingSocket({
       url: wsUrl,
-      ...((config.token !== undefined || config.actorKind === 'agent') && {
-        resolveUrl: async () => {
-          if (config.token === undefined && config.actorKind !== 'agent') return wsUrl
-          let body: { ticket: string }
-          try {
-            body = await new IdentityRoutes({ baseUrl: this.baseUrl, fetchFn: this.fetchFn }).wsTicket()
-          } catch (error) {
-            if (error instanceof RequestFailure) await this.checkAuthorization(error, 'ws-ticket')
-            throw error
-          }
-          return `${wsUrl}${wsUrl.includes('?') ? '&' : '?'}ticket=${encodeURIComponent(body.ticket)}`
-        },
-      }),
+      resolveUrl: probedUpgrade(wsUrl, () => this.probeEvents(),
+        config.token !== undefined || config.actorKind === 'agent' ? () => this.wsTicket() : undefined),
       ...(config.webSocketFactory !== undefined && { webSocketFactory: config.webSocketFactory }),
       ...(config.scheduleFn !== undefined && { scheduleFn: config.scheduleFn }),
       ...(config.cancelFn !== undefined && { cancelFn: config.cancelFn }),
@@ -373,16 +358,15 @@ export class CollabHttpConnection implements CollabConnection {
     })
     // Reconnection is the socket's job; the session catches up on 'connected'
     // (the descriptor frame). Surfacing the drop promptly lets the session
-    // flip to catching-up instead of trusting a dead pipe. 'reconnecting' is
-    // the one unexpected-drop status: deliberate close() never re-emits, and
-    // the initial 'connecting' is not a drop.
+    // say it is reconnecting instead of trusting a dead pipe. 'reconnecting'
+    // is the one unexpected-drop status: deliberate close() never re-emits,
+    // and the initial 'connecting' is not a drop.
     this.socket.status.subscribe((status) => {
       if (this.closed || this.authorizationError !== undefined || this.userSession !== undefined || status !== 'reconnecting') return
       if (this.wsSend !== undefined) {
         this.wsSend = undefined
         this.emit({ kind: 'disconnected' })
       }
-      void this.probeWhileDisconnected()
     })
     this.socket.connect()
   }
@@ -413,7 +397,6 @@ export class CollabHttpConnection implements CollabConnection {
     this.userSession = { wait, resolve, reject }
     this.wsSend = undefined
     this.socket.disconnect()
-    this.cancelProbe?.()
     this.scheduleUserSessionRetry()
     this.emit({ kind: 'disconnected' })
     const diagnostic = userSessionDiagnostic({ sessionId: this.sessionId, actorId: this.actorId, operation })
@@ -485,7 +468,6 @@ export class CollabHttpConnection implements CollabConnection {
       this.authorizationError = Object.assign(new Error(JSON.stringify(diagnostic)), { diagnostic })
       this.wsSend = undefined
       this.socket.disconnect()
-      this.cancelProbe?.()
       this.requests.abort()
       this.stopUserSessionWait(this.authorizationError)
       if (!this.closed) {
@@ -495,39 +477,24 @@ export class CollabHttpConnection implements CollabConnection {
     }
   }
 
-  /**
-   * While the WS is down, resolve the ambiguity a retry-forever socket
-   * cannot: is the server restarting (keep retrying) or is the session GONE
-   * (a deleted session refuses the upgrade with 404 forever)? A definite
-   * 404 becomes a session-closed event - the owning session then closes
-   * this connection. Network failures keep polling.
-   */
-  private async probeWhileDisconnected(): Promise<void> {
-    if (this.probing) return
-    this.probing = true
+  /** Before each upgrade: would the events route accept this socket? */
+  private async probeEvents(): Promise<void> {
+    const response = await this.routes.sessionEvents(this.sessionId, { expectedStatuses: [400, 401, 403, 404] })
+    await this.checkAuthorization(response, 'events')
+    if (response.status === 404) {
+      // A deleted session refuses every upgrade; stop retrying and report it once.
+      this.socket.disconnect()
+      this.emit({ kind: 'session-closed' })
+      throw new Error('session closed')
+    }
+  }
+
+  private async wsTicket(): Promise<{ readonly ticket: string }> {
     try {
-      while (!this.closed && this.authorizationError === undefined && this.userSession === undefined && this.socket.status.get() !== 'connected') {
-        let gone = false
-        try {
-          const response = await this.routes.getSession(this.sessionId, { expectedStatuses: [401, 403, 404] })
-          await this.checkAuthorization(response, 'session')
-          gone = response.status === 404
-        } catch {
-          // Server unreachable: indistinguishable from a restart; keep polling.
-        }
-        if (this.closed || this.authorizationError !== undefined || this.socket.status.get() === 'connected') return
-        if (gone) {
-          this.emit({ kind: 'session-closed' })
-          return
-        }
-        await new Promise<void>((resolve) => {
-          const handle = this.scheduleFn(resolve, PROBE_INTERVAL_MS)
-          this.cancelProbe = () => { this.cancelFn(handle); resolve() }
-        })
-        this.cancelProbe = undefined
-      }
-    } finally {
-      this.probing = false
+      return await new IdentityRoutes({ baseUrl: this.baseUrl, fetchFn: this.fetchFn }).wsTicket()
+    } catch (error) {
+      if (error instanceof RequestFailure) await this.checkAuthorization(error, 'ws-ticket')
+      throw error
     }
   }
 
@@ -669,7 +636,6 @@ export class CollabHttpConnection implements CollabConnection {
     this.wsSend = undefined
     this.buffered = undefined
     this.draining = undefined
-    this.cancelProbe?.()
     this.stopUserSessionWait(new Error('connection closed'))
     this.socket.disconnect()
     this.listeners.clear()

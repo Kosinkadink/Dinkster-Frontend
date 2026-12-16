@@ -5868,13 +5868,17 @@ function TabCollabDot(props: {
 }) {
   const message = useAppMessage();
   const status = useSignal(props.entry.session.status);
+  const label = () =>
+    message("shell.sharedSession", {
+      status: message(`shell.sharedSession.status.${status()}`),
+    });
   return (
     <span
       class="tab-collab"
       data-testid="tab-collab"
       data-status={status()}
-      aria-label={message("shell.sharedSession", { status: status() })}
-      data-tooltip-label={message("shell.sharedSession", { status: status() })}
+      aria-label={label()}
+      data-tooltip-label={label()}
       tabindex="0"
     />
   );
