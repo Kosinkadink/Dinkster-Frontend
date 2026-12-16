@@ -5,7 +5,7 @@ import Plus from 'lucide-solid/icons/plus'
 import Check from 'lucide-solid/icons/check'
 import { createPageLoad, retainedPageValue, ProductByteSizeInput, ProductConfirmationDialog, ProductPageLoad, ProductPageRefreshProblem, ProductIcon, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton } from '@dinkster/ui'
 import { formatByteSize } from '@dinkster/core'
-import { DOT, FP16, BF16, FP32 } from '@dinkster/core/display-tokens'
+import { FP16, BF16, FP32 } from '@dinkster/core/display-tokens'
 import HardDrive from 'lucide-solid/icons/hard-drive'
 import { dataRead, dataChanged } from './data-invalidation.js'
 import {
@@ -127,7 +127,7 @@ function EngineSettingRows(props: {
           kind: props.category === 'fp8-matmul' ? 'switch' : props.category === 'jobs' ? 'number' : props.category === 'worker-comfy-args' ? 'list' : 'locked' }]
   const prefix = createUniqueId()
   return <For each={definitions}>{(definition) => {
-    const id = [props.category, ...(definition.part ? [definition.part] : [])].join(DOT)
+    const id = `${props.category}${definition.part ? `.${definition.part}` : ''}`
     const controlId = `${prefix}-${id}`
     const current = (): unknown => props.category === 'jobs' ? asRecord(value())['maxRunningJobs'] : definition.part ? asRecord(value())[definition.part] : value()
     const defaultValue = (): unknown => props.category === 'jobs' ? asRecord(props.section.default)['maxRunningJobs'] : definition.part ? asRecord(props.section.default)[definition.part] : props.section.default

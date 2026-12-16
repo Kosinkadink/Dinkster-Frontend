@@ -2,7 +2,6 @@ import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import type { ExecutionState } from '@dinkster/client'
 import { executionKey, formatNumber, formatRelativeTime, t } from '@dinkster/core'
-import { COMMA_SPACE } from '@dinkster/core/display-tokens'
 import { createMessageLayout, ProductCancelButton, ProductCopyButton, ProductMenu, ProductProgress, ProductRunActivity } from '@dinkster/ui'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
@@ -148,7 +147,7 @@ export function RunRow(props: {
           <Show when={!runIsPending(props.entry)}>
             <span class="run-row-note">
               <Show when={props.statusInNote} fallback={runAge(ended(), now())}>
-                <span class="execution-status">{status()}</span>{COMMA_SPACE}{runAge(ended(), now())}
+                <span class="execution-status">{status()}</span>, {runAge(ended(), now())}
               </Show>
             </span>
           </Show>

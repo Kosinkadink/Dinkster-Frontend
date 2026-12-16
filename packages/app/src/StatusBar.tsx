@@ -15,7 +15,6 @@ import {
   type MountSettings,
 } from "@dinkster/client";
 import { formatByteProgress, formatByteSize } from "@dinkster/core";
-import { SPACED_SLASH } from '@dinkster/core/display-tokens'
 import {
   createPageLoad,
   ProductButton as UiProductButton,
@@ -236,7 +235,7 @@ function MemoryItem(props: {
           onClick={props.open}
         >
           <span aria-hidden="true">
-            {formatByteSize(card().used)}{SPACED_SLASH}{formatByteSize(card().total)}
+            {formatByteSize(card().used)} / {formatByteSize(card().total)}
           </span>
           <svg
             class="status-memory-track"

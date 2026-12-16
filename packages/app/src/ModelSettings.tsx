@@ -1,4 +1,3 @@
-import { DASH, MODEL_VISIBILITY_ALWAYS_ON, MODEL_VISIBILITY_DEFAULT_ON, MODEL_VISIBILITY_OPT_IN } from '@dinkster/core/display-tokens'
 import {
   createEffect,
   createMemo,
@@ -746,7 +745,7 @@ export function ModelSettings(props: {
                                         kind: kindLabel(location().kind!),
                                       })
                                     : message("modelSettings.layout")}{" "}
-                                  {DASH}{" "}
+                                  -{" "}
                                   {message(
                                     location().mode === "read"
                                       ? "projectFolders.read"
@@ -1038,15 +1037,15 @@ export function ModelSettings(props: {
                     disabled={disabled()}
                     options={[
                       {
-                        value: MODEL_VISIBILITY_ALWAYS_ON,
+                        value: "always-on",
                         label: message("storagePanel.everyProject"),
                       },
                       {
-                        value: MODEL_VISIBILITY_DEFAULT_ON,
+                        value: "default-on",
                         label: message("modelSettings.default-on"),
                       },
                       {
-                        value: MODEL_VISIBILITY_OPT_IN,
+                        value: "opt-in",
                         label: message("modelSettings.opt-in"),
                       },
                     ]}

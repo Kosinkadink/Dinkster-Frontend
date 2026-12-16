@@ -1,5 +1,4 @@
 import { jsonSameValue, type Json } from '@dinkster/core'
-import { LOADING_CHOICE_VALUE } from '@dinkster/core/display-tokens'
 import { ProductFieldError, ProductSelect } from '@dinkster/ui'
 import { Show, createMemo, createSignal, onCleanup } from 'solid-js'
 import type { AppState, Backend } from './app-state.js'
@@ -78,7 +77,7 @@ export function ExposedMultiChoiceField(props: ExposedMultiChoiceProps) {
       selectedValues={values().map((value) => JSON.stringify(value))}
       selectedLabel={values().map((value) => options().find((option) => jsonSameValue(option.value, value))?.label ?? String(value)).join(', ') || message('choiceList.noneSelected')}
       options={choices().remote()?.state === 'loading'
-        ? [{ value: LOADING_CHOICE_VALUE, label: message('choiceList.loading'), disabled: true }]
+        ? [{ value: 'loading', label: message('choiceList.loading'), disabled: true }]
         : options().map((option) => ({ value: JSON.stringify(option.value), label: option.label }))}
       onOpen={spec().remote ? (current) => { sessionCurrent = current; choices().load() } : undefined}
       refresh={spec().remote?.refreshButton === true ? {

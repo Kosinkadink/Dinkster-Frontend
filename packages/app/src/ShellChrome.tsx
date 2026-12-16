@@ -1,6 +1,5 @@
 import { createEffect, createMemo, createRenderEffect, createRoot, createSignal, createUniqueId, For, Index, getOwner, on, onCleanup, onMount, Show, type Component, type JSX } from 'solid-js'
 import type { MenuActionItem, MenuItem, ResolvedMenuGroup } from '@dinkster/core'
-import { NEWLINE, PANEL_COUNT_OVERFLOW } from '@dinkster/core/display-tokens'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import X from 'lucide-solid/icons/x'
 import PanelLeft from 'lucide-solid/icons/panel-left'
@@ -62,7 +61,7 @@ export function ActivityBarButton(props: {
 }) {
   const message = useAppMessage()
   const tooltip = () => props.tooltip !== props.label
-    ? [props.label, props.tooltip].join(NEWLINE)
+    ? `${props.label}\n${props.tooltip}`
     : props.tooltip
   return (
     <ProductIconButton
@@ -142,7 +141,7 @@ export const activePanelIndicator = (panel: PanelDescriptor): PanelIndicator | u
 export function PanelIndicatorBadge(props: { readonly indicator: PanelIndicator }) {
   return (
     <span class="panel-indicator" data-severity={props.indicator.severity} data-testid="panel-indicator">
-      <span aria-hidden="true">{props.indicator.count > 99 ? PANEL_COUNT_OVERFLOW : props.indicator.count}</span>
+      <span aria-hidden="true">{props.indicator.count > 99 ? '99+' : props.indicator.count}</span>
       <span class="visually-hidden">{props.indicator.label}</span>
     </span>
   )

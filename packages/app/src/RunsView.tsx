@@ -1,4 +1,3 @@
-import { PLUS_SIGN } from '@dinkster/core/display-tokens'
 import {
   createEffect,
   createMemo,
@@ -1402,7 +1401,7 @@ function Outputs(props: {
               setViewerIndex(4);
             }}
           >
-            {PLUS_SIGN}{images().length - 4}
+            +{images().length - 4}
           </ProductButton>
         </Show>
         <For each={files()}>

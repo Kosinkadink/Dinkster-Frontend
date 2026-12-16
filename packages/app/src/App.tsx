@@ -1,5 +1,4 @@
 import { productGeometry } from '@dinkster/ui'
-import { ACCOUNT_OPEN_SIGN_IN_PAGE, ACCOUNT_CANCEL_SIGN_IN, ACCOUNT_IDENTITY, ACCOUNT_SIGN_OUT } from '@dinkster/core/display-tokens'
 
 /**
  * Dinkster shell: tab bar, canvas, queue rail, outputs, problems, status.
@@ -3856,13 +3855,13 @@ export function App(props: {
               ? []
               : [
                   {
-                    id: ACCOUNT_OPEN_SIGN_IN_PAGE,
+                    id: "account.openSignInPage",
                     label: message("shell.account.openSignInPage"),
                     run: () => account.openSignInPage(),
                   },
                 ]),
             {
-              id: ACCOUNT_CANCEL_SIGN_IN,
+              id: "account.cancelSignIn",
               label: message("shell.account.cancelSignIn"),
               run: () => account.cancelSignIn(),
             },
@@ -3880,12 +3879,12 @@ export function App(props: {
           label: identity,
           children: [
             {
-              id: ACCOUNT_IDENTITY,
+              id: "account.identity",
               label: identity,
               ...(name && email && email !== name ? { hint: email } : {}),
             },
             {
-              id: ACCOUNT_SIGN_OUT,
+              id: "account.signOut",
               label: message("shell.account.signOut"),
               run: () => account.signOut(),
             },

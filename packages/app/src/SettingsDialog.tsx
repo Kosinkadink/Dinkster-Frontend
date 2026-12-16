@@ -12,7 +12,6 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import { activeLocale, type MessageParams } from '@dinkster/core'
-import { FIX_POLICY_APPLY, FIX_POLICY_ASK, FIX_WIRE_KEEP, FIX_WIRE_REMOVE } from '@dinkster/core/display-tokens'
 import type { DinksterConnection, PackSettings } from '@dinkster/client'
 import type { AppCommand, CommandRegistry, KeybindingRegistry, SettingDefinition, SettingsRegistry } from './settings.js'
 import { captureKeydown } from './settings.js'
@@ -217,13 +216,13 @@ export function AutomaticFixField(props: {
     `${ask ? 'ask' : 'apply'}${remove ? '-remove-wire' : ''}` as AutomaticFixPreference)
   const policy = () => <ProductSelect id={id} aria-label={label()}
     value={asks() ? 'ask' : 'apply'} options={[
-      { value: FIX_POLICY_APPLY, label: message('automaticFixes.apply') },
-      { value: FIX_POLICY_ASK, label: message('automaticFixes.ask') },
+      { value: 'apply', label: message('automaticFixes.apply') },
+      { value: 'ask', label: message('automaticFixes.ask') },
     ]} onChange={(value) => commit(value === 'ask', removesWire())} />
   const wire = () => <ProductSelect id={`${id}-wire`} aria-label={message(`automaticFixes.wire.${props.kind.id}`)}
     value={removesWire() ? 'remove' : 'keep'} options={[
-      { value: FIX_WIRE_KEEP, label: message('automaticFixes.keepWire') },
-      { value: FIX_WIRE_REMOVE, label: message('automaticFixes.removeWire') },
+      { value: 'keep', label: message('automaticFixes.keepWire') },
+      { value: 'remove', label: message('automaticFixes.removeWire') },
     ]} onChange={(value) => commit(asks(), value === 'remove')} />
   return <>
     <ProductSettingRow id={props.kind.setting} controlId={id} label={label()} markQuery={props.markQuery}
