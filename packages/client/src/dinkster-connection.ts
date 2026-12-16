@@ -1112,22 +1112,12 @@ export class DinksterConnection {
    * is none or the backend does not serve one.
    */
   async fetchProvisionalSchemas(): Promise<DinksterNodesPayload | undefined> {
-    const query =
-      this.project === undefined
-        ? ""
-        : `?${new URLSearchParams({ project: this.project })}`;
-    try {
-      const res = await this.fetchFn(
-        `${this.baseUrl}/api/nodes/provisional${query}`,
-      );
-      if (!res.ok) return undefined;
-      const raw: unknown = await res.json();
-      return typeof raw === "object" && raw !== null && !Array.isArray(raw)
-        ? (raw as DinksterNodesPayload)
-        : undefined;
-    } catch {
-      return undefined;
-    }
+    const outcome = await fetchProvisionalNodesPayload(this.baseUrl, {
+      project: this.project,
+      swallowErrors: true,
+      fetchFn: this.fetchFn,
+    });
+    return outcome.kind === "fresh" ? outcome.payload : undefined;
   }
 
   /** Conditional `/api/nodes/provisional` read supporting `If-None-Match` (304) and explicit project scoping. */
