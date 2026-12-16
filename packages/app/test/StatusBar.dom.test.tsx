@@ -120,7 +120,7 @@ it('counts only the focused workflow and opens its explanatory panels without to
   status.set('connected')
   expect(root.querySelector('[data-testid="status-catalog"]')).toBeNull()
   expect(root.textContent).not.toContain('Idle')
-  backend.schemaState.set({ status: 'error', message: 'Unavailable' })
+  backend.schemaState.set({ status: 'error', failure: { key: 'catalog.nodesUnavailable', retryable: true } })
   expect(root.querySelector('[data-testid="status-catalog"]')?.textContent).toContain('Nodes not loaded')
 })
 

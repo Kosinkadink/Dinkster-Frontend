@@ -1,4 +1,4 @@
-import type { SchemaFailureReason } from "./request-failure.js"
+import type { AppFailure, SchemaFailureReason } from "./request-failure.js"
 import { emptyGates, t, type ComfyTranslation, loadDocument, isPortEndpoint, type ConnectionId, type GateState, type Signal, type WorkflowDocument } from "@dinkster/core"
 import type { FileFacts } from "./file-facts.js"
 import type { DinksterConnection, LookupClient, ConnectionStatus, LibraryProject, ProjectNeeds, PackInstallPlan, CompatSkip, PackInferenceUnavailable, RefreshableScopedClient, ReplacementProblem, SchemaRegistry, SupervisorProgress, SupervisorStatus, WorkerInfo } from "@dinkster/client"
@@ -1228,7 +1228,7 @@ interface BackendBase {
     | { readonly status: "idle" | "loading" | "waiting" | "ready" }
     | {
         readonly status: "error";
-        readonly message: string;
+        readonly failure: AppFailure;
         readonly reason?: SchemaFailureReason;
       }
   >;
@@ -1316,14 +1316,6 @@ export interface ProjectNeedsReview {
 /** Metadata availability is reported separately from transport connectivity. */
 export function backendConnectionStatus(backend: Backend): ConnectionStatus {
   return backend.connection.status.get();
-}
-
-export function backendMetadataError(backend: Backend): string | undefined {
-  const schema = backend.schemaState.get();
-  if (schema.status === "error") return schema.message;
-  return backend.protocol === "dinkster"
-    ? backend.connection.mountError.get()
-    : undefined;
 }
 
 export interface AppLogEntry {
@@ -1435,4 +1427,3 @@ export function offscreenContainer(width: number, height: number): HTMLDivElemen
   document.body.append(container);
   return container;
 }
-

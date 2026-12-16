@@ -52,7 +52,6 @@
   "packages/app/src/ProductSurfaces.tsx": 1,
   "packages/app/src/projects-page/InstallationsPage.tsx": 1,
   "packages/app/src/projects-page/ProjectsPage.tsx": 8,
-  "packages/app/src/request-failure.ts": 1,
   "packages/app/src/ResourceLimits.tsx": 1,
   "packages/app/src/ResourcesPanel.tsx": 1,
   "packages/app/src/RunControls.tsx": 2,
