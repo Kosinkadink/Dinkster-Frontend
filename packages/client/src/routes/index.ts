@@ -5,6 +5,8 @@ import type {
   SupervisorArea,
 } from '../http-endpoint.js'
 import { MemoryRoutes } from './memory.js'
+import { CatalogRoutes } from './catalog.js'
+import { StorageCleanupRoutes } from './storage-cleanup.js'
 import { RuntimeSettingsRoutes } from './runtime-settings.js'
 import { IdentityRoutes } from './identity.js'
 import { ExecutionRoutes } from './execution.js'
@@ -22,6 +24,8 @@ import { fetchRequest, requestFetch } from '../request-failure.js'
 
 export {
   MemoryRoutes,
+  CatalogRoutes,
+  StorageCleanupRoutes,
   RuntimeSettingsRoutes,
   IdentityRoutes,
   ExecutionRoutes,
@@ -37,6 +41,7 @@ export {
 
 /** One client per area of the engine's frontend-audience routes. */
 export interface EngineApi {
+  readonly catalog: CatalogRoutes
   readonly collab: CollabRoutes
   readonly execution: ExecutionRoutes
   readonly identity: IdentityRoutes
@@ -44,6 +49,7 @@ export interface EngineApi {
   readonly models: ModelsRoutes
   readonly mounts: MountsRoutes
   readonly runtimeSettings: RuntimeSettingsRoutes
+  readonly storageCleanup: StorageCleanupRoutes
 }
 
 export function engineApi(
@@ -54,6 +60,7 @@ export function engineApi(
   models: () => ModelsContext,
 ): EngineApi {
   return {
+    catalog: new CatalogRoutes(transport),
     collab: new CollabRoutes(transport),
     execution: new ExecutionRoutes(transport),
     identity: new IdentityRoutes(transport, onAccountStatus, onSecretChanged),
@@ -61,6 +68,7 @@ export function engineApi(
     models: new ModelsRoutes(models),
     mounts: new MountsRoutes(models),
     runtimeSettings: new RuntimeSettingsRoutes(transport),
+    storageCleanup: new StorageCleanupRoutes(transport),
   } satisfies { readonly [A in EngineArea]: RouteMethods<A> }
 }
 

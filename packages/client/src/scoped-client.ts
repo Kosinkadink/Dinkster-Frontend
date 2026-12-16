@@ -10,6 +10,7 @@
 
 import type { Json, ScopedClient } from '@dinkster/core'
 import { fetchRequest, RequestFailure, requestFetch, requestFailure } from './request-failure.js'
+import { CatalogRoutes } from './routes/catalog.js'
 
 export interface ScopedClientConfig {
   /** HTTP base, no trailing slash. '' = same origin (dev proxy). */
@@ -172,6 +173,7 @@ async function readBoundedRemoteChoicesBody(response: Response): Promise<Uint8Ar
 
 export function createScopedClient(config: ScopedClientConfig): RefreshableScopedClient {
   const fetchFn = config.fetchFn === undefined ? fetchRequest : requestFetch(config.fetchFn)
+  const catalog = new CatalogRoutes({ baseUrl: config.baseUrl, fetchFn })
   const ttl = config.ttlMs ?? DEFAULT_TTL_MS
   const clock = config.clock ?? Date.now
   const sleep = config.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -234,10 +236,7 @@ export function createScopedClient(config: ScopedClientConfig): RefreshableScope
       }
       let response: Response
       try {
-        response = await fetchFn(`${config.baseUrl}${route}`, {
-          redirect: 'error',
-          signal: attemptController.signal,
-        })
+        response = await catalog.choices(REMOTE_CHOICES_ROUTE.exec(route)![1]!, attemptController.signal)
       } catch (error) {
         finishAttempt()
         if (controller.signal.aborted) throw abortError()

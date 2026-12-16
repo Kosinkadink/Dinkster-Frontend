@@ -2,114 +2,114 @@ import type {
   FolderDeletion,
   MountDescriptor,
   MountGrantOptions,
-} from "../dinkster-wire.js";
+} from '../dinkster-wire.js'
 import {
   callRoute,
   routeFailure,
   type RouteMethods,
   type RouteTransport,
-} from "../http-endpoint.js";
+} from '../http-endpoint.js'
 
 export interface MountsContext extends RouteTransport {
-  readonly project: string | undefined;
-  invalidateMountSettings(): void;
+  readonly project: string | undefined
+  invalidateMountSettings(): void
 }
 
 export interface MountEntriesRequest {
-  readonly mountIds?: readonly string[];
-  readonly q?: string;
-  readonly path?: string;
-  readonly recursive?: boolean;
-  readonly sort?: "path" | "name" | "newest";
-  readonly cursor?: string;
-  readonly limit?: number;
-  readonly kind?: string;
-  readonly folders?: boolean;
-  readonly signal?: AbortSignal;
+  readonly mountIds?: readonly string[]
+  readonly q?: string
+  readonly path?: string
+  readonly recursive?: boolean
+  readonly sort?: 'path' | 'name' | 'newest'
+  readonly cursor?: string
+  readonly limit?: number
+  readonly kind?: string
+  readonly folders?: boolean
+  readonly signal?: AbortSignal
 }
 
 /** Folder authority belongs to this engine and the selected project. */
-export class MountsRoutes implements RouteMethods<"mounts"> {
+export class MountsRoutes implements RouteMethods<'mounts'> {
   constructor(private readonly context: () => MountsContext) {}
 
   listMounts(signal: AbortSignal, ifNoneMatch?: string): Promise<Response> {
-    const ctx = this.context();
-    return callRoute(ctx, "mounts", "listMounts", {
+    const ctx = this.context()
+    return callRoute(ctx, 'mounts', 'listMounts', {
       query:
-        ctx.project && ctx.project !== "default"
+        ctx.project && ctx.project !== 'default'
           ? { project: ctx.project }
           : {},
       signal,
       ...(ifNoneMatch === undefined
         ? {}
         : {
-            headers: { "If-None-Match": ifNoneMatch },
+            headers: { 'If-None-Match': ifNoneMatch },
             expectedStatuses: [304],
           }),
-    });
+    })
   }
 
   locations(
     options: {
-      readonly digest?: string;
-      readonly signal?: AbortSignal;
-      readonly ifNoneMatch?: string;
+      readonly digest?: string
+      readonly signal?: AbortSignal
+      readonly ifNoneMatch?: string
     } = {},
   ): Promise<Response> {
-    const ctx = this.context();
-    return callRoute(ctx, "mounts", "locations", {
+    const ctx = this.context()
+    return callRoute(ctx, 'mounts', 'locations', {
       query:
         options.digest === undefined
-          ? ctx.project && ctx.project !== "default"
+          ? ctx.project && ctx.project !== 'default'
             ? { project: ctx.project }
             : {}
           : {
               digest: options.digest,
-              scope: "local",
-              project: ctx.project ?? "default",
+              scope: 'local',
+              project: ctx.project ?? 'default',
             },
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(options.ifNoneMatch === undefined
         ? {}
         : {
-            headers: { "If-None-Match": options.ifNoneMatch },
+            headers: { 'If-None-Match': options.ifNoneMatch },
             expectedStatuses: [304],
           }),
-    });
+    })
   }
 
   batchLocations(
     digests: readonly string[],
     signal?: AbortSignal,
   ): Promise<Response> {
-    const ctx = this.context();
-    return callRoute(ctx, "mounts", "batchLocations", {
-      body: { digests, scope: "local", project: ctx.project ?? "default" },
+    const ctx = this.context()
+    return callRoute(ctx, 'mounts', 'batchLocations', {
+      body: { digests, scope: 'local', project: ctx.project ?? 'default' },
       ...(signal === undefined ? {} : { signal }),
       expectedStatuses: [404, 405],
-    });
+    })
   }
 
   resolvePath(path: string, scope: string): Promise<Response> {
-    const ctx = this.context();
-    return callRoute(ctx, "mounts", "resolvePath", {
-      body: { path, scope, project: ctx.project ?? "default" },
-    });
+    const ctx = this.context()
+    return callRoute(ctx, 'mounts', 'resolvePath', {
+      body: { path, scope, project: ctx.project ?? 'default' },
+    })
   }
 
   folder(mountId: string, path: string): Promise<Response> {
-    const ctx = this.context();
-    return callRoute(ctx, "mounts", "folder", {
+    const ctx = this.context()
+    return callRoute(ctx, 'mounts', 'folder', {
       params: { mountId },
-      query: { path, project: ctx.project ?? "default" },
-    });
+      query: { path, project: ctx.project ?? 'default' },
+    })
   }
 
   private entriesQuery(
     req: MountEntriesRequest,
   ): Readonly<Record<string, string | readonly string[]>> {
     return {
-      project: this.context().project ?? "default",
+      project: this.context().project ?? 'default',
       ...(req.mountIds === undefined ? {} : { mount: req.mountIds }),
       ...(req.q ? { q: req.q } : {}),
       ...(req.path === undefined ? {} : { path: req.path }),
@@ -120,41 +120,41 @@ export class MountsRoutes implements RouteMethods<"mounts"> {
       ...(req.cursor ? { cursor: req.cursor } : {}),
       ...(req.limit === undefined ? {} : { limit: String(req.limit) }),
       ...(req.kind ? { kind: req.kind } : {}),
-      ...(req.folders === true ? { folders: "true" } : {}),
-    };
+      ...(req.folders === true ? { folders: 'true' } : {}),
+    }
   }
 
   entries(req: MountEntriesRequest = {}): Promise<Response> {
-    return callRoute(this.context(), "mounts", "entries", {
+    return callRoute(this.context(), 'mounts', 'entries', {
       query: this.entriesQuery(req),
       ...(req.signal === undefined ? {} : { signal: req.signal }),
-    });
+    })
   }
 
   mountEntries(
     mountId: string,
     req: MountEntriesRequest = {},
   ): Promise<Response> {
-    return callRoute(this.context(), "mounts", "mountEntries", {
+    return callRoute(this.context(), 'mounts', 'mountEntries', {
       params: { mountId },
       query: this.entriesQuery(req),
       ...(req.signal === undefined ? {} : { signal: req.signal }),
-    });
+    })
   }
 
   removals(signal: AbortSignal): Promise<Response> {
-    return callRoute(this.context(), "mounts", "removals", {
-      cache: "no-store",
+    return callRoute(this.context(), 'mounts', 'removals', {
+      cache: 'no-store',
       signal,
-    });
+    })
   }
 
   removal(mountId: string, signal: AbortSignal): Promise<Response> {
-    return callRoute(this.context(), "mounts", "removal", {
+    return callRoute(this.context(), 'mounts', 'removal', {
       params: { mountId },
-      cache: "no-store",
+      cache: 'no-store',
       signal,
-    });
+    })
   }
 
   async deleteFolder(
@@ -162,24 +162,24 @@ export class MountsRoutes implements RouteMethods<"mounts"> {
     revision: number,
     confirmation?: string,
   ): Promise<FolderDeletion> {
-    const ctx = this.context();
-    const res = await callRoute(ctx, "mounts", "deleteFolder", {
+    const ctx = this.context()
+    const res = await callRoute(ctx, 'mounts', 'deleteFolder', {
       params: { mountId },
       query: {
         revision: String(revision),
         ...(confirmation === undefined ? {} : { confirmation }),
       },
-    });
-    const raw = (await res.json()) as FolderDeletion | null;
+    })
+    const raw = (await res.json()) as FolderDeletion | null
     if (
       !raw ||
-      typeof raw.removed !== "boolean" ||
+      typeof raw.removed !== 'boolean' ||
       !Number.isSafeInteger(raw.remainingFiles) ||
       raw.remainingFiles < 0
     )
-      throw new Error("Malformed folder deletion result");
-    ctx.invalidateMountSettings();
-    return raw;
+      throw new Error('Malformed folder deletion result')
+    ctx.invalidateMountSettings()
+    return raw
   }
 
   async forgetFolder(
@@ -187,13 +187,13 @@ export class MountsRoutes implements RouteMethods<"mounts"> {
     revision: number,
     location?: string,
   ): Promise<FolderDeletion> {
-    const ctx = this.context();
-    await callRoute(ctx, "mounts", "forgetFolder", {
+    const ctx = this.context()
+    await callRoute(ctx, 'mounts', 'forgetFolder', {
       params: { mountId },
       body: { revision, ...(location === undefined ? {} : { location }) },
-    });
-    ctx.invalidateMountSettings();
-    return { removed: true, remainingFiles: 0 };
+    })
+    ctx.invalidateMountSettings()
+    return { removed: true, remainingFiles: 0 }
   }
 
   /** Omitted inputMount keeps the folder used for this project's imported files. */
@@ -202,38 +202,38 @@ export class MountsRoutes implements RouteMethods<"mounts"> {
     outputMount: string | null,
     inputMount?: string,
   ): Promise<void> {
-    const ctx = this.context();
-    await callRoute(ctx, "mounts", "project", {
-      params: { project: ctx.project ?? "default" },
+    const ctx = this.context()
+    await callRoute(ctx, 'mounts', 'project', {
+      params: { project: ctx.project ?? 'default' },
       body: {
         mounts,
         outputMount,
         ...(inputMount === undefined ? {} : { inputMount }),
       },
-    });
-    ctx.invalidateMountSettings();
+    })
+    ctx.invalidateMountSettings()
   }
 
   async output(id: string): Promise<void> {
-    const ctx = this.context();
-    await callRoute(ctx, "mounts", "output", { body: { id } });
-    ctx.invalidateMountSettings();
+    const ctx = this.context()
+    await callRoute(ctx, 'mounts', 'output', { body: { id } })
+    ctx.invalidateMountSettings()
   }
 
   async retry(mountId: string): Promise<void> {
-    const ctx = this.context();
-    await callRoute(ctx, "mounts", "retry", { params: { mountId } });
-    ctx.invalidateMountSettings();
+    const ctx = this.context()
+    await callRoute(ctx, 'mounts', 'retry', { params: { mountId } })
+    ctx.invalidateMountSettings()
   }
 
   async add(
     id: string,
     path: string,
-    mode: "read" | "readwrite" = "read",
+    mode: 'read' | 'readwrite' = 'read',
     options: MountGrantOptions = {},
   ): Promise<MountDescriptor> {
-    const ctx = this.context();
-    const res = await callRoute(ctx, "mounts", "add", {
+    const ctx = this.context()
+    const res = await callRoute(ctx, 'mounts', 'add', {
       body: {
         id,
         path,
@@ -241,35 +241,35 @@ export class MountsRoutes implements RouteMethods<"mounts"> {
         ...(ctx.project === undefined ? {} : { project: ctx.project }),
         ...options,
       },
-    });
-    const value = (await res.json()) as Record<string, unknown>;
+    })
+    const value = (await res.json()) as Record<string, unknown>
     if (
-      typeof value["id"] !== "string" ||
-      (value["mode"] !== "read" && value["mode"] !== "readwrite") ||
-      typeof value["state"] !== "string"
+      typeof value['id'] !== 'string' ||
+      (value['mode'] !== 'read' && value['mode'] !== 'readwrite') ||
+      typeof value['state'] !== 'string'
     )
-      throw routeFailure("mounts", "add", undefined, "malformed response");
-    ctx.invalidateMountSettings();
-    return value as unknown as MountDescriptor;
+      throw routeFailure('mounts', 'add', undefined, 'malformed response')
+    ctx.invalidateMountSettings()
+    return value as unknown as MountDescriptor
   }
 
   async access(
     mountId: string,
-    mode: "read" | "readwrite",
+    mode: 'read' | 'readwrite',
     revision: string,
   ): Promise<void> {
-    const ctx = this.context();
-    await callRoute(ctx, "mounts", "access", {
+    const ctx = this.context()
+    await callRoute(ctx, 'mounts', 'access', {
       params: { mountId },
-      query: { project: ctx.project ?? "default" },
+      query: { project: ctx.project ?? 'default' },
       body: { mode, revision },
-    });
-    ctx.invalidateMountSettings();
+    })
+    ctx.invalidateMountSettings()
   }
 
   async remove(mountId: string): Promise<void> {
-    const ctx = this.context();
-    await callRoute(ctx, "mounts", "remove", { params: { mountId } });
-    ctx.invalidateMountSettings();
+    const ctx = this.context()
+    await callRoute(ctx, 'mounts', 'remove', { params: { mountId } })
+    ctx.invalidateMountSettings()
   }
 }

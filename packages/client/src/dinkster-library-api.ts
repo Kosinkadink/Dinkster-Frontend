@@ -7,15 +7,12 @@ import {
   DOCS_PAGE_CACHE_MAX,
   docsDescriptor,
   isLibraryRecord,
-  templateDescriptor,
   type DocsDescriptor,
   type DocsPage,
   type HistoryPage,
   type HistoryRunRecord,
   type LibraryPage,
   type LibraryRecord,
-  type TemplateDescriptor,
-  type TemplatePage,
 } from "./dinkster-wire.js";
 
 export interface DinksterLibraryContext {
@@ -54,36 +51,6 @@ export async function listLibraryApi(
     : [];
   return {
     records,
-    ...(typeof payload.cursor === "string" ? { cursor: payload.cursor } : {}),
-  };
-}
-
-export async function listTemplatesApi(
-  ctx: DinksterLibraryContext,
-  req: {
-    readonly q?: string;
-    readonly tag?: string;
-    readonly pack?: string;
-    readonly limit?: number;
-    readonly cursor?: string;
-  } = {},
-): Promise<TemplatePage> {
-  const params = new URLSearchParams();
-  if (req.q !== undefined && req.q !== "") params.set("q", req.q);
-  if (req.tag !== undefined && req.tag !== "") params.set("tag", req.tag);
-  if (req.pack !== undefined && req.pack !== "") params.set("pack", req.pack);
-  if (req.limit !== undefined) params.set("limit", String(req.limit));
-  if (req.cursor !== undefined) params.set("cursor", req.cursor);
-  const suffix = params.size > 0 ? `?${params.toString()}` : "";
-  const res = await ctx.fetchFn(`${ctx.baseUrl}/api/templates${suffix}`);
-  if (!res.ok) throw await requestFailure(res);
-  const payload = (await res.json()) as { templates?: unknown; cursor?: unknown };
-  return {
-    templates: Array.isArray(payload.templates)
-      ? payload.templates
-          .map(templateDescriptor)
-          .filter((v): v is TemplateDescriptor => v !== undefined)
-      : [],
     ...(typeof payload.cursor === "string" ? { cursor: payload.cursor } : {}),
   };
 }

@@ -170,7 +170,6 @@ import {
   decodeModelSettingsState,
   uploadedAssetRef,
   parseAssetGuessMatches,
-  libraryStorage,
   decodeRemovalFolder,
   decodeAssetCatalogEntry,
   decodeLibraryProject,
@@ -404,7 +403,6 @@ import {
   listDocsApi,
   listHistoryApi,
   listLibraryApi,
-  listTemplatesApi,
   patchLibraryRecordApi,
   type LibraryRecordPatch,
   type DinksterLibraryContext,
@@ -859,15 +857,12 @@ export class DinksterConnection {
   ): Promise<SchemaRegistry> {
     if (!localityAttempted && this.localUpload.supported)
       await this.localUpload.prove();
-    const query =
-      this.project === undefined
-        ? ""
-        : `?${new URLSearchParams({ project: this.project })}`;
     const conditionalHeaders =
       !localityAttempted && options?.ifNoneMatch !== undefined
         ? { "If-None-Match": options.ifNoneMatch }
         : {};
-    const res = await this.fetchFn(`${this.baseUrl}/api/nodes${query}`, {
+    const res = await this.api.catalog.nodes({
+      ...(this.project === undefined ? {} : { project: this.project }),
       signal,
       headers: { ...this.localUpload.headers(), ...conditionalHeaders },
     });
@@ -1117,10 +1112,7 @@ export class DinksterConnection {
     const cached = this.replacementRulesByHash.get(hash);
     if (cached !== undefined) return cached;
     const request = (async (): Promise<DecodedReplacementRules> => {
-      const res = await this.fetchFn(
-        `${this.baseUrl}/api/nodes/replacements/${encodeURIComponent(hash)}`,
-      );
-      if (!res.ok) throw await requestFailure(res);
+      const res = await this.api.catalog.replacements(hash);
       return decodeReplacementRulesPayload(await res.json());
     })().catch((error: unknown) => {
       if (this.replacementRulesByHash.get(hash) === request)
@@ -1834,47 +1826,6 @@ export class DinksterConnection {
 
   // -- Workflow library (POST /api/assets + /api/library) --------------------
 
-  async fetchLibraryStorage(signal?: AbortSignal): Promise<LibraryStorage> {
-    const read = async (fetchFn: FetchLike): Promise<LibraryStorage> => {
-      const res = await fetchFn(`${this.baseUrl}/api/library/storage`, {
-        method: "GET",
-        cache: "no-store",
-        ...(signal !== undefined ? { signal } : {}),
-      });
-      if (!res.ok) throw await requestFailure(res);
-      return libraryStorage(await res.json());
-    };
-    return read(this.fetchFn);
-  }
-
-  async updateLibraryStorageLimit(limitBytes: number | null): Promise<void> {
-    if (
-      limitBytes !== null &&
-      (!Number.isSafeInteger(limitBytes) || limitBytes <= 0)
-    ) {
-      throw new Error("Storage limit must be a positive safe integer or null");
-    }
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/library/storage/policy`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ limitBytes }),
-      },
-    );
-    if (!res.ok) throw await requestFailure(res);
-    const value: unknown = await res.json();
-    if (
-      !record(value) ||
-      value["limitBytes"] !== limitBytes ||
-      value["collectionEnabled"] !== false
-    ) {
-      throw new Error(
-        "Storage policy acknowledgment differs from the requested limit",
-      );
-    }
-  }
-
   private lookupClient: LookupClient | undefined;
 
   /** This backend's one lookup client: its answers are shared by fields, notes and button presses. */
@@ -1898,41 +1849,6 @@ export class DinksterConnection {
       progress,
       signal,
     );
-  }
-
-  clearLibraryStorage(): Promise<LibraryStorageCleanup> {
-    return this.clearLibraryStorageUsing(this.fetchFn);
-  }
-
-  private async clearLibraryStorageUsing(
-    fetchFn: FetchLike,
-  ): Promise<LibraryStorageCleanup> {
-    const res = await fetchFn(`${this.baseUrl}/api/library/storage/clear`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    if (!res.ok && res.status !== 409) throw await requestFailure(res);
-    const value: unknown = await res.json();
-    if (
-      !record(value) ||
-      typeof value["collectionEnabled"] !== "boolean" ||
-      !Array.isArray(value["blocked"]) ||
-      !value["blocked"].every(
-        (reason: unknown) => typeof reason === "string",
-      ) ||
-      !["reclaimedBytes", "reclaimedFiles"].every(
-        (key) =>
-          typeof value[key] === "number" &&
-          Number.isSafeInteger(value[key]) &&
-          value[key] >= 0,
-      ) ||
-      value["collectionEnabled"] !== (res.status === 200) ||
-      value["collectionEnabled"] !== (value["blocked"].length === 0)
-    ) {
-      throw new Error("Library cleanup response is malformed");
-    }
-    return value as unknown as LibraryStorageCleanup;
   }
 
   async fetchResultAssetOffer(
@@ -3763,18 +3679,6 @@ export class DinksterConnection {
     readonly cursor?: string;
   }): Promise<LibraryPage> {
     return listLibraryApi(this.libraryContext(), req);
-  }
-
-  listTemplates(
-    req: {
-      readonly q?: string;
-      readonly tag?: string;
-      readonly pack?: string;
-      readonly limit?: number;
-      readonly cursor?: string;
-    } = {},
-  ): Promise<TemplatePage> {
-    return listTemplatesApi(this.libraryContext(), req);
   }
 
   fetchBlueprintBody(

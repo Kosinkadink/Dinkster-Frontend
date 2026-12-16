@@ -191,7 +191,7 @@ describe("owned collection pages", () => {
     vi.spyOn(a.connection, "listHistory").mockResolvedValue({
       records: [run()],
     });
-    vi.spyOn(a.connection, "listTemplates").mockResolvedValue({
+    vi.spyOn(a.connection.api.catalog, "templates").mockResolvedValue({
       templates: [
         { pack: "core", id: "t1", name: "Starter", digest: "sha256:x" },
       ],

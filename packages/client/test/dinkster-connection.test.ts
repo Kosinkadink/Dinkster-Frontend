@@ -4890,7 +4890,7 @@ describe("library storage accounting", () => {
   it("preserves unknown sizes and unavailable policy instead of inventing zero or unlimited", async () => {
     let body: unknown = status;
     const { conn, requests } = submitHarness(() => jsonResponse(200, body));
-    expect(await conn.fetchLibraryStorage()).toEqual(status);
+    expect(await conn.api.storageCleanup.status()).toEqual(status);
     expect(requests[0]!.url).toBe("http://test/api/library/storage");
     expect(requests[0]!.init!.cache).toBe("no-store");
     body = {
@@ -4899,7 +4899,7 @@ describe("library storage accounting", () => {
       limitBytes: null,
       vaultBytes: null,
     };
-    expect(await conn.fetchLibraryStorage()).toEqual(body);
+    expect(await conn.api.storageCleanup.status()).toEqual(body);
     for (const invalid of [
       { ...status, vaultBytes: -1 },
       { ...status, temporaryBytes: undefined },
@@ -4908,7 +4908,7 @@ describe("library storage accounting", () => {
       { ...status, blocked: [false] },
     ]) {
       body = invalid;
-      await expect(conn.fetchLibraryStorage()).rejects.toThrow("malformed");
+      await expect(conn.api.storageCleanup.status()).rejects.toThrow("malformed");
     }
   });
 
@@ -4921,7 +4921,7 @@ describe("library storage accounting", () => {
     };
     let code = 200;
     const { conn, requests } = submitHarness(() => jsonResponse(code, body));
-    expect(await conn.clearLibraryStorage()).toEqual(body);
+    expect(await conn.api.storageCleanup.clear()).toEqual(body);
     expect(requests[0]!.url).toBe("http://test/api/library/storage/clear");
     expect(requests[0]!.init!.method).toBe("POST");
     expect(JSON.parse(requests[0]!.init!.body as string)).toEqual({});
@@ -4932,7 +4932,7 @@ describe("library storage accounting", () => {
       reclaimedBytes: 0,
       reclaimedFiles: 0,
     };
-    expect(await conn.clearLibraryStorage()).toEqual(body);
+    expect(await conn.api.storageCleanup.clear()).toEqual(body);
     for (const invalid of [
       { ...(body as object), reclaimedBytes: -1 },
       { ...(body as object), reclaimedFiles: 1.5 },
@@ -4940,11 +4940,11 @@ describe("library storage accounting", () => {
       { ...(body as object), collectionEnabled: true },
     ]) {
       body = invalid;
-      await expect(conn.clearLibraryStorage()).rejects.toThrow("malformed");
+      await expect(conn.api.storageCleanup.clear()).rejects.toThrow("malformed");
     }
     code = 503;
     const count = requests.length;
-    await expect(conn.clearLibraryStorage()).rejects.toThrow("503");
+    await expect(conn.api.storageCleanup.clear()).rejects.toThrow("503");
     expect(requests).toHaveLength(count + 1);
   });
 
@@ -4952,25 +4952,33 @@ describe("library storage accounting", () => {
     let body: unknown = { limitBytes: 8193, collectionEnabled: false };
     let code = 200;
     const { conn, requests } = submitHarness(() => jsonResponse(code, body));
-    await conn.updateLibraryStorageLimit(8193);
+    await conn.api.storageCleanup.policy(8193);
     expect(requests[0]!.url).toBe("http://test/api/library/storage/policy");
     expect(JSON.parse(requests[0]!.init!.body as string)).toEqual({
       limitBytes: 8193,
     });
     body = { limitBytes: null, collectionEnabled: false };
-    await conn.updateLibraryStorageLimit(null);
-    await expect(conn.updateLibraryStorageLimit(8193)).rejects.toThrow(
+    await conn.api.storageCleanup.policy(null);
+    await expect(conn.api.storageCleanup.policy(8193)).rejects.toThrow(
       "differs",
     );
     body = { limitBytes: 8193, collectionEnabled: true };
-    await expect(conn.updateLibraryStorageLimit(8193)).rejects.toThrow(
+    await expect(conn.api.storageCleanup.policy(8193)).rejects.toThrow(
       "differs",
     );
     code = 403;
-    await expect(conn.updateLibraryStorageLimit(8193)).rejects.toThrow("403");
+    body = { error: "operator-required", message: "Operator permission denied" };
+    await expect(conn.api.storageCleanup.policy(8193)).rejects.toMatchObject({
+      status: 403, code: "operator-required", serverMessage: "Operator permission denied",
+    });
+    code = 409;
+    body = { error: "cleanup-policy-changed", message: "Read the policy again" };
+    await expect(conn.api.storageCleanup.policy(null)).rejects.toMatchObject({
+      status: 409, code: "cleanup-policy-changed", serverMessage: "Read the policy again",
+    });
     const count = requests.length;
     for (const invalid of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-      await expect(conn.updateLibraryStorageLimit(invalid)).rejects.toThrow(
+      await expect(conn.api.storageCleanup.policy(invalid)).rejects.toThrow(
         "positive safe integer",
       );
     }
@@ -9178,6 +9186,16 @@ describe("workflow library wire", () => {
     ).rejects.toThrow("400");
   });
 
+  it("pages catalog templates with every filter and keeps only decoded descriptors", async () => {
+    const template = { pack: "a.b", id: "starter", name: "Starter", digest: "sha256:a", tags: ["image"], assets: ["base"] };
+    const { conn, requests } = submitHarness(() => jsonResponse(200, {
+      templates: [template, { pack: "a.b", id: "invalid" }], cursor: "next+page",
+    }));
+    const page = await conn.api.catalog.templates({ q: "image tools", tag: "image", pack: "a.b", limit: 7, cursor: "prior/page" });
+    expect(page).toEqual({ templates: [template], cursor: "next+page" });
+    expect(Object.fromEntries(new URL(requests[0]!.url).searchParams)).toEqual({ q: "image tools", tag: "image", pack: "a.b", limit: "7", cursor: "prior/page" });
+  });
+
   it("fetchTemplateBody mirrors the immutable blueprint path and validates native documents", async () => {
     const { conn, requests } = submitHarness(() =>
       jsonResponse(200, CHAIN_DOC),
@@ -9219,7 +9237,7 @@ describe("workflow library wire", () => {
       ] as const) {
         const { conn } = submitHarness(() => jsonResponse(status, body));
         for (const read of [
-          () => conn.listTemplates({}),
+          () => conn.api.catalog.templates({}),
           () => conn.listDocs({}),
           () => conn.listHistory({ scope: "local" }),
         ]) {

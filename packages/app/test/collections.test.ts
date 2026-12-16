@@ -153,7 +153,7 @@ describe('templateAssetLines', () => {
         ] },
       },
     }))
-    vi.spyOn(backend.connection, 'listTemplates').mockResolvedValue({ templates: [{
+    vi.spyOn(backend.connection.api.catalog, 'templates').mockResolvedValue({ templates: [{
       pack: 'native', id: 'starter', name: 'Video starter', digest: 'sha256:a',
       tags: ['video'], models: ['Video - VAE', 'unknown-size'], assets: ['vae', 'dit', 'undeclared'],
     }] })

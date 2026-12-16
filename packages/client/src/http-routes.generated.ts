@@ -2,6 +2,12 @@
 // do not edit. Every route here needs a method on its area's client.
 
 export const ENGINE_ROUTES = {
+  catalog: {
+    choices: { method: 'GET', path: '/api/choices/{choiceId}' },
+    nodes: { method: 'GET', path: '/api/nodes' },
+    replacements: { method: 'GET', path: '/api/nodes/replacements/{hash}' },
+    templates: { method: 'GET', path: '/api/templates' },
+  },
   collab: {
     appendOp: { method: 'POST', path: '/api/sessions/{sessionId}/ops' },
     bindActor: { method: 'POST', path: '/api/sessions/{sessionId}/actors' },
@@ -101,6 +107,11 @@ export const ENGINE_ROUTES = {
     clear: { method: 'DELETE', path: '/api/settings/{category}' },
     settings: { method: 'GET', path: '/api/settings' },
     update: { method: 'PUT', path: '/api/settings/{category}' },
+  },
+  storageCleanup: {
+    clear: { method: 'POST', path: '/api/library/storage/clear' },
+    policy: { method: 'PUT', path: '/api/library/storage/policy' },
+    status: { method: 'GET', path: '/api/library/storage' },
   },
 } as const
 
