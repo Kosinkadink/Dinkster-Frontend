@@ -42,8 +42,6 @@ type SessionListState = "loading" | "ready" | "unavailable" | "error";
 
 const nextTask = (): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, 0));
-const settingValueLabel = (value: unknown): string =>
-  typeof value === "boolean" ? (value ? "on" : "off") : String(value ?? "");
 
 /** The actor's color comes from its id, so it reaches CSS as a custom property. */
 function ActorSwatch(props: { readonly actorId: string }) {
@@ -67,6 +65,10 @@ export function CollabPanel(props: {
   requestClose: () => void;
 }) {
   const message = useAppMessage();
+  const settingValueLabel = (value: unknown): string =>
+    typeof value === "boolean"
+      ? message(value ? "sharing.value.on" : "sharing.value.off")
+      : String(value ?? "");
   const agentOrigin = (owner?: string, harness?: string): string =>
     owner === undefined
       ? message("collab.agentHarness", { harness: harness ?? "" })
@@ -83,11 +85,12 @@ export function CollabPanel(props: {
   const backendsTick = useSignal(props.app.backendsTick);
   const activeTab = (): Tab | undefined =>
     tabs().find((tab) => tab.id === activeTabId());
-  const documentName = () => activeTab()?.title ?? "Workflow";
+  const documentName = () =>
+    activeTab()?.title ?? message("sharing.untitled");
   const sessionName = (session: CollabSessionDescriptor) =>
     session.title ??
     tabs().find((tab) => tab.id === session.documentId)?.title ??
-    "Workflow";
+    message("sharing.untitled");
   const activeCollab = createMemo<CollabTabState | undefined>(() => {
     const tab = activeTab();
     return tab === undefined ? undefined : collabTabs().get(tab.id);
@@ -618,7 +621,7 @@ export function CollabPanel(props: {
                       <Show when={status() === "error"}>
                         <ProductPanelMessage
                           tone="warning"
-                          message="Sharing stopped working. Your copy is kept here."
+                          message={message("sharing.failed")}
                           action={
                             <SharedButton
                               data-testid="collab-leave"
@@ -771,8 +774,8 @@ export function CollabPanel(props: {
                             >
                               <ProductConfirmation
                                 surface="popup"
-                                consequence="Everyone keeps their own copy."
-                                actionLabel="Stop"
+                                consequence={message("sharing.stopConsequence")}
+                                actionLabel={message("sharing.stop")}
                                 intent="remove"
                                 pending={isPending("end")}
                                 onCancel={cancelEnd}
@@ -849,9 +852,12 @@ export function CollabPanel(props: {
                                       </span>
                                     </header>
                                     <span class="collab-proposal-setting">
-                                      {definition()?.name ??
-                                        message("sharing.unavailableSetting")}
-                                      : {settingValueLabel(proposal.value)}
+                                      {message("sharing.proposalSetting", {
+                                        name:
+                                          definition()?.name ??
+                                          message("sharing.unavailableSetting"),
+                                        value: settingValueLabel(proposal.value),
+                                      })}
                                       <Show when={definition() !== undefined}>
                                         {" "}
                                         <span class="dinkster-metadata">
@@ -1048,7 +1054,7 @@ export function CollabPanel(props: {
                                   primary={sessionName(session)}
                                   actions={
                                     <ProductButton
-                                      labels={["Joining...", "Join"]}
+                                      labels={[message("sharing.joining"), message("sharing.join")]}
                                       type="button"
                                       data-testid="collab-join"
                                       data-action-state={
