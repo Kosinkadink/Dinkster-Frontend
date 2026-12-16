@@ -92,7 +92,7 @@ import {
 import { solveElaboratedNodeTypes, solveGraphTypes, type SolveResult } from '../schema/solve.js'
 import { constructsOf } from '../schema/body.js'
 import { boundaryOutputCandidates, innerConstructAddress, matchBoundaryItem, outerConstructAddress, projectConstructs, projectEditableOptions } from './crossing.js'
-import { assetTypeId, inputsOf, outputsOf, canonicalTypeIdOf, effectiveAbsentPolicy, isAssetRefDestinationTypeId, isAssetSourceTypeId, listTypeId, parseListTypeId, resolveWidgetRepresentation, scopeRowsOf, typeExprFromTypeId, type InputSpec, selectedMember, type NodeSchema, type NodeSelectorSpec, type TypeExpr, type WidgetSpec } from '../schema/model.js'
+import { assetTypeId, inputsOf, outputsOf, canonicalTypeIdOf, declaredWidgetLooksOnly, effectiveAbsentPolicy, isAssetRefDestinationTypeId, isAssetSourceTypeId, listTypeId, parseListTypeId, resolveWidgetRepresentation, scopeRowsOf, typeExprFromTypeId, type InputSpec, selectedMember, type NodeSchema, type NodeSelectorSpec, type TypeExpr, type WidgetSpec } from '../schema/model.js'
 import { effectiveWidgetDefault, isAssetRefValue, sentSpecOf, sentWhenUnset } from '../schema/widget-defaults.js'
 import { isCanonicalUnsafeInteger } from '../schema/numeric-step.js'
 import { widgetValueOf } from '../schema/widget-value.js'
@@ -3742,8 +3742,9 @@ function compileImpl(
       if (v !== undefined) {
         inputs[submissionName] = v
         const widget = input.spec.widget
+        // What a job submits follows the schema's looks, never a widget kind's.
         if (widget !== undefined &&
-            resolveWidgetRepresentation(widget, selectedViews?.[valueKeyOf(input)]).spec.options['dynamicPrompts'] === true) {
+            resolveWidgetRepresentation(widget, selectedViews?.[valueKeyOf(input)], declaredWidgetLooksOnly).spec.options['dynamicPrompts'] === true) {
           dynamicInputs.push(submissionName)
         }
       }

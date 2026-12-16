@@ -100,7 +100,7 @@ function resolveRow(
   connectivityFor: (graphId: string) => (node: NodeId) => Connectivity,
   lookupAnswers: ElaborateOptions['lookupAnswers'],
   fileFacts: ElaborateOptions['fileFacts'],
-  widgets: Pick<WidgetRegistry, 'kind'> | undefined,
+  widgets: Pick<WidgetRegistry, 'kind'>,
 ): ParamRow | undefined {
   const def = doc.graphs[entry.graphId]
   if (!def) return { kind: 'stale', entry, reason: 'graph no longer exists' }
@@ -146,7 +146,7 @@ function resolveRow(
   let value = derived ? item.derivedValue : stored !== undefined ? stored : item.automatic?.value ??
     (companion?.spec.widget ? effectiveWidgetDefault(companion.spec.widget) : spec ? effectiveWidgetDefault(spec) : undefined)
   // An editor that writes its value as separate inputs shows them put together.
-  const fromParts = editor?.kind === 'editor' && spec !== undefined ? widgets?.kind(spec.widgetType)?.fromParts : undefined
+  const fromParts = editor?.kind === 'editor' && spec !== undefined ? widgets.kind(spec.widgetType)?.fromParts : undefined
   if (editor?.kind === 'editor' && fromParts !== undefined) {
     const part = (key: string) => {
       const input = inputs.find((candidate) => valueKeyOf(candidate) === key)
@@ -193,10 +193,10 @@ export function parameterValueCommand(row: Extract<ParamRow, { kind: 'live' }>, 
 export function buildParamRows(
   doc: WorkflowDocument,
   resolve: ((type: string) => NodeSchema | undefined) | undefined,
+  widgets: Pick<WidgetRegistry, 'kind'>,
   lookupAnswers?: ElaborateOptions['lookupAnswers'],
   fileFacts?: ElaborateOptions['fileFacts'],
   includeHidden = false,
-  widgets?: Pick<WidgetRegistry, 'kind'>,
 ): readonly ParamRow[] {
   const resolveSchema = resolve === undefined ? undefined : documentNodeResolver(doc, resolve, documentPrimitiveResolver(doc, resolve))
   const cache = new Map<string, (node: NodeId) => Connectivity>()

@@ -5,6 +5,7 @@ import {
   type SchemaResolver,
   type TypeAcceptance,
   type WorkflowDocument,
+  widgetLooksOf,
 } from '@dinkster/core'
 import {
   buildScene,
@@ -143,6 +144,7 @@ export function computeWorkflowMinimapSummary(
     const view = widgets.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
     return view ? viewMeasure(view, spec) : undefined
   }
+  widgetMeasure.representations = widgetLooksOf(widgets)
   widgetMeasure.unavailable = (spec) => widgets.kind(spec.widgetType) === undefined
   const resolver = hydrateResolver(resolverPayload)
   const scene = buildScene({

@@ -1046,9 +1046,14 @@ An ordinary STRING without an explicit representation set receives compatible
 Single line and Multiline views automatically. Its `multiline` hint chooses the
 default, not the only available editor. A whole number declared with
 `display: color` likewise offers Color, its default, and Number, the ordinary
-number row with steppers. These integer alternatives come from the registered
-`WidgetKind.representations(spec)` hook; FLOAT and STRING retain their automatic
-choices. An explicit representation set remains
+number row with steppers. A bounded FLOAT offers Number and Slider. A widget
+kind offers its looks through `WidgetKind.representations(spec)`; the built-in
+kinds answer from their row in the `BUILT_IN_WIDGETS` table
+(`packages/core/src/schema/widget-value.ts`), and a pack's kind answers the
+same way. Every caller of `widgetRepresentationsOf` passes the looks to ask,
+usually `widgetLooksOf(registry)`; compile passes `declaredWidgetLooksOnly`,
+because what a job submits follows only the schema's looks. An explicit
+representation set remains
 authoritative: omitting an alternative restricts it, and setting
 `userSwitchable` to `false` locks the declared default. Switchable rows expose
 their choices through the **Display** control at the end of the open

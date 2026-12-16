@@ -23,7 +23,7 @@ import type {
   SaveTarget,
   ProjectDefaultTarget,
 } from '@dinkster/core'
-import { isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetDisplayValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
+import { builtInWidgetLooks, isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetDisplayValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
 import { saveTargetFromParts } from './save-target.js'
 
 // ---------------------------------------------------------------------------
@@ -122,14 +122,7 @@ export const intKind: WidgetKind<IntegerWidgetValue> = {
     : isIntegerWidgetValue(spec.options['min']) ? spec.options['min'] : 0,
   validate: (value, spec) => integerRangeDiags(value, spec),
   defaultView: (spec) => spec.options['display'] === 'color' ? 'core.integerColor' : 'core.number',
-  representations: (spec) => spec.options['display'] === 'color' ? {
-    default: 'color',
-    userSwitchable: true,
-    representations: [
-      { id: 'color', displayName: 'Color', widget: { ...spec } },
-      { id: 'number', displayName: 'Number', widget: { ...spec, options: { ...spec.options, display: 'number' } } },
-    ],
-  } : undefined,
+  representations: builtInWidgetLooks,
 }
 
 /**
@@ -143,6 +136,7 @@ export const floatKind: WidgetKind<number> = {
   validate: (value, spec) => rangeDiags(value, spec, 'FLOAT'),
   defaultView: (spec) => spec.options['display'] === 'slider' && floatSliderView.isCompatible(spec)
     ? 'core.slider' : 'core.number',
+  representations: builtInWidgetLooks,
 }
 
 export const stringKind: WidgetKind<string> = {
@@ -154,6 +148,7 @@ export const stringKind: WidgetKind<string> = {
   // freely (same value shape) - the old forced multiline/singleline split
   // is a default, not a wall.
   defaultView: (spec) => (spec.options['multiline'] === true ? 'core.text' : 'core.line'),
+  representations: builtInWidgetLooks,
 }
 
 export const secretKind: WidgetKind<string> = {

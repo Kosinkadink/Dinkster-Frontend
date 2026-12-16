@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { buildScene, defaultTokens, type Hit } from '@dinkster/canvas'
-import { asNodeId, boundaryItems, coreCommandRegistry, coreMenuContributions, createLocalSession, createMenuRegistry, DocumentStore, effectiveOccurrenceTopology, isPortEndpoint, loadDocument, planOccurrenceLinkMutation, resolveWidgetRepresentation, type MenuContext, type MenuItem, type NodeSchema, type ResolvedMenuGroup, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
-import { intKind } from '@dinkster/widgets'
+import { asNodeId, boundaryItems, coreCommandRegistry, coreMenuContributions, createLocalSession, createMenuRegistry, DocumentStore, effectiveOccurrenceTopology, isPortEndpoint, loadDocument, planOccurrenceLinkMutation, resolveWidgetRepresentation, widgetLooksOf, type MenuContext, type MenuItem, type NodeSchema, type ResolvedMenuGroup, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
+import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { toolboxMenuRequest } from '../src/CanvasHost.js'
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetRepresentationAddress, widgetRepresentationMenuGroup } from '../src/menu-target.js'
 import { measureNumbers } from '../../canvas/test/number-row.js'
+
+const coreWidgets = createWidgetRegistry()
+registerCoreWidgets(widgetRegistrationDoors(coreWidgets))
+const looks = widgetLooksOf(coreWidgets)
 
 const item = (id: string): MenuItem => ({
   id,
@@ -614,6 +618,7 @@ describe('widgetRepresentationMenuGroup', () => {
 
   it('offers schema-declared alternatives and marks the effective selection', () => {
     const group = widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'text', spec, selected: 'multiline',
     })!
     expect(group.group).toBe('45-widget-representation')
@@ -634,16 +639,19 @@ describe('widgetRepresentationMenuGroup', () => {
 
   it('synthesizes ordinary string alternatives and honors explicit locks', () => {
     const ordinary = widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'text', selected: 'multiline',
       spec: { widgetType: 'STRING', options: { multiline: true } },
     })
     expect(ordinary?.items[0]?.children?.map((entry) => entry.label)).toEqual(['Single line', 'Multiline'])
 
     expect(widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'text', selected: 'multiline',
       spec: { ...spec, representations: { ...spec.representations!, userSwitchable: false } },
     })).toBeUndefined()
     expect(widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'text', selected: 'multiline',
       spec: {
         ...spec,
@@ -659,11 +667,13 @@ describe('widgetRepresentationMenuGroup', () => {
   it('offers Color and Number for a whole number shown as a color', () => {
     const tint: WidgetSpec = { widgetType: 'INT', options: { min: 0, max: 0xffffff, display: 'color' } }
     const color = widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'tint', selected: 'color',
-      spec: resolveWidgetRepresentation(tint, undefined, intKind.representations?.(tint)).spec,
+      spec: resolveWidgetRepresentation(tint, undefined, looks).spec,
     })!
     expect(color.items[0]?.children?.map((entry) => [entry.label, entry.checked])).toEqual([['Color', true], ['Number', false]])
     expect(widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'count',
       spec: { widgetType: 'INT', options: { min: 0, max: 10 } },
     })).toBeUndefined()
@@ -671,6 +681,7 @@ describe('widgetRepresentationMenuGroup', () => {
 
   it('disables every action for non-editable widget rows', () => {
     const group = widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'text', spec, selected: 'multiline', disabled: true,
     })!
     expect(group.items[0]?.disabled).toBe(true)

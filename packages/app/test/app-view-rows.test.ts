@@ -19,6 +19,10 @@ import { appViewQueueScope, appViewQueueTargetOptions, buildParamRows, buildPrev
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
 import { FileFacts } from '../src/file-facts.js'
 import { workflowAssetOccurrences } from '../src/workflow-asset-locations.js'
+import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
+
+const widgets = createWidgetRegistry()
+registerCoreWidgets(widgetRegistrationDoors(widgets))
 
 const IMAGE: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
 
@@ -136,7 +140,7 @@ describe('buildParamRows', () => {
         ] } }
       const store = new DocumentStore(document, coreCommandRegistry(), 50, undefined,
         () => ({ kind: 'initial', schemaResolverFor: (current) => documentResolver(current, resolve) }))
-      const values = () => buildParamRows(store.doc, resolve).map((row) => live(row).value)
+      const values = () => buildParamRows(store.doc, resolve, widgets).map((row) => live(row).value)
       expect(values()).toEqual(['first caption', 'inner credit', 'second caption', null])
       expect(store.dispatch({ command: 'node.setValues', params: {
         graphId: 'root', nodeId: 'first', values: {}, unset: ['description.caption'],
@@ -152,7 +156,7 @@ describe('buildParamRows', () => {
       }
       expect(values()).toEqual(['inner caption', 'inner credit', 'second caption', null])
       const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
-      expect(buildParamRows(reopened, resolve).map((row) => live(row).value)).toEqual(values())
+      expect(buildParamRows(reopened, resolve, widgets).map((row) => live(row).value)).toEqual(values())
       const compiled = compile({ document: reopened, revision: 1, resolve, scope: { kind: 'full' }, connection: asConnectionId('described'), schemaHash: 'described' })
       expect(compiled.ok).toBe(true)
       if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
@@ -165,7 +169,7 @@ describe('buildParamRows', () => {
         graphId: 'detail', nodeId: 'sample', values: {}, unset: ['description.location'],
       } }).ok).toBe(true)
       const absent = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
-      expect(buildParamRows(absent, resolve).map((row) => live(row).value)).toEqual(['inner caption', 'inner credit', 'second caption', 'descriptor mount'])
+      expect(buildParamRows(absent, resolve, widgets).map((row) => live(row).value)).toEqual(['inner caption', 'inner credit', 'second caption', 'descriptor mount'])
       const absentCompile = compile({ document: absent, revision: 1, resolve, scope: { kind: 'full' }, connection: asConnectionId('described'), schemaHash: 'described' })
       expect(absentCompile.ok).toBe(true)
       if (!absentCompile.ok) throw new Error(JSON.stringify(absentCompile.diagnostics))
@@ -202,7 +206,7 @@ describe('buildParamRows', () => {
         ...(depth === 2 ? { portrait: graph('portrait', 'detail', '#detail', 'quantity', 'amount', 'number') } : {}) },
         ext: { 'dinkster.exposed': ['first', 'second'].map((nodeId) => ({ graphId: 'root', nodeId, inputId })) },
       } as unknown as WorkflowDocument
-      const rows = buildParamRows(document, resolve).map(live)
+      const rows = buildParamRows(document, resolve, widgets).map(live)
       expect(rows.map((row) => [row.value, row.spec?.options['min'], row.spec?.options['max']])).toEqual([[6, 0, 8], [9, 4, 12]])
       const store = new DocumentStore(document, coreCommandRegistry())
       const first = rows[0]!
@@ -210,12 +214,12 @@ describe('buildParamRows', () => {
         graphId: first.entry.graphId, nodeId: first.entry.nodeId, inputId: first.valueKey, value: 7,
       } })
       expect(edited.ok, JSON.stringify(edited.diagnostics)).toBe(true)
-      expect(buildParamRows(store.doc, resolve).map((row) => live(row).value)).toEqual([7, 9])
+      expect(buildParamRows(store.doc, resolve, widgets).map((row) => live(row).value)).toEqual([7, 9])
       expect(store.undo()).toBe(true)
-      expect(buildParamRows(store.doc, resolve).map((row) => live(row).value)).toEqual([6, 9])
+      expect(buildParamRows(store.doc, resolve, widgets).map((row) => live(row).value)).toEqual([6, 9])
       expect(store.redo()).toBe(true)
       const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
-      expect(buildParamRows(reopened, resolve).map((row) => [live(row).value, live(row).spec?.options['max']])).toEqual([[7, 8], [9, 12]])
+      expect(buildParamRows(reopened, resolve, widgets).map((row) => [live(row).value, live(row).spec?.options['max']])).toEqual([[7, 8], [9, 12]])
       const sourceResolve = (type: string) => type === 'RuntimeInt'
         ? schemaOf('RuntimeInt', [{ kind: 'output', id: 'INT', type: INT }]) : resolve(type)
       for (const runtime of [false, true]) {
@@ -230,7 +234,7 @@ describe('buildParamRows', () => {
         expect(wired.dispatch({ command: 'link.connect', params: { graphId: 'root',
           from: { node: 'source', port: 'INT' }, to: { node: 'first', port: inputId },
         } }).ok).toBe(true)
-        const states = (doc: WorkflowDocument) => buildParamRows(doc, sourceResolve).map((row) =>
+        const states = (doc: WorkflowDocument) => buildParamRows(doc, sourceResolve, widgets).map((row) =>
           [live(row).value, live(row).linked])
         expect(states(wired.doc)).toEqual([[7, true], [9, false]])
         const receiving = (doc: WorkflowDocument) => {
@@ -268,7 +272,7 @@ describe('buildParamRows', () => {
       const document: WorkflowDocument = { ...source, graphs: { ...source.graphs, detail: { ...detail, nodes: {
         ...detail.nodes, sample: { ...detail.nodes.sample!, dynamic: {} },
       } } }, ext: { 'dinkster.exposed': [{ graphId: 'root', nodeId: 'first', inputId: 'mode' }] } }
-      const row = live(buildParamRows(document, resolveOptional)[0]!)
+      const row = live(buildParamRows(document, resolveOptional, widgets)[0]!)
       expect(row.value).toBeUndefined()
       expect(row.derived).toBe(true)
       expect(document.graphs.root!.nodes.first!.values).not.toHaveProperty('mode')
@@ -283,7 +287,7 @@ describe('buildParamRows', () => {
         { graphId: 'root', nodeId: 'second', inputId: 'strength' },
         { graphId: 'root', nodeId: 'second', inputId: 'mode.text' },
       ] } }, coreCommandRegistry())
-      const rows = () => buildParamRows(store.doc, resolveBoundarySample)
+      const rows = () => buildParamRows(store.doc, resolveBoundarySample, widgets)
       expect(rows().map((row) => live(row).value)).toEqual([0.2, 0.8, 'second text'])
       const chosen = live(rows()[0]!)
       expect(store.dispatch({ command: 'node.setValue', params: {
@@ -304,7 +308,7 @@ describe('buildParamRows', () => {
       expect(store.redo()).toBe(true)
       expect(rows().map((row) => live(row).value)).toEqual([0.4, 0.8, 'second text'])
       const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
-      expect(buildParamRows(reopened, resolveBoundarySample).map((row) => live(row).value)).toEqual([0.4, 0.8, 'second text'])
+      expect(buildParamRows(reopened, resolveBoundarySample, widgets).map((row) => live(row).value)).toEqual([0.4, 0.8, 'second text'])
       const reopenedRun = compile({ document: reopened, revision: 1, resolve: resolveBoundarySample,
         scope: { kind: 'full' }, connection: 'app-view' as never, schemaHash: 'boundary-sample' })
       expect(reopenedRun.ok).toBe(true)
@@ -328,7 +332,7 @@ describe('buildParamRows', () => {
         { graphId: 'root', nodeId: 'first', inputId: 'image' },
         { graphId: 'root', nodeId: 'second', inputId: 'image' },
       ] } }, coreCommandRegistry())
-      const pinRows = (document = pins.doc) => buildParamRows(document, resolveBoundarySample).map(live)
+      const pinRows = (document = pins.doc) => buildParamRows(document, resolveBoundarySample, widgets).map(live)
       expect(pinRows().map((row) => [row.entry.nodeId, row.spec, row.value, row.linked]))
         .toEqual([['first', undefined, undefined, false], ['second', undefined, undefined, false]])
       expect(pins.dispatch({ command: 'link.connect', params: {
@@ -373,7 +377,7 @@ describe('buildParamRows', () => {
     }
     for (const nodeId of ['first', 'second']) dispatch('params.expose', { graphId: 'root', nodeId, inputId })
     const original = store.doc
-    const rows = (current = store.doc) => buildParamRows(current, resolveBoundarySample)
+    const rows = (current = store.doc) => buildParamRows(current, resolveBoundarySample, widgets)
     expect(rows().map((row) => [live(row).value, live(row).valueKey, live(row).linked, live(row).spec]))
       .toEqual(['first', 'second'].map((id) => [`${id} caption`, inputId, false,
         { widgetType: 'STRING', options: {}, default: 'dormant inner text' }]))
@@ -473,7 +477,7 @@ describe('buildParamRows', () => {
       for (const nodeId of ['first', 'second']) for (const inputId of [
         'layers.layer0.strength', 'source.gain', 'description.text', 'mode.mix',
       ]) dispatch('params.expose', { graphId: 'root', nodeId, inputId })
-      const rows = (document = store.doc) => buildParamRows(document, resolveBoundarySample)
+      const rows = (document = store.doc) => buildParamRows(document, resolveBoundarySample, widgets)
       const values = () => rows().map((row) => live(row).value)
       expect(values()).toEqual([0.2, 0.4, 'first caption', 0.6, 0.8, 0.9, 'second caption', 0.3])
       for (const nodeId of ['first', 'second']) dispatch('link.connect', {
@@ -546,10 +550,10 @@ describe('buildParamRows', () => {
     const document: WorkflowDocument = { ...doc({}), graphs: { g0: { id: asGraphDefId('g0'), name: 'g', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
       nodes: { r: { id: asNodeId('r'), type: 'Range', values: { low: 4 } } } } },
       ext: { 'dinkster.exposed': [{ graphId: 'g0', nodeId: 'r', inputId: 'range' }] } }
-    const widgets = { kind: (type: string) => type === 'pack.range'
+    const packWidgets = { kind: (type: string) => type === 'pack.range'
       ? { fromParts: (parts: Readonly<Record<string, Json | undefined>>) => `${String(parts['from'])}..${String(parts['to'])}` }
       : undefined } as unknown as Pick<WidgetRegistry, 'kind'>
-    expect(live(buildParamRows(document, () => range, undefined, undefined, false, widgets)[0]!).value).toBe('4..9')
+    expect(live(buildParamRows(document, () => range, packWidgets)[0]!).value).toBe('4..9')
   })
 
   it('omits a hidden compatibility input while preserving its stored exposure', () => {
@@ -557,7 +561,7 @@ describe('buildParamRows', () => {
       values: { provider: 'vision.depth.v2' },
       exposed: [entry('sink', 'provider'), entry('sink', 'steps')],
     })
-    expect(buildParamRows(document, resolve).map((row) => row.entry.inputId)).toEqual(['steps'])
+    expect(buildParamRows(document, resolve, widgets).map((row) => row.entry.inputId)).toEqual(['steps'])
     expect(document.ext?.['dinkster.exposed']).toEqual([entry('sink', 'provider'), entry('sink', 'steps')])
     expect(document.graphs.g0!.nodes.sink!.values.provider).toBe('vision.depth.v2')
   })
@@ -565,7 +569,7 @@ describe('buildParamRows', () => {
   it('resolves live rows in declared order: stored value, widget default fallback', () => {
     const rows = buildParamRows(
       doc({ values: { seed: 42 }, exposed: [entry('sink', 'steps'), entry('sink', 'seed')] }),
-      resolve,
+      resolve, widgets,
     )
     expect(rows.map((r) => r.entry.inputId)).toEqual(['steps', 'seed'])
     expect(live(rows[0]!).value).toBe(5) // widget default
@@ -624,8 +628,8 @@ describe('buildParamRows', () => {
             ...link, to: 'port' in link.to ? { ...link.to, port: asPortId(link.to.port === seed ? 'seed' : 'steps') } : link.to,
           }])),
         } }, ext: { 'dinkster.exposed': ['first', 'second'].map((nodeId) => ({ graphId: 'root', nodeId, inputId: 'steps' })) } } as WorkflowDocument
-        const reference = buildParamRows(plain, resolveAutomatic, lookupAnswers).map(live)
-        const rows = buildParamRows(current, resolveAutomatic, lookupAnswers).map(live)
+        const reference = buildParamRows(plain, resolveAutomatic, widgets, lookupAnswers).map(live)
+        const rows = buildParamRows(current, resolveAutomatic, widgets, lookupAnswers).map(live)
         rows.forEach((row, index) => {
           const expected = reference[index]!
           const { outer: _outer, lookupScope: _lookupScope, ...spec } = row.item.spec
@@ -645,7 +649,7 @@ describe('buildParamRows', () => {
       }
       const check = (current: WorkflowDocument, firstSeed: number) => {
         checkMetadata(current, firstSeed)
-        const rows = buildParamRows(current, resolveAutomatic, lookupAnswers).map(live)
+        const rows = buildParamRows(current, resolveAutomatic, widgets, lookupAnswers).map(live)
         expect(rows.map((row) => [row.entry.graphId, row.entry.nodeId, row.valueKey, row.value, row.label, row.linked])).toEqual([
           ['root', 'first', steps, firstSeed * 2, `Steps ${firstSeed * 2}`, false],
           ['root', 'second', steps, 26, 'Steps 26', false],
@@ -700,7 +704,7 @@ describe('buildParamRows', () => {
       expect(store.dispatch({ command: 'node.setValue', params: { graphId: 'root', nodeId: 'first', inputId: steps, value: 19 } }).ok).toBe(true)
       for (const current of [store.doc, loadDocument(JSON.parse(JSON.stringify(store.doc))).document!]) {
         checkMetadata(current, 31)
-        const rows = buildParamRows(current, resolveAutomatic, lookupAnswers).map(live)
+        const rows = buildParamRows(current, resolveAutomatic, widgets, lookupAnswers).map(live)
         expect(rows.map((row) => row.value)).toEqual([19, 26])
         expect(rows[0]!.item.automatic).toBeUndefined()
         expect(rows[0]!.item.automaticIfEmptied).toEqual({ state: 'worked-out', value: 62,
@@ -733,7 +737,7 @@ describe('buildParamRows', () => {
             const current = loadDocument(JSON.parse(JSON.stringify(stored ? fixed : edited))).document!
             const snapshot = JSON.stringify(current)
             checkMetadata(current, 31)
-            const rows = buildParamRows(current, resolveAutomatic, lookupAnswers).map(live)
+            const rows = buildParamRows(current, resolveAutomatic, widgets, lookupAnswers).map(live)
             expect(rows.map((row) => row.value)).toEqual([stored ? 19 : expected.value, 26])
             const first = stored ? rows[0]!.item.automaticIfEmptied : rows[0]!.item.automatic
             expect(first).toEqual({ ...expected,
@@ -780,12 +784,12 @@ describe('buildParamRows', () => {
         const connected = wired.doc
         for (const current of [connected, loadDocument(JSON.parse(JSON.stringify(connected))).document!]) {
           checkMetadata(current, 31)
-          const rows = buildParamRows(current, resolveAutomatic, lookupAnswers).map(live)
+          const rows = buildParamRows(current, resolveAutomatic, widgets, lookupAnswers).map(live)
           expect(rows.map((row) => row.value)).toEqual([5, 26])
           expect(rows[0]!.item.automatic).toMatchObject({ state: 'default', value: 5 })
           expect(current.graphs.root!.nodes.first!.values).toEqual({ [seed]: 31 })
           const exposed = { ...current, ext: { 'dinkster.exposed': [{ graphId: 'root', nodeId: 'first', inputId: seed }] } }
-          expect(live(buildParamRows(exposed, resolveAutomatic, lookupAnswers)[0]!).linked).toBe(true)
+          expect(live(buildParamRows(exposed, resolveAutomatic, widgets, lookupAnswers)[0]!).linked).toBe(true)
           const result = compile({ document: current, revision: 1, resolve: resolveAutomatic, scope: { kind: 'full' },
             connection: 'formula-occurrence' as never, schemaHash: 'formula-occurrence', lookupAnswers })
           expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
@@ -806,7 +810,7 @@ describe('buildParamRows', () => {
         const disconnected = wired.doc
         expect(wired.undo()).toBe(true)
         expect(wired.doc).toEqual(connected)
-        expect(buildParamRows(wired.doc, resolveAutomatic, lookupAnswers).map((row) => live(row).value)).toEqual([5, 26])
+        expect(buildParamRows(wired.doc, resolveAutomatic, widgets, lookupAnswers).map((row) => live(row).value)).toEqual([5, 26])
         expect(wired.redo()).toBe(true)
         expect(wired.doc).toEqual(disconnected)
         check(loadDocument(JSON.parse(JSON.stringify(disconnected))).document!, 31)
@@ -840,7 +844,7 @@ describe('buildParamRows', () => {
         const linkedResult = resultWire.doc
         for (const current of [linkedResult, loadDocument(JSON.parse(JSON.stringify(linkedResult))).document!]) {
           checkMetadata(current, 31)
-          const rows = buildParamRows(current, resolveAutomatic, lookupAnswers).map(live)
+          const rows = buildParamRows(current, resolveAutomatic, widgets, lookupAnswers).map(live)
           expect(rows.map((row) => [row.value, row.linked])).toEqual([[19, true], [26, false]])
           expect(current.graphs.root!.nodes.first!.values).toEqual({ [seed]: 31, [steps]: 19 })
           const compiled = compile({ document: current, revision: 1, resolve: resolveAutomatic, scope: { kind: 'full' },
@@ -858,12 +862,12 @@ describe('buildParamRows', () => {
           graphId: 'root', linkId: Object.keys(linkedResult.graphs.root!.links)[0]!,
         } }).ok).toBe(true)
         const dormant = resultWire.doc
-        expect(buildParamRows(dormant, resolveAutomatic, lookupAnswers).map((row) => [live(row).value, live(row).linked])).toEqual([[19, false], [26, false]])
+        expect(buildParamRows(dormant, resolveAutomatic, widgets, lookupAnswers).map((row) => [live(row).value, live(row).linked])).toEqual([[19, false], [26, false]])
         expect(resultWire.undo()).toBe(true)
         expect(resultWire.doc).toEqual(linkedResult)
         expect(resultWire.redo()).toBe(true)
         expect(resultWire.doc).toEqual(dormant)
-        expect(buildParamRows(loadDocument(JSON.parse(JSON.stringify(dormant))).document!, resolveAutomatic, lookupAnswers).map((row) => live(row).value)).toEqual([19, 26])
+        expect(buildParamRows(loadDocument(JSON.parse(JSON.stringify(dormant))).document!, resolveAutomatic, widgets, lookupAnswers).map((row) => live(row).value)).toEqual([19, 26])
       }
     }
   })
@@ -894,7 +898,7 @@ describe('buildParamRows', () => {
     const document = doc({ values: { video, audio, text }, dynamic: { images: { members: ['first'] } },
       exposed: ['images.first.width', 'count', 'rate', 'seconds', 'unknown'].map((id) => entry('sink', id)) })
     const resolveAutomatic = (type: string) => type === 'Sink' ? automatic : resolve(type)
-    const rows = () => buildParamRows(document, resolveAutomatic, undefined, provider.read)
+    const rows = () => buildParamRows(document, resolveAutomatic, widgets, undefined, provider.read)
     expect(rows().map((row) => live(row).value)).toEqual([-1, -1, -1, -1, -1])
     await Promise.all(workflowAssetOccurrences(document, resolveAutomatic).map(({ asset }) => provider.ensure(asset.digest)))
     expect(rows().map((row) => live(row).value)).toEqual([13, 7, 25, 0.3, -1])
@@ -908,7 +912,7 @@ describe('buildParamRows', () => {
     const automatic: NodeSchema = schemaOf('Sink', [input('seed', { type: INT }), input('steps', { type: INT, automatic: { lookup: 'steps_for', args: ['seed'] } })])
     const rows = (answer: number | undefined) => buildParamRows(
       doc({ values: { seed: 21 }, exposed: [entry('sink', 'steps')] }),
-      (type) => type === 'Sink' ? automatic : resolve(type),
+      (type) => type === 'Sink' ? automatic : resolve(type), widgets,
       (lookup, args) => lookup === 'steps_for' && args[0] === 21 && answer !== undefined ? { state: 'ready', answer } : undefined,
     )
     expect(live(rows(30)[0]!).value).toBe(30)
@@ -921,7 +925,7 @@ describe('buildParamRows', () => {
         links: { l1: { id: asLinkId('l1'), from: port('src', 'out'), to: port('sink', 'seed') } } satisfies GraphDef['links'],
         exposed: [entry('sink', 'seed'), entry('sink', 'steps')],
       }),
-      resolve,
+      resolve, widgets,
     )
     expect(live(rows[0]!).linked).toBe(true)
     expect(live(rows[1]!).linked).toBe(false)
@@ -935,7 +939,7 @@ describe('buildParamRows', () => {
         } satisfies GraphDef['nets'],
         exposed: [entry('sink', 'seed'), entry('sink', 'steps')],
       }),
-      resolve,
+      resolve, widgets,
     )
     expect(live(rows[0]!).linked).toBe(true)
     expect(live(rows[1]!).linked).toBe(false)
@@ -951,7 +955,7 @@ describe('buildParamRows', () => {
           entry('sink', 'seed'),
         ],
       }),
-      resolve,
+      resolve, widgets,
     )
     expect(rows.map((r) => r.kind)).toEqual(['stale', 'stale', 'stale', 'live'])
     expect(rows.slice(0, 3).map((r) => (r as Extract<ParamRow, { kind: 'stale' }>).reason)).toEqual([
@@ -966,7 +970,7 @@ describe('buildParamRows', () => {
     // app view must feed elaboration the graph's real connectivity or the
     // exposed 'slot.gain' would diverge from what the canvas renders.
     const exposed = [{ graphId: 'g0', nodeId: 'dyn', inputId: 'slot.gain' }]
-    const disconnected = buildParamRows(doc({ exposed }), resolve)
+    const disconnected = buildParamRows(doc({ exposed }), resolve, widgets)
     expect(disconnected[0]!.kind).toBe('stale')
     expect((disconnected[0] as Extract<ParamRow, { kind: 'stale' }>).reason).toBe("input 'slot.gain' no longer exists")
 
@@ -975,7 +979,7 @@ describe('buildParamRows', () => {
         links: { l1: { id: asLinkId('l1'), from: port('src', 'out'), to: port('dyn', 'slot') } } satisfies GraphDef['links'],
         exposed,
       }),
-      resolve,
+      resolve, widgets,
     )
     const row = live(connected[0]!)
     expect(row.valueKey).toBe('slot.gain')
@@ -984,7 +988,7 @@ describe('buildParamRows', () => {
   })
 
   it('renders every row stale when no schema resolver is available (registry not ready)', () => {
-    const rows = buildParamRows(doc({ exposed: [entry('sink', 'seed')] }), undefined)
+    const rows = buildParamRows(doc({ exposed: [entry('sink', 'seed')] }), undefined, widgets)
     expect(rows[0]!.kind).toBe('stale')
   })
 

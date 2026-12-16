@@ -15,7 +15,7 @@ import type { ReplacementRule } from '../replace/model.js'
 import type { ImportRule } from '../replace/import-model.js'
 import type { GraphDef, Json, NodeData } from '../format/document.js'
 import { t } from '../i18n/index.js'
-import { widgetValueOf } from './widget-value.js'
+import { BUILT_IN_WIDGETS, widgetValueOf } from './widget-value.js'
 
 export type SchemaSource = 'v3' | 'v1' | 'subgraph'
 
@@ -402,43 +402,32 @@ export interface ResolvedWidgetRepresentation {
 }
 
 /**
- * Ordinary strings and bounded FLOATs support value-compatible views. An
- * explicit representation set takes authority, including a locked set with
- * userSwitchable false or only one representation.
+ * The looks a field offers when its schema declares none. A caller passes the
+ * widget registry's answer (`widgetLooksOf`); a caller with no registry by
+ * design passes one of the named answers below.
  */
-export function widgetRepresentationsOf(spec: WidgetSpec, registered?: WidgetRepresentationsSpec): WidgetRepresentationsSpec | undefined {
-  if (spec.representations !== undefined) return spec.representations
-  if (registered !== undefined) return registered
-  if (spec.widgetType === 'FLOAT') {
-    const { min, max } = spec.options
-    const finiteMin = typeof min === 'number' && Number.isFinite(min)
-    const finiteMax = typeof max === 'number' && Number.isFinite(max)
-    // Worked-out limits can disappear without removing the declared choice.
-    const workedRange = (spec.looked?.min !== undefined || spec.looked?.max !== undefined) &&
-      (finiteMin || spec.looked?.min !== undefined) && (finiteMax || spec.looked?.max !== undefined)
-    if (!workedRange && (!finiteMin || !finiteMax || max <= min || !Number.isFinite(max - min))) return undefined
-    return {
-      default: spec.options['display'] === 'slider' ? 'slider' : 'number',
-      userSwitchable: true,
-      representations: [
-        { id: 'number', displayName: 'Number', widget: { ...spec, options: { ...spec.options, display: 'number' } } },
-        { id: 'slider', displayName: 'Slider', widget: { ...spec, options: { ...spec.options, display: 'slider' } } },
-      ],
-    }
-  }
-  if (spec.widgetType !== 'STRING') return undefined
-  const descriptor = (multiline: boolean): WidgetDescriptorSpec => ({
-    ...spec,
-    options: { ...spec.options, multiline },
-  })
-  return {
-    default: spec.options['multiline'] === true ? 'multiline' : 'single-line',
-    userSwitchable: true,
-    representations: [
-      { id: 'single-line', displayName: 'Single line', widget: descriptor(false) },
-      { id: 'multiline', displayName: 'Multiline', widget: descriptor(true) },
-    ],
-  }
+export type WidgetLooks = (spec: WidgetSpec) => WidgetRepresentationsSpec | undefined
+
+/**
+ * The built-in widget table's looks, which the built-in kinds register. For a
+ * caller drawn without the widget registry, such as a gallery; a pack
+ * widget's looks are left out.
+ */
+export const builtInWidgetLooks: WidgetLooks = (spec) => BUILT_IN_WIDGETS.get(spec.widgetType)?.representations?.(spec)
+
+/**
+ * Only the looks the schema declares. For a caller whose answer must not
+ * depend on how a widget kind draws its value, such as what a job submits.
+ */
+export const declaredWidgetLooksOnly: WidgetLooks = () => undefined
+
+/**
+ * The looks a field offers. An explicit set from the schema takes authority,
+ * including a locked set with userSwitchable false or only one look; without
+ * one, `looks` answers.
+ */
+export function widgetRepresentationsOf(spec: WidgetSpec, looks: WidgetLooks): WidgetRepresentationsSpec | undefined {
+  return spec.representations ?? looks(spec)
 }
 
 /**
@@ -447,12 +436,12 @@ export function widgetRepresentationsOf(spec: WidgetSpec, registered?: WidgetRep
  * when the chosen look cannot be drawn yet. Undefined when the set is locked
  * or has fewer than two choices.
  */
-export function widgetRepresentationChoices(spec: WidgetSpec, selected: string | undefined): {
+export function widgetRepresentationChoices(spec: WidgetSpec, selected: string | undefined, looks: WidgetLooks): {
   readonly choices: readonly { readonly id: string; readonly label: string }[]
   readonly selected: string
   readonly note?: string
 } | undefined {
-  const set = widgetRepresentationsOf(spec)
+  const set = widgetRepresentationsOf(spec, looks)
   if (set === undefined || !set.userSwitchable || set.representations.length < 2) return undefined
   const chosen = set.representations.find((representation) => representation.id === selected)
     ?? set.representations.find((representation) => representation.id === set.default)
@@ -476,10 +465,10 @@ export function widgetRepresentationChoices(spec: WidgetSpec, selected: string |
  */
 export function resolveWidgetRepresentation(
   spec: WidgetSpec,
-  selected?: string,
-  registered?: WidgetRepresentationsSpec,
+  selected: string | undefined,
+  looks: WidgetLooks,
 ): ResolvedWidgetRepresentation {
-  const set = widgetRepresentationsOf(spec, registered)
+  const set = widgetRepresentationsOf(spec, looks)
   if (set === undefined) return { spec }
   const representation = set.representations.find((candidate) => candidate.id === selected) ??
     set.representations.find((candidate) => candidate.id === set.default)
