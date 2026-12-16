@@ -37,7 +37,12 @@ export interface ValueSchema<V extends Json = Json> {
   /** Version of the value shape; bump + provide migrate on change. */
   readonly version: number
   validate(value: unknown, spec?: WidgetSpec): value is V
-  migrate?(value: Json, fromVersion: number): V
+  /**
+   * A stored value `validate` refuses, in the shape the kind stores now, or
+   * undefined to leave it as stored. The host offers every such value when a
+   * document opens; a stored value records no version, so `fromVersion` is 0.
+   */
+  migrate?(value: Json, fromVersion: number): V | undefined
 }
 
 export interface WidgetKind<V extends Json = Json> {

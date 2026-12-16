@@ -12,12 +12,12 @@
  * Wire facts this file encodes (backend routes.py is the source of truth):
  * - Mutations are HTTP-only: POST /api/sessions/{id}/ops with the pinned
  *   envelope. 409 {"error":"stale-base","revision"} = rebase and resubmit;
- *   409 {"error":"snapshot-required",...} = checkpoint first; 406
+ *   409 {"error":"patch-conflict"} = this client diverged, resync; 406
  *   {"error":"protocol-version-unsupported","supported":[...]} = loud stop.
  * - GET .../ops?after=N answers 410 {"error":"resync-required",
  *   "snapshotRevision"} when N predates the retained log.
- * - PUT .../snapshot answers 409 {"error":"snapshot-invalid"} when the
- *   revision does not advance the checkpoint or is ahead of the session.
+ * - The server folds its operation log into its own snapshot; clients
+ *   only read it (GET .../snapshot).
  * - The WS at .../events is delivery + ephemeral presence, never an op
  *   ingestion path. Frames: {"type":"session"} descriptor-first (the
  *   gap-free replay baseline), then {"type":"op"} replay/live frames,
@@ -49,7 +49,6 @@ import type {
   FetchOpsOutcome,
   Json,
   PostOpOutcome,
-  PutSnapshotOutcome,
   WorkflowDocument,
 } from '@dinkster/core'
 import type { FetchLike } from './connection-contract.js'
@@ -564,8 +563,8 @@ export class CollabHttpConnection implements CollabConnection {
     if (res.status === 409 && body?.error === 'stale-base' && typeof body.revision === 'number') {
       return { kind: 'stale-base', revision: body.revision }
     }
-    if (res.status === 409 && body?.error === 'snapshot-required') {
-      return { kind: 'snapshot-required' }
+    if (res.status === 409 && body?.error === 'patch-conflict') {
+      return { kind: 'diverged', message: typeof body.message === 'string' ? body.message : body.error }
     }
     if (res.status === 406) {
       const supported = Array.isArray(body?.supported)
@@ -615,16 +614,6 @@ export class CollabHttpConnection implements CollabConnection {
     const body = (await jsonOrThrow(res)) as { ops?: readonly CollabServerOp[] }
     if (!Array.isArray(body.ops)) throw new Error('fetch ops: response missing ops array')
     return { kind: 'ops', ops: body.ops }
-  }
-
-  async putSnapshot(revision: number, document: WorkflowDocument): Promise<PutSnapshotOutcome> {
-    const res = await this.routes.putSnapshot(this.sessionId, revision, document, {
-      expectedStatuses: [401, 403, 409],
-    })
-    await this.checkAuthorization(res, 'put-snapshot')
-    if (res.status === 409) return { kind: 'conflict' }
-    if (!res.ok) throw await requestFailure(res)
-    return { kind: 'ok' }
   }
 
   sendPresence(payload: Json): void {

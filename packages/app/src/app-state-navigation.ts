@@ -487,21 +487,6 @@ export function controllerAdvancementPlan(
   return steps;
 }
 
-/**
- * Legacy boolean tokens (wire v10): the exact two-option combo vocabularies
- * the backend now translates to BOOLEAN. Old documents stored the
- * option string; these are the ONLY strings normalizeLegacyBooleans rewrites.
- */
-export const LEGACY_BOOLEAN_TOKENS: ReadonlyMap<string, boolean> = new Map([
-  ["enable", true],
-  ["on", true],
-  ["true", true],
-  ["yes", true],
-  ["disable", false],
-  ["off", false],
-  ["false", false],
-  ["no", false],
-]);
 
 /**
  * Typed accessors the canvas host publishes for OTHER panels (control
@@ -708,11 +693,17 @@ export interface Tab {
    * change it (the session's canEdit is false); follows the session.
    */
   readonly viewOnly?: true;
+  /**
+   * Present on a restored shared tab while its machine cannot be reached to
+   * rejoin the session: rejoining replaces the document with the shared one,
+   * so an edit made meanwhile would be lost.
+   */
+  readonly awaitingRejoin?: true;
   /** Canvas ownership handoff when Open as copy replaces a frozen tab. */
   readonly replacesFrozenTabId?: string;
 }
 
-export { isFrozenTab, isReadOnlyTab } from "./editors.js";
+export { isFrozenTab, isReadOnlyTab, sharedReadOnlyReason } from "./editors.js";
 
 export interface GlslEditorTarget {
   readonly tabId: string;

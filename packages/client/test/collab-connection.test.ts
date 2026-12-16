@@ -1,6 +1,6 @@
 /**
  * CollabHttpConnection: transport mechanics only - route shapes, status-code
- * mapping (409 stale-base vs snapshot-required, 406, 410), WS frame shaping
+ * mapping (409 stale-base vs patch-conflict, 406, 410), WS frame shaping
  * (descriptor-first, op, presence, session_closed), reconnect surfacing, and
  * presence stamping. Envelope VALIDATION is deliberately absent here: the
  * session core owns the trust boundary (shared-session.test.ts), so this
@@ -110,7 +110,7 @@ describe('delegation transport', () => {
       await vi.waitFor(() => expect(onDiagnostic).toHaveBeenCalledTimes(1))
       expect(onDiagnostic).toHaveBeenCalledWith(expect.objectContaining({ version: 1, type: 'collab.denial', reason: 'user-session-required', retryAfterMs: 30_000 }))
       expect(connection.denial).toBeUndefined()
-      const waiting = [connection.fetchSnapshot(), connection.fetchOps(3), connection.putSnapshot(3, {} as never), connection.fetchSession()]
+      const waiting = [connection.fetchSnapshot(), connection.fetchOps(3), connection.fetchSession()]
       expect(fetchFn).toHaveBeenCalledTimes(1)
       expect(timers.map((timer) => timer.delay)).toEqual([30_000])
       failProbe = transportFailure
@@ -166,17 +166,6 @@ describe('delegation transport', () => {
     expect(fetchFn).toHaveBeenCalledTimes(2)
     connection.close()
   })
-  it('allows a final checkpoint request to finish after an ordinary close', async () => {
-    let finish!: (response: Response) => void
-    const fetchFn = vi.fn((_url: string, _init?: RequestInit) => new Promise<Response>((resolve) => { finish = resolve }))
-    const { connection } = harness({ fetchFn })
-    const checkpoint = connection.putSnapshot(1, {} as never)
-    connection.close()
-    expect(fetchFn.mock.calls[0]![1]?.signal?.aborted).toBe(false)
-    finish(jsonResponse(200, {}))
-    await expect(checkpoint).resolves.toEqual({ kind: 'ok' })
-  })
-
   it.each([401, 403])('terminates refused WebSocket tickets (%s) before opening a socket', async (status) => {
     const fetchFn = vi.fn(async () => jsonResponse(status, { error: 'forbidden' }))
     const { connection, sockets, events, scheduled } = harness({ actorKind: 'agent', fetchFn })
@@ -212,12 +201,11 @@ describe('delegation transport', () => {
     socket.connection.close()
   })
 
-  it.each(['fetchSnapshot', 'fetchOps', 'putSnapshot'] as const)('terminates %s on read/write authorization refusal and retains the diagnostic', async (operation) => {
+  it.each(['fetchSnapshot', 'fetchOps'] as const)('terminates %s on read/write authorization refusal and retains the diagnostic', async (operation) => {
     const fetchFn = vi.fn(async () => jsonResponse(403, { error: 'capability-required' }))
     const cancelFn = vi.fn()
     const { connection, sockets, events, scheduled } = harness({ fetchFn, cancelFn })
-    const call = () => operation === 'fetchSnapshot' ? connection.fetchSnapshot()
-      : operation === 'fetchOps' ? connection.fetchOps(0) : connection.putSnapshot(0, {} as never)
+    const call = () => operation === 'fetchSnapshot' ? connection.fetchSnapshot() : connection.fetchOps(0)
     await expect(call()).rejects.toMatchObject({ diagnostic: { version: 1, type: 'collab.denial', status: 403, code: 'capability-required', actorId: 'alice', sessionId: 's1' } })
     expect(connection.denial).not.toHaveProperty('opId')
     expect(events).toEqual([{ kind: 'denial', diagnostic: connection.denial }])
@@ -438,14 +426,14 @@ describe('postOp status mapping', () => {
     ).toEqual({ kind: 'stale-base', revision: 9 })
   })
 
-  it('maps 409 snapshot-required to the checkpoint signal (distinct from stale-base)', async () => {
+  it('maps 409 patch-conflict to divergence (distinct from stale-base)', async () => {
     const { connection } = harness({
       fetchFn: async () =>
-        jsonResponse(409, { error: 'snapshot-required', revision: 5000, snapshotRevision: 4 }),
+        jsonResponse(409, { error: 'patch-conflict', message: 'the patch does not apply' }),
     })
     expect(
       await connection.postOp({ protocolVersion: 1, opId: 'o', actorId: 'a', baseRevision: 3, patch: [] }),
-    ).toEqual({ kind: 'snapshot-required' })
+    ).toEqual({ kind: 'diverged', message: 'the patch does not apply' })
   })
 
   it('maps 422 to a refusal carrying the server reason', async () => {
@@ -532,27 +520,6 @@ describe('snapshot and catch-up routes', () => {
   it('fetchOps throws on a page missing the ops array', async () => {
     const { connection } = harness({ fetchFn: async () => jsonResponse(200, { revision: 5 }) })
     await expect(connection.fetchOps(3)).rejects.toThrow(/missing ops array/)
-  })
-
-  it('putSnapshot maps ok / 409 conflict / other failure', async () => {
-    let seen: { url: string; init?: RequestInit } | undefined
-    const doc = { formatVersion: 1 } as never
-    const { connection } = harness({
-      fetchFn: async (url, init) => {
-        seen = { url, ...(init !== undefined && { init }) }
-        return jsonResponse(200, { snapshotRevision: 9, revision: 9 })
-      },
-    })
-    expect(await connection.putSnapshot(9, doc)).toEqual({ kind: 'ok' })
-    expect(seen?.url).toBe('http://test:8765/api/sessions/s1/snapshot')
-    expect(seen?.init?.method).toBe('PUT')
-    expect(JSON.parse(seen?.init?.body as string)).toEqual({ revision: 9, document: doc })
-    const conflict = harness({
-      fetchFn: async () => jsonResponse(409, { error: 'snapshot-invalid', message: 'behind' }),
-    })
-    expect(await conflict.connection.putSnapshot(2, doc)).toEqual({ kind: 'conflict' })
-    const failed = harness({ fetchFn: async () => jsonResponse(500, { error: 'x' }) })
-    await expect(failed.connection.putSnapshot(2, doc)).rejects.toThrow(/500/)
   })
 })
 

@@ -198,9 +198,21 @@ export function UniversalSearch(props: { app: AppState }) {
       setGroups([...next].sort((a, b) => position(a.id) - position(b.id)));
     },
   });
+  const executions = useSignal(props.app.store.executions);
+  // Commands that can run now. A backend or run change can enable one while search is open.
+  const runnableCommands = createMemo(() => {
+    backendsTick();
+    executions();
+    return props.app.commands
+      .list()
+      .filter((command) => command.enabled?.() !== false)
+      .map((command) => command.id)
+      .join("\n");
+  });
   createEffect(() => {
     backend();
     principal()();
+    runnableCommands();
     searchRevision++;
     session.query(query());
   });

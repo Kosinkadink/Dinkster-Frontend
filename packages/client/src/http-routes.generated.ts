@@ -11,7 +11,6 @@ export const ENGINE_ROUTES = {
     getSnapshot: { method: 'GET', path: '/api/sessions/{sessionId}/snapshot' },
     listSessions: { method: 'GET', path: '/api/sessions' },
     opsAfter: { method: 'GET', path: '/api/sessions/{sessionId}/ops' },
-    putSnapshot: { method: 'PUT', path: '/api/sessions/{sessionId}/snapshot' },
     renameSession: { method: 'PUT', path: '/api/sessions/{sessionId}/title' },
     sessionEvents: { method: 'GET', path: '/api/sessions/{sessionId}/events' },
   },

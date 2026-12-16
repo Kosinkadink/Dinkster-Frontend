@@ -24,6 +24,12 @@ import {
 /** Account and secret authority belongs to this engine and its current principal. */
 export class IdentityRoutes implements RouteMethods<'identity'> {
   private accountGeneration = 0
+  /** The read in flight, which every caller asking for the current account shares. */
+  private accountRead:
+    | { readonly generation: number; readonly status: Promise<AccountStatus> }
+    | undefined
+  /** The latest sign-in start, cancel or sign-out: the status it accepted, or undefined when it failed. */
+  private accountChange: Promise<AccountStatus | undefined> | undefined
 
   constructor(
     private readonly transport: RouteTransport,
@@ -256,19 +262,70 @@ export class IdentityRoutes implements RouteMethods<'identity'> {
     return status
   }
 
-  async account(signal?: AbortSignal): Promise<AccountStatus> {
-    const generation = ++this.accountGeneration
-    const res = await callRoute(this.transport, 'identity', 'account', {
-      cache: 'no-store',
-      ...(signal === undefined ? {} : { signal }),
+  /** The current account. Overlapping reads share one request; a caller's signal aborts only that caller. */
+  account(signal?: AbortSignal): Promise<AccountStatus> {
+    if (this.accountRead?.generation !== this.accountGeneration) {
+      const read = {
+        generation: this.accountGeneration,
+        status: this.readAccount(this.accountGeneration).finally(() => {
+          if (this.accountRead === read) this.accountRead = undefined
+        }),
+      }
+      this.accountRead = read
+    }
+    const status = this.accountRead.status
+    if (signal === undefined) return status
+    if (signal.aborted) return Promise.reject(signal.reason)
+    return new Promise((resolve, reject) => {
+      const abort = (): void => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+      status
+        .then(resolve, reject)
+        .finally(() => signal.removeEventListener('abort', abort))
     })
-    return this.acceptAccount(await res.json(), generation)
   }
 
-  async startAccountSignIn(
+  private async readAccount(generation: number): Promise<AccountStatus> {
+    for (;;) {
+      const res = await callRoute(this.transport, 'identity', 'account', {
+        cache: 'no-store',
+      })
+      const payload: unknown = await res.json()
+      if (generation === this.accountGeneration)
+        return this.acceptAccount(payload, generation)
+      // A sign-in start, cancel or sign-out answered after this read was
+      // sent, so the status it accepted is the current one.
+      const change = this.accountChange
+      const changed = await change
+      if (changed !== undefined && change === this.accountChange) return changed
+      generation = this.accountGeneration
+    }
+  }
+
+  /** Records a sign-in start, cancel or sign-out as the latest account change. */
+  private changeAccount(change: Promise<AccountStatus>): void {
+    this.accountChange = change.then(
+      (status) => status,
+      () => undefined,
+    )
+  }
+
+  startAccountSignIn(
     signal?: AbortSignal,
   ): Promise<AccountStatus & { readonly authorizationUrl: string }> {
-    const generation = ++this.accountGeneration
+    const start = this.sendAccountSignIn(++this.accountGeneration, signal)
+    this.changeAccount(
+      start.then(
+        ({ authorizationUrl: _authorizationUrl, ...status }) => status,
+      ),
+    )
+    return start
+  }
+
+  private async sendAccountSignIn(
+    generation: number,
+    signal: AbortSignal | undefined,
+  ): Promise<AccountStatus & { readonly authorizationUrl: string }> {
     const res = await callRoute(
       this.transport,
       'identity',
@@ -292,15 +349,19 @@ export class IdentityRoutes implements RouteMethods<'identity'> {
     }
   }
 
-  async cancelAccountSignIn(signal?: AbortSignal): Promise<AccountStatus> {
+  cancelAccountSignIn(signal?: AbortSignal): Promise<AccountStatus> {
     const generation = ++this.accountGeneration
-    const res = await callRoute(
-      this.transport,
-      'identity',
-      'cancelAccountSignIn',
-      { cache: 'no-store', ...(signal === undefined ? {} : { signal }) },
-    )
-    return this.acceptAccount(await res.json(), generation)
+    const cancel = (async () => {
+      const res = await callRoute(
+        this.transport,
+        'identity',
+        'cancelAccountSignIn',
+        { cache: 'no-store', ...(signal === undefined ? {} : { signal }) },
+      )
+      return this.acceptAccount(await res.json(), generation)
+    })()
+    this.changeAccount(cancel)
+    return cancel
   }
 
   async accountSignInCode(signal?: AbortSignal): Promise<string> {
@@ -324,14 +385,23 @@ export class IdentityRoutes implements RouteMethods<'identity'> {
     return payload['code']
   }
 
-  async signOutAccount(signal?: AbortSignal): Promise<AccountStatus> {
+  signOutAccount(signal?: AbortSignal): Promise<AccountStatus> {
     const generation = ++this.accountGeneration
-    const res = await callRoute(this.transport, 'identity', 'signOutAccount', {
-      body: {},
-      cache: 'no-store',
-      ...(signal === undefined ? {} : { signal }),
-    })
-    return this.acceptAccount(await res.json(), generation)
+    const signOut = (async () => {
+      const res = await callRoute(
+        this.transport,
+        'identity',
+        'signOutAccount',
+        {
+          body: {},
+          cache: 'no-store',
+          ...(signal === undefined ? {} : { signal }),
+        },
+      )
+      return this.acceptAccount(await res.json(), generation)
+    })()
+    this.changeAccount(signOut)
+    return signOut
   }
 
   async accountProjects(signal?: AbortSignal): Promise<AccountProjectChoices> {

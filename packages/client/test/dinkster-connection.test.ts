@@ -405,6 +405,57 @@ it("reads a machine sign-in and its code only through the code route", async () 
   });
 });
 
+it("answers every overlapping account read with the current status, and aborts only the caller who asked", async () => {
+  const signedOut = {
+    available: true,
+    canStartSignIn: true,
+    signInUnavailableReason: null,
+    signedIn: false,
+    profile: null,
+    signIn: { state: "idle" },
+  };
+  const requests: string[] = [];
+  const answers: ((response: Response) => void)[] = [];
+  const connection = new DinksterConnection({
+    id: C0,
+    baseUrl: "http://native",
+    clientId: "browser",
+    fetchFn: (url, init) => {
+      requests.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
+      return new Promise((resolve) => answers.push(resolve));
+    },
+  });
+  const identity = connection.api.identity;
+
+  // Overlapping reads share one request; a caller's own abort ends only that caller.
+  const leaving = new AbortController();
+  const first = identity.account();
+  const second = identity.account(leaving.signal);
+  const third = identity.account();
+  leaving.abort();
+  await expect(second).rejects.toMatchObject({ name: "AbortError" });
+  expect(requests).toEqual(["GET /api/account"]);
+  answers.shift()!(jsonResponse(200, signedOut));
+  expect(await first).toMatchObject({ signedIn: false, signIn: "idle" });
+  expect(await third).toBe(await first);
+
+  // A read that a sign-in start overtakes answers with the status the start accepted.
+  const overtaken = identity.account();
+  const start = identity.startAccountSignIn();
+  expect(requests.slice(1)).toEqual(["GET /api/account", "POST /api/account/sign-in"]);
+  answers.shift()!(jsonResponse(200, signedOut));
+  answers.shift()!(
+    jsonResponse(200, {
+      ...signedOut,
+      signIn: { state: "pending" },
+      authorizationUrl: "https://id.example/authorize",
+    }),
+  );
+  expect(await start).toMatchObject({ signIn: "pending" });
+  expect(await overtaken).toMatchObject({ signIn: "pending" });
+  expect(await overtaken).not.toHaveProperty("authorizationUrl");
+});
+
 it("rejects a progress upload retired by an account change and accepts a new upload", async () => {
   let revision = "local";
   const requests: UploadRequest[] = [];

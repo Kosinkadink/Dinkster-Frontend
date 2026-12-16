@@ -37,9 +37,18 @@ const stringSchema = {
   version: 1,
   validate: (v: unknown): v is string => typeof v === 'string',
 }
+/**
+ * Two-option combos the engine now declares as BOOLEAN (wire v10): documents
+ * saved before stored the option string. Only these exact words migrate.
+ */
+const LEGACY_BOOLEAN_TOKENS: ReadonlyMap<string, boolean> = new Map([
+  ['enable', true], ['on', true], ['true', true], ['yes', true],
+  ['disable', false], ['off', false], ['false', false], ['no', false],
+])
 const booleanSchema = {
   version: 1,
   validate: (v: unknown): v is boolean => typeof v === 'boolean',
+  migrate: (v: Json): boolean | undefined => typeof v === 'string' ? LEGACY_BOOLEAN_TOKENS.get(v.toLowerCase()) : undefined,
 }
 
 export interface AssetRef {
