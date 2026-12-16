@@ -359,10 +359,10 @@ export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widget
   }
   if (stored === 'integer' && typeof value === 'number' && Number.isFinite(value)) return String(Math.round(value))
   if (stored === 'integer' && isCanonicalUnsafeInteger(value)) return value
-  if (spec.widgetType === 'COMBO' && isComboValue(value)) {
+  if (stored === 'choice' && isComboValue(value)) {
     return comboOptionLabel(value, spec)
   }
-  if (spec.widgetType === 'MULTI_COMBO' && Array.isArray(value)) {
+  if (stored === 'choices' && Array.isArray(value)) {
     return value.map((item) => typeof item === 'string' || typeof item === 'number'
       ? comboOptionLabel(item, spec)
       : String(item)).join(', ')

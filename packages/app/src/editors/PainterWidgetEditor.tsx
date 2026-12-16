@@ -128,7 +128,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
         : (colorRow === undefined ? undefined : node?.values[colorRow]) ?? canvasPaintTokens.editor.painter.backgroundColor
       if (source !== undefined) {
         const unavailable = (): Error => { return new Error(message('painterWidget.sourceUnavailable')) }
-        const compiled = props.editor.app.compileTabCached(ed.tab)
+        const compiled = props.editor.app.compilePreviews.compileTabCached(ed.tab)
         const execution = props.editor.app.executionForTab(ed.tab)
         const schemaHash = compiled?.ok ? compiled.artifact.schemaHash : undefined
         const producer = source.kind !== 'producer' || at === undefined || schemaHash === undefined || !execution?.artifact ? undefined
@@ -140,7 +140,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
         // Later edits that leave the painted inputs alone keep the picture, while the run still matches them.
         sourceCurrent = () => {
           const navigation = viewInstancePath(ed.tab)
-          const fresh = props.editor.app.compileTabCached(ed.tab)
+          const fresh = props.editor.app.compilePreviews.compileTabCached(ed.tab)
           return backend.connection.values() === values && props.editor.app.executionForTab(ed.tab)?.key === execution!.key && fresh?.ok === true
             && fresh.artifact.schemaHash === schemaHash && navigation?.length === path.length
             && navigation.every((id, index) => id === path[index])

@@ -1067,7 +1067,11 @@ export async function checkDesignSystem(args = []) {
             'position-anchor',
             '--dinkster-refusal-anchor-x',
           ].includes(node.parent.arguments[0].text)
-        if (!geometry.has(name) && !anchorLink)
+        // This seam validates every key against its measured-layout contract.
+        const productGeometry =
+          path === resolve(repository, 'packages/ui/src/geometry.ts') &&
+          ['setProperty', 'removeProperty'].includes(name)
+        if (!geometry.has(name) && !anchorLink && !productGeometry)
           report(
             path,
             line(node),

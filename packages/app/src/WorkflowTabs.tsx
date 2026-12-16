@@ -17,6 +17,7 @@ import type {
 import {
   createProductMenuPresence,
   ProductMenu,
+  ProductIconButton,
   ProductRefusal,
   ProductRunIcon,
   scrollTabRow,
@@ -32,7 +33,6 @@ import Plus from "lucide-solid/icons/plus";
 import X from "lucide-solid/icons/x";
 import { ProductCascadingMenu } from "@dinkster/ui";
 import { menuFlat } from "./menu-target.js";
-import { Icon } from "./Icon.js";
 import { ProductTextInput } from "./ProductControls.js";
 import { useAppMessage } from "./locale.js";
 
@@ -73,7 +73,10 @@ export interface WorkflowTabsProps<T extends WorkflowTabItem> {
   readonly dropIndex?: number | undefined;
   readonly runState?: ((tab: T) => TabRunState) | undefined;
   readonly isDirty: (tab: T) => boolean;
+  /** A run snapshot: its own icon and state, and it queues nowhere. */
   readonly isFrozen: (tab: T) => boolean;
+  /** No edits, such as a snapshot or a shared tab the user may only view; defaults to isFrozen. */
+  readonly isReadOnly?: ((tab: T) => boolean) | undefined;
   /** The tab's tooltip when it says more than the title, such as a frozen run's job id and state. */
   readonly tooltip?: ((tab: T) => string | undefined) | undefined;
   readonly isShared: (tab: T) => boolean;
@@ -164,9 +167,11 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
     tab.editorKind === undefined ||
     tab.editorKind === "graph" ||
     tab.editorKind === "app";
+  const isReadOnly = (tab: T): boolean =>
+    (props.isReadOnly ?? props.isFrozen)(tab);
   const canRename = (tab: T): boolean =>
     (props.canRename?.(tab) ?? documentTab(tab)) &&
-    !props.isFrozen(tab) &&
+    !isReadOnly(tab) &&
     props.onRename !== undefined;
   const startRename = (tab: T): void => {
     if (!canRename(tab)) return;
@@ -345,7 +350,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
                     {
                       id: "workflow.previews",
                       label: message("shell.workflowTabs.livePreviews"),
-                      ...(props.isFrozen(tab) ? { disabled: true } : {}),
+                      ...(isReadOnly(tab) ? { disabled: true } : {}),
                       children: WORKFLOW_PREVIEW_MODES.map(
                         (mode) =>
                           ({
@@ -371,7 +376,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
                     {
                       id: "workflow.imageStorage",
                       label: message("shell.workflowTabs.imageStorage"),
-                      disabled: props.isFrozen(tab),
+                      disabled: isReadOnly(tab),
                       children: [false, true].map(
                         (enabled) =>
                           ({
@@ -757,10 +762,10 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
                   <Show when={props.isDirty(tab)}>
                     <span class="tab-dirty" aria-hidden="true" />
                   </Show>
-                  <button
-                    class="tab-close"
+                  <ProductIconButton
+                    icon={X}
                     data-testid="tab-close"
-                    aria-label={message("shell.workflowTabs.close", {
+                    label={message("shell.workflowTabs.close", {
                       title: tab.title,
                     })}
                     tabindex={tab.id === props.activeId ? 0 : -1}
@@ -768,9 +773,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
                       event.stopPropagation();
                       props.onClose(tab);
                     }}
-                  >
-                    <Icon icon={X} />
-                  </button>
+                  />
                 </span>
               </div>
             </>
@@ -783,15 +786,13 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
           <Show
             when={newItems().length > 0}
             fallback={
-              <button
-                class="tab-new"
+              <ProductIconButton
+                icon={Plus}
                 data-testid="new-tab"
                 data-tooltip-label={message("shell.workflow.new")}
-                aria-label={message("shell.workflow.new")}
+                label={message("shell.workflow.new")}
                 onClick={props.onNew}
-              >
-                <Icon icon={Plus} />
-              </button>
+              />
             }
           >
             <span class="tab-new-menu" data-testid="new-tab">

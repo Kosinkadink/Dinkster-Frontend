@@ -4,7 +4,8 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import X from 'lucide-solid/icons/x'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import Settings from 'lucide-solid/icons/settings'
-import { ProductCascadingMenu } from '@dinkster/ui'
+import { ProductCascadingMenu, ProductIconButton, productGeometry } from '@dinkster/ui'
+import { ProductButton } from './ProductControls.js'
 import { menuFlat } from './menu-target.js'
 import { Icon } from './Icon.js'
 import {
@@ -580,19 +581,17 @@ function DockZoneSection(props: {
               </div>
             </Show>
             <Show when={active()?.headerAction} keyed>{(action) => (
-              <button class="shell-panel-header-action" data-testid={action.testId} onClick={() => action.run()}>
+              <ProductButton size="compact" variant="ghost" class="shell-panel-header-action" data-testid={action.testId} onClick={() => action.run()}>
                 {action.label}
-              </button>
+              </ProductButton>
             )}</Show>
             <Show when={props.showClose}>
-              <button
-                class="shell-panel-close"
+              <ProductIconButton
+                icon={X}
                 data-testid="dock-zone-close"
-                aria-label={props.closeLabel}
+                label={props.closeLabel}
                 onClick={props.onRequestClose}
-              >
-                <Icon icon={X} />
-              </button>
+              />
             </Show>
           </div>
         }
@@ -831,7 +830,7 @@ export function FloatingPanelHost(props: {
       classList={{ 'floating-panel-menu-open': placementMenu() !== undefined }}
       data-testid="floating-panel"
       data-panel={props.panel.id}
-      style={{ left: `${position().x}px`, top: `${position().y}px` }}
+      use:productGeometry={{ left: `${position().x}px`, top: `${position().y}px` }}
     >
       <header class="floating-panel-header" onPointerDown={beginDrag} onContextMenu={openPlacementMenu}>
         <h2>
@@ -840,7 +839,7 @@ export function FloatingPanelHost(props: {
             {(indicator) => <PanelIndicatorBadge indicator={indicator} />}
           </Show>
         </h2>
-        <button ref={dockButton} class="shell-panel-header-action" onClick={props.onDock}>{message('shell.chrome.dock')}</button>
+        <ProductButton ref={dockButton} size="compact" variant="ghost" class="shell-panel-header-action" onClick={props.onDock}>{message('shell.chrome.dock')}</ProductButton>
       </header>
       <div class="floating-panel-content">
         {props.panel.component({ placement: 'floating', requestClose: props.onDock })}

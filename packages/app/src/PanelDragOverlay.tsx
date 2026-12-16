@@ -1,5 +1,6 @@
 import { For, Show, type Component, type JSX } from 'solid-js'
 import PanelLeft from 'lucide-solid/icons/panel-left'
+import { productGeometry } from '@dinkster/ui'
 import { DOCK_ZONE_IDS, type DockZoneId } from './dock-layout.js'
 import {
   panelDragTargetGeometry,
@@ -39,7 +40,7 @@ export function PanelDragOverlay(props: {
       <div
         class="panel-drag-canvas-shield"
         data-testid="panel-drag-canvas-shield"
-        style={rectStyle(props.drag.snapshot.canvasRect)}
+        use:productGeometry={rectStyle(props.drag.snapshot.canvasRect)}
       />
       <For each={DOCK_ZONE_IDS.filter((zone) => !props.drag.snapshot.zones[zone].open)}>
         {(zone) => (
@@ -51,7 +52,7 @@ export function PanelDragOverlay(props: {
             }}
             data-testid={`panel-drag-ghost-${zone}`}
             data-zone={zone}
-            style={rectStyle(props.drag.snapshot.zones[zone].ghostRect)}
+            use:productGeometry={rectStyle(props.drag.snapshot.zones[zone].ghostRect)}
           />
         )}
       </For>
@@ -71,7 +72,7 @@ export function PanelDragOverlay(props: {
                 data-allowed={preview.allowed}
                 data-kind={preview.target.kind}
                 data-zone={targetZone(preview.target)}
-                style={rectStyle(geometry.rect)}
+                use:productGeometry={rectStyle(geometry.rect)}
               >
                 <Show when={targetLabel(preview.target)}>{(label) => (
                   <span class="panel-drag-target-label">{label()}</span>

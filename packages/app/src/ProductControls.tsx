@@ -58,13 +58,14 @@ export function ProductTextInput(props: Omit<JSX.InputHTMLAttributes<HTMLInputEl
 
 export function ProductTextArea(props: JSX.TextareaHTMLAttributes<HTMLTextAreaElement> & {
   readonly invalid?: boolean
+  /** Canvas and code hosts already own their scrollbar and resize geometry. */
+  readonly withoutResizeWrapper?: boolean
 }) {
-  const [local, textarea] = splitProps(props, ['class', 'invalid', 'ref'])
+  const [local, textarea] = splitProps(props, ['class', 'invalid', 'ref', 'withoutResizeWrapper'])
   const spellcheck = useProductSpellcheck()
   const message = useAppMessage()
   let control!: HTMLTextAreaElement
-  return (
-    <div class="product-text-area-surface">
+  const field = () => (
       <textarea
         {...textarea}
         ref={(element) => {
@@ -75,6 +76,11 @@ export function ProductTextArea(props: JSX.TextareaHTMLAttributes<HTMLTextAreaEl
         class={`product-text-area${local.class ? ` ${local.class}` : ''}`}
         aria-invalid={local.invalid === true ? 'true' : textarea['aria-invalid']}
       />
+  )
+  if (local.withoutResizeWrapper) return field()
+  return (
+    <div class="product-text-area-surface">
+      {field()}
       <ProductScrollbar />
       <ProductResizeHandle target={() => control} label={message('common.resizeTextArea')} axis="vertical" disabled={textarea.disabled === true} />
     </div>

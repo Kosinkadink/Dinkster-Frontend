@@ -400,11 +400,13 @@ describe('Models in the Assets panel', () => {
     const connection = new DinksterConnection({ id: asConnectionId('library'), baseUrl: '', clientId: 'human', project: 'commercial', fetchFn: async (input, init) => {
       const url = new URL(String(input), 'http://example.test')
       if (url.pathname === '/api/models/hidden/commercial') {
-        writes.push(JSON.parse(String(init?.body)))
         if (init?.method === 'DELETE') {
+          expect(init.body).toBeUndefined()
+          writes.push({ identity: url.searchParams.get('identity') })
           hidden = false
           return Response.json(state())
         }
+        writes.push(JSON.parse(String(init?.body)))
         if (rejectHide) return new Response('Unavailable', { status: 503 })
         hidden = true
         return Response.json(state())

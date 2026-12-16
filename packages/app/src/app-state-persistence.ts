@@ -1127,6 +1127,61 @@ export const collabMembershipKey = (baseUrl: string, sessionId: string): string 
   `${baseUrl}\n${sessionId}`;
 
 /**
+ * Persisted memberships whose rejoin has not resolved (the machine was
+ * unreachable). The session may still exist, so the record keeps being
+ * written for a later load, and retries in this load when its machine's
+ * connection comes back. A record leaves on ANY definite outcome:
+ * adoption, confirmed-gone (404), its restored tab missing or closed, or an
+ * explicit leave/end/close of the same membership.
+ */
+export class PendingCollabRejoins {
+  private readonly records = new Map<string, PersistedCollabMembership>();
+  private stopWatch: (() => void) | undefined;
+
+  hold(record: PersistedCollabMembership): void {
+    this.records.set(collabMembershipKey(record.baseUrl, record.sessionId), record);
+  }
+
+  release(record: PersistedCollabMembership): void {
+    this.records.delete(collabMembershipKey(record.baseUrl, record.sessionId));
+  }
+
+  /** Drops the records bound to a closed tab; true when there were any. */
+  releaseDocument(documentId: string): boolean {
+    const before = this.records.size;
+    for (const [key, record] of this.records)
+      if (record.documentId === documentId) this.records.delete(key);
+    return this.records.size !== before;
+  }
+
+  /** The records no live membership already represents. */
+  except(liveKeys: ReadonlySet<string>): PersistedCollabMembership[] {
+    return [...this.records].filter(([key]) => !liveKeys.has(key)).map(([, record]) => record);
+  }
+
+  /** Calls retry when a machine that holds a pending record reconnects. */
+  watch(backends: readonly Pick<Backend, "baseUrl" | "connection">[], retry: () => void): void {
+    this.dispose();
+    const machines = new Set([...this.records.values()].map((record) => record.baseUrl));
+    const stops = backends
+      .filter((backend) => machines.has(backend.baseUrl))
+      .map((backend) =>
+        backend.connection.status.subscribe((status) => {
+          if (status === "connected") retry();
+        }),
+      );
+    this.stopWatch = () => {
+      for (const stop of stops) stop();
+    };
+  }
+
+  dispose(): void {
+    this.stopWatch?.();
+    this.stopWatch = undefined;
+  }
+}
+
+/**
  * Rejoin refusal: the restored tab a rejoin would replace was closed (or
  * replaced) while the probe/connect was in flight. Deliberately NOT a
  * transient failure - retrying would resurrect a tab the user just closed.

@@ -44,7 +44,7 @@
   bottom: 9px;
   left: -1px;
   width: 3px;
-  border-radius: 0 var(--dinkster-radius-small) var(--dinkster-radius-small) 0;
+  border-radius: var(--dinkster-radius-none) var(--dinkster-radius-small) var(--dinkster-radius-small) var(--dinkster-radius-none);
   background: var(--dinkster-accent-foreground);
   content: '';
 }
@@ -128,11 +128,11 @@
   width: var(--dinkster-control-compact-height);
   height: var(--dinkster-control-compact-height);
   padding: var(--dinkster-space-4);
-  border-radius: 0;
+  border-radius: var(--dinkster-radius-none);
   cursor: pointer;
 }
 .view-toggle-button:first-child { border-radius: var(--dinkster-radius-small) 0 0 var(--dinkster-radius-small); }
-.view-toggle-button:last-child { margin-left: -1px; border-radius: 0 var(--dinkster-radius-small) var(--dinkster-radius-small) 0; }
+.view-toggle-button:last-child { margin-left: -1px; border-radius: var(--dinkster-radius-none) var(--dinkster-radius-small) var(--dinkster-radius-small) var(--dinkster-radius-none); }
 .view-toggle-button svg { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
 .view-toggle-button:disabled { cursor: default; }
 
@@ -150,19 +150,19 @@
 .dock-panel {
   min-width: 280px;
   flex: 0 0 auto;
-  border-radius: 8px;
+  border-radius: var(--dinkster-radius-card);
 }
 
 .bottom-panel {
   min-height: 120px;
   flex: none;
   margin-top: 6px;
-  border-radius: 8px;
+  border-radius: var(--dinkster-radius-card);
 }
 
 .rail {
   flex: none;
-  border-radius: 8px;
+  border-radius: var(--dinkster-radius-card);
 }
 
 .body > :is(.dock-panel, .rail) { clip-path: inset(0 -6px); }
@@ -175,8 +175,7 @@
 }
 .body > .rail > .dock-zone { align-self: flex-end; }
 
-.shell-panel-header-action:not(.product-button),
-.shell-panel-close {
+.shell-panel-header-action:not(.product-button) {
   min-height: var(--dinkster-control-compact-height);
   color: var(--dinkster-text-secondary);
   background: transparent;
@@ -186,11 +185,8 @@
 }
 
 .shell-panel-header-action:not(.product-button) { padding: var(--dinkster-space-4) var(--dinkster-space-8); font: inherit; }
-.shell-panel-close { display: inline-flex; align-items: center; justify-content: center; width: var(--dinkster-control-compact-height); padding: 0; }
-.shell-panel-header-action:not(.product-button):hover,
-.shell-panel-close:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
-.shell-panel-header-action:not(.product-button):focus-visible,
-.shell-panel-close:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: -1px; }
+.shell-panel-header-action:not(.product-button):hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
+.shell-panel-header-action:not(.product-button):focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: -1px; }
 
 .rail-panel-body { min-height: 0; padding: var(--dinkster-space-12); }
 
@@ -365,7 +361,7 @@
    the active tab stays visible. The strip never scrolls. */
 .dock-zone { display: flex; flex: 1; min-height: 0; flex-direction: column; border-radius: inherit; background: var(--dinkster-surface-frame); }
 .dock-zone[data-zone='bottom'] { flex-direction: row; }
-.dock-zone-section { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; border-radius: 8px; background: var(--dinkster-surface-panel); }
+.dock-zone-section { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-panel); }
 
 /* The frame gap between dock sections is the resize hit area. */
 .dock-section-divider {
@@ -612,9 +608,10 @@ body.panel-drag-not-allowed * { cursor: not-allowed !important; }
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: var(--dinkster-radius-card);
   background: var(--dinkster-surface-canvas);
 }
+.editor-group[hidden] { display: none; }
 
 section.editor-group:not(:only-of-type):not([data-focused='true']) .tab.active {
   color: var(--dinkster-text-secondary);

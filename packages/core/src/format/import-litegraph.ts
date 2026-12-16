@@ -702,7 +702,7 @@ const saveVideoRowsOf = (schema: NodeSchema): SaveVideoRows | undefined => {
   const format = rows.find((row) => row.id === 'format')
   const mount = rows.find((row) => row.id === 'mount')
   if (prefix?.kind !== 'input' || prefix.type.kind !== 'concrete' || prefix.type.name !== 'STRING' ||
-    prefix.widget?.widgetType !== 'STRING' || prefix.widget.controller !== undefined) return undefined
+    widgetValueOf(prefix.widget) !== 'text' || prefix.widget?.controller !== undefined) return undefined
   if (format?.kind !== 'choice' || format.leader !== undefined) return undefined
   if (mount !== undefined && (mount.kind !== 'input' || !mount.optional || mount.widget?.controller !== undefined)) return undefined
   if (rows.length !== (mount === undefined ? 2 : 3)) return undefined

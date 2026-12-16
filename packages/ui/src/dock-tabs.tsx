@@ -5,8 +5,9 @@ import { ProductScrollbar } from './scroll.js'
 export interface ProductTab {
   readonly id: string
   readonly label: JSX.Element
-  readonly panel: JSX.Element
+  readonly panel?: JSX.Element
   readonly disabled?: boolean
+  readonly dataAttributes?: Readonly<Record<`data-${string}`, string | undefined>>
 }
 
 interface ProductTabsBaseProps {
@@ -203,6 +204,7 @@ export function ProductTabs(props: ProductTabsProps) {
               <div ref={revealSlot} class="panel-tab-drop-slot" aria-hidden="true" />
             </Show>
             <button
+              {...tabOf(id).dataAttributes}
               id={tabId(id)}
               type="button"
               class="product-tab"
@@ -210,7 +212,7 @@ export function ProductTabs(props: ProductTabsProps) {
               data-dragged={props.draggedId === id ? 'true' : undefined}
               role="tab"
               aria-selected={resolvedSelected() === id}
-              aria-controls={panelId(id)}
+              aria-controls={tabOf(id).panel === undefined ? undefined : panelId(id)}
               disabled={tabOf(id).disabled}
               tabindex={resolvedSelected() === id ? 0 : -1}
               onFocus={() => {
@@ -255,7 +257,7 @@ export function ProductTabs(props: ProductTabsProps) {
       {trailing() !== undefined
         ? <div class="product-tabs-header">{tablistRow}{trailing()}</div>
         : tablistRow}
-      <For each={tabIds()}>
+      <For each={tabIds().filter((id) => tabOf(id).panel !== undefined)}>
         {(id) => (
           <><div
             id={panelId(id)}

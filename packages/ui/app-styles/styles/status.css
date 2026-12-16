@@ -47,7 +47,7 @@
 .status-connection-dot {
   width: var(--dinkster-space-8);
   height: var(--dinkster-space-8);
-  border-radius: 50%;
+  border-radius: var(--dinkster-radius-capsule);
   background: var(--dinkster-success-foreground);
 }
 .status-connection:not([data-state="connected"], [data-state="no-engine"]) {

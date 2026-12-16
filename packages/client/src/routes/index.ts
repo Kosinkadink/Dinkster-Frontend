@@ -1,21 +1,34 @@
 import type {
-  RouteArea,
+  EngineArea,
   RouteMethods,
   RouteTransport,
+  SupervisorArea,
 } from '../http-endpoint.js'
 import { MemoryRoutes } from './memory.js'
 import { RuntimeSettingsRoutes } from './runtime-settings.js'
 import { IdentityRoutes } from './identity.js'
 import { ExecutionRoutes } from './execution.js'
+import { ModelsRoutes, type ModelsContext } from './models.js'
+import { SupervisorRoutes } from './supervisor.js'
 import type { AccountStatus } from '../dinkster-wire.js'
+import type { FetchLike } from '../connection-contract.js'
+import { fetchRequest, requestFetch } from '../request-failure.js'
 
-export { MemoryRoutes, RuntimeSettingsRoutes, IdentityRoutes, ExecutionRoutes }
+export {
+  MemoryRoutes,
+  RuntimeSettingsRoutes,
+  IdentityRoutes,
+  ExecutionRoutes,
+  ModelsRoutes,
+  SupervisorRoutes,
+}
 
 /** One client per area of the engine's frontend-audience routes. */
 export interface EngineApi {
   readonly execution: ExecutionRoutes
   readonly identity: IdentityRoutes
   readonly memory: MemoryRoutes
+  readonly models: ModelsRoutes
   readonly runtimeSettings: RuntimeSettingsRoutes
 }
 
@@ -24,11 +37,36 @@ export function engineApi(
   principal: () => AbortSignal,
   onAccountStatus: (status: AccountStatus) => void,
   onSecretChanged: () => void,
+  models: () => ModelsContext,
 ): EngineApi {
   return {
     execution: new ExecutionRoutes(transport),
     identity: new IdentityRoutes(transport, onAccountStatus, onSecretChanged),
     memory: new MemoryRoutes(transport, principal),
+    models: new ModelsRoutes(models),
     runtimeSettings: new RuntimeSettingsRoutes(transport),
-  } satisfies { readonly [A in RouteArea]: RouteMethods<A> }
+  } satisfies { readonly [A in EngineArea]: RouteMethods<A> }
+}
+
+/** One client per area of the supervisor's frontend-audience routes. */
+export interface SupervisorApi {
+  readonly supervisor: SupervisorRoutes
+}
+
+/**
+ * The supervisor's area clients at `baseUrl`: an absolute origin, a path
+ * prefix, or '' for the page's own origin.
+ */
+export function supervisorApi(
+  baseUrl: string,
+  fetchFn?: FetchLike,
+): SupervisorApi {
+  const transport = {
+    baseUrl: baseUrl.replace(/\/+$/, ''),
+    fetchFn: fetchFn === undefined ? fetchRequest : requestFetch(fetchFn),
+    listener: 'supervisor',
+  } as const
+  return {
+    supervisor: new SupervisorRoutes(transport),
+  } satisfies { readonly [A in SupervisorArea]: RouteMethods<A> }
 }

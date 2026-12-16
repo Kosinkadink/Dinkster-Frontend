@@ -1487,9 +1487,9 @@ export function allRowsOf(rows: readonly OptionRow[]): readonly OptionRow[] {
   return found
 }
 
-/** An input whose concrete COMBO value is edited by a combo dropdown. */
+/** An input whose widget stores one of its offered choices. */
 export const isComboWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
-  spec.widget?.widgetType === 'COMBO'
+  widgetValueOf(spec.widget) === 'choice'
 
 /** File rows draw their content type, not their stored file reference. */
 export const fileRowPinType = (spec: InputSpec): TypeExpr => {

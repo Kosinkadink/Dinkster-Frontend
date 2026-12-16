@@ -361,7 +361,7 @@ describe("AppState multi-window workspace", () => {
           })
         ).ok,
       ).toBe(true);
-      const ready = app.compileTabCached(local);
+      const ready = app.compilePreviews.compileTabCached(local);
       expect(ready?.ok).toBe(true);
       if (scenario === "edited") {
         expect(
@@ -441,7 +441,7 @@ describe("AppState multi-window workspace", () => {
       const unsubscribe = app.tabs.subscribe(() => {
         const current = app.activeTab();
         if (current?.id === local.id && current.store !== local.store)
-          observed.push(app.previewComparisonCompile(current));
+          observed.push(app.compilePreviews.previewComparisonCompile(current));
       });
       await app.enableWorkspaceAuthority(factory.document, factory.workspace);
       remote?.close();
@@ -456,8 +456,8 @@ describe("AppState multi-window workspace", () => {
       expect(observed.length).toBeGreaterThan(0);
       if (scenario === "unchanged" || scenario === "replacement") {
         expect(observed.every((result) => result === ready)).toBe(true);
-        expect(app.previewComparisonCompile(current)).toBe(ready);
-        const full = app.compileTabCached(current);
+        expect(app.compilePreviews.previewComparisonCompile(current)).toBe(ready);
+        const full = app.compilePreviews.compileTabCached(current);
         expect(full).not.toBe(ready);
         expect(full).toEqual(app.compileTab(current));
         if (!full?.ok) throw new Error("promoted workflow did not compile");
@@ -469,7 +469,7 @@ describe("AppState multi-window workspace", () => {
           ).toEqual([]);
           expect(app.activeTab()).not.toBe(current);
           expect(
-            app.previewComparisonCompile(app.activeTab()!),
+            app.compilePreviews.previewComparisonCompile(app.activeTab()!),
           ).toBeUndefined();
         } else {
           expect(
@@ -485,11 +485,11 @@ describe("AppState multi-window workspace", () => {
               })
             ).ok,
           ).toBe(true);
-          expect(app.previewComparisonCompile(current)).toBeUndefined();
+          expect(app.compilePreviews.previewComparisonCompile(current)).toBeUndefined();
         }
       } else {
         expect(observed.every((result) => result === undefined)).toBe(true);
-        expect(app.previewComparisonCompile(current)).toBeUndefined();
+        expect(app.compilePreviews.previewComparisonCompile(current)).toBeUndefined();
       }
     },
   );
@@ -992,8 +992,8 @@ describe("AppState multi-window workspace", () => {
       },
       "Film",
     );
-    await app.checkProjectNeeds(backend);
-    const review = app.projectNeedsReview.get()!;
+    await app.projectNeeds.checkProjectNeeds(backend);
+    const review = app.projectNeeds.projectNeedsReview.get()!;
     expect(review.enable).toEqual(["film-tools"]);
     const factories = authorityFactories();
     await app.enableWorkspaceAuthority(factories.document, factories.workspace);
@@ -1005,9 +1005,9 @@ describe("AppState multi-window workspace", () => {
       },
     );
     vi.spyOn(app, "refreshBackendSchemas").mockResolvedValue();
-    await app.enableReviewedProjectPacks(review);
+    await app.projectNeeds.enableReviewedProjectPacks(review);
     expect(enabled).toEqual(["film-tools"]);
-    expect(app.projectNeedsReview.get()).toBeUndefined();
+    expect(app.projectNeeds.projectNeedsReview.get()).toBeUndefined();
   });
 
   it("confirms ownership on the current target after authority promotion opens", async () => {

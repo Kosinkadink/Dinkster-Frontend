@@ -10,6 +10,7 @@
  */
 
 import { createMemo, createSignal, onCleanup, Show, type Component, type JSX } from 'solid-js'
+import { ProductSearchTypeLabel, productGeometry } from '@dinkster/ui'
 import type { LocalEditRequest } from './button-presses.js'
 import {
   asNodeId,
@@ -49,7 +50,6 @@ import { useAppMessage } from './locale.js'
 import { widgetInputValueCommand } from './widget-editor-command.js'
 import { resolveTextCommit } from './widget-commit.js'
 import {
-  contrastingTextColor,
   editorScreenAnchor,
 } from './widget-editor-position.js'
 
@@ -483,7 +483,6 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
   const pillBackground = typeColor(defaultTokens, ed.declaredType === undefined
     ? ed.spec?.widgetType ?? 'JSON'
     : canonicalTypeIdOf(ed.declaredType) ?? ed.spec?.widgetType ?? 'JSON')
-  const pillStyle = { color: contrastingTextColor(pillBackground), background: pillBackground }
   const EditorHeader = (headerProps: { type?: string; label?: string }) => {
     return (
       <>
@@ -491,7 +490,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
         <span data-testid="widget-editor-label">{headerProps.label ?? ed.label}</span>
         <Show when={headerProps.type}>
           <span class="widget-editor-header-actions">
-            <span class="widget-editor-type" data-testid="widget-editor-type" style={pillStyle}>{headerProps.type}</span>
+            <span class="widget-editor-type" data-testid="widget-editor-type"><ProductSearchTypeLabel label={headerProps.type} direction="takes" color={pillBackground} /></span>
           </span>
         </Show>
       </header>
@@ -539,7 +538,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       role="dialog"
       aria-label={`Edit ${ed.label} ${modalDisplayType()}`}
       tabIndex={-1}
-      style={hostUiPopoverStyle()}
+      use:productGeometry={hostUiPopoverStyle()}
     >
       <EditorHeader type={ed.spec?.widgetType ?? 'JSON'} />
       <div class="widget-editor-host-ui-content" data-testid="widget-editor-host-ui">

@@ -99,7 +99,7 @@
   background: var(--dinkster-action-primary-bg);
   color: var(--dinkster-action-primary-text);
   border: none;
-  border-radius: 5px;
+  border-radius: var(--dinkster-radius-control);
   padding: 6px 18px;
   font-weight: 600;
   cursor: pointer;
@@ -114,7 +114,7 @@
   background: var(--dinkster-surface-raised);
   color: var(--dinkster-text-secondary);
   border: 1px solid var(--dinkster-border-subtle);
-  border-radius: 5px;
+  border-radius: var(--dinkster-radius-control);
   padding: 5px 12px;
   font-weight: 600;
   cursor: pointer;

@@ -103,15 +103,15 @@ test('same-origin native mode keeps submenu choices stable when execution scopes
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!
     const node = window.__dinksterTest!.renderer!.getScene().nodes[0]!
-    return app.previewSelectionExecutionScopes(tab, [node.id])?.upTo !== undefined
+    return app.compilePreviews.previewSelectionExecutionScopes(tab, [node.id])?.upTo !== undefined
   })).toBe(true)
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    const preview = app.previewSelectionExecutionScopes.bind(app)
-    app.previewSelectionExecutionScopes = () => undefined
+    const preview = app.compilePreviews.previewSelectionExecutionScopes.bind(app.compilePreviews)
+    app.compilePreviews.previewSelectionExecutionScopes = () => undefined
     Reflect.set(window, 'releaseMenuScopes', () => {
-      app.previewSelectionExecutionScopes = preview
-      app.selectionScopesChanged.update((value) => value + 1)
+      app.compilePreviews.previewSelectionExecutionScopes = preview
+      app.compilePreviews.selectionScopesChanged.update((value) => value + 1)
     })
   })
   const point = await page.evaluate(() => {

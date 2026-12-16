@@ -67,9 +67,9 @@ async function seedRun(page: Page, workflowName = 'Execution log proof'): Promis
     const execution = { connection, prompt: 'execution-log-proof-run' }
     type Artifact = Parameters<typeof bridge.app.store.register>[1]
     const app = bridge.app as typeof bridge.app & {
-      compileTabCached(candidate: typeof tab): { ok: true; artifact: Artifact } | { ok: false } | undefined
+      compilePreviews: { compileTabCached(candidate: typeof tab): { ok: true; artifact: Artifact } | { ok: false } | undefined }
     }
-    const compiled = app.compileTabCached(tab)
+    const compiled = app.compilePreviews.compileTabCached(tab)
     if (compiled === undefined || !compiled.ok) throw new Error(`compile failed: ${JSON.stringify(compiled)}`)
     app.store.register(execution as never, compiled.artifact, Date.now(), { workflowName })
     const base = Date.now()

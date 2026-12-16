@@ -114,7 +114,7 @@ describe('product control primitives', () => {
       expect(commit).not.toHaveBeenCalled()
       setValue(4097)
       await flush()
-      expect(input.value).toBe('0 GB')
+      expect(input.value).toBe('4 KB')
       blur()
       expect(commit).not.toHaveBeenCalled()
       setValue(129385889793)

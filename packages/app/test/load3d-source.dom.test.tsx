@@ -242,7 +242,7 @@ it.each(['current', 'nested', 'stale', 'foreign', 'unknown-path', 'refused', 'no
       if (variant === 'stored-manifest') throw new Error('Stored viewer must not borrow an unrelated producer')
       return { current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }
     },
-    executionForTab: () => execution, compileTabCached: () => ({ ok: true, artifact: liveArtifact }),
+    executionForTab: () => execution, compilePreviews: { compileTabCached: () => ({ ok: true, artifact: liveArtifact }) },
     readFile3dAssetForExecution: async (ref: ExecutionState['ref'], asset: { digest: string }, signal: AbortSignal) => {
       if (variant === 'stored-manifest') throw new Error('Stored model must not borrow an unrelated producer')
       expect(ref).toEqual({ connection: 'owner', prompt: 'job' })

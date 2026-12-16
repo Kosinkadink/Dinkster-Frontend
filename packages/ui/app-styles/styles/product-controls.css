@@ -28,4 +28,5 @@
 .product-color-popover input { min-height: var(--dinkster-input-primary-height); padding: var(--dinkster-space-4) var(--dinkster-space-8); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); color: var(--dinkster-text-primary); background: var(--dinkster-surface-inset); font: inherit; }
 :where(:scope[data-field-focus='pointer']) .product-color-popover input:focus { border-color: var(--dinkster-border-focus); }
 .product-color-grid { display: grid; grid-template-columns: repeat(4, var(--dinkster-space-32)); gap: var(--dinkster-space-8); margin: var(--dinkster-space-12) 0; }
-.product-color-grid button { width: var(--dinkster-space-32); height: var(--dinkster-space-32); border: 1px solid var(--dinkster-border-strong); border-radius: var(--dinkster-radius-control); cursor: pointer; }
+.product-color-grid button { width: var(--dinkster-space-32); height: var(--dinkster-space-32); padding: 0; overflow: hidden; border: 1px solid var(--dinkster-border-strong); border-radius: var(--dinkster-radius-control); cursor: pointer; }
+.product-color-grid button > svg { width: 100%; height: 100%; }

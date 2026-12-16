@@ -419,29 +419,7 @@ export {
   fetchProvisionalNodesPayload,
   recordProjectOpened,
 } from "./dinkster-registry.js";
-import {
-  cancelModelDownloadApi,
-  cancelModelProviderSignInApi,
-  checkModelPresenceApi,
-  fetchModelDownloadApi,
-  fetchModelDownloadsApi,
-  fetchModelLicenseSettingsApi,
-  fetchModelLocationChildrenApi,
-  fetchModelProviderApi,
-  forgetModelProviderApi,
-  inspectModelFolderApi,
-  modelVisibilityRequestApi,
-  planModelDownloadApi,
-  pollModelProviderSignInApi,
-  reviewModelLicensesApi,
-  saveModelProviderTokenApi,
-  setModelLocationEnabledApi,
-  startModelDownloadApi,
-  startModelProviderSignInApi,
-  updateModelLicenseSettingsApi,
-  updateModelSettingsApi,
-  type DinksterModelsContext,
-} from "./dinkster-models-api.js";
+import type { ModelsContext } from "./routes/models.js";
 import {
   clearHistoryApi,
   createLibraryRecordApi,
@@ -598,6 +576,7 @@ export class DinksterConnection {
       () => this.principalRequests.signal,
       (status) => this.acceptAccountStatus(status),
       () => this.secretChanges.update((revision) => revision + 1),
+      () => this.modelsContext(),
     );
     this.localUpload = new LocalUploadCapabilityController(
       this.baseUrl,
@@ -3120,8 +3099,7 @@ export class DinksterConnection {
     return `${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`;
   }
 
-  /** Observe local model names without looking up sources or creating download plans. */
-  private modelsContext(): DinksterModelsContext {
+  private modelsContext(): ModelsContext {
     return {
       baseUrl: this.baseUrl,
       project: this.project,
@@ -3134,7 +3112,7 @@ export class DinksterConnection {
     models: readonly ModelRequirement[],
     signal?: AbortSignal,
   ): Promise<readonly ModelPresence[]> {
-    return checkModelPresenceApi(this.modelsContext(), models, signal);
+    return this.api.models.modelPresence(models, signal);
   }
 
   planModelDownload(
@@ -3143,67 +3121,67 @@ export class DinksterConnection {
     source?: string,
     location?: string,
   ): Promise<ModelDownloadPlan> {
-    return planModelDownloadApi(this.modelsContext(), requirement, signal, source, location);
+    return this.api.models.planDownload(requirement, signal, source, location);
   }
 
   startModelDownload(planId: string, signal?: AbortSignal): Promise<ModelDownloadJob> {
-    return startModelDownloadApi(this.modelsContext(), planId, signal);
+    return this.api.models.startDownload(planId, signal);
   }
 
   fetchModelDownloads(signal?: AbortSignal): Promise<{
     readonly instance: string;
     readonly jobs: readonly ModelDownloadJob[];
   }> {
-    return fetchModelDownloadsApi(this.modelsContext(), signal);
+    return this.api.models.downloads(signal);
   }
 
   fetchModelDownload(jobId: string, signal?: AbortSignal): Promise<ModelDownloadJob | undefined> {
-    return fetchModelDownloadApi(this.modelsContext(), jobId, signal);
+    return this.api.models.downloadJob(jobId, signal);
   }
 
   cancelModelDownload(jobId: string, signal?: AbortSignal): Promise<ModelDownloadJob> {
-    return cancelModelDownloadApi(this.modelsContext(), jobId, signal);
+    return this.api.models.cancelDownload(jobId, signal);
   }
 
   fetchModelProvider(signal?: AbortSignal): Promise<ModelProviderStatus> {
-    return fetchModelProviderApi(this.modelsContext(), signal);
+    return this.api.models.providerCredentials(signal);
   }
 
   saveModelProviderToken(token: string, signal?: AbortSignal): Promise<ModelProviderStatus> {
-    return saveModelProviderTokenApi(this.modelsContext(), token, signal);
+    return this.api.models.saveProviderCredentials(token, signal);
   }
 
   forgetModelProvider(signal?: AbortSignal): Promise<ModelProviderStatus> {
-    return forgetModelProviderApi(this.modelsContext(), signal);
+    return this.api.models.clearProviderCredentials(signal);
   }
 
   startModelProviderSignIn(
     method: "pkce" | "device",
     signal?: AbortSignal,
   ): Promise<ModelProviderSignIn> {
-    return startModelProviderSignInApi(this.modelsContext(), method, signal);
+    return this.api.models.startProviderSignIn(method, signal);
   }
 
   pollModelProviderSignIn(flowId: string, signal?: AbortSignal): Promise<ModelProviderPoll> {
-    return pollModelProviderSignInApi(this.modelsContext(), flowId, signal);
+    return this.api.models.pollProviderSignIn(flowId, signal);
   }
 
   cancelModelProviderSignIn(flowId: string): Promise<ModelProviderPoll> {
-    return cancelModelProviderSignInApi(this.modelsContext(), flowId);
+    return this.api.models.cancelProviderSignIn(flowId);
   }
 
   fetchModelLicenseSettings(): Promise<ModelLicenseSettings> {
-    return fetchModelLicenseSettingsApi(this.modelsContext());
+    return this.api.models.licenses();
   }
 
   updateModelLicenseSettings(settings: ModelLicenseSettings): Promise<ModelLicenseSettings> {
-    return updateModelLicenseSettingsApi(this.modelsContext(), settings);
+    return this.api.models.saveLicenses(settings);
   }
 
   reviewModelLicenses(
     models: readonly ModelRequirement[],
   ): Promise<readonly ModelLicenseDecision[]> {
-    return reviewModelLicensesApi(this.modelsContext(), models);
+    return this.api.models.reviewLicenses(models);
   }
 
   get modelSettingsEtag(): string | undefined {
@@ -3217,17 +3195,7 @@ export class DinksterConnection {
     const conditional =
       options?.ifNoneMatch !== undefined && options.cached !== undefined;
     return this.readFolderMetadata("model-settings", async (signal) => {
-      const query = new URLSearchParams({ project: this.project ?? "default" });
-      const res = await this.fetchFn(
-        `${this.baseUrl}/api/models/settings?${query}`,
-        {
-          signal,
-          cache: "no-store",
-          ...(conditional
-            ? { headers: { "If-None-Match": options.ifNoneMatch! } }
-            : {}),
-        },
-      );
+      const res = await this.api.models.settings(signal, conditional ? options.ifNoneMatch : undefined);
       if (conditional && res.status === 304) {
         this.lastModelSettingsEtag =
           res.headers.get("etag") ??
@@ -3235,7 +3203,6 @@ export class DinksterConnection {
           this.lastModelSettingsEtag;
         return options.cached!;
       }
-      if (!res.ok) throw await requestFailure(res);
       this.lastModelSettingsEtag = res.headers.get("etag") ?? undefined;
       return decodeModelSettingsState(await res.json());
     });
@@ -3247,27 +3214,27 @@ export class DinksterConnection {
     revision: string,
     signal?: AbortSignal,
   ): Promise<ModelLocationChildren> {
-    return fetchModelLocationChildrenApi(this.modelsContext(), location, revision, signal);
+    return this.api.models.locationChildren(location, revision, signal);
   }
 
   inspectModelFolder(path: string, signal?: AbortSignal): Promise<ModelFolderInspection> {
-    return inspectModelFolderApi(this.modelsContext(), path, signal);
+    return this.api.models.inspectLocation(path, signal);
   }
 
   updateModelSettings(settings: ModelSettings, revision: string): Promise<ModelSettingsState> {
-    return updateModelSettingsApi(this.modelsContext(), settings, revision);
+    return this.api.models.saveSettings(settings, revision);
   }
 
   setModelLocationEnabled(location: string, enabled: boolean): Promise<ModelSettingsState> {
-    return setModelLocationEnabledApi(this.modelsContext(), location, enabled);
+    return this.api.models.projectLocation(location, enabled);
   }
 
   hideModel(asset: Readonly<Record<string, unknown>>, kind: string): Promise<ModelSettingsState> {
-    return modelVisibilityRequestApi(this.modelsContext(), "PUT", { asset, kind });
+    return this.api.models.hideModel(asset, kind);
   }
 
   unhideModel(identity: string): Promise<ModelSettingsState> {
-    return modelVisibilityRequestApi(this.modelsContext(), "DELETE", { identity });
+    return this.api.models.unhideModel(identity);
   }
 
   get mountSettingsEtag(): string | undefined {

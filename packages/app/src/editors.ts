@@ -18,8 +18,21 @@ import type { JSX } from 'solid-js'
 import { createSignal, type EditorBinding, type Signal } from '@dinkster/core'
 import type { Tab } from './app-state.js'
 
-export function isReadOnlyTab(tab: Tab | undefined): boolean {
+/**
+ * A snapshot tab: a frozen copy of a run or a read-only Blueprint. It is not
+ * the live tab of its lineage, keeps the backend and schemas it was opened
+ * with, and is left out of persistence, workspace sync and name checks.
+ */
+export function isFrozenTab(tab: Tab | undefined): boolean {
   return tab !== undefined && (tab.execution !== undefined || tab.readOnlyDocument !== undefined)
+}
+
+/**
+ * A tab whose document cannot change here: a snapshot, or a shared tab whose
+ * participant may only view it. Every edit is refused.
+ */
+export function isReadOnlyTab(tab: Tab | undefined): boolean {
+  return isFrozenTab(tab) || tab?.viewOnly === true
 }
 
 /** The built-in node-graph editor kind. */
