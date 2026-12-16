@@ -3,7 +3,7 @@
  * tabs, the box opened by a tab click and nothing else, highlight from a line
  * to its row, and one list behind the tab, the box and Problems.
  */
-import { expect, mockProjectPacks, openRailPanel, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, openRailPanel, settleWorkflow, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 interface Rect { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
 const overlaps = (a: Rect, b: Rect): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
@@ -225,6 +225,9 @@ test('a problem outlines its row and the tab opens one box under the node', asyn
     }, 'Problem Box')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
+  // Open-time processing applies number fixes to the document as it finds it, so
+  // the out-of-range steps below is written only after it finishes.
+  await settleWorkflow(page)
   const cleanHeight = await nodeHeight(page)
 
   // Width and height are 0, breaking one rule each that reads only that field,
