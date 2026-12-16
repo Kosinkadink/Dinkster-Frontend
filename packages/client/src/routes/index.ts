@@ -13,6 +13,9 @@ import { ExecutionRoutes } from './execution.js'
 import { CollabRoutes } from './collab.js'
 import { ModelsRoutes, type ModelsContext } from './models.js'
 import { MountsRoutes } from './mounts.js'
+import { ProjectsRoutes } from './projects.js'
+import { ProjectEnvironmentRoutes } from './project-environment.js'
+import { LibraryBrowseRoutes } from './library-browse.js'
 import { SupervisorRoutes } from './supervisor.js'
 import { HomeRoutes } from './home.js'
 import { FoldersRoutes } from './folders.js'
@@ -31,6 +34,9 @@ export {
   ExecutionRoutes,
   ModelsRoutes,
   MountsRoutes,
+  ProjectsRoutes,
+  ProjectEnvironmentRoutes,
+  LibraryBrowseRoutes,
   SupervisorRoutes,
   CollabRoutes,
   HomeRoutes,
@@ -48,6 +54,9 @@ export interface EngineApi {
   readonly memory: MemoryRoutes
   readonly models: ModelsRoutes
   readonly mounts: MountsRoutes
+  readonly projects: ProjectsRoutes
+  readonly projectEnvironment: ProjectEnvironmentRoutes
+  readonly libraryBrowse: LibraryBrowseRoutes
   readonly runtimeSettings: RuntimeSettingsRoutes
   readonly storageCleanup: StorageCleanupRoutes
 }
@@ -67,6 +76,9 @@ export function engineApi(
     memory: new MemoryRoutes(transport, principal),
     models: new ModelsRoutes(models),
     mounts: new MountsRoutes(models),
+    projects: new ProjectsRoutes(transport),
+    projectEnvironment: new ProjectEnvironmentRoutes(transport),
+    libraryBrowse: new LibraryBrowseRoutes(transport),
     runtimeSettings: new RuntimeSettingsRoutes(transport),
     storageCleanup: new StorageCleanupRoutes(transport),
   } satisfies { readonly [A in EngineArea]: RouteMethods<A> }

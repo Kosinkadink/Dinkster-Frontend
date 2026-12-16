@@ -488,6 +488,8 @@ export function createCanvasNodeButtons(host: CanvasNodeButtonsHost) {
     </>
   );
   return {
+    askForm,
+    linkConfirm,
     setButtonHover,
     buttonScreenRect,
     buttonBodyRegions,

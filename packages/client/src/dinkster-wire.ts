@@ -1530,21 +1530,14 @@ export interface RunJournalPage {
 
 /**
  * The run identity + scope the journal endpoint is keyed by, read off a
- * fetched job record. Undefined when the server predates the journal
- * contract (no jobRef/runId on the job wire).
+ * fetched job record. Undefined when the record carries no jobRef.
  */
 export function runJournalIdentity(
   job: DinksterJobRecord,
 ): { readonly runId: string; readonly scope: string } | undefined {
-  const runId =
-    typeof job.jobRef === "string" && job.jobRef !== ""
-      ? job.jobRef
-      : typeof job.runId === "string" && job.runId !== ""
-        ? job.runId
-        : undefined;
-  if (runId === undefined) return undefined;
+  if (typeof job.jobRef !== "string" || job.jobRef === "") return undefined;
   return {
-    runId,
+    runId: job.jobRef,
     scope:
       typeof job.scope === "string" && job.scope !== "" ? job.scope : "local",
   };
@@ -1735,9 +1728,8 @@ export interface MountSettings {
   readonly pendingRemovals?: readonly string[];
   /**
    * Server's gate on mutating mount configuration (add/remove grants,
-   * select the output mount). A response that omits it (an older backend)
-   * decodes as false so such servers degrade safely to read-only; a
-   * present non-boolean is malformed, never a silent default.
+   * select the output mount). A response without a boolean here is
+   * malformed.
    */
   readonly mountChangesAllowed: boolean;
 }
@@ -2463,8 +2455,6 @@ export interface AccountProjectChoices {
 }
 
 export interface ProjectCreation {
-  /** Automatic recovery of a legacy browser list cannot resurrect a deleted ID. */
-  readonly browserImport?: true;
   readonly filesFolder?: string;
   /** Only an automatically proposed Files directory may be removed when empty. */
   readonly defaultFilesFolder?: boolean;
@@ -3389,12 +3379,8 @@ export const docsDescriptor = (value: unknown): DocsDescriptor | undefined => {
  */
 export interface HistoryRunRecord {
   readonly runId: string;
-  /**
-   * Server-assigned global job identity (Dinkster 258382e). Carries the same
-   * value as runId (jobRef IS the promoted run_id); key off jobRef where
-   * present, runId is the legacy alias. Absent on pre-jobRef servers.
-   */
-  readonly jobRef?: string;
+  /** Server-assigned global job identity; carries the same value as runId. */
+  readonly jobRef: string;
   readonly scope: string;
   readonly clientId: string;
   readonly jobId: string;
@@ -3478,6 +3464,7 @@ export const decodeHistoryRun = (v: unknown): HistoryRunRecord | undefined => {
   if (
     !(
       typeof r["runId"] === "string" &&
+      typeof r["jobRef"] === "string" &&
       typeof r["scope"] === "string" &&
       typeof r["clientId"] === "string" &&
       typeof r["jobId"] === "string" &&

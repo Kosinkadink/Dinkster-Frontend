@@ -1,8 +1,10 @@
 import { expect, it } from 'vitest'
 import { callRoute, routeUrl } from '../src/http-endpoint.js'
+import { ProjectsRoutes } from '../src/routes/projects.js'
 import {
   requestFetch,
   subscribeRequestFailures,
+  subscribeRequestOutcomes,
 } from '../src/request-failure.js'
 
 it('uses the same encoded route URL and sends JSON bodies', async () => {
@@ -39,6 +41,37 @@ it('uses the same encoded route URL and sends JSON bodies', async () => {
     request,
   )
   expect(await response.json()).toEqual({})
+})
+
+it('keeps project-opened beacons alive and leaves unload refusals unread and silent', async () => {
+  const failures: unknown[] = []
+  const unsubscribe = subscribeRequestFailures((failure) =>
+    failures.push(failure),
+  )
+  const outcomes: unknown[] = []
+  const unsubscribeOutcomes = subscribeRequestOutcomes((outcome) =>
+    outcomes.push(outcome),
+  )
+  const response = new Response('refused', { status: 503 })
+  try {
+    const projects = new ProjectsRoutes({
+      baseUrl: 'https://engine.example/nested',
+      fetchFn: async (url, init) => {
+        expect(url).toBe(
+          'https://engine.example/nested/api/projects/film%2Fa%3F%23/opened',
+        )
+        expect(init).toEqual({ method: 'POST', keepalive: true })
+        return response
+      },
+    })
+    expect(await projects.opened('film/a?#')).toBe(response)
+    expect(response.bodyUsed).toBe(false)
+    expect(failures).toEqual([])
+    expect(outcomes).toEqual([])
+  } finally {
+    unsubscribe()
+    unsubscribeOutcomes()
+  }
 })
 
 it('returns expected statuses unread without reporting failures and rejects other errors', async () => {

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "dinkster": { "version": "test", "schemaWire": 2 },
   "nodes": {
     "dinkster.image.empty_image": {
       "schemaVersion": 2,

@@ -8,8 +8,6 @@ import { buttonKey, type ButtonPlace, type ButtonState } from "./button-presses.
 import { canvasMeasures } from "./canvas-measures.js"
 import { inspectMediaMetadata } from "./media-metadata.js"
 import { fileVideoInspection } from "./video-preview.js"
-import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from "./ExecutedImageViewer.js"
-import type { ExecutedImage } from "./executed-image-inventory.js"
 import { placeFloatingSurface } from "@dinkster/core/floating-surface"
 import { isCurveValue, isProjectDefaultTarget, isSaveTarget, saveTargetDraft, type CurveValue } from "@dinkster/widgets"
 import { copyText, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
@@ -72,13 +70,15 @@ import { BadgePopover, type BadgeAnchor } from "./BadgePopover.js"
 import { NamePrompt } from "./NamePrompt.js"
 import { nodeHeaderTooltipImmediate, type TooltipController } from "./tooltips.js"
 import { deprecationBadgeInfo, subgraphBadgeInfo } from "./badge-info.js"
-import { isInNodeTextEditor, WidgetEditor, withMaterializeFrames, type WidgetEditorState } from "./WidgetEditor.js"
+import { WidgetEditor, withMaterializeFrames, type WidgetEditorState } from "./WidgetEditor.js"
 import { widgetInputValueCommand } from "./widget-editor-command.js"
 import { assetQuickListAllowed } from "./editors/AssetQuickList.js"
 import { GLSL_EDITOR_KIND, type EditorHostContext } from "./editors.js"
 import { commitExtract, hasExtractSelection, isFlattenSelection, repeatExtractInvocation } from "./subgraph-lifecycle.js"
 import { createCanvasFileDrop, type DropWorkflowChoice } from "./canvas-file-drop.js"
 import { createCanvasNodeButtons } from "./canvas-node-buttons.js"
+import { createCanvasPopups } from "./canvas-popups.js"
+import { createCanvasOutputViewers } from "./canvas-output-viewers.js"
 import { mediaKindForAccept } from "./asset-browser/helpers.js"
 import { firstAssetFile } from "./asset-browser/mountAssetSource.js"
 import { firstModelFile } from "./asset-browser/model-inventory.js"
@@ -556,36 +556,7 @@ export function CanvasHost(props: {
     )
       dismissRefusal();
   });
-  onMount(() => {
-    const outside = (event: PointerEvent): void => {
-      if (
-        gestureRefusal()?.input === undefined ||
-        refusalElement?.contains(event.target as Node)
-      )
-        return;
-      if (readerMenu() !== undefined) {
-        if ((event.target as Element)?.closest?.(".context-menu-cascade"))
-          return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        closeReaderMenu();
-      } else dismissRefusal();
-    };
-    const escape = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || gestureRefusal()?.input === undefined)
-        return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (readerMenu() !== undefined) closeReaderMenu();
-      else dismissRefusal(true);
-    };
-    window.addEventListener("pointerdown", outside, true);
-    window.addEventListener("keydown", escape, true);
-    onCleanup(() => {
-      window.removeEventListener("pointerdown", outside, true);
-      window.removeEventListener("keydown", escape, true);
-    });
-  });
+  onMount(() => popups.listen("mount"));
   const [widgetA11yTargets, setWidgetA11yTargets] = createSolidSignal<
     readonly {
       id: string;
@@ -1021,7 +992,21 @@ export function CanvasHost(props: {
   );
   const outputImagePreviewFor = (key: string) =>
     outputImagePreviewByKey().get(key);
-  const [outputViewerKey, setOutputViewerKey] = createSolidSignal<string>();
+  const {
+    outputViewerKey,
+    setOutputViewerKey,
+    setMediaViewerId,
+    setMediaViewerIndex,
+    viewers: outputViewers,
+  } = createCanvasOutputViewers({
+    props,
+    activeTab,
+    executions,
+    overlayPins,
+    backendsTick,
+    outputImagePreviewFor,
+    mediaPreviewById,
+  });
   const visibleMediaPreviewIds = createMemo(
     (): readonly string[] => {
       const viewport = settledEditorViewport();
@@ -1106,117 +1091,6 @@ export function CanvasHost(props: {
     [],
     { equals: sameStringKeys },
   );
-  const outputViewerPreview = createMemo(() => {
-    const key = outputViewerKey();
-    return key === undefined ? undefined : outputImagePreviewFor(key);
-  });
-  const outputViewerProvenance = (): ExecutionOutputProvenance | undefined => {
-    executions();
-    overlayPins();
-    backendsTick();
-    const tab = activeTab();
-    const execution =
-      tab === undefined ? undefined : props.app.executionForTab(tab);
-    if (execution === undefined) return undefined;
-    return executionOutputProvenance(
-      execution,
-      props.app.backendFor(execution.ref.connection),
-      props.app.backends.get().length > 1,
-    );
-  };
-  const outputViewer = createMemo(() => {
-    const preview = outputViewerPreview();
-    const provenance = outputViewerProvenance();
-    return preview === undefined || provenance === undefined
-      ? undefined
-      : { preview, provenance };
-  });
-  const closeOutputViewer = (): void => {
-    const key = outputViewerKey();
-    setOutputViewerKey(undefined);
-    if (key === undefined) return;
-    queueMicrotask(() => {
-      const pager = [
-        ...document.querySelectorAll<HTMLElement>(
-          '[data-testid="node-output-pager"]',
-        ),
-      ].find((element) => element.dataset["outputKey"] === key);
-      pager?.querySelector<HTMLButtonElement>(".node-output-open")?.focus();
-    });
-  };
-  createEffect(() => {
-    if (outputViewerKey() !== undefined && outputViewerPreview() === undefined)
-      setOutputViewerKey(undefined);
-  });
-  // Open on a node's video or sound shows the media the node plays now. The
-  // item stays the same object while that media does, so a preview refresh
-  // does not restart the viewer's player.
-  const [mediaViewerId, setMediaViewerId] = createSolidSignal<string>();
-  const [mediaViewerIndex, setMediaViewerIndex] = createSolidSignal(0);
-  const mediaViewerItem = createMemo<
-    { readonly item: ExecutedImage; readonly title: string } | undefined
-  >((previous) => {
-    const id = mediaViewerId();
-    const current = id === undefined ? undefined : mediaPreviewById().get(id);
-    const media = current?.media;
-    if (
-      id === undefined ||
-      current === undefined ||
-      media?.src === undefined ||
-      (media.kind !== "video" && media.kind !== "audio")
-    )
-      return undefined;
-    if (
-      previous?.item.runtimeId === id &&
-      previous.item.media?.src === media.src &&
-      previous.item.media?.audio?.identity === media.audio?.identity &&
-      previous.title === current.title
-    )
-      return previous;
-    return {
-      title: current.title,
-      item: {
-        key: `media:${id}:${media.audio?.identity ?? media.src}`,
-        runtimeId: id,
-        outputId: "preview",
-        descriptorIndex: 0,
-        url: media.src,
-        kind: "asset",
-        mediaType:
-          media.mime?.startsWith(`${media.kind}/`) === true
-            ? media.mime
-            : `${media.kind}/${media.kind === "video" ? "mp4" : "wav"}`,
-        media,
-        ...(media.download === undefined ? {} : { name: media.download.name }),
-      },
-    };
-  });
-  const mediaViewerProvenance = (title: string): ExecutionOutputProvenance => {
-    const base = outputViewerProvenance();
-    return {
-      backendId: base?.backendId ?? "",
-      backendLabel: base?.backendLabel ?? "",
-      backendAvailable: base?.backendAvailable ?? false,
-      showBackend: base?.showBackend ?? false,
-      workflowName: base?.workflowName ?? activeTab()?.title ?? "",
-      nodeTitle: () => title,
-    };
-  };
-  const closeMediaViewer = (): void => {
-    const id = mediaViewerId();
-    setMediaViewerId(undefined);
-    if (id === undefined) return;
-    queueMicrotask(() => {
-      const overlay = [
-        ...document.querySelectorAll<HTMLElement>(".node-media-overlay"),
-      ].find((element) => element.dataset["nodeId"] === id);
-      overlay?.querySelector<HTMLButtonElement>(".node-output-open")?.focus();
-    });
-  };
-  createEffect(() => {
-    if (mediaViewerId() !== undefined && mediaViewerItem() === undefined)
-      setMediaViewerId(undefined);
-  });
   createEffect(() => {
     const tab = activeTab();
     if (!tab) return;
@@ -1428,6 +1302,8 @@ export function CanvasHost(props: {
   let buttonFieldBox = (_place: ButtonPlace): RowBox | undefined => undefined;
   let buttonScene = (): Scene | undefined => undefined;
   const {
+    askForm,
+    linkConfirm,
     setButtonHover,
     buttonScreenRect,
     buttonBodyRegions,
@@ -1752,14 +1628,7 @@ export function CanvasHost(props: {
       promotion.cancel();
   });
 
-  createEffect(() => {
-    if (!controllerMenu()) return;
-    const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setControllerMenu(undefined);
-    };
-    window.addEventListener("keydown", close);
-    onCleanup(() => window.removeEventListener("keydown", close));
-  });
+  createEffect(() => popups.listen("own"));
   const activeLens = () => {
     lenses();
     const tab = activeTab();
@@ -1925,33 +1794,6 @@ export function CanvasHost(props: {
     );
     return true;
   };
-
-  onMount(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") closeProblemBox();
-    };
-    const onPointer = (event: PointerEvent): void => {
-      problemBoxPointerClose = undefined;
-      const open = problemBox();
-      if (
-        open === undefined ||
-        (problemBoxElement?.contains(event.target as Node | null) ?? false)
-      )
-        return;
-      problemBoxPointerClose = {
-        nodeId: open.nodeId,
-        ...(open.runLevel === undefined ? {} : { runLevel: open.runLevel }),
-        at: performance.now(),
-      };
-      closeProblemBox();
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onPointer, true);
-    onCleanup(() => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onPointer, true);
-    });
-  });
 
   // -- net name prompt --------------------------------------------------------
   // App-owned text popover for the two net actions that need a name (create,
@@ -2797,231 +2639,68 @@ export function CanvasHost(props: {
     if (catalogSetupRequested()) closePalette();
   });
 
-  // Canvas overlays cannot rely on focus-scoped handlers: focus may move to
-  // a rail control (or elsewhere). One capture-phase pair supplies dismissal
-  // to every overlay; ordinary widget popovers close without consuming the
-  // same pointerdown, while modal/locked surfaces retain interception.
-  createEffect(() => {
-    const paletteOpen = palette() !== undefined;
-    const editorOpen = editor() !== undefined;
-    const cornerOpen = cornerMenu() !== undefined;
-    if (!paletteOpen && !editorOpen && !cornerOpen) return;
-
-    const isInside = (event: Event, selector: string): boolean =>
-      event
-        .composedPath()
-        .some((item) => item instanceof Element && item.matches(selector));
-    const EDITOR_SURFACES =
-      '.widget-editor, .widget-in-row-field, .color-editor, .asset-editor, .dinkster-select-list, .dinkster-canvas-side-representation-list, .suggestion-surface, .modal-surface[data-modal^="widget-"]';
-    const AUDIO_SLIDER = ".node-media-overlay .product-slider";
-    // An editor can refuse host dismissal while an effect is in flight (an
-    // asset upload batch must not keep uploading into a closed overlay).
-    // These handlers run window-capture, BEFORE any editor-local guard, so
-    // the block must be consulted here - the editor advertises it via a
-    // data attribute on its dialog body.
-    const dismissBlocked = (): boolean =>
-      document.querySelector(".widget-editor[data-dismiss-blocked]") !== null;
-    const dismiss = (event: Event, close: () => void): void => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      close();
-    };
-    const onWindowPointerDown = (event: PointerEvent): void => {
-      if (paletteOpen) {
-        if (!isInside(event, ".node-palette")) dismiss(event, closePalette);
-        return;
-      }
-      if (editorOpen) {
-        const active = editor()!;
-        if (
-          active.target.kind === "input" &&
-          active.target.repeatPin !== undefined &&
-          !dismissBlocked()
-        ) {
-          const viewport = editorViewport();
-          const canvas = canvasEl.getBoundingClientRect();
-          const x = (event.clientX - canvas.left - viewport.x) / viewport.scale;
-          const y = (event.clientY - canvas.top - viewport.y) / viewport.scale;
-          if (
-            x >= active.rect.x &&
-            x <= active.rect.x + active.rect.width &&
-            y >= active.rect.y &&
-            y <= active.rect.y + active.rect.height
-          ) {
-            dismiss(event, () => setEditor(undefined));
-            return;
-          }
-        }
-        const onNumberName = isInside(
-          event,
-          '.widget-in-row-field:is([data-editor-mode="INT"], [data-editor-mode="FLOAT"]) .dinkster-canvas-field-label',
-        );
-        const insideEditor = !onNumberName && isInside(event, EDITOR_SURFACES);
-        // A dismiss-blocked editor is modal: an outside press must neither
-        // dismiss it NOR activate anything underneath (a second widget
-        // would replace the editor mid-upload; a lens switch would rebuild
-        // the scene and close it). Editor-internal presses stay usable.
-        if (!insideEditor && dismissBlocked()) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          return;
-        }
-        if (!insideEditor && isInside(event, AUDIO_SLIDER)) return;
-        if (!insideEditor) {
-          if (isInNodeTextEditor(editor()!)) {
-            // Canvas itself is not a sequential focus target, so an outside
-            // press does not reliably move focus. Blur explicitly: the in-node
-            // textarea commits, then this same press continues to
-            // pan/select/activate its target.
-            const field = document.querySelector<HTMLTextAreaElement>(
-              '[data-editor-surface="in-node"] textarea',
-            );
-            if (field !== null && field === document.activeElement)
-              field.blur();
-            return;
-          }
-          // Non-modal popovers are pointer-transparent outside their card.
-          // Commit a valid changed field and tear down synchronously in
-          // capture, then let this exact pointerdown continue to its canvas
-          // or control target: click, pan, and selection are not a two-gesture
-          // interaction.
-          if (editorClickAway === undefined) setEditor(undefined);
-          else if (editorClickAway() === false) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-          }
-        }
-        return;
-      }
-      if (cornerOpen) {
-        // Keep the bar inside dismissal so its click can toggle the open menu.
-        const insideCorner = event
-          .composedPath()
-          .some(
-            (item) =>
-              item instanceof Element &&
-              cornerControlsEl.contains(item) &&
-              item.matches(
-                ".minimap-menu, .canvas-zoom-menu, .canvas-corner-bar",
-              ),
-          );
-        if (!insideCorner) dismiss(event, closeCornerMenu);
-      }
-    };
-    // Consuming pointerdown does not stop the browser's synthesized click,
-    // so DOM controls (lens switcher, toolbar buttons) would still activate
-    // through the lock - suppress those too while an editor is blocked.
-    const onWindowActivation = (event: MouseEvent): void => {
-      if (!editorOpen || !dismissBlocked()) return;
-      if (isInside(event, EDITOR_SURFACES)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    };
-    const onWindowKeyDown = (event: KeyboardEvent): void => {
-      // Modal-lock keyboard firewall: while an editor refuses dismissal,
-      // keys whose event path is OUTSIDE it must never reach application
-      // shortcuts - an outside-focused Delete/undo/lens toggle changes the
-      // document or scene and closes the blocked mount from behind. Keys
-      // inside the editor stay usable (its own fields and controls).
-      if (editorOpen && dismissBlocked() && !isInside(event, EDITOR_SURFACES)) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        // Consuming Tab alone would strand a keyboard-only user: disabling
-        // the file input when a batch starts can drop focus to the body,
-        // and the recovery control (Cancel) lives inside the dialog. Pull
-        // focus back into the blocked editor instead of eating the key.
-        if (event.key === "Tab") {
-          document
-            .querySelector(".widget-editor[data-dismiss-blocked]")
-            ?.querySelector<HTMLElement>(
-              'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
-            )
-            ?.focus();
-        }
-        return;
-      }
-      if (event.key !== "Escape" || event.isComposing) return;
-      // An expanded product listbox owns the first Escape. Its trigger keeps
-      // DOM focus, so the capture-phase host must defer to the target handler.
-      if (
-        editorOpen &&
-        isInside(event, '.product-select[aria-expanded="true"]')
-      )
-        return;
-      if (
-        editorOpen &&
-        isInside(event, ".dinkster-canvas-side-representation-list")
-      )
-        return;
-      if (
-        editorOpen &&
-        isInside(event, '[data-editor-surface="choice-options"]')
-      )
-        return;
-      // So does the open mount list in a save target's box: it closes before the box.
-      if (
-        editorOpen &&
-        isInside(event, '.dinkster-canvas-target-choice[aria-expanded="true"]')
-      )
-        return;
-      // A shared menu, such as a type menu or a file list's place menu, owns
-      // the first Escape and restores its trigger focus.
-      if (
-        (paletteOpen || editorOpen) &&
-        isInside(event, ".dinkster-menu-popover")
-      )
-        return;
-      // A suggestion surface is part of the live text editor, not a
-      // request to close that editor. Let its target handler close only the
-      // surface; the ordinary host-owned editor Escape path resumes once the
-      // surface is gone.
-      if (
-        editorOpen &&
-        document.querySelector(".suggestion-surface") &&
-        isInside(event, ".widget-editor, .widget-in-row-field")
-      )
-        return;
-      if (paletteOpen) dismiss(event, closePalette);
-      else if (editorOpen) {
-        // Let an unblocked native widget dialog own Escape so the browser
-        // runs its cancel/close lifecycle and restores the real opener.
-        // Uploading remains in the blocked branch below.
-        if (
-          document.querySelector('.modal-surface[data-modal^="widget-"]') &&
-          !dismissBlocked()
-        )
-          return;
-        // Consume Escape but refuse the close while the editor is blocked:
-        // the overlay owns the key either way (nothing behind it should see
-        // an Escape aimed at a visibly open editor).
-        if (dismissBlocked()) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-        } else
-          dismiss(event, () => {
-            setEditor(undefined);
-            queueMicrotask(() => canvasEl.focus());
-          });
-      } else if (cornerOpen) dismiss(event, closeCornerMenu);
-    };
-    window.addEventListener("pointerdown", onWindowPointerDown, true);
-    // auxclick covers middle-click activation (tab close), dblclick covers
-    // double-click-only surfaces - both synthesize independently of the
-    // consumed pointerdown, so each needs its own capture guard.
-    window.addEventListener("click", onWindowActivation, true);
-    window.addEventListener("auxclick", onWindowActivation, true);
-    window.addEventListener("dblclick", onWindowActivation, true);
-    window.addEventListener("contextmenu", onWindowActivation, true);
-    window.addEventListener("keydown", onWindowKeyDown, true);
-    onCleanup(() => {
-      window.removeEventListener("pointerdown", onWindowPointerDown, true);
-      window.removeEventListener("click", onWindowActivation, true);
-      window.removeEventListener("auxclick", onWindowActivation, true);
-      window.removeEventListener("dblclick", onWindowActivation, true);
-      window.removeEventListener("contextmenu", onWindowActivation, true);
-      window.removeEventListener("keydown", onWindowKeyDown, true);
-    });
+  const popups = createCanvasPopups({
+    canvas: () => canvasEl,
+    viewport: editorViewport,
+    refusal: {
+      reading: () => gestureRefusal()?.input !== undefined,
+      element: () => refusalElement,
+      dismiss: dismissRefusal,
+    },
+    readerMenu: {
+      open: () => readerMenu() !== undefined,
+      close: closeReaderMenu,
+    },
+    problemBox: {
+      open: () => problemBox() !== undefined,
+      element: () => problemBoxElement,
+      close: closeProblemBox,
+      forgetPress: () => {
+        problemBoxPointerClose = undefined;
+      },
+      rememberPress: () => {
+        const open = problemBox()!;
+        problemBoxPointerClose = {
+          nodeId: open.nodeId,
+          ...(open.runLevel === undefined ? {} : { runLevel: open.runLevel }),
+          at: performance.now(),
+        };
+      },
+    },
+    palette: { open: () => palette() !== undefined, close: closePalette },
+    editor: {
+      current: editor,
+      close: () => setEditor(undefined),
+      clickAway: () => editorClickAway,
+    },
+    cornerMenu: {
+      open: () => cornerMenu() !== undefined,
+      close: closeCornerMenu,
+      controls: () => cornerControlsEl,
+    },
+    controllerMenu: {
+      open: () => controllerMenu() !== undefined,
+      close: () => setControllerMenu(undefined),
+    },
+    contextMenu: {
+      open: () => menu() !== undefined,
+      close: () => setMenu(undefined),
+    },
+    selfClosing: {
+      secretEditor: () => secretEditor() !== undefined,
+      rowFocus: () => rowFocus() !== undefined,
+      askForm: () => askForm() !== undefined,
+      linkConfirm: () => linkConfirm() !== undefined,
+      badgePopover: () => badgePopover() !== undefined,
+      netPrompt: () => netPrompt() !== undefined,
+      groupPrompt: () => groupPrompt() !== undefined,
+      nodePrompt: () => nodePrompt() !== undefined,
+      boundaryPrompt: () => boundaryPrompt() !== undefined,
+      linkMenu: () => linkDoubleClickMenu() !== undefined,
+      droppedWorkflowChoice: () => dropWorkflowChoice() !== undefined,
+    },
   });
+  createEffect(() => popups.listen("overlay"));
 
   onMount(() => {
     const removeGestureGuards = installCanvasGestureGuards(canvasEl);
@@ -4206,8 +3885,7 @@ export function CanvasHost(props: {
           target = { ...target, previewSurface: true };
         }
       }
-      closePalette();
-      setEditor(undefined);
+      popups.opening("contextMenu");
       const menuScene = renderer.getScene();
       const targetSceneNode =
         "nodeId" in target
@@ -5444,9 +5122,7 @@ export function CanvasHost(props: {
             });
             return;
           }
-          closePalette();
-          setEditor(undefined);
-          setMenu(undefined);
+          popups.opening("badge");
           const runLevel =
             badge.id === "core.error" || badge.id === "core.error.lastRun"
               ? "error"
@@ -5915,9 +5591,7 @@ export function CanvasHost(props: {
             side,
           ).find((i) => i.id === itemId);
           if (!item) return;
-          closePalette();
-          setEditor(undefined);
-          setMenu(undefined);
+          popups.opening("boundaryRename");
           const rect = canvasEl.getBoundingClientRect();
           setBoundaryPrompt({
             x: screenX - rect.left,
@@ -5989,8 +5663,7 @@ export function CanvasHost(props: {
           };
           if (!valid()) return;
           hideCanvasTooltips();
-          closePalette();
-          setMenu(undefined);
+          popups.opening("linkMenu");
           linkMenuOpenedAt = performance.now();
           setLinkDoubleClickMenu({ x: screenX, y: screenY, context, valid });
         },
@@ -7529,7 +7202,7 @@ export function CanvasHost(props: {
 
     menuInvoke = (item: MenuActionItem): void => {
       const m = menu();
-      setMenu(undefined);
+      popups.opening("menuItem");
       if (!m || item.disabled) return;
       if (activeTab() !== m.tab || currentGraphId(m.tab) !== m.graphId) return;
       canvasEl.focus();
@@ -17118,51 +16791,7 @@ export function CanvasHost(props: {
           );
         }}
       </For>
-      <Show when={mediaViewerItem()}>
-        {(viewer) => (
-          <ExecutedImageViewer
-            images={[viewer().item]}
-            videoPlayback={props.app.videoPlayback}
-            initialIndex={0}
-            initialVideoIndex={mediaViewerIndex()}
-            provenance={mediaViewerProvenance(viewer().title)}
-            tabs={props.app.pages}
-            backendUrl={
-              props.app.backends
-                .get()
-                .find(
-                  (backend) =>
-                    backend.id === outputViewerProvenance()?.backendId,
-                )?.baseUrl
-            }
-            onRequestClose={closeMediaViewer}
-          />
-        )}
-      </Show>
-      <Show when={outputViewerKey()} keyed>
-        {(_outputKey) => (
-          <Show when={outputViewer()}>
-            {(viewer) => (
-              <ExecutedImageViewer
-                images={viewer().preview.output.images}
-                videoPlayback={props.app.videoPlayback}
-                batch={viewer().preview.output.batch}
-                initialIndex={viewer().preview.output.index}
-                provenance={viewer().provenance}
-                tabs={props.app.pages}
-                backendUrl={
-                  props.app.backends
-                    .get()
-                    .find(
-                      (backend) => backend.id === viewer().provenance.backendId,
-                    )?.baseUrl
-                }
-                onRequestClose={closeOutputViewer}
-              />
-            )}
-          </Show>
-        )}
-      </Show>
+      {outputViewers()}
       <Show when={canvasListsShown()}>
         <div
           class="canvas-widget-a11y"

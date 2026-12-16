@@ -96,7 +96,7 @@ describe('widget tap commands', () => {
 })
 
 const { schemas, diagnostics } = parseDinksterNodes({
-  schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+  dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
   nodes: {
     ValueNode: { body: [
       { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: true, default: 17 },

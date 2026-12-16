@@ -73,16 +73,16 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
   }
   const providers: SearchProvider[] = [
     // Search offers only what it can run now; the row appears once its command can run.
-    { id: 'core.commands', label: 'Commands', prefix: '>', priority: 40, query: (q) => app.commands.list().flatMap((command) => {
+    { id: 'core.commands', get label() { return t('search.providers.commands') }, prefix: '>', priority: 40, query: (q) => app.commands.list().flatMap((command) => {
       if (command.enabled?.() === false) return []
       const match = result(q, command.id, command.label, app.keybindings.combo(command.id), { kind: 'host', action: 'command.run', params: { id: command.id } })
       return match ? [match] : []
     }) },
-    { id: 'core.settings', label: 'Settings', prefix: '#', priority: 30, query: (q) => querySettingsIndex(buildSettingsSearchIndex(searchableSettingsDefinitions(app.settings.list()), (d) => app.settings.categoryOf(d), app.commands.list()), q).flatMap((group) => group.matches.map((match) => ({
+    { id: 'core.settings', get label() { return t('search.providers.settings') }, prefix: '#', priority: 30, query: (q) => querySettingsIndex(buildSettingsSearchIndex(searchableSettingsDefinitions(app.settings.list()), (d) => app.settings.categoryOf(d), app.commands.list()), q).flatMap((group) => group.matches.map((match) => ({
       id: match.id, title: match.name, detail: settingsCategoryLabel(group.category, (key) => t(key)), score: match.score,
       action: { kind: 'host' as const, action: 'settings.open', params: { category: match.action.category, id: match.action.id } },
     }))) },
-    { id: 'core.nodes', label: 'Nodes', prefix: '@', priority: 60, query: (q) => {
+    { id: 'core.nodes', get label() { return t('search.providers.nodes') }, prefix: '@', priority: 60, query: (q) => {
       const tab = app.activeTab()
       const registry = tab && tab.execution === undefined && app.canvasBridge.get() ? app.registryForTab(tab) ?? app.keptRegistryForTab(tab) : undefined
       const external = tab === undefined || tab.execution !== undefined || !app.canvasBridge.get() ? [] : app.searchCatalog.get().filter((entry) =>
@@ -119,7 +119,7 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
         } },
       }})
     } },
-    { id: 'core.blueprints', label: 'Blueprints', priority: 55, query: (q) => {
+    { id: 'core.blueprints', get label() { return t('search.providers.blueprints') }, priority: 55, query: (q) => {
       const tab = app.activeTab()
       const bridge = tab && tab.execution === undefined ? app.canvasBridge.get() : undefined
       if (tab === undefined || bridge?.blueprintEntries === undefined) return []
@@ -136,7 +136,7 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
         } }]
       })
     } },
-    { id: 'core.workflows', label: 'Workflows', priority: 20, async: true,
+    { id: 'core.workflows', get label() { return t('search.providers.workflows') }, priority: 20, async: true,
       cached: (q) => { const read = workflowRead(q); return read === undefined ? undefined : retainedPageValue(read) },
       query: (q, context) => {
         const read = workflowRead(q)
@@ -151,7 +151,7 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
         })
       },
     },
-    { id: 'core.tabs', label: 'Tabs', prefix: '~', priority: 10, query: (q) => app.tabs.get().flatMap((tab) => {
+    { id: 'core.tabs', get label() { return t('search.providers.tabs') }, prefix: '~', priority: 10, query: (q) => app.tabs.get().flatMap((tab) => {
       const match = result(q, tab.id, tab.title, app.isTabDirty(tab.id) ? t('search.edited') : undefined, { kind: 'host', action: 'tab.activate', params: { id: tab.id } })
       return match ? [match] : []
     }) },

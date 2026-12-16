@@ -348,7 +348,7 @@ test('group and choice child taps refuse Outputs drops at the pin without changi
 })
 
 test('entered whole-group file imports reserve space only for their own alias', async ({ page }) => {
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [], importMount: 'uploads' } }))
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [], importMount: 'uploads' } }))
   let refuse!: () => void
   const response = new Promise<void>((resolve) => { refuse = resolve })
   await page.route('**/api/assets/media?*', async (route) => {

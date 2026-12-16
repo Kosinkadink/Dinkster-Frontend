@@ -19,7 +19,7 @@ test('reviews the same import note for installed and registry replacements witho
   await page.routeWebSocket('**/api/events?*', () => {})
   await mockProjectPacks(page)
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 2, nodes: installed ? { [target]: schema } : {},
+    dinkster: { version: 'test', schemaWire: 2 }, nodes: installed ? { [target]: schema } : {},
   } }))
   await page.route('https://registry.dinkster.org/static/replacements/index.json', (route) => route.fulfill({ json: {
     schemaVersion: 1, items: [{ from: rule.from, candidates: [{ pack: 'dinkster-review-example', version: '0.0.1', target, rule }] }],
@@ -79,7 +79,7 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 503 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 2, nodes: { 'dinkster.text.installed': installed },
+    dinkster: { version: 'test', schemaWire: 2 }, nodes: { 'dinkster.text.installed': installed },
   } }))
   await page.route('https://registry.dinkster.org/static/replacements/index.json', (route) => reachable
     ? route.fulfill({ json: { schemaVersion: 1, items: [{ from: 'MissingLegacy', candidates: [{ pack: 'dinkster-missing', version: '0.0.1', target: 'dinkster.missing.text',
@@ -148,7 +148,7 @@ test('reports missing packs and preserves edits as the active registry gains the
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 503 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 2, epoch: installed ? 2 : 1, nodes: installed ? {
+    dinkster: { version: 'test', schemaWire: 2 }, epoch: installed ? 2 : 1, nodes: installed ? {
       'dinkster.image.save_image': { schemaVersion: 2, displayName: 'SaveImage', body: [] },
     } : {},
   } }))

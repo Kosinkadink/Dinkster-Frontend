@@ -21,6 +21,7 @@ import {
 } from "@dinkster/core";
 import type { FetchLike, SchemaRegistry } from "./connection-contract.js";
 import { supervisorApi } from "./routes/index.js";
+import { ProjectsRoutes } from "./routes/projects.js";
 
 /** Build a SchemaRegistry from a native /api/nodes payload. */
 export function buildDinksterRegistry(
@@ -194,10 +195,9 @@ export function recordProjectOpened(
   },
 ): void {
   const base = (options?.baseUrl ?? "").replace(/\/$/, "");
-  void (options?.fetchFn ?? fetch)(
-    `${base}/api/projects/${encodeURIComponent(projectId)}/opened`,
-    { method: "POST", keepalive: true },
-  ).catch(() => undefined);
+  void new ProjectsRoutes({ baseUrl: base, fetchFn: options?.fetchFn ?? fetch })
+    .opened(projectId)
+    .catch(() => undefined);
 }
 
 /**

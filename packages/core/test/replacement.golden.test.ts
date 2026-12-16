@@ -43,7 +43,7 @@ const loadGolden = (name: string): { raw: readonly (DinksterWireSchema & { repla
     }
   ).schemas
   const { schemas, diagnostics } = parseDinksterNodes({
-    schemaVersion: 2,
+    dinkster: { version: 'test', schemaWire: 2 },
     nodes: Object.fromEntries(raw.map((s) => [s.nodeType, s])),
   })
   expect(diagnostics, `${name}.json must decode clean`).toEqual([])

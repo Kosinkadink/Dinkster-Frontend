@@ -110,7 +110,7 @@ async function queueSetup(captureOnQueue = true) {
   const type = "dinkster.image.webcam_capture";
   backend.registry.set(
     buildDinksterRegistry(backend.id, {
-      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      dinkster: { version: "test", schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
       nodes: {
         [type]: {
           body: [

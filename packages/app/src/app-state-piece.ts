@@ -1,5 +1,9 @@
 import type { SchemaRegistry } from "@dinkster/client";
-import type { DocumentSession, NormalizedEvent } from "@dinkster/core";
+import type {
+  ComfyTranslation,
+  DocumentSession,
+  NormalizedEvent,
+} from "@dinkster/core";
 import type { Tab } from "./app-state-navigation.js";
 import type { Backend } from "./app-state-persistence.js";
 
@@ -47,6 +51,21 @@ export interface BackendLifecycle {
    * schema change, pack composition and pack failure events do not reach it.
    */
   backendExecutionEvent?(backend: Backend, event: NormalizedEvent): void;
+  /**
+   * The user removed the backend. Pieces hear this before its supervisor
+   * polling stops and its connection disconnects.
+   */
+  backendRemoved?(backend: Backend): void;
+  /**
+   * The backend's ComfyUI translation index loaded. AppState awaits each
+   * piece in list order before the load ends; `current` turns false once a
+   * newer load, a reconnect, a removal or disposal makes this load stale.
+   */
+  backendTranslationsLoaded?(
+    backend: Backend,
+    translations: readonly ComfyTranslation[],
+    current: () => boolean,
+  ): Promise<void> | void;
 }
 
 /**

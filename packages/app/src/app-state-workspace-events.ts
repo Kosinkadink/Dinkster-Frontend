@@ -483,14 +483,9 @@ export const decodeWorkspaceExecutionEvent = (
       const binding = value["binding"];
       if (
         !workspaceString(value["runtimeNodeId"]) ||
-        (regionKind !== "map" &&
-          regionKind !== "fold" &&
-          regionKind !== "while" &&
-          regionKind !== "repeat") ||
+        regionKind !== "repeat" ||
         (binding !== "zip" && binding !== "cross" && binding !== "broadcast") ||
-        (iterations !== null && !workspaceInteger(iterations)) ||
-        (regionKind !== "repeat" &&
-          (regionKind === "while") !== (iterations === null))
+        (iterations !== null && !workspaceInteger(iterations))
       )
         return undefined;
       return {

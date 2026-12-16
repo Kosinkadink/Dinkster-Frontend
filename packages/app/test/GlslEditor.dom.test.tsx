@@ -16,7 +16,7 @@ layout(location = 0) out vec4 fragColor0;
 void main() { fragColor0 = vec4(0.25); }`
 
 const payload = {
-  schemaVersion: 2,
+  dinkster: { version: 'test', schemaWire: 2 },
   nodes: {
     'dinkster.image.glsl_shader': {
       schemaVersion: 2,

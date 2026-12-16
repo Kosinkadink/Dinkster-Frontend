@@ -564,7 +564,7 @@ const emptyVisualBackend = async (route: Route): Promise<void> => {
       },
     });
   } else if (path.endsWith("/api/mounts")) {
-    await route.fulfill({ json: { mounts: [] } });
+    await route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } });
   } else if (path.endsWith("/api/assets/catalog")) {
     await route.fulfill({ json: { assets: [] } });
   } else if (path.endsWith("/api/templates")) {
@@ -1473,7 +1473,7 @@ test("Library Assets and Runs use shared empty and loading states", async ({
   await page.route("**/collection-visual/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/api/mounts"))
-      return route.fulfill({ json: { mounts: [] } });
+      return route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } });
     if (path.endsWith("/api/library")) {
       if (mode === "loading")
         await new Promise<void>((resolve) => {
@@ -2719,7 +2719,7 @@ test("Collaboration discovery distinguishes unavailable loading empty and failed
           });
     }
     if (path.endsWith("/api/mounts"))
-      return route.fulfill({ json: { mounts: [] } });
+      return route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } });
     await emptyVisualBackend(route);
   });
   await boot(page);

@@ -1,6 +1,7 @@
 import { expect, nativeTest as test, waitForWorkspaceReady, type Page, type Route } from './fixtures.js'
 
 const READY = {
+  mountChangesAllowed: false,
   outputMount: 'exports',
   activeOutputMount: 'exports',
   mounts: [
@@ -302,7 +303,7 @@ test('unreadable mounts preserve the target, while Project default keeps name ed
   let release: (() => void) | undefined
   const cases: readonly [string, Mounts, string][] = [
     ['loading', async (route) => { await new Promise<void>((resolve) => { release = resolve }); await route.fulfill({ json: READY }) }, 'Loading mounts'],
-    ['none', (route) => route.fulfill({ json: { activeOutputMount: 'offline', mounts: [{ id: 'reference', mode: 'read', state: 'ready' }, { id: 'offline', mode: 'readwrite', state: 'missing' }] } }), 'No mount ready'],
+    ['none', (route) => route.fulfill({ json: { mountChangesAllowed: false, activeOutputMount: 'offline', mounts: [{ id: 'reference', mode: 'read', state: 'ready' }, { id: 'offline', mode: 'readwrite', state: 'missing' }] } }), 'No mount ready'],
     ['failed', (route) => route.fulfill({ status: 500, json: { error: 'mount settings unavailable' } }), 'Could not load'],
   ]
   for (const [state, handler, words] of cases) {
