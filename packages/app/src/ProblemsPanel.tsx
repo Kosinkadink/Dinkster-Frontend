@@ -89,7 +89,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const activeTabId = useSignal(props.app.activeTabId)
   const diagnosticsLoading = useSignal(props.app.solveDiagnosticsLoading)
   const runRequest = useSignal(props.app.runProblems)
-  const dependenciesChanged = useSignal(props.app.workflowDependenciesChanged)
+  const dependenciesChanged = useSignal(props.app.workflowChecks.workflowDependenciesChanged)
   const comparisonChanged = useSignal(props.app.compilePreviews.comparisonCompilesChanged)
   const modelDownloadsChanged = useSignal(props.app.modelDownloadTasks)
   const projectNeeds = useSignal(props.app.projectNeeds.projectNeedsReview)
@@ -104,7 +104,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     const request = runRequest()
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     return request !== undefined && tab?.id === request.tabId && sameExecutionDocument(request.document, tab.store.doc)
-      ? props.app.missingRunAssets(tab).diagnostics : undefined
+      ? props.app.workflowChecks.missingRunAssets(tab).diagnostics : undefined
   })
   const missingPacks = createMemo(() => {
     const packs = new Map<string, ImportedNodePackResolution[]>()
@@ -373,7 +373,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     if (tab === undefined) return []
     const doc = tab.store.doc
     const registry = props.app.registryForTab(tab)
-    const missingModels = props.app.missingWorkflowModels(tab)?.models
+    const missingModels = props.app.workflowChecks.missingWorkflowModels(tab)?.models
     const resolve = documentResolver(doc, (type) => registry?.resolve(type))
     const evaluated = fields()
     return groups().map((group): ProductProblemBlock => {

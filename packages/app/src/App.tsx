@@ -912,7 +912,7 @@ export function App(props: {
   const executions = useSignal(app.store.executions);
   const problems = useSignal(app.problems);
   const workflowDependenciesChanged = useSignal(
-    app.workflowDependenciesChanged,
+    app.workflowChecks.workflowDependenciesChanged,
   );
   const comparisonCompilesChanged = useSignal(app.compilePreviews.comparisonCompilesChanged);
   const editFailure = useSignal(app.editFailure);
@@ -1529,7 +1529,7 @@ export function App(props: {
       if (
         !sameProblemPlaces(prev, next) ||
         importedPackMetadataChanged(prev, next) ||
-        app.missingRunAssetChanged(tab, prev, next)
+        app.workflowChecks.missingRunAssetChanged(tab, prev, next)
       ) {
         bump();
       }
@@ -4354,7 +4354,7 @@ export function App(props: {
       comparisonCompilesChanged();
       const tab = paneActiveTab();
       if (tab === undefined || isFrozenTab(tab)) return undefined;
-      const missing = app.missingRunAssets(tab);
+      const missing = app.workflowChecks.missingRunAssets(tab);
       return {
         ...missing,
         open: () => {
