@@ -20,10 +20,8 @@ import {
   type StoreTarget,
 } from "./data-invalidation.js";
 
-type Entity =
-  | "fetchLibraryStorage"
-  | "fetchModelProvider"
-  | "fetchModelLicenseSettings";
+type Reads = Pick<DinksterConnection, "fetchLibraryStorage"> &
+  Pick<DinksterConnection["api"]["models"], "providerCredentials" | "licenses">;
 
 export interface ProvisionalNodesEntry {
   readonly payload: DinksterNodesPayload;
@@ -31,23 +29,24 @@ export interface ProvisionalNodesEntry {
 }
 
 /** A connection owns its project; principal changes and writes discard its prior authority. */
-export function engineRead<K extends Entity>(
-  connection: Pick<DinksterConnection, K> &
+export function engineRead<K extends keyof Reads>(
+  connection: Pick<Reads, K> &
     Partial<Pick<DinksterConnection, "principalGeneration">>,
   method: K,
+  owner: Partial<Pick<DinksterConnection, "principalGeneration">> = connection,
 ) {
   const domains = {
     fetchLibraryStorage: "library-storage",
-    fetchModelProvider: "model-provider",
-    fetchModelLicenseSettings: "model-licenses",
+    providerCredentials: "model-provider",
+    licenses: "model-licenses",
   } as const;
-  return dataRead<Awaited<ReturnType<DinksterConnection[K]>>>(
-    connection,
+  return dataRead<Awaited<ReturnType<Reads[K]>>>(
+    owner,
     domains[method],
-    [connection.principalGeneration?.get() ?? 0],
+    [owner.principalGeneration?.get() ?? 0],
     () =>
       connection[method]() as Promise<
-        Awaited<ReturnType<DinksterConnection[K]>>
+        Awaited<ReturnType<Reads[K]>>
       >,
     { shared: true, live: false },
   );

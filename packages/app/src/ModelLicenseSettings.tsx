@@ -6,7 +6,7 @@ import { createSerialMutation, type DinksterConnection, type ModelLicenseAction,
 import { useAppMessage } from './locale.js'
 import { engineRead } from './engine-reads.js'
 
-export function ModelLicenseSettings(props: { readonly connection: Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'updateModelLicenseSettings' | 'principalGeneration'>; readonly onPendingChange?: (pending: boolean) => void }) {
+export function ModelLicenseSettings(props: { readonly connection: (Pick<DinksterConnection, "principalGeneration"> & { readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "licenses" | "saveLicenses"> } }); readonly onPendingChange?: (pending: boolean) => void }) {
   const message = useAppMessage()
   const [saved, setSaved] = createSignal<Settings>()
   const [draft, setDraft] = createSignal<Settings['rules']>()
@@ -21,7 +21,7 @@ export function ModelLicenseSettings(props: { readonly connection: Pick<Dinkster
       const owner = ++generation
       setSaved(undefined); setDraft(undefined); setBusy(false); setError(false); setToast(undefined)
       props.onPendingChange?.(true)
-      void engineRead(connection, 'fetchModelLicenseSettings')().then((value) => {
+      void engineRead(connection.api.models, 'licenses', connection)().then((value) => {
         if (owner === generation) { setSaved(value); setDraft(value.rules) }
       }).catch(() => { if (owner === generation) setError(true) }).finally(() => {
         if (owner === generation) props.onPendingChange?.(false)
@@ -42,7 +42,7 @@ export function ModelLicenseSettings(props: { readonly connection: Pick<Dinkster
     dataChanged(connection, 'model-licenses')
     await mutation.run(async () => {
       try {
-        const result = await connection.updateModelLicenseSettings({ ...current, rules })
+        const result = await connection.api.models.saveLicenses({ ...current, rules })
         dataChanged(connection, 'model-licenses')
         if (owner === generation) { setSaved(result); setDraft(result.rules); setToast({ message: message('modelLicenses.saved') }) }
       } catch { if (owner === generation) setError(true) }

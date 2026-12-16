@@ -284,18 +284,18 @@ describe('TemplatesPage', () => {
       source: 'https://huggingface.co/example/model/resolve/main/vae.safetensors', repo: 'example/model',
       revision: 'c'.repeat(40), file: 'vae.safetensors', sha256: 'd'.repeat(64), size: vae.size,
       license: 'Apache-2.0', destination: '/models/vae.safetensors', mount: 'models' }
-    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue(plan)
-    vi.spyOn(backend.connection, 'startModelDownload').mockImplementation(async () => {
+    vi.spyOn(backend.connection.api.models, "planDownload").mockResolvedValue(plan)
+    vi.spyOn(backend.connection.api.models, "startDownload").mockImplementation(async () => {
       const job = { ...plan, jobId: 'vae-job', status: 'downloading' as const, received: plan.size / 4 }
       jobs.set(job.jobId, job)
       return job
     })
-    vi.spyOn(backend.connection, 'cancelModelDownload').mockImplementation(async (id) => {
+    vi.spyOn(backend.connection.api.models, "cancelDownload").mockImplementation(async (id) => {
       const job = { ...jobs.get(id)!, status: 'cancelled' as const }
       jobs.set(id, job)
       return job
     })
-    vi.spyOn(backend.connection, 'fetchModelDownloads').mockImplementation(async () => ({ instance: 'test', jobs: [...jobs.values()] }))
+    vi.spyOn(backend.connection.api.models, "downloads").mockImplementation(async () => ({ instance: 'test', jobs: [...jobs.values()] }))
     vi.spyOn(backend.connection, 'listTemplates').mockResolvedValue({ templates: [
       { pack: 'native', id: 'image', name: 'Image starter', description: '\u56fe\u50cf', digest: 'sha256:a', family: 'SD 1.5', tags: ['image'], assets: ['base', 'vae'] },
       { pack: 'native', id: 'video', name: 'Video starter', digest: 'sha256:b', tags: ['video'], models: ['unknown-size'] },

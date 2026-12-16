@@ -2,8 +2,8 @@
 
 ## Model-job client transport
 
-The native connection exposes metadata-only `planModelDownload`, explicit
-`startModelDownload`, owned-job list/status and `cancelModelDownload` operations.
+The native connection's `api.models` client exposes metadata-only `planDownload`,
+explicit `startDownload`, owned-job list/status and `cancelDownload` operations.
 Planning sends only the model name, kind and connection's captured project.
 Starting sends only the opaque plan id and `consent: true`; it does not accept
 client-supplied provider URLs, hashes or destinations. These methods do not

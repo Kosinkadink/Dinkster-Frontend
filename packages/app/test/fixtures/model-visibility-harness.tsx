@@ -25,18 +25,15 @@ function Harness() {
   const [selected, setSelected] = createSignal<typeof entry>()
   setSelected(entry)
   let hidden = false
-  const visibility = {
-    hideModel: async (asset: Readonly<Record<string, unknown>>, kind: string) => {
-      const state = await connection.hideModel(asset, kind)
+  const visibility = { api: { models: { hideModel: async (asset: Readonly<Record<string, unknown>>, kind: string) => {
+      const state = await connection.api.models.hideModel(asset, kind)
       hidden = true
       return state
-    },
-    unhideModel: async (identity: string) => {
-      const state = await connection.unhideModel(identity)
+    }, unhideModel: async (identity: string) => {
+      const state = await connection.api.models.unhideModel(identity)
       hidden = false
       return state
-    },
-  }
+    } } } }
   return <main class="dinkster-root"><ProductPanel fill="quiet">
     <ProductSection title="Model visibility rail harness" description="Shared asset rail with controlled model records; not a production entry point.">
       <AssetEntrySelection entry={selected()} adapters={[]} backendId="rail-harness" backendUrl=""

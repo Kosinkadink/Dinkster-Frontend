@@ -122,7 +122,7 @@ export function installAssetConsent(p: {
   readonly unhideModel?: (identity: string) => Promise<void>
   readonly locateModel?: (requirement: ModelDownloadRequirement, status: 'duplicate' | 'destination-required') => void
   readonly modelDownloads?: {
-    readonly connection: Pick<DinksterConnection, 'planModelDownload' | 'startModelDownload' | 'fetchModelDownloads' | 'fetchModelDownload' | 'cancelModelDownload'> & Partial<Pick<DinksterConnection, 'fetchModelSettings' | 'principalGeneration' | 'onMountsChanged'>>
+    readonly connection: ({ readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "planDownload" | "startDownload" | "downloads" | "downloadJob" | "cancelDownload"> } }) & Partial<Pick<DinksterConnection, 'fetchModelSettings' | 'principalGeneration' | 'onMountsChanged'>>
     readonly project: string
     readonly controller?: ModelDownloadsController
     readonly providerConnection?: ModelProviderConnection

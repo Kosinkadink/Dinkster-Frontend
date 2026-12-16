@@ -481,8 +481,8 @@ describe('addBackend / removeBackend', () => {
     expect(replacement).not.toBe(controller)
     installAssetConsent({ models: [{ name: 'weights.safetensors', kind: 'model/vae' }], slot: app.assetConsent,
       modelDownloads: { connection: first.connection, project: 'studio', controller: replacement } })
-    vi.spyOn(first.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'engine', jobs: [] })
-    vi.spyOn(first.connection, 'planModelDownload').mockResolvedValue({ status: 'destination-required' })
+    vi.spyOn(first.connection.api.models, "downloads").mockResolvedValue({ instance: 'engine', jobs: [] })
+    vi.spyOn(first.connection.api.models, "planDownload").mockResolvedValue({ status: 'destination-required' })
     await app.assetConsent.get()!.reviewModel!(0)
     expect(app.assetConsent.get()?.models?.[0]?.plan).toEqual({ status: 'destination-required' })
   })

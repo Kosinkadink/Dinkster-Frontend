@@ -153,7 +153,7 @@ function AssetEntrySelectionContent(props: {
 
 function ModelVisibilityAction(props: {
   readonly item: AssetBrowserItem
-  readonly connection: Pick<DinksterConnection, 'hideModel'>
+  readonly connection: ({ readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "hideModel"> } })
   readonly isCurrent: () => boolean
   readonly onChanged?: (() => void) | undefined
   readonly onHidden: (identity: string, onShown: () => void) => void
@@ -177,7 +177,7 @@ function ModelVisibilityAction(props: {
     if (typeof asset !== 'object' || asset === null || !props.item.kind) return
     setBusy(true); setError(false)
     try {
-      const state = await props.connection.hideModel(asset as Record<string, unknown>, props.item.kind)
+      const state = await props.connection.api.models.hideModel(asset as Record<string, unknown>, props.item.kind)
       if (owner !== generation || !props.isCurrent()) return
       // Hiding appends the selected preference; its identity also covers unhashed local files.
       const identity = state.hiddenModels?.at(-1)?.identities[0] ?? props.item.digest
@@ -201,7 +201,7 @@ export function AssetEntrySelection(props: {
   readonly adapters: readonly AssetSourceAdapter[]
   readonly backendId: string
   readonly connection: Pick<DinksterConnection, 'fetchAssetLocationDetails' | 'principalGeneration' | 'onMountsChanged'>
-  readonly visibilityConnection?: Pick<DinksterConnection, 'hideModel' | 'unhideModel'>
+  readonly visibilityConnection?: ({ readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "hideModel" | "unhideModel"> } })
   readonly onVisibilityChanged?: () => void
   readonly backendUrl: string
   readonly backendLabel?: string | undefined
@@ -241,7 +241,7 @@ export function AssetEntrySelection(props: {
                   showing = true
                   setShowError(false)
                   try {
-                    await visibilityConnection.unhideModel(identity)
+                    await visibilityConnection.api.models.unhideModel(identity)
                     if (current()) { onShown(); props.onVisibilityChanged?.() }
                   } catch {
                     if (current()) setShowError(true)
