@@ -18,15 +18,17 @@ export function ProductChoiceField(props: Omit<JSX.ButtonHTMLAttributes<HTMLButt
 export function ProductButton(props: JSX.ButtonHTMLAttributes<HTMLButtonElement> & {
   readonly variant?: ProductButtonVariant
   readonly size?: ProductControlSize
+  /** Tabs and dock chrome own their tokenized shape and interaction states. */
+  readonly surface?: 'host'
   readonly loading?: boolean
   readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[] | undefined
 }) {
-  const [local, button] = splitProps(props, ['variant', 'size', 'loading', 'icon', 'class', 'children', 'disabled', 'labels'])
+  const [local, button] = splitProps(props, ['variant', 'size', 'surface', 'loading', 'icon', 'class', 'children', 'disabled', 'labels'])
   return (
     <button
       {...button}
-      class={`product-button${local.class ? ` ${local.class}` : ''}`}
+      class={`${local.surface === 'host' ? 'product-host-button' : 'product-button'}${local.class ? ` ${local.class}` : ''}`}
       data-variant={local.variant ?? 'secondary'}
       data-size={local.size ?? 'control'}
       aria-busy={local.loading === true ? 'true' : button['aria-busy']}

@@ -64,7 +64,7 @@ export function ActivityBarButton(props: {
     ? `${props.label}\n${props.tooltip}`
     : props.tooltip
   return (
-    <ProductButton variant="ghost"
+    <ProductButton surface="host"
       class={`sidebar-button${props.class ? ` ${props.class}` : ''}`}
       data-testid={props.testId}
       data-panel-toggle={props.panelId}
@@ -543,7 +543,7 @@ function DockZoneSection(props: {
             </Show>
             <Show when={!props.titleOnly && tabsClipped()}>
               <div ref={overflowRoot} class="dock-zone-overflow">
-                <ProductButton variant="ghost"
+                <ProductButton surface="host"
                   ref={overflowButton}
                   class="shell-panel-header-action"
                   data-testid="dock-zone-overflow-button"
@@ -564,7 +564,7 @@ function DockZoneSection(props: {
                 <Show when={overflowOpen()}>
                   <div class="lens-menu dock-zone-overflow-menu" data-testid="dock-zone-overflow-menu" role="menu" aria-label={message('shell.chrome.zoneTabs', { zone: props.label })}>
                     <For each={props.panels}>{(panel) => (
-                      <ProductButton variant="ghost"
+                      <ProductButton surface="host"
                         role="menuitemradio"
                         aria-checked={panel.id === props.activeId}
                         onClick={() => {
@@ -581,12 +581,12 @@ function DockZoneSection(props: {
               </div>
             </Show>
             <Show when={active()?.headerAction} keyed>{(action) => (
-              <ProductButton size="compact" variant="ghost" class="shell-panel-header-action" data-testid={action.testId} onClick={() => action.run()}>
+              <ProductButton surface="host" class="shell-panel-header-action" data-testid={action.testId} onClick={() => action.run()}>
                 {action.label}
               </ProductButton>
             )}</Show>
             <Show when={props.showClose}>
-              <ProductButton variant="ghost"
+              <ProductButton surface="host"
                 class="shell-panel-close"
                 data-testid="dock-zone-close"
                 aria-label={props.closeLabel}
@@ -841,7 +841,7 @@ export function FloatingPanelHost(props: {
             {(indicator) => <PanelIndicatorBadge indicator={indicator} />}
           </Show>
         </h2>
-        <ProductButton ref={dockButton} size="compact" variant="ghost" class="shell-panel-header-action" onClick={props.onDock}>{message('shell.chrome.dock')}</ProductButton>
+        <ProductButton ref={dockButton} surface="host" class="shell-panel-header-action" onClick={props.onDock}>{message('shell.chrome.dock')}</ProductButton>
       </header>
       <div class="floating-panel-content">
         {props.panel.component({ placement: 'floating', requestClose: props.onDock })}

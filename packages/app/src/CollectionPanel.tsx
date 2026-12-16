@@ -875,7 +875,7 @@ export function CollectionPanel(props: {
           <div class="collection-sources" role="tablist">
             <For each={props.sources}>
               {(entrySource) => (
-                <ProductButton
+                <ProductButton surface="host"
                   classList={{ 'collection-source': true, active: entrySource.id === sourceId() }}
                   data-testid="collection-source"
                   data-source={entrySource.id}
@@ -1080,12 +1080,12 @@ export function CollectionPanel(props: {
       {props.navigation?.({ selectedId: sourceId, select: switchSource, folder, folders: hostFolderEntries, navigate: navigateFolder, query, mode, setMode, firstLoadFailed })}
       <Show when={source()?.folders === true && props.navigation === undefined && !firstLoadFailed()}>
         <nav class="collection-folders" data-testid="collection-folders" aria-label={message('collection.folder.ariaLabel')}>
-          <ProductButton variant="ghost" aria-current={folder() === '' ? 'page' : undefined} onClick={() => navigateFolder('')}>{message('collection.folder.root')}</ProductButton>
+          <ProductButton surface="host" aria-current={folder() === '' ? 'page' : undefined} onClick={() => navigateFolder('')}>{message('collection.folder.root')}</ProductButton>
           <For each={folder().split('/').filter(Boolean)}>
             {(part, index) => (
               <>
                 <span class="collection-folder-separator" aria-hidden="true">/</span>
-                <ProductButton variant="ghost"
+                <ProductButton surface="host"
                   type="button"
                   aria-current={index() === folder().split('/').filter(Boolean).length - 1 ? 'page' : undefined}
                   onClick={() => navigateFolder(folder().split('/').filter(Boolean).slice(0, index() + 1).join('/'))}

@@ -717,7 +717,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
                     </span>
                   }
                 >
-                  <ProductButton variant="ghost"
+                  <ProductButton surface="host"
                     id={workflowTabDomId(tab.id)}
                     class="tab-select"
                     role="tab"
@@ -757,7 +757,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
                   <Show when={props.isDirty(tab)}>
                     <span class="tab-dirty" aria-hidden="true" />
                   </Show>
-                  <ProductButton variant="ghost"
+                  <ProductButton surface="host"
                     class="tab-close"
                     data-testid="tab-close"
                     aria-label={message("shell.workflowTabs.close", {
@@ -783,7 +783,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
           <Show
             when={newItems().length > 0}
             fallback={
-              <ProductButton variant="ghost"
+              <ProductButton surface="host"
                 class="tab-new"
                 data-testid="new-tab"
                 data-tooltip-label={message("shell.workflow.new")}
