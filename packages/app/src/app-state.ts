@@ -1303,6 +1303,8 @@ export class AppState {
     string,
     PersistedCollabMembership
   >();
+  /** Retries pending rejoins when their machine reconnects; see rejoinCollabSessions. */
+  private stopRejoinWatch: (() => void) | undefined;
 
   constructor(options?: {
     /** Injectable collab session transport (tests); defaults to HTTP + WS. */
@@ -2296,6 +2298,7 @@ export class AppState {
       controller.abort();
     this.projectNeedsChecks.clear();
     this.flushPersistTabs(true);
+    this.stopRejoinWatch?.();
     this.unsubscribeRecoveryChanges();
     this.unsubscribePageRecovery();
     this.unsubscribeRequestFailures();
@@ -12002,8 +12005,11 @@ export class AppState {
         // path, where dropCollabFor removes the entry BEFORE closing the
         // session. A terminal ERROR keeps the membership: the red status
         // stays visible and the user chooses when to leave.
+        // Disposal (page unload, project switch) closes the session too, and
+        // is not leaving: the membership stays stored for the next load.
         if (
           status === "closed" &&
+          !this.disposed &&
           this.collabTabs.get().get(tab.id)?.session === session
         ) {
           this.leaveCollabSession(tab.id);
@@ -12176,6 +12182,16 @@ export class AppState {
             current?.store !== restored?.store
           ) {
             this.collabRejoinPending.delete(key);
+          } else {
+            // Adoption clears this when the rejoin succeeds.
+            this.reportProblems(record.documentId, [
+              diag(
+                "warning",
+                "collab",
+                "collab.rejoin.pending",
+                t("collab.rejoinPending"),
+              ),
+            ]);
           }
         } finally {
           this.collabPending.delete(flight);
@@ -12183,6 +12199,32 @@ export class AppState {
       }),
     );
     this.persistCollabMemberships(); // drops dead records, keeps pending ones
+    this.watchPendingRejoins();
+  }
+
+  /**
+   * A rejoin that failed because its machine was unreachable (an engine
+   * restart during a reload) retries when that machine's connection comes
+   * back, instead of leaving the tab local until the next reload.
+   */
+  private watchPendingRejoins(): void {
+    this.stopRejoinWatch?.();
+    this.stopRejoinWatch = undefined;
+    if (this.disposed || this.collabRejoinPending.size === 0) return;
+    const machines = new Set(
+      [...this.collabRejoinPending.values()].map((record) => record.baseUrl),
+    );
+    const stops = this.backends
+      .get()
+      .filter((backend) => machines.has(backend.baseUrl))
+      .map((backend) =>
+        backend.connection.status.subscribe((status) => {
+          if (status === "connected") void this.rejoinCollabSessions();
+        }),
+      );
+    this.stopRejoinWatch = () => {
+      for (const stop of stops) stop();
+    };
   }
 
   private dropTabTarget(tabId: string): void {

@@ -18,8 +18,10 @@ Share, Join, and reload rejoin keep the existing local tab available until
 the session snapshot and its ordered catch-up operations are ready. A failed,
 closed, or stale attempt closes only its unadopted transport, preserves the
 local tab and history, and reports the failure through the existing action
-status. Reload keeps its membership record after a transient failure so it can
-retry. A changed tab, backend, session, or closure during the attempt rejects
+status. Unloading the page keeps the membership, so a reload rejoins it. When
+the machine cannot be reached during the reload, the tab shows a Problem saying
+it is waiting to rejoin, and it rejoins when that machine's connection comes
+back; edits made meanwhile are replaced by the shared version. A changed tab, backend, session, or closure during the attempt rejects
 that stale result; changing only the editor view does not.
 
 Successful adoption targets the session backend. Operations newer than the HTTP
