@@ -284,7 +284,7 @@ test('unknown stored COMBO option reports and clears when a listed option is pic
 })
 
 test('invalid stored mount reports the grammar violation and clears through the picker', async ({ page }) => {
-  await page.route('**/api/mounts*', (route) => void route.fulfill({ json: { mounts: [
+  await page.route('**/api/mounts*', (route) => void route.fulfill({ json: { mountChangesAllowed: false, mounts: [
     { id: 'comfy-output', path: '/srv/out', mode: 'readwrite', source: 'derived', state: 'ready' },
   ] } }))
   await page.reload()

@@ -13,7 +13,7 @@ test('mobile dock contents fit their sheets without changing desktop size prefer
     revision: 'test', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
   } }))
   await page.route('/api/mounts', (route) => route.fulfill({ json: {
-    mounts: [{ id: 'models', path: '/models', mode: 'read', state: 'ready' }],
+    mountChangesAllowed: false, mounts: [{ id: 'models', path: '/models', mode: 'read', state: 'ready' }],
   } }))
   await page.route('/api/mounts/models/entries*', (route) => route.fulfill({ json: {
     entries: ['a', 'b', 'c'].map((digest, index) => ({

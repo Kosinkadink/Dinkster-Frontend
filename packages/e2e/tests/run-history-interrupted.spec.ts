@@ -128,7 +128,7 @@ async function installFixture(page: Page, records: readonly unknown[] = [stamped
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: nativeTable }))
   await page.route('/api/diagnostics*', (route) => route.fulfill({ json: { diagnostics: [] } }))
-  await page.route('/api/mounts*', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('/api/mounts*', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('/api/library*', (route) => route.fulfill({ json: { records: [] } }))
   await page.route('/api/templates*', (route) => route.fulfill({ json: { templates: [] } }))
   // Durable history list: path is exactly /api/history (query carries scope).

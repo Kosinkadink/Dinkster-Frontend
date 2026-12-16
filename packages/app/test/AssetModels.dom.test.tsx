@@ -46,7 +46,7 @@ describe('Models in the Assets panel', () => {
     const connection = new DinksterConnection({ id: asConnectionId('reading'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const path = new URL(String(input), 'http://example.test').pathname
       if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
-      if (path === '/api/mounts') return Response.json({ mountChangesAllowed: true, mounts: ['checkpoints', 'loras', 'archive'].map((id) => ({
+      if (path === '/api/mounts') return Response.json({ mountChangesAllowed: false, mounts: ['checkpoints', 'loras', 'archive'].map((id) => ({
         id, mode: 'read', state: ready ? 'ready' : 'scanning', kind: 'model/checkpoint',
         ...(!ready ? { scanProgress: {
           filesDone: id === 'checkpoints' ? 2 : id === 'loras' ? 1 : 0, filesTotal: id === 'checkpoints' ? 7 : id === 'loras' ? 4 : 0,
@@ -100,7 +100,7 @@ describe('Models in the Assets panel', () => {
     const connection = new DinksterConnection({ id: asConnectionId('none'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const path = new URL(String(input), 'http://example.test').pathname
       if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations: [] }, locations: [], revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
-      if (path === '/api/mounts') return Response.json({ mountChangesAllowed: true, mounts: [] })
+      if (path === '/api/mounts') return Response.json({ mountChangesAllowed: false, mounts: [] })
       throw new Error(`Unexpected route ${path}`)
     } })
     const added: unknown[] = []
@@ -125,7 +125,7 @@ describe('Models in the Assets panel', () => {
       const path = new URL(String(input), 'http://example.test').pathname
       if (path === '/api/models/settings' && settingsDenied) return new Response('Private access diagnostic', { status: 403 })
       if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
-      if (path === '/api/mounts') return Response.json({ mountChangesAllowed: true, mounts: locations.map((location) => ({ id: location.id, mode: 'read', state: 'ready', kind: 'model/checkpoint' })) })
+      if (path === '/api/mounts') return Response.json({ mountChangesAllowed: false, mounts: locations.map((location) => ({ id: location.id, mode: 'read', state: 'ready', kind: 'model/checkpoint' })) })
       if (path.includes('/archive/') && archiveUnavailable) return new Response('Private folder diagnostic', { status: 503 })
       if (path === '/api/mounts/entries') {
         if (archiveUnavailable) return new Response('Private folder diagnostic', { status: 503 })
@@ -253,7 +253,7 @@ describe('Models in the Assets panel', () => {
       }
       const locations = [{ id: principal, path: `/${principal}`, mode: 'read', visibility: 'default-on', mounts: [principal], enabled: true, active: true }]
       if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: principal, project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
-      if (path === '/api/mounts') return Response.json({ mountChangesAllowed: true, mounts: [{ id: principal, mode: 'read', state: 'ready', kind: 'model/checkpoint' }] })
+      if (path === '/api/mounts') return Response.json({ mountChangesAllowed: false, mounts: [{ id: principal, mode: 'read', state: 'ready', kind: 'model/checkpoint' }] })
       if (path.endsWith('/entries')) return Response.json({ entries: [{ name: `${principal}.safetensors`, virtualPath: `folder/${principal}.safetensors`, digest: `blake3:${'a'.repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' }] })
       return Response.json({})
     })
@@ -313,7 +313,7 @@ describe('Models in the Assets panel', () => {
             settings.set(id, state)
             return Response.json(state)
           }
-          if (path === '/api/mounts') return Response.json({ mountChangesAllowed: true, mounts: [{ id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' }] })
+          if (path === '/api/mounts') return Response.json({ mountChangesAllowed: false, mounts: [{ id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' }] })
           if (path.endsWith('/entries')) return Response.json({ entries: ['first', 'second'].map((name, index) => ({ name: `${id}-${name}.safetensors`, virtualPath: `${id}-${name}.safetensors`, digest: `blake3:${(index ? 'b' : 'a').repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' })) })
           throw new Error(`Unexpected route ${path}`)
         },
@@ -360,7 +360,7 @@ describe('Models in the Assets panel', () => {
             const locations = [{ id: 'models', path: `/${id}`, mode: 'read', visibility: 'default-on', mounts: ['models'], enabled: true, active: true }]
             return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: id, project: id, changesAllowed: true, restartRequired: false, pendingRemovals: [] })
           }
-          if (path === '/api/mounts') return Response.json({ mountChangesAllowed: true, mounts: [{ id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' }] })
+          if (path === '/api/mounts') return Response.json({ mountChangesAllowed: false, mounts: [{ id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' }] })
           if (path.endsWith('/entries')) return delayed ? pending : Response.json({ entries: [{ name: `${id}.safetensors`, virtualPath: `${id}.safetensors`, digest: `blake3:${'a'.repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' }] })
           throw new Error(`Unexpected route ${path}`)
         },
@@ -412,7 +412,7 @@ describe('Models in the Assets panel', () => {
         return Response.json(state())
       }
       if (url.pathname === '/api/models/settings') return Response.json(state())
-      if (url.pathname === '/api/mounts') return Response.json({ mountChangesAllowed: true, mounts: locations.map((location) => ({ id: location.id, mode: 'read', state: location.id === 'archive' ? 'scanning' : 'ready', kind: 'model/checkpoint' })) })
+      if (url.pathname === '/api/mounts') return Response.json({ mountChangesAllowed: false, mounts: locations.map((location) => ({ id: location.id, mode: 'read', state: location.id === 'archive' ? 'scanning' : 'ready', kind: 'model/checkpoint' })) })
       if (url.pathname === '/api/mounts/entries') {
         const entries = hidden ? [] : [
           { name: 'alpha.safetensors', virtualPath: 'mounts/studio/alpha.safetensors', digest, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
@@ -483,7 +483,7 @@ describe('Models in the Assets panel', () => {
     const connection = new DinksterConnection({ id: asConnectionId('copy'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const path = new URL(String(input), 'http://example.test').pathname
       if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
-      if (path === '/api/mounts') return Response.json({ mountChangesAllowed: true, mounts: [{ id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' }] })
+      if (path === '/api/mounts') return Response.json({ mountChangesAllowed: false, mounts: [{ id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' }] })
       if (path.endsWith('/entries')) return Response.json({ entries: [
         { name: 'solo.safetensors', virtualPath: 'sdxl/solo.safetensors', digest: `blake3:${'a'.repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
         { name: 'pair.safetensors', virtualPath: 'fp16/pair.safetensors', digest: `blake3:${'b'.repeat(64)}`, size: 2048, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
@@ -518,7 +518,7 @@ describe('Models in the Assets panel', () => {
     const connection = new DinksterConnection({ id: asConnectionId('progressive-models'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const path = new URL(String(input), 'http://example.test').pathname
       if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
-      if (path === '/api/mounts') return Response.json({ mountChangesAllowed: true, mounts: [
+      if (path === '/api/mounts') return Response.json({ mountChangesAllowed: false, mounts: [
         { id: 'm-fast', mode: 'read', state: 'ready', kind: 'model/checkpoint' },
         { id: 'm-slow', mode: 'read', state: 'ready', kind: 'model/checkpoint' },
       ] })
@@ -568,7 +568,7 @@ describe('Models in the Assets panel', () => {
     const connection = new DinksterConnection({ id: asConnectionId('combined-paginated-models'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const url = new URL(String(input), 'http://example.test')
       if (url.pathname === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
-      if (url.pathname === '/api/mounts') return Response.json({ mountChangesAllowed: true, mounts: [
+      if (url.pathname === '/api/mounts') return Response.json({ mountChangesAllowed: false, mounts: [
         { id: 'm-fast', mode: 'read', state: 'ready', kind: 'model/checkpoint' },
         { id: 'm-slow', mode: 'read', state: 'ready', kind: 'model/checkpoint' },
       ] })

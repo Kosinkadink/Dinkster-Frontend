@@ -65,7 +65,7 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
     dinkster: { version: 'assets-menu-e2e', schemaWire: 2 },
     nodes: {},
   } }))
-  await page.route('**/api/mounts', (route) => void route.fulfill({ json: { mounts: [
+  await page.route('**/api/mounts', (route) => void route.fulfill({ json: { mountChangesAllowed: false, mounts: [
     { id: 'alpha', name: 'Alpha', mode: 'read', state: 'ready' },
     { id: 'beta', name: 'Beta', mode: 'read', state: 'ready' },
   ] } }))
