@@ -1033,7 +1033,7 @@ export function App(props: {
   const searchOpen = useSignal(app.searchOpen);
   const nodeInstallRequest = useSignal(app.nodeInstallRequest);
   const catalogSetupRequested = useSignal(app.nodeCatalogSetupRequested);
-  const projectNeedsReview = useSignal(app.projectNeedsReview);
+  const projectNeedsReview = useSignal(app.projectNeeds.projectNeedsReview);
   createEffect(() => {
     const review = projectNeedsReview();
     if (

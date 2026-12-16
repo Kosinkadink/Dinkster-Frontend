@@ -992,8 +992,8 @@ describe("AppState multi-window workspace", () => {
       },
       "Film",
     );
-    await app.checkProjectNeeds(backend);
-    const review = app.projectNeedsReview.get()!;
+    await app.projectNeeds.checkProjectNeeds(backend);
+    const review = app.projectNeeds.projectNeedsReview.get()!;
     expect(review.enable).toEqual(["film-tools"]);
     const factories = authorityFactories();
     await app.enableWorkspaceAuthority(factories.document, factories.workspace);
@@ -1005,9 +1005,9 @@ describe("AppState multi-window workspace", () => {
       },
     );
     vi.spyOn(app, "refreshBackendSchemas").mockResolvedValue();
-    await app.enableReviewedProjectPacks(review);
+    await app.projectNeeds.enableReviewedProjectPacks(review);
     expect(enabled).toEqual(["film-tools"]);
-    expect(app.projectNeedsReview.get()).toBeUndefined();
+    expect(app.projectNeeds.projectNeedsReview.get()).toBeUndefined();
   });
 
   it("confirms ownership on the current target after authority promotion opens", async () => {
