@@ -444,7 +444,7 @@ interface DinksterTestBridge {
       changed: { subscribe(listener: () => void): () => void };
     };
     commands: {
-      get(id: string): { id: string; run(): void | Promise<void> } | undefined;
+      get(id: string): { id: string; run(): void | Promise<void>; enabled?: () => boolean } | undefined;
       register(command: {
         id: string;
         label: string;
