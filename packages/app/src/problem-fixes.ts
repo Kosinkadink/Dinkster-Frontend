@@ -1,10 +1,9 @@
 import {
   asNodeId,
   canonicalJson,
-  companionSourcesOf,
+  occurrenceWalker,
   createSignal,
   diag,
-  documentResolver,
   isJoinReplacementRule,
   isOutsideStep,
   joinedNodeRemovalInvocation,
@@ -334,14 +333,13 @@ export class ProblemFixes {
     instancePath: readonly string[],
   ): CompanionSourceMap {
     if (typeof Worker === "undefined") {
-      const registry = this.app.registryForTab(tab);
-      return companionSourcesOf(
-        tab.store.doc.graphs[graphId]!,
-        undefined,
-        undefined,
-        documentResolver(tab.store.doc, (type) => registry?.resolve(type)),
-        { document: tab.store.doc, instancePath },
-      );
+      const resolve = this.app.registryForTab(tab)?.resolve;
+      return resolve === undefined
+        ? new Map()
+        : occurrenceWalker(tab.store.doc, resolve).sourcesOf({
+            graphId,
+            instancePath,
+          });
     }
     return (
       this.backgroundScan(tab).companions.get(

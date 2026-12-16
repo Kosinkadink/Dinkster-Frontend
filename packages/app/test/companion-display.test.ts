@@ -16,14 +16,16 @@ import {
   asLinkId,
   asNodeId,
   asPortId,
+  occurrenceWalker,
   type CompileArtifact,
   type GraphDef,
+  type Json,
   type NodeSchema,
   type NodeProgress,
   type WorkflowDocument,
 } from '@dinkster/core'
-import { deriveCompanions, liveExactnessFor } from '../src/companion-display.js'
-import { displayCompanionSources } from '../src/display-companion-sources.js'
+import { deriveCompanions as deriveFromSources, liveExactnessFor } from '../src/companion-display.js'
+import { displayCompanionSources, type DisplayCompanionSnapshot } from '../src/display-companion-sources.js'
 
 const port = (node: string, portId: string) => ({ node: asNodeId(node), port: asPortId(portId) })
 const tap = (node: string, inputId: string) => ({ node: asNodeId(node), tap: asPortId(inputId) })
@@ -43,6 +45,20 @@ function graph(partial: Omit<Partial<GraphDef>, 'id'> & { id: string }): GraphDe
     id: asGraphDefId(partial.id),
   }
 }
+
+/** One graph as the whole workflow. */
+const docOf = (def: GraphDef): WorkflowDocument => ({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'companions',
+  root: def.id, graphs: { [def.id]: def }, view: { graphs: {} } }) as unknown as WorkflowDocument
+
+/** The display of one graph's root occurrence, from its walker sources unless a snapshot is given. */
+const deriveCompanions = ({ def, sourceSnapshot, tapValueOf, resolveSchema, ...rest }: Omit<Parameters<typeof deriveFromSources>[0], 'sourceSnapshot' | 'instancePath'> & {
+  readonly def: GraphDef | undefined
+  readonly sourceSnapshot?: DisplayCompanionSnapshot
+  readonly tapValueOf?: (nodeId: string, inputId: string) => Json | undefined
+  readonly resolveSchema?: (type: string) => NodeSchema | undefined
+}) => deriveFromSources({ ...rest, instancePath: [], sourceSnapshot: sourceSnapshot ?? { pending: false,
+  sources: def === undefined ? new Map() : occurrenceWalker(docOf(def), resolveSchema ?? (() => undefined))
+    .sourcesOf({ graphId: def.id, instancePath: [] }, tapValueOf === undefined ? undefined : (_place, nodeId, inputId) => tapValueOf(nodeId, inputId)) } })
 
 /** producer.out -> consumer.steps runtime chain. */
 const producerGraph = graph({
@@ -78,7 +94,7 @@ describe('deriveCompanions: literals', () => {
       consumer: node('consumer'),
     }, links: { count: link('count', port('source', 'count'), port('consumer', 'steps')) } })
     const display = (frames: number | undefined) => {
-      const result = displayCompanionSources({ document: undefined, def, instancePath: undefined,
+      const result = displayCompanionSources({ document: docOf(def), def, instancePath: undefined,
         schemas: new Map([[schema.type, schema]]), automaticValues: undefined, mirrorPreviews: true },
       (query) => query.method === 'file' && query.args[0] === digest && frames !== undefined ? { frames } : undefined)
       return deriveCompanions({ def, frozen: false, sourceSnapshot: { ...result, pending: false },
@@ -248,6 +264,8 @@ describe('deriveCompanions: producers', () => {
       kind: 'producer',
       node: 'producer',
       output: 'out',
+      graphId: 'root',
+      instancePath: [],
     })
   })
 

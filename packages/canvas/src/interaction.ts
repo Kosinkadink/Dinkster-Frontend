@@ -6270,11 +6270,11 @@ export class InteractionController {
               const { from, to } = link
               if (link.boundary && (from.kind === 'port' || from.kind === 'widgetTap')) {
                 const itemId = to.kind === 'boundary' ? to.item : to.kind === 'port' ? to.port : undefined
-                const source = scene.nodes.find((node) => node.id === from.node)?.source
+                const bound = sceneNodeTarget(scene, scene.nodes.find((node) => node.id === from.node) ?? { id: from.node })
                 if (itemId !== undefined) return {
                   command: 'boundary.unbind',
                   params: { graphId: link.source?.graphId ?? graphId, side: 'outputs', itemId,
-                    node: source?.nodeId ?? from.node,
+                    node: bound.nodeId,
                     ...(from.kind === 'widgetTap' ? { tap: from.input } : { port: from.port }),
                     keepItem: true,
                   },

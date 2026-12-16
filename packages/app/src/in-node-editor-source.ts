@@ -1,7 +1,6 @@
 import {
   asNodeId,
   asPortId,
-  defaultValuesOf,
   occurrencesForView,
   occurrenceWalker,
   type CompanionSource,
@@ -111,16 +110,7 @@ export function editorInputSource(
   | undefined {
   const resolve = app.registryForTab(tab)?.resolve;
   if (resolve === undefined) return undefined;
-  const document = tab.store.doc;
-  const source = occurrenceWalker(document, resolve, {
-    tapValue: (place, nodeId, inputId) => {
-      const node = document.graphs[place.graphId]?.nodes[nodeId];
-      const schema = node === undefined ? undefined : resolve(node.type);
-      return schema === undefined
-        ? undefined
-        : (defaultValuesOf(schema) as Readonly<Record<string, Json>>)[inputId];
-    },
-  }).sourceOf({
+  const source = occurrenceWalker(tab.store.doc, resolve).sourceOf({
     ...at,
     endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) },
   });

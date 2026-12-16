@@ -5,7 +5,7 @@ import type { ExecutionState } from '@dinkster/client'
 import { ExecutionStore } from '@dinkster/client'
 import { DinksterNormalizer, asPromptId } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
-import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
+import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays as deriveOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { lastRunListCounts } from '../src/companion-display.js'
 import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from '../src/workflow-thread.js'
 import { WorkflowThreadServer, type WorkflowThreadInboundMessage } from '../src/workflow-thread-server.js'
@@ -57,6 +57,12 @@ const noLoader: PreviewLoader = {
 
 const previewRegistry = createWidgetRegistry()
 registerCoreWidgets(widgetRegistrationDoors(previewRegistry))
+
+/** A graph given without its workflow is the whole workflow. */
+const deriveSceneOverlays = (args: Omit<Parameters<typeof deriveOverlays>[0], 'doc'> & { readonly doc: WorkflowDocument | undefined }) =>
+  deriveOverlays({ ...args, doc: args.doc ?? ({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'overlays', root: args.def?.id ?? args.graphId,
+    graphs: { [args.def?.id ?? args.graphId]: args.def ?? { id: args.graphId, name: 'g', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 0 } },
+    view: { graphs: {} } } as unknown as WorkflowDocument) })
 
 const base = {
   scene: scene([]),

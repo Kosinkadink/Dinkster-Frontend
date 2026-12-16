@@ -6,7 +6,7 @@
  * file owns "given those flags, the right pixels get the right color".
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, companionSourcesOf, compile, coreCommandRegistry, DocumentStore, documentResolver, loadDocument, occurrenceDynamicView, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, coreCommandRegistry, DocumentStore, documentResolver, loadDocument, occurrenceDynamicView, occurrenceWalker, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
 import { buildScene, frameBoundaryGrowthCommands, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET, REROUTE_SOCKET_RADIUS, type Scene, type SceneNode } from '../src/scene.js'
 import { paintToolboxIcon } from '../src/icons.js'
 import { createRegistryPainter } from '../src/registry-painter.js'
@@ -5485,7 +5485,7 @@ describe('boundary pseudo-node paint on the live renderer', () => {
         occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true },
         occurrenceView: occurrenceDynamicView(local, localResolve, ['first']),
       }))
-      const companions = companionSourcesOf(local.graphs.detail!, undefined, undefined, localResolve, { document: local, instancePath: ['first'] })
+      const companions = occurrenceWalker(local, localResolve).sourcesOf({ graphId: 'detail', instancePath: ['first'] })
       renderer.setCompanions(Object.fromEntries([...companions].map(([node, ports]) => [node, Object.fromEntries([...ports]
         .flatMap(([port, source]) => source.kind === 'literal' ? [[port, { value: source.value }]] : []))])))
       expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('sample', `items.${key}.amount`)?.value)).toEqual([5, 10])
@@ -5498,7 +5498,7 @@ describe('boundary pseudo-node paint on the live renderer', () => {
         occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true },
         occurrenceView: occurrenceDynamicView(reversed, reversedResolve, ['first']),
       }))
-      const reversedCompanions = companionSourcesOf(reversed.graphs.detail!, undefined, undefined, reversedResolve, { document: reversed, instancePath: ['first'] })
+      const reversedCompanions = occurrenceWalker(reversed, reversedResolve).sourcesOf({ graphId: 'detail', instancePath: ['first'] })
       renderer.setCompanions(Object.fromEntries([...reversedCompanions].map(([node, ports]) => [node, Object.fromEntries([...ports]
         .flatMap(([port, source]) => source.kind === 'literal' ? [[port, { value: source.value }]] : []))])))
       expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('sample', `items.${key}.amount`)?.value)).toEqual([42, 10])

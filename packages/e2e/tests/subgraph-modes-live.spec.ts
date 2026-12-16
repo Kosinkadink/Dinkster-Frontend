@@ -77,8 +77,10 @@ const previews = (page: Page) => page.evaluate(() => {
     const preview = shown[node.id]
     // A Crop is named by the use it is drawn in; one drawn on its own is in its tab.
     const name = node.node.type === 'dinkster.image.crop' ? `crop in ${node.source?.instancePath.join('/') ?? 'tab'}` : node.id
-    return preview === undefined || !['dinkster.image.crop', 'dinkster.utilities.preview'].includes(node.node.type) ? []
-      : [[name, `${preview.state} ${preview.width}x${preview.height}`]]
+    // A collapsed subgraph node shows the picture its body will make.
+    const shows = ['dinkster.image.crop', 'dinkster.utilities.preview'].includes(node.node.type) ||
+      node.node.type === '#outer' && node.frame === undefined
+    return preview === undefined || !shows ? [] : [[name, `${preview.state} ${preview.width}x${preview.height}`]]
   }))
 })
 
@@ -114,5 +116,5 @@ test('a Crop two subgraphs deep shows the same picture and editor open in place,
   await expect(editors.filter({ hasText: 'keeps 120 x 180' })).toHaveCount(1)
 
   await openCrops(page, 'collapsed', video)
-  await expect.poll(() => previews(page)).toEqual({ showA: still, showB: moving })
+  await expect.poll(() => previews(page)).toEqual({ useA: still, useB: moving, showA: still, showB: moving })
 })

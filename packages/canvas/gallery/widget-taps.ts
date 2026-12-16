@@ -1,7 +1,7 @@
 import {
-  companionSourcesOf,
   defaultValuesOf,
   loadDocument,
+  occurrenceWalker,
   type InputSpec,
   type Json,
   type LinkEndpoint,
@@ -525,12 +525,10 @@ export function widgetTapGallery(
     seedControllerEnabled: true,
   })
   const companions: Record<string, Record<string, { value: Json }>> = {}
-  for (const [node, ports] of companionSourcesOf(
-    document.graphs['gallery']!,
-    undefined,
-    undefined,
-    resolve,
-  ))
+  for (const [node, ports] of occurrenceWalker(document, resolve).sourcesOf({
+    graphId: 'gallery',
+    instancePath: [],
+  }))
     for (const [input, source] of ports)
       if (source.kind === 'literal')
         (companions[node] ??= {})[input] = { value: source.value }

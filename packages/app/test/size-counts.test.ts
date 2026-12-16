@@ -320,7 +320,7 @@ describe('whether the problems of nodes that cannot run stand after an edit', ()
     const all = new Map([...schemas, [unavailable, { ...schemas.get(valued.type)!, type: unavailable, unavailableReason: 'No engine here serves this node.' }]])
     const input = (now: WorkflowDocument): ComparisonCompileInput => ({ document: now, schemas: all, virtualSchemas: new Map(), typeDisplayNames: undefined, typeAcceptance,
       revision: 1, connection: asConnectionId('test'), schemaHash: 'test', locale: 'en-US', graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'],
-      heldFacts: false, graphStack: [now.root], path: [] })
+      heldFacts: false })
     const withNode = (node: typeof valued): WorkflowDocument => {
       const graph = document.graphs[document.root]!
       return { ...document, graphs: { ...document.graphs, [graph.id]: { ...graph, nodes: { ...graph.nodes, [node.id]: node } } } }
@@ -360,7 +360,7 @@ describe('the live compile after an edit', () => {
       // The worker is sent again only what is a different object, so everything but the document stays the same object.
       const connection = asConnectionId('test')
       const plain = { schemas, virtualSchemas: new Map(), typeDisplayNames: undefined, typeAcceptance, connection, schemaHash: 'test',
-        locale: 'en-US', graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'], heldFacts: lastRun, graphStack: [document.root], path: [], signature: 'test' }
+        locale: 'en-US', graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'], heldFacts: lastRun, signature: 'test' }
       const ran = lastRun ? comparisonCompile({ ...plain, document: store.doc, revision: 0 }) : undefined
       if (ran !== undefined && !ran.ok) throw new Error('The workflow of the last run does not compile')
       const fixed = ran === undefined ? plain
@@ -583,8 +583,6 @@ function createInProcessWorkflowPool() {
       locale: 'en-US',
       graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'],
       heldFacts: false,
-      graphStack: [document.root],
-      path: [],
     }
     const pDisplayed = displayedScenes.snapshot(
       'displayed',

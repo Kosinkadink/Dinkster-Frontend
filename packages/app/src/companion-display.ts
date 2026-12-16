@@ -1,6 +1,6 @@
 /**
  * Companion display derivation: turns the document's companion SOURCES
- * (link/net-driven widget inputs, from core's companionSourcesOf) into the
+ * (link/net-driven widget inputs, from core's occurrence walker) into the
  * renderer's display map by resolving producer sources against the tab's
  * BOUND execution's inline output summaries.
  *
@@ -37,13 +37,10 @@ import type { DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { sameExecutionDocument } from './workflow-view-worker.js'
 import {
   combineListCountFacts,
-  companionSourcesOf,
   compile,
   parseListTypeId,
   upstreamRecipesEqual,
   type CompileInput,
-  type CompanionTapValueResolver,
-  type CompanionOccurrence,
   type CompanionSourceMap,
   type CompileArtifact,
   type CompileResult,
@@ -174,13 +171,10 @@ export function recordedProducerDisplay(
 }
 
 export function deriveCompanions(args: RecordedProducerDisplayArgs & {
-  readonly def: GraphDef | undefined
-  readonly sourceSnapshot?: DisplayCompanionSnapshot | undefined
-  readonly occurrence?: CompanionOccurrence | undefined
-  /** Effective schema default for an unstored widget-tap source. */
-  readonly tapValueOf?: CompanionTapValueResolver | undefined
-  /** Node schemas carrying exact primitive output-to-input identity declarations. */
-  readonly resolveSchema?: ((nodeType: string) => NodeSchema | undefined) | undefined
+  /** The walker's sources for the shown occurrence, from displayCompanionSources. */
+  readonly sourceSnapshot: DisplayCompanionSnapshot
+  /** The shown occurrence; a producer of another one has no estimate here. */
+  readonly instancePath: readonly string[] | undefined
   /**
    * Mirror-computed output estimates (deriveMirrorEstimates). A producer
    * value that is not proven current displays its estimate instead: the
@@ -190,9 +184,7 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
    */
   readonly estimates?: MirrorEstimateMap | undefined
 }): CompanionDerivation {
-  const sources = args.sourceSnapshot?.sources ?? (args.def
-    ? companionSourcesOf(args.def, undefined, args.tapValueOf, args.resolveSchema, args.occurrence)
-    : new Map())
+  const sources = args.sourceSnapshot.sources
   const companions: Record<string, Record<string, CompanionDisplay>> = {}
   for (const [nodeId, ports] of sources) {
     for (const [portId, source] of ports) {
@@ -200,7 +192,7 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
       if (source.kind === 'literal') {
         display = { value: source.value }
       } else {
-        const estimate = args.frozen || (source.instancePath !== undefined && JSON.stringify(source.instancePath) !== JSON.stringify(args.occurrence?.instancePath))
+        const estimate = args.frozen || (source.instancePath !== undefined && JSON.stringify(source.instancePath) !== JSON.stringify(args.instancePath ?? []))
           ? undefined
           : args.estimates?.get(source.node)?.outputs[source.output]
         display = recordedProducerDisplay(args, source.node, source.output, false, source.instancePath)
@@ -213,7 +205,7 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
           display = { value: estimate, state: 'estimate' }
         }
       }
-      if (display) (companions[nodeId] ??= {})[portId] = args.sourceSnapshot?.pending
+      if (display) (companions[nodeId] ??= {})[portId] = args.sourceSnapshot.pending
         ? { value: display.value, stale: true }
         : display
     }

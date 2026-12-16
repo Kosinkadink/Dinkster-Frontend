@@ -24,7 +24,9 @@ import {
   canonicalTypeIdOf,
   cardinalityOf,
   combineListCountFacts,
-  companionSourcesOf,
+  occurrenceWalker,
+  type CompanionSourceMap,
+  type OccurrencePlace,
   constructRowOf,
   DINKSTER_REGION_PSEUDO_NODE,
   defaultBoundaryLabels,
@@ -161,6 +163,18 @@ const frameSceneInputs = new WeakMap<NonNullable<SceneNode['frame']>, () => Buil
 const replacementTypesByInterface = new WeakMap<ElaboratedInterface, (port: string, replaceBinding: boolean) => TypeExpr | undefined>()
 
 export const scopedSceneId = (frameId: string, kind: string, id: string): string => JSON.stringify(['frame', frameId, kind, id])
+
+/** The frame, item kind and body id a scoped scene id names; undefined for an id that is not scoped. */
+export function parseScopedSceneId(sceneId: string): { readonly frameId: string; readonly kind: string; readonly id: string } | undefined {
+  if (!sceneId.startsWith('["frame",')) return undefined
+  const parts: unknown = JSON.parse(sceneId)
+  return Array.isArray(parts) && parts.length === 4 && parts[0] === 'frame' && parts.slice(1).every((part) => typeof part === 'string')
+    ? { frameId: parts[1] as string, kind: parts[2] as string, id: parts[3] as string } : undefined
+}
+
+/** The occurrence a scene draws: its owner's body, or its graph seen directly. */
+export const scenePlace = (input: Pick<BuildSceneInput, 'graphId' | 'occurrence'>): OccurrencePlace => ({ graphId: input.graphId,
+  instancePath: input.occurrence === undefined ? [] : [...input.occurrence.owner.instancePath, input.occurrence.owner.node] })
 
 /** Reattach host capabilities to frame geometry received from a worker. */
 export function retainFrameSceneInput(scene: Scene, input: () => BuildSceneInput): void {
@@ -881,9 +895,9 @@ export interface BuildSceneInput {
   readonly solvers?: { readonly types: ReturnType<typeof occurrenceTypeSolver>; readonly projection: ReturnType<typeof occurrenceTypeSolver> }
   readonly listCountFallback?: OccurrenceSolveOptions['fallbackCounts']
   readonly listCountChoices?: import('@dinkster/core').ListCountChoices
-  readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
+  readonly inputFacts?: (place: OccurrencePlace, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
   /** Whether the facts `inputFacts` gave in the last picture still stand without asking or comparing. */
-  readonly inputFactsStand?: ((graphId: string, nodeId: string, path: string, answer: unknown) => boolean) | undefined
+  readonly inputFactsStand?: ((place: OccurrencePlace, nodeId: string, path: string, answer: unknown) => boolean) | undefined
   /** Ephemeral measured result boxes, by visible node and elaborated button id. */
   readonly buttonNoticeHeights?: Readonly<Record<string, Readonly<Record<string, number>>>>
   /** Graph definition to render (the root, or a subgraph being edited). */
@@ -1073,7 +1087,7 @@ const heldAnswer = (live: SceneLive, nodeId: string, name: KeptRead['name'], arg
     case 'lookup': return (live.input.lookupAnswers as ((...all: unknown[]) => unknown) | undefined)?.(...args)
     case 'file': return (live.input.fileFacts as ((...all: unknown[]) => unknown) | undefined)?.(...args)
     // Worked out by the caller from the document and the files it knows, so the facts themselves are compared.
-    case 'inputFacts': return live.input.inputFacts?.(live.input.graphId, nodeId, args[0] as string)
+    case 'inputFacts': return live.input.inputFacts?.(scenePlace(live.input), nodeId, args[0] as string)
     case 'problem': return (live.input.storedValueProblem as ((...all: unknown[]) => unknown) | undefined)?.(...args)
     case 'listCount': return live.solved.listCountOf(asNodeId(nodeId), 'input', args[0] as string)
     case 'cardinality': return live.solved.incomingCardinalityOf(asNodeId(nodeId), args[0] as string)
@@ -1081,7 +1095,7 @@ const heldAnswer = (live: SceneLive, nodeId: string, name: KeptRead['name'], arg
       const type = live.solved.portTypeOf(asNodeId(nodeId), 'input', args[0] as string)
       return type === undefined ? undefined : canonicalTypeIdOf(type)
     }
-    case 'upstream': return findUpstreamSetting(live.input.document, live.input.resolve, live.input.graphId, nodeId, args[0] as string, args[1] as UpstreamSetting)
+    case 'upstream': return findUpstreamSetting(live.input.document, live.input.resolve, scenePlace(live.input), nodeId, args[0] as string, args[1] as UpstreamSetting)
   }
 }
 
@@ -2254,7 +2268,7 @@ function buildSceneWithPrimitives(
         structuralEqual(kept.countValues, countValues.get(node.id)) &&
         structuralEqual(kept.presentation, [input.editorControls?.[node.id], input.fieldStatus?.[node.id], input.buttonNoticeHeights?.[node.id]]) &&
         kept.asked.reads.every((read) => (settled && WIRED_READS.has(read.name)) ||
-          (read.name === 'inputFacts' && input.inputFactsStand?.(input.graphId, node.id, read.args[0] as string, read.answer) === true) ||
+          (read.name === 'inputFacts' && input.inputFactsStand?.(scenePlace(input), node.id, read.args[0] as string, read.answer) === true) ||
           structuralEqual(read.answer, heldAnswer(live, node.id, read.name, read.args))) &&
         (kept.schema === undefined ? kept.missingTitle === input.missingNodeTitles?.get(node.type)
           : settled || structuralEqual(kept.scene.layout.pins, kept.rawPins.map(solvedPin(kept.scene.elaborated, undefined)))) &&
@@ -2573,7 +2587,7 @@ function buildSceneWithPrimitives(
       if (kept === undefined) { dirtyNodes.add(id); continue }
       for (const read of kept.asked.reads) {
         if (WIRED_READS.has(read.name)) continue
-        const stands = read.name === 'inputFacts' && input.inputFactsStand?.(input.graphId, id, read.args[0] as string, read.answer) === true
+        const stands = read.name === 'inputFacts' && input.inputFactsStand?.(scenePlace(input), id, read.args[0] as string, read.answer) === true
           ? true
           : structuralEqual(read.answer, heldAnswer(live, id, read.name, read.args))
         if (!stands) dirtyNodes.add(id)
@@ -3784,18 +3798,15 @@ function buildSceneWithPrimitives(
     // A value the owner receives by a wire outside the subgraph is not
     // edited here; a document literal on that wire is shown instead.
     const wiredFields: Record<string, { value?: Json }> = {}
-    const viewed = input.occurrence === undefined ? undefined
-      : { graphId: def.id, instancePath: [...input.occurrence.owner.instancePath, input.occurrence.owner.node] }
-    const receivingSources = viewed === undefined ? undefined : companionSourcesOf(def, undefined, undefined, input.resolve, {
-      document: input.document, instancePath: viewed.instancePath,
-    })
+    const viewed = scenePlace(input)
+    const walker = occurrenceWalker(input.document, input.resolve)
+    const receivingSources = input.occurrence === undefined ? undefined : walker.sourcesOf(viewed)
     // An owner outside is read in the occurrence that holds this one.
     const drivenOf = (graph: GraphDef) => {
-      const owner = viewed === undefined ? undefined : enclosingOccurrence(input.document, viewed, graph.id)
-      return companionSourcesOf(graph, undefined, undefined, input.resolve,
-        owner?.graphId === graph.id ? { document: input.document, instancePath: owner.instancePath } : undefined)
+      const owner = enclosingOccurrence(input.document, viewed, graph.id)
+      return walker.sourcesOf(owner.graphId === graph.id ? owner : { graphId: graph.id, instancePath: [] })
     }
-    const drivenByGraph = new Map<string, ReturnType<typeof companionSourcesOf>>()
+    const drivenByGraph = new Map<string, CompanionSourceMap>()
     for (const row of [...outsideRows.values()].flat()) {
       const receiving = boundaryItems(def.boundary, 'inputs').flatMap((item) => {
         const binding = item.binds
@@ -4388,8 +4399,8 @@ function projectSubgraphFrames(
     // The host measures drawn nodes by their scene ids; the body knows them by their own.
     const ownIds = <T>(record: Readonly<Record<string, T>>): Readonly<Record<string, T>> =>
       Object.fromEntries(Object.entries(record).flatMap(([key, value]) => {
-        const scoped = key.startsWith('["frame",') ? JSON.parse(key) as unknown[] : undefined
-        return scoped?.[1] === node.id && scoped[2] === 'node' && typeof scoped[3] === 'string' ? [[scoped[3], value]] : []
+        const scoped = parseScopedSceneId(key)
+        return scoped?.frameId === node.id && scoped.kind === 'node' ? [[scoped.id, value]] : []
       }))
     const body = buildSceneWithPrimitives({ ...input, graphId, layoutGeneration: undefined,
       ...(input.editorControls === undefined ? {} : { editorControls: ownIds(input.editorControls) }),

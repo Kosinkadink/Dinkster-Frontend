@@ -12,17 +12,17 @@
  * branch with nothing, so an earlier pass is never reported. Two different
  * samplers equally near find nothing.
  *
- * The walk stays inside one graph definition: a muted or bypassed node, a
- * subgraph node or a subgraph boundary on the way finds nothing, and inside a
- * repeating region the seed is not found. Only document-static values count:
- * a stored value, or the stored value a wire carries from another field.
+ * The walk stays inside one occurrence of one graph: a muted or bypassed
+ * node, a subgraph node or a subgraph boundary on the way finds nothing, and
+ * inside a repeating region the seed is not found. Only document-static
+ * values count: a stored value, or the value a wire carries from another
+ * field. Each use of a subgraph reads its own values.
  */
 
 import { boundaryItems, type GraphDef, type Json, type NodeData, type WorkflowDocument } from './format/document.js'
 import { asNodeId, asPortId } from './ids.js'
 import { subgraphDefIdOf } from './invariants.js'
-import { buildRerouteIndex, traceEndpoint } from './reroute.js'
-import { companionSourceOf } from './companion.js'
+import { occurrenceWalker, type OccurrencePlace } from './companion.js'
 import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, type ElaboratedInput } from './schema/elaborate.js'
 import { isAssetWidgetInput, type NodeSchema, type TypeExpr, type UpstreamSetting } from './schema/model.js'
 import { isCanonicalUnsafeInteger } from './schema/numeric-step.js'
@@ -46,21 +46,23 @@ const isType = (type: TypeExpr, name: string): boolean => type.kind === 'concret
 
 /**
  * The value of `setting` found in the workflow feeding `input` of node
- * `nodeId` in graph definition `graphId`, or undefined when it is not found.
+ * `nodeId` in one occurrence of its graph, or undefined when it is not found.
  */
 export function findUpstreamSetting(
   document: WorkflowDocument,
   resolve: (nodeType: string) => NodeSchema | undefined,
-  graphId: string,
+  place: OccurrencePlace,
   nodeId: string,
   input: string,
   setting: UpstreamSetting,
 ): Json | undefined {
-  const def = document.graphs[graphId]
+  const { graphId } = place
+  const walker = occurrenceWalker(document, resolve)
+  // The nodes with the values and choices they have in this use of the graph.
+  const def = walker.graphOf(place)
   const start = def?.nodes[nodeId]
   if (def === undefined || start === undefined || blocks(start)) return undefined
   if (setting === 'seed' && repeats(document, graphId, new Set())) return undefined
-  const index = buildRerouteIndex(def)
   const connectivity = buildGraphConnectivity(def)
   const views = new Map<string, NodeView | typeof BLOCKED>()
   const viewOf = (id: string): NodeView | typeof BLOCKED => {
@@ -76,17 +78,26 @@ export function findUpstreamSetting(
     views.set(id, view)
     return view
   }
+  // The walk stays inside this graph: a wire through its boundary, or from a
+  // node of another occurrence, ends the branch with nothing.
+  const arriving = (node: string, port: string) => {
+    const traced = walker.arrivingAt({ ...place, nodeId: node, inputId: port })?.trace
+    const inside = traced !== undefined && traced.origin.graphId === graphId
+      && JSON.stringify(traced.origin.instancePath) === JSON.stringify(place.instancePath)
+    return { traced, inside }
+  }
   const producerOf = (node: string, port: string): Producer | undefined | typeof BLOCKED => {
     if (boundaryFed(def, node, port)) return BLOCKED
-    const trace = traceEndpoint(def, { node: asNodeId(node), tap: asPortId(port) }, index)
-    if (trace.kind !== 'output') return undefined
-    return def.nodes[trace.ref.node] === undefined ? BLOCKED : { node: trace.ref.node, port: trace.ref.port }
+    const { traced, inside } = arriving(node, port)
+    if (traced?.source.kind !== 'producer') return undefined
+    return inside && 'output' in traced.origin ? { node: traced.origin.node, port: traced.origin.output } : BLOCKED
   }
-  /** What a field holds before any run: stored, or carried from a stored field by its wire. */
+  /** What a field holds before any run: stored, or carried by its wire from another field. */
   const staticValue = (node: string, port: string): Json | undefined => {
     if (boundaryFed(def, node, port)) return undefined
-    const source = companionSourceOf(def, { node: asNodeId(node), tap: asPortId(port) }, index, undefined, resolve)
-    return source?.kind === 'literal' ? source.value : undefined
+    if (walker.arrivingAt({ ...place, nodeId: node, inputId: port }) === undefined) return def.nodes[node]?.values[port]
+    const { traced, inside } = arriving(node, port)
+    return inside && traced?.source.kind === 'literal' ? traced.source.value : undefined
   }
 
   const sampler = nearestSampler(viewOf, producerOf, nodeId, input)

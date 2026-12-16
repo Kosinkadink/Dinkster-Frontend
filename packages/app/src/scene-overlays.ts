@@ -651,10 +651,14 @@ export function selectedPreviewAssetForNode(
   )
 }
 
-/** First supported output representation satisfied by this node's effective values. */
+/**
+ * The media a preview output will hold before a run, else the first supported
+ * output representation satisfied by this node's effective values. A subgraph
+ * node has no schema of its own and reads only the media its body produces.
+ */
 export function representedPreviewAssetForNode(
   node: Scene['nodes'][number],
-  schema: NodeSchema,
+  schema: NodeSchema | undefined,
   previewRendererFor: WidgetRegistry['previewRendererFor'],
   mediaOutputs?: ReadonlyMap<string, MediaBeforeRun>,
   values: Readonly<Record<string, Json>> = node.node.values,
@@ -670,7 +674,7 @@ export function representedPreviewAssetForNode(
       if (selected !== undefined) return { ...selected, edits: media.edits, outputId: output.address.port }
     }
   }
-  for (const output of outputsOf(schema)) {
+  for (const output of schema === undefined ? [] : outputsOf(schema)) {
     const represents = output.represents
     if (!supportsOutputRepresentation(represents)) continue
     if (represents.applies !== undefined && !Object.entries(represents.applies).every(([comboId, values]) => {
@@ -894,7 +898,7 @@ export function deriveSceneOverlays(args: {
   /** The tab's BOUND execution (frozen pin or lineage latest). */
   readonly exec: ExecutionState | undefined
   readonly graphId: string
-  readonly doc: WorkflowDocument | undefined
+  readonly doc: WorkflowDocument
   readonly def: GraphDef | undefined
   /** Nodes with unstored editor values in this display-only definition. */
   readonly draftNodes?: ReadonlySet<string>
@@ -1152,7 +1156,7 @@ export function deriveSceneOverlays(args: {
     if (args.companionSources !== undefined) return args.companionSources(def, path, defaults, producerValue)
     const types = new Set([
       ...Object.values(def?.nodes ?? {}).map((node) => node.type),
-      ...Object.values(args.doc?.graphs ?? {}).flatMap((graph) => Object.values(graph.nodes).map((node) => node.type)),
+      ...Object.values(args.doc.graphs).flatMap((graph) => Object.values(graph.nodes).map((node) => node.type)),
     ])
     const evaluated = displayCompanionSources({
       document: args.doc, def, instancePath: path,
@@ -1164,9 +1168,16 @@ export function deriveSceneOverlays(args: {
         new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
           ? [[row.valueKey, row.automatic.value] as const] : [])),
       ])) : undefined,
-      mirrorPreviews: args.mirrorPreviews === true,
-    })
-    return { pending: false, sources: evaluated.sources, ...(evaluated.media === undefined ? {} : { media: evaluated.media }) }
+      mirrorPreviews: args.mirrorPreviews === true && !args.frozen,
+      hasExecution: producerValue !== undefined,
+    }, ({ method, args: callArgs }) => method === 'producer'
+      ? producerValue?.(...(callArgs as [string, string, (readonly string[])?]))
+      : undefined)
+    return {
+      pending: false, sources: evaluated.sources,
+      ...(evaluated.estimates === undefined ? {} : { estimates: evaluated.estimates }),
+      ...(evaluated.media === undefined ? {} : { media: evaluated.media }),
+    }
   }
 
   // Companion (propagated) values: every link/net-driven widget row displays
@@ -1214,16 +1225,7 @@ export function deriveSceneOverlays(args: {
     return agreed
   }
   const viewedSnapshot = sourceSnapshot(args.def, instancePath, true, currentProducerValue)
-  const estimates = viewedSnapshot.estimates !== undefined
-    ? viewedSnapshot.estimates
-    : args.companionSources === undefined && mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
-      ? deriveMirrorEstimates(args.def, args.resolveSchema, {
-          producerValue: currentProducerValue,
-          ...(args.doc === undefined || instancePath === undefined ? {} : {
-            occurrence: { document: args.doc, instancePath },
-          }),
-        })
-      : undefined
+  const estimates = viewedSnapshot.estimates
 
   const nodeProblems: Record<string, readonly NodeProblemLine[]> = { ...args.nodeProblems }
   for (const [nodeId, estimate] of estimates ?? []) {
@@ -1238,11 +1240,9 @@ export function deriveSceneOverlays(args: {
   }
 
   const viewed = deriveCompanions({
-    def: args.def,
     sourceSnapshot: viewedSnapshot,
-    ...(args.doc === undefined || instancePath === undefined ? {} : { occurrence: { document: args.doc, instancePath } }),
+    instancePath,
     ...recordedProducerArgs,
-    resolveSchema: args.resolveSchema,
     estimates,
   })
   // A subgraph opened in place shows its body's arriving values as entering
@@ -1252,22 +1252,15 @@ export function deriveSceneOverlays(args: {
   const frameEstimates = new Map<string, ReturnType<typeof deriveMirrorEstimates> extends ReadonlyMap<string, infer E> ? E : never>()
   // The snapshot that holds each drawn copy of a node inside a frame.
   const frameSnapshots = new Map<string, DisplayCompanionSnapshot>()
-  for (const frame of args.doc === undefined ? [] : scene.nodes) {
+  for (const frame of scene.nodes) {
     if (frame.frame === undefined) continue
-    const occurrence = { document: args.doc!, instancePath: frame.frame.instancePath }
-    const body = args.doc!.graphs[frame.frame.graphId]
+    const body = args.doc.graphs[frame.frame.graphId]
     const innerSnapshot = sourceSnapshot(body, frame.frame.instancePath, false, currentProducerValue)
-    const innerEstimates = innerSnapshot.estimates !== undefined
-      ? innerSnapshot.estimates
-      : args.companionSources === undefined && mirrorsOn && !args.frozen && body !== undefined && args.resolveSchema !== undefined
-        ? deriveMirrorEstimates(body, args.resolveSchema, { producerValue: currentProducerValue, occurrence })
-        : undefined
+    const innerEstimates = innerSnapshot.estimates
     const inner = deriveCompanions({
-      def: body,
       sourceSnapshot: innerSnapshot,
-      occurrence,
+      instancePath: frame.frame.instancePath,
       ...recordedProducerArgs,
-      resolveSchema: args.resolveSchema,
       ...(innerEstimates === undefined ? {} : { estimates: innerEstimates }),
     })
     for (const node of scene.nodes) {
@@ -1283,7 +1276,7 @@ export function deriveSceneOverlays(args: {
   }
   const derived = { companions, sources }
 
-  const subgraphOccurrences = args.doc === undefined ? undefined : subgraphOccurrenceCounts(args.doc)
+  const subgraphOccurrences = subgraphOccurrenceCounts(args.doc)
 
   const badges: Record<string, NodeBadge[]> = {}
   for (const n of scene.nodes) {
@@ -1421,7 +1414,7 @@ export function deriveSceneOverlays(args: {
   noteWork('wiringIndexes')
   const wiredInputs = new Set((scene.links ?? []).flatMap((link) =>
     link.to.kind === 'port' ? [`${link.to.node}\u0000${link.to.port}`] : []))
-  const walker = args.doc === undefined || args.resolveSchema === undefined || !mirrorsOn || args.frozen
+  const walker = args.resolveSchema === undefined || !mirrorsOn || args.frozen
     ? undefined : occurrenceWalker(args.doc, args.resolveSchema)
   for (const n of scene.nodes) {
     const target = sceneNodeTarget(scene, n, instancePath)
@@ -1475,7 +1468,7 @@ export function deriveSceneOverlays(args: {
           : display?.stale === true ? null : display?.value ?? null]
       })),
     }
-    const representedAsset = schema !== undefined && !args.frozen && mirrorsOn
+    const representedAsset = (schema !== undefined || n.isSubgraph) && !args.frozen && mirrorsOn
       ? representedPreviewAssetForNode(n, schema, args.previewRendererFor, media.outputs, previewValues) ?? (anyKindInput === undefined || walker === undefined
         ? undefined
         : chosenUpstreamAsset(walker, { ...target, inputId: anyKindInput }, args.previewRendererFor, media))
