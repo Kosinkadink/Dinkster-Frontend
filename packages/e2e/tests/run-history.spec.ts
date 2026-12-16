@@ -285,6 +285,19 @@ test.beforeEach(async ({ page }, testInfo) => {
 test("a durable stamped record: click selects, the open action reopens the producing workflow", async ({
   page,
 }) => {
+  // A gradient size no other case runs, so its one node runs here rather than
+  // coming from an earlier run's cache on the shared backend.
+  await page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!;
+    for (const [inputId, value] of [
+      ["width", 11],
+      ["height", 5],
+    ] as const)
+      tab.store.dispatch({
+        command: "node.setValue",
+        params: { graphId: "g0", nodeId: "grad", inputId, value },
+      });
+  });
   const jobId = await queueAndComplete(page);
   await openRuns(page);
   const entry = entryFor(page, jobId);
@@ -297,10 +310,7 @@ test("a durable stamped record: click selects, the open action reopens the produ
   // Details is a few plain lines; diagnostic values are copied, never shown.
   await chosenRunMenu(page, entry, "Details");
   const details = entry.getByTestId("chosen-run-details");
-  // The one gradient node ran here, or an earlier run on this backend cached it.
-  await expect(details).toContainText(
-    /1 node ran, 0 from cache|0 nodes ran, 1 from cache/,
-  );
+  await expect(details).toContainText("1 node ran, 0 from cache");
   await expect(details).not.toContainText(jobId);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await chosenRunMenu(page, entry, "Copy details");
@@ -344,7 +354,7 @@ test("a durable stamped record: click selects, the open action reopens the produ
           ]!.values["width"],
       ),
     )
-    .toBe(8);
+    .toBe(11);
   const after = await page.evaluate(() => ({
     tabs: window.__dinksterTest!.app.tabs.get().length,
     type: window.__dinksterTest!.app.activeTab()!.store.doc.graphs["g0"]!.nodes[
