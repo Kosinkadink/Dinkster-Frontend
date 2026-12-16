@@ -17,7 +17,7 @@ import { BYPASSED_BADGE, ERROR_BADGE, type BadgePlacement, type NodeBadge, hitTe
 import { hitTest, hitTestLink, hitTestPin, hoveredNodeAt } from '../src/hit.js'
 import { commandForScene } from '../src/interaction.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasColorsForTheme, canvasPaintTokens, canvasTypePaintForTheme, defaultTokens, typeColor, type DesignTokens } from '../src/tokens.js'
-import { layoutBoundaryNode, projectNodeLayoutHeight, TITLE_START, widgetChromeRect, withPreviewRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
+import { layoutBoundaryNode, projectNodeLayoutHeight, TITLE_START, widgetChromeRect, withPreviewRegion, type TextMeasurer, type WidgetMeasure, viewMeasure } from '../src/layout.js'
 import type { NodePreview } from '../src/previews.js'
 import { measureNumbers } from './number-row.js'
 
@@ -5816,7 +5816,7 @@ describe('an editor row fed a value known before a run', () => {
   }
   const editorMeasure: WidgetMeasure = (spec) => {
     const view = views.find((candidate) => candidate.kind === spec.widgetType)
-    return view === undefined ? { viewId: 'core.line', rows: 1 } : { viewId: view.id, rows: view.measure(spec).rows }
+    return view === undefined ? { viewId: 'core.line', rows: 1 } : viewMeasure(view, spec)
   }
   const curve: Json = { interpolation: 'monotone_cubic', points: [{ position: 0, value: 0 }, { position: 0.4, value: 0.6 }, { position: 1, value: 1 }] }
   const frame: Json = { name: 'webcam.png', mediaType: 'image/png' }
