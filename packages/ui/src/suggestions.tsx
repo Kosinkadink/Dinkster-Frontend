@@ -6,6 +6,7 @@ import { Portal } from 'solid-js/web'
 import { ProductIcon } from './controls.js'
 import { ProductLoading } from './layout.js'
 import { ProductScrollbar } from './scroll.js'
+import { formatProductString, useProductStrings } from './strings.js'
 
 export interface ProductSuggestionItem {
   readonly id: string
@@ -121,6 +122,7 @@ export function ProductSuggestions<T extends ProductSuggestionItem>(props: {
   readonly alert?: { readonly id: string; readonly message: string } | undefined
   readonly onAccept: (item: T, index: number) => void
 }) {
+  const strings = useProductStrings()
   const margin = semanticDesignTokens.space[8]
   const gap = semanticDesignTokens.space[4]
   let position: {
@@ -197,21 +199,20 @@ export function ProductSuggestions<T extends ProductSuggestionItem>(props: {
   })
 
   const status = (): string => {
-    if (props.state.status === 'loading') return 'Loading suggestions...'
-    if (props.state.status === 'empty') return 'No suggestions.'
+    if (props.state.status === 'loading') return strings.suggestionsLoading
+    if (props.state.status === 'empty') return strings.suggestionsEmpty
     if (props.state.status === 'error') return props.state.message
     const count = props.state.items.length
-    const summary = `${count} ${count === 1 ? 'suggestion' : 'suggestions'} available.`
     const item = props.state.items[props.interaction.activeIndex()]
     return item === undefined
-      ? summary
-      : `${summary} ${props.interaction.activeIndex() + 1} of ${count} active: ${item.label}.`
+      ? formatProductString(count === 1 ? strings.suggestionAvailable : strings.suggestionsAvailable, { count })
+      : formatProductString(count === 1 ? strings.suggestionActive : strings.suggestionsActive, { count, index: props.interaction.activeIndex() + 1, label: item.label })
   }
 
   const visibleStatus = (): string => {
     if (props.state.status !== 'ready') return status()
     const count = props.state.items.length
-    return `${count} ${count === 1 ? 'suggestion' : 'suggestions'} | Up/Down | Enter/Tab | Esc`
+    return formatProductString(count === 1 ? strings.suggestionSummary : strings.suggestionsSummary, { count })
   }
 
   return (

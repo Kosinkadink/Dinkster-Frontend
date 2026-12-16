@@ -15,6 +15,19 @@ export function formatProductString(message: string, params: Readonly<Record<str
 }
 
 export interface ProductStrings {
+  readonly imageUnavailable: string
+  readonly closeNamed: string
+  readonly searchResults: string
+  readonly qaMark: string
+  readonly qaShort: string
+  readonly suggestionsLoading: string
+  readonly suggestionsEmpty: string
+  readonly suggestionAvailable: string
+  readonly suggestionsAvailable: string
+  readonly suggestionActive: string
+  readonly suggestionsActive: string
+  readonly suggestionSummary: string
+  readonly suggestionsSummary: string
   readonly mainNavigation: string
   readonly toggleNavigation: string
   readonly contextHelp: string
@@ -38,6 +51,7 @@ export interface ProductStrings {
   readonly projectsUnavailable: string
   readonly noMenuMatches: string
   readonly dismissError: string
+  readonly dismissRefusal: string
   readonly dismissNotification: string
   readonly moreNotifications: string
   readonly showFewerNotifications: string

@@ -1,5 +1,6 @@
 import { onCleanup, onMount, Show, type JSX } from 'solid-js'
 import X from 'lucide-solid/icons/x'
+import { formatProductString, useProductStrings } from './strings.js'
 
 /**
  * Focus a control that mounts after its ModalSurface opened, unless the user
@@ -35,6 +36,7 @@ export function ProductModalSurface(props: {
   readonly focusArrives?: boolean
   readonly children: JSX.Element
 }) {
+  const strings = useProductStrings()
   let dialogEl!: HTMLDialogElement
   let closeRequested = false
   onMount(() => {
@@ -91,7 +93,7 @@ export function ProductModalSurface(props: {
         <button
           class="dock-close"
           data-testid="modal-close"
-          aria-label={props.closeLabel ?? `Close ${props.title}`}
+          aria-label={props.closeLabel ?? formatProductString(strings.closeNamed, { title: props.title })}
           disabled={props.dismissBlocked}
           onClick={requestClose}
         >

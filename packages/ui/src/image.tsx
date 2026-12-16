@@ -2,16 +2,18 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, type 
 import { imageDimensions, paintContainedImage, type PreviewRect } from '@dinkster/canvas'
 import Image from 'lucide-solid/icons/image'
 import { ProductIcon } from './controls.js'
+import { useProductStrings } from './strings.js'
 
 const visibilityTargets = new Map<Element, Set<(visible: boolean) => void>>()
 let visibilityObserver: IntersectionObserver | undefined
 
 export function ProductImageUnavailable() {
+  const strings = useProductStrings()
   return (
     <span
       class="dinkster-image-unavailable"
       role="img"
-      aria-label="Image unavailable"
+      aria-label={strings.imageUnavailable}
     >
       <ProductIcon icon={Image} />
     </span>

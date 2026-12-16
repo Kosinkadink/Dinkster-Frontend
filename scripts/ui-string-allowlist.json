@@ -1,12 +1,5 @@
 {
   "packages/app/src/app-state-workspace-events.ts": 1,
   "packages/app/src/app-state.ts": 1,
-  "packages/app/src/App.tsx": 1,
-  "packages/app/src/projects-page/ProjectsPage.tsx": 1,
-  "packages/ui/src/image.tsx": 1,
-  "packages/ui/src/layout.tsx": 1,
-  "packages/ui/src/messages.tsx": 1,
-  "packages/ui/src/modal-surface.tsx": 1,
-  "packages/ui/src/search.tsx": 4,
-  "packages/ui/src/suggestions.tsx": 5
+  "packages/app/src/App.tsx": 1
 }
