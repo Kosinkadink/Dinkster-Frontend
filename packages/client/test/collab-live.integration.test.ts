@@ -25,6 +25,7 @@ import {
 } from '@dinkster/core'
 import {
   CollabHttpConnection,
+  CollabRoutes,
   closeCollabSession,
   createCollabSession,
   getCollabSession,
@@ -73,6 +74,7 @@ const wsFactory = (url: string): WebSocketLike => new WebSocket(url) as unknown 
 
 describe.skipIf(!LIVE_URL)('live collab loop (:8765)', () => {
   const base = LIVE_URL!
+  const api = new CollabRoutes({ baseUrl: base, fetchFn: fetch })
   const cleanups: (() => void | Promise<void>)[] = []
   afterAll(async () => {
     for (const fn of cleanups) await fn()
@@ -80,21 +82,21 @@ describe.skipIf(!LIVE_URL)('live collab loop (:8765)', () => {
 
   it('two clients converge, publish a checkpoint, join from it, relay presence, and see the close', async () => {
     const documentId = `live-collab-${Date.now()}`
-    const created = await createCollabSession(base, {
+    const created = await createCollabSession(api, {
       scope: 'local',
       documentId,
       snapshot: snapshotDoc(),
     })
     // Registered up front so a mid-test failure never orphans the session
     // on the shared server (closeCollabSession tolerates already-gone).
-    cleanups.push(() => closeCollabSession(base, created.sessionId))
+    cleanups.push(() => closeCollabSession(api, created.sessionId))
     expect(created.protocolVersion).toBe(1)
     expect(created.revision).toBe(0)
 
     // Discovery: the descriptor is listed under its scope and fetchable by id.
-    const listed = await listCollabSessions(base, 'local')
+    const listed = await listCollabSessions(api, 'local')
     expect(listed.some((s) => s.sessionId === created.sessionId)).toBe(true)
-    expect((await getCollabSession(base, created.sessionId))?.documentId).toBe(documentId)
+    expect((await getCollabSession(api, created.sessionId))?.documentId).toBe(documentId)
 
     const connect = async (actorId: string): Promise<[CollabHttpConnection, SharedDocumentSession]> => {
       const connection = new CollabHttpConnection({
@@ -171,9 +173,9 @@ describe.skipIf(!LIVE_URL)('live collab loop (:8765)', () => {
     expect(aliceSaw).toHaveLength(0) // never echoed to the sender
 
     // DELETE broadcasts session_closed; both sessions settle terminal.
-    await closeCollabSession(base, created.sessionId)
+    await closeCollabSession(api, created.sessionId)
     await until(() => (alice.status.get() === 'closed' ? true : undefined), 'alice closed')
     await until(() => (bob.status.get() === 'closed' ? true : undefined), 'bob closed')
-    expect(await getCollabSession(base, created.sessionId)).toBeUndefined()
+    expect(await getCollabSession(api, created.sessionId)).toBeUndefined()
   }, 45_000)
 })

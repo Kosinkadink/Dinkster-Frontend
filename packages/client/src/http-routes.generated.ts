@@ -2,6 +2,19 @@
 // do not edit. Every route here needs a method on its area's client.
 
 export const ENGINE_ROUTES = {
+  collab: {
+    appendOp: { method: 'POST', path: '/api/sessions/{sessionId}/ops' },
+    bindActor: { method: 'POST', path: '/api/sessions/{sessionId}/actors' },
+    closeSession: { method: 'DELETE', path: '/api/sessions/{sessionId}' },
+    createSession: { method: 'POST', path: '/api/sessions' },
+    getSession: { method: 'GET', path: '/api/sessions/{sessionId}' },
+    getSnapshot: { method: 'GET', path: '/api/sessions/{sessionId}/snapshot' },
+    listSessions: { method: 'GET', path: '/api/sessions' },
+    opsAfter: { method: 'GET', path: '/api/sessions/{sessionId}/ops' },
+    putSnapshot: { method: 'PUT', path: '/api/sessions/{sessionId}/snapshot' },
+    renameSession: { method: 'PUT', path: '/api/sessions/{sessionId}/title' },
+    sessionEvents: { method: 'GET', path: '/api/sessions/{sessionId}/events' },
+  },
   execution: {
     cancel: { method: 'DELETE', path: '/api/jobs/{clientId}/{jobId}' },
     clearHistory: { method: 'DELETE', path: '/api/history' },

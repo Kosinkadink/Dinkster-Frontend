@@ -1313,7 +1313,16 @@ export class AppState {
     this.deniedExtensionPrivileges = Object.freeze([
       ...(options?.deniedExtensionPrivileges ?? []),
     ]);
-    this.collabTransport = options?.collabTransport ?? httpCollabTransport();
+    this.collabTransport =
+      options?.collabTransport ??
+      httpCollabTransport((baseUrl) => {
+        const backend = this.backends
+          .get()
+          .find((entry) => entry.baseUrl === baseUrl);
+        if (backend === undefined)
+          throw new Error("Shared workflow machine is unavailable");
+        return backend.connection.api.collab;
+      });
     this.collabActorId = stableActorId();
     this.workspaceEvents =
       options?.workspaceEvents ??
