@@ -57,7 +57,8 @@ export interface CollabServerOp {
 export type PostOpOutcome =
   | { readonly kind: "accepted"; readonly op: CollabServerOp }
   | { readonly kind: "stale-base"; readonly revision: number }
-  | { readonly kind: "snapshot-required" }
+  /** The patch does not apply to the server's document: this client diverged. */
+  | { readonly kind: "diverged"; readonly message: string }
   | {
       readonly kind: "protocol-unsupported";
       readonly supported: readonly number[];
@@ -93,10 +94,6 @@ export type FetchOpsOutcome =
   | { readonly kind: "ops"; readonly ops: readonly CollabServerOp[] }
   | { readonly kind: "resync-required"; readonly snapshotRevision: number };
 
-export type PutSnapshotOutcome =
-  | { readonly kind: "ok" }
-  | { readonly kind: "conflict" };
-
 export type CollabConnectionEvent =
   | { readonly kind: "connected"; readonly descriptor: CollabSessionDescriptor }
   | { readonly kind: "session-title"; readonly title: string }
@@ -120,7 +117,6 @@ export interface CollabConnection {
     readonly document: unknown;
   }>;
   fetchOps(after: number): Promise<FetchOpsOutcome>;
-  putSnapshot(revision: number, document: unknown): Promise<PutSnapshotOutcome>;
   sendPresence(payload: Json): void;
   onEvent(listener: (event: CollabConnectionEvent) => void): () => void;
   close(): void;

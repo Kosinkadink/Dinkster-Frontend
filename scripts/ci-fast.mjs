@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const dinksterSource = process.env.DINKSTER_SOURCE_ROOT ?? '../Dinkster'
@@ -11,6 +12,19 @@ for (const tool of [
     process.env.PYTHON ?? 'python3',
     [join(dinksterSource, tool), '--check', '--frontend-root', '.'],
     { stdio: 'inherit' },
+  )
+
+// The engine and the editor judge stored node shapes from one case file.
+const nodeShapes = 'packages/core/fixtures/workflow-node-shapes.json'
+if (
+  !readFileSync(nodeShapes).equals(
+    readFileSync(
+      join(dinksterSource, 'tests/fixtures/workflow-node-shapes.json'),
+    ),
+  )
+)
+  throw new Error(
+    `${nodeShapes} differs from Dinkster tests/fixtures/workflow-node-shapes.json; copy it`,
   )
 
 for (const args of [
