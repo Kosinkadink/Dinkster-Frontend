@@ -2,12 +2,10 @@
 // .ts/.tsx sources, JSX display sinks and declared display contracts, following
 // local immutable aliases, lookup tables and local function return values.
 // Count each source literal/template once, even when several displays use it.
-// After an approved coverage expansion establishes its baseline, the per-file
-// allowlist only shrinks; --write removes migrated sites and empty files.
 // Known limit: this bounded walk does not substitute call arguments, connect
 // mutable state setters to readers or follow external function bodies. This is
 // not proof that all displayed text is translated, and it does not ban Error text.
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
@@ -18,10 +16,6 @@ const option = (name, fallback) => {
   const index = args.indexOf(name)
   return index < 0 ? fallback : args[index + 1]
 }
-const write = args.includes('--write')
-const allowlistPath = resolve(
-  option('--allowlist', 'scripts/ui-string-allowlist.json'),
-)
 const roots = args.includes('--source')
   ? [resolve(option('--source'))]
   : ['packages/app/src', 'packages/ui/src'].map((path) =>
@@ -570,22 +564,10 @@ const counts = Object.fromEntries(
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([path, nodes]) => [path, nodes.size]),
 )
-let allowed
-try {
-  allowed = JSON.parse(await readFile(allowlistPath, 'utf8'))
-} catch (error) {
-  if (!write || error.code !== 'ENOENT') throw error
-  // The initial widened inventory creates its baseline; subsequent writes
-  // enforce the same per-file ceilings as ordinary checks.
-  allowed = counts
-}
-const growth = Object.entries(counts).filter(
-  ([path, count]) => count > (allowed[path] ?? 0),
-)
-if (growth.length) {
-  for (const [path, count] of growth) {
+if (found.size) {
+  for (const [path, count] of Object.entries(counts)) {
     console.error(
-      `${path}: ${count} displayed literals/templates (allowed ${allowed[path] ?? 0}). Use locale catalog keys.`,
+      `${path}: ${count} displayed literals/templates. Use locale catalog keys.`,
     )
     for (const node of found.get(path).values()) {
       const line =
@@ -598,24 +580,4 @@ if (growth.length) {
   }
   process.exit(1)
 }
-if (write)
-  await writeFile(allowlistPath, `${JSON.stringify(counts, null, 2)}\n`)
-else {
-  const stale = Object.entries(allowed).filter(
-    ([path, ceiling]) => (counts[path] ?? 0) < ceiling,
-  )
-  if (stale.length) {
-    for (const [path, ceiling] of stale)
-      console.error(
-        `${path}: allowlist says ${ceiling}, found ${counts[path] ?? 0}. Run pnpm check:ui-strings:write to lower it.`,
-      )
-    process.exit(1)
-  }
-}
-console.log(
-  `UI strings: ${Object.values(counts).reduce((sum, count) => sum + count, 0)} displayed literals/templates in ${Object.keys(counts).length} files`,
-)
-for (const [path, count] of Object.entries(counts)
-  .sort(([, a], [, b]) => b - a)
-  .slice(0, 10))
-  console.log(`  ${count} ${path}`)
+console.log('UI strings: no displayed literals/templates')

@@ -4216,5 +4216,7 @@
   "capture.ownerChanged": "捕获期间工作流或计算机已更改；请重新运行。",
   "capture.saveFailed": "无法保存为此次运行拍摄的图片。",
   "capture.failed": "无法为此次运行拍摄图片。",
-  "load3dWidget.recordingSaveFailed": "无法保存录制内容。"
+  "load3dWidget.recordingSaveFailed": "无法保存录制内容。",
+  "extensions.toolbarUnavailable": "无法渲染扩展工具栏面板。",
+  "workflow.export.defaultStem": "工作流"
 }
