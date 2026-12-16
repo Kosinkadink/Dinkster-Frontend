@@ -837,16 +837,16 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
       "confirmed correction before peer limits",
     );
     await sharedSession(appA, tabA.id).settle();
-    expect(appA.adjustmentNotices.get().get(tabA.id)?.adjustments).toHaveLength(
+    expect(appA.adjustments.adjustmentNotices.get().get(tabA.id)?.adjustments).toHaveLength(
       1,
     );
-    expect(appB.adjustmentNotices.get().get(tabB.id)?.adjustments).toHaveLength(
+    expect(appB.adjustments.adjustmentNotices.get().get(tabB.id)?.adjustments).toHaveLength(
       1,
     );
     expect(
-      appB.adjustmentNotices.get().get(tabB.id)?.adjustments[0]?.details,
+      appB.adjustments.adjustmentNotices.get().get(tabB.id)?.adjustments[0]?.details,
     ).toEqual(["Amount: 16 to 12"]);
-    expect(appB.undoAdjustments(tabB.id)).toBe(true);
+    expect(appB.adjustments.undoAdjustments(tabB.id)).toBe(true);
     await sharedSession(appB, tabB.id).settle();
     await until(
       () => tabA.store.doc.graphs.g0!.nodes.n1!.values.amount === 16,
@@ -857,8 +857,8 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
     await sharedSession(appB, tabB.id).settle();
     expect(appB.scanTabNumberFixes(tabB)).toEqual([]);
     expect(tabB.store.doc.graphs.g0!.nodes.n1!.values.amount).toBe(16);
-    appA.clearAdjustmentNotice(tabA.id);
-    appB.clearAdjustmentNotice(tabB.id);
+    appA.adjustments.clearAdjustmentNotice(tabA.id);
+    appB.adjustments.clearAdjustmentNotice(tabB.id);
     expect(
       tabA.store.dispatch({
         command: "node.setValue",
@@ -870,7 +870,7 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
       () => tabB.store.doc.graphs.g0!.nodes.n1!.values.amount === 12,
       "ordinary equal-value edit",
     );
-    expect(appB.adjustmentNotices.get().has(tabB.id)).toBe(false);
+    expect(appB.adjustments.adjustmentNotices.get().has(tabB.id)).toBe(false);
   });
 
   it.each([false, true])(
@@ -1023,13 +1023,13 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
         expect((await appA.dispatchEditTo(tabA, edit("cap", 13))).ok).toBe(
           true,
         );
-      expect(appA.undoAdjustments(tabA.id)).toBe(true);
+      expect(appA.adjustments.undoAdjustments(tabA.id)).toBe(true);
       if (background) await sharedSession(appA, tabA.id).settle();
       else expect(await appA.shareActiveTab()).toBeUndefined();
       expect(
         appA.scanTabNumberFixes(activeTab(appA)).map((fix) => fix.valueKey),
       ).toEqual([]);
-      expect(appA.redoAdjustments(tabA.id)).toBe(true);
+      expect(appA.adjustments.redoAdjustments(tabA.id)).toBe(true);
       expect(
         await appB.joinCollabSession(
           appA.collabFor(tabA.id)!.descriptor.sessionId,
@@ -1041,7 +1041,7 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
         () => tabB.store.doc.graphs.g0!.nodes.n1!.values.amount === 12,
         "numeric correction",
       );
-      expect(appA.adjustmentNoticeState(tabA.id)).toBe("ready");
+      expect(appA.adjustments.adjustmentNoticeState(tabA.id)).toBe("ready");
       expect(tabB.store.dispatch(edit("amount", 8)).ok).toBe(true);
       await sharedSession(appB, tabB.id).settle();
       await until(
@@ -1049,8 +1049,8 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
           activeTab(appA).store.doc.graphs.g0!.nodes.n1!.values.amount === 8,
         "peer numeric edit",
       );
-      expect(appA.adjustmentNoticeState(tabA.id)).toBe("refused");
-      expect(appA.undoAdjustments(tabA.id)).toBe(false);
+      expect(appA.adjustments.adjustmentNoticeState(tabA.id)).toBe("refused");
+      expect(appA.adjustments.undoAdjustments(tabA.id)).toBe(false);
       expect(activeTab(appA).store.doc.graphs.g0!.nodes.n1!.values).toEqual({
         amount: 8,
         cap: 13,
@@ -1126,11 +1126,11 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
     ).toEqual([]);
     const tabA = activeTab(appA);
     await until(
-      () => appA.adjustmentNoticeState(tabA.id) === "ready",
+      () => appA.adjustments.adjustmentNoticeState(tabA.id) === "ready",
       "notice on open",
     );
     expect(await appA.shareActiveTab()).toBeUndefined();
-    expect(appA.adjustmentNoticeState(tabA.id)).toBe("ready");
+    expect(appA.adjustments.adjustmentNoticeState(tabA.id)).toBe("ready");
     expect(
       await appB.joinCollabSession(
         appA.collabFor(tabA.id)!.descriptor.sessionId,
@@ -1153,8 +1153,8 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
       () => sharedA().store.doc.graphs.g0!.nodes.n2!.values.amount === 30,
       "foreign edit",
     );
-    expect(appA.adjustmentNoticeState(tabA.id)).toBe("refused");
-    expect(appA.undoAdjustments(tabA.id)).toBe(false);
+    expect(appA.adjustments.adjustmentNoticeState(tabA.id)).toBe("refused");
+    expect(appA.adjustments.undoAdjustments(tabA.id)).toBe(false);
     expect(sharedA().store.doc.graphs.g0!.nodes.n2!.values).toEqual({
       amount: 30,
     });
@@ -1278,7 +1278,7 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
       ).toEqual([]);
       const tabA = activeTab(appA);
       await until(
-        () => appA.adjustmentNoticeState(tabA.id) === "ready",
+        () => appA.adjustments.adjustmentNoticeState(tabA.id) === "ready",
         "notice on open",
       );
       expect(await appA.shareActiveTab()).toBeUndefined();
@@ -1305,8 +1305,8 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
         "foreign wire",
       );
       const before = JSON.stringify(sharedA().store.doc);
-      expect(appA.adjustmentNoticeState(tabA.id)).toBe("refused");
-      expect(appA.undoAdjustments(tabA.id)).toBe(false);
+      expect(appA.adjustments.adjustmentNoticeState(tabA.id)).toBe("refused");
+      expect(appA.adjustments.undoAdjustments(tabA.id)).toBe(false);
       expect(JSON.stringify(sharedA().store.doc)).toBe(before);
       const linkId = Object.keys(tabB.store.doc.graphs.g0!.links).find(
         (id) => id !== "original",
@@ -1333,8 +1333,8 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
         () => sharedA().store.doc.graphs.g0!.links[linkId] === undefined,
         "peer removed replacement wire",
       );
-      expect(appA.adjustmentNoticeState(tabA.id)).toBe("ready");
-      expect(appA.undoAdjustments(tabA.id)).toBe(true);
+      expect(appA.adjustments.adjustmentNoticeState(tabA.id)).toBe("ready");
+      expect(appA.adjustments.undoAdjustments(tabA.id)).toBe(true);
       expect(sharedA().store.doc.graphs.g0!.nodes.n1!.type).toBe("Previous");
       expect(sharedA().store.doc.graphs.g0!.links.original).toEqual({
         id: "original",
@@ -1451,7 +1451,7 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
     ).toEqual([]);
     const tabA = activeTab(appA);
     await until(
-      () => appA.adjustmentNoticeState(tabA.id) === "ready",
+      () => appA.adjustments.adjustmentNoticeState(tabA.id) === "ready",
       "notice on open",
     );
     expect(await appA.shareActiveTab()).toBeUndefined();
@@ -1504,8 +1504,8 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
       "foreign occurrence wire",
     );
     const before = JSON.stringify(sharedA().store.doc);
-    expect(appA.adjustmentNoticeState(tabA.id)).toBe("refused");
-    expect(appA.undoAdjustments(tabA.id)).toBe(false);
+    expect(appA.adjustments.adjustmentNoticeState(tabA.id)).toBe("refused");
+    expect(appA.adjustments.undoAdjustments(tabA.id)).toBe(false);
     expect(JSON.stringify(sharedA().store.doc)).toBe(before);
     const linkId = Object.keys(
       tabB.store.doc.occurrenceTopologies!.use!.links,
@@ -1549,8 +1549,8 @@ describe("the notice of the editor's own fixes in a shared workflow", () => {
       "compatible peer wire",
     );
     const topology = structuredClone(sharedA().store.doc.occurrenceTopologies);
-    expect(appA.adjustmentNoticeState(tabA.id)).toBe("ready");
-    expect(appA.undoAdjustments(tabA.id)).toBe(true);
+    expect(appA.adjustments.adjustmentNoticeState(tabA.id)).toBe("ready");
+    expect(appA.adjustments.undoAdjustments(tabA.id)).toBe(true);
     expect(sharedA().store.doc.graphs.body!.nodes.dst).toEqual({
       id: "dst",
       type: "Previous",
@@ -1643,7 +1643,7 @@ describe("share", () => {
       const tab = activeTab(app);
       await vi.waitFor(() =>
         expect(
-          app.adjustmentNotices.get().has(tab.id) ||
+          app.adjustments.adjustmentNotices.get().has(tab.id) ||
             app.problems
               .get()
               .some((entry) => entry.code === "upgrade.removedDynamicParts"),

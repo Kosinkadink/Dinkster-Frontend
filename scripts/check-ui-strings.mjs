@@ -119,6 +119,7 @@ const stringsContract =
 const scanned = new Set(files)
 const found = new Map()
 const displayDeclarations = new Set()
+const directDisplayDeclarations = new Set()
 const nativeDisplayFields = new Set([
   'title',
   'aria-label',
@@ -192,8 +193,8 @@ function enclosingContract(declaration) {
 
 const declarationFields = new Map()
 
-function displayDeclaration(declaration, field) {
-  if (displayDeclarations.has(declaration)) return true
+function displayDeclaration(declaration, field, forwarded = true) {
+  if (forwarded && displayDeclarations.has(declaration)) return true
   const fields = declarationFields.get(declaration) ?? new Map()
   if (fields.has(field)) return fields.get(field)
   const path = declaration.getSourceFile().fileName.replaceAll('\\', '/')
@@ -304,7 +305,7 @@ function displayPaths(type, seen = new Set()) {
 
 // `path` selects a display member through an alias or table. An unknown table
 // index visits each value, never the keys or unrelated members of those values.
-function displayed(node, path = [], seen = new Set()) {
+function displayed(node, path = [], seen = new Set(), contract = false) {
   if (!node || seen.has(node)) return
   seen = new Set(seen).add(node)
   if (
@@ -314,13 +315,13 @@ function displayed(node, path = [], seen = new Set()) {
     ts.isNonNullExpression(node) ||
     ts.isSpreadElement(node)
   ) {
-    displayed(node.expression, path, seen)
+    displayed(node.expression, path, seen, contract)
   } else if (ts.isIdentifier(node)) {
-    displayed(localInitializer(node), path, seen)
+    displayed(localInitializer(node), path, seen, contract)
   } else if (ts.isCallExpression(node)) {
     const declaration = checker.getResolvedSignature(node)?.declaration
     if (declaration && scanned.has(declaration.getSourceFile().fileName))
-      displayed(declaration, path, seen)
+      displayed(declaration, path, seen, contract)
   } else if (ts.isPropertyAccessExpression(node)) {
     if (path.length === 0) {
       for (const declaration of checker.getSymbolAtLocation(node.name)
@@ -330,10 +331,17 @@ function displayed(node, path = [], seen = new Set()) {
             .getSourceFile()
             .fileName.replaceAll('\\', '/')
             .includes('/packages/ui/src/')
-        )
+        ) {
           displayDeclarations.add(declaration)
+          if (seen.size === 1) directDisplayDeclarations.add(declaration)
+        }
     }
-    displayed(node.expression, [node.name.text, ...path], seen)
+    displayed(
+      node.expression,
+      [node.name.text, ...path],
+      seen,
+      path.length > 0 && contract,
+    )
   } else if (ts.isElementAccessExpression(node)) {
     const index = node.argumentExpression
     displayed(
@@ -345,10 +353,11 @@ function displayed(node, path = [], seen = new Set()) {
         ...path,
       ],
       seen,
+      path.length > 0 && contract,
     )
   } else if (ts.isConditionalExpression(node)) {
-    displayed(node.whenTrue, path, seen)
-    displayed(node.whenFalse, path, seen)
+    displayed(node.whenTrue, path, seen, contract)
+    displayed(node.whenFalse, path, seen, contract)
   } else if (
     ts.isBinaryExpression(node) &&
     [
@@ -359,18 +368,23 @@ function displayed(node, path = [], seen = new Set()) {
     ].includes(node.operatorToken.kind)
   ) {
     if (node.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken)
-      displayed(node.left, path, seen)
-    displayed(node.right, path, seen)
+      displayed(node.left, path, seen, contract)
+    displayed(node.right, path, seen, contract)
   } else if (ts.isArrayLiteralExpression(node)) {
     const [index, ...rest] = path
     for (const [offset, value] of node.elements.entries())
       if (index === undefined || String(offset) === index)
-        displayed(value, path.length ? rest : [], seen)
+        displayed(value, path.length ? rest : [], seen, contract)
   } else if (ts.isObjectLiteralExpression(node)) {
     const [field, ...rest] = path
+    const type =
+      checker.getContextualType(node) ?? checker.getTypeAtLocation(node)
+    const displayMembers = node.properties.some(
+      (property) => property.name && displayFields.has(property.name.text),
+    )
     for (const property of node.properties) {
       if (ts.isSpreadAssignment(property))
-        displayed(property.expression, path, seen)
+        displayed(property.expression, path, seen, contract)
       else if (
         ts.isPropertyAssignment(property) ||
         ts.isShorthandPropertyAssignment(property) ||
@@ -378,10 +392,31 @@ function displayed(node, path = [], seen = new Set()) {
       ) {
         const name = property.name.text
         if (field !== undefined && name !== field) continue
+        // Inferred contracts and whole objects contribute display members,
+        // not identifiers. Explicit field reads still follow the named field.
+        // Other objects can be structured text such as a preview heading.
+        if (
+          (path.length === 0 || contract) &&
+          displayMembers &&
+          !displayFields.has(name) &&
+          !checker
+            .getPropertyOfType(type, name)
+            ?.declarations?.some(
+              (declaration) =>
+                directDisplayDeclarations.has(declaration) ||
+                displayDeclaration(declaration, name, false),
+            )
+        )
+          continue
         if (ts.isGetAccessor(property)) {
           for (const statement of property.body?.statements ?? [])
             if (ts.isReturnStatement(statement))
-              displayed(statement.expression, path.length ? rest : [], seen)
+              displayed(
+                statement.expression,
+                path.length ? rest : [],
+                seen,
+                contract,
+              )
         } else
           displayed(
             ts.isShorthandPropertyAssignment(property)
@@ -389,6 +424,7 @@ function displayed(node, path = [], seen = new Set()) {
               : property.initializer,
             path.length ? rest : [],
             seen,
+            contract,
           )
       }
     }
@@ -405,11 +441,11 @@ function displayed(node, path = [], seen = new Set()) {
         // A nested function contributes only when a displayed call reaches it.
         if (ts.isFunctionLike(statement)) return
         if (ts.isReturnStatement(statement))
-          displayed(statement.expression, [], seen)
+          displayed(statement.expression, [], seen, contract)
         else ts.forEachChild(statement, returned)
       }
       for (const statement of node.body.statements) returned(statement)
-    } else displayed(node.body, [], seen)
+    } else displayed(node.body, [], seen, contract)
   } else if (
     path.length === 0 &&
     (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node))
@@ -422,7 +458,8 @@ function displayed(node, path = [], seen = new Set()) {
 for (const contracts of [false, true]) {
   let previousDeclarations
   do {
-    previousDeclarations = displayDeclarations.size
+    previousDeclarations =
+      displayDeclarations.size + directDisplayDeclarations.size
     displayPathCache = new Map()
     for (const file of files) {
       const source = program.getSourceFile(file)
@@ -441,7 +478,9 @@ for (const contracts of [false, true]) {
           if (!contextualTypes.has(node))
             contextualTypes.set(node, checker.getContextualType(node))
           const type = contextualTypes.get(node)
-          if (type) for (const path of displayPaths(type)) displayed(node, path)
+          if (type)
+            for (const path of displayPaths(type))
+              displayed(node, path, new Set(), true)
         }
         if (ts.isJsxText(node)) record(node)
         if (
@@ -467,7 +506,10 @@ for (const contracts of [false, true]) {
       }
       visit(source)
     }
-  } while (displayDeclarations.size !== previousDeclarations)
+  } while (
+    displayDeclarations.size + directDisplayDeclarations.size !==
+    previousDeclarations
+  )
 }
 
 const tokens =

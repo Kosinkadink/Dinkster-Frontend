@@ -42,7 +42,7 @@ export function useFixesNoticeStrings(): () => FixesNoticeStrings {
 export function FixesNotice(props: { app: AppState; tab: Tab }) {
   const message = useAppMessage()
   const strings = useFixesNoticeStrings()
-  const notices = useSignal(props.app.adjustmentNotices)
+  const notices = useSignal(props.app.adjustments.adjustmentNotices)
   const notice = () => notices().get(props.tab.id)
   const shownNotice = createMemo(() => {
     const current = notice()
@@ -162,9 +162,9 @@ export function FixesNotice(props: { app: AppState; tab: Tab }) {
             strings={notice()!.undone?.kept ? { ...strings(), undone: message('fixesNotice.undoneKept', { count: notice()!.undone!.kept }) } : strings()}
             reviewOpen={notice()!.reopened === true}
             onChoose={choose}
-            onUndo={() => props.app.undoAdjustments(props.tab.id)}
-            onRedo={() => props.app.redoAdjustments(props.tab.id)}
-            onDismiss={() => props.app.dismissAdjustmentNotice(props.tab.id)}
+            onUndo={() => props.app.adjustments.undoAdjustments(props.tab.id)}
+            onRedo={() => props.app.adjustments.redoAdjustments(props.tab.id)}
+            onDismiss={() => props.app.adjustments.dismissAdjustmentNotice(props.tab.id)}
             onSettings={() => props.app.openSettings({ category: 'automaticFixes', id: 'execution.reviewUpgrades' })}
           />
         </div>

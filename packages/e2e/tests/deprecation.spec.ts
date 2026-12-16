@@ -282,7 +282,7 @@ test('the notice dismisses to a status bar count that brings it back, clears on 
     return id
   })
   await expect(notice).toHaveCount(0)
-  expect(await page.evaluate((id) => window.__dinksterTest!.app.adjustmentNotices.get().has(id), closed)).toBe(false)
+  expect(await page.evaluate((id) => window.__dinksterTest!.app.adjustments.adjustmentNotices.get().has(id), closed)).toBe(false)
 })
 
 test('deprecated resize imports its authored size and undoes from the notice', async ({ page }, testInfo) => {

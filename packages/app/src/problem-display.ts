@@ -24,6 +24,7 @@ import {
 } from '@dinkster/core'
 import { boundarySceneId, outputRowKey, structuralEqual, type ProblemKind, type RowProblemMap } from '@dinkster/canvas'
 import type { ExecutionState } from '@dinkster/client'
+import type { AppFailure } from './request-failure.js'
 
 export interface ProblemSchemaRegistry {
   readonly resolve: (type: string) => NodeSchema | undefined
@@ -1168,6 +1169,8 @@ export function compilerProblemMessage(
   registry: ProblemSchemaRegistry | undefined,
   removedNote?: (nodeType: string) => string | undefined,
 ): MessageParts | undefined {
+  const failure = diagnostic.data?.['appFailure'] as AppFailure | undefined
+  if (failure !== undefined) return tNames(failure.key, failure.params)
   const declineData = diagnostic.data?.['conversionDecline']
   if (declineData !== null && typeof declineData === 'object' && !Array.isArray(declineData)) {
     const decline = declineData as Readonly<Record<string, unknown>>
