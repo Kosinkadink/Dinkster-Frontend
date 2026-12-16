@@ -254,7 +254,6 @@ function mountProductionRace() {
         return { revision: 0, document: snapshot };
       },
       fetchOps: async () => ({ kind: "ops", ops: [] }),
-      putSnapshot: async () => ({ kind: "ok" }),
       sendPresence: () => {},
       onEvent: (listener) => {
         state.listeners.add(listener);

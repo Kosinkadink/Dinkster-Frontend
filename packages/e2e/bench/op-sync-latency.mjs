@@ -114,7 +114,6 @@ try {
       },
       fetchSnapshot: () => raw.fetchSnapshot(),
       fetchOps: (after) => raw.fetchOps(after),
-      putSnapshot: (revision, document) => raw.putSnapshot(revision, document),
       sendPresence: (payload) => raw.sendPresence(payload),
       close: () => raw.close(),
       onEvent: (listener) => raw.onEvent((event) => {

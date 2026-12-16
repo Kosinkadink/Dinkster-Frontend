@@ -87,10 +87,6 @@ import {
   type CollabSessionDescriptor,
   type PostOpOutcome,
 } from './collab-protocol.js'
-import {
-  SnapshotPublicationPolicy,
-  type SnapshotPublicationDecision,
-} from './snapshot-publication-policy.js'
 
 // ---------------------------------------------------------------------------
 // Internal patch-replay command
@@ -159,8 +155,6 @@ export interface SharedSessionOptions {
   readonly clock?: () => number
   /** Await between idempotent retries of a transport-failed POST. */
   readonly retryDelay?: () => Promise<void>
-  /** Random sample in [0, 1] for checkpoint publisher jitter. */
-  readonly snapshotRandom?: () => number
   readonly onListenerError?: ListenerErrorSink
   readonly onConflict?: (conflict: SessionConflict) => void
   readonly onError?: (message: string) => void
@@ -319,7 +313,6 @@ class SharedDocumentSession implements DocumentSession {
   private readonly validateCommit: SharedSessionOptions['validateCommit']
   private readonly beforeRemoteDocument: SharedSessionOptions['beforeRemoteDocument']
   private rebasing = false
-  private readonly snapshotPolicy: SnapshotPublicationPolicy
 
   private confirmed: WorkflowDocument
   private confirmedRevision: number
@@ -370,11 +363,8 @@ class SharedDocumentSession implements DocumentSession {
    * the loop takes another pass.
    */
   private resyncRequested = false
-  /** A descriptor has established that the WS is currently usable. */
+  /** A descriptor has established that the event socket is currently open. */
   private connected = false
-  private snapshotTimer: ReturnType<typeof setTimeout> | undefined
-  private snapshotTimerDue = 0
-  private snapshotPublishPromise: Promise<'ok' | 'conflict' | 'error'> | undefined
 
   constructor(
     connection: CollabConnection,
@@ -402,11 +392,6 @@ class SharedDocumentSession implements DocumentSession {
     this.groupGeometryFor = options?.groupGeometryFor
     this.validateCommit = options?.validateCommit
     this.beforeRemoteDocument = options?.beforeRemoteDocument
-    this.snapshotPolicy = new SnapshotPublicationPolicy(
-      snapshotRevision,
-      this.clock(),
-      options?.snapshotRandom,
-    )
     // Private registry: session.patch is reserved for the session itself.
     const map = new Map(commands)
     map.set(sessionPatchCommand.id, sessionPatchCommand)
@@ -605,16 +590,8 @@ class SharedDocumentSession implements DocumentSession {
     const unsubscribe = this.unsubscribe
     this.unsubscribe = undefined
     unsubscribe?.()
-    this.cancelSnapshotTimer()
     this.cancelThrottleWait?.()
-    if (this.snapshotPolicy.shouldFlushOnClose(this.clock(), this.connected)) {
-      // The confirmed document is synchronously available and contains no
-      // optimistic pending intentions. Fire once before closing transport;
-      // close itself is never delayed by checkpoint I/O.
-      void this.publishSnapshot('close')
-    }
     this.connection.close()
-    this.connected = false
     this.statusSignal.set('closed')
   }
 
@@ -1048,10 +1025,12 @@ class SharedDocumentSession implements DocumentSession {
         this.requestCatchUp(outcome.revision)
         break // sync raises `syncing` synchronously; resumes via its finally
       }
-      if (outcome.kind === 'snapshot-required') {
-        const put = await this.publishSnapshot('required')
-        if (put !== 'ok') await this.retryDelay()
-        continue
+      if (outcome.kind === 'diverged') {
+        // The patch does not apply to the server's document, so this
+        // client's confirmed document is not the server's: adopt the
+        // server's snapshot, and pending intentions re-execute on it.
+        this.requestResync(`server refused the patch: ${outcome.message}`)
+        break
       }
       if (outcome.kind === 'protocol-unsupported') {
         this.fail(`protocol version ${COLLAB_PROTOCOL_VERSION} unsupported (server supports ${outcome.supported.join(', ')})`)
@@ -1133,7 +1112,6 @@ class SharedDocumentSession implements DocumentSession {
         if (this.statusSignal.get() === 'reconnecting') this.statusSignal.set('live')
         if (event.descriptor.title !== undefined) this.titleSignal.set(event.descriptor.title)
         this.canEditSignal.set(event.descriptor.canEdit ?? true)
-        this.snapshotPolicy.observeSnapshot(event.descriptor.snapshotRevision, this.clock())
         // Descriptor revision is the WS replay baseline: everything after it
         // streams gap-free, everything up to it must be fetched. The target
         // is raised even when a sync pass is mid-flight - its current page
@@ -1141,14 +1119,12 @@ class SharedDocumentSession implements DocumentSession {
         if (event.descriptor.revision > this.confirmedRevision) {
           this.requestCatchUp(event.descriptor.revision)
         }
-        this.considerSnapshotPublication()
         break
       }
       case 'disconnected':
         // Reconnection is the transport's job; catch-up happens on 'connected'.
         this.connected = false
         if (this.statusSignal.get() === 'live') this.statusSignal.set('reconnecting')
-        this.cancelSnapshotTimer()
         break
       case 'session-title':
         this.titleFrames++
@@ -1158,9 +1134,6 @@ class SharedDocumentSession implements DocumentSession {
         if (typeof event.canEdit === 'boolean') this.canEditSignal.set(event.canEdit)
         break
       case 'session-closed':
-        // DELETE removes the backend session before broadcasting this frame;
-        // suppress the local-disposal flush, which could only PUT to a 404.
-        this.connected = false
         this.close()
         break
     }
@@ -1266,11 +1239,9 @@ class SharedDocumentSession implements DocumentSession {
     }
     this.confirmed = next
     this.confirmedRevision = op.revision
-    this.snapshotPolicy.observeConfirmed(op.revision)
     const entry = this.pending.shift()
     committed?.()
     this.emitOp(op, entry?.origin ?? op.opId, oldGround, next)
-    this.considerSnapshotPublication()
     return null
   }
 
@@ -1295,13 +1266,11 @@ class SharedDocumentSession implements DocumentSession {
     }
     this.confirmed = next
     this.confirmedRevision = op.revision
-    this.snapshotPolicy.observeConfirmed(op.revision)
     const entry = this.pending[idx]!
     const history = this.historyBaseline()
     if (entry.record) this.removeRecord(entry.record)
     this.rebase(oldGround, new Set([entry]), committed, history)
     this.emitOp(op, entry.origin, oldGround, next)
-    this.considerSnapshotPublication()
     return null
   }
 
@@ -1317,12 +1286,10 @@ class SharedDocumentSession implements DocumentSession {
     }
     this.confirmed = next
     this.confirmedRevision = op.revision
-    this.snapshotPolicy.observeConfirmed(op.revision)
     // Rebase FIRST, emit after: listeners must never observe a server
     // revision the optimistic document does not contain yet.
     this.rebase(oldGround, undefined, committed)
     this.emitOp(op, 'remote', oldGround, next)
-    this.considerSnapshotPublication()
     return null
   }
 
@@ -1614,7 +1581,6 @@ class SharedDocumentSession implements DocumentSession {
           return
         }
         this.pump()
-        this.considerSnapshotPublication()
       })
   }
 
@@ -1653,8 +1619,6 @@ class SharedDocumentSession implements DocumentSession {
         const oldGround = this.confirmed
         this.confirmed = ownedDocument(loaded.document)
         this.confirmedRevision = snap.revision
-        this.snapshotPolicy.observeConfirmed(snap.revision)
-        this.snapshotPolicy.observeSnapshot(snap.revision, this.clock())
         // History records were computed against pre-resync documents; they
         // can only misapply now. Pending intentions re-execute (they are
         // intentions, not patches); history is conservatively dropped.
@@ -1757,8 +1721,6 @@ class SharedDocumentSession implements DocumentSession {
     const status = this.statusSignal.get()
     if (status === 'closed' || status === 'error') return
     this.statusSignal.set('error')
-    this.connected = false
-    this.cancelSnapshotTimer()
     this.cancelThrottleWait?.()
     try {
       this.onErrorCb?.(message)
@@ -1766,102 +1728,6 @@ class SharedDocumentSession implements DocumentSession {
       this.safeSink(e, 'error notify')
     }
     this.safeSink(new Error(message), 'session error')
-  }
-
-  // -- Snapshot checkpoint publication --------------------------------------
-
-  private considerSnapshotPublication(): void {
-    if (this.statusSignal.get() !== 'live') return
-    const decision = this.snapshotPolicy.decide(this.clock(), this.connected)
-    if (decision.kind === 'none') {
-      this.cancelSnapshotTimer()
-      return
-    }
-    if (decision.kind === 'wait') {
-      this.scheduleSnapshotDecision(decision)
-      return
-    }
-    this.cancelSnapshotTimer()
-    void this.publishSnapshot('periodic')
-  }
-
-  private scheduleSnapshotDecision(
-    decision: Extract<SnapshotPublicationDecision, { kind: 'wait' }>,
-  ): void {
-    const due = this.clock() + decision.delayMs
-    if (this.snapshotTimer !== undefined && this.snapshotTimerDue === due) return
-    this.cancelSnapshotTimer()
-    this.snapshotTimerDue = due
-    this.snapshotTimer = setTimeout(() => {
-      this.snapshotTimer = undefined
-      this.snapshotTimerDue = 0
-      this.considerSnapshotPublication()
-    }, decision.delayMs)
-  }
-
-  private cancelSnapshotTimer(): void {
-    if (this.snapshotTimer !== undefined) clearTimeout(this.snapshotTimer)
-    this.snapshotTimer = undefined
-    this.snapshotTimerDue = 0
-  }
-
-  /**
-   * Single publication door for periodic, retention-required, and close
-   * checkpoints. The captured pair is always confirmedRevision + confirmed,
-   * never the optimistic store document.
-   */
-  private publishSnapshot(reason: 'periodic' | 'required' | 'close'): Promise<'ok' | 'conflict' | 'error'> {
-    if (this.snapshotPublishPromise !== undefined) return this.snapshotPublishPromise
-    if (!this.snapshotPolicy.markPublishing()) return Promise.resolve('error')
-    const revision = this.confirmedRevision
-    const document = this.confirmed
-    const folded = this.snapshotPolicy.opsSinceLastKnownSnapshot
-    const publication = this.performSnapshotPublication(revision, document, folded, reason)
-    this.snapshotPublishPromise = publication
-    void publication.finally(() => {
-      if (this.snapshotPublishPromise === publication) this.snapshotPublishPromise = undefined
-      this.considerSnapshotPublication()
-    })
-    return publication
-  }
-
-  private async performSnapshotPublication(
-    revision: number,
-    document: WorkflowDocument,
-    folded: number,
-    reason: 'periodic' | 'required' | 'close',
-  ): Promise<'ok' | 'conflict' | 'error'> {
-    try {
-      const put = await this.connection.putSnapshot(revision, document)
-      if (put.kind === 'ok') {
-        this.snapshotPolicy.publicationSucceeded(revision, this.clock())
-        // eslint-disable-next-line no-console
-        console.info(
-          `[SharedDocumentSession] snapshot published revision=${revision} opsFolded=${folded} reason=${reason}`,
-        )
-        return 'ok'
-      }
-      // The backend's 409 snapshot-invalid body intentionally has no
-      // machine-readable revision. Resolve the winning publisher through the
-      // existing GET snapshot contract, then reset counters to its revision.
-      const newer = await this.connection.fetchSnapshot()
-      if (!isValidCollabRevision(newer.revision)) throw new Error('snapshot conflict: invalid revision')
-      if (newer.revision < revision) {
-        throw new Error(
-          `snapshot conflict did not advance: attempted ${revision}, server checkpoint ${newer.revision}`,
-        )
-      }
-      this.snapshotPolicy.publicationConflicted(newer.revision, this.clock())
-      // eslint-disable-next-line no-console
-      console.info(
-        `[SharedDocumentSession] snapshot superseded revision=${revision} newerRevision=${newer.revision}`,
-      )
-      return 'conflict'
-    } catch (e) {
-      this.snapshotPolicy.publicationFailed()
-      this.safeSink(e, 'snapshot publish')
-      return 'error'
-    }
   }
 
   // -- Callback isolation ------------------------------------------------------
@@ -1972,5 +1838,4 @@ export {
   type CollabSessionDescriptor,
   type FetchOpsOutcome,
   type PostOpOutcome,
-  type PutSnapshotOutcome,
 } from './collab-protocol.js'

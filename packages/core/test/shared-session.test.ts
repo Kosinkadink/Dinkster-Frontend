@@ -23,7 +23,6 @@ import {
   type CollabSessionDescriptor,
   type FetchOpsOutcome,
   type PostOpOutcome,
-  type PutSnapshotOutcome,
   type SessionConflict,
   type SharedDocumentSession,
   type SharedSessionOptions,
@@ -180,8 +179,8 @@ class FakeConnection implements CollabConnection {
   wsAuto = true
   /** One-shot hook awaited at the top of postOp (gating/fault injection). */
   postHook: ((op: CollabClientOp) => Promise<void> | void) | undefined
-  /** Force the next post to answer 409 snapshot-required. */
-  snapshotRequiredOnce = false
+  /** Force the next post to answer 409 patch-conflict: the patch does not apply here. */
+  divergedOnce = false
   /** Force every post to answer 406 protocol-unsupported. */
   protocolBroken = false
   /** Answer 422 with this message for an op it returns one for; nothing is stored. */
@@ -193,8 +192,6 @@ class FakeConnection implements CollabConnection {
 
   readonly postedOps: CollabClientOp[] = []
   readonly sentPresence: Json[] = []
-  readonly putSnapshots: number[] = []
-  readonly putSnapshotDocuments: WorkflowDocument[] = []
   closed = false
 
   constructor(document: unknown, revision = 0) {
@@ -241,9 +238,9 @@ class FakeConnection implements CollabConnection {
     }
     const dup = this.seen.get(op.opId)
     if (dup) return { kind: 'accepted', op: { ...dup, replayed: true } }
-    if (this.snapshotRequiredOnce) {
-      this.snapshotRequiredOnce = false
-      return { kind: 'snapshot-required' }
+    if (this.divergedOnce) {
+      this.divergedOnce = false
+      return { kind: 'diverged', message: 'the patch does not apply' }
     }
     if (op.baseRevision !== this.revision) return { kind: 'stale-base', revision: this.revision }
     if (this.viewOnly) {
@@ -278,12 +275,9 @@ class FakeConnection implements CollabConnection {
     return { kind: 'ops', ops: this.log.filter((o) => o.revision > after) }
   }
 
-  async putSnapshot(revision: number, document: WorkflowDocument): Promise<PutSnapshotOutcome> {
-    this.putSnapshots.push(revision)
-    this.putSnapshotDocuments.push(document)
-    this.snapshotDoc = document
-    this.snapshotRevision = revision
-    return { kind: 'ok' }
+  /** The server no longer recognizes this opId (folded past its retained tail). */
+  forget(opId: string): void {
+    this.seen.delete(opId)
   }
 
   sendPresence(payload: Json): void {
@@ -330,27 +324,6 @@ async function makeShared(
   })
   const ops: SessionOp[] = []
   session.onOp((op) => ops.push(op))
-  return { conn, session, ops, conflicts, errors }
-}
-
-async function makePublishingShared(
-  options: { readonly clock?: () => number; readonly snapshotRandom?: () => number } = {},
-): Promise<Harness> {
-  const conn = new FakeConnection(baseDoc())
-  const conflicts: SessionConflict[] = []
-  const errors: string[] = []
-  const session = await connectSharedSession(conn, coreCommandRegistry(), {
-    actorId: 'actorA',
-    retryDelay: () => tick(),
-    snapshotRandom: options.snapshotRandom ?? (() => 0),
-    ...(options.clock !== undefined && { clock: options.clock }),
-    onConflict: (c) => conflicts.push(c),
-    onError: (m) => errors.push(m),
-    onListenerError: () => {},
-  })
-  const ops: SessionOp[] = []
-  session.onOp((op) => ops.push(op))
-  conn.emit({ kind: 'connected', descriptor: conn.descriptor() })
   return { conn, session, ops, conflicts, errors }
 }
 
@@ -1724,33 +1697,15 @@ describe('shared DocumentSession', () => {
     expect(ops.filter((o) => o.origin === 'remote')).toHaveLength(0)
   })
 
-  it('checkpoints and resubmits on 409 snapshot-required', async () => {
+  it('resyncs and resubmits when the server says the patch does not apply', async () => {
     const { conn, session } = await makeShared()
-    conn.snapshotRequiredOnce = true
+    conn.divergedOnce = true
+    conn.snapshotDoc = doc({ g0: graph({ id: 'g0', nodes: { n1: node('n1'), n2: node('n2'), n3: node('n3') } }) })
     session.dispatch(setTitle('n1', 'mine'))
+    await until(() => session.status.get() === 'live' && session.revision === 1, 'resync and resubmit')
     await session.settle()
-    expect(conn.putSnapshots).toEqual([0]) // checkpoint at confirmed head
-    expect(session.revision).toBe(1)
-  })
-
-  it('publishes revision 200 from confirmed state without optimistic pending contamination', async () => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
-    const { conn, session } = await makePublishingShared()
-    appendForeignTitles(conn, 1, 199)
-    const postGate = deferred()
-    conn.postHook = () => postGate.promise
-    session.dispatch(setTitle('n2', 'optimistic-only'))
-    await until(() => conn.postedOps.length === 1, 'pending local POST')
-    appendForeignTitles(conn, 200, 200)
-    await until(() => conn.putSnapshots.length === 1, 'periodic checkpoint')
-    expect(conn.putSnapshots).toEqual([200])
-    const published = conn.putSnapshotDocuments[0]!
-    expect((published.graphs.g0!.nodes.n1 as { title?: string }).title).toBe('remote-200')
-    expect((published.graphs.g0!.nodes.n2 as { title?: string }).title).toBeUndefined()
-    expect((session.doc.graphs.g0!.nodes.n2 as { title?: string }).title).toBe('optimistic-only')
-    postGate.resolve()
-    await session.settle()
-    info.mockRestore()
+    expect(nodeIds(session)).toContain('n3') // the server's document, not this client's
+    expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('mine')
   })
 
   it('fails loudly on protocol mismatch: 406 is refusal, never negotiation', async () => {
@@ -2510,6 +2465,30 @@ describe('shared DocumentSession', () => {
     expect(nodeIds(session)).toHaveLength(3) // the committed node exactly once
     expect(conflicts).toHaveLength(1) // the ambiguity is surfaced, not silent
     expect(conflicts[0]!.during).toBe('rebase')
+  })
+
+  it('drops an intention whose acknowledgment was lost once the server folds past it', async () => {
+    const { conn, session, conflicts } = await makeShared('actorA')
+    conn.wsAuto = false
+    const orig = conn.postOp.bind(conn)
+    conn.postOp = async (op) => {
+      conn.postOp = orig
+      const out = await orig(op) // the node.add commits at revision 1
+      if (out.kind !== 'accepted') return out
+      // The server folds the commit into its snapshot past the retained
+      // tail, so a retry with the same opId is no longer recognized.
+      conn.snapshotDoc = session.doc // optimistic == confirmed + the commit
+      conn.snapshotRevision = 1
+      conn.retentionFloor = 1
+      conn.forget(op.opId)
+      return { kind: 'error', message: 'connection reset' } // the response never arrives
+    }
+    session.dispatch(addNode)
+    await until(() => session.status.get() === 'live' && session.revision === 1 && conflicts.length === 1, 'resync onto the fold')
+    await session.settle()
+    expect(conn.log).toHaveLength(1) // never committed twice
+    expect(nodeIds(session)).toHaveLength(3) // the committed node exactly once
+    expect(conflicts[0]!.diagnostics[0]!.code).toBe('session.delivery-ambiguous')
   })
 
   it('does not mutate state when closed while a resync snapshot fetch is in flight', async () => {

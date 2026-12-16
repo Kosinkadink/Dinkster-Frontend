@@ -475,7 +475,6 @@ describe('native open-time replacement', () => {
         onEvent: () => () => {}, close: () => {}, sendPresence: () => {},
         postOp: async () => { throw new Error('Offline test connection') },
         fetchOps: async () => { throw new Error('Offline test connection') },
-        putSnapshot: async () => { throw new Error('Offline test connection') },
       }, coreCommandRegistry([], resolve), { actorId: 'mask-editor', schemaResolverFor: () => resolve })
       tab = { ...tab, store: session }
       app.tabs.set(app.tabs.get().map((current) => current.id === tab.id ? tab : current))

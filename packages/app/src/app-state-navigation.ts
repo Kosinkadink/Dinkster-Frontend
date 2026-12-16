@@ -708,11 +708,17 @@ export interface Tab {
    * change it (the session's canEdit is false); follows the session.
    */
   readonly viewOnly?: true;
+  /**
+   * Present on a restored shared tab while its machine cannot be reached to
+   * rejoin the session: rejoining replaces the document with the shared one,
+   * so an edit made meanwhile would be lost.
+   */
+  readonly awaitingRejoin?: true;
   /** Canvas ownership handoff when Open as copy replaces a frozen tab. */
   readonly replacesFrozenTabId?: string;
 }
 
-export { isFrozenTab, isReadOnlyTab } from "./editors.js";
+export { isFrozenTab, isReadOnlyTab, sharedReadOnlyReason } from "./editors.js";
 
 export interface GlslEditorTarget {
   readonly tabId: string;

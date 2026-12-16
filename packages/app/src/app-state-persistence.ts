@@ -1146,6 +1146,10 @@ export class PendingCollabRejoins {
     this.records.delete(collabMembershipKey(record.baseUrl, record.sessionId));
   }
 
+  holdsDocument(documentId: string): boolean {
+    return [...this.records.values()].some((record) => record.documentId === documentId);
+  }
+
   /** Drops the records bound to a closed tab; true when there were any. */
   releaseDocument(documentId: string): boolean {
     const before = this.records.size;
