@@ -13,26 +13,31 @@ import { requestFailure } from './request-failure.js'
 type Routes = typeof ENGINE_ROUTES
 export type RouteArea = keyof Routes
 export type RouteName<A extends RouteArea> = keyof Routes[A] & string
-type RoutePath<A extends RouteArea, N extends RouteName<A>> = Routes[A][N] extends {
+type RoutePath<
+  A extends RouteArea,
+  N extends RouteName<A>,
+> = Routes[A][N] extends {
   readonly path: infer P extends string
 }
   ? P
   : never
-type ParamNames<P extends string> = P extends `${string}{${infer K}}${infer Rest}`
-  ? K | ParamNames<Rest>
-  : never
+type ParamNames<P extends string> =
+  P extends `${string}{${infer K}}${infer Rest}` ? K | ParamNames<Rest> : never
 
-export type RouteRequest<P extends string> = {
+type RouteLocation<P extends string> = {
   readonly query?: Readonly<Record<string, string>>
+} & ([ParamNames<P>] extends [never]
+  ? { readonly params?: undefined }
+  : { readonly params: Readonly<Record<ParamNames<P>, string>> })
+
+export type RouteRequest<P extends string> = RouteLocation<P> & {
   readonly body?: unknown
   readonly signal?: AbortSignal
   readonly cache?: RequestCache
   readonly redirect?: RequestRedirect
+  readonly expectedStatuses?: readonly number[]
   readonly errorDetail?: false
-  readonly onResponse?: (response: Response) => Promise<void>
-} & ([ParamNames<P>] extends [never]
-  ? { readonly params?: undefined }
-  : { readonly params: Readonly<Record<ParamNames<P>, string>> })
+}
 
 /** An area client: one method per frontend-audience route, named as the route. */
 export type RouteMethods<A extends RouteArea> = {
@@ -44,18 +49,14 @@ export interface RouteTransport {
   readonly fetchFn: FetchLike
 }
 
-/**
- * Send a declared route. Answers outside 2xx throw `RequestFailure` carrying
- * the engine's error code and message.
- */
-export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
-  transport: RouteTransport,
+/** Build a declared route URL for HTTP requests, sockets, and cache identity. */
+export function routeUrl<A extends RouteArea, N extends RouteName<A>>(
+  baseUrl: string,
   area: A,
   name: N,
-  request: RouteRequest<RoutePath<A, N>>,
-): Promise<Response> {
+  request: RouteLocation<RoutePath<A, N>>,
+): string {
   const route = ENGINE_ROUTES[area][name] as {
-    readonly method: string
     readonly path: string
   }
   const params = (request.params ?? {}) as Readonly<Record<string, string>>
@@ -63,8 +64,22 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
     encodeURIComponent(params[key]!),
   )
   const query = new URLSearchParams(request.query).toString()
+  return `${baseUrl}${path}${query === '' ? '' : `?${query}`}`
+}
+
+/**
+ * Send a declared route. Answers outside 2xx and `expectedStatuses` throw
+ * `RequestFailure` carrying the engine's error code and message.
+ */
+export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
+  transport: RouteTransport,
+  area: A,
+  name: N,
+  request: RouteRequest<RoutePath<A, N>>,
+): Promise<Response> {
+  const route = ENGINE_ROUTES[area][name] as { readonly method: string }
   const response = await transport.fetchFn(
-    `${transport.baseUrl}${path}${query === '' ? '' : `?${query}`}`,
+    routeUrl(transport.baseUrl, area, name, request),
     {
       method: route.method,
       ...(request.body === undefined
@@ -76,9 +91,12 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       ...(request.cache === undefined ? {} : { cache: request.cache }),
       ...(request.redirect === undefined ? {} : { redirect: request.redirect }),
+      ...(request.expectedStatuses === undefined
+        ? {}
+        : { expectedStatuses: request.expectedStatuses }),
     },
   )
-  await request.onResponse?.(response)
-  if (!response.ok) throw await requestFailure(response, request.errorDetail ?? 'envelope')
+  if (!response.ok && !request.expectedStatuses?.includes(response.status))
+    throw await requestFailure(response, request.errorDetail ?? 'envelope')
   return response
 }

@@ -2,6 +2,19 @@
 // do not edit. Every route here needs a method on its area's client.
 
 export const ENGINE_ROUTES = {
+  execution: {
+    cancel: { method: 'DELETE', path: '/api/jobs/{clientId}/{jobId}' },
+    clearHistory: { method: 'DELETE', path: '/api/history' },
+    deleteHistoryRecord: { method: 'DELETE', path: '/api/history/{runId}' },
+    history: { method: 'GET', path: '/api/history' },
+    historyRecord: { method: 'GET', path: '/api/history/{runId}' },
+    job: { method: 'GET', path: '/api/jobs/{clientId}/{jobId}' },
+    jobByRef: { method: 'GET', path: '/api/jobs/by-ref/{jobRef}' },
+    journal: { method: 'GET', path: '/api/runs/{runId}/journal' },
+    stream: { method: 'GET', path: '/api/events' },
+    submit: { method: 'POST', path: '/api/jobs' },
+    value: { method: 'GET', path: '/api/values' },
+  },
   identity: {
     account: { method: 'GET', path: '/api/account' },
     accountProjects: { method: 'GET', path: '/api/account/projects' },

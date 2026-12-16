@@ -25,6 +25,7 @@ import {
   elabInputsOf,
   elabOutputsOf,
   valueKeyOf,
+  widgetValueOf,
   t,
 } from '@dinkster/core'
 import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type RecordedTextOutput } from './data-lens.js'
@@ -221,31 +222,39 @@ export interface SelectedPreviewAsset {
 const mimeFamilyOfKind = (mediaKind: SelectedPreviewAsset['mediaKind']): string =>
   mediaKind === 'model3d' ? 'model' : mediaKind
 
-/** First stored ASSET value claimed by a registered media renderer. */
+/** A stored file, or the first of a list, when a registered media renderer claims it. */
+export function previewAssetOf(
+  stored: Json | undefined,
+  previewRendererFor: WidgetRegistry['previewRendererFor'],
+): SelectedPreviewAsset | undefined {
+  const first = Array.isArray(stored) ? stored[0] : stored
+  if (typeof first !== 'object' || first === null || Array.isArray(first)) return undefined
+  const asset = first as { digest?: unknown; name?: unknown; size?: unknown; mediaType?: unknown; virtualPath?: unknown }
+  if (typeof asset.digest !== 'string' || !/^blake3:[0-9a-f]{64}$/.test(asset.digest) ||
+      typeof asset.name !== 'string' || typeof asset.size !== 'number' || !Number.isSafeInteger(asset.size) || asset.size < 0 ||
+      typeof asset.mediaType !== 'string' || typeof asset.virtualPath !== 'string') return undefined
+  const mediaKind = previewRendererFor(asset.mediaType)?.mediaKind
+  if (mediaKind !== 'image' && mediaKind !== 'video' && mediaKind !== 'audio' && mediaKind !== 'model3d') return undefined
+  if (!asset.mediaType.startsWith(`${mimeFamilyOfKind(mediaKind)}/`)) return undefined
+  return {
+    digest: asset.digest,
+    name: asset.name,
+    count: Array.isArray(stored) ? stored.length : 1,
+    mediaType: asset.mediaType,
+    mediaKind,
+  }
+}
+
+/** The first previewable file stored in a row whose kind holds files. */
 export function selectedPreviewAssetForRows(
   values: Readonly<Record<string, Json>>,
   rows: readonly { readonly widgetType: string; readonly valueKey: string }[],
   previewRendererFor: WidgetRegistry['previewRendererFor'],
 ): SelectedPreviewAsset | undefined {
   for (const row of rows) {
-    if (row.widgetType !== 'ASSET') continue
-    const stored = values[row.valueKey]
-    const first = Array.isArray(stored) ? stored[0] : stored
-    if (typeof first !== 'object' || first === null || Array.isArray(first)) continue
-    const asset = first as { digest?: unknown; name?: unknown; size?: unknown; mediaType?: unknown; virtualPath?: unknown }
-    if (typeof asset.digest !== 'string' || !/^blake3:[0-9a-f]{64}$/.test(asset.digest) ||
-        typeof asset.name !== 'string' || typeof asset.size !== 'number' || !Number.isSafeInteger(asset.size) || asset.size < 0 ||
-        typeof asset.mediaType !== 'string' || typeof asset.virtualPath !== 'string') continue
-    const mediaKind = previewRendererFor(asset.mediaType)?.mediaKind
-    if (mediaKind !== 'image' && mediaKind !== 'video' && mediaKind !== 'audio' && mediaKind !== 'model3d') continue
-    if (!asset.mediaType.startsWith(`${mimeFamilyOfKind(mediaKind)}/`)) continue
-    return {
-      digest: asset.digest,
-      name: asset.name,
-      count: Array.isArray(stored) ? stored.length : 1,
-      mediaType: asset.mediaType,
-      mediaKind,
-    }
+    if (widgetValueOf(row) !== 'file') continue
+    const selected = previewAssetOf(values[row.valueKey], previewRendererFor)
+    if (selected !== undefined) return selected
   }
   return undefined
 }
@@ -256,7 +265,7 @@ export function assetRowThumbnails(value: Json, loader: PreviewLoader, registry:
   // this bound cannot be visible and must not churn the shared decode cache.
   let remaining = Math.ceil(width / (canvasPaintTokens.widget.valueThumbnail.size + canvasPaintTokens.widget.valueThumbnail.fileNameGap))
   const pictures = (Array.isArray(value) ? value : [value]).map((asset) => {
-    const selected = selectedPreviewAssetForRows({ asset }, [{ widgetType: 'ASSET', valueKey: 'asset' }], registry.previewRendererFor.bind(registry))
+    const selected = previewAssetOf(asset, registry.previewRendererFor.bind(registry))
     if (selected === undefined || selected.name.trim() === '' || (selected.mediaKind !== 'image' && selected.mediaKind !== 'video')) return undefined
     if (remaining-- <= 0) return null
     const source = loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind)

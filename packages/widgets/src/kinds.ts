@@ -986,6 +986,7 @@ export function emptyAssetText(spec: WidgetSpec): string {
 
 export const assetView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.asset', 'ASSET'),
+  filePicker: true,
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     if (spec.place === true && typeof value === 'string') {

@@ -7,7 +7,7 @@ import type { SelectedInputPreview } from "./scene-overlays.js"
 import type { PaletteAnchor } from "./NodePalette.js"
 import { unresolvedAssetBasename } from "./WidgetEditor.js"
 import { extractInvocation, flattenInvocation, type LifecycleSelectionSnapshot } from "./subgraph-lifecycle.js"
-import { boundaryItems } from "@dinkster/core"
+import { boundaryItems, widgetValueOf } from "@dinkster/core"
 import { useAppMessage } from "./locale.js"
 
 export type WidgetLayoutRow = Extract<Hit, { kind: "widget" }>["row"];
@@ -403,7 +403,7 @@ export function storedValueProblems(
   if (value === undefined) return [];
   if (row.derivedValue !== undefined) value = row.derivedValue;
   if (
-    row.spec.widgetType === "ASSET" &&
+    widgetValueOf(row.spec) === "file" &&
     row.spec.selection !== true &&
     row.spec.place !== true &&
     typeof value === "string"

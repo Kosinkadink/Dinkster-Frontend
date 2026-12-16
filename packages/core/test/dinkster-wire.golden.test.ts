@@ -524,7 +524,7 @@ describe('Dinkster schema wire', () => {
     }
   })
 
-  it.each(['positional', 'keyed'] as const)('omits only empty optional file widgets during %s import', (form) => {
+  it.each(['positional', 'keyed'] as const)('omits empty file widgets, optional or required, during %s import', (form) => {
     const descriptor = { digest: `blake3:${'a'.repeat(64)}`, name: 'paint.png', size: 17, mediaType: 'image/png', virtualPath: 'mounts/input/paint.png' }
     for (const [required, filename] of [[false, ''], [true, ''], [false, 'paint.png'], [false, 'missing.png'], [false, ' ']] as const) {
       const parsed = parseDinksterSchema('Paint', { body: [
@@ -537,12 +537,30 @@ describe('Dinkster schema wire', () => {
       const resolve = () => schema
       const imported = importLitegraph({ nodes: [{ id: 1, type: 'Paint', widgets_values: form === 'positional' ? [filename, 768, ''] : { mask: filename, width: 768, label: '' } }], links: [] }, resolve)
       expect(imported.document).toBeDefined()
-      const omitted = !required && filename === ''
+      const omitted = filename === ''
       expect(imported.document!.graphs.g0!.nodes.n1!.values).toEqual({ width: 768, label: '', ...(omitted ? {} : { mask: filename }) })
       const resolved = resolveImportedAssetLiterals(imported.document!, resolve, (name) => name === 'paint.png' ? descriptor : undefined)
       expect(resolved.unresolved).toEqual(omitted || filename === 'paint.png' ? [] : [{ graphId: 'g0', nodeId: 'n1', inputId: 'mask', name: filename }])
       expect(resolved.document.graphs.g0!.nodes.n1!.values).toEqual({ width: 768, label: '', ...(omitted ? {} : { mask: filename === 'paint.png' ? descriptor : filename }) })
     }
+  })
+
+  it('imports the empty frame a ComfyUI Webcam Capture saves as no frame', () => {
+    const parsed = parseDinksterSchema('dinkster.image.webcam_capture', { body: [
+      { kind: 'input', id: 'image', required: true, pin: false, type: concrete('IMAGE'),
+        widget: { type: 'WEBCAM', reads: { width: 'width', height: 'height', capture_on_queue: 'capture_on_queue' } } },
+      { kind: 'input', id: 'width', required: true, default: 0, type: concrete('INT'), widget: { type: 'NUMBER', min: 0, max: 16384, step: 1 } },
+      { kind: 'input', id: 'height', required: true, default: 0, type: concrete('INT'), widget: { type: 'NUMBER', min: 0, max: 16384, step: 1 } },
+      { kind: 'input', id: 'capture_on_queue', required: true, default: true, type: concrete('BOOLEAN'), widget: { type: 'BOOLEAN', labelOn: 'on', labelOff: 'off' } },
+      { kind: 'output', id: 'IMAGE', type: concrete('IMAGE') },
+    ] })
+    expect(parsed.diagnostics).toEqual([])
+    const schema = parsed.schema!
+    const resolve = () => schema
+    // What ComfyUI stores for a Webcam Capture: its frame is uploaded only when a prompt is built.
+    const imported = importLitegraph({ nodes: [{ id: 1, type: schema.type, widgets_values: ['', 480, 360, true, 'capture'] }], links: [] }, resolve)
+    expect(imported.document!.graphs.g0!.nodes.n1!.values).toEqual({ width: 480, height: 360, capture_on_queue: true })
+    expect(resolveImportedAssetLiterals(imported.document!, resolve, () => undefined).unresolved).toEqual([])
   })
 
   it('compiles required initial family positions without requiring an authored tail', () => {

@@ -687,7 +687,7 @@ describe("background edit authority", () => {
         .get()
         .filter((problem) => problem.code.startsWith("command.")),
     ).toEqual([]);
-    app.reportProblems(tab.id, [
+    app.problems.report(tab.id, [
       {
         severity: "error",
         origin: "command",

@@ -7313,46 +7313,98 @@ describe("websocket", () => {
     conn.disconnect();
   });
 
-  it("stops before opening or retrying when the events preflight denies a session delegation", async () => {
-    const scheduled: (() => void)[] = [];
-    const problems: Diagnostic[] = [];
-    const webSocketFactory = vi.fn(() => new FakeWs());
-    const conn = new DinksterConnection({
-      id: C0,
-      baseUrl: "http://test",
-      clientId: "agent-id",
-      token: "session-delegation",
-      actorKind: "agent",
-      fetchFn: async () =>
-        jsonResponse(403, {
-          error: "delegation-session-required",
-          message: "this delegation is limited to session s1",
-        }),
-      webSocketFactory,
-      scheduleFn: (callback) => {
-        scheduled.push(callback);
-        return callback;
-      },
-      cancelFn: () => {},
-    });
-    conn.onProblem((problem) => problems.push(problem));
-
-    conn.connect();
-    await vi.waitFor(() => expect(conn.status.get()).toBe("disconnected"));
-    expect(webSocketFactory).not.toHaveBeenCalled();
-    expect(scheduled).toEqual([]);
-    expect(problems).toEqual([
-      expect.objectContaining({
-        code: "execution.events.delegation-session-required",
-        message: "this delegation is limited to session s1",
-        data: {
-          status: 403,
-          code: "delegation-session-required",
-          operation: "events",
+  it.each(["events", "ws-ticket"] as const)(
+    "stops before opening or retrying when %s denies a session delegation",
+    async (operation) => {
+      const scheduled: (() => void)[] = [];
+      const problems: Diagnostic[] = [];
+      const webSocketFactory = vi.fn(() => new FakeWs());
+      const conn = new DinksterConnection({
+        id: C0,
+        baseUrl: "http://test",
+        clientId: "agent-id",
+        token: "session-delegation",
+        actorKind: "agent",
+        fetchFn: async (url) =>
+          operation === "ws-ticket" && url.includes("/api/events?")
+            ? jsonResponse(400, { error: "websocket-upgrade-required" })
+            : jsonResponse(403, {
+                error: "delegation-session-required",
+                message: "this delegation is limited to session s1",
+              }),
+        webSocketFactory,
+        scheduleFn: (callback) => {
+          scheduled.push(callback);
+          return callback;
         },
-      }),
-    ]);
-  });
+        cancelFn: () => {},
+      });
+      conn.onProblem((problem) => problems.push(problem));
+
+      conn.connect();
+      await vi.waitFor(() => expect(conn.status.get()).toBe("disconnected"));
+      expect(webSocketFactory).not.toHaveBeenCalled();
+      expect(scheduled).toEqual([]);
+      expect(problems).toEqual([
+        expect.objectContaining({
+          code: `execution.${operation}.delegation-session-required`,
+          message: "this delegation is limited to session s1",
+          data: {
+            status: 403,
+            code: "delegation-session-required",
+            operation,
+          },
+        }),
+      ]);
+    },
+  );
+
+  it.each(["events", "ws-ticket"] as const)(
+    "retries a transient %s failure instead of retiring the connection",
+    async (operation) => {
+      const scheduled: (() => void)[] = [];
+      let refused = false;
+      let socket: FakeWs | undefined;
+      const conn = new DinksterConnection({
+        id: C0,
+        baseUrl: "http://test",
+        clientId: "agent-id",
+        token: "delegation",
+        actorKind: "agent",
+        fetchFn: async (url) => {
+          const ticket = url.endsWith("/api/auth/ws-ticket");
+          if (!refused && ticket === (operation === "ws-ticket")) {
+            refused = true;
+            return jsonResponse(503, {
+              error: "service-unavailable",
+              message: "Restarting",
+            });
+          }
+          return ticket
+            ? jsonResponse(200, { ticket: "single-use" })
+            : jsonResponse(400, {
+                error: "invalid-request",
+                message: "Upgrade required",
+              });
+        },
+        webSocketFactory: () => (socket = new FakeWs()),
+        scheduleFn: (callback) => {
+          scheduled.push(callback);
+          return callback;
+        },
+        cancelFn: () => {},
+      });
+      conn.connect();
+      await vi.waitFor(() => expect(scheduled).toHaveLength(1));
+      expect(conn.status.get()).toBe("reconnecting");
+      expect(socket).toBeUndefined();
+      scheduled.shift()!();
+      await vi.waitFor(() => expect(socket).toBeDefined());
+      socket!.onopen?.({});
+      expect(conn.status.get()).toBe("connected");
+      conn.disconnect();
+    },
+  );
 
   it("makes authorization loss on reconnect terminal and observable", async () => {
     const scheduled: (() => void)[] = [];

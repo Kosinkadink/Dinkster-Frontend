@@ -6,7 +6,7 @@ import {
   coreCommandRegistry,
   documentNodeResolver,
   documentResolver,
-  isAssetWidgetInput,
+  widgetValueOf,
   normalizeComboOption,
   occurrenceDynamicView,
   runPress,
@@ -128,7 +128,7 @@ export function createActionHost(app: AppState, surfaces: ButtonSurfaces | undef
     const resolve = resolverOf(tab)
     const editorFor = (field: ElaboratedInput) => {
       const spec = field.spec.widget
-      if (surfaces === undefined || spec === undefined || NO_HOST_EDITOR.has(spec.widgetType) || isAssetWidgetInput(field.spec)) return undefined
+      if (surfaces === undefined || spec === undefined || NO_HOST_EDITOR.has(spec.widgetType) || widgetValueOf(spec) === 'file') return undefined
       if (app.widgetRegistryForTab(tab).kind(spec.widgetType) === undefined) return undefined
       return (signal: AbortSignal, initial: Json | undefined) =>
         surfacesOf().edit({ place, label: field.spec.displayName ?? field.spec.id, spec, initial }, signal)

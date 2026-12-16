@@ -106,6 +106,7 @@ import {
 } from './mirror-image-previews.js'
 import {
   deriveNodePreviewSurface,
+  previewAssetOf,
   selectedPreviewAssetForRows,
   type PreviewLoader,
   type NodePreviewStripItem,
@@ -670,8 +671,7 @@ export function representedPreviewAssetForNode(
       if (output.spec.preview !== true) continue
       const media = mediaOutputs.get(output.address.port)
       if (media === undefined || media.edits.length === 0) continue
-      const selected = selectedPreviewAssetForRows({ asset: media.asset as unknown as Json },
-        [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+      const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor)
       if (selected !== undefined) return { ...selected, edits: media.edits, outputId: output.address.port }
     }
   }
@@ -708,14 +708,13 @@ export function chosenUpstreamAsset(
 ): SelectedPreviewAsset | undefined {
   const media = knownMedia === undefined ? mediaBeforeRun(walker, at) : knownMedia.input
   if (media !== undefined) {
-    const selected = selectedPreviewAssetForRows({ asset: media.asset as unknown as Json },
-      [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+    const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor)
     if (selected !== undefined) return { ...selected, ...(media.edits.length === 0 ? {} : { edits: media.edits }) }
   }
   const arriving = walker.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) } })
   const chosen = arriving?.kind === 'producer' ? representedFileOf(walker, arriving, at) : undefined
   if (chosen === undefined) return undefined
-  const selected = selectedPreviewAssetForRows({ asset: chosen.value }, [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+  const selected = previewAssetOf(chosen.value, previewRendererFor)
   // Unknown picture edits must not fall back to the original file.
   return selected?.mediaKind === 'image' || selected?.mediaKind === 'video' ? undefined : selected
 }
