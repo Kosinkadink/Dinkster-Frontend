@@ -59,7 +59,20 @@ class FakeWS implements WebSocketLike {
   }
 }
 
-function harness(overrides: Partial<CollabHttpConnectionConfig> = {}) {
+/** The events route answers a plain GET with 400 when it would accept the upgrade. */
+const upgradeAllowed = (): Response => jsonResponse(400, { error: 'invalid-request' })
+
+/** Answer every pre-upgrade probe with `probe`; other requests reach `fetchFn`. */
+const probed = (fetchFn: FetchLike, probe: () => Response | Promise<Response> = upgradeAllowed): FetchLike =>
+  async (url, init) => url.endsWith('/events') ? probe() : fetchFn(url, init)
+
+/** Sockets open after their probe answers. */
+async function opened(sockets: readonly FakeWS[], count = 1): Promise<FakeWS> {
+  await vi.waitFor(() => expect(sockets).toHaveLength(count))
+  return sockets[count - 1]!
+}
+
+function harness(overrides: Partial<CollabHttpConnectionConfig> = {}, probe?: () => Response | Promise<Response>) {
   const sockets: FakeWS[] = []
   const wsUrls: string[] = []
   const scheduled: (() => void)[] = []
@@ -68,7 +81,6 @@ function harness(overrides: Partial<CollabHttpConnectionConfig> = {}) {
     baseUrl: 'http://test:8765',
     sessionId: 's1',
     actorId: 'alice',
-    fetchFn: async () => jsonResponse(500, { error: 'unexpected fetch' }),
     webSocketFactory: (url) => {
       wsUrls.push(url)
       const s = new FakeWS()
@@ -81,6 +93,7 @@ function harness(overrides: Partial<CollabHttpConnectionConfig> = {}) {
     },
     cancelFn: () => {},
     ...overrides,
+    fetchFn: probed(overrides.fetchFn ?? (async () => jsonResponse(500, { error: 'unexpected fetch' })), probe),
   })
   connection.onEvent((e) => events.push(e))
   return { connection, sockets, wsUrls, scheduled, events }
@@ -134,8 +147,9 @@ describe('delegation transport', () => {
     const fetchFn = vi.fn(async () => jsonResponse(200, descriptor))
     const cancelFn = vi.fn()
     const { connection, sockets, events } = harness({ fetchFn, cancelFn, scheduleFn: (run, delay) => { const timer = { run, delay }; timers.push(timer); return timer } })
-    sockets[0]!.onopen?.({})
-    sockets[0]!.onclose?.({ code: 1008, reason: 'user-session-required' })
+    const ws = await opened(sockets)
+    ws.onopen?.({})
+    ws.onclose?.({ code: 1008, reason: 'user-session-required' })
     expect(events.map((event) => event.kind)).toEqual(['disconnected', 'denial'])
     expect(timers.map((timer) => timer.delay)).toEqual([30_000])
     expect(fetchFn).not.toHaveBeenCalled()
@@ -192,8 +206,9 @@ describe('delegation transport', () => {
     http.connection.close()
 
     const socket = harness()
-    socket.sockets[0]!.onopen?.({})
-    socket.sockets[0]!.onclose?.({ code: 1008, reason: 'delegation-revoked:delegation-456' })
+    const ws = await opened(socket.sockets)
+    ws.onopen?.({})
+    ws.onclose?.({ code: 1008, reason: 'delegation-revoked:delegation-456' })
     expect(socket.connection.denial).toMatchObject({
       code: 'delegation-revoked', delegationId: 'delegation-456', operation: 'events',
     })
@@ -205,6 +220,7 @@ describe('delegation transport', () => {
     const fetchFn = vi.fn(async () => jsonResponse(403, { error: 'capability-required' }))
     const cancelFn = vi.fn()
     const { connection, sockets, events, scheduled } = harness({ fetchFn, cancelFn })
+    await opened(sockets)
     const call = () => operation === 'fetchSnapshot' ? connection.fetchSnapshot() : connection.fetchOps(0)
     await expect(call()).rejects.toMatchObject({ diagnostic: { version: 1, type: 'collab.denial', status: 403, code: 'capability-required', actorId: 'alice', sessionId: 's1' } })
     expect(connection.denial).not.toHaveProperty('opId')
@@ -216,54 +232,31 @@ describe('delegation transport', () => {
     connection.close()
   })
 
-  it('stops a forbidden session probe even when both ticket requests succeed', async () => {
-    let finishProbe!: (response: Response) => void
-    let finishTicket!: (response: Response) => void
-    let tickets = 0
-    const fetchFn = vi.fn(async (url: string, _init?: RequestInit) => {
-      if (url.endsWith('/ws-ticket')) {
-        if (++tickets === 1) return jsonResponse(200, { ticket: 'first' })
-        return new Promise<Response>((resolve) => { finishTicket = resolve })
-      }
-      return new Promise<Response>((resolve) => { finishProbe = resolve })
-    })
-    const { connection, sockets, events, scheduled } = harness({ actorKind: 'agent', fetchFn })
-    await vi.waitFor(() => expect(sockets).toHaveLength(1))
-    sockets[0]!.onopen?.({})
-    frame(sockets[0]!, { type: 'session', ...descriptor })
-    sockets[0]!.onclose?.({})
-    for (const callback of scheduled.splice(0)) callback()
-    expect(tickets).toBe(2)
-    finishProbe(jsonResponse(403, { error: 'capability-required' }))
-    await vi.waitFor(() => expect(events.some((event) => event.kind === 'denial')).toBe(true))
-    finishTicket(jsonResponse(200, { ticket: 'second' }))
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    for (const callback of scheduled.splice(0)) callback()
-    expect(events.map((event) => event.kind)).toEqual(['connected', 'disconnected', 'denial'])
-    expect(connection.denial).toMatchObject({ status: 403, operation: 'session', version: 1 })
-    expect(sockets).toHaveLength(1)
-    expect(fetchFn).toHaveBeenCalledTimes(3)
-    expect(fetchFn.mock.calls.every(([, init]) => init?.signal?.aborted)).toBe(true)
-    await expect(connection.fetchOps(0)).rejects.toMatchObject({ diagnostic: connection.denial })
-    expect(fetchFn).toHaveBeenCalledTimes(3)
-    connection.close()
-  })
-
-  it('cancels a sleeping probe and queued reconnect after a snapshot denial', async () => {
-    const fetchFn = vi.fn(async (url: string) => jsonResponse(url.endsWith('/snapshot') ? 403 : 500, { error: 'forbidden' }))
-    const cancelFn = vi.fn()
-    const { connection, sockets, events, scheduled } = harness({ fetchFn, cancelFn })
-    sockets[0]!.onopen?.({})
-    sockets[0]!.onclose?.({})
-    await vi.waitFor(() => expect(scheduled).toHaveLength(2))
-    await expect(connection.fetchSnapshot()).rejects.toMatchObject({ diagnostic: { status: 403 } })
-    expect(cancelFn).toHaveBeenCalledTimes(2)
-    for (const callback of scheduled.splice(0)) callback()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(fetchFn).toHaveBeenCalledTimes(2)
-    expect(sockets).toHaveLength(1)
-    expect(events.filter((event) => event.kind === 'denial')).toHaveLength(1)
-    connection.close()
+  it('a refused upgrade ends the live status with the denial and stops reconnecting', async () => {
+    let refuse = false
+    const probe = vi.fn(() => refuse ? jsonResponse(403, { error: 'session-role' }) : upgradeAllowed())
+    const fetchFn = async (url: string) => url.endsWith('/snapshot')
+      ? jsonResponse(200, { revision: 3, document: sessionDocument() })
+      : jsonResponse(500, { error: 'unexpected fetch' })
+    const { connection, sockets, scheduled } = harness({ fetchFn }, probe)
+    const session = await connectSharedSession(connection, coreCommandRegistry(), { actorId: 'alice', onListenerError: () => {} })
+    try {
+      const ws = await opened(sockets)
+      ws.onopen?.({})
+      frame(ws, { type: 'session', ...descriptor })
+      expect(session.status.get()).toBe('live')
+      refuse = true
+      ws.onclose?.({})
+      expect(session.status.get()).toBe('reconnecting')
+      for (const callback of scheduled.splice(0)) callback()
+      await vi.waitFor(() => expect(connection.denial).toBeDefined())
+      await expect(session.settle()).rejects.toMatchObject({ diagnostic: { status: 403, code: 'session-role', operation: 'events' } })
+      expect(session.status.get()).toBe('error')
+      for (const callback of scheduled.splice(0)) callback()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(probe).toHaveBeenCalledTimes(2)
+      expect(sockets).toHaveLength(1)
+    } finally { session.close() }
   })
 
   it.each([[403, 'capability-required', 'forbidden'], [409, 'actor-principal-mismatch', 'actor-principal-mismatch'], [429, 'actor-limit', 'rate-limited']] as const)('maps HTTP %s to a terminal versioned denial', async (status, code, kind) => {
@@ -296,6 +289,9 @@ describe('delegation transport', () => {
       return jsonResponse(200, { ...op, sessionId: 's1', revision: ++revision, timestamp: 1 })
     } })
     const session = await connectSharedSession(connection, coreCommandRegistry(), { actorId: 'alice', onListenerError: () => {} })
+    const ws = await opened(sockets)
+    ws.onopen?.({})
+    frame(ws, { type: 'session', ...descriptor, revision: 0 })
     const titles = () => session.doc.graphs['g0']!.nodes['n1']!.title
     const rename = (title: string) => session.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title } })
     const statuses: string[] = []
@@ -328,7 +324,7 @@ describe('delegation transport', () => {
       expect(posted).toHaveLength(5)
       const closing = session.settle()
       if (terminal === 'close') session.close()
-      else frame(sockets[0]!, { type: 'session', ...descriptor, protocolVersion: 999 })
+      else frame(ws, { type: 'session', ...descriptor, protocolVersion: 999 })
       await closing
       expect(session.status.get()).toBe(terminal === 'close' ? 'closed' : 'error')
       expect(vi.getTimerCount()).toBe(0)
@@ -525,9 +521,9 @@ describe('snapshot and catch-up routes', () => {
 
 describe('WS frame shaping', () => {
 
-  it('shapes the descriptor-first session frame into connected, then op frames in order', () => {
+  it('shapes the descriptor-first session frame into connected, then op frames in order', async () => {
     const { sockets, events } = harness()
-    const ws = sockets[0]!
+    const ws = await opened(sockets)
     ws.onopen?.({})
     frame(ws, { type: 'session', ...descriptor })
     frame(ws, { type: 'op', ...serverOp })
@@ -541,7 +537,7 @@ describe('WS frame shaping', () => {
     ])
   })
 
-  it('replays frames that arrived before the first subscriber, in order, exactly once', () => {
+  it('replays frames that arrived before the first subscriber, in order, exactly once', async () => {
     // The WS connects in the constructor, so the descriptor frame and any
     // replayed ops can land while the joiner is still awaiting the HTTP
     // snapshot. They must reach the (later) first subscriber or a rejoin
@@ -551,7 +547,7 @@ describe('WS frame shaping', () => {
       baseUrl: 'http://test:8765',
       sessionId: 's1',
       actorId: 'alice',
-      fetchFn: async () => jsonResponse(500, { error: 'unexpected fetch' }),
+      fetchFn: probed(async () => jsonResponse(500, { error: 'unexpected fetch' })),
       webSocketFactory: () => {
         const s = new FakeWS()
         sockets.push(s)
@@ -560,7 +556,7 @@ describe('WS frame shaping', () => {
       scheduleFn: () => 1,
       cancelFn: () => {},
     })
-    const ws = sockets[0]!
+    const ws = await opened(sockets)
     ws.onopen?.({})
     frame(ws, { type: 'session', ...descriptor })
     frame(ws, { type: 'op', ...serverOp })
@@ -581,13 +577,13 @@ describe('WS frame shaping', () => {
     connection.close()
   })
 
-  it('does not buffer presence or disconnected pre-subscription: a presence flood cannot evict the descriptor', () => {
+  it('does not buffer presence or disconnected pre-subscription: a presence flood cannot evict the descriptor', async () => {
     const sockets: FakeWS[] = []
     const connection = new CollabHttpConnection({
       baseUrl: 'http://test:8765',
       sessionId: 's1',
       actorId: 'alice',
-      fetchFn: async () => jsonResponse(500, { error: 'unexpected fetch' }),
+      fetchFn: probed(async () => jsonResponse(500, { error: 'unexpected fetch' })),
       webSocketFactory: () => {
         const s = new FakeWS()
         sockets.push(s)
@@ -596,7 +592,7 @@ describe('WS frame shaping', () => {
       scheduleFn: () => 1,
       cancelFn: () => {},
     })
-    const ws = sockets[0]!
+    const ws = await opened(sockets)
     ws.onopen?.({})
     frame(ws, { type: 'session', ...descriptor })
     // Well past the 4096 buffer cap: were presence buffered, the flood
@@ -612,7 +608,7 @@ describe('WS frame shaping', () => {
     connection.close()
   })
 
-  it('a maximum-retention replay (descriptor + 4096 ops) never evicts the descriptor', () => {
+  it('a maximum-retention replay (descriptor + 4096 ops) never evicts the descriptor', async () => {
     // A legal replay at the server's retention cap is one descriptor plus
     // 4096 ops - one more event than the buffer cap. Overflow must evict
     // the oldest OP, never the descriptor: gap detection repairs a missing
@@ -622,7 +618,7 @@ describe('WS frame shaping', () => {
       baseUrl: 'http://test:8765',
       sessionId: 's1',
       actorId: 'alice',
-      fetchFn: async () => jsonResponse(500, { error: 'unexpected fetch' }),
+      fetchFn: probed(async () => jsonResponse(500, { error: 'unexpected fetch' })),
       webSocketFactory: () => {
         const s = new FakeWS()
         sockets.push(s)
@@ -631,7 +627,7 @@ describe('WS frame shaping', () => {
       scheduleFn: () => 1,
       cancelFn: () => {},
     })
-    const ws = sockets[0]!
+    const ws = await opened(sockets)
     ws.onopen?.({})
     frame(ws, { type: 'session', ...descriptor, revision: 0 })
     for (let i = 1; i <= 4096; i++) {
@@ -648,13 +644,13 @@ describe('WS frame shaping', () => {
     connection.close()
   })
 
-  it('a frame arriving during the first-subscriber flush queues behind the older buffered events', () => {
+  it('a frame arriving during the first-subscriber flush queues behind the older buffered events', async () => {
     const sockets: FakeWS[] = []
     const connection = new CollabHttpConnection({
       baseUrl: 'http://test:8765',
       sessionId: 's1',
       actorId: 'alice',
-      fetchFn: async () => jsonResponse(500, { error: 'unexpected fetch' }),
+      fetchFn: probed(async () => jsonResponse(500, { error: 'unexpected fetch' })),
       webSocketFactory: () => {
         const s = new FakeWS()
         sockets.push(s)
@@ -663,7 +659,7 @@ describe('WS frame shaping', () => {
       scheduleFn: () => 1,
       cancelFn: () => {},
     })
-    const ws = sockets[0]!
+    const ws = await opened(sockets)
     ws.onopen?.({})
     frame(ws, { type: 'session', ...descriptor })
     frame(ws, { type: 'op', ...serverOp })
@@ -684,9 +680,9 @@ describe('WS frame shaping', () => {
     connection.close()
   })
 
-  it('relays presence frames (payload optional), dropping frames without a usable actorId', () => {
+  it('relays presence frames (payload optional), dropping frames without a usable actorId', async () => {
     const { sockets, events } = harness()
-    const ws = sockets[0]!
+    const ws = await opened(sockets)
     ws.onopen?.({})
     frame(ws, { type: 'presence', actorId: 'bob', payload: { cursor: [1, 2] } })
     frame(ws, { type: 'presence', actorId: 'bob' })
@@ -698,9 +694,9 @@ describe('WS frame shaping', () => {
     ])
   })
 
-  it('shapes session_closed and ignores unknown frames, non-JSON, and non-string data as noise', () => {
+  it('shapes session_closed and ignores unknown frames, non-JSON, and non-string data as noise', async () => {
     const { sockets, events } = harness()
-    const ws = sockets[0]!
+    const ws = await opened(sockets)
     ws.onopen?.({})
     frame(ws, { type: 'future-frame', anything: true })
     ws.onmessage?.({ data: 'not json' })
@@ -710,23 +706,23 @@ describe('WS frame shaping', () => {
     expect(events).toEqual([{ kind: 'session-closed' }])
   })
 
-  it('surfaces a transport drop as disconnected once, then reconnects and shapes the fresh descriptor', () => {
+  it('surfaces a transport drop as disconnected once, then reconnects and shapes the fresh descriptor', async () => {
     const { sockets, scheduled, events } = harness()
-    const ws = sockets[0]!
+    const ws = await opened(sockets)
     ws.onopen?.({})
     frame(ws, { type: 'session', ...descriptor })
     ws.onclose?.({}) // slow-subscriber close or network death
     expect(events).toEqual([{ kind: 'connected', descriptor }, { kind: 'disconnected' }])
     scheduled.shift()!() // reconnect backoff fires; socket B opens
-    const wsB = sockets[1]!
+    const wsB = await opened(sockets, 2)
     wsB.onopen?.({})
     frame(wsB, { type: 'session', ...descriptor, revision: 9 })
     expect(events[2]).toEqual({ kind: 'connected', descriptor: { ...descriptor, revision: 9 } })
   })
 
-  it('close() tears down deliberately: no disconnected event, later frames ignored, unsubscribe works', () => {
+  it('close() tears down deliberately: no disconnected event, later frames ignored, unsubscribe works', async () => {
     const { connection, sockets, events } = harness()
-    const ws = sockets[0]!
+    const ws = await opened(sockets)
     ws.onopen?.({})
     connection.close()
     frame(ws, { type: 'op', ...serverOp })
@@ -737,64 +733,36 @@ describe('WS frame shaping', () => {
       throw new Error('unsubscribed listener must not fire')
     })
     off()
-    again.sockets[0]!.onopen?.({})
-    frame(again.sockets[0]!, { type: 'session_closed' })
+    const againWs = await opened(again.sockets)
+    againWs.onopen?.({})
+    frame(againWs, { type: 'session_closed' })
     expect(again.events).toEqual([{ kind: 'session-closed' }])
   })
 })
 
 describe('gone-session probe', () => {
-  it('resolves a dead reconnect loop against a deleted session into session-closed', async () => {
-    // A deleted session refuses the WS upgrade forever (404 before the
-    // socket exists) and the session_closed broadcast is best-effort - the
-    // probe is the guaranteed path to a terminal state.
-    const { sockets, events } = harness({
-      fetchFn: async () => jsonResponse(404, { error: 'no such session' }),
-    })
-    const ws = sockets[0]!
+  it('turns the refused upgrade of a deleted session into session-closed and stops reconnecting', async () => {
+    // A deleted session refuses the upgrade (404) and the session_closed
+    // broadcast can be lost with the transport; the probe is the guaranteed
+    // path to a terminal state.
+    let gone = false
+    const { sockets, events, scheduled } = harness({}, () => gone ? jsonResponse(404, { error: 'unknown-session' }) : upgradeAllowed())
+    const ws = await opened(sockets)
     ws.onopen?.({})
-    ws.onclose?.({}) // unexpected drop; reconnect loop + probe start
-    await vi.waitFor(() => {
-      expect(events).toContainEqual({ kind: 'session-closed' })
-    })
-    expect(events).toEqual([{ kind: 'disconnected' }, { kind: 'session-closed' }])
-  })
-
-  it('keeps polling through unreachable-server probes and stands down when the socket reconnects', async () => {
-    let calls = 0
-    let reachable = false
-    const { sockets, scheduled, events } = harness({
-      fetchFn: async () => {
-        calls += 1
-        if (!reachable) throw new Error('connection refused')
-        return jsonResponse(200, descriptor)
-      },
-    })
-    const ws = sockets[0]!
-    ws.onopen?.({})
+    gone = true
     ws.onclose?.({})
-    // unreachable: no verdict, keep polling (the probe parks on its delay)
-    await vi.waitFor(() => expect(scheduled.length).toBe(2)) // [reconnect backoff, probe delay]
-    expect(calls).toBe(1)
-    expect(events).toEqual([{ kind: 'disconnected' }])
-    reachable = true
-    scheduled[1]!() // fire the probe delay
-    await vi.waitFor(() => expect(calls).toBe(2)) // session exists: not gone, poll again
-    expect(events).toEqual([{ kind: 'disconnected' }])
-    await vi.waitFor(() => expect(scheduled.length).toBe(3)) // next probe delay parked
-    scheduled[0]!() // reconnect backoff fires; socket B opens
-    sockets[1]!.onopen?.({})
-    scheduled[2]!() // the pending probe delay resolves after reconnection
-    await new Promise((r) => setTimeout(r, 0))
-    expect(calls).toBe(2) // probe stood down without another fetch
-    expect(events).toEqual([{ kind: 'disconnected' }])
+    for (const callback of scheduled.splice(0)) callback()
+    await vi.waitFor(() => expect(events).toContainEqual({ kind: 'session-closed' }))
+    expect(events).toEqual([{ kind: 'disconnected' }, { kind: 'session-closed' }])
+    expect(scheduled).toHaveLength(0)
+    expect(sockets).toHaveLength(1)
   })
 })
 
 describe('presence egress', () => {
-  it('stamps the configured actorId on outbound presence and drops frames while disconnected', () => {
+  it('stamps the configured actorId on outbound presence and drops frames while disconnected', async () => {
     const { connection, sockets } = harness()
-    const ws = sockets[0]!
+    const ws = await opened(sockets)
     connection.sendPresence({ cursor: [3, 4] }) // WS not open yet: dropped, never queued
     expect(ws.sent).toEqual([])
     ws.onopen?.({})

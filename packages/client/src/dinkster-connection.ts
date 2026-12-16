@@ -112,6 +112,7 @@ import type {
 } from "./execution-store.js";
 import { EngineNotReadyError, parseEngineNotReady } from "./supervisor.js";
 import {
+  probedUpgrade,
   ReconnectingSocket,
   type CancelFn,
   type ConnectionStatus,
@@ -569,19 +570,15 @@ export class DinksterConnection {
     this.socket = new ReconnectingSocket({
       url: wsUrl,
       ...((config.token !== undefined || config.actorKind === "agent") && {
-        resolveUrl: async () => {
-          if (config.token === undefined && config.actorKind !== "agent")
-            return wsUrl;
-          await this.executionRequest(
-            "events",
-            this.api.execution.stream(this.clientId),
-          );
-          const body = await this.executionRequest(
-            "ws-ticket",
-            this.api.identity.wsTicket(),
-          );
-          return `${wsUrl}${wsUrl.includes("?") ? "&" : "?"}ticket=${encodeURIComponent(body.ticket)}`;
-        },
+        resolveUrl: probedUpgrade(
+          wsUrl,
+          () =>
+            this.executionRequest(
+              "events",
+              this.api.execution.stream(this.clientId),
+            ),
+          () => this.executionRequest("ws-ticket", this.api.identity.wsTicket()),
+        ),
       }),
       ...(config.webSocketFactory
         ? { webSocketFactory: config.webSocketFactory }

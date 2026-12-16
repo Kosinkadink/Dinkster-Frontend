@@ -286,6 +286,8 @@ class FakeConnection implements CollabConnection {
 
   onEvent(listener: (event: CollabConnectionEvent) => void): () => void {
     this.listeners.add(listener)
+    // Like the real transport: the socket's descriptor frame reaches the first subscriber.
+    if (this.listeners.size === 1) listener({ kind: 'connected', descriptor: this.descriptor() })
     return () => this.listeners.delete(listener)
   }
 
