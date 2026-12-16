@@ -53,6 +53,12 @@ export interface WidgetKind<V extends Json = Json> {
   validate(value: V, spec: WidgetSpec): readonly Diagnostic[]
   /** Default view chosen from schema hints (multiline, display: slider, ...). */
   defaultView(spec: WidgetSpec): string
+  /**
+   * An editor that writes its value as separate inputs (its `parts.writes`)
+   * shows the value assembled from what each part holds, keyed by part name.
+   * Undefined while the parts do not make a value.
+   */
+  fromParts?(parts: Readonly<Record<string, Json | undefined>>): Json | undefined
   /** Compatible looks offered when the schema has no explicit representation set. */
   representations?(spec: WidgetSpec): WidgetRepresentationsSpec | undefined
 }
