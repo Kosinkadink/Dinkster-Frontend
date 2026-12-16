@@ -6160,7 +6160,7 @@ describe("submit", () => {
         nodes: {
           r: {
             region: {
-              kind: "map",
+              kind: "repeat",
               ports: { item: { kind: "concrete", types: ["INT"] } },
               elementPorts: ["item"],
               inputs: { item: [1] },
@@ -6243,7 +6243,7 @@ describe("submit", () => {
         nodes: {
           outer: {
             region: {
-              kind: "map",
+              kind: "repeat",
               ports: { item: { kind: "concrete", types: ["INT"] } },
               elementPorts: ["item"],
               inputs: { item: [1] },
@@ -6251,7 +6251,7 @@ describe("submit", () => {
                 nodes: {
                   inner: {
                     region: {
-                      kind: "map",
+                      kind: "repeat",
                       ports: { item: { kind: "concrete", types: ["INT"] } },
                       elementPorts: ["item"],
                       inputs: { item: [1] },

@@ -44,7 +44,7 @@ describe('executionProgress', () => {
         nodes: {
           root: { nodeType: 'Root', inputs: {} },
           region: { region: {
-            kind: 'map', ports: {}, inputs: {},
+            kind: 'repeat', ports: {}, inputs: {},
             body: { nodes: { body: { nodeType: 'Body', inputs: {} } } }, outputs: {},
           } },
         },
@@ -58,24 +58,24 @@ describe('executionProgress', () => {
     }
     expect(executionProgress(entry({ artifact, nodes, regions: {} }))).toBeUndefined()
     expect(executionProgress(entry({
-      artifact, nodes, regions: { region: { kind: 'map', binding: 'zip', iterations: 2 } },
+      artifact, nodes, regions: { region: { kind: 'repeat', binding: 'zip', iterations: 2 } },
     }))).toEqual({ finished: 2, total: 3, value: 2.5 / 3, node: 0.5 })
-    const whileArtifact = {
+    const untilArtifact = {
       ...artifact,
       dinksterGraph: { nodes: {
         root: { nodeType: 'Root', inputs: {} },
         region: { region: {
-          kind: 'while', ports: {}, inputs: {},
+          kind: 'repeat', ports: {}, inputs: {},
           body: { nodes: { body: { nodeType: 'Body', inputs: {} } } }, outputs: {},
         } },
       } },
     } as unknown as CompileArtifact
     expect(executionProgress(entry({
-      artifact: whileArtifact, nodes, regions: { region: { kind: 'while', binding: 'zip', iterations: null } },
+      artifact: untilArtifact, nodes, regions: { region: { kind: 'repeat', binding: 'zip', iterations: null } },
     }))).toBeUndefined()
     expect(executionProgress(entry({
-      artifact: whileArtifact, nodes,
-      regions: { region: { kind: 'while', binding: 'zip', iterations: null, finishedIterations: 2 } },
+      artifact: untilArtifact, nodes,
+      regions: { region: { kind: 'repeat', binding: 'zip', iterations: null, finishedIterations: 2 } },
     }))).toEqual({ finished: 2, total: 3, value: 2.5 / 3, node: 0.5 })
   })
 })
