@@ -76,7 +76,7 @@ export interface ProblemProjection {
 export function isObsoleteLayoutDiagnostic(diagnostic: Diagnostic): boolean {
   return diagnostic.origin === 'invariant' && [
     'doc.view.danglingGraph', 'doc.view.danglingNode', 'doc.view.danglingReroute',
-    'doc.view.danglingNet', 'doc.view.guideNotCollapsed', 'doc.view.danglingGroupMember',
+    'doc.view.danglingNet', 'doc.view.danglingGroupMember',
   ].includes(diagnostic.code)
 }
 

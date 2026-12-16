@@ -916,8 +916,6 @@ export interface GraphViewState {
   readonly groupSeq?: number
   /** Named wires hidden while their endpoint names remain visible. */
   readonly collapsedNets?: readonly string[]
-  /** Legacy guide display; loading moves these nets into collapsedNets and clears this list. */
-  readonly guideNets?: readonly string[]
   /** Boundary pseudo-node positions (subgraph definitions only). */
   readonly boundary?: Readonly<Partial<Record<BoundarySide, BoundaryNodeViewState>>>
   /** Body-local wall pin heights retained when their last binding is disconnected. */
@@ -952,17 +950,10 @@ interface ViewBookmarkBase {
   readonly ext?: ExtData
 }
 
-/** Saved world rectangle (current format), or a legacy raw canvas transform. */
-export type ViewBookmark = ViewBookmarkBase & (
-  | {
-      readonly view: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
-      readonly viewport?: never
-    }
-  | {
-      readonly viewport: { readonly x: number; readonly y: number; readonly scale: number }
-      readonly view?: never
-    }
-)
+/** Saved world rectangle. */
+export type ViewBookmark = ViewBookmarkBase & {
+  readonly view: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+}
 
 export interface ViewState {
   readonly graphs: Readonly<Record<string, GraphViewState>>

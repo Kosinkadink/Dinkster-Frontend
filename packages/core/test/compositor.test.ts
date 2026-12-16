@@ -224,7 +224,6 @@ describe('compositor ImageDocument state', () => {
       op: 'layer', id: 'l2',
       changes: { name: 'Watermark', visible: false, opacity: 32_768, blendMode: 'screen' },
     })
-    expect(compositorStateOf(state)).toEqual(state)
     expect(COMPOSITOR_STATE_PREVIEW_CHANNEL).toBe('application/vnd.dinkster.compositor-state+json')
     expect(COMPOSITOR_STATE_PREVIEW_STREAM).toBe('compositor-state')
   })

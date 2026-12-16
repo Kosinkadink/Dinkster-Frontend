@@ -773,7 +773,6 @@ export const WORKFLOW_SCHEMA = {
         groupSeq: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
         reroutes: { type: 'object', additionalProperties: { $ref: '#/$defs/rerouteViewState' } },
         collapsedNets: { type: 'array', items: { type: 'string' } },
-        guideNets: { type: 'array', items: { type: 'string' } },
         boundary: {
           type: 'object',
           properties: {
@@ -809,23 +808,10 @@ export const WORKFLOW_SCHEMA = {
     },
     viewBookmark: {
       type: 'object',
-      required: ['graphStack', 'instancePath'],
-      oneOf: [
-        { required: ['view'], not: { required: ['viewport'] } },
-        { required: ['viewport'], not: { required: ['view'] } },
-      ],
+      required: ['graphStack', 'instancePath', 'view'],
       properties: {
         graphStack: { type: 'array', items: { type: 'string' }, minItems: 1 },
         instancePath: { type: 'array', items: { type: 'string' } },
-        viewport: {
-          type: 'object',
-          required: ['x', 'y', 'scale'],
-          properties: {
-            x: { type: 'number' },
-            y: { type: 'number' },
-            scale: { type: 'number', exclusiveMinimum: 0 },
-          },
-        },
         view: {
           type: 'object',
           required: ['x', 'y', 'width', 'height'],

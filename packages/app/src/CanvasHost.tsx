@@ -6376,10 +6376,7 @@ export function CanvasHost(props: {
             bm.instancePath.some((n, i) => n !== pathNow[i])
           )
             continue;
-          const point = bookmarkMarkerWorldPoint(bm, {
-            width: canvasEl.clientWidth,
-            height: canvasEl.clientHeight,
-          });
+          const point = bookmarkMarkerWorldPoint(bm);
           markers.push({
             ...point,
             label: slot === "10" ? "0" : slot,
@@ -13329,14 +13326,11 @@ export function CanvasHost(props: {
       restoreNavigation(tab, bm.graphStack, bm.instancePath);
       if (plan.sameCanvas) {
         if (mode === "animate") {
-          camera.animateTo(
-            "view" in bm && bm.view !== undefined
-              ? () =>
-                  bookmarkViewportForView(bm.view, {
-                    width: canvasEl.clientWidth,
-                    height: canvasEl.clientHeight,
-                  })
-              : plan.viewport,
+          camera.animateTo(() =>
+            bookmarkViewportForView(bm.view, {
+              width: canvasEl.clientWidth,
+              height: canvasEl.clientHeight,
+            }),
           );
         } else {
           camera.cancel();

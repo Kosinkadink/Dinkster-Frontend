@@ -124,12 +124,12 @@ describe('problemDisplay', () => {
     const original = document('Image sampler')
     const saved = { ...original, graphs: { g0: { ...original.graphs.g0!, actorCursors: { a1b2: 6, c3d4: 7 } } }, view: { graphs: { g0: {
       nodes: { 'n5-a1b2': { position: { x: 40, y: 80 } }, sink: { position: { x: 90, y: 30 } } },
-      reroutes: { gone: { position: { x: 15, y: 25 } } }, collapsedNets: ['gone'], guideNets: ['gone'],
+      reroutes: { gone: { position: { x: 15, y: 25 } } }, collapsedNets: ['gone'],
     }, absent: { nodes: {} } } } }
     const loaded = loadDocument(saved)
     expect(loaded.diagnostics.filter((entry) => entry.severity === 'error')).toEqual([])
     expect(loaded.document?.view.graphs).toEqual({ g0: {
-      nodes: { 'n5-a1b2': { position: { x: 40, y: 80 } } }, reroutes: {}, collapsedNets: [], guideNets: [],
+      nodes: { 'n5-a1b2': { position: { x: 40, y: 80 } } }, reroutes: {}, collapsedNets: [],
     } })
     expect(loaded.diagnostics.some((entry) => entry.code === 'doc.view.danglingNode')).toBe(true)
     expect(saved.view.graphs.g0.nodes.sink).toEqual({ position: { x: 90, y: 30 } })

@@ -195,16 +195,12 @@ export function removeAuthoredNetViews(
   if (next !== undefined) tx.set(['ext', NET_VIEWS_EXT_KEY], next)
 }
 
-/** A removed net must not linger in the graph view's collapsedNets/guideNets. */
+/** A removed net must not linger in the graph view's collapsedNets. */
 export function pruneNetDisplayState(graphId: string, netId: string, tx: TransactionBuilder): void {
   const view = tx.current.view.graphs[graphId]
   const collapsed = view?.collapsedNets
   if (collapsed?.includes(netId)) {
     tx.set(['view', 'graphs', graphId, 'collapsedNets'], collapsed.filter((n) => n !== netId))
-  }
-  const guides = view?.guideNets
-  if (guides?.includes(netId)) {
-    tx.set(['view', 'graphs', graphId, 'guideNets'], guides.filter((n) => n !== netId))
   }
 }
 

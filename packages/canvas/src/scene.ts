@@ -228,7 +228,7 @@ const onlyNodePositionsChanged = (
   if (previous === undefined || next === undefined ||
       previous.reroutes !== next.reroutes ||
       previous.collapsedNets !== next.collapsedNets ||
-      previous.guideNets !== next.guideNets || previous.boundary !== next.boundary || previous.inputsPanel !== next.inputsPanel ||
+      previous.boundary !== next.boundary || previous.inputsPanel !== next.inputsPanel ||
       previous.ext !== next.ext) return false
   const previousIds = Object.keys(previous.nodes)
   const nextIds = Object.keys(next.nodes)

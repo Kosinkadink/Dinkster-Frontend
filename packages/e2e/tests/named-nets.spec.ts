@@ -905,7 +905,7 @@ const netViewState = (page: Page) =>
   page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     const view = doc.view.graphs['g0']
-    return { collapsed: view?.collapsedNets ?? [], guides: view?.guideNets ?? [] }
+    return { collapsed: view?.collapsedNets ?? [] }
   })
 
 test('the minimap toggle shows or hides all named wires and restores mixed state with undo', async ({ page }) => {

@@ -744,9 +744,6 @@ function checkGraphView(c: ShapeChecker, v: unknown, path: string): void {
   if (v['collapsedNets'] !== undefined && c.arr(v['collapsedNets'], `${path}.collapsedNets`)) {
     v['collapsedNets'].forEach((n, i) => c.str(n, `${path}.collapsedNets[${i}]`))
   }
-  if (v['guideNets'] !== undefined && c.arr(v['guideNets'], `${path}.guideNets`)) {
-    v['guideNets'].forEach((n, i) => c.str(n, `${path}.guideNets[${i}]`))
-  }
   if (v['boundary'] !== undefined && c.obj(v['boundary'], `${path}.boundary`)) {
     for (const [k, b] of Object.entries(v['boundary'])) {
       const p = `${path}.boundary.${k}`
@@ -810,16 +807,7 @@ function checkBookmark(c: ShapeChecker, v: unknown, path: string): void {
   if (c.arr(v['instancePath'], `${path}.instancePath`)) {
     v['instancePath'].forEach((n, i) => c.str(n, `${path}.instancePath[${i}]`))
   }
-  const hasViewport = v['viewport'] !== undefined
-  const hasView = v['view'] !== undefined
-  if (hasViewport === hasView) c.fail(path, "bookmark must contain exactly one of 'view' or legacy 'viewport'")
-  if (hasViewport && c.obj(v['viewport'], `${path}.viewport`)) {
-    c.num(v['viewport']['x'], `${path}.viewport.x`)
-    c.num(v['viewport']['y'], `${path}.viewport.y`)
-    if (c.num(v['viewport']['scale'], `${path}.viewport.scale`) && v['viewport']['scale'] <= 0)
-      c.fail(`${path}.viewport.scale`, 'scale must be > 0')
-  }
-  if (hasView && c.obj(v['view'], `${path}.view`)) {
+  if (c.obj(v['view'], `${path}.view`)) {
     c.num(v['view']['x'], `${path}.view.x`)
     c.num(v['view']['y'], `${path}.view.y`)
     for (const field of ['width', 'height'] as const) {

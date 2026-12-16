@@ -1004,16 +1004,6 @@ function checkOneGraphView(
       own.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] collapsedNets references missing net '${netId}'`, { refs: [{ graphId: defId }] }))
     }
   }
-  const collapsedSet = new Set(graphView.collapsedNets ?? [])
-  for (const netId of graphView.guideNets ?? []) {
-    if (!def.nets[netId]) {
-      own.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] guideNets references missing net '${netId}'`, { refs: [{ graphId: defId }] }))
-    } else if (!collapsedSet.has(netId)) {
-      own.push(diag('warning', 'invariant', 'doc.view.guideNotCollapsed', `[${defId}] guideNets entry '${netId}' is not collapsed`, {
-        refs: [{ graphId: defId }], data: { netName: def.nets[netId]?.name },
-      }))
-    }
-  }
 }
 
 /** I8: view state must not reference unknown defs/nodes (warnings; view is non-semantic). */

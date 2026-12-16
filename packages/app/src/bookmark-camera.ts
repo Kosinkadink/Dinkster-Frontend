@@ -60,7 +60,7 @@ export function viewportCenteredOnNode(
   }
 }
 
-type BookmarkView = Extract<ViewBookmark, { readonly view: unknown }>['view']
+type BookmarkView = ViewBookmark['view']
 
 /** Convert a saved world rect to a centered, fully containing viewport. */
 export function bookmarkViewportForView(
@@ -142,25 +142,14 @@ export function bookmarkJumpPlan(
     current.graphStack.every((id, i) => id === stack[i]) &&
     current.instancePath.length === bm.instancePath.length &&
     current.instancePath.every((id, i) => id === bm.instancePath[i])
-  const viewport = 'view' in bm && bm.view !== undefined
-    ? bookmarkViewportForView(bm.view, canvas)
-    : { ...bm.viewport }
+  const viewport = bookmarkViewportForView(bm.view, canvas)
   if (!viewport) return undefined
   return { target: stack[stack.length - 1]!, viewport, sameCanvas }
 }
 
-/** World point painted for a bookmark marker. Legacy transforms need the current canvas size. */
-export function bookmarkMarkerWorldPoint(
-  bm: ViewBookmark,
-  canvas: { readonly width: number; readonly height: number },
-): { x: number; y: number } {
-  if ('view' in bm && bm.view !== undefined) {
-    return { x: bm.view.x + bm.view.width / 2, y: bm.view.y + bm.view.height / 2 }
-  }
-  return {
-    x: (canvas.width / 2 - bm.viewport.x) / bm.viewport.scale,
-    y: (canvas.height / 2 - bm.viewport.y) / bm.viewport.scale,
-  }
+/** World point painted for a bookmark marker. */
+export function bookmarkMarkerWorldPoint(bm: ViewBookmark): { x: number; y: number } {
+  return { x: bm.view.x + bm.view.width / 2, y: bm.view.y + bm.view.height / 2 }
 }
 
 export interface CameraAnimator {

@@ -569,7 +569,7 @@ describe('dynamic.compact', () => {
       reroutes: { r1: { id: asRerouteId('r1') } },
     }) })
     const store = new DocumentStore({ ...initial, view: { graphs: { g0: {
-      nodes: {}, collapsedNets: ['liveNet', 'deadNet'], guideNets: ['deadNet'],
+      nodes: {}, collapsedNets: ['liveNet', 'deadNet'],
     } } } }, coreCommandRegistry(), 200, undefined,
     () => ({ kind: 'initial', schemaResolverFor: () => (type) => type === 'Batch' ? schema : undefined }))
     const before = store.doc
@@ -589,7 +589,6 @@ describe('dynamic.compact', () => {
     expect([...elabOutputsOf(elaborateInterface(schema, after.nodes['n1']!, buildGraphConnectivity(after)(asNodeId('n1'))))]
       .map((output) => output.address.port)).toEqual(['items.0'])
     expect(store.doc.view.graphs['g0']!.collapsedNets).toEqual(['liveNet'])
-    expect(store.doc.view.graphs['g0']!.guideNets).toEqual([])
     expect(after.nodes).toEqual(before.graphs['g0']!.nodes)
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(before)
