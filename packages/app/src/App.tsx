@@ -913,7 +913,6 @@ export function App(props: {
   const comparisonCompilesChanged = useSignal(app.compilePreviews.comparisonCompilesChanged);
   const editFailure = useSignal(app.editFailure);
   const solveDiagnostics = useSignal(app.solveDiagnostics);
-  const logs = useSignal(app.logs);
   const overlayPins = useSignal(app.overlayPins);
   const lenses = useSignal(app.lenses);
   const settingsTick = useSignal(app.settings.changed);
@@ -1143,7 +1142,6 @@ export function App(props: {
       app.shell.commitSize(region);
     };
   onCleanup(() => endRegionResize?.());
-  const logsDropped = useSignal(app.logsDropped);
   // Built-in browsable collections; sources are live (corpus re-read per
   // page), so one instance each for the app's lifetime is correct.
   const librarySources = () => [
@@ -2177,8 +2175,6 @@ export function App(props: {
     activeExecution,
     activeBackend,
     multiBackend,
-    logs,
-    logsDropped,
     storedRuns,
     browserHistory,
     libraryTick,
