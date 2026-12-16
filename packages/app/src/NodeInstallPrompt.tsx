@@ -1,4 +1,5 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js'
+import { SPACED_DASH } from '@dinkster/core/display-tokens'
 import { copyText, ProductCommandBlock, ProductNotice, ProductScrollbar } from '@dinkster/ui'
 import Check from 'lucide-solid/icons/check'
 import Eye from 'lucide-solid/icons/eye'
@@ -162,7 +163,7 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
     <div class="search-result-preview">
       <Show when={checkFailed()}><ProductNotice>{message('projectNeeds.checkFailed')}</ProductNotice></Show>
       <h2>{props.request.schema.displayName}</h2>
-      <p>{props.request.pack.displayName} - {props.request.pack.version} - {message(uncertain() ? 'search.installUnknownTitle' : applied() ? 'search.installed' : 'search.notInstalled')}</p>
+      <p>{props.request.pack.displayName}{SPACED_DASH}{props.request.pack.version}{SPACED_DASH}{message(uncertain() ? 'search.installUnknownTitle' : applied() ? 'search.installed' : 'search.notInstalled')}</p>
       <SchemaPreview schema={props.request.schema} widgets={props.app.widgetRegistryForTab(props.app.activeTab())} />
       <p>{props.request.schema.description}</p>
       <dl><div><dt>{message('search.platforms')}</dt><dd>{props.request.pack.platforms.join(', ')}</dd></div></dl>

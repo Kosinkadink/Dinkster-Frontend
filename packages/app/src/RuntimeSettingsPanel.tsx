@@ -5,6 +5,7 @@ import Plus from 'lucide-solid/icons/plus'
 import Check from 'lucide-solid/icons/check'
 import { createPageLoad, retainedPageValue, ProductByteSizeInput, ProductConfirmationDialog, ProductPageLoad, ProductPageRefreshProblem, ProductIcon, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton } from '@dinkster/ui'
 import { formatByteSize } from '@dinkster/core'
+import { DOT, FP16, BF16, FP32 } from '@dinkster/core/display-tokens'
 import HardDrive from 'lucide-solid/icons/hard-drive'
 import { dataRead, dataChanged } from './data-invalidation.js'
 import {
@@ -126,7 +127,7 @@ function EngineSettingRows(props: {
           kind: props.category === 'fp8-matmul' ? 'switch' : props.category === 'jobs' ? 'number' : props.category === 'worker-comfy-args' ? 'list' : 'locked' }]
   const prefix = createUniqueId()
   return <For each={definitions}>{(definition) => {
-    const id = `${props.category}${definition.part ? `.${definition.part}` : ''}`
+    const id = [props.category, ...(definition.part ? [definition.part] : [])].join(DOT)
     const controlId = `${prefix}-${id}`
     const current = (): unknown => props.category === 'jobs' ? asRecord(value())['maxRunningJobs'] : definition.part ? asRecord(value())[definition.part] : value()
     const defaultValue = (): unknown => props.category === 'jobs' ? asRecord(props.section.default)['maxRunningJobs'] : definition.part ? asRecord(props.section.default)[definition.part] : props.section.default
@@ -134,7 +135,7 @@ function EngineSettingRows(props: {
     const next = (item: unknown): unknown => props.category === 'jobs' ? { ...asRecord(value()), maxRunningJobs: item } : definition.part ? { ...asRecord(value()), [definition.part]: item } : item
     const count = (): number => Array.isArray(current()) ? (current() as unknown[]).length : Object.keys(asRecord(current())).length
     const optionLabel = (item: string): string => definition.kind === 'precision'
-      ? ({ auto: message('runtimeSettings.dtype.auto'), float16: 'FP16', bfloat16: 'BF16', float32: 'FP32' }[item] ?? item)
+      ? ({ auto: message('runtimeSettings.dtype.auto'), float16: FP16, bfloat16: BF16, float32: FP32 }[item] ?? item)
       : ['debug', 'info', 'warning', 'error', 'critical'].includes(item) ? message(`runtimeSettings.logging.${item}`) : item
     const shown = (): string => definition.kind === 'size' ? typeof current() === 'number' ? formatByteSize(current() as number) : message(definition.empty ?? 'runtimeSettings.page.unavailable')
       : definition.kind === 'list' ? count() === 0 ? message('settingsPage.noneShortcut') : message(count() === 1 ? 'runtimeSettings.page.oneItem' : 'runtimeSettings.page.itemCount', { count: count() })
@@ -263,14 +264,14 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
   return (
       <section class="dinkster-stack dinkster-engine-settings" data-testid="runtime-settings" data-empty={page.value() && categories().length === 0 && !page.error() ? '' : undefined} aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
         <ProductPageLoad page={page} read={read} reserve="list" presentation="inline" feedback={data() === undefined || categories().length === 0} arrival="none" loadingLabel={message('runtimeSettings.engine.loading')}
-          initialReservation={<ProductSettingsSection title={`${props.backendLabel ?? message('runtimeSettings.backend')} - ${message('runtimeSettings.page.immediate')}`}>
+          initialReservation={<ProductSettingsSection title={message('runtimeSettings.page.immediateTitle', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
             <For each={Array.from({ length: 5 }, () => ({}))}>{() => <ProductSettingRow id={createUniqueId()} label={message('runtimeSettings.engine.loading')} modified={false} resetLabel="" menuLabel="" copyIdLabel="" onReset={() => {}} onCopyId={() => {}}>
               <ProductNumberInput value={undefined} disabled />
             </ProductSettingRow>}</For>
           </ProductSettingsSection>}>
         <Show when={data()}>
           <For each={[true, false, null]}>{(workers) => <Show when={pageCategories(workers).length > 0}>
-            <ProductSettingsSection title={<><Show when={workers === null}><ProductIcon icon={LockKeyhole} /></Show>{props.backendLabel ?? message('runtimeSettings.backend')}<Show when={workers !== null}>{` - ${message(workers ? 'runtimeSettings.page.workerNotice' : 'runtimeSettings.page.immediate')}`}</Show>
+            <ProductSettingsSection title={<><Show when={workers === null}><ProductIcon icon={LockKeyhole} /></Show>{workers === null ? props.backendLabel ?? message('runtimeSettings.backend') : message(workers ? 'runtimeSettings.page.workerTitle' : 'runtimeSettings.page.immediateTitle', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}
               <Show when={workers === ([true, false, null] as const).find((group) => pageCategories(group).length > 0)}>
                 <ProductPageRefreshProblem page={page} read={read} message={message('request.refreshFailed')} />
               </Show>
