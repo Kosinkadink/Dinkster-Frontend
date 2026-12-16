@@ -269,7 +269,7 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await expect(strip.getByRole('img', { name: 'Image unavailable' })).toBeVisible()
   await strip.getByRole('button', { name: /first.png, 1 of 3/ }).click()
   await page.getByTestId('output-viewer').getByRole('button', { name: 'Zoom' }).click()
-  await page.getByRole('menuitemcheckbox', { name: '200%' }).click()
+  await page.getByRole('menuitemradio', { name: '200%' }).click()
   await expect(page.getByTestId('output-viewer-image')).toHaveAttribute('data-scale', '200')
   await page.screenshot({ path: `${proofDir}/04-viewer-zoom-1920.png`, animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })

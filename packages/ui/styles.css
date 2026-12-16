@@ -1207,7 +1207,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-menu-row > .dinkster-menu-item:not(:focus-visible):hover { background: transparent; }
 .dinkster-menu-row > .dinkster-menu-item:first-child { flex: 1; min-width: 0; }
 /* An empty check column keeps ordinary labels level with checkable labels. */
-.dinkster-menu:has([role='menuitemcheckbox']) .dinkster-menu-item:not([aria-checked]):not(:has(> .dinkster-icon))::before { flex: none; width: var(--dinkster-icon-size); content: ''; }
+.dinkster-menu:has([aria-checked]) .dinkster-menu-item:not([aria-checked]):not(:has(> .dinkster-icon))::before { flex: none; width: var(--dinkster-icon-size); content: ''; }
 .dinkster-menu[data-project] .dinkster-menu-note { padding-inline-start: calc(var(--dinkster-space-8) * 2 + var(--dinkster-icon-size)); }
 .dinkster-menu-row-action { flex: none; justify-content: center; width: var(--dinkster-menu-row-height); padding: 0; color: var(--dinkster-text-secondary); opacity: 0; }
 .dinkster-menu-row:is(:hover, :focus-within) > .dinkster-menu-row-action { opacity: 1; }
@@ -1218,6 +1218,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-attention[data-tone='problem'] { border-color: var(--dinkster-danger-border); background: var(--dinkster-danger-background); color: var(--dinkster-danger-foreground); }
 .dinkster-menu-trigger { position: relative; }
 .dinkster-menu-trigger > .dinkster-attention { position: absolute; top: calc(-1 * var(--dinkster-space-4)); right: calc(-1 * var(--dinkster-space-4)); pointer-events: none; }
+.dinkster-button:has(> .dinkster-icon-button-badge) { position: relative; }
+.dinkster-icon-button-badge { position: absolute; top: calc(-1 * var(--dinkster-space-4)); right: calc(-1 * var(--dinkster-space-4)); pointer-events: none; }
+.dinkster-icon-button-badge > .panel-indicator { margin-left: 0; }
 .dinkster-menu-trigger[data-account] { padding-inline: var(--dinkster-space-8); border-color: transparent; background: var(--dinkster-surface-raised); }
 .dinkster-menu-trigger[data-rail] { width: var(--dinkster-control-compact-height); height: var(--dinkster-control-compact-height); padding: 0; border-radius: var(--dinkster-radius-capsule); border-color: transparent; background: transparent; }
 .dinkster-menu-trigger[data-rail]:is(:hover, [aria-expanded='true']) { background: var(--dinkster-interaction-hover); }

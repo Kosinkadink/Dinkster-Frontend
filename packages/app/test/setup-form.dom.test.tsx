@@ -333,7 +333,7 @@ it.each(['projects', 'editor'] as const)('shows only the reviewed build versions
   ])
   for (const build of builds.slice(1)) {
     button('Change build').click()
-    document.querySelector<HTMLElement>(`[role="menuitemcheckbox"][aria-label="${build.label}"]`)!.click()
+    document.querySelector<HTMLElement>(`[role="menuitemradio"][aria-label="${build.label}"]`)!.click()
     await vi.advanceTimersByTimeAsync(0)
     expect(versions()).toEqual([
       ['Python', build.vendor ? '3.13.8' : '3.14.1'], ['PyTorch', build.torch],
@@ -343,14 +343,14 @@ it.each(['projects', 'editor'] as const)('shows only the reviewed build versions
     expect(document.querySelector('[aria-label="Build versions"]')?.textContent).not.toContain('Not used')
   }
   button('Change build').click()
-  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="NVIDIA graphics"]')!.click()
+  document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="NVIDIA graphics"]')!.click()
   await vi.advanceTimersByTimeAsync(0)
   expect(versions()).toEqual([
     ['Python', '3.13.8'], ['PyTorch', '2.14.1+cu132'], ['CUDA', '13.2'], ['Dinkster', '0.0.19.dev125'],
   ])
   missing = true
   button('Change build').click()
-  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="CPU only"]')!.click()
+  document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="CPU only"]')!.click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('details')).toBeNull()
   expect(document.body.textContent).not.toContain('3.14.1')
@@ -661,14 +661,14 @@ it.each([
   dispose = render(() => <SetupForm surface="projects" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
   button('Change build').click()
-  expect([...document.querySelectorAll('[role="menuitemcheckbox"]')].map((node) => [node.getAttribute('aria-label'), node.getAttribute('aria-checked')])).toEqual([
+  expect([...document.querySelectorAll('[role="menuitemradio"]')].map((node) => [node.getAttribute('aria-label'), node.getAttribute('aria-checked')])).toEqual([
     ['NVIDIA graphics', 'true'], ['NVIDIA graphics, older drivers', 'false'], ['CPU only', 'false'],
   ])
-  for (const entry of document.querySelectorAll('[role="menuitemcheckbox"]')) {
+  for (const entry of document.querySelectorAll('[role="menuitemradio"]')) {
     expect(document.getElementById(entry.getAttribute('aria-describedby')!)?.textContent).toBe(choices.find((choice) => choice.label === entry.getAttribute('aria-label'))?.reason)
   }
   expect(document.querySelector('select')).toBeNull()
-  const alternate = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find((node) => node.getAttribute('aria-label') === label)!
+  const alternate = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((node) => node.getAttribute('aria-label') === label)!
   alternate.click()
   await vi.advanceTimersByTimeAsync(0)
   expect(fetch.mock.calls.at(-1)?.[0]).toContain(`variant=${variant}`)
@@ -676,7 +676,7 @@ it.each([
   expect(document.querySelector('.setup-facts')?.textContent).toContain(label)
   expect(document.querySelector('.setup-facts')?.textContent?.includes('NVIDIA GeForce RTX 4090')).toBe(variant !== 'win-cpu')
   button('Change build').click()
-  expect(document.querySelector('[role="menuitemcheckbox"][aria-checked="true"]')?.getAttribute('aria-label')).toBe(label)
+  expect(document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.getAttribute('aria-label')).toBe(label)
   document.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   expect(document.querySelector('[role="menu"]')).toBeNull()
   button('Set up').click()
@@ -812,7 +812,7 @@ it.each(['browser', 'win32'])('keeps known setup boxes through delayed answers, 
   expect(document.querySelector('[role="status"]')).toBeNull()
   expect(document.body.textContent).toContain('NVIDIA graphics card build')
   button('Change build').click()
-  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="CPU only"]')!.click()
+  document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="CPU only"]')!.click()
   await vi.advanceTimersByTimeAsync(200)
   expect(button('Set up')).toBe(start)
   expect(start.disabled).toBe(true)

@@ -256,7 +256,7 @@ test('left bar uses square icon-only actions and each toggle activates or closes
     const stripEnd = await page.locator('.body').evaluate((body) => Math.min(...Array.from(body.children)
       .filter((child) => !child.matches('.left-sidebar') && child.getClientRects().length > 0)
       .map((child) => child.getBoundingClientRect().left)))
-    const centres = [page.getByTestId('dinkster-menu-button'), ...await page.locator('.left-sidebar .sidebar-button').all()]
+    const centres = [page.getByTestId('dinkster-menu-button'), ...await page.locator('.left-sidebar > button, .left-sidebar .sidebar-toggle-group > button').all()]
     for (const item of centres) {
       const box = (await item.boundingBox())!
       expect(box.x + box.width / 2).toBeCloseTo(stripEnd / 2, 0)
@@ -265,7 +265,7 @@ test('left bar uses square icon-only actions and each toggle activates or closes
   for (const width of [1440, 900, 769, 768, 480]) {
     await page.setViewportSize({ width, height: 800 })
     await expectCentredInStrip()
-    for (const button of await page.locator('.left-sidebar .sidebar-button').all()) {
+    for (const button of await page.locator('.left-sidebar > button, .left-sidebar .sidebar-toggle-group > button').all()) {
       await expect(button).not.toHaveAccessibleName('')
       await expect(button).toHaveText('')
       const item = (await button.boundingBox())!

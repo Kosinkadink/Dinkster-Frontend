@@ -465,7 +465,9 @@ for (const scenario of [
           .locator(".projects-page-body")
           .boundingBox())!;
         const stripCenter = content.x / 2;
-        const actions = projectsPage.locator(".left-sidebar .sidebar-button");
+        const actions = projectsPage.locator(
+          ".left-sidebar > button, .left-sidebar .sidebar-toggle-group > button",
+        );
         await expect(actions.first()).toBeVisible();
         const logo = projectsPage.locator(
           ".dinkster-window-toolbar-brand button",

@@ -316,7 +316,7 @@ export function SetupForm(props: {
               <Show when={setup.plan() && canChange() && !busy() && plan().variant && (plan().choices?.length ?? 0) > 1}><ProductMenu fill="quiet" align="end" label={message('setup.changeBuild')} items={(plan().choices ?? []).map((choice) => ({
                 label: choice.label,
                 description: choice.reason,
-                checked: choice.variant === plan().variant,
+                selected: choice.variant === plan().variant,
                 onSelect: () => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: choice.variant }) },
               }))} /></Show>
               <For each={cardNames()}>{(name) => <p class="dinkster-description">{name}</p>}</For>
