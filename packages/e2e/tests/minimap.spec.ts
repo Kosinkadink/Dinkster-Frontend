@@ -7,7 +7,9 @@
  */
 import {
   expect,
+  focusByTab,
   nativeTest,
+  setShellRegion,
   test,
   waitForWorkspaceReady,
   type Page,
@@ -729,6 +731,103 @@ nativeTest(
     }
   },
 );
+
+test("an open corner menu survives a rebuild or tab switch, and the press that closes it is consumed but still clicks", async ({
+  page,
+}) => {
+  const trigger = page.getByTestId("canvas-zoom-level");
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+  await page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!;
+    tab.store.dispatch({
+      command: "node.setTitle",
+      params: { graphId: "g0", nodeId: "n0", title: "Rebuilt" },
+    });
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (
+            window
+              .__dinksterTest!.renderer!.getScene()
+              .nodes.find((node) => node.id === "n0")!.layout as unknown as {
+              title: string;
+            }
+          ).title,
+      ),
+    )
+    .toBe("Rebuilt");
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+  // Known accident: the corner menu also stays open across a tab switch.
+  // Changing that is a separate decision; update this assertion when it is made.
+  const tabs = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app;
+    const active = app.activeTabId.get();
+    return {
+      active,
+      other: app.tabs.get().find((tab) => tab.id !== active)!.id,
+    };
+  });
+  await page.evaluate(
+    (id) => window.__dinksterTest!.app.activeTabId.set(id),
+    tabs.other,
+  );
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await page.evaluate(
+    (id) => window.__dinksterTest!.app.activeTabId.set(id),
+    tabs.active,
+  );
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+  const header = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!;
+    const vp = renderer.getViewport();
+    const node = renderer.getScene().nodes.find((node) => node.id === "n1")!;
+    const rect = document
+      .querySelector("[data-testid=graph-canvas]")!
+      .getBoundingClientRect();
+    return {
+      x: rect.left + vp.x + (node.x + node.layout.width / 2) * vp.scale,
+      y: rect.top + vp.y + (node.y + node.layout.headerHeight / 2) * vp.scale,
+    };
+  });
+  await page.mouse.click(header.x, header.y);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(
+    await page.evaluate(
+      () => window.__dinksterTest!.controller!.getSelection().size,
+    ),
+  ).toBe(0);
+
+  // The press that closes the corner menu also hides a keyboard-shown tooltip.
+  await trigger.click();
+  await focusByTab(page, page.getByTestId("canvas-fit-view"));
+  await expect(page.getByTestId("app-tooltip")).toBeVisible();
+  await page.mouse.click(header.x, header.y);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("app-tooltip")).toBeHidden();
+
+  // Consuming the pointerdown does not stop the click: the press that closes
+  // the corner menu also selects the rail tab under it. (The canvas stage is
+  // covered by the menu's backdrop, so the control sits outside it.)
+  await setShellRegion(page, "right", true);
+  const rail = page.getByTestId("dock-zone-right");
+  const name = (await rail
+    .locator('[role="tab"][aria-selected="false"]:visible')
+    .first()
+    .textContent())!;
+  const railTab = rail.locator('[role="tab"]').filter({ hasText: name.trim() });
+  const box = (await railTab.boundingBox())!;
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(railTab).toHaveAttribute("aria-selected", "true");
+});
 
 test("overview keeps painting on a frozen historical tab", async ({ page }) => {
   await expect(page.getByTestId("queue-button")).toBeEnabled({

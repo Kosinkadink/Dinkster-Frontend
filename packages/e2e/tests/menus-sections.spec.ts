@@ -235,6 +235,34 @@ test('rename a node with instant original-name provenance, equal-name clear, and
   expect(((await activeDoc(page)).graphs.g0!.nodes.n0! as any).title).toBeUndefined()
 })
 
+test('a canvas press or a tab switch closes the node name prompt without renaming', async ({ page }) => {
+  const input = page.getByTestId('node-prompt-input')
+  const open = async () => {
+    await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
+    await menuItem(page, 'core.node.rename').click()
+    await expect(input).toBeVisible()
+    await expect(menu(page)).toBeHidden()
+    await input.fill('Cancelled name')
+  }
+  // The prompt does not consume the press: it closes and the press still selects n1.
+  await open()
+  await page.mouse.click(...xy(await headerPoint(page, 'n1')))
+  await expect(input).toHaveCount(0)
+  expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(['n1'])
+
+  // A tab switch that does not move focus still closes it.
+  await open()
+  const tabs = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return { basic: app.activeTabId.get(), other: app.tabs.get().find((tab) => tab.id !== app.activeTabId.get())!.id }
+  })
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), tabs.other)
+  await expect(input).toHaveCount(0)
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), tabs.basic)
+  await expect(input).toHaveCount(0)
+  expect((await activeDoc(page)).graphs.g0!.nodes.n0).not.toHaveProperty('title')
+})
+
 test('menu delete removes the node + links in ONE undo step', async ({ page }) => {
   // Startup replacements are separate from the delete being measured.
   await page.evaluate(async () => {
