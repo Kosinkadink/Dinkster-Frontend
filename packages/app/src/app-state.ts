@@ -5368,7 +5368,10 @@ export class AppState {
             )
               continue;
             this.reportEnvironmentDrift(tab);
-            this.reportUnresolvedTypes(tab);
+            // Open-time processing still upgrading this document reports
+            // its unresolved types once the upgrade lands.
+            if (!this.pendingSchemaProcessing.has(tab.id))
+              this.reportUnresolvedTypes(tab);
             if (beforeRegistry !== undefined) {
               void this.applyNewExternalNumberFixes(tab, {
                 resolve: beforeRegistry.resolve,
