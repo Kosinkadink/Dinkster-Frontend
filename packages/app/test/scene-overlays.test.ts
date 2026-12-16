@@ -26,7 +26,7 @@ import { measureNumbers } from '../../canvas/test/number-row.js'
 // nodes/outputs/previews/artifact, and schema type/pack/deprecation;
 // fixtures carry exactly those (cast through unknown - full scenes would
 // drag in layout/link state irrelevant to overlay content).
-const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionKind?: 'map' | 'fold' | 'while' | 'repeat'; frame?: Scene['nodes'][number]['frame']; mode?: 'active' | 'muted' | 'bypassed' }[]): Scene =>
+const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionKind?: 'repeat'; frame?: Scene['nodes'][number]['frame']; mode?: 'active' | 'muted' | 'bypassed' }[]): Scene =>
   ({
     graphId: 'g0',
     nodes: nodes.map((n) => ({
@@ -613,10 +613,10 @@ describe('region execution feedback overlay', () => {
   it('keeps running and stale iteration counters non-interactive', () => {
     const model = deriveSceneOverlays({
       ...base,
-      scene: scene([{ id: 'r', isSubgraph: true, regionKind: 'map' }]),
+      scene: scene([{ id: 'r', isSubgraph: true, regionKind: 'repeat' }]),
       exec: exec({
         status: 'running',
-        regions: { r: { kind: 'map', binding: 'zip', iterations: 3 } },
+        regions: { r: { kind: 'repeat', binding: 'zip', iterations: 3 } },
         nodes: { 'r[1]/body': { state: 'running', value: 0.5 } },
       }),
     })
