@@ -24,6 +24,21 @@ export interface TabLifecycle {
 }
 
 /**
+ * Connection events that a piece keeping per-backend state handles. AppState
+ * calls them on its fixed list of such pieces, in the list's order.
+ */
+export interface BackendLifecycle {
+  /** The backend's connection left the connected state. */
+  backendDisconnected?(backend: Backend): void;
+  /** The backend's connection status changed, to connected or away from it. */
+  backendStatusChanged?(backend: Backend): void;
+  /** The backend's mounts or library changed; `additionsOnly` when files were only added. */
+  backendFilesChanged?(backend: Backend, additionsOnly: boolean): void;
+  /** A mount on the backend made progress without changing its files. */
+  backendMountProgress?(backend: Backend): void;
+}
+
+/**
  * A part of AppState kept in its own module. The part receives its host
  * here, before its own field initializers run, so an initializer can read
  * the host as it read AppState's fields when it was one of them.

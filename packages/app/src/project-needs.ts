@@ -6,6 +6,7 @@ import { type AssetConsentRequest, type ImportAssetReference } from "./dialog-re
 import { activeProjectId, scopedStorageKey } from "./projects.js"
 import { type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview } from "./app-state-persistence.js"
 import type { AppState } from "./app-state.js";
+import type { BackendLifecycle } from "./app-state-piece.js";
 
 type ProjectNeedsHost = Pick<
   AppState,
@@ -30,7 +31,7 @@ type ProjectNeedsHost = Pick<
  * engine's packs against the open workflows, its review and notices, and
  * enabling or installing the packs the person accepts.
  */
-export class ProjectNeedsController {
+export class ProjectNeedsController implements BackendLifecycle {
   constructor(private readonly app: ProjectNeedsHost) {}
 
   readonly projectNeedsReview = createSignal<ProjectNeedsReview | undefined>(
