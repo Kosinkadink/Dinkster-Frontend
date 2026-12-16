@@ -18,7 +18,7 @@ const section = (value: unknown, overrides: Partial<RuntimeSettingSection> = {})
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve() }
 
 function mount(response: RuntimeSettings, update = vi.fn(), clear = vi.fn()) {
-  const connection = { fetchRuntimeSettings: vi.fn(async () => response), updateRuntimeSetting: update, clearRuntimeSetting: clear }
+  const connection = { api: { runtimeSettings: { settings: vi.fn(async () => response), update, clear } } }
   const root = document.createElement('div')
   document.body.append(root)
   const unmount = render(() => <RuntimeSettingsPanel connection={connection} />, root)
@@ -37,8 +37,10 @@ describe('RuntimeSettingsPanel', () => {
     let reject!: (cause: unknown) => void
     const connection = {
       principalGeneration: createSignal(0),
-      fetchRuntimeSettings: vi.fn(() => new Promise<RuntimeSettings>((yes, no) => { resolve = yes; reject = no })),
-      updateRuntimeSetting: vi.fn(), clearRuntimeSetting: vi.fn(),
+      api: { runtimeSettings: {
+        settings: vi.fn(() => new Promise<RuntimeSettings>((yes, no) => { resolve = yes; reject = no })),
+        update: vi.fn(), clear: vi.fn(),
+      } },
     }
     const root = document.createElement('div')
     document.body.append(root)

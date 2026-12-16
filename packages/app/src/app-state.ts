@@ -5546,8 +5546,8 @@ export class AppState {
       const requestCurrentDiagnostics = (gen: number): void => {
         requestDiagnostics(gen);
         requestCompositionProblems(gen);
-        void connection
-          .fetchRuntimeSettings()
+        void connection.api.runtimeSettings
+          .settings()
           .then((settings) => {
             if (gen !== staleGen) return;
             base.templatesEnabled.set(
