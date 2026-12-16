@@ -3,7 +3,7 @@
  * contract; these tests double as its first consumer alongside the canvas.
  */
 import { describe, expect, it } from 'vitest'
-import { BUILT_IN_WIDGETS, createHostUiProviderContextV1, decodeHostUiContributionV1, effectiveWidgetDefault, formatWidgetValue, registerCatalog, resolveWidgetRepresentation, widgetRepresentationChoices, type PreviewRenderer, type SceneBuilder, type WidgetSpec } from '@dinkster/core'
+import { BUILT_IN_WIDGETS, createHostUiProviderContextV1, decodeHostUiContributionV1, effectiveWidgetDefault, formatWidgetValue, registerCatalog, resolveWidgetRepresentation, widgetLooksOf, widgetRepresentationChoices, type PreviewRenderer, type SceneBuilder, type WidgetSpec } from '@dinkster/core'
 import { colorFieldDraft, createWidgetRegistry, formatCompactFloat, hexToHsv, hsvToHex, hsvToRgb, pickedColor, pickedRgba, registerCoreWidgets, resolveColorText, rgbToHsv, numberFieldFacts, widgetRegistrationDoors, workflowSwatches } from '../src/index.js'
 import english from '../../app/src/locales/en.json'
 
@@ -722,14 +722,14 @@ describe('compact views', () => {
       [{ min: 3, max: 2 }, true],
       [{ min: -1e308, max: 1e308 }, true],
     ] as const) {
-      const resolved = resolveWidgetRepresentation({ ...spec('FLOAT', options), looked: { max: { formula: 'limit' } } }, 'slider')
+      const resolved = resolveWidgetRepresentation({ ...spec('FLOAT', options), looked: { max: { formula: 'limit' } } }, 'slider', widgetLooksOf(r))
       expect(resolved.id).toBe('slider')
       expect(r.kind('FLOAT')!.defaultView(resolved.spec)).toBe(fallback ? 'core.number' : 'core.slider')
-      expect(widgetRepresentationChoices(resolved.spec, resolved.id)?.note)
+      expect(widgetRepresentationChoices(resolved.spec, resolved.id, widgetLooksOf(r))?.note)
         .toBe(fallback ? 'Showing Number until the range is known.' : undefined)
     }
     for (const declaration of [spec('FLOAT'), { ...spec('FLOAT'), looked: { min: { formula: 'limit' } } }]) {
-      expect(widgetRepresentationChoices(declaration, 'slider')).toBeUndefined()
+      expect(widgetRepresentationChoices(declaration, 'slider', widgetLooksOf(r))).toBeUndefined()
     }
   })
 

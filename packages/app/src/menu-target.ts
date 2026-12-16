@@ -7,7 +7,7 @@
  */
 
 import { sceneNodeTarget, type Hit, type OccurrenceMutationPlanner, type Scene } from '@dinkster/canvas'
-import { boundaryItems, catalogTypesCompatible, constructsOf, coreCommandRegistry, createTransactionBuilder, deriveBoundarySchema, effectiveOccurrenceTopology, elabInputsOf, elabOutputsOf, elaborateInterface, executeCommand, isPortEndpoint, occurrenceDynamicView, subgraphDefIdOf, typesCompatible, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
+import { boundaryItems, catalogTypesCompatible, constructsOf, coreCommandRegistry, createTransactionBuilder, deriveBoundarySchema, effectiveOccurrenceTopology, elabInputsOf, elabOutputsOf, elaborateInterface, executeCommand, isPortEndpoint, occurrenceDynamicView, subgraphDefIdOf, typesCompatible, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetLooks, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 
 /** Where and on what the menu opened; anchored in canvas-pane CSS px. */
 export interface MenuAnchor {
@@ -229,10 +229,11 @@ export function widgetRepresentationMenuGroup(input: {
   readonly nodeId: string
   readonly inputId: string
   readonly spec: WidgetSpec
+  readonly looks: WidgetLooks
   readonly selected?: string
   readonly disabled?: boolean
 }): ResolvedMenuGroup | undefined {
-  const set = widgetRepresentationsOf(input.spec)
+  const set = widgetRepresentationsOf(input.spec, input.looks)
   if (set === undefined || !set.userSwitchable || set.representations.length < 2) return undefined
   return {
     group: '45-widget-representation',

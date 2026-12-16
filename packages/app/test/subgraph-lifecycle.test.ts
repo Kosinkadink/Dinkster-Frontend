@@ -10,6 +10,10 @@ import '../src/locale.js'
 import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatExtractInvocation } from '../src/subgraph-lifecycle.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
+import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
+
+const widgets = createWidgetRegistry()
+registerCoreWidgets(widgetRegistrationDoors(widgets))
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -1217,7 +1221,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
               const exposed = { ...current, ext: { 'dinkster.exposed': ['seed', 'answer', 'pending', 'empty'].map((part) => ({
                 graphId: 'root', nodeId: ancestors[0]!, inputId: `${prefix}.${part}`,
               })) } }
-              const rows = buildParamRows(exposed, resolve)
+              const rows = buildParamRows(exposed, resolve, widgets)
               expect(rows[0]).toMatchObject({ kind: 'live', value: seed, linked: false,
                 entry: { graphId: 'root', nodeId: ancestors[0], inputId: `${prefix}.seed` } })
               expect(rows.slice(1).map((row) => row.kind)).toEqual(['stale', 'stale', 'stale'])
@@ -1357,7 +1361,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       }
       expect(prompt.sink!.inputs.number).toEqual([`first${suffix}.sample`, 6])
       const exposed = { ...current, ext: { ...current.ext, 'dinkster.exposed': ['first', 'second'].flatMap((nodeId) => fields.map((inputId) => ({ graphId: 'root', nodeId, inputId }))) } }
-      const rows = buildParamRows(exposed, resolveBoundarySample)
+      const rows = buildParamRows(exposed, resolveBoundarySample, widgets)
       expect(rows.map((row) => row.kind === 'live' ? [row.entry, row.valueKey, row.value, row.linked, row.derived] : row.reason))
         .toEqual(['first', 'second'].flatMap((nodeId) => fields.map((inputId, index) => [{ graphId: 'root', nodeId, inputId }, inputId,
           (nodeId === 'first' ? first : [0.8, 0.81, 0.61, 0.41])[index], false, false])))

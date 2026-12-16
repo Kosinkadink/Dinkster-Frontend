@@ -23,7 +23,7 @@ import type {
   SaveTarget,
   ProjectDefaultTarget,
 } from '@dinkster/core'
-import { BUILT_IN_WIDGETS, isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetDisplayValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
+import { builtInWidgetLooks, isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetDisplayValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
 import { saveTargetFromParts } from './save-target.js'
 
 // ---------------------------------------------------------------------------
@@ -114,9 +114,6 @@ function integerRangeDiags(value: IntegerWidgetValue, spec: WidgetSpec): Diagnos
 // Kinds
 // ---------------------------------------------------------------------------
 
-/** A built-in kind offers the looks its row in the built-in widget table gives. */
-const builtInLooks = (spec: WidgetSpec) => BUILT_IN_WIDGETS.get(spec.widgetType)?.representations?.(spec)
-
 export const intKind: WidgetKind<IntegerWidgetValue> = {
   type: 'INT',
   valueSchema: { version: 1, validate: isIntegerWidgetValue },
@@ -125,7 +122,7 @@ export const intKind: WidgetKind<IntegerWidgetValue> = {
     : isIntegerWidgetValue(spec.options['min']) ? spec.options['min'] : 0,
   validate: (value, spec) => integerRangeDiags(value, spec),
   defaultView: (spec) => spec.options['display'] === 'color' ? 'core.integerColor' : 'core.number',
-  representations: builtInLooks,
+  representations: builtInWidgetLooks,
 }
 
 /**
@@ -139,7 +136,7 @@ export const floatKind: WidgetKind<number> = {
   validate: (value, spec) => rangeDiags(value, spec, 'FLOAT'),
   defaultView: (spec) => spec.options['display'] === 'slider' && floatSliderView.isCompatible(spec)
     ? 'core.slider' : 'core.number',
-  representations: builtInLooks,
+  representations: builtInWidgetLooks,
 }
 
 export const stringKind: WidgetKind<string> = {
@@ -151,7 +148,7 @@ export const stringKind: WidgetKind<string> = {
   // freely (same value shape) - the old forced multiline/singleline split
   // is a default, not a wall.
   defaultView: (spec) => (spec.options['multiline'] === true ? 'core.text' : 'core.line'),
-  representations: builtInLooks,
+  representations: builtInWidgetLooks,
 }
 
 export const secretKind: WidgetKind<string> = {

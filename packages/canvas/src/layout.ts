@@ -38,6 +38,7 @@ import {
   normalizedComboOptions,
   numericStepConstraints,
   resettableWidgetsOf,
+  builtInWidgetLooks,
   resolveWidgetRepresentation,
   selectedMember,
   selectorMembersOf,
@@ -63,6 +64,7 @@ import {
   type SourceFilenameSpec,
   type TypeExpr,
   type WidgetKind,
+  type WidgetLooks,
   type WidgetView,
   type WidgetParts,
   type WidgetSpec,
@@ -164,6 +166,14 @@ export interface WidgetMeasure {
   representations?: WidgetKind['representations']
   /** A kind this version cannot draw: the node leaves its field out, and an input keeps only its pin. */
   unavailable?: (spec: WidgetSpec) => boolean
+}
+
+/**
+ * The looks a measure's widget registry offers. A measure built without the
+ * registry, such as a gallery's or a test's, offers the built-in ones.
+ */
+export function measureLooks(widgetMeasure: WidgetMeasure): WidgetLooks {
+  return widgetMeasure.representations ?? builtInWidgetLooks
 }
 
 export interface DynamicEditOwner {
@@ -1868,7 +1878,7 @@ export function layoutNode(
     const representation = resolveWidgetRepresentation(
       widget,
       options.widgetRepresentations?.[valueKey],
-      widgetMeasure.representations?.(widget),
+      measureLooks(widgetMeasure),
     )
     const { editorControls, ...measured } = widgetMeasure(representation.spec) ?? { viewId: 'core.unknown', rows: 1 }
     if (editorControls !== undefined && Number.isFinite(editorControls)) editorControlHeights.set(valueKey, Math.max(0, editorControls))

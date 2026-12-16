@@ -1050,7 +1050,10 @@ number row with steppers. A bounded FLOAT offers Number and Slider. A widget
 kind offers its looks through `WidgetKind.representations(spec)`; the built-in
 kinds answer from their row in the `BUILT_IN_WIDGETS` table
 (`packages/core/src/schema/widget-value.ts`), and a pack's kind answers the
-same way. An explicit representation set remains
+same way. Every caller of `widgetRepresentationsOf` passes the looks to ask,
+usually `widgetLooksOf(registry)`; compile passes `declaredWidgetLooksOnly`,
+because what a job submits follows only the schema's looks. An explicit
+representation set remains
 authoritative: omitting an alternative restricts it, and setting
 `userSwitchable` to `false` locks the declared default. Switchable rows expose
 their choices through the **Display** control at the end of the open

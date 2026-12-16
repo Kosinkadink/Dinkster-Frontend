@@ -402,14 +402,32 @@ export interface ResolvedWidgetRepresentation {
 }
 
 /**
- * The looks a field offers. An explicit set from the schema takes authority,
- * including a locked set with userSwitchable false or only one look. Next
- * come the looks the widget kind registers (`WidgetKind.representations`),
- * then, for a caller without the registry, the built-in widget table, which
- * the built-in kinds' own hook reads.
+ * The looks a field offers when its schema declares none. A caller passes the
+ * widget registry's answer (`widgetLooksOf`); a caller with no registry by
+ * design passes one of the named answers below.
  */
-export function widgetRepresentationsOf(spec: WidgetSpec, registered?: WidgetRepresentationsSpec): WidgetRepresentationsSpec | undefined {
-  return spec.representations ?? registered ?? BUILT_IN_WIDGETS.get(spec.widgetType)?.representations?.(spec)
+export type WidgetLooks = (spec: WidgetSpec) => WidgetRepresentationsSpec | undefined
+
+/**
+ * The built-in widget table's looks, which the built-in kinds register. For a
+ * caller drawn without the widget registry, such as a gallery; a pack
+ * widget's looks are left out.
+ */
+export const builtInWidgetLooks: WidgetLooks = (spec) => BUILT_IN_WIDGETS.get(spec.widgetType)?.representations?.(spec)
+
+/**
+ * Only the looks the schema declares. For a caller whose answer must not
+ * depend on how a widget kind draws its value, such as what a job submits.
+ */
+export const declaredWidgetLooksOnly: WidgetLooks = () => undefined
+
+/**
+ * The looks a field offers. An explicit set from the schema takes authority,
+ * including a locked set with userSwitchable false or only one look; without
+ * one, `looks` answers.
+ */
+export function widgetRepresentationsOf(spec: WidgetSpec, looks: WidgetLooks): WidgetRepresentationsSpec | undefined {
+  return spec.representations ?? looks(spec)
 }
 
 /**
@@ -418,12 +436,12 @@ export function widgetRepresentationsOf(spec: WidgetSpec, registered?: WidgetRep
  * when the chosen look cannot be drawn yet. Undefined when the set is locked
  * or has fewer than two choices.
  */
-export function widgetRepresentationChoices(spec: WidgetSpec, selected: string | undefined): {
+export function widgetRepresentationChoices(spec: WidgetSpec, selected: string | undefined, looks: WidgetLooks): {
   readonly choices: readonly { readonly id: string; readonly label: string }[]
   readonly selected: string
   readonly note?: string
 } | undefined {
-  const set = widgetRepresentationsOf(spec)
+  const set = widgetRepresentationsOf(spec, looks)
   if (set === undefined || !set.userSwitchable || set.representations.length < 2) return undefined
   const chosen = set.representations.find((representation) => representation.id === selected)
     ?? set.representations.find((representation) => representation.id === set.default)
@@ -447,10 +465,10 @@ export function widgetRepresentationChoices(spec: WidgetSpec, selected: string |
  */
 export function resolveWidgetRepresentation(
   spec: WidgetSpec,
-  selected?: string,
-  registered?: WidgetRepresentationsSpec,
+  selected: string | undefined,
+  looks: WidgetLooks,
 ): ResolvedWidgetRepresentation {
-  const set = widgetRepresentationsOf(spec, registered)
+  const set = widgetRepresentationsOf(spec, looks)
   if (set === undefined) return { spec }
   const representation = set.representations.find((candidate) => candidate.id === selected) ??
     set.representations.find((candidate) => candidate.id === set.default)

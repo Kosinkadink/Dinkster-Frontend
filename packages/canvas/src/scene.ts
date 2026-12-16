@@ -127,6 +127,7 @@ import {
   REGION_UNTIL_SLOT,
   TITLE_START,
   layoutNode,
+  measureLooks,
   memberSpans,
   withCompactPreviewRegion,
   type BoundarySlotInfo,
@@ -1502,7 +1503,7 @@ export function measureGroupItemGeometry(
         }
         const widget = item.spec.widget
         if (check === undefined || widget === undefined) continue
-        const spec = resolveWidgetRepresentation(widget, view?.views?.[valueKey]).spec
+        const spec = resolveWidgetRepresentation(widget, view?.views?.[valueKey], measureLooks(input.widgetMeasure)).spec
         if (held('problem', [{ nodeId: node.id, inputId: item.spec.id, valueKey, label: item.spec.displayName ?? item.spec.id, spec }, stored])) {
           problemRows.add(item.address.port)
         }
@@ -1614,7 +1615,7 @@ function buildSceneWithPrimitives(
       }
       const widget = item.spec.widget
       if (check === undefined || widget === undefined) continue
-      const spec = resolveWidgetRepresentation(widget, representations?.[valueKey]).spec
+      const spec = resolveWidgetRepresentation(widget, representations?.[valueKey], measureLooks(input.widgetMeasure)).spec
       if (held('problem', [{ nodeId, inputId: item.spec.id, valueKey, label: item.spec.displayName ?? item.spec.id, spec }, stored])) problemRows.add(item.address.port)
     }
     const shown = problemRows.size > (solverProblems?.size ?? 0)

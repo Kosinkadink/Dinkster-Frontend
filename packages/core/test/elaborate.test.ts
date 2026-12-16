@@ -12,7 +12,7 @@ import { asGraphDefId, asLineageId, asNodeId } from '../src/ids.js'
 import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, ElaborationMemory, EMPTY_CONNECTIVITY, inGoneMember, lookupAnswerFits, lookupSitesOf, type Connectivity, type FormulaContext, type LookupAnswerState } from '../src/schema/elaborate.js'
 import { UNKNOWN } from '../src/mirror/formula.js'
 import { checkBody, initialDynamicStateOf } from '../src/schema/body.js'
-import { resolveWidgetRepresentation } from '../src/schema/model.js'
+import { declaredWidgetLooksOnly, resolveWidgetRepresentation } from '../src/schema/model.js'
 import type { BodyRow, ChoiceSpec, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeChoiceSpec } from '../src/schema/model.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { registerCatalog } from '../src/i18n/index.js'
@@ -1612,8 +1612,8 @@ describe('formula properties', () => {
       expect(decoded.diagnostics).toEqual([])
       const result = elaborateInterface(decoded.schema!, { values: { subject: 'cat', prompt: '' } }, connected ? wired(['subject']) : EMPTY_CONNECTIVITY)
       const widget = elabInputsOf(result).find((item) => item.spec.id === 'prompt')!.spec.widget!
-      expect(resolveWidgetRepresentation(widget, 'plain').spec.options['placeholder']).toBe('Plain hint')
-      expect(resolveWidgetRepresentation(widget, 'computed').spec.options['placeholder']).toBe(expected)
+      expect(resolveWidgetRepresentation(widget, 'plain', declaredWidgetLooksOnly).spec.options['placeholder']).toBe('Plain hint')
+      expect(resolveWidgetRepresentation(widget, 'computed', declaredWidgetLooksOnly).spec.options['placeholder']).toBe(expected)
       expect(elabInputsOf(result).find((item) => item.spec.id === 'lines')!.spec.widget!.element!.options['placeholder']).toBe(expected)
     }
     const fallback = { formula: '1', fallback: '' }
