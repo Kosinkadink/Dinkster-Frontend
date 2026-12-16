@@ -204,6 +204,13 @@ interface PendingEntry {
    * otherwise undo state a foreign actor authored.
    */
   record?: HistoryRecord | undefined
+  /**
+   * The server already refused this intention as patch-conflict once, and
+   * the session resynced to the server's document and re-executed it there.
+   * A second refusal means client and server disagree about what the patch
+   * does; another resync would only fetch the same document again.
+   */
+  diverged?: true
   completion?: {
     readonly forward: readonly PatchOp[]
     readonly records: readonly { before: HistoryRecord; after: HistoryRecord }[]
@@ -1019,9 +1026,14 @@ class SharedDocumentSession implements DocumentSession {
         break // sync raises `syncing` synchronously; resumes via its finally
       }
       if (outcome.kind === 'diverged') {
+        if (head.diverged) {
+          if (this.pending[0] === head) this.dropRefused(head, 'patch-conflict', outcome.message)
+          continue
+        }
         // The patch does not apply to the server's document, so this
         // client's confirmed document is not the server's: adopt the
         // server's snapshot, and pending intentions re-execute on it.
+        head.diverged = true
         this.requestResync(`server refused the patch: ${outcome.message}`)
         break
       }
@@ -1369,6 +1381,7 @@ class SharedDocumentSession implements DocumentSession {
               // entries are skipped rather than retained as survivors).
               attempts: entry.attempts.filter((a) => a.baseRevision >= this.confirmedRevision),
               record: entry.record,
+              ...(entry.diverged ? { diverged: true } : {}),
               ...(entry.completion === undefined ? {} : { completion: entry.completion }),
             })
           } else {
