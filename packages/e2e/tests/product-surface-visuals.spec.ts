@@ -3385,14 +3385,16 @@ test("Badge popover empty and unavailable states preserve focus and actions", as
       const target = window as unknown as { disposeBadgeVisual?: () => void };
       target.disposeBadgeVisual?.();
       const componentPath = "/src/BadgePopover.tsx";
+      const stringsPath = "/src/product-strings.tsx";
       const rendererPath = "/node_modules/.vite/deps/solid-js_web.js";
       const { BadgePopover } = await import(componentPath);
+      const { AppProductStringsProvider } = await import(stringsPath);
       const { render } = await import(rendererPath);
       const host = document.createElement("div");
       document.querySelector(".canvas-pane")!.append(host);
       const dispose = render(
         () =>
-          BadgePopover({
+          AppProductStringsProvider({ get children() { return BadgePopover({
             anchor: {
               x: 32,
               y: 96,
@@ -3404,7 +3406,7 @@ test("Badge popover empty and unavailable states preserve focus and actions", as
             deprecationInfo: () => undefined,
             onOpenSubgraph: () => {},
             onClose: () => {},
-          }),
+          }); } }),
         host,
       );
       target.disposeBadgeVisual = () => {
@@ -3475,8 +3477,10 @@ test("Workflow queue empty popover preserves disclosure and Escape focus", async
   await closeGallery(page);
   await page.evaluate(async () => {
     const componentPath = "/src/WorkflowQueueControl.tsx";
+    const stringsPath = "/src/product-strings.tsx";
     const rendererPath = "/node_modules/.vite/deps/solid-js_web.js";
     const { WorkflowQueueControl } = await import(componentPath);
+    const { AppProductStringsProvider } = await import(stringsPath);
     const { render } = await import(rendererPath);
     const host = document.createElement("div");
     host.style.cssText =
@@ -3484,7 +3488,7 @@ test("Workflow queue empty popover preserves disclosure and Escape focus", async
     document.querySelector(".canvas-pane")!.append(host);
     const dispose = render(
       () =>
-        WorkflowQueueControl({
+        AppProductStringsProvider({ get children() { return WorkflowQueueControl({
           owner: {
             id: "queue-visual",
             title: "Empty workflow",
@@ -3496,7 +3500,7 @@ test("Workflow queue empty popover preserves disclosure and Escape focus", async
             host.dataset["queued"] = "true";
           },
           onOpenExecution: () => {},
-        }),
+        }); } }),
       host,
     );
     (
@@ -4304,14 +4308,18 @@ test("GLSL editor missing-data and refused-preview states preserve editing and d
   await expect(editor).toBeHidden();
   await page.evaluate(async () => {
     const componentPath = "/src/GlslEditor.tsx";
+    const stringsPath = "/src/product-strings.tsx";
     const rendererPath = "/node_modules/.vite/deps/solid-js_web.js";
     const { GlslEditor } = await import(componentPath);
+    const { AppProductStringsProvider } = await import(stringsPath);
     const { render } = await import(rendererPath);
     const host = document.createElement("div");
     host.style.cssText = "position:absolute;inset:48px 0 0;z-index:20";
     document.querySelector(".canvas-pane")!.append(host);
     const dispose = render(
-      () => GlslEditor({ app: window.__dinksterTest!.app }),
+      () => AppProductStringsProvider({ get children() {
+        return GlslEditor({ app: window.__dinksterTest!.app });
+      } }),
       host,
     );
     (window as unknown as { disposeGlslVisual: () => void }).disposeGlslVisual =

@@ -337,7 +337,7 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
   await page.keyboard.press('Escape')
 })
 
-test('a wired color whose opacity the field drops: the row paints the color used, and a click explains it without opening a field', async ({ page }) => {
+test('a wired color whose opacity the field drops: the row paints the color used, and a click explains it without opening a field', async ({ page }, testInfo) => {
   await openPaint(page)
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
@@ -372,6 +372,7 @@ test('a wired color whose opacity the field drops: the row paints the color used
   await expect(note).toContainText('This field does not use opacity, so #3366cc is used.')
   await expect(note.locator('[data-testid="canvas-row-focus"]')).toHaveAttribute('data-neutral', 'true')
   await expect(field(page)).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('wired-color-note-dark.png') })
   // Enter does not open the wired row; Escape closes the note.
   await page.keyboard.press('Enter')
   await expect(field(page)).toHaveCount(0)

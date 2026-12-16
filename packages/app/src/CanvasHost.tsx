@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack, type JSX } from "solid-js"
+import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack } from "solid-js"
 import { productGeometry } from '@dinkster/ui'
 import { classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag, type PreviewData } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
@@ -12,7 +12,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from "./executed-image-inventory.js"
 import { placeFloatingSurface } from "@dinkster/core/floating-surface"
 import { isCurveValue, isProjectDefaultTarget, isSaveTarget, saveTargetDraft, type CurveValue } from "@dinkster/widgets"
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, canvasSideText, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
+import { copyText, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
 import { secretNamesRead } from "./secret-names.js"
 import { activeLocale, coreCommandRegistry, createTransactionBuilder, executeCommand, defaultValuesOf, initialValuesOf, formatByteProgress, typeProblemWords, cardinalityOf, normalizedComboOptions, initialGroupMembership, remapGroupMembership, buildRerouteIndex, portRefKey, initialDynamicStateOf, ruleProblemRefs, documentResolver, documentNodeResolver, elaborateInterface, primitiveForField, primitiveOf, valueKeyOf, elabOutputsOf, effectiveWidgetDefault, parseTypedLiteralWire, elabInputsOf, lookupAnswerFits, lookupSitesOf, formatReadOnlyWidgetValue, flattenShellRefusalDiagnostic, scopeClosure, parseOccurrenceKey, asPortId, asNodeId, subgraphDefIdOf, graphAtInstancePath, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalJson, semanticDesignTokens, occurrenceKey, jsonSameValue, canonicalTypeIdOf, nodeSearchFields, searchVisibilityOf, isComboWidgetInput, sameEndpoint, serializeSelection, serializeSurfaceSelections, exposedParameters, exposedKey, exposedPreviews, exposedPreviewKey, type AssetRef, type CommandInvocation, type CommandOutcome, type ControllerMode, type AutomaticState, type Diagnostic, type ExternalIncomingStub, type ExecutionScope, type Json, type JsonObject, type MenuActionItem, type MenuTarget, type ResolvedMenuGroup, type NodeSchema, type NodeData, type CompanionSourceMap, type ViewBookmark, type WorkflowDocument, type TypeExpr, widgetLooksOf, widgetRepresentationChoices } from "@dinkster/core"
 import { ArrowDownToLine, CopyPlus, Film, Image as ImageIcon, Plus, Workflow } from "lucide-solid"
@@ -35,7 +35,7 @@ import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition,
 import { anyKindPreviewOutput } from "./value-preview.js"
 import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEditorTarget } from "./widget-editor-anchor.js"
 import { createAssetFieldImports } from "./asset-field-imports.js"
-import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from "./editors/RowFocusOverlay.js"
+import { RowFocusOverlay, type RowFocusNote, type RowFocusState, type RowRepresentation } from "./editors/RowFocusOverlay.js"
 import type { RowBox } from "./editors/row-placement.js"
 import type { ExecutedImagePreview, SceneOverlayModel } from "./scene-overlays.js"
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues } from "./scene-overlays.js"
@@ -1478,7 +1478,7 @@ export function CanvasHost(props: {
   ): RowRepresentation | undefined => undefined;
   let showRowNote = (
     _from: { readonly nodeId: string; readonly valueKey: string },
-    _note: JSX.Element,
+    _note: RowFocusNote,
   ): void => {};
   interface ControllerMenuState {
     readonly x: number;
@@ -5312,10 +5312,7 @@ export function CanvasHost(props: {
           if (color !== undefined)
             showRowNote(
               { nodeId: hit.node.id, valueKey: hit.row.valueKey },
-              <CanvasColorArriving
-                arriving={color.arriving}
-                used={color.used}
-              />,
+              { kind: "color", arriving: color.arriving, used: color.used },
             );
           else if (
             renderer.fieldCompanion(hit.node.id, hit.row.valueKey)?.state ===
@@ -5327,10 +5324,11 @@ export function CanvasHost(props: {
               : effectiveWidgetDefault(hit.row.spec);
             showRowNote(
               { nodeId: hit.node.id, valueKey: hit.row.valueKey },
-              <CanvasRowAbsence
-                state="nothing"
-                stored={formatReadOnlyWidgetValue(stored, hit.row.spec)}
-              />,
+              {
+                kind: "absence",
+                state: "nothing",
+                stored: formatReadOnlyWidgetValue(stored, hit.row.spec),
+              },
             );
           } else
             focusEditorRow({ nodeId: hit.node.id, valueKey: hit.row.valueKey });
@@ -13048,27 +13046,15 @@ export function CanvasHost(props: {
       const unbounded =
         row.spec.element !== undefined ||
         !["INT", "FLOAT", "COLOR", "BOOLEAN"].includes(row.spec.widgetType);
-      const arriving = !driven ? undefined : unknown ? (
-        <CanvasRowAbsence
-          state={companion?.state === "nothing" ? "nothing" : "unknown"}
-          stored={stored}
-        />
-      ) : (
-        <>
-          <p class="dinkster-canvas-side-result">
-            {canvasSideText(
-              message("fieldSide.wireBrings", {
-                value: formatReadOnlyWidgetValue(companion.value, row.spec),
-              }),
-            )}
-          </p>
-          <p class="dinkster-canvas-side-result">
-            {canvasSideText(
-              message("product.fieldStored", { value: stored }),
-            )}
-          </p>
-        </>
-      );
+      const arriving: RowFocusNote | undefined = !driven ? undefined : unknown ? {
+        kind: "absence",
+        state: companion?.state === "nothing" ? "nothing" : "unknown",
+        stored,
+      } : {
+        kind: "value",
+        value: formatReadOnlyWidgetValue(companion.value, row.spec),
+        stored,
+      };
       // The default reads as the closed row would read it, in full.
       let defaultText =
         declared === undefined

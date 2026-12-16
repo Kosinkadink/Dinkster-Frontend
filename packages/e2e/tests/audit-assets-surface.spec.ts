@@ -20,9 +20,11 @@ test('pending pictures keep a neutral place through rendition and byte loading w
     const collectionModule = '/src/CollectionPanel.tsx'
     const presentationModule = '/src/asset-browser/presentation.tsx'
     const viewerModule = '/src/ExecutedImageViewer.tsx'
+    const stringsModule = '/src/product-strings.tsx'
     const { CollectionPanel } = await import(collectionModule)
     const { AssetEntryContent } = await import(presentationModule)
     const { ViewerImage } = await import(viewerModule)
+    const { AppProductStringsProvider } = await import(stringsModule)
     const host = document.createElement('section')
     host.id = 'picture-proof'
     host.className = 'dinkster-root assets-panel'
@@ -37,9 +39,9 @@ test('pending pictures keep a neutral place through rendition and byte loading w
       const section = document.createElement('section')
       section.dataset.mode = mode
       host.append(section)
-      render(() => CollectionPanel({ sources: [{ id: mode, label: mode, page: async () => ({ items: entries }) }],
+      render(() => AppProductStringsProvider({ get children() { return CollectionPanel({ sources: [{ id: mode, label: mode, page: async () => ({ items: entries }) }],
         defaultMode: mode, entryContent: (entry: () => CollectionEntry) => AssetEntryContent({ get entry() { return entry() } }),
-      }), section)
+      }) } }), section)
     }
     const runs = document.createElement('div')
     runs.className = 'outputs runs-output-thumbnails'
@@ -47,17 +49,17 @@ test('pending pictures keep a neutral place through rendition and byte loading w
     host.append(runs)
     const controlsModule = '/src/ProductControls.tsx'
     const { ProductButton } = await import(controlsModule)
-    render(() => ProductButton({ class: 'output-thumbnail', 'aria-label': 'Open picture', get children() {
+    render(() => AppProductStringsProvider({ get children() { return ProductButton({ class: 'output-thumbnail', 'aria-label': 'Open picture', get children() {
       const preview = document.createElement('span')
       preview.className = 'output-thumbnail-preview'
-      render(() => ViewerImage({ image: { key: 'run', runtimeId: 'node', outputId: 'image', descriptorIndex: 0,
+      render(() => AppProductStringsProvider({ get children() { return ViewerImage({ image: { key: 'run', runtimeId: 'node', outputId: 'image', descriptorIndex: 0,
         url: '', kind: 'rendition', mediaType: 'image/svg+xml',
         load: () => new Promise((resolve) => host.addEventListener('release-pictures', async () => resolve({
           available: true, bytes: await (await fetch('/pending-picture.svg')).arrayBuffer(), mime: 'image/svg+xml',
         }), { once: true })),
-      }, alt: '', onError: () => {} }), preview)
+      }, alt: '', onError: () => {} }) } }), preview)
       return preview
-    } }), runs.querySelector('[role="listitem"]')!)
+    } }) } }), runs.querySelector('[role="listitem"]')!)
   }, new URL(renderModule!, page.url()).href)
   const host = page.locator('#picture-proof')
   const targets = host.locator('[data-entry="0"], [data-entry="1"], .output-thumbnail-preview')
@@ -114,7 +116,9 @@ test('collection thumbnails retain appended rows and cancel previews outside the
     const module = '/src/CollectionPanel.tsx'
     const { CollectionPanel } = await import(module)
     const imageModule = '/src/CollectionImage.tsx'
+    const stringsModule = '/src/product-strings.tsx'
     const { CollectionImage } = await import(imageModule)
+    const { AppProductStringsProvider } = await import(stringsModule)
     const host = document.createElement('section')
     host.id = 'thumbnail-proof'
     host.className = 'dinkster-root'
@@ -130,24 +134,24 @@ test('collection thumbnails retain appended rows and cancel previews outside the
         host.addEventListener('resolve-preview', () => resolve(`data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')}`), { once: true })
       }),
     }))
-    const dispose = render(() => CollectionPanel({
+    const dispose = render(() => AppProductStringsProvider({ get children() { return CollectionPanel({
       sources: [{ id: 'pictures', label: 'Pictures', page: async (req: { cursor?: string }) => req.cursor
         ? { items: entries.slice(10) } : { items: entries.slice(0, 10), cursor: 'more' } }],
       defaultMode: 'list',
-    }), host)
+    }) } }), host)
     host.addEventListener('dispose-preview', dispose, { once: true })
     host.addEventListener('show-eager-preview', () => {
       const detail = document.createElement('div')
       detail.style.cssText = 'position:fixed;bottom:24px;left:24px;width:100px;height:100px'
       host.append(detail)
-      const disposeDetail = render(() => CollectionImage({
+      const disposeDetail = render(() => AppProductStringsProvider({ get children() { return CollectionImage({
         entry: { thumbRender: (signal: AbortSignal) => {
           host.dataset.started += 'detail,'
           signal.addEventListener('abort', () => { host.dataset.cancelled += 'detail,' }, { once: true })
           return new Promise(() => {})
         } },
         class: 'detail-preview', alt: 'Selected picture', fallback: 'Preview', loading: 'eager',
-      }), detail)
+      }) } }), detail)
       host.addEventListener('dispose-preview', disposeDetail, { once: true })
     }, { once: true })
   }, new URL(renderModule!, page.url()).href)
@@ -187,13 +191,17 @@ test('asset folder paths keep trailing whole folders and disclose the full path 
   await page.evaluate(async ({ renderModule, paths }) => {
     const { render } = await import(renderModule)
     const module = '/src/FolderPath.tsx'
+    const stringsModule = '/src/product-strings.tsx'
     const { FolderPath } = await import(module)
+    const { AppProductStringsProvider } = await import(stringsModule)
     const host = document.createElement('section')
     host.id = 'asset-path-proof'
     host.className = 'dinkster-root'
     host.style.cssText = 'position:fixed;top:80px;left:24px;width:min(calc(100% - 48px),492px);z-index:1000'
     document.body.append(host)
-    render(() => paths.map((value) => FolderPath({ value })), host)
+    render(() => AppProductStringsProvider({ get children() {
+      return paths.map((value) => FolderPath({ value }))
+    } }), host)
   }, { renderModule: new URL(renderModule!, page.url()).href, paths })
   await page.evaluate(() => document.fonts.ready)
   const codes = page.locator('#asset-path-proof code')
