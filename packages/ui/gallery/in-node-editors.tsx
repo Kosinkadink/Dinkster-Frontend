@@ -343,7 +343,7 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
           <Show when={added()}><CanvasMediaSummary stacked incoming="Changed by hand." kept="New wired regions will replace these boxes." /></Show>
           <Show when={picked() === undefined ? undefined : picked()! + 1} keyed>{(ordinal) => <CanvasRegionControls box={boxes()[ordinal - 1]!} frame={frame}
           defaultColor={defaultTokens.typeColors['REGION'] ?? ''} focusLabel={added()}
-          labels={{ label: 'label', textAndColors: 'Text and colors', text: 'text', colors: 'colors', addColor: 'Add color', removeColor: 'Remove color',
+          labels={{ label: 'label', textAndColors: 'Text and colors', text: 'text', colors: 'colors', addColor: 'Add color', colorAt: (index) => `colors ${index}`, removeColorAt: (index) => `Remove color ${index}`,
             position: 'Position', x: 'x', y: 'y', width: 'width', height: 'height' }}
           textOpen={textOpen()} positionOpen={positionOpen()} onFold={(section, open) => section === 'text' ? setTextOpen(open) : setPositionOpen(open)}
           onChange={(change) => setBoxes(boxes().map((item, at) => at === picked() ? { ...item, ...change } : item))} />}</Show></CanvasEditorControls>

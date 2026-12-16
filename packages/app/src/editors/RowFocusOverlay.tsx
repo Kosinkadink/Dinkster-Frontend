@@ -126,7 +126,7 @@ export function RowFocusOverlay(props: {
     <div ref={layer} class="palette-layer widget-popover-layer" data-testid="row-focus"
       role={props.focus.button === undefined ? undefined : 'button'}
       tabIndex={props.focus.button === undefined ? undefined : -1}
-      aria-label={props.focus.button === undefined ? undefined : props.focus.button.busy ? `Cancel ${props.focus.button.label}` : props.focus.button.label}
+      aria-label={props.focus.button === undefined ? undefined : props.focus.button.busy ? message('widgetEditor.cancelAction', { label: props.focus.button.label }) : props.focus.button.label}
       aria-disabled={props.focus.button?.disabled}
       aria-busy={props.focus.button?.busy}
       aria-description={props.focus.button === undefined ? undefined : props.focus.help}

@@ -82,7 +82,7 @@ function AssetFacts(props: {
             kind: message(`assets.fileType.${/^(image|video|audio|text)\//.exec(props.item.mediaType ?? '')?.[1] ?? 'file'}`),
           })}</dd>
         </>}>
-        <dt>{message('assets.fact.kind')}</dt><dd>{assetKindLabel(assetKindOf(props.item) ?? message('assets.value.unknown'))}</dd>
+        <dt>{message('assets.fact.kind')}</dt><dd><Show when={assetKindOf(props.item)} fallback={message('assets.value.unknown')}>{(kind) => assetKindLabel(kind())}</Show></dd>
         <dt>{message('assets.fact.mediaType')}</dt><dd>{props.item.mediaType ?? message('assets.value.unknown')}</dd>
         <Show when={props.dimensions}>{(dimensions) => <><dt>{message('assets.fact.resolution')}</dt><dd>{message('assets.selection.dimensions', { width: dimensions().width, height: dimensions().height })}</dd></>}</Show>
         <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>

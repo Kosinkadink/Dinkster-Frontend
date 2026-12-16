@@ -16,6 +16,7 @@ import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { canvasPaintTokens, paintRepeatChoice } from '@dinkster/canvas'
 import type { LucideIcon } from 'lucide-solid'
 import { createListPointer } from './list-pointer.js'
+import { useProductStrings } from './strings.js'
 import { ProductButton, ProductRetryButton } from './controls.js'
 import { ProductScrollbar } from './scroll.js'
 import { ProductImage } from './image.js'
@@ -272,6 +273,7 @@ export function CanvasRowList(
     frozen?: boolean
   },
 ) {
+  const strings = useProductStrings()
   const listboxId = createUniqueId()
   const [frameProps] = splitProps(props, CANVAS_ROW_FRAME_KEYS)
   const optionId = (index: number) => `${listboxId}-${index}`
@@ -387,7 +389,7 @@ export function CanvasRowList(
       onPointerDown={(event) => event.preventDefault()}
       onClick={() => props.onPage?.(direction)}
     >
-      {direction < 0 ? props.earlierLabel?.(count) ?? `${count} earlier options` : props.moreLabel?.(count) ?? `${count} more options`}
+      {direction < 0 ? props.earlierLabel?.(count) ?? strings.listEarlierOptions.replace('{count}', String(count)) : props.moreLabel?.(count) ?? strings.listMoreOptions.replace('{count}', String(count))}
     </button>
   )
   const statusLine = (current: CanvasListStatus, onTop: boolean) => (
@@ -417,7 +419,7 @@ export function CanvasRowList(
       onPointerLeave={pointer.leave}
       onPointerDown={pointer.wheel}
       onScroll={() => pointer.scroll(body)}>
-      <span ref={heading} class="dinkster-canvas-list-heading-measure" aria-hidden="true"><span>{props.label}</span><Show when={props.filter !== false}><span>{props.placeholder ?? 'Filter options'}</span></Show></span>
+      <span ref={heading} class="dinkster-canvas-list-heading-measure" aria-hidden="true"><span>{props.label}</span><Show when={props.filter !== false}><span>{props.placeholder ?? strings.listFilterOptions}</span></Show></span>
       <Show when={!statusBelow() && props.status} keyed>{(current) => statusLine(current, true)}</Show>
       <div
         ref={(element) => (entries = element)}
@@ -425,7 +427,7 @@ export function CanvasRowList(
         class="dinkster-canvas-list-entries"
         onScroll={() => pointer.scroll(entries)}
         role="listbox"
-        aria-label={props.listLabel ?? `${props.inputLabel} options`}
+        aria-label={props.listLabel ?? strings.listNamedOptions.replace('{label}', () => props.inputLabel)}
         aria-multiselectable={props.multiple || undefined}
       >
         <Show when={(props.hiddenBefore ?? 0) > 0}>{page(-1, props.hiddenBefore!)}</Show>
@@ -458,7 +460,7 @@ export function CanvasRowList(
                 <ChevronRight class="dinkster-canvas-list-glyph" aria-hidden="true" />
               </Show>
               <Show when={option.saved === true}>
-                <Check class="dinkster-canvas-list-check" aria-label={props.savedLabel ?? 'saved'} role="img" />
+                <Check class="dinkster-canvas-list-check" aria-label={props.savedLabel ?? strings.listSaved} role="img" />
               </Show>
             </div>
           )}
@@ -511,7 +513,7 @@ export function CanvasRowList(
       onInput={(text) => props.onQuery(text)}
       onKeyDown={(event) => { pointer.keyboard(); props.onKeyDown?.(event) }}
       inputLabel={props.inputLabel}
-      placeholder={props.placeholder ?? 'Filter options'}
+      placeholder={props.placeholder ?? strings.listFilterOptions}
       inputRef={(element) => {
         input = element
         // The filter controls the list: a combobox whose options are the entries.

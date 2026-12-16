@@ -53,7 +53,7 @@ export function CanvasRegionControls(props: {
   textOpen: boolean
   positionOpen: boolean
   labels: { readonly label: string; readonly textAndColors: string; readonly text: string; readonly colors: string;
-    readonly addColor: string; readonly removeColor: string; readonly position: string;
+    readonly addColor: string; readonly colorAt: (index: number) => string; readonly removeColorAt: (index: number) => string; readonly position: string;
     readonly x: string; readonly y: string; readonly width: string; readonly height: string }
   onFold: (section: 'text' | 'position', open: boolean) => void
   onChange: (change: Partial<CanvasRegionFields>) => void
@@ -78,9 +78,9 @@ export function CanvasRegionControls(props: {
           onClick={() => { setColors([...colors(), props.box.colors.at(-1) ?? props.defaultColor]); storeColors() }} /></Show>
       </CanvasEditorLine>
       <Index each={colors()}>{(color, index) => <div class="dinkster-region-color"><CanvasEditorLine readOnly={props.readOnly}>
-        <ProductColorInput value={color()} aria-label={`${props.labels.colors} ${index + 1}`}
+        <ProductColorInput value={color()} aria-label={props.labels.colorAt(index + 1)}
           onChange={(next) => setColors(colors().map((item, at) => at === index ? next : item))} onCommit={storeColors} />
-        <ProductIconButton icon={X} label={`${props.labels.removeColor} ${index + 1}`} intent="remove"
+        <ProductIconButton icon={X} label={props.labels.removeColorAt(index + 1)} intent="remove"
           onClick={() => { setColors(colors().filter((_, at) => at !== index)); storeColors() }} />
       </CanvasEditorLine></div>}</Index>
     </CanvasEditorSection>

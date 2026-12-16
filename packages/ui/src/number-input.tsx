@@ -2,6 +2,7 @@ import { Show, createEffect, createSignal, on, onCleanup, type JSX } from 'solid
 import { MAX_INTEGER_WIDGET_VALUE, MIN_INTEGER_WIDGET_VALUE, numericStepPrecision } from '@dinkster/core'
 import Minus from 'lucide-solid/icons/minus'
 import Plus from 'lucide-solid/icons/plus'
+import { useProductStrings } from './strings.js'
 
 type NumberValue = number | string | undefined
 
@@ -30,6 +31,7 @@ export function ProductNumberInput(props: {
   readonly onInput?: (raw: string) => void
   readonly onRevert?: () => void
 }) {
+  const strings = useProductStrings()
   const text = (value: NumberValue): string => value === undefined ? '' : String(value)
   const numeric = (value: NumberValue): number | undefined => {
     if (value === undefined || value === '' || value === 'any') return undefined
@@ -263,8 +265,8 @@ export function ProductNumberInput(props: {
       />
       <Show when={props.unit}><span class="product-number-unit">{props.unit}</span></Show>
       <span class="product-number-steppers">
-        <button type="button" tabindex="-1" aria-label="Decrease value" disabled={props.disabled || pending()} onPointerDown={(event) => event.preventDefault()} onClick={() => step(-1)}><Minus aria-hidden="true" size="1em" stroke-width={2} /></button>
-        <button type="button" tabindex="-1" aria-label="Increase value" disabled={props.disabled || pending()} onPointerDown={(event) => event.preventDefault()} onClick={() => step(1)}><Plus aria-hidden="true" size="1em" stroke-width={2} /></button>
+        <button type="button" tabindex="-1" aria-label={strings.numberDecrease} disabled={props.disabled || pending()} onPointerDown={(event) => event.preventDefault()} onClick={() => step(-1)}><Minus aria-hidden="true" size="1em" stroke-width={2} /></button>
+        <button type="button" tabindex="-1" aria-label={strings.numberIncrease} disabled={props.disabled || pending()} onPointerDown={(event) => event.preventDefault()} onClick={() => step(1)}><Plus aria-hidden="true" size="1em" stroke-width={2} /></button>
       </span>
     </span>
   )

@@ -576,6 +576,7 @@ export function CanvasRowField(
     subgraphMark?: boolean
   },
 ) {
+  const strings = useProductStrings()
   let fill: HTMLDivElement | undefined
   const [frameProps] = splitProps(props, CANVAS_ROW_FRAME_KEYS)
   let label!: HTMLSpanElement
@@ -685,7 +686,7 @@ export function CanvasRowField(
             type="button"
             class="dinkster-canvas-field-step"
             tabindex="-1"
-            aria-label="Decrease"
+            aria-label={strings.fieldDecrease}
             onPointerDown={(event) => event.preventDefault()}
             onClick={(event) => step()(-1, event.shiftKey)}
           >
@@ -722,7 +723,7 @@ export function CanvasRowField(
             type="button"
             class="dinkster-canvas-field-step"
             tabindex="-1"
-            aria-label="Increase"
+            aria-label={strings.fieldIncrease}
             onPointerDown={(event) => event.preventDefault()}
             onClick={(event) => step()(1, event.shiftKey)}
           >
@@ -756,10 +757,11 @@ export function CanvasRowFocus(
     readout?: { readonly label: string; readonly value: string; readonly choice?: boolean; readonly onOpen: () => void } | undefined
   },
 ) {
+  const strings = useProductStrings()
   return <Show when={props.readout} fallback={<CanvasRowFrame {...props} focus />}>
     {(readout) => <CanvasRowFrame {...props} focus>
       <button type="button" class="dinkster-canvas-closed-row-open" tabindex="-1"
-        aria-label={readout().label === '' ? readout().value : `${readout().label}: ${readout().value}`}
+        aria-label={readout().label === '' ? readout().value : strings.fieldLabelValue.replace('{label}', () => readout().label).replace('{value}', () => readout().value)}
         onPointerDown={(event) => event.preventDefault()} onClick={() => readout().onOpen()}>
         <span class="dinkster-canvas-field-label">{readout().label}</span>
         <span class="dinkster-canvas-closed-row-value">{readout().value}</span>
@@ -806,12 +808,13 @@ export function CanvasClosedRow(props: {
   }
   choice?: boolean
 }) {
+  const strings = useProductStrings()
   let drag: { x: number; steps: number; moved: boolean } | undefined
   const stepper = (direction: -1 | 1) => {
     const named = () => props.steps?.[direction < 0 ? 'decrease' : 'increase']
     return (
       <button type="button" class="dinkster-canvas-field-step" tabindex={named() === undefined ? -1 : 0}
-        aria-label={named()?.label ?? (direction < 0 ? 'Decrease' : 'Increase')}
+        aria-label={named()?.label ?? (direction < 0 ? strings.fieldDecrease : strings.fieldIncrease)}
         data-tooltip-label={named()?.label} data-tooltip-shortcut={named()?.shortcut}
         onClick={(event) => props.onStep?.(direction, event.shiftKey)}>
         <StepGlyph path={direction < 0 ? MINUS_PATH : PLUS_PATH} />
@@ -831,7 +834,7 @@ export function CanvasClosedRow(props: {
     }>
       <div class="dinkster-canvas-field-row dinkster-canvas-closed-row" data-steppers="true">
         {stepper(-1)}
-        <button type="button" class="dinkster-canvas-closed-row-open" aria-label={props.label === '' ? props.value : `${props.label}: ${props.value}`}
+        <button type="button" class="dinkster-canvas-closed-row-open" aria-label={props.label === '' ? props.value : strings.fieldLabelValue.replace('{label}', () => props.label).replace('{value}', () => props.value)}
           onPointerDown={(event) => {
             if (event.button !== 0 || props.onDrag === undefined) return
             drag = { x: event.clientX, steps: 0, moved: false }
@@ -1130,7 +1133,7 @@ export function CanvasSideRepresentation(props: CanvasSideRepresentationProps) {
               {...(highlight() === undefined ? {} : { highlight: highlight()! })}
               onHighlight={setHighlight}
               onPick={choose}
-              empty="No matching displays"
+              empty={strings.fieldNoMatchingDisplays}
               listPlace={position().listPlace}
               listMaxHeight={position().listMaxHeight}
               onListSize={setListHeight}
@@ -1200,6 +1203,7 @@ export function CanvasSideRow(props: {
   onStep?: (direction: -1 | 1, fast: boolean) => void
   testId?: string
 }) {
+  const strings = useProductStrings()
   let row!: HTMLDivElement
   const step = (direction: -1 | 1) => (
     <Show when={props.onStep}>
@@ -1208,7 +1212,7 @@ export function CanvasSideRow(props: {
           type="button"
           class="dinkster-canvas-side-row-step"
           tabindex="-1"
-          aria-label={`${direction < 0 ? 'Decrease' : 'Increase'} ${props.label}`}
+          aria-label={(direction < 0 ? strings.fieldDecreaseNamed : strings.fieldIncreaseNamed).replace('{label}', () => props.label)}
           onPointerDown={(event) => event.preventDefault()}
           onClick={(event) => onStep()(direction, event.shiftKey)}
         >
