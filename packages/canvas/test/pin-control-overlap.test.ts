@@ -10,6 +10,7 @@ import { InteractionController, type InteractionHost } from '../src/interaction.
 import { dropTargetKey, type CanvasRenderer } from '../src/renderer.js'
 import { buildScene, type Scene } from '../src/scene.js'
 import { defaultTokens } from '../src/tokens.js'
+import { measureNumbers } from './number-row.js'
 
 const concrete = (name: string) => ({ kind: 'concrete' as const, name })
 const numberSchema: NodeSchema = {
@@ -40,7 +41,7 @@ function scene(): Scene {
     document, graphId: 'g0',
     resolve: (type) => type === 'Number' ? numberSchema : type === 'Sink' ? sinkSchema : undefined,
     tokens: defaultTokens, measure: (text) => text.length * 6,
-    widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+    widgetMeasure: measureNumbers({ viewId: 'core.line', rows: 1 }),
   })
 }
 

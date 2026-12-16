@@ -4,6 +4,7 @@ import { asNodeId, boundaryItems, coreCommandRegistry, coreMenuContributions, cr
 import { intKind } from '@dinkster/widgets'
 import { toolboxMenuRequest } from '../src/CanvasHost.js'
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetRepresentationAddress, widgetRepresentationMenuGroup } from '../src/menu-target.js'
+import { measureNumbers } from '../../canvas/test/number-row.js'
 
 const item = (id: string): MenuItem => ({
   id,
@@ -58,7 +59,7 @@ describe('field-line menus', () => {
     expect(loaded.diagnostics).toEqual([])
     let store = new DocumentStore(loaded.document!, coreCommandRegistry())
     const scene = () => buildScene({ document: store.doc, graphId: 'g0', resolve: () => schema,
-      tokens: defaultTokens, measure: (s) => s.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      tokens: defaultTokens, measure: (s) => s.length * 6, widgetMeasure: measureNumbers() })
     const menu = createMenuRegistry()
     for (const contribution of coreMenuContributions()) menu.register(contribution)
     const toggle = (inputId: string, label: string) => {
@@ -377,7 +378,7 @@ it('pairs compatible Repeat pins from either menu and ends the pair in one undo 
   const store = new DocumentStore(document, coreCommandRegistry())
   const menu = (side: 'in' | 'out', port: string, disabled = false) => {
     const scene = buildScene({ document: store.doc, graphId: 'root', resolve, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     return carriedPairMenuGroup({ document: store.doc, scene, graphId: 'root', nodeId: 'first', instancePath: [], side, port, resolve, disabled })?.items[0]
   }
   expect(menu('in', 'items')).toBeUndefined()
@@ -451,7 +452,7 @@ it('offers hidden Repeat fields only for the clicked occurrence delivery and kee
     instancePath: [occurrence],
     scene: buildScene({ document: doc, graphId: 'container', resolve, tokens: defaultTokens, measure: (text) => text.length * 6,
       occurrence: { owner: { instancePath: [], node: asNodeId(occurrence) }, plannerAvailable: true },
-      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) }), graphId: 'container', nodeId: 'loop', side: 'out', port: 'next', resolve, disabled: false })?.items[0]
+      widgetMeasure: measureNumbers() }), graphId: 'container', nodeId: 'loop', side: 'out', port: 'next', resolve, disabled: false })?.items[0]
   expect(menu(document, 'first')?.label).toBe('Carry to next round')
   expect(menu(document, 'second')).toBeUndefined()
   const linked = loadDocument({ ...document, occurrenceTopologies: { first: {
@@ -538,7 +539,7 @@ it('disconnects Until through its short menu without changing its body or siblin
   for (const contribution of coreMenuContributions()) registry.register(contribution)
   const menu = (control: 'counter' | 'until', disabled = false) => {
     const scene = buildScene({ document: store.doc, graphId: 'body', resolve, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers(),
       occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true } })
     const bnode = scene.boundaryNodes.find((node) => node.side === (control === 'until' ? 'outputs' : 'inputs'))!
     const pin = bnode.layout.pins.find((pin) => control === 'until' ? pin.regionUntil : pin.regionIndex)!

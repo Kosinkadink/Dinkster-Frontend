@@ -25,6 +25,7 @@ import type { ToolboxLayout } from '../src/toolbox.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
 import { historicalSchemas } from './historical-schemas.js'
 import { planNodeDrop } from '../src/node-drop.js'
+import { measureNumbers, numberRow } from './number-row.js'
 
 function interactionHarness(
   scene: Scene,
@@ -158,7 +159,7 @@ it('revives a kept list input through the frame or entered wall with one Undo an
     const before = store.doc
     const sceneOf = () => buildScene({ document: store.doc, graphId: entered ? 'body' : 'root',
       resolve: documentResolver(store.doc, resolve), tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      widgetMeasure: measureNumbers(),
       ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true } } : {}),
     })
     const scene = sceneOf()
@@ -229,7 +230,7 @@ it('returns moved wires from refusing pins and still detaches on empty canvas', 
       () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const scene = buildScene({ document: store.doc, graphId: view === 'entered' ? 'body' : 'root',
       resolve: documentResolver(store.doc, resolve), tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      widgetMeasure: measureNumbers() })
     const host: Partial<InteractionHost> = {
       dispatch: (invocation) => store.dispatch(commandForScene(scene, invocation, store.doc)),
       dispatchOccurrenceMutation: (intent) => store.dispatch(planOccurrenceLinkCommand(store.doc, resolve, {
@@ -287,7 +288,7 @@ it('refuses a fresh record wire at an unconnected field pin but stays silent awa
     () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
   const before = store.doc
   const scene = buildScene({ document: before, graphId: 'root', resolve, tokens: defaultTokens,
-    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const source = scene.nodes.find((node) => node.id === 'source')!
   const sink = scene.nodes.find((node) => node.id === 'sink')!
   const output = source.layout.pins.find((pin) => pin.direction === 'out')!
@@ -347,7 +348,7 @@ it('keeps a moved frame input wire when dropped on an incompatible field socket'
   const store = new DocumentStore(loaded.document!, coreCommandRegistry(), 200, undefined,
     () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
   const scene = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
-    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const wire = scene.links.find((link) => link.id === 'wire')!
   const node = scene.nodes.find((node) => node.id === 'float')!
   const pin = node.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'value')!
@@ -388,7 +389,7 @@ describe('field-line rail', () => {
     const store = new DocumentStore(loaded.document!, coreCommandRegistry(), 200, undefined,
       () => ({ kind: 'initial', schemaResolverFor: () => () => schema }))
     const scene = () => buildScene({ document: store.doc, graphId: 'g0', resolve: () => schema, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     const open = scene()
     const node = open.nodes[0]!
     const line = node.layout.lines!.find((line) => line.key === key)!
@@ -643,7 +644,7 @@ function interactionScene(): Scene {
     y: 20,
     height: 24,
     inset: 9.5,
-    spec: { widgetType, options, default: value },
+    ...numberRow({ widgetType, options, default: value }),
   })
   const node = (id: string, x: number, row = widget('amount', 'FLOAT', 0.2, { step: 0.1, min: 0, max: 0.3 })) => ({
     id, x, y: 10, node: { id, type: 'Numeric', values: { amount: 0.2 } },
@@ -741,7 +742,7 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   } } }).document!
   const store = new DocumentStore(document, coreCommandRegistry())
   const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
-    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const harness = interactionHarness(scene(), { dispatch: (invocation) => store.dispatch(invocation) })
   const child = harness.renderer.getScene().nodes.find((node) => node.source?.nodeId === 'inner')!
   const row = child.layout.rows.find((row) => row.kind === 'widget')!
@@ -920,7 +921,7 @@ it('wires a value dropped anywhere on a Repeat frame times field to that field',
   } } }).document!
   const store = new DocumentStore(document, coreCommandRegistry())
   const scene = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
-    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const harness = interactionHarness(scene, { dispatch: (invocation) => store.dispatch(commandForScene(scene, invocation, store.doc)) })
   const source = scene.nodes.find((node) => node.id === 'source')!
   const output = source.layout.pins.find((pin) => pin.direction === 'out')!
@@ -952,7 +953,7 @@ it('keeps a Repeat body stationary when its count strip frame grows or is resize
   const document = loaded.document!
   const store = new DocumentStore(document, coreCommandRegistry())
   const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, (type) => type === 'Amount' ? schema : undefined),
-    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const before = scene()
   const frame = before.nodes.find((node) => node.id === 'frame')!
   const moving = before.nodes.find((node) => node.source?.nodeId === 'moving')!
@@ -1099,7 +1100,7 @@ it('connects an outside source to a member of an already exposed construct witho
       () => ({ kind: 'initial', schemaResolverFor: (doc) => documentResolver(doc, resolve) }))
     for (const index of [0, 1, 2]) {
       const scene = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve), tokens: defaultTokens,
-        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+        measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
       const inner = scene.nodes.find((node) => node.source?.nodeId === 'list')!
       const input = inner.layout.pins.find((pin) => pin.portId === `images.image${index}.value`)!
       expect(input, `${depth}/${index}: ${JSON.stringify(inner.layout.pins)}`).toBeDefined()
@@ -1149,7 +1150,7 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   } } }).document!
   const store = new DocumentStore(document, coreCommandRegistry())
   const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
-    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const harness = interactionHarness(scene(), { dispatch: (invocation) => store.dispatch(commandForScene(scene(), invocation, store.doc)) })
   const inner = scene().nodes.find((node) => node.source?.nodeId === 'inner')!
   const source = scene().nodes.find((node) => node.id === 'source')!
@@ -1224,7 +1225,7 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   } } }).document!, coreCommandRegistry())
   const rewireScene = () => buildScene({ document: rewired.doc, graphId: 'root',
     resolve: documentResolver(rewired.doc, () => schema), tokens: defaultTokens, measure: (text) => text.length * 6,
-    widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    widgetMeasure: measureNumbers() })
   const rewire = (linkId: string, node: string) => rewired.dispatch(commandForScene({ ...rewireScene() }, {
     command: 'link.rewire', params: { graphId: 'root', linkId, to: { node, port: 'amount' } },
   }, rewired.doc))
@@ -1269,7 +1270,7 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   const fanoutBefore = fanout.doc
   const fanoutScene = () => buildScene({ document: fanout.doc, graphId: 'root',
     resolve: documentResolver(fanout.doc, () => schema), tokens: defaultTokens, measure: (text) => text.length * 6,
-    widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    widgetMeasure: measureNumbers() })
   const fanoutHarness = interactionHarness(fanoutScene(), {
     dispatch: (invocation) => fanout.dispatch(commandForScene(fanoutScene(), invocation, fanout.doc)),
   })
@@ -1300,7 +1301,7 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   } } } } }).document!, coreCommandRegistry())
   const outwardBefore = outward.doc
   const outwardScene = () => buildScene({ document: outward.doc, graphId: 'root', resolve: documentResolver(outward.doc, () => schema),
-    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const movedLinks = outwardScene().links.filter((link) => link.source?.graphId === 'leaf').map((link) => link.id)
   const moveFanout = (node: string) => outward.dispatch(commandForScene(outwardScene(), { command: 'link.rewireSource',
     params: { graphId: 'root', linkIds: movedLinks, from: { node, port: 'out' } },
@@ -1368,7 +1369,7 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   } } } } }).document!, coreCommandRegistry())
   const routedBefore = routed.doc
   const routedScene = () => buildScene({ document: routed.doc, graphId: 'root', resolve: documentResolver(routed.doc, () => schema),
-    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const routedHarness = interactionHarness(routedScene(), {
     dispatch: (invocation) => routed.dispatch(commandForScene(routedScene(), invocation, routed.doc)),
   })
@@ -1389,7 +1390,7 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   const savedRoute = loadDocument(JSON.parse(JSON.stringify(routed.doc))).document!
   expect(savedRoute).toEqual(routed.doc)
   const enteredRoute = buildScene({ document: savedRoute, graphId: 'leaf', resolve: documentResolver(savedRoute, () => schema),
-    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   expect(enteredRoute.links.some((link) => link.boundary && link.from.kind === 'reroute' && link.from.reroute === 'last')).toBe(true)
   expect(routed.undo()).toBe(true)
   expect(routed.doc.graphs.leaf).toEqual(routedBefore.graphs.leaf)
@@ -1401,7 +1402,7 @@ it('connects through nested frame edges atomically and reuses their boundary pin
     { kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: true }] }
   const danglingScene = () => buildScene({ document: dangling.doc, graphId: 'root',
     resolve: documentResolver(dangling.doc, () => danglingSchema), tokens: defaultTokens,
-    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const danglingHarness = interactionHarness(danglingScene(), {
     dispatch: (invocation) => dangling.dispatch(commandForScene(danglingScene(), invocation, dangling.doc)),
   })
@@ -1444,7 +1445,7 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   const siblingBefore = sibling.doc
   const siblingScene = () => buildScene({ document: sibling.doc, graphId: 'root',
     resolve: documentResolver(sibling.doc, () => schema), tokens: defaultTokens,
-    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const siblingHarness = interactionHarness(siblingScene(), {
     dispatch: (invocation) => sibling.dispatch(commandForScene(siblingScene(), invocation, sibling.doc)),
   })
@@ -1523,7 +1524,7 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   const inwardBefore = inwardRoute.doc
   const inwardScene = () => buildScene({ document: inwardRoute.doc, graphId: 'root',
     resolve: documentResolver(inwardRoute.doc, () => schema), tokens: defaultTokens,
-    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const inwardHarness = interactionHarness(inwardScene(), {
     dispatch: (invocation) => inwardRoute.dispatch(commandForScene(inwardScene(), invocation, inwardRoute.doc)),
   })
@@ -1574,7 +1575,7 @@ it('connects through nested frame edges atomically and reuses their boundary pin
     graphId: 'leaf', side: 'outputs', itemId: leafOutput.id, displayName: 'Exit',
   } }).ok).toBe(true)
   const renamedScene = buildScene({ document: renamed.doc, graphId: 'root', resolve: documentResolver(renamed.doc, () => schema),
-    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   expect(renamedScene.nodes.find((node) => node.frame?.graphId === 'leaf')!.layout.pins.map((pin) => pin.label)).toEqual(['Entry', 'Exit'])
   const forRun = { ...passed, graphs: { ...passed.graphs,
     root: { ...passed.graphs.root!, nodes: { ...passed.graphs.root!.nodes,
@@ -1631,7 +1632,7 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   const unfedBefore = unfedRoute.doc
   const unfedScene = buildScene({ document: unfedBefore, graphId: 'root',
     resolve: documentResolver(unfedBefore, () => schema), tokens: defaultTokens,
-    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const refusals: string[] = []
   const unfedHarness = interactionHarness(unfedScene, {
     dispatch: (invocation) => unfedRoute.dispatch(commandForScene(unfedScene, invocation, unfedRoute.doc)),
@@ -1660,7 +1661,7 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   const tappedSchema: NodeSchema = { ...schema, body: schema.body.map((slot) => slot.kind === 'input'
     ? { ...slot, widget: { widgetType: 'INT', options: {}, default: 7 } } : slot) }
   const tappedScene = () => buildScene({ document: tapped.doc, graphId: 'root', resolve: documentResolver(tapped.doc, () => tappedSchema),
-    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const tappedHarness = interactionHarness(tappedScene(), {
     dispatch: (invocation) => tapped.dispatch(commandForScene(tappedScene(), invocation, tapped.doc)),
   })
@@ -2121,6 +2122,7 @@ describe('canvas hover targets', () => {
     scene.nodes[0].layout.height = 110
     scene.nodes[0].layout.rows[0].height = 72
     scene.nodes[0].layout.rows[0].viewId = 'core.text'
+    delete scene.nodes[0].layout.rows[0].numberField
     scene.nodes[0].layout.rows[0].rows = 2
     scene.nodes[0].layout.rows[0].spec = { widgetType: 'STRING', options: {}, multiline: true }
     const harness = interactionHarness(scene)
@@ -2480,7 +2482,7 @@ describe('occurrence region index pins', () => {
       const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
         () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
       const sceneOf = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
-        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
       const scene = sceneOf()
       const harness = interactionHarness(scene, { dispatch: (invocation) => {
         const result = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
@@ -2539,7 +2541,7 @@ describe('occurrence region index pins', () => {
     const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
       () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const sceneOf = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
       const result = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
       expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
@@ -2700,7 +2702,7 @@ describe('occurrence region index pins', () => {
       () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const sceneOf = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
       tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      widgetMeasure: measureNumbers(),
     })
     const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
       const result = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
@@ -2780,7 +2782,7 @@ describe('occurrence region index pins', () => {
       () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const sceneOf = () => buildScene({ document: store.doc, graphId: entered ? 'body' : 'root', resolve: documentResolver(store.doc, resolve),
       tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      widgetMeasure: measureNumbers(),
       ...(entered ? { occurrence: { owner: { instancePath: parentGraph === 'root' ? [] : [asNodeId('outer')],
         node: asNodeId('loop') }, plannerAvailable: true } } : {}),
     })
@@ -2856,7 +2858,7 @@ describe('occurrence region index pins', () => {
       () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const sceneOf = () => buildScene({ document: store.doc, graphId: entered ? 'body' : 'root',
       resolve: documentResolver(store.doc, resolve), tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      widgetMeasure: measureNumbers(),
       ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('loop') }, plannerAvailable: true } } : {}),
     })
     const harness = interactionHarness(sceneOf(), { dispatchOccurrenceMutation: (intention) => {
@@ -3286,7 +3288,7 @@ describe('link drops on a field row', () => {
         kind: 'input', id, type, optional: false, widget: { widgetType: type.name, options: {} },
       })) }],
     }
-    const layout = layoutNode(schema, node.node, defaultTokens, (text) => text.length * 6, () => ({ viewId: 'core.number', rows: 1 }))
+    const layout = layoutNode(schema, node.node, defaultTokens, (text) => text.length * 6, measureNumbers())
     const harness = interactionHarness({ ...scene, nodes: [scene.nodes[0]!, { ...node, layout }] })
     const row = layout.rows[0] as Extract<LayoutRow, { kind: 'widget' }>
     const rowY = node.y + layout.rows[0]!.y + layout.rows[0]!.height / 2
@@ -4085,7 +4087,7 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
     () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
   const before = store.doc
   const scene = (document = store.doc) => buildScene({ document, graphId: 'body', resolve: documentResolver(document, resolve),
-    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
   const directStore = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
     () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
   expect(directStore.dispatch({ command: 'boundary.addItem', params: {
@@ -4603,7 +4605,7 @@ describe('modifier parity across link endpoint kinds', () => {
         () => ({ kind: 'initial', schemaResolverFor: () => () => schema }))
       const sceneOf = () => buildScene({ document: store.doc, graphId: 'body', resolve: documentResolver(store.doc, () => schema),
         ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true } } : {}),
-        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
       const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
         const outcome = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
         expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
@@ -4679,7 +4681,7 @@ describe('modifier parity across link endpoint kinds', () => {
       () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const sceneOf = (entered = true) => buildScene({ document: store.doc, graphId: entered ? 'body' : 'root',
       resolve: documentResolver(store.doc, resolve), tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      widgetMeasure: measureNumbers(),
       ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true } } : {}) })
     const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
       const outcome = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
@@ -4751,7 +4753,7 @@ it('retains downstream constraints when replacing a generic input through a Repe
     const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
       () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const sceneOf = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     const scene = sceneOf()
     const harness = interactionHarness(scene, { dispatch: (invocation) => store.dispatch(commandForScene(sceneOf(), invocation, store.doc)) })
     const source = scene.nodes.find((node) => node.id === 'latent')!
@@ -4798,7 +4800,7 @@ describe('heterogeneous selection movement', () => {
     } } } } }).document!
     const registry = coreCommandRegistry(), store = new DocumentStore(document, registry)
     const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolve),
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     const before = store.doc, scene = sceneOf(before)
     const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
     const tag = scene.netStubs.find((stub) => stub.role === (tagOwner === 'moving' ? 'source' : 'sink'))!
@@ -6581,7 +6583,7 @@ describe('subgraph wall pin creation and search', () => {
     const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
       () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const sceneOf = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     const scene = sceneOf()
     const search = vi.fn()
     const harness = interactionHarness(scene, { onLinkDropOnEmpty: search, dispatch: (invocation) => {
@@ -6671,7 +6673,7 @@ describe('subgraph wall pin creation and search', () => {
         () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
       const scene = () => buildScene({ document: store.doc, graphId: entered ? 'body' : 'root',
         resolve: documentResolver(store.doc, resolve), tokens: defaultTokens, measure: (text) => text.length * 6,
-        widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+        widgetMeasure: measureNumbers(),
         ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true } } : {}),
       })
       const current = scene()
@@ -6717,7 +6719,7 @@ describe('subgraph wall pin creation and search', () => {
     } } }).document!
     const store = new DocumentStore(document, coreCommandRegistry())
     const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     const search = vi.fn()
     const harness = interactionHarness(scene(), { onLinkDropOnEmpty: search,
       dispatch: (invocation) => store.dispatch(commandForScene(scene(), invocation, store.doc)) })
@@ -6814,7 +6816,7 @@ describe('subgraph wall pin creation and search', () => {
     const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
       () => ({ kind: 'initial', schemaResolverFor: () => () => schema }))
     const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     const search = vi.fn()
     const harness = interactionHarness(scene(), { onLinkDropOnEmpty: search,
       dispatch: (invocation) => store.dispatch(commandForScene(scene(), invocation, store.doc)) })
@@ -6964,7 +6966,7 @@ describe('subgraph wall pin creation and search', () => {
     })
     const scene = buildScene({ document: loaded.document!, graphId: 'root',
       resolve: documentResolver(loaded.document!, (type) => type === 'Crop' ? schema : undefined), tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     const search = vi.fn()
     const harness = interactionHarness(scene, { onLinkDropOnEmpty: search })
     const node = scene.nodes[0]!
@@ -7170,7 +7172,7 @@ describe('link double-click interaction', () => {
       const scene = () => buildScene({ document: store.doc, graphId: entered ? 'detail' : 'root',
         resolve: documentResolver(store.doc, resolveBoundarySample), tokens: defaultTokens,
         ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true } } : {}),
-        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+        measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
       const before = scene()
       const link = before.links.find((link) => link.boundaryBinding?.kind === 'port' &&
         link.boundaryBinding.port === (side === 'inputs' ? 'image' : 'result') &&
@@ -7219,7 +7221,7 @@ describe('link double-click interaction', () => {
       const closed = store.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'root', nodeId: 'first', open: false } })
       expect(closed.ok).toBe(true)
       expect(buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolveBoundarySample),
-        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) }).reroutes).toHaveLength(0)
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() }).reroutes).toHaveLength(0)
       expect(store.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'root', nodeId: 'first', open: true } }).ok).toBe(true)
       expect(store.dispatch({ command: 'view.setNodeSize', params: { graphId: 'root', nodeId: 'first', size: { width: 1200, height: 1000 } } }).ok).toBe(true)
       expect(store.doc.view.graphs.detail!.reroutes![id]!.position).toEqual(originalPosition)
@@ -7348,7 +7350,7 @@ describe('link double-click interaction', () => {
         } } }
         for (const graphId of ['root', 'detail']) {
           const built = buildScene({ document: typed, graphId, resolve: documentResolver(typed, genericResolve),
-            tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+            tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers(),
             ...(graphId === 'detail' ? { occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true } } : {}),
           })
           expect(built.links.find((link) => link.boundaryBinding?.kind === 'unbound' &&
@@ -7410,7 +7412,7 @@ describe('link double-click interaction', () => {
     } } } }
     const resolver = documentResolver(document, (type) => type === onlyIf.type ? onlyIf : resolveBoundarySample(type))
     const solved = buildScene({ document, graphId: 'root', resolve: resolver, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     for (const [id, name] of [['first', 'IMAGE'], ['second', 'MASK']]) {
       expect(solved.nodes.find((node) => node.id === id)!.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === 'result')!.type)
         .toEqual({ kind: 'concrete', name })
@@ -7997,7 +7999,7 @@ describe('a wire dragged from the Inputs panel to a field', () => {
   const resolve = (type: string) => (type === 'Blur' ? blur : undefined)
   const sceneOf = (doc: WorkflowDocument) => buildScene({
     document: doc, graphId: 'sub', resolve: documentResolver(doc, resolve), tokens: defaultTokens,
-    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+    measure: (text) => text.length * 6, widgetMeasure: measureNumbers(),
   })
 
   it('gives the subgraph node a field, with the wire drawn', () => {
@@ -8109,7 +8111,7 @@ describe('Inputs panel fields', () => {
         const resolve = documentResolver(document, resolveSample)
         const path = depth === 2 ? ['first', 'detail'] : ['first']
         return buildScene({ document, graphId: 'detail', resolve, tokens: defaultTokens,
-          measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+          measure: (text) => text.length * 6, widgetMeasure: measureNumbers(),
           occurrence: { owner: { instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path.at(-1)!) }, plannerAvailable: false },
           occurrenceView: occurrenceDynamicView(document, resolve, path),
         })
@@ -8188,7 +8190,7 @@ describe('Inputs panel fields', () => {
     }))
     const resolve = documentResolver(store.doc, (type) => type === sample.type ? sample : undefined)
     const scene = buildScene({ document: store.doc, graphId: 'detail', resolve, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers(),
       occurrence: { owner: { instancePath: [asNodeId('first')], node: asNodeId('right') }, plannerAvailable: false },
       occurrenceView: occurrenceDynamicView(store.doc, resolve, ['first', 'right']),
     })
@@ -8245,7 +8247,7 @@ describe('Inputs panel fields', () => {
     }
     for (const [index, id] of fields.entries()) {
       const scene = buildScene({ document: store.doc, graphId: 'detail', resolve, tokens: defaultTokens,
-        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+        measure: (text) => text.length * 6, widgetMeasure: measureNumbers(),
         occurrence: { owner: { instancePath: path.slice(0, -1), node: path.at(-1)! }, plannerAvailable: true },
         occurrenceView: occurrenceDynamicView(store.doc, resolve, path),
       })
@@ -8350,7 +8352,7 @@ describe('Inputs panel fields', () => {
         const resolve = documentResolver(store.doc, (type) => type === sample.type ? sample : undefined)
         const path = depth === 2 ? ['first', 'detail'] : ['first']
         return buildScene({ document: store.doc, graphId: 'detail', resolve, tokens: defaultTokens,
-          measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+          measure: (text) => text.length * 6, widgetMeasure: measureNumbers(),
           ...(entered ? { occurrence: { owner: { instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path.at(-1)!) }, plannerAvailable: false },
             occurrenceView: occurrenceDynamicView(store.doc, resolve, path) } : {}),
         })
@@ -8579,7 +8581,7 @@ describe('Inputs panel fields', () => {
     return buildScene({
       document: doc, graphId: 'g1', resolve, tokens: defaultTokens,
       measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      widgetMeasure: measureNumbers(),
       ...(node === undefined ? {} : {
         occurrence: { owner: { instancePath: [], node: asNodeId(node) }, plannerAvailable: false },
         occurrenceView: occurrenceDynamicView(doc, resolve, [node]),
@@ -8636,7 +8638,7 @@ describe('Inputs panel fields', () => {
       const store = new DocumentStore(initial as WorkflowDocument, coreCommandRegistry())
       const resolve = documentResolver(store.doc, (type) => type === 'Blur' ? blur : undefined)
       const scene = frame ? buildScene({ document: store.doc, graphId: 'g0', resolve, tokens: defaultTokens,
-        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) }) : panelScene(store.doc, 'soft')
+        measure: (text) => text.length * 6, widgetMeasure: measureNumbers() }) : panelScene(store.doc, 'soft')
       if (frame) expect(scene.nodes.find((node) => node.id === 'soft')!.layout.pins
         .some((pin) => pin.direction === 'in' && pin.portId === 'radius')).toBe(wire !== 'hidden')
       const inner = scene.nodes.find((node) => frame ? node.source?.nodeId === 'inner' : node.id === 'inner')!
@@ -8709,7 +8711,7 @@ describe('Inputs panel fields', () => {
       const scene = buildScene({
         document: store.doc, graphId: 'g1', resolve, tokens: defaultTokens,
         measure: (text) => text.length * 6,
-        widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+        widgetMeasure: measureNumbers(),
         ...(path.length === 0 ? {} : {
           occurrence: { owner: { instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path.at(-1)!) }, plannerAvailable: false },
           occurrenceView: occurrenceDynamicView(store.doc, resolve, path),
@@ -8928,7 +8930,7 @@ describe('moving a member by its grip', () => {
   })
   const sceneWith = (members: readonly string[], tokens = { ...defaultTokens, memberRemoveCross: true }, boxed = false): Scene => {
     const node = { id: asNodeId('n1'), type: 'Stack', values: {}, dynamic: { loras: { members: [...members] } } }
-    const layout = layoutNode(schema(1, boxed), node, tokens, (value) => value.length * 6, () => ({ viewId: 'core.number', rows: 1 }))
+    const layout = layoutNode(schema(1, boxed), node, tokens, (value) => value.length * 6, measureNumbers())
     return {
       graphId: 'g',
       nodes: [{ id: 'n1', x: 0, y: 0, layout, node, isSubgraph: false }],
@@ -9003,7 +9005,7 @@ describe('moving a member by its grip', () => {
       const layout = layoutNode({ ...schema(), body: [{ ...group, member: [{
         kind: 'row', rows: [field, { kind: 'button', id: 'reset', label: 'Reset', steps: [] }],
       }] }] }, scene.nodes[0]!.node!, { ...defaultTokens, memberRemoveCross: true },
-      (value) => value.length * 6, () => ({ viewId: 'core.number', rows: 1 }))
+      (value) => value.length * 6, measureNumbers())
       return { ...scene, nodes: [{ ...scene.nodes[0]!, layout }] }
     }
     const remove = vi.fn()
@@ -9051,7 +9053,7 @@ describe('moving a member by its grip', () => {
       body: [{ ...(schema().body[0] as Extract<NodeSchema['body'][number], { kind: 'group' }>), member: [{ kind: 'row', rows: [field('a'), field('b')] }] }],
     }
     const node = { id: asNodeId('n1'), type: 'Stack', values: {}, dynamic: { loras: { members: ['lora0', 'lora1', 'lora2'] } } }
-    const layout = layoutNode(lined, node, defaultTokens, (value) => value.length * 6, () => ({ viewId: 'core.number', rows: 1 }))
+    const layout = layoutNode(lined, node, defaultTokens, (value) => value.length * 6, measureNumbers())
     const grips = layout.rows.filter((row) => row.kind === 'widget' && row.reorder !== undefined) as Extract<LayoutRow, { kind: 'widget' }>[]
     expect(grips.map((row) => [row.inputId, row.reorder!.member])).toEqual([
       ['loras.lora0.a', 'lora0'], ['loras.lora1.a', 'lora1'], ['loras.lora2.a', 'lora2'],
@@ -9065,7 +9067,7 @@ describe('moving a member by its grip', () => {
   it('dims the grip of a group\'s only stored member even while it shows offered ones', () => {
     const atLeastTwo: NodeSchema = { ...schema(2) }
     const node = { id: asNodeId('n1'), type: 'Stack', values: {}, dynamic: { loras: { members: ['lora0'] } } }
-    const layout = layoutNode(atLeastTwo, node, defaultTokens, (value) => value.length * 6, () => ({ viewId: 'core.number', rows: 1 }))
+    const layout = layoutNode(atLeastTwo, node, defaultTokens, (value) => value.length * 6, measureNumbers())
     const grips = layout.rows.flatMap((row) => row.kind === 'widget' && row.reorder !== undefined ? [row.reorder] : [])
     expect(grips).toEqual([expect.objectContaining({ member: 'lora0', alone: true })])
   })
@@ -9262,7 +9264,7 @@ it('sets a multitype input to the kind wired in, whether its subgraph is open in
       () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const sceneOf = () => buildScene({ document: store.doc, graphId: view === 'entered' ? 'body' : 'root',
       resolve: documentResolver(store.doc, resolve), tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      widgetMeasure: measureNumbers(),
       ...(view === 'entered' ? { occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true } } : {}),
     })
     const scene = sceneOf()
