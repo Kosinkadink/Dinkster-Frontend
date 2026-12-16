@@ -13307,7 +13307,7 @@ export function CanvasHost(props: {
           </p>
           <p class="dinkster-canvas-side-result">
             {canvasSideText(
-              message("fieldSide.fieldStored", { value: stored }),
+              message("product.fieldStored", { value: stored }),
             )}
           </p>
         </>

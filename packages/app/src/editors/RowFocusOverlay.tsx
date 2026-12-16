@@ -75,8 +75,8 @@ export function RowFocusOverlay(props: {
   const side = (
     <CanvasSidePart
       facts={props.focus.note !== undefined || props.focus.arriving !== undefined ? [] : [
-        ...(props.focus.keptValue === undefined ? [] : [{ key: message('fieldSide.fieldSaved'), value: props.focus.keptValue, unbounded: props.focus.unboundedValue === true }]),
-        ...(props.focus.defaultText === undefined ? [] : [{ key: message('fieldSide.fieldDefault'), value: props.focus.defaultText, unbounded: props.focus.unboundedValue === true }]),
+        ...(props.focus.keptValue === undefined ? [] : [{ key: message('product.fieldSaved'), value: props.focus.keptValue, unbounded: props.focus.unboundedValue === true }]),
+        ...(props.focus.defaultText === undefined ? [] : [{ key: message('product.fieldDefault'), value: props.focus.defaultText, unbounded: props.focus.unboundedValue === true }]),
       ]}
       {...(props.focus.keptValue === undefined ? {} : { problem: message('choiceList.kept') })}
       {...(props.focus.note !== undefined || props.focus.help === undefined ? {} : { help: props.focus.help })}

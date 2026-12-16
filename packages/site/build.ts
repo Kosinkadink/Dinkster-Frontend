@@ -5,6 +5,7 @@ import solid from 'vite-plugin-solid'
 import postcss from 'postcss'
 import components from '@dinkster/branding/components' with { type: 'json' }
 import { semanticTokensForTheme } from '@dinkster/core/tokens'
+import { productStrings } from './vite.config.js'
 
 const dist = new URL('./dist/', import.meta.url)
 const styles = (await readdir(new URL('assets/', dist))).filter((file) =>
@@ -80,7 +81,7 @@ await writeFile(
 await rm(new URL('.callback/', dist), { recursive: true })
 await build({
   configFile: false,
-  plugins: [solid()],
+  plugins: [solid(), productStrings()],
   build: {
     outDir: dist.pathname,
     emptyOutDir: false,

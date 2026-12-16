@@ -20,7 +20,7 @@ export function ControllerModeMenu(props: {
   const message = useAppMessage()
   return <div ref={props.ref} class="dinkster-menu seed-controller-menu" data-testid="seed-controller-menu"
     role="menu" aria-busy={props.pending}>
-    <div class="dinkster-menu-note">{message(props.trigger === 'after_refresh' ? 'controller.afterRefresh' : 'fieldSide.fieldAfterRun')}</div>
+    <div class="dinkster-menu-note">{message(props.trigger === 'after_refresh' ? 'controller.afterRefresh' : 'product.fieldAfterRun')}</div>
     <For each={[
       { mode: 'fixed' as const, label: 'Fixed' },
       { mode: 'increment' as const, label: props.choice ? 'Next' : 'Increment' },

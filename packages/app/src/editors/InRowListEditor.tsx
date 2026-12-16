@@ -515,7 +515,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   const side = createMemo(() => {
     const facts = [
       ...(defaultValue === undefined ? [] : [{
-        key: message('fieldSide.fieldDefault'),
+        key: message('product.fieldDefault'),
         unbounded: true,
         value: (
           <CanvasListSideLink focused={zone().kind === 'default'} disabled={props.commitPending()} onClick={storeDefault}>
@@ -523,7 +523,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
           </CanvasListSideLink>
         ),
       }]),
-      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: multi ? formatWidgetValue(selectedValues(), spec) : String(stored), unbounded: true, transient: true }] : []),
+      ...(missing() ? [{ key: message('product.fieldSaved'), value: multi ? formatWidgetValue(selectedValues(), spec) : String(stored), unbounded: true, transient: true }] : []),
       // Shown only while the highlighted option is cut short, so the side part
       // keeps no empty room; known names reserve the widest of them meanwhile.
       ...(cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, unbounded: true,
@@ -625,7 +625,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
           }}
           inputLabel={label}
           listLabel={message('choiceList.options', { label })}
-          savedLabel={message('fieldSide.fieldSaved')}
+          savedLabel={message('product.fieldSaved')}
           earlierLabel={(count) => message('choiceList.earlier', { count })}
           moreLabel={(count) => message('choiceList.more', { count })}
           placeholder={multi ? formatWidgetValue(selectedValues(), spec) || message('choiceList.filter') : message('choiceList.filter')}

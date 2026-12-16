@@ -624,7 +624,7 @@ export function RowEditingExample(props: {
             }
           : {})}
         facts={facts.map((fact) => ({
-          key: t(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
+          key: t(fact.key === 'default' ? 'product.fieldDefault' : `fieldSide.${fact.key}`),
           value:
             fact.key === 'default' ? (
               <CanvasSideLink onClick={() => undefined}>
