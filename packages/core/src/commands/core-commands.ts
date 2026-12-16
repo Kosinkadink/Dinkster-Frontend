@@ -1994,19 +1994,10 @@ const viewSetNetCollapsed: CommandDefinition = {
     const graphId = params.graphId as string
     const view = doc.view.graphs[graphId]
     const current = view?.collapsedNets ?? []
-    const guides = view?.guideNets ?? []
-    if (current.includes(params.netId) === params.collapsed && (params.collapsed || !guides.includes(params.netId)))
-      return [] // no-op
+    if (current.includes(params.netId) === params.collapsed) return [] // no-op
     const next = params.collapsed ? [...current, params.netId] : current.filter((n) => n !== params.netId)
     ensureViewGraph(tx, graphId)
-    if (current.includes(params.netId) !== params.collapsed) {
-      tx.set(['view', 'graphs', graphId, 'collapsedNets'], next)
-    }
-    // Expanding back to a noodle also leaves guide mode (guideNets is a
-    // subset of collapsedNets by invariant).
-    if (!params.collapsed && guides.includes(params.netId)) {
-      tx.set(['view', 'graphs', graphId, 'guideNets'], guides.filter((n) => n !== params.netId))
-    }
+    tx.set(['view', 'graphs', graphId, 'collapsedNets'], next)
     return []
   },
 }
@@ -2037,25 +2028,13 @@ const viewSetNetDisplay: CommandDefinition = {
     const netId = params.netId
     const view = doc.view.graphs[graphId]
     const currentCollapsed = view?.collapsedNets ?? []
-    const currentGuides = view?.guideNets ?? []
     const wantCollapsed = params.mode !== 'noodle'
-    const wantGuide = false
-    const isCollapsed = currentCollapsed.includes(netId)
-    const isGuide = currentGuides.includes(netId)
-    if (isCollapsed === wantCollapsed && isGuide === wantGuide) return [] // no-op
+    if (currentCollapsed.includes(netId) === wantCollapsed) return [] // no-op
     ensureViewGraph(tx, graphId)
-    if (isCollapsed !== wantCollapsed) {
-      tx.set(
-        ['view', 'graphs', graphId, 'collapsedNets'],
-        wantCollapsed ? [...currentCollapsed, netId] : currentCollapsed.filter((n) => n !== netId),
-      )
-    }
-    if (isGuide !== wantGuide) {
-      tx.set(
-        ['view', 'graphs', graphId, 'guideNets'],
-        wantGuide ? [...currentGuides, netId] : currentGuides.filter((n) => n !== netId),
-      )
-    }
+    tx.set(
+      ['view', 'graphs', graphId, 'collapsedNets'],
+      wantCollapsed ? [...currentCollapsed, netId] : currentCollapsed.filter((n) => n !== netId),
+    )
     return []
   },
 }
@@ -2064,7 +2043,7 @@ const viewSetNetDisplay: CommandDefinition = {
 // view.setAllNetsDisplay {graphId, mode: 'noodle'|'tags'}
 //
 // Sets every net in the graph to one display mode in a single undoable
-// step. Replaces both lists wholesale, which also drops dangling entries.
+// step. Replaces the list wholesale, which also drops dangling entries.
 // ---------------------------------------------------------------------------
 
 const viewSetAllNetsDisplay: CommandDefinition = {
@@ -2078,18 +2057,15 @@ const viewSetAllNetsDisplay: CommandDefinition = {
     const netIds = Object.keys(def.nets)
     const view = doc.view.graphs[graphId]
     const currentCollapsed = view?.collapsedNets ?? []
-    const currentGuides = view?.guideNets ?? []
     const nextCollapsed = params.mode === 'noodle' ? [] : netIds
-    const nextGuides: string[] = []
     const sameSet = (a: readonly string[], b: readonly string[]): boolean => {
       if (a.length !== b.length) return false
       const set = new Set(a)
       return b.every((entry) => set.has(entry))
     }
-    if (sameSet(currentCollapsed, nextCollapsed) && sameSet(currentGuides, nextGuides)) return [] // no-op
+    if (sameSet(currentCollapsed, nextCollapsed)) return [] // no-op
     ensureViewGraph(tx, graphId)
     tx.set(['view', 'graphs', graphId, 'collapsedNets'], nextCollapsed)
-    tx.set(['view', 'graphs', graphId, 'guideNets'], nextGuides)
     return []
   },
 }
@@ -3021,7 +2997,7 @@ const viewRemoveGroup: CommandDefinition = {
 }
 
 // ---------------------------------------------------------------------------
-// view.setBookmark {slot, graphStack, instancePath, view|viewport}
+// view.setBookmark {slot, graphStack, instancePath, view}
 //
 // RTS-style numbered camera shortcut. The whole navigation context is
 // validated against the CURRENT document at save time: the stack must start
@@ -3043,38 +3019,21 @@ const viewSetBookmark: CommandDefinition = {
       !Array.isArray(params.graphStack) ||
       !Array.isArray(params.instancePath)
     )
-      return [err('params.invalid', 'view.setBookmark: params must be {slot: 1..10, graphStack, instancePath, view|viewport}')]
+      return [err('params.invalid', 'view.setBookmark: params must be {slot: 1..10, graphStack, instancePath, view}')]
     const rawView = params.view
-    const rawViewport = params.viewport
-    if ((rawView !== undefined) === (rawViewport !== undefined))
-      return [err('params.invalid', 'view.setBookmark: exactly one of view or legacy viewport is required')]
-    let camera: JsonObject
-    if (rawView !== undefined) {
-      if (!isObj(rawView) ||
-        typeof rawView.x !== 'number' ||
-        typeof rawView.y !== 'number' ||
-        typeof rawView.width !== 'number' ||
-        typeof rawView.height !== 'number' ||
-        !Number.isFinite(rawView.x) ||
-        !Number.isFinite(rawView.y) ||
-        !Number.isFinite(rawView.width) ||
-        !Number.isFinite(rawView.height) ||
-        rawView.width <= 0 ||
-        rawView.height <= 0
-      ) return [err('params.invalid', 'view.setBookmark: view must be {x, y, width > 0, height > 0}')]
-      camera = { view: { x: rawView.x, y: rawView.y, width: rawView.width, height: rawView.height } }
-    } else {
-      if (!isObj(rawViewport) ||
-        typeof rawViewport.x !== 'number' ||
-        typeof rawViewport.y !== 'number' ||
-        typeof rawViewport.scale !== 'number' ||
-        !Number.isFinite(rawViewport.x) ||
-        !Number.isFinite(rawViewport.y) ||
-        !Number.isFinite(rawViewport.scale) ||
-        rawViewport.scale <= 0
-      ) return [err('params.invalid', 'view.setBookmark: viewport must be {x, y, scale > 0}')]
-      camera = { viewport: { x: rawViewport.x, y: rawViewport.y, scale: rawViewport.scale } }
-    }
+    if (!isObj(rawView) ||
+      typeof rawView.x !== 'number' ||
+      typeof rawView.y !== 'number' ||
+      typeof rawView.width !== 'number' ||
+      typeof rawView.height !== 'number' ||
+      !Number.isFinite(rawView.x) ||
+      !Number.isFinite(rawView.y) ||
+      !Number.isFinite(rawView.width) ||
+      !Number.isFinite(rawView.height) ||
+      rawView.width <= 0 ||
+      rawView.height <= 0
+    ) return [err('params.invalid', 'view.setBookmark: view must be {x, y, width > 0, height > 0}')]
+    const camera: JsonObject = { view: { x: rawView.x, y: rawView.y, width: rawView.width, height: rawView.height } }
     const stack = params.graphStack
     const path = params.instancePath
     if (stack.length < 1 || stack.some((g) => typeof g !== 'string'))

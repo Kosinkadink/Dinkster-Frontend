@@ -166,7 +166,7 @@ describe('workflow document runtime validation', () => {
     }
   })
 
-  it('accepts each bookmark camera shape alone and rejects both or neither', () => {
+  it('requires a bookmark view', () => {
     const withBookmark = (camera: Record<string, unknown>) => {
       const d = structuredClone(loadFixture('minimal')) as Record<string, unknown>
       const view = d['view'] as Record<string, unknown>
@@ -174,12 +174,7 @@ describe('workflow document runtime validation', () => {
       return d
     }
     expect(isValid(withBookmark({ view: { x: -10, y: 20, width: 800, height: 600 } }))).toBe(true)
-    expect(isValid(withBookmark({ viewport: { x: -10, y: 20, scale: 2 } }))).toBe(true)
     expect(isValid(withBookmark({}))).toBe(false)
-    expect(isValid(withBookmark({
-      view: { x: 0, y: 0, width: 10, height: 10 },
-      viewport: { x: 0, y: 0, scale: 1 },
-    }))).toBe(false)
   })
 
   it('accepts exact output-side widget tap bindings and rejects every mixed or input-side shape', () => {

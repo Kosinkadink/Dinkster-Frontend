@@ -462,39 +462,6 @@ export class KeybindingRegistry {
     } catch {
       /* malformed legacy override is equivalent to no overrides */
     }
-    // Old commands stored each alternate independently, including unbound slots.
-    for (const [command, alternate, primaryDefault, alternateDefault] of [
-      ['edit.delete', 'edit.deleteBackspace', 'delete', 'backspace'],
-      ['edit.redo', 'edit.redoLegacy', 'ctrl+shift+z', 'ctrl+y'],
-    ] as const) {
-      const primary = this.overridesCache.get(command)
-      if (
-        !Array.isArray(primary) &&
-        (primary !== undefined || this.overridesCache.has(alternate))
-      ) {
-        const secondary = this.overridesCache.get(alternate)
-        const slots = (
-          value: string | readonly string[] | null | undefined,
-          fallback: string,
-        ): readonly string[] =>
-          value === null
-            ? []
-            : value === undefined
-              ? [fallback]
-              : typeof value === 'string'
-                ? [value]
-                : value
-        this.overridesCache.set(command, [
-          ...new Set(
-            [
-              ...slots(primary, primaryDefault),
-              ...slots(secondary, alternateDefault),
-            ].map(normalizeCombo),
-          ),
-        ])
-      }
-      this.overridesCache.delete(alternate)
-    }
     return this.overridesCache
   }
   register(binding: KeybindingDefinition): () => void {

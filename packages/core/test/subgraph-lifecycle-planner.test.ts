@@ -984,14 +984,12 @@ describe('subgraph.extract L3 command', () => {
           },
         },
       })) as MutableDocument
-      collapsed.view.graphs.root = { nodes: {}, collapsedNets: ['net'], guideNets: ['net'] }
+      collapsed.view.graphs.root = { nodes: {}, collapsedNets: ['net'] }
       const collapsedSession = createLocalSession(collapsed, coreCommandRegistry())
       const outcome = collapsedSession.dispatch(extractInvocation(collapsed, 'root', ['inside', 'inside2']))
       expect(outcome.ok).toBe(true)
       expect(collapsedSession.doc.view.graphs.g0!.collapsedNets).toEqual(['net2'])
-      expect(collapsedSession.doc.view.graphs.g0!.guideNets).toEqual(['net2'])
       expect(collapsedSession.doc.view.graphs.root!.collapsedNets).toEqual(split ? ['net'] : [])
-      expect(collapsedSession.doc.view.graphs.root!.guideNets).toEqual(split ? ['net'] : [])
     }
 
     const missingCoverageDoc = document()
@@ -2047,8 +2045,6 @@ describe('subgraph.flatten L5-L6 core command', () => {
 
   it('clones every body construct, expands plain routes, retains nesting and definition, and places exact view state', () => {
     const initial = flattenDocument()
-    initial.view.graphs.root = { ...initial.view.graphs.root!, guideNets: ['incomingNet'] }
-    initial.view.graphs.body = { ...initial.view.graphs.body!, guideNets: ['internalNet'] }
     const immutableBody = structuredClone(initial.graphs.body)
     const session = createLocalSession(initial, coreCommandRegistry())
     const outcome = session.dispatch(flattenInvocation(initial))
@@ -2087,7 +2083,6 @@ describe('subgraph.flatten L5-L6 core command', () => {
     })
     expect(session.doc.view.graphs.root!.groupSeq).toBe(6)
     expect(session.doc.view.graphs.root!.collapsedNets).toEqual(['incomingNet', 'net104'])
-    expect(session.doc.view.graphs.root!.guideNets).toEqual(['incomingNet', 'net104'])
     expect(session.doc.view.graphs.root!.groupMembership).toEqual({
       nodes: { n100: 'grp5' }, reroutes: { r102: 'grp5' }, groups: {}, boundary: {},
     })
@@ -2102,14 +2097,12 @@ describe('subgraph.flatten L5-L6 core command', () => {
     initial.view.graphs.root = {
       ...initial.view.graphs.root!,
       collapsedNets: ['incomingNet', 'strayNet'],
-      guideNets: ['strayNet'],
     }
     const session = createLocalSession(initial, coreCommandRegistry())
     const outcome = session.dispatch(flattenInvocation(initial))
     expect(outcome.ok).toBe(true)
     expect(session.doc.graphs.root!.nets.strayNet).toBeUndefined()
     expect(session.doc.view.graphs.root!.collapsedNets).toEqual(['incomingNet', 'net104'])
-    expect(session.doc.view.graphs.root!.guideNets).toEqual([])
     expect(checkDocument(session.doc)).toEqual([])
   })
 

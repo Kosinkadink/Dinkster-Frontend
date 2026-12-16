@@ -125,8 +125,6 @@ export function initialsOf(title: string): string {
  * Persisted list/grid mode for a collection surface. Each surface passes
  * its own storage key so preference scope is a host decision (the asset
  * picker deliberately shares one global key across all its embeddings).
- * The legacy asset-browser value 'tile' reads as 'grid' so a stored
- * preference survives the surface unification.
  */
 export type CollectionViewMode = "grid" | "list";
 
@@ -151,8 +149,7 @@ export function readCollectionViewMode(
 ): CollectionViewMode {
   try {
     const value = storage?.getItem(key);
-    if (value === "grid" || value === "list") return value;
-    return value === "tile" ? "grid" : fallback;
+    return value === "grid" || value === "list" ? value : fallback;
   } catch {
     return fallback;
   }

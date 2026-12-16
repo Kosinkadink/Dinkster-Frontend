@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ViewBookmark, WorkflowDocument } from '@dinkster/core'
-import { bookmarkJumpMode, bookmarkJumpPlan, bookmarkMarkerWorldPoint, bookmarkSaveMode, createCameraAnimator, viewportCenteredOnNode } from '../src/bookmark-camera.js'
+import { bookmarkJumpMode, bookmarkJumpPlan, bookmarkSaveMode, createCameraAnimator, viewportCenteredOnNode } from '../src/bookmark-camera.js'
 
 describe('bookmark camera gestures', () => {
   it('saves first and deletes only a quick second Shift press of the same slot', () => {
@@ -53,7 +53,7 @@ describe('bookmarkJumpPlan', () => {
   ])('contains and centers a saved world rect on a $width x $height canvas', (size) => {
     const saved = rectBm(['g0'], [])
     const plan = bookmarkJumpPlan(d, atRoot, saved, size)!
-    const view = saved.view!
+    const view = saved.view
     for (const x of [view.x, view.x + view.width]) {
       for (const y of [view.y, view.y + view.height]) {
         const cx = x * plan.viewport.scale + plan.viewport.x
@@ -86,15 +86,6 @@ describe('bookmarkJumpPlan', () => {
     expect(bookmarkJumpPlan(d, atRoot, rectBm([], []), canvas)).toBeUndefined()
     expect(bookmarkJumpPlan(d, atRoot, rectBm(['g0', 'sub'], []), canvas)).toBeUndefined()
   })
-})
-
-describe('bookmarkMarkerWorldPoint', () => {
-  it('uses the saved rect center independently of current canvas size', () => {
-    const saved = rectBm(['g0'], [], { x: -100, y: 50, width: 500, height: 300 })
-    expect(bookmarkMarkerWorldPoint(saved, { width: 1600, height: 900 })).toEqual({ x: 150, y: 200 })
-    expect(bookmarkMarkerWorldPoint(saved, { width: 900, height: 1600 })).toEqual({ x: 150, y: 200 })
-  })
-
 })
 
 describe('createCameraAnimator', () => {

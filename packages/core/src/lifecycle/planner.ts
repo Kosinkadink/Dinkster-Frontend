@@ -792,7 +792,6 @@ interface FingerprintProjection {
   readonly boundary: readonly unknown[]
   readonly listCounts: readonly unknown[]
   readonly collapsedNets: readonly string[]
-  readonly guideNets: readonly string[]
   readonly groupMembership?: GroupMembership
 }
 
@@ -865,7 +864,6 @@ export function lifecycleSelectionProjection(
       return depth !== undefined && selected.nodes.has(state.owner.instancePath[depth] ?? state.owner.node)
     }).sort((a, b) => compareStrings(canonicalJson(a.owner), canonicalJson(b.owner))),
     collapsedNets: sortedUnique(graphView?.collapsedNets),
-    guideNets: sortedUnique(graphView?.guideNets),
     ...(graphView?.groupMembership !== undefined ? { groupMembership: graphView.groupMembership } : {}),
   }
 }
@@ -963,7 +961,6 @@ export function lifecycleFlattenProjection(
       return depth !== undefined && (state.owner.instancePath[depth] ?? state.owner.node) === occurrenceNodeId
     }).sort((a, b) => compareStrings(canonicalJson(a.owner), canonicalJson(b.owner))),
     collapsedNets: sortedUnique(graphView?.collapsedNets),
-    guideNets: sortedUnique(graphView?.guideNets),
   }
 }
 

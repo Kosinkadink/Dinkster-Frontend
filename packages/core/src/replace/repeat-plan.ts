@@ -446,13 +446,11 @@ function planRepeatReplacementWithResults(
       reroutes: Object.fromEntries(Object.entries(view.groupMembership.reroutes).filter(([id]) => !routes.has(id))),
     } }),
     collapsedNets: view.collapsedNets?.filter((id) => parentNets[id] !== undefined),
-    guideNets: view.guideNets?.filter((id) => parentNets[id] !== undefined),
   } as unknown as Json)
   tx.set(['view', 'graphs', bodyId], {
     nodes: Object.fromEntries(Object.entries(view.nodes).filter(([id]) => bodyNodes[id] !== undefined)),
     reroutes: Object.fromEntries(Object.entries(view.reroutes ?? {}).filter(([id]) => routes.has(id))),
     collapsedNets: view.collapsedNets?.filter((id) => bodyNets[id] !== undefined),
-    guideNets: view.guideNets?.filter((id) => bodyNets[id] !== undefined),
   } as unknown as Json)
   const rebaseOwner = (owner: OccurrenceRef): OccurrenceRef => {
     const path: NodeId[] = []

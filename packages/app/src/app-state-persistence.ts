@@ -72,12 +72,6 @@ export const workspaceOperationPrefix = (): string =>
 export const workspacePersistenceLock = (): string =>
   scopedSharedName(WORKSPACE_PERSISTENCE_LOCK);
 
-const LEGACY_TAB_VIEW_UPDATE: TabViewUpdate = {
-  updatedAt: 0,
-  sequence: 0,
-  actorId: "",
-};
-
 function parseTabViewUpdate(value: unknown): TabViewUpdate | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     return undefined;
@@ -105,8 +99,6 @@ function parseTabViewState(value: unknown): TabViewState | undefined {
   const raw = value as {
     graphViewports?: unknown;
     appScroll?: unknown;
-    appScrollTop?: unknown;
-    appScrollUpdate?: unknown;
   };
   const graphViewports =
     raw.graphViewports !== null &&
@@ -127,11 +119,13 @@ function parseTabViewState(value: unknown): TabViewState | undefined {
               scale?: unknown;
               update?: unknown;
             };
+            const update = parseTabViewUpdate(viewport.update);
             return Number.isFinite(viewport.x) &&
               Number.isFinite(viewport.y) &&
               Number.isFinite(viewport.scale) &&
               (viewport.scale as number) >= MIN_SCALE &&
-              (viewport.scale as number) <= MAX_SCALE
+              (viewport.scale as number) <= MAX_SCALE &&
+              update !== undefined
               ? [
                   [
                     graphId,
@@ -139,9 +133,7 @@ function parseTabViewState(value: unknown): TabViewState | undefined {
                       x: viewport.x as number,
                       y: viewport.y as number,
                       scale: viewport.scale as number,
-                      update:
-                        parseTabViewUpdate(viewport.update) ??
-                        LEGACY_TAB_VIEW_UPDATE,
+                      update,
                     },
                   ],
                 ]
@@ -155,14 +147,12 @@ function parseTabViewState(value: unknown): TabViewState | undefined {
     !Array.isArray(raw.appScroll)
       ? (raw.appScroll as { scrollTop?: unknown; update?: unknown })
       : undefined;
-  const rawAppScrollTop = rawAppScroll?.scrollTop ?? raw.appScrollTop;
+  const rawAppScrollTop = rawAppScroll?.scrollTop;
   const validAppScrollTop =
     Number.isFinite(rawAppScrollTop) && (rawAppScrollTop as number) >= 0;
   const appScrollTop = validAppScrollTop ? (rawAppScrollTop as number) : 0;
   const appScrollUpdate = validAppScrollTop
-    ? (parseTabViewUpdate(rawAppScroll?.update) ??
-      parseTabViewUpdate(raw.appScrollUpdate) ??
-      (appScrollTop > 0 ? LEGACY_TAB_VIEW_UPDATE : undefined))
+    ? parseTabViewUpdate(rawAppScroll?.update)
     : undefined;
   return Object.keys(graphViewports).length > 0 || appScrollUpdate !== undefined
     ? {

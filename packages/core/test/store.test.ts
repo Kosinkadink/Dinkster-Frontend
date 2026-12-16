@@ -1843,7 +1843,6 @@ describe('named net commands', () => {
     expect(store.dispatch({ command: 'net.remove', params: { graphId: 'g0', netId: 'net100' } }).ok).toBe(true)
     expect(store.doc.graphs.g0!.nets.net100).toBeUndefined()
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual([])
-    expect(store.doc.view.graphs.g0!.guideNets).toBeUndefined()
     expect(netViewPositions(store.doc, 'g0')).toEqual([])
 
     expect(store.undo()).toBe(true)
@@ -1860,13 +1859,11 @@ describe('named net commands', () => {
     expect(store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['n1'] } }).ok).toBe(true)
     expect(store.doc.graphs.g0!.nets.net100).toBeUndefined()
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual([])
-    expect(store.doc.view.graphs.g0!.guideNets).toBeUndefined()
 
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(before)
     expect(store.redo()).toBe(true)
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual([])
-    expect(store.doc.view.graphs.g0!.guideNets).toBeUndefined()
   })
 
   it('graph.deleteItems and node.replace dropNets prune the display mode of removed nets', () => {
@@ -1890,7 +1887,6 @@ describe('named net commands', () => {
     expect(replaced.ok, JSON.stringify(replaced.diagnostics)).toBe(true)
     expect(replaceStore.doc.graphs.g0!.nets.net100).toBeUndefined()
     expect(replaceStore.doc.view.graphs.g0!.collapsedNets).toEqual([])
-    expect(replaceStore.doc.view.graphs.g0!.guideNets).toBeUndefined()
   })
 
   it('view.setNetCollapsed toggles; matching state is a committed no-op', () => {
@@ -1909,17 +1905,6 @@ describe('named net commands', () => {
     expect(store.dispatch({ command: 'view.setNetCollapsed', params: { graphId: 'g0', netId: 'ghost', collapsed: true } }).ok).toBe(false)
   })
 
-  it('view.setNetCollapsed shows hidden wires', () => {
-    const store = makeNetStore()
-    store.dispatch({ command: 'net.create', params: { graphId: 'g0', name: 'ctx', source: { node: 'n1', port: 'out0' } } })
-    store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'tags' } })
-    expect(store.doc.view.graphs.g0!.collapsedNets).toEqual(['net100'])
-
-    expect(store.dispatch({ command: 'view.setNetCollapsed', params: { graphId: 'g0', netId: 'net100', collapsed: false } }).ok).toBe(true)
-    expect(store.doc.view.graphs.g0!.collapsedNets).toEqual([])
-    expect(store.doc.view.graphs.g0!.guideNets).toBeUndefined()
-  })
-
   it('view.setNetDisplay shows or hides wires and rejects the retired guide mode', () => {
     const store = makeNetStore()
     store.dispatch({ command: 'net.create', params: { graphId: 'g0', name: 'ctx', source: { node: 'n1', port: 'out0' } } })
@@ -1930,7 +1915,6 @@ describe('named net commands', () => {
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual(['net100'])
     expect(store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'noodle' } }).ok).toBe(true)
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual([])
-    expect(store.doc.view.graphs.g0!.guideNets).toBeUndefined()
 
     // A matching mode is a committed no-op; unknown targets and modes fail.
     const rev = store.revision
@@ -1949,7 +1933,6 @@ describe('named net commands', () => {
 
     expect(store.dispatch({ command: 'view.setAllNetsDisplay', params: { graphId: 'g0', mode: 'tags' } }).ok).toBe(true)
     expect([...store.doc.view.graphs.g0!.collapsedNets!].sort()).toEqual(['net100', 'net101'])
-    expect(store.doc.view.graphs.g0!.guideNets).toEqual([])
 
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(before)
@@ -1958,7 +1941,6 @@ describe('named net commands', () => {
 
     expect(store.dispatch({ command: 'view.setAllNetsDisplay', params: { graphId: 'g0', mode: 'noodle' } }).ok).toBe(true)
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual([])
-    expect(store.doc.view.graphs.g0!.guideNets).toEqual([])
 
     // A matching state is a committed no-op; bad params fail.
     const rev = store.revision
@@ -2606,8 +2588,6 @@ describe('view bookmarks (numbered camera shortcuts, view-only)', () => {
       command: 'view.setBookmark',
       params: { slot: 1, graphStack: ['g0'], instancePath: [] },
     }).ok).toBe(false)
-    const both = makeBookmarkStore()
-    expect(both.dispatch(set({ viewport: { x: 0, y: 0, scale: 1 } })).ok).toBe(false)
   })
 
   it('view.clearBookmark removes a slot; missing slots reject', () => {

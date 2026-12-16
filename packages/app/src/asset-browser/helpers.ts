@@ -4,7 +4,6 @@ import { formatByteSize } from '@dinkster/core'
 /**
  * The asset picker's persisted grid/list mode key, shared across all its
  * embeddings and handed to the common collection surface as its modeKey.
- * The legacy 'tile' value is decoded as 'grid' by readCollectionViewMode.
  */
 export const VIEW_PREFERENCE_KEY = 'dinkster.assetBrowser.view.v1'
 

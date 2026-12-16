@@ -3069,7 +3069,7 @@ describe('named nets in scenes', () => {
     ['Consumer', consumer],
   ])
 
-  function netScene(collapsed: boolean, name = 'latents', guideNets?: readonly string[]) {
+  function netScene(collapsed: boolean, name = 'latents') {
     const doc: WorkflowDocument = {
       format: 'dinkster-workflow',
       formatVersion: 1,
@@ -3109,7 +3109,6 @@ describe('named nets in scenes', () => {
               c2: { position: { x: 500, y: 300 } },
             },
             ...(collapsed ? { collapsedNets: ['t9'] } : {}),
-            ...(guideNets !== undefined ? { guideNets } : {}),
           },
         },
       },
@@ -3180,11 +3179,6 @@ describe('named nets in scenes', () => {
     const roles = scene.netStubs.map((s) => `${s.role}:${s.nodeId}`).sort()
     expect(roles).toEqual(['sink:c1', 'sink:c2', 'source:p0'])
     expect(scene.netStubs.every((s) => s.name === 'latents' && s.typeName === 'LATENT')).toBe(true)
-  })
-
-  it('legacy guide entries add no scene adornment', () => {
-    const guided = netScene(true, 'latents', ['t9'])
-    expect(guided).toEqual(netScene(true))
   })
 
   it('tag geometry: source tags sit right of the pin, sink tags left, centered on it', () => {

@@ -326,7 +326,6 @@ interface DinksterBridgeTab {
               }
             >;
             collapsedNets?: readonly string[];
-            guideNets?: readonly string[];
             boundary?: {
               inputs?: { position: { x: number; y: number } };
               outputs?: { position: { x: number; y: number } };

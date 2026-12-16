@@ -481,15 +481,6 @@ export function compositorRecipeFingerprint(value: unknown): string | undefined 
 
 export function compositorStateOf(value: unknown): CompositorState | undefined {
   const state = record(value)
-  if (state && hasExactKeys(state, [
-    'background', 'canvas', 'document', 'documentDigest', 'inputs', 'layerStreams', 'layers', 'stale', 'version',
-  ])) {
-    const { document, documentDigest, layerStreams, stale, ...recipe } = state
-    if (!isConfiguredCompositorRecipe(recipe)) return undefined
-    const normalized = compositorStateOf({ version: 2, document, documentDigest, layerStreams, stale })
-    return normalized && canonicalJson(copyConfiguredCompositorRecipe(normalized) as unknown as Json) ===
-      canonicalJson(recipe as unknown as Json) ? normalized : undefined
-  }
   if (!state || !hasExactKeys(state, ['document', 'documentDigest', 'layerStreams', 'stale', 'version']) ||
       state['version'] !== 2 || typeof state['documentDigest'] !== 'string' ||
       !/^blake3:[0-9a-f]{64}$/.test(state['documentDigest']) || typeof state['stale'] !== 'boolean' ||
