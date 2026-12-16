@@ -7478,7 +7478,7 @@ export class AppState {
             valueSchema.validate(value, item.widget)
           )
             continue;
-          const mapped = valueSchema.migrate(value, 0);
+          const mapped = valueSchema.migrate(value);
           if (mapped === undefined) continue;
           invocations.push({
             command: "node.setValue",

@@ -34,15 +34,18 @@ export interface WidgetEnv {
 // ---------------------------------------------------------------------------
 
 export interface ValueSchema<V extends Json = Json> {
-  /** Version of the value shape; bump + provide migrate on change. */
+  /**
+   * Version of the value shape, bumped when it changes. A stored value
+   * records no version, so `migrate` is never told which shape it holds.
+   */
   readonly version: number
   validate(value: unknown, spec?: WidgetSpec): value is V
   /**
    * A stored value `validate` refuses, in the shape the kind stores now, or
    * undefined to leave it as stored. The host offers every such value when a
-   * document opens; a stored value records no version, so `fromVersion` is 0.
+   * document opens.
    */
-  migrate?(value: Json, fromVersion: number): V | undefined
+  migrate?(value: Json): V | undefined
 }
 
 export interface WidgetKind<V extends Json = Json> {
