@@ -107,9 +107,6 @@ export class SharedWorkerCollabConnection implements CollabConnection {
   fetchOps(after: number): ReturnType<CollabConnection['fetchOps']> {
     return this.request({ kind: 'fetch-ops', after }) as ReturnType<CollabConnection['fetchOps']>
   }
-  putSnapshot(revision: number, document: WorkflowDocument): ReturnType<CollabConnection['putSnapshot']> {
-    return this.request({ kind: 'put-snapshot', revision, document }) as ReturnType<CollabConnection['putSnapshot']>
-  }
   adoptExclusive(document: WorkflowDocument): Promise<boolean> {
     return this.adopt(document, 'adopt-exclusive')
   }

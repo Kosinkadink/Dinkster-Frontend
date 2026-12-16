@@ -244,41 +244,26 @@ a browser uses, so a change of activity alone is sent at once, the heartbeat
 repeats the latest activity, and blurring the canvas keeps it; the headless
 example (`docs/examples/headless-collaboration`) reports each edit this way.
 
-## Checkpoint publication
+## Server snapshot
 
-Every connected shared session helps bound future join work by publishing
-client-materialized checkpoints. Publication never reads the optimistic
-document shown by the UI: it captures the session's separate authoritative
-`confirmed` document at exactly `confirmedRevision`, so pending local
-intentions cannot leak into a snapshot before the server orders them.
+The server owns the session snapshot: once more than 256 ops are retained,
+the append that crosses that bound folds all but the newest 128 into the
+snapshot in the same store transaction (Dinkster
+`packages/dinkster-collab/src/dinkster_collab/sessions.py`). Clients only read
+it. The join sequence is GET snapshot, GET retained ops after its revision,
+then the WS descriptor and replay.
 
-- A client becomes eligible after 200 confirmed ops beyond the last known
-  checkpoint, or after 20 confirmed ops once that checkpoint is 60 seconds
-  old. It waits a random 0-5 seconds and re-checks before PUT so peers do not
-  stampede the same revision.
-- The last-known checkpoint comes from the initial GET snapshot, reconnect
-  descriptors, conflict-resolution GETs, and this client's successful PUTs.
-  A newer observed checkpoint resets the op count and age.
-- There is at most one snapshot PUT in flight per session and at least 30
-  seconds between this client's successful publications. A 409
-  `snapshot-invalid` is a benign competing publisher: the client GETs the
-  current snapshot revision and resets its counters. A network failure waits
-  for newer confirmed work before another periodic attempt.
-- Disconnected and catching-up sessions do not publish. Close performs one
-  non-blocking, best-effort flush only when the threshold is already met, the
-  transport is connected, no PUT is in flight, and the confirmed document is
-  synchronously available.
-- Successful publications log the revision, folded-op count, and reason for
-  profiling catch-up improvements. The join sequence is unchanged: GET
-  snapshot, GET retained ops after its revision, then WS descriptor/replay.
-
-The pure cadence/counter state is in
-`core/src/commands/snapshot-publication-policy.ts`; SharedDocumentSession owns
-timers and I/O. Proving coverage is in
-`core/test/snapshot-publication-policy.test.ts` and the checkpoint publication
-cases in `core/test/shared-session.test.ts`. The gated two-client live spec in
-`client/test/collab-live.integration.test.ts` now authors a 200-op checkpoint
-and joins a third client from it; it is not run as part of this slice.
+- An op whose patch does not apply to the server's document is refused with
+  409 `patch-conflict`; the client's confirmed document has diverged, so it
+  resyncs from the snapshot and its pending intentions re-execute there.
+- A submitted op whose acknowledgment was lost and whose identity was folded
+  away before the client resynced can neither be confirmed nor refused: the
+  client drops that intention and reports `session.delivery-ambiguous` rather
+  than risk applying it twice.
+- The server and the editor judge stored node shapes alike; both read the case
+  file `packages/core/fixtures/workflow-node-shapes.json`, a byte-identical
+  copy of Dinkster `tests/fixtures/workflow-node-shapes.json` that
+  `pnpm ci:fast` compares.
 
 ## Lifecycle guarantees
 
