@@ -1710,6 +1710,24 @@ describe('shared DocumentSession', () => {
     expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('mine')
   })
 
+  it('re-executes a refused edit on a folded snapshot: a patch-conflict stored nothing', async () => {
+    const { conn, session, conflicts } = await makeShared()
+    // A peer's commit reached the server but not this client, and the server
+    // folded it into its snapshot past the retained tail.
+    conn.appendForeign('peer', foreignAddNode('n3'), false)
+    conn.snapshotDoc = doc({ g0: graph({ id: 'g0', nodes: { n1: node('n1'), n2: node('n2'), n3: node('n3') } }) })
+    conn.snapshotRevision = 1
+    conn.retentionFloor = 1
+    conn.diverging = 1
+    session.dispatch(setTitle('n1', 'mine'))
+    await until(() => session.status.get() === 'live' && session.revision === 2, 'resubmitted on the fold')
+    await session.settle()
+    expect(conflicts).toEqual([])
+    expect(conn.log.map((op) => op.actorId)).toEqual(['peer', 'actorA'])
+    expect(nodeIds(session)).toContain('n3')
+    expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('mine')
+  })
+
   it('drops an intention the server refuses as patch-conflict again on its own document', async () => {
     const { conn, session, conflicts } = await makeShared()
     conn.diverging = 2
