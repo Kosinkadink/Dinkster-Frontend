@@ -995,7 +995,7 @@ describe('SettingsDialog search', () => {
     const settings = isolatedSettings()
     const root = document.createElement('div')
     document.body.append(root)
-    const client = { principalGeneration: coreSignal(0), fetchPackSettings, updatePackSettings }
+    const client = { principalGeneration: coreSignal(0), api: { packs: { settings: fetchPackSettings, updateSettings: updatePackSettings } } }
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{ client, packs: () => [{ id: 'render.pack', displayName: 'Render Pack' }] }} />, root)
 
     root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
@@ -1047,8 +1047,10 @@ describe('SettingsDialog search', () => {
     let resolveSave!: (value: PackSettings) => void
     const client = {
       principalGeneration: coreSignal(0),
-      fetchPackSettings: vi.fn(() => new Promise<PackSettings>((resolve, reject) => { resolveRead = resolve; rejectRead = reject })),
-      updatePackSettings: vi.fn(() => new Promise<PackSettings>((resolve) => { resolveSave = resolve })),
+      api: { packs: {
+        settings: vi.fn(() => new Promise<PackSettings>((resolve, reject) => { resolveRead = resolve; rejectRead = reject })),
+        updateSettings: vi.fn(() => new Promise<PackSettings>((resolve) => { resolveSave = resolve })),
+      } },
     }
     const [currentClient, replaceClient] = createSignal(client)
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{
@@ -1063,22 +1065,22 @@ describe('SettingsDialog search', () => {
       await vi.waitFor(() => expect(root.textContent).toContain('Could not load pack settings'))
       expect(root.querySelector('[data-pack-setting-id]')).toBeNull()
       retry().click()
-      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(2))
+      await vi.waitFor(() => expect(client.api.packs.settings).toHaveBeenCalledTimes(2))
       resolveRead(answer)
       const toggle = () => root.querySelector<HTMLButtonElement>('[data-pack-setting-id="enabled"] [role="switch"]')!
       await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
       toggle().click()
-      await vi.waitFor(() => expect(client.updatePackSettings).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(client.api.packs.updateSettings).toHaveBeenCalledTimes(1))
       toggle().click()
-      const next = { principalGeneration: coreSignal(0), fetchPackSettings: vi.fn(async () => answer), updatePackSettings: vi.fn(async () => answer) }
+      const next = { principalGeneration: coreSignal(0), api: { packs: { settings: vi.fn(async () => answer), updateSettings: vi.fn(async () => answer) } } }
       replaceClient(next as typeof client)
       await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
       resolveSave({ ...answer, values: { enabled: false } })
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
       expect(toggle().getAttribute('aria-checked')).toBe('true')
-      expect(client.updatePackSettings).toHaveBeenCalledTimes(1)
+      expect(client.api.packs.updateSettings).toHaveBeenCalledTimes(1)
       replaceClient(client)
-      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(3))
+      await vi.waitFor(() => expect(client.api.packs.settings).toHaveBeenCalledTimes(3))
       const oldRead = resolveRead
       replaceClient(next as typeof client)
       await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
@@ -1086,10 +1088,10 @@ describe('SettingsDialog search', () => {
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
       expect(toggle().getAttribute('aria-checked')).toBe('true')
       replaceClient(client)
-      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(4))
+      await vi.waitFor(() => expect(client.api.packs.settings).toHaveBeenCalledTimes(4))
       const previousPrincipalRead = resolveRead
       client.principalGeneration.set(1)
-      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(5))
+      await vi.waitFor(() => expect(client.api.packs.settings).toHaveBeenCalledTimes(5))
       expect(root.querySelector('[data-pack-setting-id]')).toBeNull()
       resolveRead(answer)
       await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
@@ -1099,14 +1101,14 @@ describe('SettingsDialog search', () => {
       let releaseMiddle!: (value: PackSettings) => void
       const together = {
         principalGeneration: coreSignal(0),
-        fetchPackSettings: vi.fn((id: string) => id === 'middle'
+        api: { packs: { settings: vi.fn((id: string) => id === 'middle'
           ? new Promise<PackSettings>((resolve) => { releaseMiddle = resolve })
           : Promise.resolve({ ...answer, packId: id })),
-        updatePackSettings: vi.fn(async () => answer),
+        updateSettings: vi.fn(async () => answer), } },
       }
       setPacks(['first', 'middle', 'last'].map((id) => ({ id, displayName: `${id} pack` })))
       replaceClient(together as typeof client)
-      await vi.waitFor(() => expect(together.fetchPackSettings).toHaveBeenCalledTimes(3))
+      await vi.waitFor(() => expect(together.api.packs.settings).toHaveBeenCalledTimes(3))
       await Promise.resolve(); await Promise.resolve()
       expect(root.querySelector('[data-pack-id]')).toBeNull()
       expect(root.textContent).not.toContain('first pack')
@@ -1115,7 +1117,7 @@ describe('SettingsDialog search', () => {
       expect(root.querySelector('[data-pack-id="middle"]')?.textContent).toContain('No settings')
       expect(root.querySelectorAll('[role="switch"]')).toHaveLength(2)
       let finishLast!: (value: PackSettings) => void
-      together.fetchPackSettings.mockImplementation((id: string) => id === 'last'
+      together.api.packs.settings.mockImplementation((id: string) => id === 'last'
         ? new Promise<PackSettings>((resolve) => { finishLast = resolve })
         : Promise.resolve(id === 'middle'
           ? { ...answer, packId: id, schema: { ...answer.schema, properties: {}, required: [] }, values: {} }
@@ -1127,7 +1129,7 @@ describe('SettingsDialog search', () => {
       finishLast({ ...answer, packId: 'last', values: { enabled: false } })
       await vi.waitFor(() => expect(root.querySelector('[data-pack-id="last"] [role="switch"]')?.getAttribute('aria-checked')).toBe('false'))
       expect(root.querySelector('[data-pack-id="first"] [role="switch"]')).toBe(firstControl)
-      together.fetchPackSettings.mockImplementation(async () => { throw new RequestFailure('GET', '/api/packs/test/settings', 403) })
+      together.api.packs.settings.mockImplementation(async () => { throw new RequestFailure('GET', '/api/packs/test/settings', 403) })
       together.principalGeneration.set(1)
       await vi.waitFor(() => expect(root.textContent).toContain('You do not have access to pack settings'))
       expect(root.textContent?.match(/You do not have access to pack settings/g)).toHaveLength(1)

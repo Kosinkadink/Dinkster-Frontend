@@ -110,6 +110,14 @@ export const ENGINE_ROUTES = {
     resolvePath: { method: 'POST', path: '/api/mounts/resolve-path' },
     retry: { method: 'POST', path: '/api/mounts/{mountId}/retry' },
   },
+  packs: {
+    apply: { method: 'POST', path: '/api/packs/install/apply' },
+    preparationCancel: { method: 'POST', path: '/api/packs/install/preparation/cancel' },
+    preparationStatus: { method: 'POST', path: '/api/packs/install/preparation/status' },
+    prepare: { method: 'POST', path: '/api/packs/install/prepare' },
+    settings: { method: 'GET', path: '/api/packs/{packId}/settings' },
+    updateSettings: { method: 'PUT', path: '/api/packs/{packId}/settings' },
+  },
   projectEnvironment: {
     active: { method: 'GET', path: '/api/environment' },
   },
@@ -221,5 +229,9 @@ export const PERSON_ONLY_ROUTES = [
   'models.pollProviderSignIn',
   'models.saveProviderCredentials',
   'models.startProviderSignIn',
+  'packs.apply',
+  'packs.preparationCancel',
+  'packs.preparationStatus',
+  'packs.prepare',
   'runtimeSettings.answerSecurity',
 ] as const

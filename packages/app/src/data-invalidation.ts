@@ -148,6 +148,7 @@ const DATA_DOMAINS = {
     ],
   },
   "model-provider": { on: ["reconnect", "home-restart"] },
+  authority: { on: ["reconnect", "home-restart", "library-authority"] },
   principals: { on: ["reconnect", "home-restart"] },
   delegations: { on: ["reconnect", "home-restart"] },
   "model-licenses": { on: ["reconnect", "home-restart"] },
