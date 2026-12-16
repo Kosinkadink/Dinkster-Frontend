@@ -182,7 +182,7 @@ export function packsSource(app: AppState): CollectionSource {
   return backendCollectionSource(
     localCollectionSource({
       id: "packs",
-      label: "Packs",
+      label: t("collection.packs"),
       fieldsOf: (entry) => [
         { text: entry.title, weight: 3 },
         { text: entry.id, weight: 1 },
@@ -230,12 +230,12 @@ export function packsSource(app: AppState): CollectionSource {
                 }
               : {}),
             details: [
-              { label: "nodes", text: String(count) },
+              { label: t("collection.fact.nodes"), text: String(count) },
               ...(assetCount > 0
-                ? [{ label: "assets", text: String(assetCount) }]
+                ? [{ label: t("collection.fact.assets"), text: String(assetCount) }]
                 : []),
               ...(info.assets ?? []).map((asset) => ({
-                label: `asset: ${asset.name}`,
+                label: t("collection.fact.asset", { name: asset.name }),
                 text: [
                   asset.kind,
                   asset.size !== undefined
@@ -246,10 +246,10 @@ export function packsSource(app: AppState): CollectionSource {
                   .join(" - "),
               })),
               ...(info.version !== undefined
-                ? [{ label: "version", text: info.version }]
+                ? [{ label: t("collection.fact.version"), text: info.version }]
                 : []),
               ...(info.publisher !== undefined
-                ? [{ label: "publisher", text: info.publisher }]
+                ? [{ label: t("collection.fact.publisher"), text: info.publisher }]
                 : []),
             ],
           });
@@ -385,11 +385,11 @@ export function templateCollectionSource(
   return backendCollectionSource(
     {
       id: "templates",
-      label: "Templates",
+      label: t("collection.templates"),
       filters: [
         {
           id: "pack",
-          label: "Packs",
+          label: t("collection.packs"),
           options: () =>
             [...(resolveBackend()?.registry.get()?.packs ?? new Map())]
               .map(([value, info]) => ({ value, label: info.displayName }))
@@ -495,7 +495,7 @@ export function templateCollectionSource(
                   : { description: template.description }),
                 ...(packName === undefined
                   ? {}
-                  : { subtitle: `From ${packName}` }),
+                  : { subtitle: t("collection.fromPack", { pack: packName }) }),
                 badges: template.tags ?? [],
                 diagnostics: JSON.stringify(
                   { ...template, backend: backend.label },
@@ -530,21 +530,21 @@ export function templateCollectionSource(
                   : {}),
                 details: [
                   ...(template.family !== undefined
-                    ? [{ label: "family", text: template.family }]
+                    ? [{ label: t("collection.fact.family"), text: template.family }]
                     : []),
                   ...(remoteTemplate !== undefined
-                    ? [{ label: "version", text: remoteTemplate.version }]
+                    ? [{ label: t("collection.fact.version"), text: remoteTemplate.version }]
                     : []),
                   ...templateAssetLines(template, backend).map((text) => ({
-                    label: "requires",
+                    label: t("collection.fact.requires"),
                     text,
                   })),
                   ...models.map((model) => ({
-                    label: held.get(model) ? "model ready" : "model missing",
+                    label: t(held.get(model) ? "collection.fact.modelReady" : "collection.fact.modelMissing"),
                     text: model,
                   })),
                 ],
-                actions: [{ id: "open", label: "Open template" }],
+                actions: [{ id: "open", label: t("collection.openTemplate") }],
                 ref: {
                   ...ref,
                   ...(packName === undefined
@@ -579,16 +579,16 @@ const workflowEntry = (
   id: r.id,
   owner: backend.id,
   title: r.name,
-  kind: "workflow",
-  subtitle: `Modified ${formatCollectionRowDate(r.modified * 1000)}`,
+  kind: t("collection.workflowKind"),
+  subtitle: t("collection.modified", { date: formatCollectionRowDate(r.modified * 1000) }),
   badges: r.labels.filter((l) => l !== WORKFLOW_LABEL),
   diagnostics: JSON.stringify({ ...r, backend: backend.label }, null, 2),
   details: [
-    ...(r.folder !== undefined ? [{ label: "folder", text: r.folder }] : []),
+    ...(r.folder !== undefined ? [{ label: t("collection.fact.folder"), text: r.folder }] : []),
   ],
   // 'copy-link' puts a shareable dinkster:// link on the clipboard; the
   // desktop shell opens such links into the right project and workflow.
-  actions: [{ id: "copy-link", label: "Copy link" }],
+  actions: [{ id: "copy-link", label: t("collection.copyLink") }],
 });
 
 /**
@@ -606,7 +606,7 @@ export function workflowsSource(
   return backendCollectionSource(
     {
       id: "workflows",
-      label: "Workflows",
+      label: t("collection.workflows"),
       page: async (req) => {
         const backend = backendForPage();
         if (!backend) return { items: [], total: 0 };
@@ -640,10 +640,10 @@ const blueprintEntry = (
   id: r.id,
   owner: backend.id,
   title: r.name,
-  subtitle: `Modified ${formatCollectionRowDate(r.modified * 1000)}`,
+  subtitle: t("collection.modified", { date: formatCollectionRowDate(r.modified * 1000) }),
   actions: [
-    { id: "rename", label: "Rename", icon: "pencil" },
-    { id: "remove", label: "Remove", icon: "trash-2" },
+    { id: "rename", label: t("collection.rename"), icon: "pencil" },
+    { id: "remove", label: t("collection.remove"), icon: "trash-2" },
   ],
 });
 
@@ -652,7 +652,7 @@ export function blueprintsSource(app: AppState): CollectionSource {
   return backendCollectionSource(
     {
       id: "blueprints",
-      label: "Blueprints",
+      label: t("collection.blueprints"),
       page: async (req) => {
         const backend = app.libraryBackend();
         if (!backend) return { items: [], total: 0 };
@@ -679,9 +679,6 @@ export function blueprintsSource(app: AppState): CollectionSource {
 
 const timeText = (epoch: number): string => formatCollectionDate(epoch * 1000);
 const localTimeText = (epoch: number): string => formatCollectionDate(epoch);
-const titleCase = (value: string): string =>
-  value[0]!.toUpperCase() + value.slice(1);
-
 /** Text-first display of one durable run record. */
 const runEntry = (
   r: HistoryRunRecord,
@@ -690,19 +687,19 @@ const runEntry = (
   id: r.runId,
   ref: r,
   owner: backend.id,
-  title: r.workflowName ?? `${titleCase(r.state)} run`,
-  subtitle: `${titleCase(r.state)}, ${formatCollectionRowDate(r.finishedAt * 1000)}`,
+  title: r.workflowName ?? t(`collection.runTitle.${r.state}`),
+  subtitle: t(`collection.runSubtitle.${r.state}`, { date: formatCollectionRowDate(r.finishedAt * 1000) }),
   diagnostics: JSON.stringify({ ...r, backend: backend.label }, null, 2),
   details: [
-    { label: "state", text: titleCase(r.state) },
+    { label: t("collection.fact.state"), text: t(`collection.runState.${r.state}`) },
     ...(r.startedAt !== undefined
-      ? [{ label: "started", text: timeText(r.startedAt) }]
+      ? [{ label: t("collection.fact.started"), text: timeText(r.startedAt) }]
       : []),
     ...(r.startedAt === undefined
       ? []
       : [
           {
-            label: "duration",
+            label: t("collection.fact.duration"),
             text: formatNumber(Math.max(0, r.finishedAt - r.startedAt), {
               style: "unit",
               unit: "second",
@@ -711,7 +708,7 @@ const runEntry = (
           },
         ]),
     {
-      label: "nodes",
+      label: t("collection.fact.nodes"),
       text: t("runs.chosen.nodesText", { ran: r.executed, cached: r.cached }),
     },
   ],
@@ -721,12 +718,12 @@ const runEntry = (
     // stamped records can offer it: without sourceDocument there is
     // nothing to resubmit.
     ...(r.state === "interrupted" && r.sourceDocument !== undefined
-      ? [{ id: "resubmit", label: "Resubmit" }]
+      ? [{ id: "resubmit", label: t("collection.resubmit") }]
       : []),
     ...(r.sourceDocument !== undefined
-      ? [{ id: "open", label: "Open workflow" }]
+      ? [{ id: "open", label: t("collection.openWorkflow") }]
       : []),
-    { id: "delete", label: "Delete record" },
+    { id: "delete", label: t("collection.deleteRecord") },
   ],
 });
 
@@ -805,7 +802,7 @@ const runRowEntry = (
   return {
     ...latest,
     id: row.id,
-    subtitle: `${latest.subtitle}, ${row.members.length} runs`,
+    subtitle: t("collection.groupedRunSubtitle", { date: formatCollectionRowDate(row.latest.finishedAt * 1000), count: row.members.length }),
     diagnostics: JSON.stringify(
       { ...row.latest, groupedRuns: row.members, backend: backend.label },
       null,
@@ -813,7 +810,7 @@ const runRowEntry = (
     ),
     details: [
       ...(latest.details ?? []),
-      { label: "grouped runs", text: String(row.members.length) },
+      { label: t("collection.fact.groupedRuns"), text: String(row.members.length) },
     ],
     children: row.members.map((member) => runEntry(member, backend)),
   };
@@ -850,7 +847,7 @@ export function runsSource(app: AppState): CollectionSource {
   return backendCollectionSource(
     {
       id: "runs",
-      label: "Runs",
+      label: t("collection.runs"),
       page: async (req) => {
         const backend = app.libraryBackend();
         if (!backend)
@@ -899,7 +896,7 @@ export function runsSource(app: AppState): CollectionSource {
 export function historySource(app: AppState): CollectionSource {
   return localCollectionSource({
     id: "history",
-    label: "History",
+    label: t("collection.history"),
     corpus: (): CollectionEntry[] =>
       app.executionList().map((exec) => {
         // `queued` is a claim the store cannot back for an entry admitted
@@ -912,7 +909,7 @@ export function historySource(app: AppState): CollectionSource {
         return {
           id: exec.key,
           title: app.tabTitleFor(exec.ref),
-          subtitle: `${titleCase(statusText === "error" ? "failed" : statusText)}, ${formatCollectionRowDate(exec.queuedAt)}`,
+          subtitle: t(`collection.runSubtitle.${statusText === "error" ? "failed" : statusText}`, { date: formatCollectionRowDate(exec.queuedAt) }),
           diagnostics: JSON.stringify(
             {
               ...exec,
@@ -929,17 +926,17 @@ export function historySource(app: AppState): CollectionSource {
           ),
           details: [
             {
-              label: "state",
-              text: titleCase(statusText === "error" ? "failed" : statusText),
+              label: t("collection.fact.state"),
+              text: t(`collection.runState.${statusText === "error" ? "failed" : statusText}`),
             },
             ...(exec.startedAt !== undefined
-              ? [{ label: "started", text: localTimeText(exec.startedAt) }]
+              ? [{ label: t("collection.fact.started"), text: localTimeText(exec.startedAt) }]
               : []),
             ...(exec.startedAt === undefined || exec.endedAt === undefined
               ? []
               : [
                   {
-                    label: "duration",
+                    label: t("collection.fact.duration"),
                     text: formatNumber(
                       Math.max(0, (exec.endedAt - exec.startedAt) / 1000),
                       { style: "unit", unit: "second", unitDisplay: "narrow" },
@@ -951,7 +948,7 @@ export function historySource(app: AppState): CollectionSource {
             )
               ? [
                   {
-                    label: "nodes",
+                    label: t("collection.fact.nodes"),
                     text: t("runs.chosen.nodesText", {
                       ran: Object.values(exec.nodes).filter(
                         (node) => node.state === "done",
