@@ -14,7 +14,7 @@
 .curve-editor-header { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 7px 12px 7px 242px; border-bottom: 1px solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); }
 .curve-editor-header > div { display: flex; align-items: center; gap: 10px; }
 .curve-editor-header small, .curve-editor aside p { color: var(--dinkster-text-muted); }
-.curve-editor button, .curve-editor select { padding: 6px 9px; color: var(--dinkster-text-primary); border: 1px solid var(--dinkster-border-subtle); border-radius: 4px; background: var(--dinkster-surface-raised); }
+.curve-editor button, .curve-editor select { padding: 6px 9px; color: var(--dinkster-text-primary); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-raised); }
 .curve-editor button:where(:hover:not(:disabled)), .curve-editor select:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
 .curve-editor button.primary { color: var(--dinkster-action-primary-text); border-color: var(--dinkster-action-primary-bg); background: var(--dinkster-action-primary-bg); }
 .curve-editor button:disabled { opacity: var(--dinkster-interaction-disabled-opacity); }
@@ -25,7 +25,7 @@
 .curve-point-value > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .curve-point-value dt { color: var(--dinkster-text-muted); font-size: 12px; }
 .curve-point-value dd { margin: 0; color: var(--dinkster-text-primary); font-variant-numeric: tabular-nums; }
-.curve-surface { width: 100%; height: auto; min-height: 280px; max-height: 100%; aspect-ratio: 5 / 3; align-self: center; border: 1px solid var(--dinkster-border-subtle); border-radius: 6px; background: var(--dinkster-surface-inset); touch-action: none; }
+.curve-surface { width: 100%; height: auto; min-height: 280px; max-height: 100%; aspect-ratio: 5 / 3; align-self: center; border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); touch-action: none; }
 .curve-histogram { fill: var(--dinkster-surface-selected); opacity: .7; }
 .curve-grid { fill: none; stroke: var(--dinkster-border-subtle); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .curve-line { fill: none; stroke: var(--dinkster-info-foreground); stroke-width: 3; vector-effect: non-scaling-stroke; }
@@ -36,12 +36,12 @@
 .glsl-editor-header { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 7px 12px 7px 242px; border-bottom: 1px solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); }
 .glsl-editor-header > div { display: flex; align-items: center; gap: 10px; }
 .glsl-editor-header small, .glsl-source-panel small, .glsl-preview-panel > p { color: var(--dinkster-text-muted); }
-.glsl-editor select { padding: 6px 9px; color: var(--dinkster-text-primary); border: 1px solid var(--dinkster-border-subtle); border-radius: 4px; background: var(--dinkster-surface-raised); }
+.glsl-editor select { padding: 6px 9px; color: var(--dinkster-text-primary); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-raised); }
 .glsl-editor select:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
 .glsl-editor-body { display: grid; grid-template-columns: minmax(300px, 44%) minmax(280px, 1fr) 220px; flex: 1; min-height: 0; }
 .glsl-source-panel { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 7px; min-width: 0; min-height: 0; padding: 12px; border-right: 1px solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); }
 .glsl-source-panel > span { font-weight: 600; }
-.glsl-source-panel textarea { width: 100%; min-width: 0; min-height: 0; resize: none; box-sizing: border-box; padding: 12px; color: var(--dinkster-text-primary); border: 1px solid var(--dinkster-border-subtle); border-radius: 5px; outline: none; background: var(--dinkster-surface-inset); font: 12px/1.5 var(--dinkster-font-mono); tab-size: 4; }
+.glsl-source-panel textarea { width: 100%; min-width: 0; min-height: 0; resize: none; box-sizing: border-box; padding: 12px; color: var(--dinkster-text-primary); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); outline: none; background: var(--dinkster-surface-inset); font: 12px/1.5 var(--dinkster-font-mono); tab-size: 4; }
 .glsl-source-panel textarea:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
 .glsl-source-panel textarea:focus { border-color: var(--dinkster-border-focus); box-shadow: 0 0 0 1px var(--dinkster-border-focus); }
 .glsl-preview-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; }

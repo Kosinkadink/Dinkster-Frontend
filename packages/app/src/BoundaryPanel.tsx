@@ -1586,7 +1586,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                 <div class="boundary-section-heading">
                   <div>
                     <p class="boundary-eyebrow">{message('boundary.region.occurrenceSettings')}</p>
-                    <h3>{message('boundary.region.title', { kind: region().region.kind })}</h3>
+                    <h3>{message(`canvas.hover.region.${region().region.kind}Title`)}</h3>
                   </div>
                   <span class="boundary-state-badge">{region().region.binding ?? 'zip'}</span>
                 </div>

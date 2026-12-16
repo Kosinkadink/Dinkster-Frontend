@@ -20,6 +20,7 @@
 
 import { For, Match, Show, Switch, batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, untrack, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { CanvasColorSquare, productGeometry } from '@dinkster/ui'
 import { createStore, reconcile } from 'solid-js/store'
 import {
   appLayout,
@@ -295,7 +296,7 @@ function AppViewColorPicker(props: {
         onClick={() => open() ? close() : show()}
         onKeyDown={(event) => { if (event.key === 'Escape' && open()) escape(event) }}
       >
-        <span class="product-color-swatch" style={{ background: displayed() }} aria-hidden="true" />
+        <span class="product-color-swatch" aria-hidden="true"><CanvasColorSquare color={displayed()} size={24} /></span>
         <span>{displayed()}</span>
       </ProductButton>
       <Show when={open()}>
@@ -308,13 +309,13 @@ function AppViewColorPicker(props: {
             role="dialog"
             aria-label={message('appView.color.choose')}
             aria-busy={pending()}
-            style={{ left: `${position().left}px`, top: `${position().top}px` }}
+            use:productGeometry={{ left: `${position().left}px`, top: `${position().top}px` }}
             onPointerDown={(event) => event.stopPropagation()}
             onKeyDown={escape}
           >
             <label>{message('appView.color.hex')}<ProductTextInput ref={field} aria-label={message('appView.color.hex')} value={draft()} readOnly={pending()} onInput={(event) => setDraft(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === 'Enter') void commit(draft()) }} /></label>
             <div class="product-color-grid" aria-label={message('appView.color.presets')}>
-              <For each={presets}>{(color) => <ProductButton type="button" disabled={pending()} aria-label={message('appView.color.select', { color })} style={{ background: color }} onClick={() => void commit(color)} />}</For>
+              <For each={presets}>{(color) => <ProductButton type="button" disabled={pending()} aria-label={message('appView.color.select', { color })} onClick={() => void commit(color)}><CanvasColorSquare color={color} size={32} /></ProductButton>}</For>
             </div>
             <ProductButton icon={Check} type="button" variant="primary" disabled={pending() || !/^#[0-9a-f]{6}$/i.test(draft())} onClick={() => void commit(draft())}>{message('appView.color.apply')}</ProductButton>
             <Show when={refusal()}>{(text) => <ProductNotice tone="error">{text()}</ProductNotice>}</Show>

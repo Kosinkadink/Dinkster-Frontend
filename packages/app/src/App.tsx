@@ -1,3 +1,5 @@
+import { productGeometry } from '@dinkster/ui'
+
 /**
  * Dinkster shell: tab bar, canvas, queue rail, outputs, problems, status.
  * It uses the real signal store and backend loop.
@@ -4382,10 +4384,11 @@ export function App(props: {
         data-testid="editor-group"
         data-group-id={p.groupId}
         data-focused={paneFocused() ? "true" : "false"}
-        style={{
+        hidden={paneRect() === undefined}
+        use:productGeometry={{
           ...(paneRect() !== undefined
             ? rectStyle(paneRect()!)
-            : { display: "none" }),
+            : {}),
           "--tab-drag-width":
             tabDrag() !== undefined ? `${tabDrag()!.width}px` : undefined,
         }}
@@ -5513,7 +5516,7 @@ export function App(props: {
                   data-testid="dock-panel"
                   data-active-panel={leftActiveId()}
                   aria-label={message("shell.primaryDockPanels")}
-                  style={{
+                  use:productGeometry={{
                     width: `${Math.max(0, paintedDockWidth() - 6)}px`,
                     "min-width": "0",
                     "margin-right": `${Math.min(0, paintedDockWidth() - 6)}px`,
@@ -5562,7 +5565,7 @@ export function App(props: {
                       : undefined
                   }
                   ref={setRegionElement}
-                  style={{
+                  use:productGeometry={{
                     "--canvas-fixes-width": `calc(${regionSize().width}px - var(--dinkster-space-24))`,
                     "--canvas-grid-spacing": `${canvasPaintTokens.grid.spacing}px`,
                     "--canvas-grid-radius": `${canvasPaintTokens.grid.dotRadius}px`,
@@ -5591,7 +5594,7 @@ export function App(props: {
                         aria-valuemax={Math.round(SPLIT_RATIO_MAX * 100)}
                         aria-valuenow={Math.round(divider().ratio * 100)}
                         data-direction={divider().direction}
-                        style={rectStyle(divider().rect)}
+                        use:productGeometry={rectStyle(divider().rect)}
                         onPointerMove={positionResizeGrip}
                         onPointerDown={(event) =>
                           beginDividerDrag(divider(), event)
@@ -5607,7 +5610,7 @@ export function App(props: {
                       <div
                         class="editor-split-drop-preview"
                         data-testid="split-drop-preview"
-                        style={rectStyle(rect())}
+                        use:productGeometry={rectStyle(rect())}
                       />
                     )}
                   </Show>
@@ -5631,7 +5634,7 @@ export function App(props: {
                     class="bottom-panel"
                     data-testid="bottom-panel"
                     data-active-panel={bottomActiveId()}
-                    style={{ height: `${renderedBottomHeight()}px` }}
+                    use:productGeometry={{ height: `${renderedBottomHeight()}px` }}
                   >
                     <ShellResizeHandle
                       region="bottom"
@@ -5668,7 +5671,7 @@ export function App(props: {
                 <aside
                   class="rail"
                   aria-label={message("shell.inspectorPanels")}
-                  style={{
+                  use:productGeometry={{
                     width: `${Math.max(0, paintedRailWidth() - 6)}px`,
                     "margin-left": `${Math.min(0, paintedRailWidth() - 6)}px`,
                     "--panel-content-width": `${renderedRailWidth() || railWidth()}px`,
