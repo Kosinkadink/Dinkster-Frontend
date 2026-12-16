@@ -16,6 +16,7 @@ import {
   retainedPageRead,
   sharedPageRead,
   subscribeStoreKey,
+  versionedPageRead,
   type PageRead,
   type PageReadKey,
   type StoreEntrySnapshot,
@@ -341,10 +342,18 @@ export function parseStoreDomain(key: string): StoreDomain | undefined {
   }
 }
 
+interface DataChangeOptions {
+  readonly clearVersion?: boolean;
+  readonly notify?: boolean;
+  readonly dropValues?: boolean;
+  /** Omit to retire the whole kind; otherwise retire only this answer. */
+  readonly params?: readonly unknown[];
+}
+
 export function invalidateStoreDomains(
   target: StoreTarget | string,
   domains: ReadonlySet<StoreDomain> | readonly StoreDomain[],
-  options?: { readonly clearVersion?: boolean; readonly notify?: boolean },
+  options?: DataChangeOptions,
 ): void {
   const domainSet = domains instanceof Set ? domains : new Set(domains);
   if (options?.notify !== false) {
@@ -354,7 +363,8 @@ export function invalidateStoreDomains(
     dataStoreOwner(target),
     (key) => {
       const domain = parseStoreDomain(key);
-      return domain !== undefined && domainSet.has(domain);
+      return domain !== undefined && domainSet.has(domain) &&
+        (options?.params === undefined || key === storeKey(domain, ...options.params));
     },
     options,
   );
@@ -510,6 +520,8 @@ export function dataRead<T>(
     /** Concurrent readers share one request; `complete` says whether an answer may be kept. */
     readonly shared?: true | ((value: T) => boolean);
     readonly cacheable?: (value: T) => boolean;
+    /** Keep versioned authority and discard completions retired while in flight. */
+    readonly versioned?: true;
     /** False when a failed refresh must not supply an answer on the next open. */
     readonly retainOnFailure?: false;
     /** False when the caller reloads itself with `watchData` because more than the read must rerun. */
@@ -519,7 +531,9 @@ export function dataRead<T>(
   const owner = dataStoreOwner(target);
   const key = storeKey(domain, ...params);
   const held =
-    options?.shared !== undefined
+    options?.versioned === true
+      ? versionedPageRead<T>(owner, key, async () => ({ kind: "fresh", value: await read() }), options.cacheable ?? (() => true))
+      : options?.shared !== undefined
       ? sharedPageRead(
           owner,
           key,
@@ -546,19 +560,19 @@ export function dataChanged(
 export function dataChanged(
   target: StoreTarget | string,
   domains: readonly StoreDomain[],
-  options: { readonly notify: false },
+  options: DataChangeOptions,
 ): void;
 export function dataChanged(
   target: StoreTarget | string,
   ...changes:
     | readonly StoreDomain[]
-    | [readonly StoreDomain[], { readonly notify: false }]
+    | [readonly StoreDomain[], DataChangeOptions]
 ): void {
   if (typeof changes[0] === "object") {
     invalidateStoreDomains(
       target,
       changes[0],
-      changes[1] as { readonly notify: false },
+      changes[1] as DataChangeOptions,
     );
   } else {
     invalidateStoreDomains(target, changes as readonly StoreDomain[]);
