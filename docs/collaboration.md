@@ -14,6 +14,12 @@ sees and makes the same edits live. The sharer's undo/redo history follows
 the tab when the shared session adopts the same document, and the tab's
 revision remains monotonic across that session handoff.
 
+A shared workflow's name is the session title. Renaming the tab renames the
+session, and every participant's tab follows the new title. A participant the
+server lets view but not edit gets each local edit refused with a message, and
+the session stays live; when edit right is withdrawn while an edit is on its
+way, that edit is dropped the same way.
+
 Share, Join, and reload rejoin keep the existing local tab available until
 the session snapshot and its ordered catch-up operations are ready. A failed,
 closed, or stale attempt closes only its unadopted transport, preserves the

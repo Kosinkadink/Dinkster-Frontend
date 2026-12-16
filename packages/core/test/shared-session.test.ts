@@ -186,6 +186,8 @@ class FakeConnection implements CollabConnection {
   protocolBroken = false
   /** Answer 422 with this message for an op it returns one for; nothing is stored. */
   refuse: ((op: CollabClientOp) => string | undefined) | undefined
+  /** Answer 403 session-role: this participant may view but not edit. */
+  viewOnly = false
   /** Answer 410 resync-required for fetchOps with after < this value. */
   retentionFloor: number | undefined
 
@@ -244,6 +246,10 @@ class FakeConnection implements CollabConnection {
       return { kind: 'snapshot-required' }
     }
     if (op.baseRevision !== this.revision) return { kind: 'stale-base', revision: this.revision }
+    if (this.viewOnly) {
+      return { kind: 'forbidden', diagnostic: { version: 1, type: 'collab.denial', code: 'session-role', status: 403,
+        message: 'session-role', sessionId: this.sessionId, actorId: op.actorId, opId: op.opId } }
+    }
     const refusal = this.refuse?.(op)
     if (refusal !== undefined) return { kind: 'refused', code: 'value-outside-limits', message: refusal }
     const server: CollabServerOp = {
@@ -1542,6 +1548,27 @@ describe('shared DocumentSession', () => {
     await session.settle()
     expect(session.doc.graphs.g0!.nodes.n1!.values.prompt).toBe('Xhello!')
     expect(session.revision).toBe(2)
+  })
+
+  it('refuses edits locally once edit right is withdrawn, and the session stays live', async () => {
+    const { conn, session, conflicts, errors } = await makeShared('actorA')
+    conn.viewOnly = true
+    expect(session.dispatch(setTitle('n1', 'refused')).ok).toBe(true)
+    await until(() => conflicts.length === 1, 'server refusal')
+    expect(session.status.get()).toBe('live')
+    expect(session.canEdit.get()).toBe(false)
+    expect((session.doc.graphs.g0!.nodes.n1 as { title?: string }).title).toBeUndefined()
+    const posted = conn.postedOps.length
+    const local = session.dispatch(setTitle('n2', 'refused locally'))
+    expect(local.ok).toBe(false)
+    expect(local.ok ? [] : local.diagnostics.map((d) => d.code)).toEqual(['session.viewOnly'])
+    expect(conn.postedOps).toHaveLength(posted)
+    conn.viewOnly = false
+    conn.emit({ kind: 'session-permissions', canEdit: true })
+    expect(session.dispatch(setTitle('n2', 'kept')).ok).toBe(true)
+    await session.settle()
+    expect((session.doc.graphs.g0!.nodes.n2 as { title?: string }).title).toBe('kept')
+    expect(errors).toEqual([])
   })
 
   it('drops an intention the server refuses, keeps the ones queued after it, and stays live', async () => {

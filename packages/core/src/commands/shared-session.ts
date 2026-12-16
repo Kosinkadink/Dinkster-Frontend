@@ -78,6 +78,7 @@ import { diag, type Diagnostic } from '../diagnostics.js'
 import {
   COLLAB_PROTOCOL_VERSION,
   isValidCollabRevision,
+  isValidCollabTitle,
   validateCollabDescriptor,
   validateCollabServerOp,
   type CollabConnection,
@@ -158,6 +159,11 @@ export interface SharedSessionOptions {
   readonly onListenerError?: ListenerErrorSink
   readonly onConflict?: (conflict: SessionConflict) => void
   readonly onError?: (message: string) => void
+  /**
+   * The descriptor the session was joined from. Its title and edit
+   * permission hold until the socket announces newer ones.
+   */
+  readonly descriptor?: Pick<CollabSessionDescriptor, 'title' | 'canEdit'>
   readonly schemaResolverFor?: (doc: WorkflowDocument) => SchemaResolver
   readonly boundaryPositionsFor?: BoundaryPositionResolver
   readonly nodeHeightFor?: NodeHeightResolver
@@ -253,6 +259,14 @@ class SharedDocumentSession implements DocumentSession {
     return this.actorId
   }
   readonly status: ReadonlySignal<SharedSessionStatus>
+  /** The session's shared title; undefined until someone names it. */
+  readonly title: ReadonlySignal<string | undefined>
+  /**
+   * Whether this participant may change the document. The server refuses
+   * every operation from a participant without edit right, so local edits
+   * are refused while this is false instead of failing the session.
+   */
+  readonly canEdit: ReadonlySignal<boolean>
 
   private readonly commands: ReadonlyMap<string, CommandDefinition>
   private readonly connection: CollabConnection
@@ -281,6 +295,8 @@ class SharedDocumentSession implements DocumentSession {
 
   private readonly docSignal: Signal<WorkflowDocument>
   private readonly statusSignal: Signal<SharedSessionStatus>
+  private readonly titleSignal: Signal<string | undefined>
+  private readonly canEditSignal: Signal<boolean>
   private readonly opListeners = new Set<(op: SessionOp) => void>()
   private readonly presenceListeners = new Set<(actorId: string, payload?: Json) => void>()
   /**
@@ -367,6 +383,10 @@ class SharedDocumentSession implements DocumentSession {
     this.docSignal = createSignal<WorkflowDocument>(this.store.doc)
     this.statusSignal = createSignal<SharedSessionStatus>('live')
     this.status = this.statusSignal
+    this.titleSignal = createSignal<string | undefined>(options?.descriptor?.title)
+    this.title = this.titleSignal
+    this.canEditSignal = createSignal(options?.descriptor?.canEdit ?? true)
+    this.canEdit = this.canEditSignal
     this.unsubscribe = connection.onEvent((event) => this.handleEvent(event))
     const status = this.statusSignal.get()
     if (status === 'closed' || status === 'error') {
@@ -522,7 +542,7 @@ class SharedDocumentSession implements DocumentSession {
     const diagnostic = this.submissionDenial ?? this.connection.denial
     if (diagnostic === undefined) return
     this.submissionDenial = diagnostic
-    this.fail(JSON.stringify(diagnostic))
+    this.fail(diagnostic.message)
     throw Object.assign(new Error(JSON.stringify(diagnostic)), { diagnostic })
   }
 
@@ -581,6 +601,12 @@ class SharedDocumentSession implements DocumentSession {
       return {
         ok: false,
         diagnostics: [diag('error', 'command', 'session.unavailable', `session is ${status}`)],
+      }
+    }
+    if (!this.canEditSignal.get()) {
+      return {
+        ok: false,
+        diagnostics: [diag('error', 'command', 'session.viewOnly', 'You can view this shared workflow but not change it')],
       }
     }
     const owned = ownJson({ ...invocation, actor: this.actorId } as unknown as Json, { undefinedProps: 'reject' })
@@ -811,7 +837,7 @@ class SharedDocumentSession implements DocumentSession {
 
   private replayHistory(from: HistoryRecord[], to: HistoryRecord[], during: 'undo' | 'redo'): boolean {
     const record = from.at(-1)
-    if (!record) return false
+    if (!record || !this.canEditSignal.get()) return false
     const patch = during === 'undo' ? record.inverse : record.forward
     // CO3: clamp cursor rewinds exactly like DocumentStore history replay -
     // undoing an add removes the node but never rewinds nextOrdinal/seq or
@@ -1009,9 +1035,16 @@ class SharedDocumentSession implements DocumentSession {
           continue
         }
       }
+      if (outcome.kind === 'forbidden' && outcome.diagnostic.code === 'session-role') {
+        // Edit right was withdrawn from this participant, not its credential:
+        // the server stored none of the intention, and the session stays live.
+        this.canEditSignal.set(false)
+        if (this.pending[0] === head) this.dropRefused(head, outcome.diagnostic.code, outcome.diagnostic.message)
+        continue
+      }
       if ('diagnostic' in outcome) {
         this.submissionDenial = outcome.diagnostic
-        this.fail(JSON.stringify(outcome.diagnostic))
+        this.fail(outcome.diagnostic.message)
         break
       }
       // Transport error: idempotent retry with the SAME opId.
@@ -1059,6 +1092,8 @@ class SharedDocumentSession implements DocumentSession {
           break
         }
         this.connected = true
+        if (event.descriptor.title !== undefined) this.titleSignal.set(event.descriptor.title)
+        this.canEditSignal.set(event.descriptor.canEdit ?? true)
         this.snapshotPolicy.observeSnapshot(event.descriptor.snapshotRevision, this.clock())
         // Descriptor revision is the WS replay baseline: everything after it
         // streams gap-free, everything up to it must be fetched. The target
@@ -1074,6 +1109,12 @@ class SharedDocumentSession implements DocumentSession {
         // Reconnection is the transport's job; catch-up happens on 'connected'.
         this.connected = false
         this.cancelSnapshotTimer()
+        break
+      case 'session-title':
+        if (isValidCollabTitle(event.title)) this.titleSignal.set(event.title)
+        break
+      case 'session-permissions':
+        if (typeof event.canEdit === 'boolean') this.canEditSignal.set(event.canEdit)
         break
       case 'session-closed':
         // DELETE removes the backend session before broadcasting this frame;

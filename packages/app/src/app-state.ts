@@ -8775,6 +8775,21 @@ export class AppState {
         )
     )
       return DUPLICATE_WORKFLOW_NAME;
+    const shared = this.collabTabs.get().get(tab.id);
+    if (shared?.session === tab.store) {
+      // A shared workflow's name is the session's title, renamed for every
+      // participant; the session_title frame renames the tabs.
+      try {
+        await this.collabTransport.rename(
+          shared.baseUrl,
+          shared.descriptor.sessionId,
+          title,
+        );
+      } catch (e) {
+        return failureMessage(e, t("collab.renameFailed"));
+      }
+      if (!this.tabs.get().includes(tab)) return;
+    }
     const latest = this.lastEndedExecutionForTab(tab);
     if (latest !== undefined)
       this.clearedTabResults.update((results) =>
@@ -11864,6 +11879,7 @@ export class AppState {
         coreCommandRegistry([], sessionResolver),
         {
           actorId,
+          descriptor,
           schemaResolverFor: (currentDoc) =>
             documentResolver(currentDoc, sessionResolver),
           ...this.geometryResolvers(sessionResolver),
@@ -11987,6 +12003,22 @@ export class AppState {
     );
     if (opts?.activate !== false) this.activeTabId.set(tab.id);
     const presence = new PresenceChannel(session, actorId);
+    // The session title is the shared tab's name: a rename by any
+    // participant renames the tab for everyone.
+    const untitle = session.title.subscribe((shared) => {
+      if (
+        shared === undefined ||
+        this.collabTabs.get().get(tab.id)?.session !== session
+      )
+        return;
+      this.tabs.update((list) =>
+        list.map((candidate) =>
+          candidate.store === session && candidate.title !== shared
+            ? { ...candidate, title: shared }
+            : candidate,
+        ),
+      );
+    });
     // A session that ends REMOTELY (session_closed, terminal error) never
     // passes through dropCollabFor's explicit dispose, which would leave the
     // channel's timers and listener running against a dead membership - so
@@ -11995,6 +12027,7 @@ export class AppState {
     const unwatch = session.status.subscribe((status) => {
       if (status === "closed" || status === "error") {
         unwatch();
+        untitle();
         presence.dispose();
         // A session that settles closed REMOTELY (session_closed) falls
         // back local as in leave (docs/collaboration.md). The membership
@@ -12013,6 +12046,7 @@ export class AppState {
     const status = session.status.get(); // subscribe is not called on subscribe
     if (status === "closed" || status === "error") {
       unwatch();
+      untitle();
       presence.dispose();
     }
     this.collabTabs.update((m) =>

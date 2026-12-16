@@ -1889,13 +1889,30 @@ describe("leave, end, and disposal", () => {
     expect(app.problems.get()).toContainEqual(
       expect.objectContaining({
         code: "collab.session",
-        message: JSON.stringify(diagnostic),
+        message: diagnostic.message,
       }),
     );
     await expect(session.settle()).rejects.toMatchObject({ diagnostic });
     expect(serverSession.log).toHaveLength(0);
     app.leaveCollabSession(tab.id);
     expect(connection.closed).toBe(true);
+  });
+
+  it("renaming a shared workflow renames it for every participant", async () => {
+    const server = new FakeCollabServer();
+    const appA = makeApp(server);
+    const appB = makeApp(server);
+    expect(await appA.shareActiveTab()).toBeUndefined();
+    const tabA = activeTab(appA);
+    const sessionId = appA.collabFor(tabA.id)!.descriptor.sessionId;
+    expect(await appB.joinCollabSession(sessionId)).toBeUndefined();
+    expect(await appA.renameTab(tabA.id, "Renamed together")).toBeUndefined();
+    expect([...server.sessions.values()][0]!.title).toBe("Renamed together");
+    await until(
+      () => activeTab(appB).title === "Renamed together",
+      "rename reaching B",
+    );
+    expect(activeTab(appA).title).toBe("Renamed together");
   });
 
   it("leave keeps the current document as a local tab in place", async () => {

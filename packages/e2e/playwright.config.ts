@@ -90,6 +90,7 @@ const BACKEND_SERIAL_SPECS = [
 const NATIVE_STARTUP_SPECS = [
   "startup-discovery.spec.ts",
   "project-last-workflow.spec.ts",
+  "collab-agent-live.spec.ts",
 ];
 
 export default defineConfig({

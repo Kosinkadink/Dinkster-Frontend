@@ -291,6 +291,7 @@ function mountProductionRace() {
         ? currentDescriptor
         : undefined,
     end: () => pendingEnd,
+    rename: async (_baseUrl, _sessionId, title) => ({ ...currentDescriptor!, title }),
     connect,
   };
   const app = new AppState({ collabTransport: transport });
