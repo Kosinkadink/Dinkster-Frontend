@@ -112,7 +112,7 @@ const basic = (): { nodes: Parameters<typeof docOf>[0]; links: [End, End][] } =>
   ],
 })
 
-const find = (doc: WorkflowDocument, setting: UpstreamSetting) => findUpstreamSetting(doc, resolve, 'g0', 'save', 'images', setting)
+const find = (doc: WorkflowDocument, setting: UpstreamSetting) => findUpstreamSetting(doc, resolve, { graphId: 'g0', instancePath: [] }, 'save', 'images', setting)
 
 describe('settings found upstream', () => {
   it('finds all eight settings through the decode behind the image', () => {

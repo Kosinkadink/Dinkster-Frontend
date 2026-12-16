@@ -1,6 +1,6 @@
 import {
-  enclosingOccurrence, occurrenceWalker, type OccurrenceWalker,
-  analyzeSelectionExecution, asNodeId, asPortId, boundaryItems, canonicalJson, changedWorkflowParts, companionSourcesOf, compile, compilePart, defaultValuesOf,
+  occurrenceWalker, type OccurrenceWalker,
+  analyzeSelectionExecution, asNodeId, asPortId, boundaryItems, canonicalJson, changedWorkflowParts, compile, compilePart, defaultValuesOf,
   documentOfParts, documentResolver, uncounted, workflowPartsWith,
   occurrencesForView, parseOccurrenceKey, schemaForEditorRole, scopeClosure, setLocale, subgraphDefIdOf, t,
   occurrenceKey, semanticHashOf,
@@ -39,8 +39,6 @@ export interface SelectionScopesInput {
   readonly nodeIds: readonly string[]
   readonly locale: string
   readonly heldFacts: boolean
-  readonly graphStack: readonly string[]
-  readonly path: readonly string[] | undefined
   readonly listCountChoices?: CompileInput['listCountChoices']
   readonly execution?: {
     readonly artifact: CompileArtifact
@@ -151,22 +149,19 @@ function workerCompileContext(input: ComparisonCompileInput, read?: (query: View
     return comparison
   }
   let walker: OccurrenceWalker | undefined
-  const inputFacts: NonNullable<CompileInput['inputFacts']> = (graphId, nodeId, path) => {
+  // Each use of a subgraph has its own facts, read in the occurrence compile names.
+  const inputFacts: NonNullable<CompileInput['inputFacts']> = (at, nodeId, path) => {
     if (!input.heldFacts) return undefined
-    if (!document.graphs[graphId]) return undefined
-    // A definition is read in the occurrence the view passes through, or where it is defined.
-    const viewed = input.path === undefined ? undefined
-      : enclosingOccurrence(document, { graphId: input.graphStack.at(-1) ?? document.root, instancePath: input.path }, graphId)
-    const at = viewed?.graphId === graphId ? viewed : { graphId, instancePath: [] }
+    if (!document.graphs[at.graphId]) return undefined
     walker ??= occurrenceWalker(document, base)
     const chosen = videoInputFacts(walker, compileInput.fileFacts, { ...at, nodeId, inputId: path })
     if (chosen && !chosen.pending?.length) return chosen
     const execution = input.execution
-    if (!execution || at !== viewed || execution.connection !== input.connection ||
+    if (!execution || execution.connection !== input.connection ||
       execution.artifact.snapshot.lineage !== document.lineage) return chosen
     const source = walker.sourceOf({ ...at, endpoint: { node: asNodeId(nodeId), tap: asPortId(path) } })
     if (source?.kind !== 'producer') return chosen
-    const comparison = runComparison(execution, source.graphId ?? graphId, source.node)
+    const comparison = runComparison(execution, source.graphId ?? at.graphId, source.node)
     if (comparison === undefined) return chosen
     const ids = occurrencesForView({ instancePath: source.instancePath ?? at.instancePath, runtimeIds: new Set(execution.runtimeIds),
       toSource: execution.artifact.provenance.toSource }).own.get(asNodeId(source.node)) ?? []

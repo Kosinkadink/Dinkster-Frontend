@@ -1,7 +1,7 @@
 import {
-  activeLocale, asNodeId, changedWorkflowParts, companionSourcesOf, defaultNumberProblems, effectiveOccurrenceTopology, graphWiresOf, uncounted, wireTouchedNodes, documentNodeResolver, documentResolver, isSaveTarget, occurrenceDynamicView, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
+  activeLocale, asNodeId, changedWorkflowParts, defaultNumberProblems, occurrenceWalker, effectiveOccurrenceTopology, graphWiresOf, uncounted, wireTouchedNodes, documentNodeResolver, documentResolver, isSaveTarget, occurrenceDynamicView, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
   storedSaveTargetFixes, subgraphDefIdOf,
-  type ActionViewHost, type CompanionPreparedGraphs, type CompanionSourceMap, type Diagnostic, type NodeSchema, type SchemaResolver, type StepPlace, type StoredProblemFix,
+  type ActionViewHost, type CompanionSourceMap, type Diagnostic, type NodeSchema, type SchemaResolver, type StepPlace, type StoredProblemFix,
   type GraphWires, type NodeData, type StoredSaveTargetFix, type WorkflowDocument,
 } from '@dinkster/core'
 
@@ -185,11 +185,10 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
     get companions() {
       if (companions !== undefined) return companions
       companions = new Map()
-      const prepared: CompanionPreparedGraphs = new WeakMap()
+      const walker = occurrenceWalker(document, resolve)
       if (!numbersOnly) for (const place of places()) {
         const occurrence = JSON.stringify([place.graphId, place.instancePath ?? []])
-        if (!companions.has(occurrence)) companions.set(occurrence, companionSourcesOf(document.graphs[place.graphId]!,
-          undefined, undefined, resolve, { document, instancePath: place.instancePath ?? [], prepared }))
+        if (!companions.has(occurrence)) companions.set(occurrence, walker.sourcesOf({ graphId: place.graphId, instancePath: place.instancePath ?? [] }))
       }
       return companions
     },

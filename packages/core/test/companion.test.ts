@@ -6,7 +6,7 @@
  * no diagnostics - malformed chains just yield no companion.
  */
 import { describe, expect, it } from 'vitest'
-import { companionSourcesOf, occurrenceWalker } from '../src/companion.js'
+import { occurrenceWalker, type OccurrenceTapValue } from '../src/companion.js'
 import type { GraphDef, Json, WorkflowDocument } from '../src/format/document.js'
 import { boundarySample, resolveBoundarySample } from './fixtures/boundary-sample.js'
 import type { NodeSchema } from '../src/schema/model.js'
@@ -41,8 +41,12 @@ function graph(partial: Omit<Partial<GraphDef>, 'id'> & { id: string }): GraphDe
   }
 }
 
-const sourceOf = (def: GraphDef, nodeId: string, portId: string) =>
-  companionSourcesOf(def).get(nodeId)?.get(portId)
+// One graph as the whole workflow, read at its only occurrence.
+const sourcesOf = (def: GraphDef, resolve: (type: string) => NodeSchema | undefined = () => undefined, tapValue?: OccurrenceTapValue) =>
+  occurrenceWalker({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'companion', root: def.id, graphs: { [def.id]: def },
+    view: { graphs: {} } } as unknown as WorkflowDocument, resolve).sourcesOf({ graphId: def.id, instancePath: [] }, tapValue)
+const sourceOf = (def: GraphDef, nodeId: string, portId: string) => sourcesOf(def).get(nodeId)?.get(portId)
+const producer = (node: string, output: string) => ({ kind: 'producer', node, output, graphId: 'g0', instancePath: [] })
 
 const primitiveSchema = (typeName = 'INT'): NodeSchema => ({
   type: 'Primitive',
@@ -61,7 +65,7 @@ const primitiveSchema = (typeName = 'INT'): NodeSchema => ({
   ],
 })
 
-describe('companionSourcesOf', () => {
+describe('occurrenceWalker in one graph', () => {
   it("resolves a direct link from a primitive to the primitive's stored value", () => {
     const def = graph({
       id: 'g0',
@@ -69,7 +73,7 @@ describe('companionSourcesOf', () => {
       links: { l1: link('l1', port('p', 'result'), port('n1', 'steps')) },
     })
     const schema = primitiveSchema()
-    expect(companionSourcesOf(def, undefined, undefined, (type) => type === 'Primitive' ? schema : undefined).get('n1')?.get('steps'))
+    expect(sourcesOf(def, (type) => type === 'Primitive' ? schema : undefined).get('n1')?.get('steps'))
       .toEqual({ kind: 'literal', value: 7 })
   })
 
@@ -79,12 +83,12 @@ describe('companionSourcesOf', () => {
       nodes: { source: node('source'), sink: node('sink') },
       links: { l1: link('l1', tap('source', 'value'), port('sink', 'in')) },
     })
-    expect(companionSourcesOf(def).get('sink')?.get('in')).toBeUndefined()
-    expect(companionSourcesOf(def, undefined, (nodeId, inputId) =>
+    expect(sourcesOf(def).get('sink')?.get('in')).toBeUndefined()
+    expect(sourcesOf(def, undefined, (_place, nodeId, inputId) =>
       nodeId === 'source' && inputId === 'value' ? fallback : undefined,
     ).get('sink')?.get('in')).toEqual({ kind: 'literal', value: fallback })
     ;(def.nodes['source']!.values as Record<string, Json>)['value'] = stored
-    expect(companionSourcesOf(def, undefined, () => fallback).get('sink')?.get('in'))
+    expect(sourcesOf(def, undefined, () => fallback).get('sink')?.get('in'))
       .toEqual({ kind: 'literal', value: stored })
   })
 
@@ -106,9 +110,9 @@ describe('companionSourcesOf', () => {
       links: { l1: link('l1', tap('opt', 'mode.amount'), port('sink', 'value')) },
     })
     const resolve = (type: string) => (type === 'Options' ? schema : undefined)
-    expect(companionSourcesOf(def, undefined, undefined, resolve).get('sink')?.get('value')).toEqual({ kind: 'literal', value: 0.65 })
+    expect(sourcesOf(def, resolve).get('sink')?.get('value')).toEqual({ kind: 'literal', value: 0.65 })
     ;(def.nodes['opt'] as { dynamic: object }).dynamic = { mode: { selected: 'none' } }
-    expect(companionSourcesOf(def, undefined, undefined, resolve).get('sink')?.get('value')).toBeUndefined()
+    expect(sourcesOf(def, resolve).get('sink')?.get('value')).toBeUndefined()
   })
 
   it('resolves a node-output link to a runtime producer', () => {
@@ -117,7 +121,7 @@ describe('companionSourcesOf', () => {
       nodes: { producer: node('producer'), consumer: node('consumer') },
       links: { l1: link('l1', port('producer', 'out'), port('consumer', 'in')) },
     })
-    expect(sourceOf(def, 'consumer', 'in')).toEqual({ kind: 'producer', node: 'producer', output: 'out' })
+    expect(sourceOf(def, 'consumer', 'in')).toEqual(producer('producer', 'out'))
   })
 
   it.each([
@@ -135,12 +139,7 @@ describe('companionSourcesOf', () => {
       links: { l1: link('l1', port('primitive', 'result'), port('consumer', 'in')) },
     })
     const schema = primitiveSchema(typeName)
-    const resolved = companionSourcesOf(
-      def,
-      undefined,
-      undefined,
-      (nodeType) => nodeType === 'Primitive' ? schema : undefined,
-    ).get('consumer')?.get('in')
+    const resolved = sourcesOf(def, (nodeType) => nodeType === 'Primitive' ? schema : undefined).get('consumer')?.get('in')
     expect(resolved).toEqual({ kind: 'literal', value })
     expect(typeof (resolved as { value: unknown }).value).toBe(typeof value)
   })
@@ -171,7 +170,7 @@ describe('companionSourcesOf', () => {
       },
     })
     const schema = primitiveSchema()
-    expect(companionSourcesOf(def, undefined, undefined, () => schema).get('consumer')?.get('in'))
+    expect(sourcesOf(def, () => schema).get('consumer')?.get('in'))
       .toEqual({ kind: 'literal', value: 12 })
   })
 
@@ -189,8 +188,8 @@ describe('companionSourcesOf', () => {
       },
     })
     const schema = primitiveSchema()
-    expect(companionSourcesOf(def, undefined, undefined, (type) => type === 'Primitive' ? schema : undefined).get('consumer')?.get('in'))
-      .toEqual({ kind: 'producer', node: 'producer', output: 'out' })
+    expect(sourcesOf(def, (type) => type === 'Primitive' ? schema : undefined).get('consumer')?.get('in'))
+      .toEqual(producer('producer', 'out'))
   })
 
   it('abstains when declared identity outputs form a graph cycle', () => {
@@ -204,7 +203,7 @@ describe('companionSourcesOf', () => {
       },
     })
     const schema = primitiveSchema()
-    expect(companionSourcesOf(def, undefined, undefined, () => schema).get('consumer')?.get('in'))
+    expect(sourcesOf(def, () => schema).get('consumer')?.get('in'))
       .toBeUndefined()
   })
 
@@ -221,8 +220,8 @@ describe('companionSourcesOf', () => {
         } as GraphDef['nets'][string],
       },
     })
-    expect(sourceOf(def, 'a', 'in')).toEqual({ kind: 'producer', node: 'producer', output: 'out' })
-    expect(sourceOf(def, 'b', 'in')).toEqual({ kind: 'producer', node: 'producer', output: 'out' })
+    expect(sourceOf(def, 'a', 'in')).toEqual(producer('producer', 'out'))
+    expect(sourceOf(def, 'b', 'in')).toEqual(producer('producer', 'out'))
   })
 
 })

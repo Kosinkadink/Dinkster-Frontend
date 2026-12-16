@@ -32,15 +32,13 @@ import {
   type AppLayoutPreviewItem,
   type AppLayoutQueueItem,
   type AppLayoutTextItem,
-  companionSourcesOf,
-  effectiveWidgetDefault,
+  occurrenceWalker,
   exposedKey,
   exposedPreviewKey,
   formatReadOnlyValue,
   formatReadOnlyWidgetValue,
   hasPreviewSurface,
   uuidv4,
-  inputsOf,
   isCanonicalUnsafeInteger,
   isAssetWidgetInput,
   isComboWidgetInput,
@@ -66,7 +64,7 @@ import {
   type ParamRow,
   type PreviewRow,
 } from './app-view-rows.js'
-import { isReadOnlyTab, type AppState, type Tab } from './app-state.js'
+import { firstOccurrencePaths, isReadOnlyTab, type AppState, type Tab } from './app-state.js'
 import type { EditorHostContext } from './editors.js'
 import { useSignal } from './solid-adapter.js'
 import { isTextTarget } from './settings.js'
@@ -693,7 +691,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         mappings.set(row.entry.graphId, mapping)
       }
       const runtimeIds = mapping?.all(row.entry.nodeId) ?? []
-      const def = tab.store.doc.graphs[row.entry.graphId]!
       const resolveSchema = registry()?.resolve
       const surface = deriveNodePreviewSurface({
         nodeId: row.entry.nodeId,
@@ -707,14 +704,9 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         frozen: isReadOnlyTab(tab),
         exactProducer,
         ...(retained === undefined ? {} : { retainedRuntimeIds: retained.retainedRuntimeIds }),
-        companionSources: companionSourcesOf(def, undefined, (nodeId, inputId) => {
-          const node = def.nodes[nodeId]
-          const schema = node === undefined ? undefined : resolveSchema?.(node.type)
-          const input = schema === undefined
-            ? undefined
-            : inputsOf(schema).find((candidate) => candidate.id === inputId)
-          return input?.widget === undefined ? undefined : effectiveWidgetDefault(input.widget)
-        }, resolveSchema),
+        // The app shows one preview per node, read in the node's first use like its exposed fields.
+        companionSources: resolveSchema === undefined ? new Map() : occurrenceWalker(tab.store.doc, resolveSchema).sourcesOf({
+          graphId: row.entry.graphId, instancePath: firstOccurrencePaths(tab.store.doc).get(row.entry.graphId) ?? [] }),
         values,
         selectedAsset: row.selectedAsset,
         loader: previewLoader,

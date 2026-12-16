@@ -89,7 +89,7 @@ import { PresenceChannel } from "./collab-presence.js"
 import { connectSharedWorkerSession, type SharedWorkerPortFactory } from "./shared-worker-connection.js"
 import { SharedWorkerTabConnection, type WorkspaceWorkerPortFactory } from "./workspace-worker-connection.js"
 import type { WorkspaceSavedWorkflow, WorkspaceTabMutation, WorkspaceTabRecord, WorkspaceTabSnapshot } from "./workspace-worker-authority.js"
-import { boundaryItems, occurrenceWalker } from "@dinkster/core"
+import { boundaryItems, occurrenceWalker, type OccurrencePlace } from "@dinkster/core"
 import Library from "lucide-solid/icons/library"
 import { workspaceRecord, workspaceString, decodeWorkspaceRegistration, decodeWorkspaceExecutionEvent, isMachineRefusal, randomWorkspaceId, sharedBackendClientId, REGION_DEFINITIONS, REGION_VIEWS, regionContract, regionValues, LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename, type RegionKind, type WorkspaceEventChannel, type WorkspaceExecutionMessage, type WorkspaceRegistration } from "./app-state-workspace-events.js"
 import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, LEGACY_BOOLEAN_TOKENS, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, sameProblemIdentity, dedupedReportDiagnostics, currentGraphId, pushGraph, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type ComparisonCompileEntry, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
@@ -16448,15 +16448,15 @@ export class AppState {
     return true;
   }
 
-  /** Held media facts; reading never starts a request or decodes a picture. */
+  /** Held media facts for one use of a node; reading never starts a request or decodes a picture. */
   inputFactsForTab(
     tab: Tab,
-    graphId: string,
+    at: OccurrencePlace,
     nodeId: string,
     path: string,
     display = false,
   ): ReturnType<NonNullable<ElaborateOptions["inputFacts"]>> {
-    const graph = tab.store.doc.graphs[graphId];
+    const graph = tab.store.doc.graphs[at.graphId];
     const resolve = (
       this.registryForTab(tab) ??
       (display ? this.keptRegistryForTab(tab) : undefined)
@@ -16466,15 +16466,15 @@ export class AppState {
     const chosen = videoInputFacts(
       occurrenceWalker(tab.store.doc, resolve),
       display ? backend.fileFacts.displayRead : backend.fileFacts.read,
-      { graphId, instancePath: [], nodeId, inputId: path },
+      { ...at, nodeId, inputId: path },
     );
-    return this.recordedInputFactsForTab(tab, graphId, nodeId, path, chosen);
+    return this.recordedInputFactsForTab(tab, at, nodeId, path, chosen);
   }
 
   /** Supplement captured graph facts only with matching completed-run output. */
   recordedInputFactsForTab(
     tab: Tab,
-    graphId: string,
+    at: OccurrencePlace,
     nodeId: string,
     path: string,
     chosen: ReturnType<NonNullable<ElaborateOptions["inputFacts"]>>,
@@ -16487,7 +16487,7 @@ export class AppState {
     const source = editorInputSource(
       this,
       tab,
-      { graphId, instancePath: [], nodeId, inputId: path },
+      { ...at, nodeId, inputId: path },
       undefined,
       () => {
         const registry = this.registryForTab(tab);
@@ -16623,8 +16623,8 @@ export class AppState {
         ? {
             lookupAnswers: lookupAnswersOf(backend.lookups),
             fileFacts: backend.fileFacts.read,
-            inputFacts: (graphId: string, nodeId: string, path: string) =>
-              this.inputFactsForTab(tab, graphId, nodeId, path),
+            inputFacts: (at: OccurrencePlace, nodeId: string, path: string) =>
+              this.inputFactsForTab(tab, at, nodeId, path),
           }
         : {}),
     };
@@ -17149,8 +17149,6 @@ export class AppState {
           projection.locale,
           backend.lookupGeneration.get(),
           backend.fileFacts.generation.get(),
-          projection.path,
-          projection.graphStack,
           tab.execution,
           held.generation,
         ]),
@@ -17296,8 +17294,6 @@ export class AppState {
         ? {}
         : { listCountChoices: input.listCountChoices }),
       heldFacts: tab.execution === undefined,
-      graphStack: tab.graphStack.get(),
-      path: viewInstancePath(tab),
       ...(ran === undefined ? {} : { execution: ran }),
     };
   }
@@ -17448,8 +17444,6 @@ export class AppState {
         input.connection,
         input.schemaHash,
         input.graphFeatures,
-        input.path,
-        input.graphStack,
         tab.execution,
       ]),
       cached.read,

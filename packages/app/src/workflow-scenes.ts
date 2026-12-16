@@ -1,6 +1,6 @@
 import { buildSceneKept, defaultTokens, structuralEqual, type BuildSceneInput, type OutputTextMap, type Scene, type SceneKeep, type WidgetMeasure } from '@dinkster/canvas'
 import {
-  occurrenceWalker, type OccurrenceWalker,
+  occurrenceWalker, type OccurrencePlace, type OccurrenceWalker,
   asNodeId, changedAroundUses, changedWorkflowParts, documentResolver, occurrenceDynamicView, occurrenceTypeSolver, setLocale, type OccurrenceSolveKeep, subgraphDefIdOf,
   uncounted, type NodeSchema, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
@@ -58,6 +58,7 @@ export interface WorkflowGraphKeep {
 
 interface KeptInputFact {
   readonly graphId: string
+  readonly instancePath: readonly string[]
   readonly nodeId: string
   readonly field: string
   readonly answer: ReturnType<NonNullable<BuildSceneInput['inputFacts']>>
@@ -189,9 +190,12 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
   let nextFacts = keeping === undefined ? undefined : new Map<string, KeptInputFact>(standingFacts)
   const inputFacts = new Map<string, ReturnType<NonNullable<BuildSceneInput['inputFacts']>>>()
   let walker: OccurrenceWalker | undefined
-  const computeInputFacts = (graphId: string, nodeId: string, field: string, remember: boolean): ReturnType<NonNullable<BuildSceneInput['inputFacts']>> => {
-    const key = JSON.stringify([graphId, nodeId, field])
-    const graph = input.document.graphs[graphId]
+  // Facts are kept for each use of a node: two uses of a subgraph can be fed different files.
+  const factKey = (place: OccurrencePlace, nodeId: string, field: string): string =>
+    JSON.stringify([place.graphId, place.instancePath, nodeId, field])
+  const computeInputFacts = (place: OccurrencePlace, nodeId: string, field: string, remember: boolean): ReturnType<NonNullable<BuildSceneInput['inputFacts']>> => {
+    const key = factKey(place, nodeId, field)
+    const graph = input.document.graphs[place.graphId]
     const recording = reads
     reads = undefined
     const files = new Map<string, unknown>()
@@ -201,51 +205,51 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
       return found
     }
     const chosen = remember && factCache.has(key) ? factCache.get(key)
-      : graph && videoInputFacts(walker ??= occurrenceWalker(input.document, base), trackedFileFacts, { graphId, instancePath: [], nodeId, inputId: field })
+      : graph && videoInputFacts(walker ??= occurrenceWalker(input.document, base), trackedFileFacts, { ...place, nodeId, inputId: field })
     if (remember) factCache.set(key, chosen)
     const askedHost = Boolean(input.recordedInputFacts && !(chosen && !chosen.pending?.length))
     const answer = !askedHost ? chosen
-      : ask('input', [graphId, nodeId, field, chosen]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>>
+      : ask('input', [place, nodeId, field, chosen]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>>
     reads = recording
-    if (remember) nextFacts?.set(key, { graphId, nodeId, field, answer, files, askedHost })
+    if (remember) nextFacts?.set(key, { graphId: place.graphId, instancePath: place.instancePath, nodeId, field, answer, files, askedHost })
     return answer
   }
-  const inputFactsStand = (graphId: string, nodeId: string, field: string, priorAnswer: unknown): boolean => {
-    const entry = standingFacts?.get(JSON.stringify([graphId, nodeId, field]))
+  const inputFactsStand = (place: OccurrencePlace, nodeId: string, field: string, priorAnswer: unknown): boolean => {
+    const entry = standingFacts?.get(factKey(place, nodeId, field))
     if (entry === undefined || (entry.answer !== priorAnswer && !structuralEqual(entry.answer, priorAnswer))) return false
     if (comparing) {
-      const fresh = uncounted(() => computeInputFacts(graphId, nodeId, field, false))
+      const fresh = uncounted(() => computeInputFacts(place, nodeId, field, false))
       if (!structuralEqual(fresh, entry.answer)) {
-        throw new Error(`Kept input facts for ${graphId}/${nodeId}.${field} differ from fresh facts`)
+        throw new Error(`Kept input facts for ${factKey(place, nodeId, field)} differ from fresh facts`)
       }
     }
     return true
   }
   // Worked out here from the files the host knows, so a kept picture checks the facts themselves and not the questions behind them.
-  const inputFactsOf: NonNullable<BuildSceneInput['inputFacts']> = (graphId, nodeId, field) => {
-    const key = JSON.stringify([graphId, nodeId, field])
+  const inputFactsOf: NonNullable<BuildSceneInput['inputFacts']> = (place, nodeId, field) => {
+    const key = factKey(place, nodeId, field)
     if (!inputFacts.has(key)) {
       const entry = standingFacts?.get(key)
       if (entry !== undefined) {
         if (comparing) {
-          const fresh = uncounted(() => computeInputFacts(graphId, nodeId, field, false))
+          const fresh = uncounted(() => computeInputFacts(place, nodeId, field, false))
           if (!structuralEqual(fresh, entry.answer)) {
-            throw new Error(`Kept input facts for ${graphId}/${nodeId}.${field} differ from fresh facts`)
+            throw new Error(`Kept input facts for ${key} differ from fresh facts`)
           }
         }
         inputFacts.set(key, entry.answer)
       } else {
-        inputFacts.set(key, computeInputFacts(graphId, nodeId, field, true))
+        inputFacts.set(key, computeInputFacts(place, nodeId, field, true))
       }
     }
     const answer = inputFacts.get(key)
-    reads?.push({ method: INPUT_FACTS, args: [graphId, nodeId, field], answer })
+    reads?.push({ method: INPUT_FACTS, args: [place, nodeId, field], answer })
     return answer
   }
   const answersSame = (asked: HostRead): boolean => {
     if (asked.method === INPUT_FACTS) {
-      const [gId, nId, field] = asked.args as [string, string, string]
-      return inputFactsStand(gId, nId, field, asked.answer) || structuralEqual(inputFactsOf(gId, nId, field), asked.answer)
+      const [place, nId, field] = asked.args as [OccurrencePlace, string, string]
+      return inputFactsStand(place, nId, field, asked.answer) || structuralEqual(inputFactsOf(place, nId, field), asked.answer)
     }
     const answer = ask(asked.method, asked.args)
     return keeping?.answered?.(JSON.stringify([asked.method, asked.args])) === false || structuralEqual(answer, asked.answer)

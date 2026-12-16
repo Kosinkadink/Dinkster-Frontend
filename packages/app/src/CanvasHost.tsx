@@ -65,7 +65,7 @@ import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from "./minimap
 import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCornerMenu } from "./CanvasChrome.js"
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from "./NodePalette.js"
 import { replacementSearchRequirements, replacementSelectionInvocation, replacementSlotMappings } from "./replacement-selection.js"
-import { fileRowLiteralType, occurrenceWalker } from "@dinkster/core"
+import { fileRowLiteralType, occurrenceWalker, type OccurrencePlace } from "@dinkster/core"
 import { NodeCatalogRecovery } from "./NodeCatalogRecovery.js"
 import { ProductCascadingMenu } from "@dinkster/ui"
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, selectionSurfaces, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from "./menu-target.js"
@@ -9297,7 +9297,7 @@ export function CanvasHost(props: {
           return props.app.recordedInputFactsForTab(
             tab,
             ...(args as [
-              string,
+              OccurrencePlace,
               string,
               string,
               ReturnType<AppState["inputFactsForTab"]>,
@@ -9375,17 +9375,11 @@ export function CanvasHost(props: {
               ? {}
               : {
                   inputFacts: (
-                    graphId: string,
+                    at: OccurrencePlace,
                     nodeId: string,
                     inputId: string,
                   ) =>
-                    props.app.inputFactsForTab(
-                      tab,
-                      graphId,
-                      nodeId,
-                      inputId,
-                      true,
-                    ),
+                    props.app.inputFactsForTab(tab, at, nodeId, inputId, true),
                 }),
             graphId,
             resolve,
@@ -10657,7 +10651,7 @@ export function CanvasHost(props: {
               (incoming?.has("pick.count") ? undefined : 1);
             const size = props.app.inputFactsForTab(
               tab,
-              scene.graphId,
+              { graphId: scene.graphId, instancePath },
               node.id,
               "batch",
               true,
@@ -16941,7 +16935,7 @@ export function CanvasHost(props: {
                       inputFacts: (path) =>
                         props.app.inputFactsForTab(
                           at.tab,
-                          at.target.graphId,
+                          at.target,
                           at.target.nodeId,
                           path,
                           true,

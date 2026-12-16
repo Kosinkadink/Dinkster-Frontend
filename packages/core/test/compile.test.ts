@@ -23,7 +23,7 @@ import { DINKSTER_GRAPH_FEATURE_ABSENT_INPUT, DINKSTER_GRAPH_FEATURE_DECIMAL_INT
 import { coreVirtualNodeKind } from '../src/virtual-node.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
-import { companionSourcesOf } from '../src/companion.js'
+import { occurrenceWalker } from '../src/companion.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(root, rel), 'utf8'))
@@ -1530,8 +1530,8 @@ describe('small flow nodes', () => {
       nodes: { flow: { type, dynamic, values }, sink: { type: 'dinkster.utilities.only_if' } },
       links: [[['flow', output], ['sink', port]]],
     })
-    expect(companionSourcesOf(document.graphs.g0!, undefined, undefined, resolve).get('sink')?.get(port))
-      .toEqual({ kind: 'producer', node: 'flow', output })
+    expect(occurrenceWalker(document, resolve).sourcesOf({ graphId: 'g0', instancePath: [] }).get('sink')?.get(port))
+      .toEqual({ kind: 'producer', node: 'flow', output, graphId: 'g0', instancePath: [] })
   })
 })
 

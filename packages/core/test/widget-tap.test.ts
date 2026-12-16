@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { companionSourcesOf } from '../src/companion.js'
+import { occurrenceWalker } from '../src/companion.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { compile } from '../src/compile/compile.js'
@@ -541,12 +541,14 @@ describe('$typed lowering (graphFeatures typedLiteral)', () => {
 })
 
 describe('widget tap companion values', () => {
+  const sourcesOf = (g: GraphDef) => occurrenceWalker({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'taps', root: g.id,
+    graphs: { [g.id]: g }, view: { graphs: {} } } as unknown as WorkflowDocument, () => undefined).sourcesOf({ graphId: g.id, instancePath: [] })
   it('resolves a literal tap with a stored value', () => {
     const g = compileGraph({
       nodes: { a: typedNode('a', 'ValueNode', { value: 42 }), b: typedNode('b') },
       links: { l1: link('l1', tap('a', 'value'), port('b', 'value')) },
     })
-    expect(companionSourcesOf(g).get('b')?.get('value')).toEqual({ kind: 'literal', value: 42 })
+    expect(sourcesOf(g).get('b')?.get('value')).toEqual({ kind: 'literal', value: 42 })
   })
 
   it('resolves a driven tap to the real upstream producer', () => {
@@ -557,7 +559,7 @@ describe('widget tap companion values', () => {
         l2: link('l2', tap('b', 'value'), port('c', 'value')),
       },
     })
-    expect(companionSourcesOf(g).get('c')?.get('value')).toEqual({ kind: 'producer', node: 'a', output: 'out0' })
+    expect(sourcesOf(g).get('c')?.get('value')).toEqual({ kind: 'producer', node: 'a', output: 'out0', graphId: 'g0', instancePath: [] })
   })
 })
 

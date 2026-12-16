@@ -10,11 +10,10 @@
  * compile, hashing, submission, or any authoritative path, and every failure
  * degrades to "no estimate" rather than an error surface.
  */
-import { companionOccurrenceGraph, companionSourceOf } from '../companion.js'
+import { occurrenceWalker, type CompanionSource, type OccurrencePlace } from '../companion.js'
 import { solveOccurrenceTypes } from '../compile/occurrence-solve.js'
-import type { GraphDef, Json, WorkflowDocument } from '../format/document.js'
-import { asNodeId, asPortId, portRefKey } from '../ids.js'
-import { buildRerouteIndex, traceEndpoint } from '../reroute.js'
+import type { Json, WorkflowDocument } from '../format/document.js'
+import { asNodeId } from '../ids.js'
 import {
   buildGraphConnectivity,
   elabInputsOf,
@@ -28,7 +27,7 @@ import {
   type PortAddress,
 } from '../schema/elaborate.js'
 import { allRowsOf, outputsOf, type NodeSchema, type TypeExpr } from '../schema/model.js'
-import { solveGraphTypes, type SolveResult } from '../schema/solve.js'
+import type { SolveResult } from '../schema/solve.js'
 import { effectiveWidgetDefault } from '../schema/widget-defaults.js'
 import { Formula, FormulaRefused, UNKNOWN, type FormulaScalar, type FormulaValue, type Unknown } from './formula.js'
 import {
@@ -58,12 +57,10 @@ export interface MirrorEstimateOptions {
    * Current producer values that may safely participate in a new estimate.
    * The caller owns provenance and must omit stale or otherwise unproven data.
    */
-  readonly producerValue?: (nodeId: string, outputId: string, instancePath?: readonly string[]) => Json | undefined
+  readonly producerValue?: (nodeId: string, outputId: string, instancePath: readonly string[]) => Json | undefined
   /** Authorized metadata already held for chosen files; never starts requests. */
   readonly fileFacts?: ElaborateOptions['fileFacts']
-  readonly inputFacts?: (nodeId: string, inputId: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
-  /** Resolve incoming boundary deliveries in the exact entered occurrence. */
-  readonly occurrence?: { readonly document: WorkflowDocument; readonly instancePath: readonly string[] }
+  readonly inputFacts?: (place: OccurrencePlace, nodeId: string, inputId: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
 }
 
 /** Whether this frontend can evaluate `schema`'s declared mirror. */
@@ -147,34 +144,38 @@ const jsonOfFormulaValue = (value: FormulaValue): Json | undefined => {
  * definition; build per overlay pass, never store.
  */
 export function deriveMirrorEstimates(
-  def: GraphDef,
+  document: WorkflowDocument,
   resolveSchema: (type: string) => NodeSchema | undefined,
+  place: OccurrencePlace,
   options: MirrorEstimateOptions = {},
 ): MirrorEstimateMap {
-  return deriveGraphMirrorEstimates(def, resolveSchema, options, new Map())
+  return deriveGraphMirrorEstimates(document, resolveSchema, place, options, new Map())
 }
 
 function deriveGraphMirrorEstimates(
-  stored: GraphDef,
+  document: WorkflowDocument,
   resolveSchema: (type: string) => NodeSchema | undefined,
+  place: OccurrencePlace,
   options: MirrorEstimateOptions,
   scopes: Map<string, MirrorEstimateMap>,
 ): MirrorEstimateMap {
-  const path = options.occurrence?.instancePath
-  const scope = JSON.stringify([stored.id, path])
+  const scope = JSON.stringify([place.graphId, place.instancePath])
   const previous = scopes.get(scope)
   if (previous !== undefined) return previous
   const estimates = new Map<string, MirrorEstimate>()
   scopes.set(scope, estimates)
-  const def = options.occurrence === undefined ? stored : companionOccurrenceGraph(stored, resolveSchema, options.occurrence).def
+  const walker = occurrenceWalker(document, resolveSchema)
+  // The graph's nodes with the values and choices they have in this occurrence.
+  const def = walker.graphOf(place)
+  if (def === undefined) return estimates
+  const samePlace = (other: OccurrencePlace): boolean => other.graphId === place.graphId
+    && JSON.stringify(other.instancePath) === JSON.stringify(place.instancePath)
   const resolved = new Set<string>()
   const evaluating = new Set<string>()
-  let index: ReturnType<typeof buildRerouteIndex> | undefined
   let connectivity: ReturnType<typeof buildGraphConnectivity> | undefined
   let solved: SolveResult | undefined
   const typeOf = (nodeId: string, side: 'input' | 'output', port: string, declared: TypeExpr): TypeExpr => {
-    solved ??= options.occurrence === undefined ? solveGraphTypes(def, resolveSchema)
-      : solveOccurrenceTypes(options.occurrence.document, resolveSchema, stored.id, options.occurrence.instancePath.map(asNodeId))
+    solved ??= solveOccurrenceTypes(document, resolveSchema, place.graphId, place.instancePath.map(asNodeId))
     return solved?.portTypeOf(asNodeId(nodeId), side, port) ?? declared
   }
   const interfaceOfNode = (nodeId: string): ElaboratedInterface | undefined => {
@@ -184,16 +185,27 @@ function deriveGraphMirrorEstimates(
     connectivity ??= buildGraphConnectivity(def)
     return elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false, nodeId: node.id,
       ...(options.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }),
-      ...(options.inputFacts === undefined ? {} : { inputFacts: (path) => options.inputFacts!(node.id, path) }) })
+      ...(options.inputFacts === undefined ? {} : { inputFacts: (path) => options.inputFacts!(place, node.id, path) }) })
   }
   const inputsOfNode = (nodeId: string): readonly ElaboratedInput[] | undefined => {
     const result = interfaceOfNode(nodeId)
     return result === undefined ? undefined : elabInputsOf(result)
   }
-  const tapValueOf = (nodeId: string, inputId: string): Json | undefined => {
+  const tapValueOf = (at: OccurrencePlace, nodeId: string, inputId: string): Json | undefined => {
+    if (!samePlace(at)) return undefined
     const input = inputsOfNode(nodeId)?.find((item) => item.address.port === inputId)
     const node = def.nodes[nodeId]
     return input === undefined || node === undefined ? undefined : residentValueOf(node.values, input)
+  }
+  // What reaches one input: undefined when no wire feeds it here.
+  const arriving = (nodeId: string, input: string) => walker.arrivingAt({ ...place, nodeId, inputId: input }, tapValueOf)
+
+  // A producer's current value, or the estimate of its own occurrence.
+  const produced = (source: Extract<CompanionSource, { kind: 'producer' }>): Json | undefined => {
+    const at = { graphId: source.graphId!, instancePath: source.instancePath! }
+    const proven = options.producerValue?.(source.node, source.output, at.instancePath)
+    return proven !== undefined ? proven : (samePlace(at) ? estimateNode(source.node)
+      : deriveGraphMirrorEstimates(document, resolveSchema, at, options, scopes).get(source.node))?.outputs[source.output]
   }
 
   const estimateNode = (nodeId: string): MirrorEstimate | undefined => {
@@ -226,29 +238,29 @@ function deriveGraphMirrorEstimates(
         return path
       }
       const readInput = (item: ElaboratedInput): FormulaValue | Unknown => {
-        index ??= buildRerouteIndex(def)
-        const key = portRefKey({ node: node.id, port: asPortId(item.address.port) })
-        const from = index.inputDriverOf.get(key)?.from ?? index.netSourceOf.get(key)
+        const wire = arriving(node.id, item.address.port)
         let value: Json | undefined
         let type = item.spec.type
-        if (from !== undefined) {
-          const source = companionSourceOf(def, from, index, tapValueOf, resolveSchema)
+        if (wire !== undefined) {
+          const traced = wire.trace
+          // A value from another occurrence has no type worked out here.
+          if (traced !== undefined && !samePlace(traced.origin)) return UNKNOWN
+          const source = traced?.source
           if (source?.kind === 'literal') {
             value = source.value
-            const trace = traceEndpoint(def, from, index)
-            const originId = trace.kind === 'tapValue' ? trace.node : trace.kind === 'output' ? trace.ref.node : undefined
-            const originInterface = originId === undefined ? undefined : interfaceOfNode(originId)
+            const originId = traced!.origin.node
+            const originInterface = interfaceOfNode(originId)
             let origin: ElaboratedInput | ElaboratedOutput | undefined
             if (originInterface !== undefined) {
-              if (trace.kind === 'tapValue') origin = elabInputsOf(originInterface).find((input) => input.address.port === trace.input)
-              else if (trace.kind === 'output') origin = elabOutputsOf(originInterface).find((output) => output.address.port === trace.ref.port)
+              const field = traced!.origin
+              if ('input' in field) origin = elabInputsOf(originInterface).find((input) => input.address.port === field.input)
+              else origin = elabOutputsOf(originInterface).find((output) => output.address.port === field.output)
             }
             if (origin === undefined || origin.kept !== undefined || ('wireable' in origin && origin.wireable === false) || !(origin.ancestry ?? []).every((ancestor) =>
               originInterface?.mirrorMembers?.[ancestor.construct]?.includes(ancestor.member))) return UNKNOWN
-            type = typeOf(originId!, trace.kind === 'tapValue' ? 'input' : 'output', origin.address.port, origin.spec.type)
+            type = typeOf(originId, 'input' in traced!.origin ? 'input' : 'output', origin.address.port, origin.spec.type)
           } else if (source?.kind === 'producer') {
-            const proven = options.producerValue?.(source.node, source.output)
-            value = proven !== undefined ? proven : estimateNode(source.node)?.outputs[source.output]
+            value = produced(source)
             const producerInterface = interfaceOfNode(source.node)
             const producerOutput = producerInterface && elabOutputsOf(producerInterface)
               .find((output) => output.address.port === source.output && output.kept === undefined && output.wireable !== false)
@@ -340,52 +352,29 @@ function deriveGraphMirrorEstimates(
         continue
       }
       inputNames.push(name)
-      index ??= buildRerouteIndex(def)
-      const key = portRefKey({
-        node: node.id,
-        port: asPortId(item.address.port),
-      })
-      const driver = index.inputDriverOf.get(key)
+      const wire = arriving(node.id, item.address.port)
       let value: Json | undefined
       let preserveFloat = false
-      const from = driver?.from ?? index.netSourceOf.get(key)
-      if (path !== undefined) {
-        const source = companionSourceOf(stored, { node: node.id, tap: asPortId(item.address.port) }, undefined, tapValueOf, resolveSchema, options.occurrence)
-        if (source?.kind === 'literal') value = source.value
-        else if (source?.kind === 'producer') {
-          const sourcePath = source.instancePath!
-          const graph = options.occurrence!.document.graphs[source.graphId!]
-          value = options.producerValue?.(source.node, source.output, sourcePath)
-            ?? (source.graphId === stored.id && JSON.stringify(sourcePath) === JSON.stringify(path)
-              ? estimateNode(source.node)
-              : graph === undefined ? undefined : deriveGraphMirrorEstimates(graph, resolveSchema, {
-                ...options, occurrence: { document: options.occurrence!.document, instancePath: sourcePath },
-              }, scopes).get(source.node))?.outputs[source.output]
-        }
-      } else if (from) {
-        const source = companionSourceOf(def, from, index, tapValueOf, resolveSchema)
-        if (source?.kind === 'literal') {
-          value = source.value
-        } else if (source?.kind === 'producer') {
-          value = options.producerValue?.(source.node, source.output, path)
-            ?? estimateNode(source.node)?.outputs[source.output]
-          if (schema.mirror?.grammarVersion === PORTABLE_MATH_EXPRESSION_GRAMMAR_VERSION &&
-            typeof value === 'number' && Number.isInteger(value)) {
-            const producer = def.nodes[source.node]
-            const producerSchema = producer && resolveSchema(producer.type)
-            const output = producerSchema && outputsOf(producerSchema).find((output) => output.id === source.output)
-            // Integral FLOAT results are still floats. An unresolved output type
-            // cannot promise either numeric kind on an unknown runtime.
-            const type = output?.type.kind === 'concrete' ? output.type.name : undefined
-            preserveFloat = type === 'FLOAT'
-            if (type !== 'FLOAT' && type !== 'INT') value = undefined
-          }
-        }
-        // Selectors, cycles, and undriven chains fall through with no value.
-      } else {
+      const source = wire?.trace?.source
+      if (wire === undefined) {
         // Unconnected: usable only if the input itself is widget-backed.
         value = residentValueOf(node.values, item)
+      } else if (source?.kind === 'literal') {
+        value = source.value
+      } else if (source?.kind === 'producer') {
+        value = produced(source)
+        if (schema.mirror?.grammarVersion === PORTABLE_MATH_EXPRESSION_GRAMMAR_VERSION &&
+          typeof value === 'number' && Number.isInteger(value)) {
+          const producerSchema = walker.nodeOf({ graphId: source.graphId!, instancePath: source.instancePath!, nodeId: source.node })?.schema
+          const output = producerSchema && outputsOf(producerSchema).find((output) => output.id === source.output)
+          // Integral FLOAT results are still floats. An unresolved output type
+          // cannot promise either numeric kind on an unknown runtime.
+          const type = output?.type.kind === 'concrete' ? output.type.name : undefined
+          preserveFloat = type === 'FLOAT'
+          if (type !== 'FLOAT' && type !== 'INT') value = undefined
+        }
       }
+      // Selectors, cycles, and undriven chains fall through with no value.
       const scalar = scalarOfJson(value)
       if (scalar === undefined) {
         resolvable = false

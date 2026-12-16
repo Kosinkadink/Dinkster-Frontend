@@ -66,7 +66,7 @@ import {
   type Occurrence,
   type PortRef,
 } from '../ids.js'
-import { companionSourcesOf } from '../companion.js'
+import { occurrenceWalker, type OccurrencePlace } from '../companion.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, rerouteDriverOf, rerouteInputTargets, traceEndpointAll, type RerouteIndex, type TraceVia } from '../reroute.js'
 import { effectivePrimitiveSpec, explicitPrimitiveDefault, explicitPrimitiveLimits, primitiveOf, withPrimitiveValue, type EffectivePrimitiveSpec, type FedField, type PrimitiveShape } from '../primitive.js'
@@ -511,8 +511,6 @@ export function documentPrimitiveResolver(
   // The kept value widgets of the part each node is in, when the fields were found by part.
   let keptSpecs: Map<NodeData, Map<string, EffectivePrimitiveSpec | undefined>> | undefined
   const cache = new Map<string, EffectivePrimitiveSpec | undefined>()
-  // One trace of a graph's wires serves every primitive in it.
-  const arrivingIn = new Map<GraphDef, ReturnType<typeof companionSourcesOf>>()
   const resolvePrimitive: DocumentPrimitiveResolver = (graphId, node, instancePath) => {
     const schema = resolve(node.type)
     const shape = schema && primitiveOf(schema)
@@ -552,17 +550,14 @@ export function documentPrimitiveResolver(
           ...(storedValue !== undefined ? { storedValue } : {}) })
     }
     // A limit field holds its typed-in value, or the one its wire brings
-    // when that is known before the run, such as another primitive's.
-    const def = doc.graphs[graphId]
-    let sources = def === undefined ? undefined : arrivingIn.get(def)
-    if (def !== undefined && sources === undefined) arrivingIn.set(def, sources = companionSourcesOf(def, undefined, undefined, resolve))
-    const arriving = sources?.get(node.id)
-    const wired = (inputId: string): boolean => def !== undefined &&
-      buildRerouteIndex(def).inputDriverOf.has(portRefKey({ node: node.id, port: asPortId(inputId) }))
+    // when that is known before the run, such as another primitive's. A
+    // primitive asked about for every use at once reads its own graph's wires.
+    const place = { graphId, instancePath: instancePath ?? [] }
+    const arriving = (inputId: string) => occurrenceWalker(doc, resolve).arrivingAt({ ...place, nodeId: node.id, inputId })
     const limitValue = (inputId: string): Json | undefined => {
-      const source = arriving?.get(inputId)
-      if (source !== undefined) return source.kind === 'literal' ? source.value : undefined
-      return wired(inputId) ? undefined : node.values[inputId]
+      const wire = arriving(inputId)
+      if (wire === undefined) return node.values[inputId]
+      return wire.trace?.source.kind === 'literal' ? wire.trace.source.value : undefined
     }
     const explicit: Record<string, number> = {}
     let explicitDefault: Json | undefined
@@ -576,7 +571,7 @@ export function documentPrimitiveResolver(
       // field replaces them only when this occurrence actually supplies it.
       for (const limit of ['min', 'max', 'step', 'default'] as const) {
         const inputId = shape.limits[limit]
-        if (inputId !== undefined && (Object.hasOwn(node.values, inputId) || wired(inputId) || arriving?.has(inputId))) continue
+        if (inputId !== undefined && (Object.hasOwn(node.values, inputId) || arriving(inputId) !== undefined)) continue
         if (inherited === undefined || inherited.derived.has(limit)) continue
         if (limit === 'default') explicitDefault = inherited.spec?.default as Json | undefined
         else {
@@ -826,7 +821,8 @@ export interface CompileInput {
   readonly listCountFallback?: ListCountChoices
   /** Replay the original count decisions without reading today's held facts. */
   readonly listCountChoices?: ListCountChoices
-  readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
+  /** Facts of the value arriving at a node's field in one occurrence, such as a chosen video's frame count. */
+  readonly inputFacts?: (place: OccurrencePlace, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
   /** Submission-only worker hints, keyed by root runtime node id. */
   readonly placement?: Readonly<Record<string, string>>
 }
@@ -1521,12 +1517,12 @@ function compileImpl(
       ...(listCountValues === undefined ? {} : { listCountValues }),
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
       ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),
-      ...(options?.inputFacts !== undefined ? { inputFacts: (path: string) => options.inputFacts!(owner.graphId, owner.nodeId, path) } : {}),
+      ...(options?.inputFacts !== undefined ? { inputFacts: (path: string) => options.inputFacts!({ graphId: owner.graphId, instancePath: owner.instancePath ?? [] }, owner.nodeId, path) } : {}),
       incomingCardinality: (port, source) => {
         typeSolver ??= occurrenceTypeSolver(doc, resolve)
         return typeSolver.incomingCardinalityOf(owner.graphId, owner.instancePath ?? [], nodeId, port, source)
       },
-      upstream: (port, setting) => findUpstreamSetting(doc, resolve, owner.graphId, owner.nodeId, port, setting),
+      upstream: (port, setting) => findUpstreamSetting(doc, resolve, { graphId: owner.graphId, instancePath: owner.instancePath ?? [] }, owner.nodeId, port, setting),
     })
     // Elaboration diagnostics surface once per cache entry: once per
     // definition node normally, once per occurrence for overlaid nodes
