@@ -25,6 +25,7 @@ import { ProductContextMenu, type ProductMenuItem } from './menu.js'
 import { scrollTabRow } from './tab-scroll.js'
 import { visibleAnchor } from './anchor-visibility.js'
 import { ProductScrollbar } from './scroll.js'
+import { formatProductString, useProductStrings } from './strings.js'
 
 /** A kind of result, shown as a named tab; Tab steps through them. */
 export interface ProductSearchKind {
@@ -100,18 +101,18 @@ export interface ProductSearchChip {
 }
 
 /** Plain words for a search type; canonical ids remain the filter values. */
-export function productSearchTypeName(type: string): string {
+export function productSearchTypeName(type: string, wrap: (kind: 'list' | 'file' | 'stream', type: string) => string): string {
   const list = parseListTypeId(type)
-  if (list !== undefined) return `${productSearchTypeName(list)} list`
+  if (list !== undefined) return wrap('list', productSearchTypeName(list, wrap))
   const asset = parseAssetTypeId(type)
-  if (asset !== undefined) return `${productSearchTypeName(asset)} file`
+  if (asset !== undefined) return wrap('file', productSearchTypeName(asset, wrap))
   const stream = parseStreamTypeId(type)
-  if (stream !== undefined) return `${productSearchTypeName(stream)} stream`
+  if (stream !== undefined) return wrap('stream', productSearchTypeName(stream, wrap))
   return type
 }
 
 /** A type's list and file forms stay directly beneath it, including nested forms. */
-export function productSearchTypeOptions(types: Iterable<string>, nameOf: (type: string) => string = productSearchTypeName): string[] {
+export function productSearchTypeOptions(types: Iterable<string>, nameOf: (type: string) => string): string[] {
   const children = new Map<string, Set<string>>()
   const add = (type: string) => {
     const parent = parseListTypeId(type) ?? parseAssetTypeId(type) ?? parseStreamTypeId(type)
@@ -300,6 +301,7 @@ export function ProductSearch(props: {
   inputRef?: (element: HTMLInputElement) => void
   testId?: string
 }) {
+  const strings = useProductStrings()
   // Resolve JSX under the component owner before keyboard handlers read it.
   const noticeContent = children(() => props.notice)
   const [groups, setGroups] = createStore<ProductSearchGroup[]>([])
@@ -334,7 +336,7 @@ export function ProductSearch(props: {
     const count = rows().filter((item) => (item.kind ?? 'result') === 'result').length
     return row === undefined
       ? noticeContent() === undefined ? props.empty?.title ?? '' : ''
-      : `${count} results. ${row.title}.`
+      : formatProductString(strings.searchResults, { count, title: row.title })
   }
   const stepKind = (step: 1 | -1): boolean => {
     const kinds = props.kinds ?? []

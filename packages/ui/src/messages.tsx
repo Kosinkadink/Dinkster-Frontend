@@ -120,6 +120,7 @@ export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, '
   messageMaxHeight?: number
   action?: JSX.Element
 }) {
+  const strings = useProductStrings()
   const [local, attributes] = splitProps(props, ['children', 'onDismiss', 'compact', 'balanced', 'messageMaxHeight', 'action', 'ref'])
   let element!: HTMLDivElement
   let copy!: HTMLSpanElement
@@ -134,7 +135,7 @@ export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, '
     <span ref={copy}><Show when={!local.compact}><ProductIcon icon={Ban} /></Show>{local.children}</span>
     <ProductScrollbar target={() => copy} />
     {local.action}
-    <Show when={local.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label="Dismiss refusal message" onClick={dismiss()} />}</Show>
+    <Show when={local.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label={strings.dismissRefusal} onClick={dismiss()} />}</Show>
   </div>
 }
 

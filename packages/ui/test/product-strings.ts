@@ -1,6 +1,19 @@
 import type { ProductStrings } from '../src/strings.js'
 
 export const testProductStrings = {
+  imageUnavailable: 'Image unavailable',
+  closeNamed: 'Close {title}',
+  searchResults: '{count} results. {title}.',
+  qaMark: '[QA]',
+  qaShort: 'QA',
+  suggestionsLoading: 'Loading suggestions...',
+  suggestionsEmpty: 'No suggestions.',
+  suggestionAvailable: '{count} suggestion available.',
+  suggestionsAvailable: '{count} suggestions available.',
+  suggestionActive: '{count} suggestion available. {index} of {count} active: {label}.',
+  suggestionsActive: '{count} suggestions available. {index} of {count} active: {label}.',
+  suggestionSummary: '{count} suggestion | Up/Down | Enter/Tab | Esc',
+  suggestionsSummary: '{count} suggestions | Up/Down | Enter/Tab | Esc',
   mainNavigation: 'Main navigation',
   toggleNavigation: 'Toggle navigation',
   contextHelp: 'Context help',
@@ -24,6 +37,7 @@ export const testProductStrings = {
   projectsUnavailable: 'Projects could not be loaded.',
   noMenuMatches: 'No matches',
   dismissError: 'Dismiss error',
+  dismissRefusal: 'Dismiss refusal message',
   dismissNotification: 'Dismiss notification',
   moreNotifications: '{count} more',
   showFewerNotifications: 'Show fewer',
