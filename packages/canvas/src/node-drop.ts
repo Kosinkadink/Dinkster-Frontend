@@ -13,7 +13,7 @@ import {
   type WorkflowDocument,
 } from '@dinkster/core'
 import { commandForScene, frameInsertionGrowthCommands, nodeDropDestination } from './interaction.js'
-import { frameBoundaryGrowthCommands, scopedSceneId, type Scene, type SceneLink, type SceneLinkEnd } from './scene.js'
+import { frameBoundaryGrowthCommands, sceneNodeTarget, scopedSceneId, type Scene, type SceneLink, type SceneLinkEnd } from './scene.js'
 
 /** Plan on private documents; commit the entire drop as one shared edit. */
 export function planNodeDrop(
@@ -47,8 +47,8 @@ export function planNodeDrop(
   })
   const target = scene.nodes.find((node) => node.id === destination.frameId)?.frame
   const items = [
-    ...nodes.map((node) => ({ kind: 'nodes' as const, id: node.id, localId: node.source?.nodeId ?? node.id,
-      graphId: node.source?.graphId ?? scene.graphId, position: positions[node.id]! })),
+    ...nodes.map((node) => ({ kind: 'nodes' as const, id: node.id, localId: sceneNodeTarget(scene, node).nodeId,
+      graphId: sceneNodeTarget(scene, node).graphId, position: positions[node.id]! })),
     ...scene.reroutes.filter((item) => selection.reroutes?.[item.id] !== undefined && !carried(item.source?.frameId))
       .map((item) => ({ kind: 'reroutes' as const, id: item.id, localId: item.source?.id ?? item.id,
         graphId: item.source?.graphId ?? scene.graphId, position: selection.reroutes![item.id]! })),
@@ -60,7 +60,7 @@ export function planNodeDrop(
     x: item.position.x - (target?.offsetX ?? 0), y: item.position.y - (target?.offsetY ?? 0),
   })
   const movingItems = items.filter((item) => item.graphId !== destination.graphId)
-  const moving = nodes.filter((node) => (node.source?.graphId ?? scene.graphId) !== destination.graphId)
+  const moving = nodes.filter((node) => sceneNodeTarget(scene, node).graphId !== destination.graphId)
 
   const commands: CommandInvocation[] = []
   const batch = (): CommandInvocation => ({ command: 'batch', params: { invocations: commands as unknown as Json[] },
@@ -154,11 +154,11 @@ export function planNodeDrop(
     if (node === undefined) return
     const position = positions[node.id]
     const tag = view.position as { x: number; y: number }
-    const graphId = node.source?.graphId ?? scene.graphId
+    const graphId = sceneNodeTarget(scene, node).graphId
     const entries = tagMoves.get(graphId) ?? []
     // Stage the offset before the owner moves, in its definition's coordinates.
     entries.push({ netId: stub.netId, role: stub.role,
-      ...(stub.role === 'sink' ? { to: { node: node.source?.nodeId ?? node.id, port: stub.portId } } : {}),
+      ...(stub.role === 'sink' ? { to: { node: sceneNodeTarget(scene, node).nodeId, port: stub.portId } } : {}),
       position: { x: tag.x - (node.source?.offsetX ?? 0) - (position === undefined ? 0 : position.x - node.x),
         y: tag.y - (node.source?.offsetY ?? 0) - (position === undefined ? 0 : position.y - node.y) },
     })
@@ -192,8 +192,8 @@ export function planNodeDrop(
     // A move keeps linked definitions; a clipboard copy would import new ones.
     const { definitions: _definitions, ...records } = serialized
     const place = (kind: 'nodes' | 'reroutes') => serialized[kind].map((item) => ({ ...item,
-      ...(kind === 'nodes' ? { data: moving.find((node) => (node.source?.graphId ?? scene.graphId) === graphId &&
-        (node.source?.nodeId ?? node.id) === (item.data as JsonObject).id)?.node as unknown as Json ?? item.data } : {}),
+      ...(kind === 'nodes' ? { data: moving.find((node) => sceneNodeTarget(scene, node).graphId === graphId &&
+        sceneNodeTarget(scene, node).nodeId === (item.data as JsonObject).id)?.node as unknown as Json ?? item.data } : {}),
       view: { ...(item.view as JsonObject), position: localPosition(entries.find((entry) => entry.kind === kind &&
         entry.localId === (item.data as JsonObject).id)!) } as Json,
     }))
@@ -220,7 +220,7 @@ export function planNodeDrop(
         let appearance = localId
         let frame = scene.nodes.find((node) => node.id === destination.frameId)
         while (frame !== undefined) {
-          appearance = scopedSceneId(frame.source?.nodeId ?? frame.id,
+          appearance = scopedSceneId(sceneNodeTarget(scene, frame).nodeId,
             kind === 'nodes' ? 'node' : kind === 'reroutes' ? 'reroute' : 'group', appearance)
           const parent = frame.source?.frameId
           frame = scene.nodes.find((node) => node.id === parent)
@@ -304,7 +304,7 @@ export function planNodeDrop(
       } else if (emptiedEnd(link.to) && link.to.kind === 'port') {
         const nodeId = link.to.node
         const toNode = scene.nodes.find((node) => node.id === nodeId)!
-        const to = { node: toNode.source?.nodeId ?? toNode.id, port: link.to.port }
+        const to = { node: sceneNodeTarget(scene, toNode).nodeId, port: link.to.port }
         if (net.sinks.some((sink) => sink.node === to.node && sink.port === to.port) &&
           !append({ command: 'net.disconnectInput', params: { graphId, to } })) return
       }
@@ -324,9 +324,10 @@ export function planNodeDrop(
     const reroute = end.kind === 'reroute' ? scene.reroutes.find((item) => item.id === id) : undefined
     const source = node?.source ?? reroute?.source
     const replacement = localReplacements.get(id)
-    const localId = replacement ?? node?.source?.nodeId ?? reroute?.source?.id ?? id
+    const drawn = node === undefined ? undefined : sceneNodeTarget(scene, node)
+    const localId = replacement ?? drawn?.nodeId ?? reroute?.source?.id ?? id
     return {
-      graphId: replacement === undefined ? source?.graphId ?? scene.graphId : destination.graphId,
+      graphId: replacement === undefined ? drawn?.graphId ?? reroute?.source?.graphId ?? scene.graphId : destination.graphId,
       frameId: replacement === undefined ? source?.frameId : destination.frameId,
       endpoint: end.kind === 'reroute' ? { reroute: localId } : end.kind === 'widgetTap'
         ? { node: localId, tap: end.input } : { node: localId, port: end.port },

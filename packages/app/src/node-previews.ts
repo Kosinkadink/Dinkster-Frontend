@@ -425,7 +425,7 @@ export function deriveNodePreviewSurface(args: {
   /** Own and nested runtime occurrences accepted by live/output imagery. */
   readonly runtimeIds: readonly string[]
   /** Own occurrences used by recorded output and producer attribution. */
-  readonly runtimeIdsOf: ((nodeId: string) => readonly string[]) | undefined
+  readonly runtimeIdsOf: ((nodeId: string, instancePath?: readonly string[]) => readonly string[]) | undefined
   readonly running: boolean
   readonly frozen: boolean
   readonly exactProducer: ((runtimeId: string) => boolean) | undefined
@@ -577,7 +577,7 @@ export function deriveNodePreviewSurface(args: {
         if (typeof typeId !== 'string') return false
         let base = typeId
         for (let inner = parseListTypeId(base); inner !== undefined; inner = parseListTypeId(base)) base = inner
-        return /(?:^|\.)(?:image|mask|audio)$/i.test(base)
+        return /(?:^|\.)(?:image|mask|video|audio)$/i.test(base)
       })
       const ownIds = args.runtimeIdsOf?.(args.nodeId) ?? []
       const declared = declaredPreviewCandidates(args.schema, ownIds, elaborated).map((candidate) => ({

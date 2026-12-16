@@ -1,4 +1,4 @@
-import { MAX_FORMULA_LIST_LENGTH, asNodeId, asPortId, buildGraphConnectivity, companionSourceOf, defaultValuesOf, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, valueKeyOf, type ElaborateOptions, type ElaboratedEditor, type FileFactName, type GraphDef, type Json, type NodeSchema } from '@dinkster/core'
+import { MAX_FORMULA_LIST_LENGTH, asNodeId, asPortId, buildGraphConnectivity, defaultValuesOf, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, valueKeyOf, type ElaborateOptions, type ElaboratedEditor, type FileFactName, type Json, type OccurrencePlace, type OccurrenceWalker } from '@dinkster/core'
 import { applyMediaEdits, mediaBeforeRun, mediaPassThroughOf, registerMediaPassThrough, type FramePick, type MediaEdit, type MediaEditorParts } from './media-before-run.js'
 
 /** Picture, mask and explicit latent facts from held envelopes, without opening payloads. */
@@ -62,20 +62,16 @@ export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNulla
 }
 
 /** Read the file's held facts after the edits on its path, without decoding pictures. */
-export function videoInputFacts(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined,
-  read: NonNullable<ElaborateOptions['fileFacts']>, nodeId: string, inputId: string,
+export function videoInputFacts(walker: OccurrenceWalker, read: NonNullable<ElaborateOptions['fileFacts']>,
+  at: OccurrencePlace & { readonly nodeId: string; readonly inputId: string },
   visiting = new Set<string>()): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
-  const key = `${nodeId}:${inputId}`
+  const key = JSON.stringify([at.graphId, at.instancePath, at.nodeId, at.inputId])
   if (visiting.has(key) || visiting.size >= 64) return undefined
   const next = new Set(visiting).add(key)
-  const defaults = (id: string, input: string): Json | undefined => {
-    const node = graph.nodes[id], schema = node && resolve(node.type)
-    return schema ? defaultValuesOf(schema)[input] as Json | undefined : undefined
-  }
-  const source = companionSourceOf(graph, { node: asNodeId(nodeId), tap: asPortId(inputId) }, undefined, defaults, resolve)
+  const source = walker.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) } })
   const value = source?.kind === 'literal' ? parseTypedLiteralWire(source.value)?.value ?? source.value : undefined
   if (isAssetRefValue(value)) return read(value.digest)
-  const chosen = mediaBeforeRun(graph, resolve, { nodeId, inputId })
+  const chosen = mediaBeforeRun(walker, at)
   const editFacts = (facts: ReturnType<typeof read>, edits: readonly MediaEdit[], video?: boolean): ReturnType<typeof read> => {
     if (!facts?.width || !facts.height) return undefined
     const edited = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
@@ -89,17 +85,20 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
   }
   if (chosen) return editFacts(read(chosen.asset.digest), chosen.edits, chosen.rendition === 'video')
   if (source?.kind !== 'producer') return undefined
-  const producer = graph.nodes[source.node], schema = producer && resolve(producer.type)
-  if (!producer || !schema) return undefined
+  const place = { graphId: source.graphId ?? at.graphId, instancePath: source.instancePath ?? at.instancePath }
+  const found = walker.nodeOf({ ...place, nodeId: source.node })
+  if (!found) return undefined
+  const { graph, node: producer, schema } = found
+  const defaults = (input: string): Json | undefined => defaultValuesOf(schema)[input] as Json | undefined
   const incomingFacts = new Map<string, ReturnType<NonNullable<ElaborateOptions['inputFacts']>>>()
   const inputFacts = (path: string) => {
-    if (!incomingFacts.has(path)) incomingFacts.set(path, videoInputFacts(graph, resolve, read, producer.id, path, next))
+    if (!incomingFacts.has(path)) incomingFacts.set(path, videoInputFacts(walker, read, { ...place, nodeId: producer.id, inputId: path }, next))
     return incomingFacts.get(path)
   }
   const incomingValues = new Map<string, Json | undefined>()
   const incomingValue = (path: string): Json | undefined => {
     if (incomingValues.has(path)) return incomingValues.get(path)
-    const found = companionSourceOf(graph, { node: asNodeId(producer.id), tap: asPortId(path) }, undefined, defaults, resolve)
+    const found = walker.sourceOf({ ...place, endpoint: { node: asNodeId(producer.id), tap: asPortId(path) } })
     const value = found?.kind === 'literal' ? (parseTypedLiteralWire(found.value)?.value ?? found.value) as Json : undefined
     incomingValues.set(path, value)
     return value
@@ -126,7 +125,7 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
         }
         const row = elabInputsOf(elab).find(item => valueKeyOf(item) === path)
         return producer.values[path] ?? incomingValue(path)
-          ?? (row?.automatic?.state === 'worked-out' ? row.automatic.value : defaults(producer.id, path))
+          ?? (row?.automatic?.state === 'worked-out' ? row.automatic.value : defaults(path))
       },
       choice: id => producer.dynamic?.[id]?.selected,
       params: editor.widget.options,
