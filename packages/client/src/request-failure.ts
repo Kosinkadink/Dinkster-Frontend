@@ -8,6 +8,7 @@ export class RequestFailure extends Error {
     readonly serverMessage?: string,
     options?: ErrorOptions,
     readonly code?: string,
+    readonly body?: unknown,
   ) {
     super(
       `${method} ${path} failed${status === undefined ? ': no answer' : `: ${status}`}`,
@@ -163,12 +164,13 @@ export async function requestFailure(
     new URL(response.url || '/', 'http://dinkster.invalid').pathname
   let serverMessage: string | undefined
   let code: string | undefined
+  let body: unknown
   if (
     readMessage &&
     !response.bodyUsed &&
     response.headers.get('content-type')?.includes('application/json')
   ) {
-    const body: unknown = await response.json().catch(() => undefined)
+    body = await response.json().catch(() => undefined)
     if (
       typeof body === 'object' &&
       body !== null &&
@@ -218,6 +220,7 @@ export async function requestFailure(
     serverMessage,
     undefined,
     code,
+    body,
   )
   // Only explicitly selected responses retain their parsed detail for the Log.
   if (options?.logDetail && serverMessage !== undefined) report(failure, true)

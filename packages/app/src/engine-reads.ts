@@ -21,7 +21,6 @@ import {
 } from "./data-invalidation.js";
 
 type Entity =
-  | "fetchRuntimeSettings"
   | "fetchLibraryStorage"
   | "fetchModelProvider"
   | "fetchPrincipals"
@@ -40,7 +39,6 @@ export function engineRead<K extends Entity>(
   method: K,
 ) {
   const domains = {
-    fetchRuntimeSettings: "runtime-settings",
     fetchLibraryStorage: "library-storage",
     fetchModelProvider: "model-provider",
     fetchPrincipals: "principals",
@@ -57,6 +55,17 @@ export function engineRead<K extends Entity>(
       >,
     { shared: true, live: false },
   );
+}
+
+/** Runtime settings stay scoped to the connection's current principal. */
+export function runtimeSettingsRead(
+  connection: { readonly api: { readonly runtimeSettings: Pick<DinksterConnection["api"]["runtimeSettings"], "settings"> } } &
+    Partial<Pick<DinksterConnection, "principalGeneration">>,
+) {
+  return dataRead(connection, "runtime-settings",
+    [connection.principalGeneration?.get() ?? 0],
+    () => connection.api.runtimeSettings.settings(),
+    { shared: true, live: false });
 }
 
 /** Versioned `/api/nodes` read keyed per backend origin and project. */

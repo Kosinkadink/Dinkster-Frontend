@@ -13,7 +13,7 @@ import { dataRead, dataChanged } from './data-invalidation.js'
 import { observeMemoryStatus } from './memory-status.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { useSignal } from './solid-adapter.js'
-import { engineRead } from './engine-reads.js'
+import { runtimeSettingsRead } from './engine-reads.js'
 import { ResourceLimits } from './ResourceLimits.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
@@ -80,7 +80,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     controller?.refreshDetails()
     return result
   }
-  const runtime = engineRead(connection(), 'fetchRuntimeSettings')
+  const runtime = runtimeSettingsRead(connection())
   const readSettings = dataRead(connection(), 'runtime-settings', [connection().principalGeneration.get()], async () => {
     try { return await runtime() }
     catch (cause) { throw pageLoadFailure(cause, message('request.settingsLoadFailed')) }
