@@ -18,9 +18,6 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || 'durable' }}
   cancel-in-progress: false
 
-env:
-  DINKSTER_REF: b4c67a178c5c06740d5acf2cd3c2696f82dfcc20
-
 jobs:
   validation-plan:
     runs-on: ${{ fromJSON(vars.CI_RUNNERS).linux }}
@@ -72,6 +69,8 @@ jobs:
         with:
           clean: true
           persist-credentials: false
+      - name: Read the pinned sibling revisions
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/ci-siblings.json >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           clean: true
@@ -118,6 +117,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Read the pinned sibling revisions
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/ci-siblings.json >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           clean: true
@@ -154,6 +155,7 @@ jobs:
           "$DINKSTER_E2E_DINKSTER_PYTHON" scripts/gen-dinkster-streams-fixture.py > packages/core/fixtures/events/dinkster-streams.json
           git diff --exit-code -- packages/core/fixtures/dinkster-nodes.json packages/core/fixtures/events/dinkster-streams.json
       - run: pnpm exec prettier --check --single-quote --no-semi scripts/ci-fast.mjs
+      - run: pnpm check:ci-sibling-pins
       - run: pnpm check:extension-literals
       - run: pnpm typecheck
       - run: pnpm check:ui-strings
@@ -196,6 +198,8 @@ jobs:
           clean: true
           persist-credentials: false
 
+      - name: Read the pinned sibling revisions
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/ci-siblings.json >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           clean: true
