@@ -458,7 +458,7 @@ export function StatusBar(props: {
       : message("shell.status.backendConnection", { backend: backendName(), connection: connectionWords() });
   const backgroundLabel = () =>
     allTasks()
-      .map((task) => `${task.backend}: ${task.text}`)
+      .map((task) => message("shell.status.backendTask", { backend: task.backend, task: task.text }))
       .join("; ");
   let footer!: HTMLElement;
   let row!: HTMLDivElement;

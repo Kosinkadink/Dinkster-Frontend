@@ -136,7 +136,7 @@ export function ButtonAskContent(props: {
   }
   const shown = (row: InputSpec): string => {
     const value = values()[row.id]
-    if (value === undefined) return 'Choose...'
+    if (value === undefined) return message('buttonAsk.choose')
     return row.widget === undefined ? JSON.stringify(value) : formatWidgetValue(value, row.widget)
   }
 

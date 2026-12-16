@@ -25,6 +25,7 @@ import {
   executionKey,
   nodeStatesFromDinksterJob,
   parseDinksterRuntimePath,
+  t,
   type CollectionEntry,
   type CollectionSource,
   type MessageParams,
@@ -1165,7 +1166,7 @@ function outputIterationGroup(
   return {
     key: JSON.stringify(iterations),
     label: iterations
-      .map((segment) => `${segment.nodeId} - item ${segment.iteration + 1}`)
+      .map((segment) => t("runs.outputs.iteration", { node: segment.nodeId, index: segment.iteration + 1 }))
       .join(" / "),
   };
 }
@@ -1256,7 +1257,7 @@ function Outputs(props: {
     for (const [index, image] of images().slice(0, 4).entries()) {
       const { key, label } = outputIterationGroup(
         image.runtimeId,
-        "Workflow outputs",
+        message("runs.outputs.workflow"),
       );
       const group = groups.get(key) ?? { label, images: [] };
       group.images.push({ image, index });
