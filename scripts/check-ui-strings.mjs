@@ -1,42 +1,407 @@
-import { readFile, readdir } from 'node:fs/promises'
+// Displayed text uses locale keys or display-tokens constants. Scan app and UI
+// .ts/.tsx sources, JSX display sinks and declared display contracts, following
+// local immutable aliases and lookup-table initializers. Count each source
+// literal/template once, even when several displays use it. The per-file
+// allowlist only shrinks; --write removes migrated sites and empty files.
+// Known limit: a literal can reach a display prop through a variable, callback
+// or mutable state that this bounded local walk cannot resolve. This is not a
+// proof that all displayed text is translated, and it does not ban Error text.
+import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
+const repository = fileURLToPath(new URL('../', import.meta.url))
 const args = process.argv.slice(2)
-let sourceRoot = resolve('packages/app/src')
-for (let index = 0; index < args.length; index += 1) {
-  if (args[index] !== '--source' || !args[index + 1])
-    throw new Error('Usage: check-ui-strings.mjs [--source <directory>]')
-  sourceRoot = resolve(args[++index])
+const option = (name, fallback) => {
+  const index = args.indexOf(name)
+  return index < 0 ? fallback : args[index + 1]
 }
+const write = args.includes('--write')
+const allowlistPath = resolve(
+  option('--allowlist', 'scripts/ui-string-allowlist.json'),
+)
+const roots = args.includes('--source')
+  ? [resolve(option('--source'))]
+  : ['packages/app/src', 'packages/ui/src'].map((path) =>
+      resolve(repository, path),
+    )
 
 async function sourceFiles(directory) {
   const files = []
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = resolve(directory, entry.name)
     if (entry.isDirectory()) files.push(...(await sourceFiles(path)))
-    else if (
-      entry.isFile() &&
-      (entry.name.endsWith('.tsx') || entry.name === 'tooltips.ts')
-    )
+    else if (/\.(?:ts|tsx)$/u.test(entry.name) && !entry.name.endsWith('.d.ts'))
       files.push(path)
   }
   return files
 }
 
-function normalized(value) {
-  return value.replace(/\s+/gu, ' ').trim()
+// These are display fields, not every string-valued prop (ids, URLs, state
+// discriminants, code and editable values remain ordinary data).
+const displayFields = new Set(
+  `
+  title subtitle description label labels labelContent name displayName text lines lineDetails alternatives
+  message errorText error detail details accessibleName accessibleDescription
+  aria-label aria-valuetext ariaLabel placeholder alt data-tooltip-label
+  data-tooltip-detail tooltip fallback children heading body caption note notice
+  hint help problem reason disabledReason unavailableReason consequence outcome
+  actionLabel addLabel cancelLabel clearLabel clearSearchLabel closeLabel closedLabel
+  copyDetailsLabel copyIdLabel defaultLabel defaultText detailsLabel dismissLabel
+  downloadingLabel earlierLabel empty emptyLabel errorLabel fieldLabel groupsLabel
+  hereLabel historyLabel inputLabel invalidMessage itemLabel limitLabel listLabel
+  loadingLabel menuLabel menuName missingLabel moreLabel mountProblem mountText
+  moveLabel newLabel noneLabel pendingLabel pendingMessage prefixProblem progressLabel
+  readyLabel recentTitle recordingLabel removeLabel resetLabel resizeLabel roundLabel
+  rowName savedLabel searchLabel selectedLabel shortLabel shortcutLabel showOnCanvasLabel
+  stopLabel summary triggerName unknownLabel warning wireCountLabel
+`
+    .trim()
+    .split(/\s+/u),
+)
+
+const appContracts = new Set([
+  'AppCommand',
+  'AppMenuAction',
+  'SettingDefinition',
+  'SettingOption',
+  'PanelDescriptor',
+  'PanelHeaderAction',
+  'PanelIndicator',
+  'WorkflowTabItem',
+  'WorkflowTabsProps',
+  'PageKind',
+  'PageTabDescriptor',
+  'CollectionPanelState',
+])
+const coreContracts = new Set([
+  'CollectionEntry',
+  'CollectionPage',
+  'CollectionSource',
+  'MenuItemBase',
+  'MenuActionItem',
+  'MenuSubmenuItem',
+  'ExtensionCommand',
+  'ExtensionPanel',
+  'ExtensionPage',
+  'SearchResult',
+  'SearchProvider',
+  'SearchFilter',
+])
+
+const files = (await Promise.all(roots.map(sourceFiles))).flat().sort()
+const configFile = ts.readConfigFile(
+  resolve(repository, 'packages/app/tsconfig.json'),
+  ts.sys.readFile,
+)
+if (configFile.error)
+  throw new Error(
+    ts.flattenDiagnosticMessageText(configFile.error.messageText, '\n'),
+  )
+const config = ts.parseJsonConfigFileContent(
+  configFile.config,
+  ts.sys,
+  resolve(repository, 'packages/app'),
+)
+const program = ts.createProgram(files, config.options)
+const checker = program.getTypeChecker()
+const stringsDeclaration = program
+  .getSourceFile(resolve(repository, 'packages/ui/src/strings.tsx'))
+  ?.statements.find(
+    (node) =>
+      (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)) &&
+      node.name.text === 'ProductStrings',
+  )
+const stringsContract =
+  stringsDeclaration && checker.getTypeAtLocation(stringsDeclaration)
+const scanned = new Set(files)
+const found = new Map()
+const displayDeclarations = new Set()
+const nativeDisplayFields = new Set([
+  'title',
+  'aria-label',
+  'aria-valuetext',
+  'placeholder',
+  'alt',
+  'label',
+  'data-tooltip-label',
+  'data-tooltip-detail',
+])
+
+function discoveredDisplay(node) {
+  return (
+    checker
+      .getSymbolAtLocation(node)
+      ?.declarations?.some((declaration) =>
+        displayDeclarations.has(declaration),
+      ) ?? false
+  )
 }
 
-const tokens = ts.createSourceFile(
-  'display-tokens.ts',
-  await readFile(
-    new URL('../packages/core/src/ui/display-tokens.ts', import.meta.url),
-    'utf8',
-  ),
-  ts.ScriptTarget.Latest,
-  true,
-)
+function hasStringsContract(type, seen = new Set()) {
+  if (type === stringsContract) return true
+  if (seen.has(type)) return false
+  seen = new Set(seen).add(type)
+  return (
+    type.aliasTypeArguments?.some((argument) =>
+      hasStringsContract(argument, seen),
+    ) ?? false
+  )
+}
+
+function record(node) {
+  if (!node.getText().trim() || !scanned.has(node.getSourceFile().fileName))
+    return
+  if (ts.isStringLiteralLike(node) && node.text.trim() === '') return
+  if (ts.isJsxText(node) && node.text.trim() === '') return
+  const path = relative(repository, node.getSourceFile().fileName).replaceAll(
+    '\\',
+    '/',
+  )
+  if (!found.has(path)) found.set(path, new Map())
+  found.get(path).set(node.pos, node)
+}
+
+function enclosingContract(declaration) {
+  for (let node = declaration.parent; node; node = node.parent) {
+    if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node))
+      return node.name.text
+  }
+}
+
+function displayDeclaration(declaration, field) {
+  if (displayDeclarations.has(declaration)) return true
+  const path = declaration.getSourceFile().fileName.replaceAll('\\', '/')
+  const contract = enclosingContract(declaration)
+  if (path.endsWith('/packages/ui/src/strings.tsx')) return true
+  if (path.includes('/packages/ui/src/')) return displayFields.has(field)
+  if (path.includes('/packages/app/src/') && appContracts.has(contract))
+    return displayFields.has(field)
+  if (path.includes('/packages/core/src/') && coreContracts.has(contract))
+    return [
+      'label',
+      'description',
+      'title',
+      'subtitle',
+      'detail',
+      'text',
+      'hint',
+      'disabledReason',
+      'name',
+      'loadingLabel',
+      'error',
+      'badges',
+      'kind',
+    ].includes(field)
+  return false
+}
+
+function localInitializer(identifier) {
+  const symbol = ts.isShorthandPropertyAssignment(identifier.parent)
+    ? checker.getShorthandAssignmentValueSymbol(identifier.parent)
+    : checker.getSymbolAtLocation(identifier)
+  const declaration = symbol?.valueDeclaration
+  if (!declaration || !scanned.has(declaration.getSourceFile().fileName)) return
+  if (
+    ts.isVariableDeclaration(declaration) &&
+    ts.isVariableDeclarationList(declaration.parent) &&
+    declaration.parent.flags & ts.NodeFlags.Const
+  )
+    return declaration.initializer
+}
+
+function displayPaths(type, seen = new Set()) {
+  if (seen.has(type)) return []
+  seen = new Set(seen).add(type)
+  if (hasStringsContract(type))
+    return checker.getPropertiesOfType(type).map((property) => [property.name])
+  if (type.isUnion())
+    return type.types.flatMap((member) => displayPaths(member, seen))
+  const paths = checker
+    .getPropertiesOfType(type)
+    .flatMap((property) =>
+      property.declarations?.some((declaration) =>
+        displayDeclaration(declaration, property.name),
+      )
+        ? [[property.name]]
+        : [],
+    )
+  for (const kind of [ts.IndexKind.Number, ts.IndexKind.String]) {
+    const indexed = checker.getIndexTypeOfType(type, kind)
+    if (indexed)
+      paths.push(
+        ...displayPaths(indexed, seen).map((path) => [undefined, ...path]),
+      )
+  }
+  return paths
+}
+
+// `path` selects a display member through an alias or table. An unknown table
+// index visits each value, never the keys or unrelated members of those values.
+function displayed(node, path = [], seen = new Set()) {
+  if (!node || seen.has(node)) return
+  seen = new Set(seen).add(node)
+  if (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isSpreadElement(node)
+  ) {
+    displayed(node.expression, path, seen)
+  } else if (ts.isIdentifier(node)) {
+    displayed(localInitializer(node), path, seen)
+  } else if (ts.isPropertyAccessExpression(node)) {
+    if (path.length === 0) {
+      for (const declaration of checker.getSymbolAtLocation(node.name)
+        ?.declarations ?? [])
+        if (
+          declaration
+            .getSourceFile()
+            .fileName.replaceAll('\\', '/')
+            .includes('/packages/ui/src/')
+        )
+          displayDeclarations.add(declaration)
+    }
+    displayed(node.expression, [node.name.text, ...path], seen)
+  } else if (ts.isElementAccessExpression(node)) {
+    const index = node.argumentExpression
+    displayed(
+      node.expression,
+      [
+        ts.isStringLiteralLike(index) || ts.isNumericLiteral(index)
+          ? index.text
+          : undefined,
+        ...path,
+      ],
+      seen,
+    )
+  } else if (ts.isConditionalExpression(node)) {
+    displayed(node.whenTrue, path, seen)
+    displayed(node.whenFalse, path, seen)
+  } else if (
+    ts.isBinaryExpression(node) &&
+    [
+      ts.SyntaxKind.QuestionQuestionToken,
+      ts.SyntaxKind.BarBarToken,
+      ts.SyntaxKind.AmpersandAmpersandToken,
+      ts.SyntaxKind.PlusToken,
+    ].includes(node.operatorToken.kind)
+  ) {
+    if (node.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken)
+      displayed(node.left, path, seen)
+    displayed(node.right, path, seen)
+  } else if (ts.isArrayLiteralExpression(node)) {
+    const [index, ...rest] = path
+    for (const [offset, value] of node.elements.entries())
+      if (index === undefined || String(offset) === index)
+        displayed(value, path.length ? rest : [], seen)
+  } else if (ts.isObjectLiteralExpression(node)) {
+    const [field, ...rest] = path
+    for (const property of node.properties) {
+      if (ts.isSpreadAssignment(property))
+        displayed(property.expression, path, seen)
+      else if (
+        ts.isPropertyAssignment(property) ||
+        ts.isShorthandPropertyAssignment(property) ||
+        ts.isGetAccessor(property)
+      ) {
+        const name = property.name.text
+        if (field !== undefined && name !== field) continue
+        if (ts.isGetAccessor(property)) {
+          for (const statement of property.body?.statements ?? [])
+            if (ts.isReturnStatement(statement))
+              displayed(statement.expression, path.length ? rest : [], seen)
+        } else
+          displayed(
+            ts.isShorthandPropertyAssignment(property)
+              ? property.name
+              : property.initializer,
+            path.length ? rest : [],
+            seen,
+          )
+      }
+    }
+  } else if (
+    path.length === 0 &&
+    (ts.isArrowFunction(node) || ts.isFunctionExpression(node))
+  ) {
+    if (ts.isBlock(node.body)) {
+      for (const statement of node.body.statements)
+        if (ts.isReturnStatement(statement))
+          displayed(statement.expression, [], seen)
+    } else displayed(node.body, [], seen)
+  } else if (
+    path.length === 0 &&
+    (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node))
+  ) {
+    record(node)
+  }
+}
+
+let previousDeclarations
+do {
+  previousDeclarations = displayDeclarations.size
+  for (const file of files) {
+    const source = program.getSourceFile(file)
+    const visit = (node) => {
+      if (
+        ts.isObjectLiteralExpression(node) ||
+        ts.isArrayLiteralExpression(node) ||
+        ts.isIdentifier(node) ||
+        ts.isPropertyAccessExpression(node) ||
+        ts.isElementAccessExpression(node)
+      ) {
+        const type = checker.getContextualType(node)
+        if (type) for (const path of displayPaths(type)) displayed(node, path)
+      }
+      if (ts.isJsxText(node)) record(node)
+      if (
+        ts.isJsxAttribute(node) &&
+        (nativeDisplayFields.has(node.name.text) ||
+          (node.parent.parent.tagName.getText().match(/^[A-Z]/u) &&
+            (displayFields.has(node.name.text) ||
+              discoveredDisplay(node.name)))) &&
+        node.initializer
+      ) {
+        displayed(
+          ts.isJsxExpression(node.initializer)
+            ? node.initializer.expression
+            : node.initializer,
+        )
+      }
+      if (
+        ts.isJsxExpression(node) &&
+        (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))
+      )
+        displayed(node.expression)
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === 'defaultProductStrings' &&
+        file.endsWith('/packages/ui/src/strings.tsx')
+      )
+        displayed(node.initializer)
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+} while (displayDeclarations.size !== previousDeclarations)
+
+const tokens =
+  program.getSourceFile(
+    resolve(repository, 'packages/core/src/ui/display-tokens.ts'),
+  ) ??
+  ts.createSourceFile(
+    'display-tokens.ts',
+    await readFile(
+      new URL('../packages/core/src/ui/display-tokens.ts', import.meta.url),
+      'utf8',
+    ),
+    ts.ScriptTarget.Latest,
+    true,
+  )
 for (const statement of tokens.statements) {
   if (
     !ts.isVariableStatement(statement) ||
@@ -55,129 +420,6 @@ for (const statement of tokens.statements) {
       'display-tokens.ts must contain only exported string constants, never helpers',
     )
 }
-
-function literals(sourceText, canvasHover = false) {
-  const found = []
-  const source = ts.createSourceFile(
-    'screen.tsx',
-    sourceText,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
-  )
-  const attributes = new Set([
-    'title',
-    'aria-label',
-    'placeholder',
-    'label',
-    'alt',
-    'data-tooltip-label',
-    'data-tooltip-detail',
-    'fallback',
-  ])
-  const displayed = (node) => {
-    if (!node) return
-    if (ts.isStringLiteralLike(node)) {
-      const value = normalized(node.text)
-      if (/[A-Za-z]/u.test(value)) found.push(`expression:${value}`)
-    } else if (ts.isConditionalExpression(node)) {
-      displayed(node.whenTrue)
-      displayed(node.whenFalse)
-    } else if (
-      ts.isBinaryExpression(node) &&
-      [
-        ts.SyntaxKind.QuestionQuestionToken,
-        ts.SyntaxKind.BarBarToken,
-        ts.SyntaxKind.AmpersandAmpersandToken,
-      ].includes(node.operatorToken.kind)
-    ) {
-      if (node.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken)
-        displayed(node.left)
-      displayed(node.right)
-    } else if (
-      ts.isParenthesizedExpression(node) ||
-      ts.isAsExpression(node) ||
-      ts.isSatisfiesExpression(node)
-    ) {
-      displayed(node.expression)
-    }
-  }
-  const visit = (node) => {
-    if (
-      canvasHover &&
-      (ts.isStringLiteralLike(node) ||
-        ts.isTemplateHead(node) ||
-        ts.isTemplateMiddle(node) ||
-        ts.isTemplateTail(node))
-    ) {
-      const parent = node.parent
-      const technical =
-        ts.isImportDeclaration(parent) ||
-        ts.isExportDeclaration(parent) ||
-        ts.isLiteralTypeNode(parent) ||
-        /^(?:canvas\.|widgetSummary\.|saveTargetWidget\.|nodeHelp\.)[\w.]*$/u.test(
-          node.text,
-        ) ||
-        (ts.isBinaryExpression(parent) &&
-          [
-            ts.SyntaxKind.EqualsEqualsEqualsToken,
-            ts.SyntaxKind.ExclamationEqualsEqualsToken,
-          ].includes(parent.operatorToken.kind))
-      // Single-token discriminants and field ids are protocol data, not prose.
-      const identifiers = new Set([
-        'min',
-        'max',
-        'step',
-        'fixed',
-        'increment',
-        'decrement',
-        'randomize',
-        'zip',
-        'input',
-        'output',
-        'skip',
-        'omit',
-        'accept',
-        'fail',
-        'stale',
-        'expected',
-        'core.saveTarget',
-        'suffix',
-      ])
-      if (
-        !technical &&
-        /[A-Za-z]/u.test(node.text) &&
-        !identifiers.has(node.text)
-      )
-        found.push(`hover:${node.text}`)
-    }
-    if (ts.isJsxText(node)) {
-      const value = normalized(node.text)
-      if (/[A-Za-z]/u.test(value)) found.push(`text:${value}`)
-    } else if (
-      ts.isJsxAttribute(node) &&
-      attributes.has(node.name.text) &&
-      node.initializer &&
-      ts.isStringLiteral(node.initializer)
-    ) {
-      const value = normalized(node.initializer.text)
-      if (/[A-Za-z]/u.test(value))
-        found.push(`attribute:${node.name.text}:${value}`)
-    }
-    if (
-      ts.isJsxExpression(node) &&
-      (ts.isJsxElement(node.parent) ||
-        ts.isJsxFragment(node.parent) ||
-        (ts.isJsxAttribute(node.parent) &&
-          attributes.has(node.parent.name.text)))
-    )
-      displayed(node.expression)
-    ts.forEachChild(node, visit)
-  }
-  visit(source)
-  return found.sort()
-}
-
 const catalogs = await Promise.all(
   ['en', 'zh'].map(async (locale) => [
     locale,
@@ -195,29 +437,62 @@ const missingKeys = catalogs.flatMap(([locale, catalog]) =>
     .filter((key) => !Object.hasOwn(catalog, key))
     .map((key) => `  ${locale}: ${key}`),
 )
-if (missingKeys.length > 0) {
-  console.error(
+if (missingKeys.length)
+  throw new Error(
     `Locale catalogs must have the same keys:\n${missingKeys.join('\n')}`,
   )
-  process.exit(1)
-}
 
-const snapshot = {}
-for (const file of (await sourceFiles(sourceRoot)).sort()) {
-  const found = literals(
-    await readFile(file, 'utf8'),
-    file.endsWith('/tooltips.ts'),
-  )
-  if (found.length > 0)
-    snapshot[relative(sourceRoot, file).replaceAll('\\', '/')] = found
-}
-
-const unlisted = Object.entries(snapshot).flatMap(([path, current]) =>
-  current.map((literal) => `  ${path}: ${literal}`),
+const counts = Object.fromEntries(
+  [...found]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([path, nodes]) => [path, nodes.size]),
 )
-if (unlisted.length > 0) {
-  console.error('Hardcoded UI strings must use locale catalog keys:')
-  for (const literal of unlisted) console.error(literal)
-  console.error('Migrate literals to catalog keys.')
+let allowed
+try {
+  allowed = JSON.parse(await readFile(allowlistPath, 'utf8'))
+} catch (error) {
+  if (!write || error.code !== 'ENOENT') throw error
+  // The initial widened inventory creates its baseline; subsequent writes
+  // enforce the same per-file ceilings as ordinary checks.
+  allowed = counts
+}
+const growth = Object.entries(counts).filter(
+  ([path, count]) => count > (allowed[path] ?? 0),
+)
+if (growth.length) {
+  for (const [path, count] of growth) {
+    console.error(
+      `${path}: ${count} displayed literals/templates (allowed ${allowed[path] ?? 0}). Use locale catalog keys.`,
+    )
+    for (const node of found.get(path).values()) {
+      const line =
+        node.getSourceFile().getLineAndCharacterOfPosition(node.getStart())
+          .line + 1
+      console.error(
+        `  ${line}: ${node.getText().replace(/\s+/gu, ' ').slice(0, 160)}`,
+      )
+    }
+  }
   process.exit(1)
 }
+if (write)
+  await writeFile(allowlistPath, `${JSON.stringify(counts, null, 2)}\n`)
+else {
+  const stale = Object.entries(allowed).filter(
+    ([path, ceiling]) => (counts[path] ?? 0) < ceiling,
+  )
+  if (stale.length) {
+    for (const [path, ceiling] of stale)
+      console.error(
+        `${path}: allowlist says ${ceiling}, found ${counts[path] ?? 0}. Run pnpm check:ui-strings:write to lower it.`,
+      )
+    process.exit(1)
+  }
+}
+console.log(
+  `UI strings: ${Object.values(counts).reduce((sum, count) => sum + count, 0)} displayed literals/templates in ${Object.keys(counts).length} files`,
+)
+for (const [path, count] of Object.entries(counts)
+  .sort(([, a], [, b]) => b - a)
+  .slice(0, 10))
+  console.log(`  ${count} ${path}`)
