@@ -5,6 +5,7 @@ import {
   fetchVideoFrameRendition,
   probeMediaStatus,
 } from '../src/media-resolver.js'
+import { subscribeRequestFailures } from '../src/request-failure.js'
 
 describe('MediaResolver', () => {
   it('sends bounded Range header and truncates multi-megabyte text previews cleanly', async () => {
@@ -48,28 +49,40 @@ describe('MediaResolver', () => {
     expect(cancelled).toBe(true)
   })
 
-  it('keeps asset probes as HEAD without reading a refused body', async () => {
-    const response = new Response('missing', { status: 404 })
+  it('keeps HEAD refusal bodies unread and lets callers choose silent statuses', async () => {
     const signal = new AbortController().signal
-    expect(
-      await probeMediaStatus(
-        'https://engine/nested/api/assets/blake3%3Aa%2Fb',
-        {
-          signal,
-          expectedStatuses: [404],
-          fetchFn: async (url, init) => {
-            expect(url).toBe('https://engine/nested/api/assets/blake3%3Aa%2Fb')
-            expect(init).toMatchObject({
-              method: 'HEAD',
+    for (const expectedStatuses of [undefined, [404]]) {
+      const response = new Response('missing', { status: 404 })
+      const failures: number[] = []
+      const unsubscribe = subscribeRequestFailures((failure) => {
+        failures.push(failure.status!)
+      })
+      try {
+        expect(
+          await probeMediaStatus(
+            'https://engine/nested/api/assets/blake3%3Aa%2Fb',
+            {
               signal,
-              expectedStatuses: [404],
-            })
-            return response
-          },
-        },
-      ),
-    ).toBe(404)
-    expect(response.bodyUsed).toBe(false)
+              expectedStatuses,
+              fetchFn: async (url, init) => {
+                expect(url).toBe(
+                  'https://engine/nested/api/assets/blake3%3Aa%2Fb',
+                )
+                expect(init).toMatchObject({
+                  method: 'HEAD',
+                  signal,
+                })
+                return response
+              },
+            },
+          ),
+        ).toBe(404)
+        expect(response.bodyUsed).toBe(false)
+        expect(failures).toEqual(expectedStatuses === undefined ? [404] : [])
+      } finally {
+        unsubscribe()
+      }
+    }
   })
 
   it('decodes PNG video frame renditions and rejects malformed headers', async () => {

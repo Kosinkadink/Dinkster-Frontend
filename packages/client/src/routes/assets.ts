@@ -135,9 +135,7 @@ export function requestAssetUrl(
     ...(init?.headers === undefined ? {} : { headers }),
     ...(init?.signal == null ? {} : { signal: init.signal }),
     ...(init?.cache === undefined ? {} : { cache: init.cache }),
-    ...(init?.expectedStatuses === undefined
-      ? {}
-      : { expectedStatuses: init.expectedStatuses }),
+    expectedStatuses: init?.expectedStatuses ?? [],
     ...(init?.method === 'HEAD' ? { head: true } : {}),
   })
 }
