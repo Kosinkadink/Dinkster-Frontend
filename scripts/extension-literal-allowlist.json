@@ -43,7 +43,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/app-state.ts",
-      "line": 9013,
+      "line": 9040,
       "column": 7,
       "symbol": "widgetType:STRING",
       "issue": 122
@@ -107,7 +107,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/editors/ScalarWidgetEditor.tsx",
-      "line": 43,
+      "line": 44,
       "column": 10,
       "symbol": "widgetType:STRING",
       "issue": 122
@@ -115,7 +115,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/editors/ScalarWidgetEditor.tsx",
-      "line": 50,
+      "line": 52,
       "column": 16,
       "symbol": "widgetType:LIST",
       "issue": 511
@@ -123,7 +123,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/editors/ScalarWidgetEditor.tsx",
-      "line": 51,
+      "line": 53,
       "column": 16,
       "symbol": "widgetType:STRING",
       "issue": 122
