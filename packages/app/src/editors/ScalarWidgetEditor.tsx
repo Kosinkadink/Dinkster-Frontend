@@ -37,6 +37,7 @@ import { ProductActionFooter, ProductField, productFieldIds } from '../ProductFo
 import { Icon } from '../Icon.js'
 import { canvasBaselineRow, devicePixelSnap, domFirstBaseline } from '../widget-editor-position.js'
 import { parseNumericCommit, parsePrimitiveListCommit, widgetCommitError } from '../widget-commit.js'
+import { useAppMessage } from '../locale.js'
 
 export function isInNodeTextEditor(ed: WidgetEditorState): boolean {
   return ed.spec?.widgetType === 'STRING' && ed.multiline
@@ -49,6 +50,7 @@ const scalarStrategies = {
 } as const
 
 const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props) => {
+  const message = useAppMessage()
   const host = props.editor
   const ed = host.ed
   const list = ed.spec?.widgetType === 'LIST'
@@ -276,15 +278,15 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     <Show when={slider}>
       <ProductSlider ariaLabel={`${ed.label} slider`} value={Number.isFinite(Number(draft())) ? Number(draft()) : Number(ed.initial ?? 0)} min={Number(ed.spec!.options['min'])} max={Number(ed.spec!.options['max'])} step={Number(numericStepConstraints(ed.spec!).step)} onInput={(value) => { setError(undefined); const parsed = parse(String(value)); if (typeof parsed === 'number') setDraft(String(parsed)) }} />
     </Show>
-    <ProductField controlId="widget-editor-value" label="Value" layout="compact" message={error()} messageTestId="widget-editor-error" invalid={error() !== undefined}>
+    <ProductField controlId="widget-editor-value" label={message('widgetEditor.value')} layout="compact" message={error()} messageTestId="widget-editor-error" invalid={error() !== undefined}>
       <Show when={ed.multiline || list} fallback={<input id="widget-editor-value" spellcheck={false} aria-labelledby={fieldIds.label} aria-autocomplete={text ? 'list' : undefined} aria-controls={open() ? interaction.listboxId : undefined} aria-describedby={error() !== undefined ? fieldIds.message : open() ? interaction.statusId : undefined} aria-invalid={error() === undefined ? undefined : 'true'} aria-expanded={text ? open() : undefined} aria-activedescendant={text ? interaction.activeOptionId(entries()) : undefined} ref={(el) => { if (text) completions.anchor(el); queueMicrotask(() => { shown = el.value; el.focus(); if (numeric) el.select() }) }} value={draft()} placeholder={typeof ed.spec?.options['placeholder'] === 'string' ? ed.spec.options['placeholder'] : undefined} onInput={(event) => { setDraft(event.currentTarget.value); setError(undefined); if (text) completionHandlers.input(event as InputEvent & { currentTarget: TextControl }) }} onClick={(event) => { if (text) requestCompletions(event.currentTarget, '') }} onKeyUp={(event) => { if (text && entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) requestCompletions(event.currentTarget, '') }} onKeyDown={(event) => { if (text && completionKeyDown(event)) return; if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); commit(event.currentTarget) } }} />}>
         <textarea id="widget-editor-value" spellcheck={spellcheck()} aria-labelledby={fieldIds.label} aria-describedby={error() === undefined ? undefined : fieldIds.message} aria-invalid={error() === undefined ? undefined : 'true'} ref={(el) => queueMicrotask(() => { shown = el.value; el.focus() })} value={initialText} placeholder={typeof ed.spec?.options['placeholder'] === 'string' ? ed.spec.options['placeholder'] : undefined} onInput={() => setError(undefined)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) { event.preventDefault(); commit(event.currentTarget) } }} />
         <ProductScrollbar />
       </Show>
     </ProductField>
     <Suggestions />
-    <div class="widget-editor-meta" data-testid="widget-editor-meta"><Show when={numeric}><dl class="widget-numeric-constraints" data-testid="widget-numeric-constraints" aria-label="Numeric constraints"><dt>Minimum</dt><dd>{Number.isFinite(ed.spec!.options['min']) || isCanonicalUnsafeInteger(ed.spec!.options['min']) ? String(ed.spec!.options['min']) : 'unbounded'}</dd><dt>Maximum</dt><dd>{Number.isFinite(ed.spec!.options['max']) || isCanonicalUnsafeInteger(ed.spec!.options['max']) ? String(ed.spec!.options['max']) : 'unbounded'}</dd><dt>Step</dt><dd>{(Number.isFinite(ed.spec!.options['step']) && Number(ed.spec!.options['step']) > 0) || isCanonicalUnsafeInteger(ed.spec!.options['step']) ? String(ed.spec!.options['step']) : `${numericStepConstraints(ed.spec!).step} (default)`}</dd></dl></Show><Show when={ed.multiline}><ProductShortcutText text={ed.spec ? '`Ctrl+Enter` to commit' : 'JSON'} /></Show></div>
-    <ProductActionFooter><ProductButton size="compact" data-testid="widget-editor-cancel" onPointerDown={(event) => event.preventDefault()} onClick={props.close}><Icon icon={X} /> Cancel</ProductButton><ProductButton size="compact" variant="accent" data-testid="widget-editor-commit" onPointerDown={(event) => event.preventDefault()} onClick={(event) => { const field = event.currentTarget.closest('.widget-editor')?.querySelector<TextControl>('input, textarea'); if (field) commit(field) }}><Icon icon={Check} /> Commit</ProductButton></ProductActionFooter>
+    <div class="widget-editor-meta" data-testid="widget-editor-meta"><Show when={numeric}><dl class="widget-numeric-constraints" data-testid="widget-numeric-constraints" aria-label={message('widgetEditor.constraints')}><dt>{message('widgetEditor.minimum')}</dt><dd>{Number.isFinite(ed.spec!.options['min']) || isCanonicalUnsafeInteger(ed.spec!.options['min']) ? String(ed.spec!.options['min']) : 'unbounded'}</dd><dt>{message('widgetEditor.maximum')}</dt><dd>{Number.isFinite(ed.spec!.options['max']) || isCanonicalUnsafeInteger(ed.spec!.options['max']) ? String(ed.spec!.options['max']) : 'unbounded'}</dd><dt>{message('widgetEditor.step')}</dt><dd>{(Number.isFinite(ed.spec!.options['step']) && Number(ed.spec!.options['step']) > 0) || isCanonicalUnsafeInteger(ed.spec!.options['step']) ? String(ed.spec!.options['step']) : `${numericStepConstraints(ed.spec!).step} (default)`}</dd></dl></Show><Show when={ed.multiline}><ProductShortcutText text={ed.spec ? '`Ctrl+Enter` to commit' : 'JSON'} /></Show></div>
+    <ProductActionFooter><ProductButton size="compact" data-testid="widget-editor-cancel" onPointerDown={(event) => event.preventDefault()} onClick={props.close}><Icon icon={X} /> {message('common.cancel')}</ProductButton><ProductButton size="compact" variant="accent" data-testid="widget-editor-commit" onPointerDown={(event) => event.preventDefault()} onClick={(event) => { const field = event.currentTarget.closest('.widget-editor')?.querySelector<TextControl>('input, textarea'); if (field) commit(field) }}><Icon icon={Check} /> {message('widgetEditor.commit')}</ProductButton></ProductActionFooter>
     <ProductScrollbar inside />
   </div>
 }

@@ -6,6 +6,7 @@ import { VideoPreview } from './VideoPreview.js'
 import type { VideoPlaybackState, VideoPreferences } from './video-preview.js'
 import { AudioTransport } from './AudioTransport.js'
 import { PreviewDownload } from './PreviewDownload.js'
+import { useAppMessage } from './locale.js'
 
 const LIVE_FRAME_ANNOUNCEMENT_INTERVAL_MS = 2_000
 
@@ -23,6 +24,7 @@ export function AppPreviewSurface(props: {
   /** What the heading's Download saves for a video or a sound. */
   readonly onMediaDownload?: (download: NonNullable<NodePreview['download']> | undefined) => void
 }) {
+  const message = useAppMessage()
   let announcedSourceKey: string | undefined
   let pendingFrameSourceKey: string | undefined
   let frameTimer: ReturnType<typeof setTimeout> | undefined
@@ -123,7 +125,7 @@ export function AppPreviewSurface(props: {
     >
       <span class="app-view-assistive-text" data-testid="app-preview-announcement">{announcement()}</span>
       <Show when={props.surface.preview === undefined && props.surface.text === undefined}>
-        <p class="app-preview-status" data-testid="app-preview-status" role="status">Preview appears after execution.</p>
+        <p class="app-preview-status" data-testid="app-preview-status" role="status">{message('preview.afterExecution')}</p>
       </Show>
       <Show when={props.surface.preview}>
         {(preview) => (
@@ -138,7 +140,7 @@ export function AppPreviewSurface(props: {
             </Show>
             <Show when={preview().image !== undefined && preview().status === undefined && !videoPlayer()}>
               <ProductImage place="app" src={undefined} image={preview().image}
-                width={preview().width} height={preview().height} checker alt="Image preview" />
+                width={preview().width} height={preview().height} checker alt={message('preview.image')} />
             </Show>
             <Show when={preview().image === undefined && (preview().src === undefined || preview().kind === 'model3d')}>
               <Show when={preview().status === 'loading'} fallback={
@@ -156,7 +158,7 @@ export function AppPreviewSurface(props: {
                   {(label) => <span class="app-preview-count">{label()}</span>}
                 </Show>
                 <Show when={!videoPlayer() && preview().colorTransform}>
-                  {(label) => <span data-testid="app-preview-color-transform">Preview color: {label()}</span>}
+                  {(label) => <span data-testid="app-preview-color-transform">{message('preview.color', { color: label() })}</span>}
                 </Show>
               </div>
             </Show>

@@ -65,12 +65,12 @@ export function AssetSelectionEditor(props: {
   const current = () => !page.pending() && !error() && page.value()?.authority === props.authority?.()
     ? displayed() : undefined
   return <div class="widget-editor asset-editor widget-modal-editor" data-testid="asset-selection-editor">
-    <div class="asset-editor-context"><strong>Source selection</strong><span>{props.kind}</span></div>
+    <div class="asset-editor-context"><strong>{message('assetSelection.sourceSelection')}</strong><span>{props.kind}</span></div>
     <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
       action={failure.retryable ? <ProductRetryButton pending={page.pending()} onClick={refresh} /> : undefined} />}</Show>
     <Show when={!error()}>
     <div class="asset-editor-body">
-      <section class="asset-browser-section" aria-label="Source options" inert={page.pending()} aria-busy={page.pending()}>
+      <section class="asset-browser-section" aria-label={message('assetSelection.sourceOptions')} inert={page.pending()} aria-busy={page.pending()}>
         <Show when={scopeGeneration()} keyed>{(_scope) =>
           <CollectionPanel sources={sources()} variant="select" defaultMode="list" searchPriority="primary"
             searchLabel="Search source options" searchPlaceholder="Search source options"
@@ -80,8 +80,8 @@ export function AssetSelectionEditor(props: {
           />
         }</Show>
       </section>
-      <section class="asset-selection-summary" aria-label="Selection">
-        <header class="asset-section-heading"><div><span class="asset-section-eyebrow">Selection</span>
+      <section class="asset-selection-summary" aria-label={message('assetSelection.selection')}>
+        <header class="asset-section-heading"><div><span class="asset-section-eyebrow">{message('assetSelection.selection')}</span>
           <h3>{selected() ?? 'Nothing selected'}</h3></div></header>
         <Show when={displayed()} fallback={<p class="asset-source-description">{options() === undefined
           ? message('assets.sourceReading') : selected() === undefined
@@ -95,14 +95,14 @@ export function AssetSelectionEditor(props: {
     </div>
     </Show>
     <ProductActionFooter>
-      <Show when={!error()}><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>Refresh</ProductButton></Show>
-      <Show when={!error() && props.browseFiles}><ProductButton icon={File} onClick={() => props.browseFiles?.()}>Browse files</ProductButton></Show>
-      <ProductButton icon={X} onClick={props.close}>Cancel</ProductButton>
+      <Show when={!error()}><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>{message('assetSelection.refresh')}</ProductButton></Show>
+      <Show when={!error() && props.browseFiles}><ProductButton icon={File} onClick={() => props.browseFiles?.()}>{message('assetSelection.browse')}</ProductButton></Show>
+      <ProductButton icon={X} onClick={props.close}>{message('common.cancel')}</ProductButton>
       <Show when={!error()}>
       <ProductButton icon={Check} variant="primary" disabled={current() === undefined} onClick={() => {
         const option = current()
         if (!page.pending() && option !== undefined) props.commit(option.name)
-      }}>Use selection</ProductButton>
+      }}>{message('assetSelection.use')}</ProductButton>
       </Show>
     </ProductActionFooter>
   </div>
