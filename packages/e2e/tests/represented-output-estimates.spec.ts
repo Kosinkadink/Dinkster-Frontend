@@ -62,7 +62,7 @@ test('an uploaded selected asset estimates its represented output before executi
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/diagnostics', (route) => route.fulfill({ json: {} }))
-  await page.route('/api/mounts*', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('/api/mounts*', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,

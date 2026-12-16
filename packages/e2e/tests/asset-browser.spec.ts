@@ -64,7 +64,7 @@ async function installMockBackend(page: Page, requests: Request[]): Promise<void
       // once said 'readonly', which let the frontend ship a decoder that
       // silently hid every real read mount - the fixture must speak the
       // server vocabulary, never the frontend's guess.
-      await route.fulfill({ json: { mounts: [
+      await route.fulfill({ json: { mountChangesAllowed: false, mounts: [
         { id: 'input', mode: 'read', state: 'ready' },
         { id: 'shared', mode: 'readwrite', state: 'ready' },
         { id: 'indexing', mode: 'read', state: 'scanning' },

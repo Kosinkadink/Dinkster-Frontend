@@ -53,7 +53,7 @@ export function WorkflowQueueControl(props: {
       intent="add"
       icon={Play}
       data-testid="queue-button"
-      aria-label={`Run ${props.owner.title}`}
+      aria-label={message('queue.runNamed', { title: props.owner.title })}
       data-tooltip-label={props.blockedReason ?? message('command.workflow.queue')}
       data-tooltip-shortcut={props.blockedReason === undefined ? 'Ctrl+Enter' : undefined}
       disabled={!props.canQueue}
@@ -82,7 +82,7 @@ export function WorkflowQueueControl(props: {
     return [
       ...(running > 0 ? [`${running} running`] : []),
       ...(waiting > 0 ? [`${waiting} queued`] : []),
-    ].join(', ') || 'No active jobs'
+    ].join(', ') || message('queue.noActiveJobs')
   }
   const rows = () => runOrder(props.executions)
 
@@ -140,7 +140,7 @@ export function WorkflowQueueControl(props: {
         <ProductButton
           ref={toggle}
           data-testid="workflow-queue-toggle"
-          aria-label={`${summary()}: ${open() ? 'Hide' : 'Show'} runs for ${props.owner.title}`}
+          aria-label={message(open() ? 'queue.hideRunsNamed' : 'queue.showRunsNamed', { summary: summary(), title: props.owner.title })}
           // The summary tooltip would cover the open list's first row, which says the same.
           data-tooltip-label={open() ? undefined : summary()}
           data-running={activity().running > 0}
@@ -178,7 +178,7 @@ export function WorkflowQueueControl(props: {
         <Show when={progress()}>
           {(current) => (
             <RunProgress class="workflow-queue-line" testId="workflow-progress" progress={current()}
-              label={`${props.owner.title} workflow progress`} nodeLabel={message('queue.nodeProgress', { title: props.owner.title })} />
+              label={message('queue.workflowProgress', { title: props.owner.title })} nodeLabel={message('queue.nodeProgress', { title: props.owner.title })} />
           )}
         </Show>
       </div>
@@ -198,7 +198,7 @@ export function WorkflowQueueControl(props: {
           id={popoverId}
           class="workflow-queue-popover"
           role="region"
-          aria-label={`Queue for ${props.owner.title}`}
+          aria-label={message('queue.forNamed', { title: props.owner.title })}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               event.preventDefault()

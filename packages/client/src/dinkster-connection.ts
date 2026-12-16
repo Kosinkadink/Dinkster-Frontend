@@ -29,6 +29,7 @@ import {
 } from "./credentials.js";
 import { requestWithDeadline } from "./request-deadline.js";
 import { engineApi, type EngineApi } from "./routes/index.js";
+import { routeFailure } from "./http-endpoint.js";
 import type { MountEntriesRequest } from "./routes/mounts.js";
 import { registryFetch } from "./registry-fetch.js";
 import { LocalUploadCapabilityController } from "./dinkster-local-upload.js";
@@ -456,8 +457,6 @@ export class DinksterConnection {
   private schemaBody: string | undefined;
   private decodedSchemas: SchemaRegistry | undefined;
   private lastSchemasEtag: string | undefined;
-  private lastProjectsEtag: string | undefined;
-  private readonly projectEtags = new Map<string, string>();
   private schemaRequestGeneration = 0;
   private newestSchemaFetch:
     | { generation: number; promise: Promise<SchemaRegistry> }
@@ -935,11 +934,10 @@ export class DinksterConnection {
       if (this.localUpload.hasCapability)
         return this.fetchSchemasPass(generation, signal, pairingAttempts, true);
     }
-    // Wire version rides the dinkster header (schemaWire) on current backends;
-    // top-level schemaVersion is the API surface version there. Older shapes
-    // carry the wire version top-level. Same resolution as parseDinksterNodes.
-    const wireVersion =
-      serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion;
+    // Wire version rides the dinkster header (schemaWire); top-level
+    // schemaVersion is the API surface version. Same resolution as
+    // parseDinksterNodes.
+    const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire;
     if (wireVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
       throw new SchemaVersionMismatchError(
         header?.schemaWire ?? wireVersion,
@@ -1556,7 +1554,7 @@ export class DinksterConnection {
   async fetchHistoryJob(
     run: HistoryRunRecord,
   ): Promise<DinksterJobRecord | undefined> {
-    const jobRef = run.jobRef ?? run.runId;
+    const jobRef = run.jobRef;
     const res = await this.executionRequest(
       "inspect",
       this.api.execution.jobByRef(jobRef),
@@ -2055,17 +2053,7 @@ export class DinksterConnection {
     } = {},
   ): Promise<LocalAssetCatalogPage> {
     const endpoint = "GET /api/projects/{id}/outputs";
-    const query = new URLSearchParams();
-    if (options.limit !== undefined) query.set("limit", String(options.limit));
-    if (options.cursor !== undefined) query.set("cursor", options.cursor);
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/projects/${encodeURIComponent(project)}/outputs?${query}`,
-      {
-        cache: "no-store",
-        ...(options.signal !== undefined ? { signal: options.signal } : {}),
-      },
-    );
-    if (!res.ok) throw await requestFailure(res);
+    const res = await this.api.projects.outputs(project, options);
     const payload = (await res.json()) as {
       assets?: unknown;
       cursor?: unknown;
@@ -3083,12 +3071,7 @@ export class DinksterConnection {
       restartRequired?: unknown;
       pendingRemovals?: unknown;
     };
-    // Compatibility: a response without the field (older backend) decodes
-    // as false - read-only; a present non-boolean is a protocol error.
-    if (
-      payload.mountChangesAllowed !== undefined &&
-      typeof payload.mountChangesAllowed !== "boolean"
-    ) {
+    if (typeof payload.mountChangesAllowed !== "boolean") {
       throw new Error("GET /api/mounts: malformed mountChangesAllowed");
     }
     const rows = payload.mounts;
@@ -3177,10 +3160,7 @@ export class DinksterConnection {
       ...(typeof payload.revision === "string"
         ? { revision: payload.revision }
         : {}),
-      mountChangesAllowed:
-        payload.mountChangesAllowed === undefined
-          ? false
-          : payload.mountChangesAllowed,
+      mountChangesAllowed: payload.mountChangesAllowed,
       ...(typeof payload.importMount === "string"
         ? { importMount: payload.importMount }
         : {}),
@@ -3742,11 +3722,7 @@ export class DinksterConnection {
   async activeEnvironment(
     signal?: AbortSignal,
   ): Promise<{ readonly id: string; readonly snapshot: string } | null> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/environment`, {
-      cache: "no-store",
-      ...(signal === undefined ? {} : { signal }),
-    });
-    if (!res.ok) throw await requestFailure(res);
+    const res = await this.api.projectEnvironment.active(signal);
     const payload: unknown = await res.json();
     if (
       typeof payload !== "object" ||
@@ -3769,45 +3745,15 @@ export class DinksterConnection {
     return { id: row["id"], snapshot: row["snapshot"] };
   }
 
-  get projectsEtag(): string | undefined {
-    return this.lastProjectsEtag;
-  }
-
-  projectEtag(id: string): string | undefined {
-    return this.projectEtags.get(id);
-  }
-
   /** One page of live projects. */
   async listProjects(
     cursor?: string,
     signal?: AbortSignal,
-    options?: { readonly ifNoneMatch?: string | undefined },
   ): Promise<{
     readonly items: readonly LibraryProject[];
     readonly cursor: string | null;
-    readonly notModified?: boolean;
   }> {
-    const query = new URLSearchParams({ limit: "100" });
-    if (cursor !== undefined) query.set("cursor", cursor);
-    const conditional =
-      cursor === undefined && options?.ifNoneMatch !== undefined;
-    const res = await this.fetchFn(`${this.baseUrl}/api/projects?${query}`, {
-      ...(conditional
-        ? { headers: { "If-None-Match": options.ifNoneMatch! } }
-        : { cache: "no-store" as const }),
-      ...(signal === undefined ? {} : { signal }),
-    });
-    if (conditional && res.status === 304) {
-      this.lastProjectsEtag =
-        res.headers.get("etag") ??
-        options?.ifNoneMatch ??
-        this.lastProjectsEtag;
-      return { items: [], cursor: null, notModified: true };
-    }
-    if (!res.ok) throw await requestFailure(res);
-    if (cursor === undefined) {
-      this.lastProjectsEtag = res.headers.get("etag") ?? undefined;
-    }
+    const res = await this.api.projects.listProjects(cursor, signal);
     const payload = (await res.json()) as Record<string, unknown> | null;
     if (
       !payload ||
@@ -3832,12 +3778,7 @@ export class DinksterConnection {
     creation: ProjectCreation = {},
     signal?: AbortSignal,
   ): Promise<LibraryProject> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/projects`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, name, ...creation }),
-      ...(signal === undefined ? {} : { signal }),
-    });
+    const res = await this.api.projects.register(id, name, creation, signal);
     if (res.status === 503) {
       const gate = parseEngineNotReady(
         await res
@@ -3847,7 +3788,7 @@ export class DinksterConnection {
       );
       if (gate) throw new EngineNotReadyError(gate.state);
     }
-    if (!res.ok) throw await requestFailure(res);
+    if (!res.ok) throw await requestFailure(res, "envelope");
     const payload = (await res.json()) as { project?: unknown } | null;
     const project = decodeLibraryProject(payload?.project);
     if (project.id !== id) throw new Error("Library returned another project");
@@ -3857,42 +3798,19 @@ export class DinksterConnection {
   async getProject(
     id: string,
     signal?: AbortSignal,
-    options?: {
-      readonly ifNoneMatch?: string | undefined;
-      readonly cached?: LibraryProject | undefined;
-    },
   ): Promise<LibraryProject> {
-    const conditional =
-      options?.ifNoneMatch !== undefined && options.cached !== undefined;
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/projects/${encodeURIComponent(id)}`,
-      {
-        ...(conditional
-          ? { headers: { "If-None-Match": options.ifNoneMatch! } }
-          : { cache: "no-store" as const }),
-        ...(signal === undefined ? {} : { signal }),
-      },
-    );
-    if (conditional && res.status === 304) {
-      const etag = res.headers.get("etag") ?? options.ifNoneMatch;
-      if (etag !== undefined) this.projectEtags.set(id, etag);
-      return options.cached!;
-    }
-    if (!res.ok) throw await requestFailure(res);
-    const etag = res.headers.get("etag") ?? undefined;
+    const res = await this.api.projects.getProject(id, signal);
     const payload = (await res.json()) as { project?: unknown } | null;
     if (payload?.project === null)
-      throw new RequestFailure(
-        "GET",
-        `/api/projects/${encodeURIComponent(id)}`,
+      throw routeFailure(
+        "projects",
+        "getProject",
         404,
         "Project is unavailable",
       );
     const project = decodeLibraryProject(payload?.project);
     if (project.id !== id) throw new Error("Library returned another project");
     if (project.deleted) throw new Error("Project is unavailable");
-    if (etag !== undefined) this.projectEtags.set(id, etag);
-    else this.projectEtags.delete(id);
     return project;
   }
 
@@ -3901,11 +3819,7 @@ export class DinksterConnection {
     id: string,
     signal?: AbortSignal,
   ): Promise<{ readonly outputs: number; readonly bytes: number } | undefined> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/projects/${encodeURIComponent(id)}/usage`,
-      { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
-    );
-    if (!res.ok) throw await requestFailure(res);
+    const res = await this.api.projects.usage(id, signal);
     const body = (await res.json()) as {
       outputs?: unknown;
       bytes?: unknown;
@@ -3916,11 +3830,7 @@ export class DinksterConnection {
   }
 
   async projectNeeds(id: string, signal?: AbortSignal): Promise<ProjectNeeds> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/projects/${encodeURIComponent(id)}/needs`,
-      { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
-    );
-    if (!res.ok) throw await requestFailure(res);
+    const res = await this.api.projects.needs(id, signal);
     const invalid = () => new Error("Malformed project needs");
     const raw: unknown = await res.json();
     if (typeof raw !== "object" || raw === null || Array.isArray(raw))
@@ -4044,14 +3954,7 @@ export class DinksterConnection {
     id: string,
     signal?: AbortSignal,
   ): Promise<ProjectRemoval> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/projects/${encodeURIComponent(id)}/removal`,
-      {
-        cache: "no-store",
-        ...(signal === undefined ? {} : { signal }),
-      },
-    );
-    if (!res.ok) throw await requestFailure(res);
+    const res = await this.api.projects.removal(id, signal);
     const raw: unknown = await res.json();
     if (typeof raw !== "object" || raw === null || Array.isArray(raw))
       throw new Error("Malformed project removal preview");
@@ -4085,27 +3988,9 @@ export class DinksterConnection {
     folders?: Pick<ProjectRemoval, "folderRevision" | "projectFoldersRevision">,
     signal?: AbortSignal,
   ): Promise<ProjectDeletion> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/projects/${encodeURIComponent(id)}`,
-      {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          revision,
-          ...(folders
-            ? {
-                deleteFolders: true,
-                folderRevision: folders.folderRevision,
-                projectFoldersRevision: folders.projectFoldersRevision,
-              }
-            : {}),
-        }),
-        ...(signal === undefined ? {} : { signal }),
-      },
-    );
+    const res = await this.api.projects.delete(id, revision, folders, signal);
     if (res.status === 409)
       throw new Error("Project changed elsewhere. Refresh before deleting.");
-    if (!res.ok) throw await requestFailure(res);
     const payload = (await res.json()) as ProjectDeletion | null;
     if (
       !payload ||
@@ -4154,26 +4039,17 @@ export class DinksterConnection {
     patch: Readonly<Record<string, unknown>>,
     signal?: AbortSignal,
   ): Promise<LibraryProject> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/projects/${encodeURIComponent(id)}`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ revision, patch }),
-        ...(signal === undefined ? {} : { signal }),
-      },
-    );
+    const res = await this.api.projects.patch(id, revision, patch, signal);
     if (res.status === 409) {
       const failure: unknown = await res.json().catch(() => undefined);
       const reason =
-        typeof failure === "object" && failure !== null && "error" in failure
-          ? failure.error
+        typeof failure === "object" && failure !== null && "message" in failure
+          ? failure.message
           : undefined;
       throw new ProjectRevisionConflictError(
         `Project changed elsewhere. Refresh before saving.${typeof reason === "string" ? ` ${reason}` : ""}`,
       );
     }
-    if (!res.ok) throw await requestFailure(res);
     const payload = (await res.json()) as { project?: unknown } | null;
     const project = decodeLibraryProject(payload?.project);
     if (project.id !== id) throw new Error("Library returned another project");

@@ -44,7 +44,7 @@ const TABS_KEY = "dinkster.openTabs";
 
 const glslPayload = (): DinksterNodesPayload =>
   ({
-    schemaVersion: 2,
+    dinkster: { version: 'test', schemaWire: 2 },
     nodes: {
       "synthetic.shader": {
         schemaVersion: 2,

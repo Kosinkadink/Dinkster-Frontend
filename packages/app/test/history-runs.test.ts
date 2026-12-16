@@ -20,7 +20,7 @@ import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 const INT = { kind: 'concrete', types: ['INT'] }
 const nodesPayload: DinksterNodesPayload = {
-  schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+  dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
   nodes: {
     'std.math.add_ints': {
       nodeType: 'std.math.add_ints', schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, version: 1,
@@ -38,6 +38,7 @@ const DIGEST = 'blake3:' + 'a'.repeat(64)
 
 const run = (over: Partial<HistoryRunRecord> = {}): HistoryRunRecord => ({
   runId: 'run-1',
+  jobRef: 'run-1',
   scope: LIBRARY_SCOPE,
   clientId: 'cid',
   jobId: 'job-1',
@@ -386,7 +387,7 @@ describe('resubmitRunWorkflow', () => {
     // on a node type this backend does not resolve, so the queue refuses.
     const IMAGE = { kind: 'concrete', types: ['comfy.IMAGE'] }
     const comfyPayload: DinksterNodesPayload = {
-      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
       nodes: {
         'comfy.EmptyImage': {
           nodeType: 'comfy.EmptyImage', schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, version: 1, displayName: 'Empty Image',

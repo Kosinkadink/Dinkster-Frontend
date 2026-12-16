@@ -87,9 +87,8 @@ export function AppPreviewSurface(props: {
   const loadingLabel = (): string => {
     if (props.surface.preview?.statusMessage !== undefined) return props.surface.preview.statusMessage
     const raw = props.surface.preview?.kind
-    const kind = raw === 'model3d' ? '3D model' : raw
-    if (unavailable()) return kind === undefined ? 'Preview unavailable' : `${kind[0]!.toUpperCase()}${kind.slice(1)} unavailable`
-    return kind === undefined ? 'Loading preview...' : `Loading ${kind}`
+    if (unavailable()) return message(`preview.unavailable.${raw ?? 'preview'}`)
+    return message(`preview.loading.${raw ?? 'preview'}`)
   }
   const countLabel = (): string | undefined => {
     const preview = props.surface.preview

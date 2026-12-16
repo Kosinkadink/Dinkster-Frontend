@@ -195,7 +195,7 @@ test('choosing the stored row again stages an empty selection and Clear commits 
     await app.openDocument(document, 'Asset Widget')
   }, stored)
   const folder = { id: 'plates', path: '/studio/plates', mode: 'readwrite', state: 'ready', kind: 'media/image' }
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [folder] } }))
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [folder] } }))
   await page.route(/\/api\/mounts(?:\/plates)?\/entries/, (route) => route.fulfill({ json: { entries: [{ ...stored, virtualPath: 'mounts/plates/old.png', kind: 'media/image' }] } }))
   await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).invalidateMountSettings())
   await openAsset(page)
@@ -578,7 +578,7 @@ test.describe('multi-select on list-of-asset declarations', () => {
 
   test.beforeEach(async ({ page }) => {
     const folder = { id: 'plates', path: '/studio/plates', mode: 'readwrite', state: 'ready' }
-    await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [folder] } }))
+    await page.route('**/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [folder] } }))
     await page.route(/\/api\/mounts(?:\/plates)?\/entries/, (route) => route.fulfill({ json: { entries: [ref(1), ref(2)] } }))
     await page.evaluate(() => {
       window.__dinksterTest!.app.registerSchemas([{

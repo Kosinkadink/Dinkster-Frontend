@@ -10,7 +10,7 @@
  */
 
 import type { Component, JSX } from 'solid-js'
-import { createSignal, type Signal } from '@dinkster/core'
+import { createSignal, t, type Signal } from '@dinkster/core'
 import { scopedStorageKey } from './projects.js'
 
 export type PanelPlacement = 'dock' | 'rail' | 'bottom' | 'modal' | 'floating' | 'window'
@@ -85,7 +85,7 @@ export function aggregatePanelIndicators(
   if (active.length === 0) return undefined
   const worst = active.reduce((a, b) => (SEVERITY_RANK[b.severity] > SEVERITY_RANK[a.severity] ? b : a))
   const count = active.reduce((sum, entry) => sum + entry.count, 0)
-  return { count, severity: worst.severity, label: active.length === 1 ? active[0]!.label : `${count} problems` }
+  return { count, severity: worst.severity, label: active.length === 1 ? active[0]!.label : t('shell.panel.problems.count', { count }) }
 }
 
 export interface PanelDescriptor {

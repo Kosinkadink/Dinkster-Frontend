@@ -156,7 +156,7 @@ describe('universal search model', () => {
     // activation dies inside decodeSearchHostAction.
     const INT = { kind: 'concrete', types: ['INT'] }
     const nodesPayload: DinksterNodesPayload = {
-      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
       nodes: {
         'comfy.EmptyImage': {
           nodeType: 'comfy.EmptyImage', schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, version: 1, displayName: 'Empty Image',

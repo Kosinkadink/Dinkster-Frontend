@@ -204,7 +204,7 @@ export function engineProjectsRead(
     Partial<
       Pick<
         DinksterConnection,
-        "baseUrl" | "projectsEtag" | "usesSharedTransport"
+        "baseUrl" | "usesSharedTransport"
       >
     >,
 ) {
@@ -217,37 +217,18 @@ export function engineProjectsRead(
   return versionedPageRead<readonly LibraryProject[]>(
     owner,
     key,
-    async (context) => {
+    async () => {
       const projects: LibraryProject[] = [];
       const cursors = new Set<string>();
       let cursor: string | undefined;
-      let firstPage = true;
       do {
         if (connection.principalGeneration.get() !== principal) {
           throw new Error("Project authority changed");
         }
-        const page =
-          firstPage &&
-          context.etag !== undefined &&
-          context.previousValue !== undefined
-            ? await connection.listProjects(cursor, undefined, {
-                ifNoneMatch: context.etag,
-              })
-            : await connection.listProjects(cursor);
+        const page = await connection.listProjects(cursor);
         if (connection.principalGeneration.get() !== principal) {
           throw new Error("Project authority changed");
         }
-        if (
-          firstPage &&
-          page.notModified === true &&
-          context.previousValue !== undefined
-        ) {
-          return {
-            kind: "not-modified",
-            etag: connection.projectsEtag ?? context.etag,
-          };
-        }
-        firstPage = false;
         projects.push(...page.items);
         cursor = page.cursor ?? undefined;
         if (cursor !== undefined && cursors.has(cursor)) {
@@ -258,7 +239,6 @@ export function engineProjectsRead(
       return {
         kind: "fresh",
         value: projects,
-        etag: connection.projectsEtag,
       };
     },
   );
@@ -272,7 +252,6 @@ export function engineProjectRead(
         DinksterConnection,
         | "baseUrl"
         | "principalGeneration"
-        | "projectEtag"
         | "usesSharedTransport"
       >
     >,
@@ -287,18 +266,11 @@ export function engineProjectRead(
           projectId,
           connection.principalGeneration?.get() ?? 0,
         );
-  return versionedPageRead<LibraryProject>(owner, key, async (context) => {
-    const project =
-      context.etag !== undefined && context.previousValue !== undefined
-        ? await connection.getProject(projectId, undefined, {
-            ifNoneMatch: context.etag,
-            cached: context.previousValue,
-          })
-        : await connection.getProject(projectId);
+  return versionedPageRead<LibraryProject>(owner, key, async () => {
+    const project = await connection.getProject(projectId);
     return {
       kind: "fresh",
       value: project,
-      etag: connection.projectEtag?.(projectId) ?? context.etag,
       version: project.revision,
     };
   });

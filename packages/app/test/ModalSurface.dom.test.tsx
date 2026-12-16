@@ -1720,9 +1720,8 @@ describe('ASSET widget modal integration', () => {
       initial: null,
     }
     const registry = buildDinksterRegistry(asConnectionId('native'), {
-      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
       nodes: {},
-      dinkster: { ...(policy !== undefined ? { uploadLimits: policy } : {}) },
+      dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION, ...(policy !== undefined ? { uploadLimits: policy } : {}) },
     })
     const importFile = vi.fn(async () => {
       if (transport === 'error') throw new Error('/private/source.webm')

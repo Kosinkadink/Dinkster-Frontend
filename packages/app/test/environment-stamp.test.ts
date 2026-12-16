@@ -33,7 +33,6 @@ const FRONTEND_VERSION = (
 
 /** A Dinkster /api/nodes payload with the full environment surface (5b58c53). */
 const nodesPayload: DinksterNodesPayload = {
-  schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
   dinkster: { version: '0.9.0', schemaWire: 2 },
   packs: {
     core: { displayName: 'Dinkster Core', version: '1.2.0' },
