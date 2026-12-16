@@ -41,9 +41,9 @@ it('publishes usage before details and limits, keeps it after their failure and 
   const connection = {
     principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
-    api: { memory: { status: (details = false) => details ? new Promise<MemoryStatus>((resolve, reject) => { answerDetails = resolve; failDetails = reject }) : Promise.resolve(payload) } },
+    api: { memory: { status: (details = false) => details ? new Promise<MemoryStatus>((resolve, reject) => { answerDetails = resolve; failDetails = reject }) : Promise.resolve(payload) },
+      runtimeSettings: { settings: () => new Promise((resolve, reject) => { answerSettings = resolve; failSettings = reject }) } },
     onMemoryStatus: (listener: (value: MemoryStatus) => void) => { push = listener; return () => {} },
-    fetchRuntimeSettings: () => new Promise((resolve, reject) => { answerSettings = resolve; failSettings = reject }),
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
@@ -105,10 +105,11 @@ it('matches multi-card limit numbers to headings and applies edits to the matchi
   const connection = {
     principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
-    api: { memory: { status: async () => snapshot('NVIDIA RTX PRO 6000') } },
+    api: { memory: { status: async () => snapshot('NVIDIA RTX PRO 6000') }, runtimeSettings: {
+      settings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: { 'vram:cuda:3': '7G' }, writable: true } } }),
+      update: updateRuntimeSetting,
+    } },
     onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
-    fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: { 'vram:cuda:3': '7G' }, writable: true } } }),
-    updateRuntimeSetting,
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
@@ -137,10 +138,11 @@ it('stages typed limits until Apply, resets without writing and keeps a rejected
   const updateRuntimeSetting = vi.fn(async (_category: string, value: unknown) => section(value))
   const connection = {
     principalGeneration: coreSignal(0),
-    status: coreSignal<ConnectionStatus>('connected'), api: { memory: { status: async () => payload } },
+    status: coreSignal<ConnectionStatus>('connected'), api: { memory: { status: async () => payload }, runtimeSettings: {
+      settings: async () => ({ categories: { granted: ['memory-headroom'], available: ['memory-headroom'] }, settings: { 'memory-headroom': section(123456789) } }),
+      update: updateRuntimeSetting,
+    } },
     onMemoryStatus: () => () => {},
-    fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-headroom'], available: ['memory-headroom'] }, settings: { 'memory-headroom': section(123456789) } }),
-    updateRuntimeSetting,
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
@@ -185,9 +187,8 @@ it('publishes the complete detailed snapshot before a held base read and rejects
     api: { memory: { status: (details = false) => new Promise<MemoryStatus>((resolve) => {
       if (details) answerDetails = resolve
       else answerBase = resolve
-    }) } },
+    }) }, runtimeSettings: { settings: async () => ({ categories: { granted: [], available: [] }, settings: {} }) } },
     onMemoryStatus: () => () => {},
-    fetchRuntimeSettings: async () => ({ categories: { granted: [], available: [] }, settings: {} }),
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
@@ -230,12 +231,11 @@ it('ends initial loading after a telemetry failure and retries before recovery',
   const connection = {
     principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
-    api: { memory: { status: (details = false) => details ? new Promise<MemoryStatus>(() => {}) : new Promise<MemoryStatus>((_resolve, rejectRequest) => { reject = rejectRequest }) } },
-    onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
-    fetchRuntimeSettings: async () => {
+    api: { memory: { status: (details = false) => details ? new Promise<MemoryStatus>(() => {}) : new Promise<MemoryStatus>((_resolve, rejectRequest) => { reject = rejectRequest }) }, runtimeSettings: { settings: async () => {
       if (settingsFailed) throw new Error('Settings unavailable')
       return { categories: { granted: [], available: [] }, settings: {} }
-    },
+    } } },
+    onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
@@ -272,7 +272,7 @@ it.each([
   const measured = { freeBytes: 5e9, totalBytes: 12e9, ...(allocator ? { torchReservedBytes: inconsistent ? 12e9 : 4e9, torchAllocatedBytes: 3.5e9 } : {}) }
   const { consumerDetails: _details, ...base } = payload
   const status: MemoryStatus = { ...base, ...(models ? { consumerDetails: payload.consumerDetails! } : {}), memoryGovernor: { 'vram:cuda:0': { ...payload.memoryGovernor!['vram:cuda:0']!, measured } } }
-  const connection = { principalGeneration: coreSignal(0), status: coreSignal<ConnectionStatus>('connected'), api: { memory: { status: async () => status } }, onMemoryStatus: () => () => {}, fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-headroom'], available: ['memory-headroom'] }, settings: { 'memory-headroom': { value: 1e9, writable: true } } }) } as unknown as DinksterConnection
+  const connection = { principalGeneration: coreSignal(0), status: coreSignal<ConnectionStatus>('connected'), api: { memory: { status: async () => status }, runtimeSettings: { settings: async () => ({ categories: { granted: ['memory-headroom'], available: ['memory-headroom'] }, settings: { 'memory-headroom': { value: 1e9, writable: true } } }) } }, onMemoryStatus: () => () => {} } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   await flush()
@@ -285,7 +285,7 @@ it('preserves untouched sizes and unnamed budgets when applying a named budget',
   const configured = { 'vram:cuda:0': '7G', ram: 123456789, disk: 25e9, 'vram:cuda:1': 6e9, custom: 987654321 }
   const status: MemoryStatus = { ...payload, memoryGovernor: { ...payload.memoryGovernor, ram: { ...payload.memoryGovernor!['vram:cuda:0']!, measured: null }, 'vram:cuda:1': { ...payload.memoryGovernor!['vram:cuda:0']!, measured: null } } }
   const updateRuntimeSetting = vi.fn(async (_category: string, value: unknown) => ({ value, writable: true }))
-  const connection = { principalGeneration: coreSignal(0), status: coreSignal<ConnectionStatus>('connected'), api: { memory: { status: async () => status } }, onMemoryStatus: () => () => {}, fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: configured, writable: true } } }), updateRuntimeSetting } as unknown as DinksterConnection
+  const connection = { principalGeneration: coreSignal(0), status: coreSignal<ConnectionStatus>('connected'), api: { memory: { status: async () => status }, runtimeSettings: { settings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: configured, writable: true } } }), update: updateRuntimeSetting } }, onMemoryStatus: () => () => {} } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   await flush()
@@ -333,7 +333,7 @@ it('offers measured-card limits without inventing a reported budget and unloads 
   } }
   const updateRuntimeSetting = vi.fn(async (_category: string, value: unknown) => ({ value, writable: true }))
   const unloadMemory = vi.fn(async () => ({ requestedBytes: 3e9, freedBytes: 3e9 }))
-  const connection = { principalGeneration: coreSignal(0), status: coreSignal<ConnectionStatus>('connected'), api: { memory: { status: async () => status, trim: unloadMemory } }, onMemoryStatus: () => () => {}, fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: {}, writable: true } } }), updateRuntimeSetting } as unknown as DinksterConnection
+  const connection = { principalGeneration: coreSignal(0), status: coreSignal<ConnectionStatus>('connected'), api: { memory: { status: async () => status, trim: unloadMemory }, runtimeSettings: { settings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: {}, writable: true } } }), update: updateRuntimeSetting } }, onMemoryStatus: () => () => {} } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   await flush()
@@ -354,9 +354,8 @@ it('reports known card totals for closed engines without counting system memory'
   const connection = (memoryGovernor: MemoryStatus['memoryGovernor']) => ({
     principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
-    api: { memory: { status: async () => ({ ...payload, memoryGovernor }) } },
+    api: { memory: { status: async () => ({ ...payload, memoryGovernor }) }, runtimeSettings: { settings: async () => ({ categories: { granted: [], available: [] }, settings: {} }) } },
     onMemoryStatus: () => () => {},
-    fetchRuntimeSettings: async () => ({ categories: { granted: [], available: [] }, settings: {} }),
   }) as unknown as DinksterConnection
   const card = payload.memoryGovernor!['vram:cuda:0']!
   const root = document.createElement('div'); document.body.append(root)
@@ -380,9 +379,8 @@ it('targets a backend repeatedly without collapsing other backends', async () =>
   const connection = {
     principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
-    api: { memory: { status: async () => ({ ...payload, memoryGovernor: null }) } },
+    api: { memory: { status: async () => ({ ...payload, memoryGovernor: null }) }, runtimeSettings: { settings: async () => ({ categories: { granted: [], available: [] }, settings: {} }) } },
     onMemoryStatus: () => () => {},
-    fetchRuntimeSettings: async () => ({ categories: { granted: [], available: [] }, settings: {} }),
   } as unknown as DinksterConnection
   const [focusBackend, setFocusBackend] = createSignal<{ id: string }>()
   const root = document.createElement('div'); document.body.append(root)
@@ -414,9 +412,8 @@ it('replaces unload only for reported live use and restores it when use ends', a
   const connection = {
     principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
-    api: { memory: { status: async () => snapshot() } },
+    api: { memory: { status: async () => snapshot() }, runtimeSettings: { settings: async () => ({ categories: { granted: [], available: [] }, settings: {} }) } },
     onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
-    fetchRuntimeSettings: async () => ({ categories: { granted: [], available: [] }, settings: {} }),
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
@@ -440,10 +437,11 @@ it('preserves focused model rows across snapshots and immediately unloads the se
   const connection = {
     principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
-    api: { memory: { status: async () => payload, trim: unloadMemory } },
+    api: { memory: { status: async () => payload, trim: unloadMemory }, runtimeSettings: {
+      settings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: {}, writable: true } } }),
+      update: async () => { throw new RequestFailure('PUT', '/api/settings', 400, 'Server refused the memory limit.') },
+    } },
     onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
-    fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: {}, writable: true } } }),
-    updateRuntimeSetting: async () => { throw new RequestFailure('PUT', '/api/settings', 400, 'Server refused the memory limit.') },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)

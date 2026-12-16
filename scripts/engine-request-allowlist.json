@@ -8,7 +8,7 @@
   "packages/app/src/Shell.tsx": 6,
   "packages/client/src/collab-connection.ts": 9,
   "packages/client/src/credentials.ts": 1,
-  "packages/client/src/dinkster-connection.ts": 129,
+  "packages/client/src/dinkster-connection.ts": 126,
   "packages/client/src/dinkster-library-api.ts": 20,
   "packages/client/src/dinkster-local-upload.ts": 2,
   "packages/client/src/dinkster-models-api.ts": 10,

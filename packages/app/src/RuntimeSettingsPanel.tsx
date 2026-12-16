@@ -16,11 +16,11 @@ import { ProductNumberInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureReason, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
-import { engineRead } from './engine-reads.js'
+import { runtimeSettingsRead } from './engine-reads.js'
 import Pencil from 'lucide-solid/icons/pencil'
 import X from 'lucide-solid/icons/x'
 
-type SettingsConnection = Pick<DinksterConnection, 'fetchRuntimeSettings' | 'updateRuntimeSetting' | 'clearRuntimeSetting'> & Partial<Pick<DinksterConnection, 'principalGeneration'>>
+type SettingsConnection = { readonly api: { readonly runtimeSettings: Pick<DinksterConnection['api']['runtimeSettings'], 'settings' | 'update' | 'clear'> } } & Partial<Pick<DinksterConnection, 'principalGeneration'>>
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -81,8 +81,8 @@ function EngineSettingRows(props: {
       if (!live) return
       try {
         stored = clear
-          ? await props.connection.clearRuntimeSetting(props.category, field)
-          : await props.connection.updateRuntimeSetting(props.category, next)
+          ? await props.connection.api.runtimeSettings.clear(props.category, field)
+          : await props.connection.api.runtimeSettings.update(props.category, next)
         if (live && submitted === revision) {
           props.onSaved(stored)
           saved = true
@@ -206,7 +206,7 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
       throw pageLoadFailure(cause, message('runtimeSettings.engine.loadFailed'), message('runtimeSettings.engine.accessDenied'))
     }
   }
-  const entity = engineRead(props.connection, 'fetchRuntimeSettings')
+  const entity = runtimeSettingsRead(props.connection)
   const read = dataRead(props.connection, 'runtime-settings', [props.connection.principalGeneration?.get() ?? 0], fetchSettings,
     { live: false, cacheable: () => answerSequence === requestSequence && activeSaves === 0 })
   const known = retainedPageValue(read)

@@ -7,4 +7,9 @@ export const ENGINE_ROUTES = {
     status: { method: 'GET', path: '/memory/status' },
     trim: { method: 'POST', path: '/cache/trim' },
   },
+  runtimeSettings: {
+    clear: { method: 'DELETE', path: '/api/settings/{category}' },
+    settings: { method: 'GET', path: '/api/settings' },
+    update: { method: 'PUT', path: '/api/settings/{category}' },
+  },
 } as const

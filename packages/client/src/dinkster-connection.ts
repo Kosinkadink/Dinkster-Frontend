@@ -183,7 +183,6 @@ import {
   record,
   requiredAndOptionalKeys,
   decodeMemoryStatus,
-  decodeRuntimeSettingsError,
   decodePermissionCategories,
   decodePrincipalSummary,
   isReplacementProblem,
@@ -1386,13 +1385,6 @@ export class DinksterConnection {
     }
   }
 
-  /** Read the server-discovered runtime settings surface. */
-  async fetchRuntimeSettings(): Promise<RuntimeSettings> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/settings`);
-    if (!res.ok) throw new RuntimeSettingsError(res.status, undefined);
-    return (await res.json()) as RuntimeSettings;
-  }
-
   async fetchSecretNames(): Promise<{
     names: readonly string[];
     canManageDeployment: boolean;
@@ -1551,52 +1543,6 @@ export class DinksterConnection {
     if (decoded === undefined)
       throw new Error("pack settings response is malformed");
     return decoded;
-  }
-
-  /** Update one discovered category; the server owns validation and gating. */
-  async updateRuntimeSetting(
-    category: string,
-    value: unknown,
-  ): Promise<RuntimeSettingSection> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/settings/${encodeURIComponent(category)}`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(value),
-      },
-    );
-    if (!res.ok) {
-      const raw: unknown = await res.json().catch(() => undefined);
-      throw new RuntimeSettingsError(
-        res.status,
-        decodeRuntimeSettingsError(res.status, raw),
-      );
-    }
-    return (await res.json()) as RuntimeSettingSection;
-  }
-
-  /** Remove a category or field override; defaults and permissions belong to the engine. */
-  async clearRuntimeSetting(
-    category: string,
-    field?: string,
-  ): Promise<RuntimeSettingSection> {
-    const query =
-      field === undefined ? "" : `?field=${encodeURIComponent(field)}`;
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/settings/${encodeURIComponent(category)}${query}`,
-      {
-        method: "DELETE",
-      },
-    );
-    if (!res.ok) {
-      const raw: unknown = await res.json().catch(() => undefined);
-      throw new RuntimeSettingsError(
-        res.status,
-        decodeRuntimeSettingsError(res.status, raw),
-      );
-    }
-    return (await res.json()) as RuntimeSettingSection;
   }
 
   async fetchPrincipals(): Promise<readonly PrincipalSummary[]> {

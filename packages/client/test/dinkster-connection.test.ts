@@ -3291,6 +3291,32 @@ describe("mount listing decode", () => {
 });
 
 describe("runtime settings transport", () => {
+  it("reads, updates scalars and clears an encoded field through the declared area", async () => {
+    const requests: { url: string; init?: RequestInit }[] = [];
+    const section = { value: 17, writable: true };
+    const connection = new DinksterConnection({
+      id: C0, baseUrl: "http://engine.test", clientId: "test",
+      webSocketFactory: () => ({}) as WebSocketLike,
+      fetchFn: async (url, init) => {
+        requests.push({ url: String(url), ...(init === undefined ? {} : { init }) });
+        return requests.length === 4
+          ? jsonResponse(409, { error: "settings-stale", message: "Refresh before saving." })
+          : jsonResponse(200, requests.length === 1 ? { settings: { jobs: section } } : section);
+      },
+    });
+    expect(await connection.api.runtimeSettings.settings()).toEqual({ settings: { jobs: section } });
+    expect(await connection.api.runtimeSettings.update("memory headroom", 17)).toEqual(section);
+    expect(await connection.api.runtimeSettings.clear("logging", "pack/a+b")).toEqual(section);
+    expect(requests.map(({ url, init }) => [url, init?.method, init?.body])).toEqual([
+      ["http://engine.test/api/settings", "GET", undefined],
+      ["http://engine.test/api/settings/memory%20headroom", "PUT", "17"],
+      ["http://engine.test/api/settings/logging?field=pack%2Fa%2Bb", "DELETE", undefined],
+    ]);
+    await expect(connection.api.runtimeSettings.update("jobs", {})).rejects.toMatchObject({
+      status: 409, code: "settings-stale", serverMessage: "Refresh before saving.",
+    });
+  });
+
   it("preserves structured 400 fields and 403 mutation errors", async () => {
     const replies = [
       jsonResponse(400, {
@@ -3333,7 +3359,7 @@ describe("runtime settings transport", () => {
       fetchFn: async () => replies.shift()!,
     });
     await expect(
-      connection.updateRuntimeSetting("worker-comfy-args", ["--port", "8188"]),
+      connection.api.runtimeSettings.update("worker-comfy-args", ["--port", "8188"]),
     ).rejects.toMatchObject({
       status: 400,
       body: expect.objectContaining({
@@ -3345,7 +3371,7 @@ describe("runtime settings transport", () => {
       offendingFlag: "--port",
       owner: "Dinkster server",
     });
-    const withoutExtendedFields = connection.updateRuntimeSetting("jobs", {
+    const withoutExtendedFields = connection.api.runtimeSettings.update("jobs", {
       maxRunningJobs: 0,
     });
     await expect(withoutExtendedFields).rejects.toMatchObject({
@@ -3356,7 +3382,7 @@ describe("runtime settings transport", () => {
       owner: undefined,
     });
     await expect(
-      connection.updateRuntimeSetting("worker-comfy-args", ["--port"]),
+      connection.api.runtimeSettings.update("worker-comfy-args", ["--port"]),
     ).rejects.toMatchObject({
       status: 400,
       body: expect.objectContaining({
@@ -3367,7 +3393,7 @@ describe("runtime settings transport", () => {
       owner: "Dinkster server",
     });
     await expect(
-      connection.updateRuntimeSetting("worker-comfy-args", ["--port"]),
+      connection.api.runtimeSettings.update("worker-comfy-args", ["--port"]),
     ).rejects.toMatchObject({
       status: 400,
       body: expect.objectContaining({
@@ -3378,7 +3404,7 @@ describe("runtime settings transport", () => {
       owner: undefined,
     });
     await expect(
-      connection.updateRuntimeSetting("logging", {
+      connection.api.runtimeSettings.update("logging", {
         level: "info",
         overrides: {},
       }),

@@ -49,7 +49,7 @@ export function ResourceLimits(props: {
     let category = ''
     try {
       for (category of categories) {
-        const section = await props.connection.updateRuntimeSetting(category, submitted[category])
+        const section = await props.connection.api.runtimeSettings.update(category, submitted[category])
         settings = { ...settings, settings: { ...settings.settings, [category]: section } }
         props.onSaved(settings)
         setDraft((current) => { const next = { ...current }; delete next[category]; return next })

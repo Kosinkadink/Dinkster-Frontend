@@ -359,7 +359,7 @@ export function processSource(
       );
     },
     async templates() {
-      const runtime = await connection.fetchRuntimeSettings();
+      const runtime = await connection.api.runtimeSettings.settings();
       if (runtime.features?.templates?.enabled !== true) return undefined;
       const registry =
         (await engineProvisionalNodesRead(connection, "__open__")())
