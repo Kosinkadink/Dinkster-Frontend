@@ -71,7 +71,7 @@ import type {
 import { predictAllocatedId } from './alloc.js'
 import { isValidActorId, uuidv4 } from '../ids.js'
 import { applyOps, type PatchOp } from './patch.js'
-import { appendHistoryRecord, DocumentStore, jsonSameValue, prepareEarlierDispatch, prepareUndoneDispatch, replayHistoryOps, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommandEvaluator, type DocumentCommitPolicy, type HistorySnapshot, type ListenerErrorSink, type PreparedDocumentDispatch } from './store.js'
+import { appendHistoryRecord, applyOpsToDocument, documentChanges, DocumentStore, historyReplayReadsChange, jsonSameValue, ownedDocument, prepareEarlierDispatch, prepareUndoneDispatch, replayHistoryOps, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommandEvaluator, type DocumentCommitPolicy, type HistorySnapshot, type ListenerErrorSink, type PreparedDocumentDispatch } from './store.js'
 import type { GroupGeometryResolver } from '../group-membership.js'
 import { toWirePatch, type DocumentSession, type SessionOp, type WirePatchOp } from './session.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
@@ -223,6 +223,23 @@ interface HistoryRecord {
   historyGroup?: string
   parts?: readonly HistoryRecord[]
 }
+
+/** A history record and the patches it held when its history last replayed against `document`. */
+interface RecordedHistory {
+  readonly record: HistoryRecord
+  readonly forward: readonly PatchOp[]
+  readonly inverse: readonly PatchOp[]
+}
+
+/** The undo and redo stacks, oldest record first, as they last replayed against `document`. */
+interface HistoryBaseline {
+  readonly document: WorkflowDocument
+  readonly undo: readonly RecordedHistory[]
+  readonly redo: readonly RecordedHistory[]
+}
+
+const sameOps = (a: readonly PatchOp[], b: readonly PatchOp[]): boolean =>
+  a === b || jsonSameValue(a as unknown as Json, b as unknown as Json)
 
 function refreshHistoryRecord(record: HistoryRecord): void {
   if (record.parts === undefined) return
@@ -390,7 +407,7 @@ class SharedDocumentSession implements DocumentSession {
     map.set(sessionPatchCommand.id, sessionPatchCommand)
     this.commands = map
 
-    this.confirmed = snapshot
+    this.confirmed = ownedDocument(snapshot)
     this.confirmedRevision = snapshotRevision
     // Inner store = optimistic document authority. Its own history is
     // disabled (0): the session keeps history itself so it survives
@@ -1233,7 +1250,7 @@ class SharedDocumentSession implements DocumentSession {
       if (this.pending.length === 1) {
         next = this.store.doc
       } else {
-        next = applyOps(this.confirmed as unknown as Json, op.patch) as unknown as WorkflowDocument
+        next = applyOpsToDocument(this.confirmed, op.patch)
         const diags = checkDocument(next)
         if (hasErrors(diags)) throw new Error(diags.find((d) => d.severity === 'error')!.message)
       }
@@ -1263,7 +1280,7 @@ class SharedDocumentSession implements DocumentSession {
     const oldGround = this.confirmed
     let next: WorkflowDocument
     try {
-      next = applyOps(this.confirmed as unknown as Json, op.patch) as unknown as WorkflowDocument
+      next = applyOpsToDocument(this.confirmed, op.patch)
       const diags = checkDocument(next)
       if (hasErrors(diags)) throw new Error(diags.find((d) => d.severity === 'error')!.message)
     } catch (e) {
@@ -1273,8 +1290,9 @@ class SharedDocumentSession implements DocumentSession {
     this.confirmedRevision = op.revision
     this.snapshotPolicy.observeConfirmed(op.revision)
     const entry = this.pending[idx]!
+    const history = this.historyBaseline()
     if (entry.record) this.removeRecord(entry.record)
-    this.rebase(oldGround, new Set([entry]), committed)
+    this.rebase(oldGround, new Set([entry]), committed, history)
     this.emitOp(op, entry.origin, oldGround, next)
     this.considerSnapshotPublication()
     return null
@@ -1284,7 +1302,7 @@ class SharedDocumentSession implements DocumentSession {
     const oldGround = this.confirmed
     let next: WorkflowDocument
     try {
-      next = applyOps(this.confirmed as unknown as Json, op.patch) as unknown as WorkflowDocument
+      next = applyOpsToDocument(this.confirmed, op.patch)
       const diags = checkDocument(next)
       if (hasErrors(diags)) throw new Error(diags.find((d) => d.severity === 'error')!.message)
     } catch (e) {
@@ -1316,6 +1334,7 @@ class SharedDocumentSession implements DocumentSession {
    */
   private rebase(
     oldGround: WorkflowDocument, skipped: ReadonlySet<PendingEntry> = new Set(), committed?: () => void,
+    history = this.historyBaseline(),
   ): void {
     const retainedDocuments = this.validateCommit === undefined ? undefined
       : sharedRetainedDocuments(this.store.doc, oldGround, this.pending.map((entry) => entry.predicted))
@@ -1420,15 +1439,15 @@ class SharedDocumentSession implements DocumentSession {
     // A foreign edit can invalidate acknowledged history as well as pending
     // intentions. Drop those records before observers census retained assets;
     // their recorded values must never overwrite the foreign document.
-    for (const [records, direction] of [[this.undoStack, 'inverse'], [this.redoStack, 'forward']] as const) {
+    for (const [records, direction, before] of [[this.undoStack, 'inverse', history.undo], [this.redoStack, 'forward', history.redo]] as const) {
       let document = this.store.doc
-      for (let index = records.length - 1; index >= 0; index--) {
+      const check = (index: number): void => {
         const record = records[index]!
         try {
           const replayed = replayHistoryOps(document, record[direction], { requireRecordedValues: true })
           if (replayed.stale === undefined) {
             document = replayed.doc
-            continue
+            return
           }
         } catch {
           // A foreign removal can make a recorded path unreachable.
@@ -1441,10 +1460,52 @@ class SharedDocumentSession implements DocumentSession {
           during: 'rebase',
         })
       }
+      // Records this rebase rewrote or removed lie above `kept`; the ones
+      // below it are as they were. Check the top in full, and the rest only
+      // when the document they now see may differ where they read.
+      let kept = 0
+      while (kept < records.length && kept < before.length && before[kept]!.record === records[kept] &&
+        sameOps(before[kept]![direction], records[kept]![direction])) kept++
+      for (let index = records.length - 1; index >= kept; index--) check(index)
+      if (!this.historyBelowMayNotReplay(history.document, before.slice(kept).map((recorded) => recorded[direction]),
+        document, records.slice(0, kept).map((record) => record[direction]))) continue
+      for (let index = kept - 1; index >= 0; index--) check(index)
     }
     committed?.()
     this.docSignal.set(this.store.doc)
     for (const conflict of conflicts) this.notifyConflict(conflict)
+  }
+
+  private historyBaseline(): HistoryBaseline {
+    const recorded = (record: HistoryRecord): RecordedHistory => ({ record, forward: record.forward, inverse: record.inverse })
+    return { document: this.store.doc, undo: this.undoStack.map(recorded), redo: this.redoStack.map(recorded) }
+  }
+
+  /**
+   * Whether history records below a rebuilt top may stop replaying. Before
+   * the rebase they replayed in order under the old top (every edit, undo,
+   * redo and rebase keeps history replaying), and a record's replay depends
+   * only on the document where it reads (historyReplayReadsChange). Under
+   * the old top they saw `oldDocument` after the old top's patches, and now
+   * they see `document`; they replay alike unless they read where the two
+   * differ.
+   */
+  private historyBelowMayNotReplay(
+    oldDocument: WorkflowDocument, oldTop: readonly (readonly PatchOp[])[],
+    document: WorkflowDocument, below: readonly (readonly PatchOp[])[],
+  ): boolean {
+    let before = oldDocument
+    for (let index = oldTop.length - 1; index >= 0; index--) {
+      try {
+        const replayed = replayHistoryOps(before, oldTop[index]!, { requireRecordedValues: true })
+        if (replayed.stale !== undefined) return true
+        before = replayed.doc
+      } catch {
+        return true
+      }
+    }
+    const changed = documentChanges(before as unknown as Json, document as unknown as Json)
+    return changed.length > 0 && below.some((ops) => historyReplayReadsChange(ops, changed))
   }
 
   /**
@@ -1453,9 +1514,10 @@ class SharedDocumentSession implements DocumentSession {
    * queued after it re-execute as on any rebase.
    */
   private dropRefused(entry: PendingEntry, code: string, message: string): void {
+    const history = this.historyBaseline()
     this.restoreCompletionHistory(entry)
     if (entry.record) this.removeRecord(entry.record)
-    this.rebase(this.confirmed, new Set([entry]))
+    this.rebase(this.confirmed, new Set([entry]), undefined, history)
     this.notifyConflict({
       invocation: entry.invocation,
       diagnostics: [diag('error', 'command', `session.refused.${code}`, message)],
@@ -1582,7 +1644,7 @@ class SharedDocumentSession implements DocumentSession {
         // head it has provably seen.
         this.syncTarget = Math.max(this.syncTarget, this.confirmedRevision, snap.revision)
         const oldGround = this.confirmed
-        this.confirmed = loaded.document
+        this.confirmed = ownedDocument(loaded.document)
         this.confirmedRevision = snap.revision
         this.snapshotPolicy.observeConfirmed(snap.revision)
         this.snapshotPolicy.observeSnapshot(snap.revision, this.clock())
@@ -1647,7 +1709,7 @@ class SharedDocumentSession implements DocumentSession {
           }
           let candidate: WorkflowDocument
           try {
-            candidate = applyOps(this.confirmed as unknown as Json, op.patch) as unknown as WorkflowDocument
+            candidate = applyOpsToDocument(this.confirmed, op.patch)
             const diagnostics = checkDocument(candidate)
             if (hasErrors(diagnostics)) throw new Error('Incoming workflow violates document invariants')
           } catch (error) {

@@ -312,7 +312,7 @@ describe('workflow model presence', () => {
     const schema: NodeSchema = { type: 'ModelLoader', displayName: 'Load model', category: 'test', source: 'v3', isOutputNode: false, body }
     backend.registry.set({ ...backend.registry.get()!, resolve: (type) => type === schema.type ? schema : undefined,
       schemas: new Map([[schema.type, schema]]) })
-    const presence = vi.spyOn(backend.connection, 'checkModelPresence').mockImplementation(async (wanted) =>
+    const presence = vi.spyOn(backend.connection.api.models, "modelPresence").mockImplementation(async (wanted) =>
       wanted.map((model) => ({ ...model, status: 'missing', plannable: true })))
     await app.openDocument({ ...CHAIN_DOC, lineage: 'models', graphs: { g0: { ...CHAIN_DOC.graphs.g0,
       nodes: { n0: { id: 'n0', type: schema.type, values } }, links: {},
@@ -435,8 +435,8 @@ describe('workflow model presence', () => {
     ])
     await vi.waitFor(() => expect(models(tab)).toHaveLength(4))
     const diagnostic = models(tab).find((entry) => entry.data?.['name'] === 'second.safetensors')!
-    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ status: 'destination-required' })
-    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
+    vi.spyOn(backend.connection.api.models, "planDownload").mockResolvedValue({ status: 'destination-required' })
+    vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
     app.reviewModelDownload(tab, diagnostic)
     const request = app.assetConsent.get()!
     expect(request.models?.map((entry) => entry.requirement)).toEqual([
@@ -464,8 +464,8 @@ describe('workflow model presence', () => {
 
   it('locates the reviewed model field or its storage without letting an old request navigate', async () => {
     const { backend, tab } = await setup({ first: 'first.safetensors', second: 'second.safetensors' }, [field('first'), field('second')])
-    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
-    vi.spyOn(backend.connection, 'planModelDownload').mockImplementation(async (requirement) =>
+    vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
+    vi.spyOn(backend.connection.api.models, "planDownload").mockImplementation(async (requirement) =>
       ({ status: requirement.name === 'second.safetensors' ? 'duplicate' : 'destination-required' }))
     app.reviewModelDownload(tab)
     await app.assetConsent.get()!.reviewModel!(1)
@@ -1113,8 +1113,8 @@ describe('late async results and dead owners', () => {
   it('blocks a retired session captured-body retry before transport', async () => {
     const { backend, tab } = (await nativeSetup())
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'a'.repeat(64))
-    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
-    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
+    vi.spyOn(backend.connection.api.models, "planDownload").mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
+    vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
     const retryWithAssets = vi.fn()
     vi.spyOn(backend.connection, 'submit').mockResolvedValue({
       ok: false,

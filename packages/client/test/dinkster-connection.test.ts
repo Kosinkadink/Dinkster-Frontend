@@ -1434,13 +1434,13 @@ describe("model provider credentials", () => {
         return jsonResponse(status, payload);
       },
     });
-    expect(await connection.fetchModelProvider()).toEqual(payload);
+    expect(await connection.api.models.providerCredentials()).toEqual(payload);
     payload = {
       provider: "huggingface",
       configured: true,
       token: "private-canary",
     };
-    expect(await connection.saveModelProviderToken("private-canary")).toEqual({
+    expect(await connection.api.models.saveProviderCredentials("private-canary")).toEqual({
       provider: "huggingface",
       configured: true,
     });
@@ -1458,7 +1458,7 @@ describe("model provider credentials", () => {
       interval: 5,
       expiresIn: 60,
     };
-    expect(await connection.startModelProviderSignIn("device")).toMatchObject({
+    expect(await connection.api.models.startProviderSignIn("device")).toMatchObject({
       flowId: "owned / flow",
       userCode: "CODE",
       verificationUri: "https://hf.co/oauth/device",
@@ -1478,7 +1478,7 @@ describe("model provider credentials", () => {
         expiresIn: 60,
       };
       await expect(
-        connection.startModelProviderSignIn("device"),
+        connection.api.models.startProviderSignIn("device"),
       ).rejects.toThrow("Invalid provider URL");
     }
     payload = {
@@ -1486,26 +1486,26 @@ describe("model provider credentials", () => {
       flowId: "owned",
       authorizationUrl: "https://hf.co/oauth/authorize",
     };
-    await expect(connection.startModelProviderSignIn("pkce")).rejects.toThrow(
+    await expect(connection.api.models.startProviderSignIn("pkce")).rejects.toThrow(
       "Invalid provider URL",
     );
     payload = { status: "pending", interval: 7 };
-    expect(await connection.pollModelProviderSignIn("owned / flow")).toEqual(
+    expect(await connection.api.models.pollProviderSignIn("owned / flow")).toEqual(
       payload,
     );
     expect(calls.at(-1)?.url).toBe(
       "/engine/api/models/providers/huggingface/sign-in/owned%20%2F%20flow?scope=local",
     );
     payload = { status: "cancelled" };
-    await connection.cancelModelProviderSignIn("owned / flow");
+    await connection.api.models.cancelProviderSignIn("owned / flow");
     expect(calls.at(-1)?.method).toBe("DELETE");
     status = 409;
     payload = { error: "provider-sign-in-refused", message: "private-canary" };
     await expect(
-      connection.saveModelProviderToken("private-canary"),
+      connection.api.models.saveProviderCredentials("private-canary"),
     ).rejects.toMatchObject({ status: 409, serverMessage: undefined });
     await expect(
-      connection.saveModelProviderToken("private-canary"),
+      connection.api.models.saveProviderCredentials("private-canary"),
     ).rejects.not.toThrow("private-canary");
     status = 200;
     payload = {
@@ -1513,7 +1513,7 @@ describe("model provider credentials", () => {
       flowId: "bad",
       authorizationUrl: "https://example.com/oauth/authorize",
     };
-    await expect(connection.startModelProviderSignIn("pkce")).rejects.toThrow(
+    await expect(connection.api.models.startProviderSignIn("pkce")).rejects.toThrow(
       "Invalid provider URL",
     );
   });
@@ -1539,14 +1539,14 @@ describe("model provider credentials", () => {
         }),
     });
     expect(
-      await connection.planModelDownload({
+      await connection.api.models.planDownload({
         name: "gated.safetensors",
         kind: "model/checkpoint",
       }),
     ).toEqual({ status: "credential-required", provider, source });
     error = "provider-grant-required";
     expect(
-      await connection.planModelDownload({
+      await connection.api.models.planDownload({
         name: "gated.safetensors",
         kind: "model/checkpoint",
       }),
@@ -1555,21 +1555,21 @@ describe("model provider credentials", () => {
     provider = "civitai";
     source = "https://civitai.com/models/123";
     expect(
-      await connection.planModelDownload({
+      await connection.api.models.planDownload({
         name: "gated.safetensors",
         kind: "model/checkpoint",
       }),
     ).toEqual({ status: "civitai-access-required", provider, source });
     provider = "untrusted-host";
     await expect(
-      connection.planModelDownload({
+      connection.api.models.planDownload({
         name: "gated.safetensors",
         kind: "model/checkpoint",
       }),
     ).rejects.toThrow("Malformed model download provider");
     error = "model-source-unavailable";
     await expect(
-      connection.planModelDownload({
+      connection.api.models.planDownload({
         name: "gated.safetensors",
         kind: "model/checkpoint",
       }),
@@ -1643,13 +1643,13 @@ describe("model download planning and owned jobs", () => {
       },
     });
     expect(
-      await connection.checkModelPresence(requested, controller.signal),
+      await connection.api.models.modelPresence(requested, controller.signal),
     ).toEqual(responses);
     expect(batches).toEqual([
       { project: "studio", scope: "local", models: requested.slice(0, 256) },
       { project: "studio", scope: "local", models: requested.slice(256) },
     ]);
-    expect(await connection.checkModelPresence([])).toEqual([]);
+    expect(await connection.api.models.modelPresence([])).toEqual([]);
     expect(batches).toHaveLength(2);
   });
 
@@ -1681,11 +1681,11 @@ describe("model download planning and owned jobs", () => {
       { models: [{ ...requirement, status: "consent-required" }] },
     ]) {
       await expect(
-        connection.checkModelPresence([requirement]),
+        connection.api.models.modelPresence([requirement]),
       ).rejects.toThrow();
     }
     status = 403;
-    await expect(connection.checkModelPresence([requirement])).rejects.toThrow(
+    await expect(connection.api.models.modelPresence([requirement])).rejects.toThrow(
       "POST /api/models/presence failed: 403",
     );
   });
@@ -1715,7 +1715,7 @@ describe("model download planning and owned jobs", () => {
         return jsonResponse(status, payload);
       },
     });
-    const plan = await connection.planModelDownload({
+    const plan = await connection.api.models.planDownload({
       name: selected.name,
       kind: selected.kind,
     });
@@ -1737,7 +1737,7 @@ describe("model download planning and owned jobs", () => {
         },
       },
     ]);
-    await connection.planModelDownload(
+    await connection.api.models.planDownload(
       { name: selected.name, kind: selected.kind },
       undefined,
       selected.source,
@@ -1749,7 +1749,7 @@ describe("model download planning and owned jobs", () => {
       scope: "local",
       source: selected.source,
     });
-    await connection.planModelDownload(
+    await connection.api.models.planDownload(
       { name: selected.name, kind: selected.kind },
       undefined,
       selected.source,
@@ -1775,7 +1775,7 @@ describe("model download planning and owned jobs", () => {
         planId: "opaque-plan",
         destinationSpace,
       };
-      expect(await connection.planModelDownload(selected)).toEqual(payload);
+      expect(await connection.api.models.planDownload(selected)).toEqual(payload);
     }
     for (const destinationSpace of [
       null,
@@ -1790,7 +1790,7 @@ describe("model download planning and owned jobs", () => {
         planId: "opaque-plan",
         destinationSpace,
       };
-      await expect(connection.planModelDownload(selected)).rejects.toThrow();
+      await expect(connection.api.models.planDownload(selected)).rejects.toThrow();
     }
     const civitai = {
       ...selected,
@@ -1803,7 +1803,7 @@ describe("model download planning and owned jobs", () => {
     };
     payload = civitai;
     expect(
-      await connection.planModelDownload(selected, undefined, civitai.source),
+      await connection.api.models.planDownload(selected, undefined, civitai.source),
     ).toEqual(civitai);
     expect(calls.at(-1)?.body).toEqual({
       name: selected.name,
@@ -1813,19 +1813,19 @@ describe("model download planning and owned jobs", () => {
       source: civitai.source,
     });
     payload = active;
-    const started = await connection.startModelDownload("opaque-plan");
+    const started = await connection.api.models.startDownload("opaque-plan");
     expect(started).toEqual(active);
     expect(calls.at(-1)?.body).toEqual({
       planId: "opaque-plan",
       consent: true,
     });
     payload = { instance: "server-one", jobs: [active] };
-    expect(await connection.fetchModelDownloads()).toEqual({
+    expect(await connection.api.models.downloads()).toEqual({
       instance: "server-one",
       jobs: [active],
     });
     payload = { ...active, received: 601 };
-    expect(await connection.fetchModelDownload(active.jobId)).toMatchObject({
+    expect(await connection.api.models.downloadJob(active.jobId)).toMatchObject({
       received: 601,
       size: 1031,
     });
@@ -1833,15 +1833,15 @@ describe("model download planning and owned jobs", () => {
       "/engine/api/models/downloads/owned%20%2F%20job?scope=local",
     );
     payload = { ...active, status: "cancelling" };
-    expect(await connection.cancelModelDownload(active.jobId)).toMatchObject({
+    expect(await connection.api.models.cancelDownload(active.jobId)).toMatchObject({
       status: "cancelling",
     });
     expect(calls.at(-1)?.method).toBe("DELETE");
     status = 404;
-    expect(await connection.fetchModelDownload(active.jobId)).toBeUndefined();
+    expect(await connection.api.models.downloadJob(active.jobId)).toBeUndefined();
     status = 200;
     payload = { instance: "server-two", jobs: [] };
-    expect(await connection.fetchModelDownloads()).toEqual({
+    expect(await connection.api.models.downloads()).toEqual({
       instance: "server-two",
       jobs: [],
     });
@@ -1875,15 +1875,15 @@ describe("model download planning and owned jobs", () => {
       webSocketFactory: () => ({}) as WebSocketLike,
       fetchFn: async () => jsonResponse(200, payload),
     });
-    expect(await connection.fetchModelDownload("job")).toEqual(payload);
+    expect(await connection.api.models.downloadJob("job")).toEqual(payload);
     const exact = { ...payload, digest: asset.digest };
     payload = exact;
-    expect(await connection.fetchModelDownload("job")).toEqual(exact);
+    expect(await connection.api.models.downloadJob("job")).toEqual(exact);
     payload = {
       ...exact,
       asset: { ...asset, digest: `blake3:${"e".repeat(64)}` },
     };
-    await expect(connection.fetchModelDownload("job")).rejects.toThrow(
+    await expect(connection.api.models.downloadJob("job")).rejects.toThrow(
       "Malformed verified model result",
     );
   });
@@ -1912,7 +1912,7 @@ describe("model download planning and owned jobs", () => {
       webSocketFactory: () => ({}) as WebSocketLike,
       fetchFn: async () => jsonResponse(200, payload),
     });
-    expect(await connection.planModelDownload(selected)).toEqual(payload);
+    expect(await connection.api.models.planDownload(selected)).toEqual(payload);
   });
 
   it.each([
@@ -1934,7 +1934,7 @@ describe("model download planning and owned jobs", () => {
         webSocketFactory: () => ({}) as WebSocketLike,
         fetchFn: async () => jsonResponse(200, payload),
       });
-      await expect(connection.fetchModelDownload("job")).rejects.toThrow();
+      await expect(connection.api.models.downloadJob("job")).rejects.toThrow();
     },
   );
 
@@ -1950,13 +1950,13 @@ describe("model download planning and owned jobs", () => {
         return jsonResponse(409, {});
       },
     });
-    await expect(connection.startModelDownload("expired")).rejects.toThrow(
+    await expect(connection.api.models.startDownload("expired")).rejects.toThrow(
       "409",
     );
     expect(calls).toBe(1);
     const abort = new AbortController();
     abort.abort(new Error("closed submission"));
-    await expect(connection.fetchModelDownloads(abort.signal)).rejects.toThrow(
+    await expect(connection.api.models.downloads(abort.signal)).rejects.toThrow(
       "closed submission",
     );
     expect(calls).toBe(1);
@@ -2232,7 +2232,7 @@ describe("shared model management", () => {
       sourceListVersion: "fixture-one",
     };
     await expect(
-      connection.updateModelLicenseSettings(settings),
+      connection.api.models.saveLicenses(settings),
     ).rejects.toMatchObject({
       status: 400,
       code,
@@ -2242,7 +2242,7 @@ describe("shared model management", () => {
     code = "model-license-rules-refused";
     message = "The license rules changed. Refresh before saving.";
     await expect(
-      connection.updateModelLicenseSettings(settings),
+      connection.api.models.saveLicenses(settings),
     ).rejects.toMatchObject({
       status: 409,
       code,
@@ -2274,7 +2274,7 @@ describe("shared model management", () => {
       },
     });
     const read = () =>
-      connection.fetchModelLocationChildren("studio / models", "shared:7");
+      connection.api.models.locationChildren("studio / models", "shared:7");
     const available = await read();
     expect(requested?.url).toBe(
       "/engine/api/models/locations/studio%20%2F%20models/children?project=work+%2F+client&revision=shared%3A7",
@@ -2346,7 +2346,7 @@ describe("shared model management", () => {
     const cancel = new AbortController();
     cancel.abort(new Error("Panel closed"));
     await expect(
-      connection.fetchModelLocationChildren(
+      connection.api.models.locationChildren(
         "studio / models",
         "shared:7",
         cancel.signal,
@@ -2370,7 +2370,7 @@ describe("shared model management", () => {
       },
     });
     const closing = new AbortController();
-    const pending = waiting.fetchModelLocationChildren(
+    const pending = waiting.api.models.locationChildren(
       "studio / models",
       "shared:7",
       closing.signal,
@@ -2405,7 +2405,7 @@ describe("shared model management", () => {
         return jsonResponse(200, payload);
       },
     });
-    const inspected = await connection.inspectModelFolder("/new models");
+    const inspected = await connection.api.models.inspectLocation("/new models");
     expect(requested?.url).toBe("/engine/api/models/inspect");
     expect(requested?.init?.method).toBe("POST");
     expect(JSON.parse(String(requested?.init?.body))).toEqual({
@@ -2414,7 +2414,7 @@ describe("shared model management", () => {
     expect(inspected.path).toBe("/new models");
     expect(inspected.children.status).toBe("available");
     payload = { ...listing };
-    await expect(connection.inspectModelFolder("/new models")).rejects.toThrow(
+    await expect(connection.api.models.inspectLocation("/new models")).rejects.toThrow(
       "Malformed model folder children",
     );
 
@@ -2458,7 +2458,7 @@ describe("shared model management", () => {
       "/engine/api/models/settings?project=work+%2F+client",
     );
     await expect(
-      connection.updateModelSettings(state.settings, state.revision),
+      connection.api.models.saveSettings(state.settings, state.revision),
     ).resolves.toEqual(state);
     expect(calls.at(-1)?.body).toEqual({
       settings: state.settings,
@@ -2484,7 +2484,7 @@ describe("shared model management", () => {
       "Permission denied: /models/checkpoints",
     );
     expect(unreadable.settings).toEqual(state.settings);
-    await connection.updateModelSettings(
+    await connection.api.models.saveSettings(
       { ...loaded.settings, locations: [] },
       loaded.revision,
     );
@@ -2502,7 +2502,7 @@ describe("shared model management", () => {
       restartRequired: true,
     };
     await expect(
-      connection.setModelLocationEnabled("studio / second", true),
+      connection.api.models.projectLocation("studio / second", true),
     ).resolves.toMatchObject({
       restartRequired: true,
       locations: [{ enabled: true }],
@@ -2513,7 +2513,7 @@ describe("shared model management", () => {
     });
     status = 409;
     await expect(
-      connection.updateModelSettings(state.settings, state.revision),
+      connection.api.models.saveSettings(state.settings, state.revision),
     ).rejects.toMatchObject({ status: 409 });
     status = 400;
     payload = {
@@ -2521,7 +2521,7 @@ describe("shared model management", () => {
       message: "not a directory: /archive/models",
     };
     await expect(
-      connection.updateModelSettings(state.settings, state.revision),
+      connection.api.models.saveSettings(state.settings, state.revision),
     ).rejects.toMatchObject({
       status: 400,
       serverMessage: "not a directory: /archive/models",
@@ -2605,9 +2605,9 @@ describe("shared model management", () => {
       },
     });
     await expect(
-      connection.hideModel(asset, hidden.kind),
+      connection.api.models.hideModel(asset, hidden.kind),
     ).resolves.toMatchObject({ project: "isolated", hiddenModels: [hidden] });
-    await expect(connection.unhideModel(asset.digest)).resolves.toMatchObject({
+    await expect(connection.api.models.unhideModel(asset.digest)).resolves.toMatchObject({
       hiddenModels: [],
     });
     expect(calls.slice(0, 2)).toEqual([
@@ -2628,7 +2628,7 @@ describe("shared model management", () => {
       project: "isolated",
     });
     status = 409;
-    await expect(connection.hideModel(asset, hidden.kind)).rejects.toThrow(
+    await expect(connection.api.models.hideModel(asset, hidden.kind)).rejects.toThrow(
       "409",
     );
     expect(calls).toHaveLength(4);

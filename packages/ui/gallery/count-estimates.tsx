@@ -6,6 +6,7 @@ import {
 import {
   CanvasRenderer, buildScene, canvasColorsForTheme, canvasTypePaintForTheme, createRegistryPainter,
   defaultTokens, problemBadge, PROBLEM_WARNING_BADGE, type WidgetMeasure,
+  viewMeasure,
 } from '@dinkster/canvas'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import flowSchemas from '../../core/test/fixtures/flow_schemas.json'
@@ -56,7 +57,7 @@ function CountEstimateCard(props: { state: State; theme: 'dark' | 'light'; width
     const widgetMeasure: WidgetMeasure = spec => {
       const kind = registry.kind(spec.widgetType)
       const view = registry.viewsFor(spec.widgetType).find(view => view.id === kind?.defaultView(spec))
-      return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
+      return view ? viewMeasure(view, spec) : undefined
     }
     const scene = buildScene({ document: session.doc, graphId: 'root', resolve: documentResolver(session.doc, resolve),
       tokens, measure: text => context.measureText(text).width, widgetMeasure, listCountEstimateOf: estimates })

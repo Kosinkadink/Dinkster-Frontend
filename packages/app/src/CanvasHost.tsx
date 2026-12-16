@@ -12529,8 +12529,7 @@ export function CanvasHost(props: {
             : (hit.row.automatic?.value ??
               (hit.row.optional === true &&
               spec.default === undefined &&
-              (hit.row.viewId === "core.number" ||
-                hit.row.viewId === "core.slider")
+              hit.row.numberField === true
                 ? undefined
                 : effectiveWidgetDefault(spec)));
       const reg = registry();

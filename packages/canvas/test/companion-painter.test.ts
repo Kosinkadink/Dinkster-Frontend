@@ -12,6 +12,7 @@ import { createRegistryPainter } from '../src/registry-painter.js'
 import { defaultWidgetPainter, type WidgetPaintArgs } from '../src/renderer.js'
 import { defaultTokens, type DesignTokens } from '../src/tokens.js'
 import type { LayoutRow } from '../src/layout.js'
+import { numberRow } from './number-row.js'
 
 interface TextCall {
   readonly text: string
@@ -80,9 +81,7 @@ const row: Extract<LayoutRow, { kind: 'widget' }> = {
   address: { port: 'steps' },
   label: 'steps',
   type: { kind: 'concrete', name: 'INT' },
-  viewId: 'core.number',
-  rows: 1,
-  spec: { widgetType: 'INT', options: {}, default: 20 },
+  ...numberRow({ widgetType: 'INT', options: {}, default: 20 }),
 }
 
 const floatRow: Extract<LayoutRow, { kind: 'widget' }> = {
@@ -91,7 +90,7 @@ const floatRow: Extract<LayoutRow, { kind: 'widget' }> = {
   valueKey: 'cfg',
   label: 'configuration strength',
   type: { kind: 'concrete', name: 'FLOAT' },
-  spec: { widgetType: 'FLOAT', options: { step: 0.01 }, default: 1.3 },
+  ...numberRow({ widgetType: 'FLOAT', options: { step: 0.01 }, default: 1.3 }),
 }
 
 const argsWith = (

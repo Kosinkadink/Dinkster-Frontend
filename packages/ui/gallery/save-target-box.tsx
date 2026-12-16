@@ -12,6 +12,7 @@ import {
   type Scene,
   type TextMeasurer,
   type WidgetMeasure,
+  viewMeasure,
 } from '@dinkster/canvas'
 import {
   createWidgetRegistry,
@@ -91,7 +92,7 @@ function SaveTargetExampleCard(props: {
           const view = props.registry
             .viewsFor(spec.widgetType)
             .find((view) => view.id === kind?.defaultView(spec))
-          return view ? { viewId: view.id, rows: view.measure(spec).rows,
+          return view ? { ...viewMeasure(view, spec),
             ...(current.foldout && current.open && controlsHeight > 0 ? { editorControls: controlsHeight } : {}) } : undefined
         }
         const shown = current.foldout && currentOpen && !draft().prefixInvalid

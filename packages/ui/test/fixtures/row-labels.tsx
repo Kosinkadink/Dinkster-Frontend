@@ -7,6 +7,7 @@ import {
   defaultTokens,
   type LayoutRow,
   type WidgetMeasure,
+  viewMeasure,
 } from '@dinkster/canvas'
 import { registerCatalog, type Json, type WidgetSpec } from '@dinkster/core'
 import english from '../../../app/src/locales/en.json' with { type: 'json' }
@@ -56,7 +57,7 @@ export function mount(pointer = false) {
       .find((candidate) => candidate.id === kind?.defaultView(spec))
     return view === undefined
       ? undefined
-      : { viewId: view.id, rows: view.measure(spec).rows }
+      : viewMeasure(view, spec)
   }
   const scene = rowStateExamples(tokens, measure, widgetMeasure).promoted[0]!
     .scene
@@ -66,6 +67,8 @@ export function mount(pointer = false) {
       row.kind === 'widget' && row.label === 'strength',
   )!
   const { readOnly: _readOnly, disabled: _disabled, inert: _inert, boundaryOwned: _boundaryOwned, ...editable } = original
+  // The same row without the number field, for rows of other widgets.
+  const { numberField: _numberField, ...plain } = editable
   const painter = createRegistryPainter(registry)
   const fill = ctx.fillText.bind(ctx)
   type Draw = {
@@ -87,20 +90,17 @@ export function mount(pointer = false) {
   }
   const kinds: readonly {
     title: string
-    view: string
     spec: WidgetSpec
     values: readonly Json[]
     seed?: boolean
   }[] = [
     {
       title: 'Number',
-      view: 'core.number',
       spec: { widgetType: 'FLOAT', options: {} },
       values: [0.75, 123456789.125],
     },
     {
       title: 'Choice',
-      view: 'core.select',
       spec: {
         widgetType: 'COMBO',
         options: { choices: ['euler', 'A very long selected option'] },
@@ -109,13 +109,11 @@ export function mount(pointer = false) {
     },
     {
       title: 'Text',
-      view: 'core.line',
       spec: { widgetType: 'STRING', options: {} },
       values: ['fox', 'A red fox in deep winter snow'],
     },
     {
       title: 'Seed',
-      view: 'core.number',
       spec: { widgetType: 'INT', options: { control_after_generate: true } },
       values: [1, '18446744073709551615'],
       seed: true,
@@ -142,9 +140,9 @@ export function mount(pointer = false) {
       for (const label of ['strength', 'A considerably longer field name']) {
         for (const value of kind.values) {
           const row = {
-            ...editable,
+            ...plain,
             label,
-            viewId: kind.view,
+            ...widgetMeasure(kind.spec)!,
             spec: kind.spec,
             ...(kind.seed ? { controllerMode: 'fixed' as const } : {}),
           }
@@ -175,7 +173,7 @@ export function mount(pointer = false) {
   for (const label of ['choice', 'text 1', 'text 12']) {
     for (const [width, value] of [[220, 'A deliberately long value that cannot fit'], [130, 'abcdefghijk'], [95, 'A deliberately long value that cannot fit']] as const) {
       draws = []
-      painter({ ctx, row: { ...editable, label, viewId: 'core.line', spec: { widgetType: 'STRING', options: {} } },
+      painter({ ctx, row: { ...plain, label, viewId: 'core.line', spec: { widgetType: 'STRING', options: {} } },
         value, x: 0, y: 0, width, rowHeight: original.height, tokens, connected: false })
       policies.push({ label, width, value, draws })
     }
@@ -186,7 +184,7 @@ export function mount(pointer = false) {
   ] as const) {
     for (const width of [168, 320]) {
       draws = []
-      painter({ ctx, row: { ...editable, label: 'populated', viewId, spec },
+      painter({ ctx, row: { ...plain, label: 'populated', viewId, spec },
         value: value as Json, x: 0, y: 0, width, rowHeight: original.height, tokens, connected: false })
       policies.push({ label: 'populated', width, value: value as Json, draws })
     }
@@ -196,7 +194,7 @@ export function mount(pointer = false) {
       name, digest: `blake3:${'a'.repeat(64)}`, mediaType: 'image/png', size: 100, virtualPath: `input/${name}`,
     }))
     draws = []
-    painter({ ctx, row: { ...editable, label: 'files', viewId: 'core.asset', spec: { widgetType: 'ASSET', options: { accept: ['image/*', 'video/*'] } } },
+    painter({ ctx, row: { ...plain, label: 'files', viewId: 'core.asset', spec: { widgetType: 'ASSET', options: { accept: ['image/*', 'video/*'] } } },
       value, x: 0, y: 0, width, rowHeight: original.height, tokens, connected: false,
       editorSummary: { thumbnails: value.map(() => canvas) } })
     policies.push({ label: 'files', width, value, draws })
@@ -206,7 +204,7 @@ export function mount(pointer = false) {
     for (const prefix of ['3d/ComfyUI', 'video/Dinkster', 'a/considerably/longer/saved/name']) {
       draws = []
       painter({
-        ctx, row: { ...editable, label: '', viewId: 'core.saveTarget', spec: { widgetType: 'SAVE_TARGET', options: {} } },
+        ctx, row: { ...plain, label: '', viewId: 'core.saveTarget', spec: { widgetType: 'SAVE_TARGET', options: {} } },
         value: { prefix }, x: 0, y: 0, width, rowHeight: original.height,
         tokens: { ...tokens, widgetRowLook: 'raised-editors' }, connected: false,
       })

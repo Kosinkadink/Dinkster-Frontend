@@ -642,11 +642,10 @@ describe('Shared asset selection', () => {
     const item = (name: string) => assetEntryOf({ id: name, name, kind: 'model/checkpoint', digest: `blake3:${'a'.repeat(64)}`,
       virtualPath: `mounts/models/${name}`, rawRef: { digest: `blake3:${'a'.repeat(64)}`, virtualPath: `mounts/models/${name}` }, source: { id: 'mount:models', label: 'Models' } })
     let finish!: () => void
-    const first = { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {
+    const first = { api: { models: { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {
       hiddenModels: [{ name: 'first.safetensors', kind: 'model/checkpoint', identities: ['local-file-identity'] }],
-    } as never }, unhideModel: vi.fn().mockResolvedValue({}), fetchAssetLocationDetails: async () => [],
-      principalGeneration: { get: () => 0, subscribe: () => () => {} }, onMountsChanged: () => () => {} }
-    const second = { ...first, hideModel: vi.fn() }
+    } as never }, unhideModel: vi.fn().mockResolvedValue({}) } }, fetchAssetLocationDetails: async () => [], principalGeneration: { get: () => 0, subscribe: () => () => {} }, onMountsChanged: () => () => {} }
+    const second = { ...first, api: { models: { ...first.api.models, hideModel: vi.fn() } } }
     const [connection, setConnection] = createSignal(first)
     const [entry, setEntry] = createSignal(item('first.safetensors'))
     const changed = vi.fn()
@@ -667,12 +666,12 @@ describe('Shared asset selection', () => {
         ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Show')!.click()
         await Promise.resolve(); await Promise.resolve()
         expect(button()).toBeDefined()
-        expect(first.unhideModel).toHaveBeenCalledWith('local-file-identity')
+        expect(first.api.models.unhideModel).toHaveBeenCalledWith('local-file-identity')
         return
       }
       expect(changed).not.toHaveBeenCalled()
       expect(root.textContent).not.toContain('Hidden in this project:')
-      expect(second.hideModel).not.toHaveBeenCalled()
+      expect(second.api.models.hideModel).not.toHaveBeenCalled()
     } finally { dispose() }
   })
 

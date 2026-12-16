@@ -14,6 +14,7 @@ import {
   type SceneNode,
   type TextMeasurer,
   type WidgetMeasure,
+  viewMeasure,
 } from '@dinkster/canvas'
 import { createWidgetRegistry, curveEditorInterpolations, curveInterpolator, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import {
@@ -527,7 +528,7 @@ export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; t
         const shape = view.id === 'core.shape' ? example.states?.['picture'] : undefined
         const shapeRows = shape === undefined ? undefined
           : (shape['shape'] === 'polygon' && shape['wired'] !== true) || shape['shape'] === 'points' ? 2 : num(shape, 'frames') !== undefined ? 1 : 0
-        return { viewId: view.id, rows: view.measure(spec).rows,
+        return { ...viewMeasure(view, spec),
           ...(view.id === 'core.regions' ? { editorControls: heights['picture'] ?? 0 }
             : noBackend ? { editorControls: noBackendHeight(space) } : shapeRows !== undefined ? { editorControls: shapeRows * tokens.rowHeight } : {}) }
       }

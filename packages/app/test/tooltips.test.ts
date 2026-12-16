@@ -3,6 +3,7 @@ import { asGraphDefId, asLinkId, asNodeId, asPortId, documentResolver, loadDocum
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { renamedNodeHeaderOriginalTitle, resolveCanvasTooltip, TooltipController } from '../src/tooltips.js'
 import '../src/locale.js'
+import { measureNumbers } from '../../canvas/test/number-row.js'
 
 afterEach(() => vi.useRealTimers())
 
@@ -159,7 +160,7 @@ describe('canvas tooltip provider', () => {
           binds: { kind: 'port', node: 'sample', port: 'steps' } }] } } }, view: { graphs: {} } }).document!
     const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document,
       (type) => type === 'Sampler' ? schema as NodeSchema : undefined), tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     const panel = scene.boundaryNodes.find((panel) => panel.side === 'inputs')!
     const fieldPin = panel.layout.pins.find((pin) => pin.portId === 'count')!
     expect(resolveCanvasTooltip({ kind: 'boundary-pin', hit: { item: 'count', direction: 'out', type: fieldPin.type,

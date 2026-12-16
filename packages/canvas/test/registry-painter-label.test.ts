@@ -6,6 +6,7 @@ import { defaultWidgetPainter, fitItems, fitSummary } from '../src/renderer.js'
 import type { WidgetPaintArgs } from '../src/renderer.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import { widgetChromeRect, type LayoutRow } from '../src/layout.js'
+import { numberRow } from './number-row.js'
 
 beforeAll(() => {
   vi.stubGlobal('Path2D', class Path2D { constructor(readonly d: string) {} })
@@ -80,6 +81,9 @@ const rowWith = (value: unknown): Extract<LayoutRow, { kind: 'widget' }> => ({
   spec: { widgetType: 'INT', options: {}, default: value as never },
 })
 
+/** `rowWith` measured as the app measures a number row. */
+const numberRowWith = (value: unknown): Extract<LayoutRow, { kind: 'widget' }> => ({ ...rowWith(value), ...numberRow(rowWith(value).spec) })
+
 const stubKind: WidgetKind = {
   type: 'INT',
   valueSchema: { version: 1, validate: (v): v is number => typeof v === 'number' },
@@ -109,7 +113,7 @@ const paint = (value: unknown, width: number): string[] => {
   const { ctx, texts } = fakeCtx()
   const args: WidgetPaintArgs = {
     ctx,
-    row: rowWith(value),
+    row: numberRowWith(value),
     value: value as never,
     x: 0,
     y: 0,
@@ -326,7 +330,7 @@ describe('registry painter label/value split', () => {
       ctx: painted.ctx, row: {
         ...rowWith(75),
         label: 'gain',
-        spec: { widgetType: 'INT', options: { display: 'slider', min: 0, max: 100 }, default: 75 },
+        ...numberRow({ widgetType: 'INT', options: { display: 'slider', min: 0, max: 100 }, default: 75 }),
       }, value: 75, x: 10, y: 20,
       width: 150, rowHeight: 24, connected: false, tokens: defaultTokens,
     })
@@ -350,7 +354,7 @@ describe('registry painter label/value split', () => {
     createRegistryPainter({ ...registry, viewsFor: () => [rangeView] })({
       ctx: painted.ctx, row: {
         ...rowWith(50),
-        spec: { widgetType: 'INT', options: { min: 0, max: 100 }, default: 50 },
+        ...numberRow({ widgetType: 'INT', options: { min: 0, max: 100 }, default: 50 }),
       }, value: 50, x: 10, y: 20,
       width: 150, rowHeight: 24, connected: false, tokens: defaultTokens,
     })
@@ -378,7 +382,7 @@ describe('registry painter label/value split', () => {
 
   it('draws the subgraph icon before a field\'s name across its whole 14 px box', () => {
     const painted = fakeCtx()
-    const row = { ...rowWith(5), subgraphMark: { item: 'ctrl', label: LABEL } }
+    const row = { ...numberRowWith(5), subgraphMark: { item: 'ctrl', label: LABEL } }
     createRegistryPainter(registry)({
       ctx: painted.ctx, row, value: 5, x: 10, y: 20, width: 200, rowHeight: 24, connected: false, tokens: defaultTokens,
     })
@@ -393,7 +397,7 @@ describe('registry painter label/value split', () => {
   it('aligns read-only number locks at the left edge before the promoted mark and name', () => {
     for (const painter of [createRegistryPainter(registry), defaultWidgetPainter]) for (const wired of [false, true]) {
       const painted = fakeCtx()
-      const row = { ...rowWith(5), label: 'Radius', readOnly: true as const, subgraphMark: { item: 'radius', label: 'Radius' } }
+      const row = { ...numberRowWith(5), label: 'Radius', readOnly: true as const, subgraphMark: { item: 'radius', label: 'Radius' } }
       painter({
         ctx: painted.ctx, row, value: 5, x: 10, y: 20, width: 200, rowHeight: 24, connected: false, tokens: defaultTokens,
         ...(wired ? { companion: { state: 'expected' as const, value: 5 } } : {}),
@@ -939,7 +943,7 @@ describe('an automatic value', () => {
     const { ctx, textCalls, arcs } = fakeCtx()
     createRegistryPainter(registry)({
       ctx,
-      row: { ...rowWith(24), label: 'frame_rate', automatic, ...(kept === undefined ? {} : { kept }) },
+      row: { ...numberRowWith(24), label: 'frame_rate', automatic, ...(kept === undefined ? {} : { kept }) },
       value,
       x: 0,
       y: 0,
@@ -1003,7 +1007,7 @@ describe('an automatic value', () => {
       for (const width of [140, 280]) {
         const { ctx, texts, arcs } = fakeCtx()
         createRegistryPainter(registry)({
-          ctx, row: { ...rowWith(24), label: 'fps', automatic: { value: 1234567890123, state } },
+          ctx, row: { ...numberRowWith(24), label: 'fps', automatic: { value: 1234567890123, state } },
           value: undefined, x: 0, y: 0, width, rowHeight: 24, connected: false, tokens: defaultTokens,
         })
         expect(new Set(texts.filter(Boolean))).toEqual(new Set(width === 140 ? ['auto', 'fps'] : ['1234567890123', 'auto', 'fps']))

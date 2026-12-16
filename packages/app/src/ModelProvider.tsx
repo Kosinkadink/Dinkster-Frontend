@@ -13,8 +13,7 @@ import { pageLoadFailure } from './request-failure.js'
 import { engineRead } from './engine-reads.js'
 import { useSignal } from './solid-adapter.js'
 
-export type ModelProviderConnection = Pick<DinksterConnection, 'fetchModelProvider' | 'saveModelProviderToken' |
-  'forgetModelProvider' | 'startModelProviderSignIn' | 'pollModelProviderSignIn' | 'cancelModelProviderSignIn'> & Partial<Pick<DinksterConnection, 'principalGeneration'>>
+export type ModelProviderConnection = ({ readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "providerCredentials" | "saveProviderCredentials" | "clearProviderCredentials" | "startProviderSignIn" | "pollProviderSignIn" | "cancelProviderSignIn"> } }) & Partial<Pick<DinksterConnection, 'principalGeneration'>>
 
 export function ModelProvider(props: { readonly connection: ModelProviderConnection; readonly backendUrl?: string; readonly onChanged?: () => void; readonly onPendingChange?: (pending: boolean) => void }) {
   const message = useAppMessage()
@@ -40,7 +39,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     const target = connection
     setError(false)
     try {
-      const value = await engineRead(target, 'fetchModelProvider')()
+      const value = await engineRead(target.api.models, 'providerCredentials', target)()
       if (owner !== generation) return page.value()
       if (!initial) { setForgetting(false); setFallback(false); props.onChanged?.() }
       return value
@@ -54,19 +53,19 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     const previous = active
     active = undefined
     setFlow(undefined)
-    if (previous) void connection.cancelModelProviderSignIn(previous.flowId).catch(() => undefined)
+    if (previous) void connection.api.models.cancelProviderSignIn(previous.flowId).catch(() => undefined)
   }
   const poll = (current: ModelProviderSignIn, owner: number, interval: number) => {
     timer = setTimeout(async () => {
       if (owner !== generation || active !== current) return
       try {
-        const result = await connection.pollModelProviderSignIn(current.flowId)
+        const result = await connection.api.models.pollProviderSignIn(current.flowId)
         if (owner !== generation || active !== current) return
         if (result.status === 'pending') { poll(current, owner, result.interval ?? interval); return }
         dataChanged(connection, 'model-provider')
-        const next = await engineRead(connection, 'fetchModelProvider')()
+        const next = await engineRead(connection.api.models, 'providerCredentials', connection)()
         if (owner !== generation || active !== current) return
-        await page.load(async () => next, { cache: engineRead(connection, 'fetchModelProvider').retained })
+        await page.load(async () => next, { cache: engineRead(connection.api.models, 'providerCredentials', connection).retained })
         if (owner !== generation || active !== current) return
         active = undefined
         setFlow(undefined)
@@ -85,7 +84,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     const owner = generation
     connection = next
     setToken(''); setFlow(undefined); setBusy(false); setError(false); setFallback(false); setForgetting(false)
-    untrack(() => { props.onPendingChange?.(true); void page.load(() => readStatus(true), { retainValue: false, cache: engineRead(next, 'fetchModelProvider').retained }).then(() => {
+    untrack(() => { props.onPendingChange?.(true); void page.load(() => readStatus(true), { retainValue: false, cache: engineRead(next.api.models, 'providerCredentials', next).retained }).then(() => {
       if (owner === generation) props.onPendingChange?.(false)
     }) })
     onCleanup(() => { generation++; stop(); setToken('') })
@@ -100,7 +99,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
       try {
         const value = await action()
         if (owner !== generation) return
-        await page.load(async () => value, { cache: engineRead(target, 'fetchModelProvider').retained })
+        await page.load(async () => value, { cache: engineRead(target.api.models, 'providerCredentials', target).retained })
         if (owner !== generation) return
         setForgetting(false); setFallback(false); props.onChanged?.()
       } catch {
@@ -109,7 +108,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
       finally { if (owner === generation) setBusy(false) }
     })
   }
-  const refresh = () => { if (!busy() && !active) void page.load(() => readStatus(), { cache: engineRead(connection, 'fetchModelProvider').retained }) }
+  const refresh = () => { if (!busy() && !active) void page.load(() => readStatus(), { cache: engineRead(connection.api.models, 'providerCredentials', connection).retained }) }
   const signIn = async () => {
     if (busy() || active) return
     const owner = generation
@@ -118,8 +117,8 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     const url = new URL(props.backendUrl || '/', window.location.href)
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
     try {
-      const next = await target.startModelProviderSignIn(local ? 'pkce' : 'device')
-      if (owner !== generation) { void target.cancelModelProviderSignIn(next.flowId).catch(() => undefined); return }
+      const next = await target.api.models.startProviderSignIn(local ? 'pkce' : 'device')
+      if (owner !== generation) { void target.api.models.cancelProviderSignIn(next.flowId).catch(() => undefined); return }
       active = next; setFlow(next)
       poll(next, owner, next.method === 'device' ? next.interval : 2)
     } catch { if (owner === generation) setError(true) }
@@ -131,7 +130,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     const owner = generation
     setBusy(true)
     try {
-      await connection.cancelModelProviderSignIn(current.flowId)
+      await connection.api.models.cancelProviderSignIn(current.flowId)
       if (owner !== generation || active !== current) return
       clearTimeout(timer); active = undefined; setFlow(undefined)
     } catch { if (owner === generation) setError(true) }
@@ -140,7 +139,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
   const save = () => {
     const value = token()
     setToken('')
-    void perform(() => connection.saveModelProviderToken(value))
+    void perform(() => connection.api.models.saveProviderCredentials(value))
   }
   const Actions = (props: { reserve?: boolean }) => <div class="dinkster-actions">
     <ProductButton icon={LogIn} disabled={busy()} onClick={() => void signIn()}>{message('modelProvider.signIn')}</ProductButton>
@@ -175,6 +174,6 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     </div></Show>
     <Show when={forgetting()}><ProductConfirmation surface="inherit" consequence={message('modelProvider.forgetNotice')}
       actionIcon={LogOut} actionLabel={message('modelProvider.forget')} intent="remove" pending={busy()}
-      onCancel={() => setForgetting(false)} onConfirm={() => void perform(() => connection.forgetModelProvider())} /></Show>
+      onCancel={() => setForgetting(false)} onConfirm={() => void perform(() => connection.api.models.clearProviderCredentials())} /></Show>
   </section>
 }

@@ -17,8 +17,7 @@ import {
   listCollabSessions,
   renameCollabSession,
   bindCollabSessionActor,
-  requestFailure,
-  type FetchLike,
+  type CollabRoutes,
 } from '@dinkster/client'
 import { isValidActorId, uuidv4, type CollabConnection, type CollabDocumentKind, type CollabSessionDescriptor } from '@dinkster/core'
 
@@ -85,22 +84,23 @@ export interface CollabTransport {
   connect(config: { readonly baseUrl: string; readonly sessionId: string; readonly actorId: string }): CollabConnection
 }
 
-export function httpCollabTransport(): CollabTransport {
+/** Sessions go through each machine's collaboration routes (`connection.api.collab`). */
+export function httpCollabTransport(routesFor: (baseUrl: string) => CollabRoutes): CollabTransport {
   return {
-    bindActor: bindBrowserActor,
-    create: createCollabSession,
-    list: listCollabSessions,
-    get: getCollabSession,
-    rename: renameCollabSession,
-    end: closeCollabSession,
+    bindActor: (baseUrl, sessionId, actorId) => bindBrowserActor(routesFor(baseUrl), sessionId, actorId),
+    create: (baseUrl, args) => createCollabSession(routesFor(baseUrl), args),
+    list: (baseUrl, scope) => listCollabSessions(routesFor(baseUrl), scope),
+    get: (baseUrl, sessionId) => getCollabSession(routesFor(baseUrl), sessionId),
+    rename: (baseUrl, sessionId, title) => renameCollabSession(routesFor(baseUrl), sessionId, title),
+    end: (baseUrl, sessionId) => closeCollabSession(routesFor(baseUrl), sessionId),
     connect: (config) => new CollabHttpConnection(config),
   }
 }
 
 /** Bind before allocating document ids; a collision gets one fresh identity. */
-export async function bindBrowserActor(baseUrl: string, sessionId: string, actorId: string, fetchFn?: FetchLike): Promise<string> {
+export async function bindBrowserActor(routes: CollabRoutes, sessionId: string, actorId: string): Promise<string> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const result = await bindCollabSessionActor(baseUrl, sessionId, actorId, fetchFn)
+    const result = await bindCollabSessionActor(routes, sessionId, actorId)
     if (result.ok) return actorId
     if (attempt === 0 && result.mismatch) {
       actorId = uuidv4()

@@ -11,6 +11,7 @@ import {
   type DesignTokens,
   type TextMeasurer,
   type WidgetMeasure,
+  viewMeasure,
 } from '@dinkster/canvas'
 import { assetRowThumbnails, createPreviewLoader } from '../../app/src/node-previews.js'
 import pictureUrl from '../../e2e/fixtures/media-overlay/with_metadata.png?url'
@@ -120,7 +121,7 @@ function FilePreviewCard(props: { example: FileExample; theme: 'dark' | 'light';
     const widgetMeasure: WidgetMeasure = (spec) => {
       const kind = registry.kind(spec.widgetType)
       const view = registry.viewsFor(spec.widgetType).find((view) => view.id === kind?.defaultView(spec))
-      return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
+      return view ? viewMeasure(view, spec) : undefined
     }
     const scene = buildScene({ document: loaded.document, graphId: 'gallery', tokens, measure, widgetMeasure,
       ...(copying ? { fieldStatus: { files: { files:
