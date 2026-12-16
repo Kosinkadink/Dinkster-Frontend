@@ -1,7 +1,7 @@
 {
   "ceilings": {
     "nodeIdLiteral": 0,
-    "widgetTypeComparison": 5
+    "widgetTypeComparison": 3
   },
   "slack": {
     "nodeIdLiteral": 0,
@@ -31,22 +31,6 @@
       "column": 9,
       "symbol": "widgetType:SAVE_TARGET",
       "issue": 1261
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/core/src/schema/model.ts",
-      "line": 412,
-      "column": 7,
-      "symbol": "widgetType:FLOAT",
-      "issue": 507
-    },
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/core/src/schema/model.ts",
-      "line": 429,
-      "column": 7,
-      "symbol": "widgetType:STRING",
-      "issue": 122
     }
   ],
   "nodeIdExceptions": [

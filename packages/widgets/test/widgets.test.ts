@@ -3,7 +3,7 @@
  * contract; these tests double as its first consumer alongside the canvas.
  */
 import { describe, expect, it } from 'vitest'
-import { BUILT_IN_WIDGET_VALUES, createHostUiProviderContextV1, decodeHostUiContributionV1, effectiveWidgetDefault, formatWidgetValue, registerCatalog, resolveWidgetRepresentation, widgetRepresentationChoices, type PreviewRenderer, type SceneBuilder, type WidgetSpec } from '@dinkster/core'
+import { BUILT_IN_WIDGETS, createHostUiProviderContextV1, decodeHostUiContributionV1, effectiveWidgetDefault, formatWidgetValue, registerCatalog, resolveWidgetRepresentation, widgetRepresentationChoices, type PreviewRenderer, type SceneBuilder, type WidgetSpec } from '@dinkster/core'
 import { colorFieldDraft, createWidgetRegistry, formatCompactFloat, hexToHsv, hsvToHex, hsvToRgb, pickedColor, pickedRgba, registerCoreWidgets, resolveColorText, rgbToHsv, numberFieldFacts, widgetRegistrationDoors, workflowSwatches } from '../src/index.js'
 import english from '../../app/src/locales/en.json'
 
@@ -37,7 +37,7 @@ describe('built-in widget values', () => {
     const types: string[] = []
     registerCoreWidgets({ widgetKind: (type) => void types.push(type), widgetView: () => {}, previewRenderer: () => {} })
     expect(types.length).toBeGreaterThan(20)
-    expect(types.filter((type) => !BUILT_IN_WIDGET_VALUES.has(type))).toEqual([])
+    expect(types.filter((type) => !BUILT_IN_WIDGETS.has(type))).toEqual([])
   })
 })
 

@@ -15,7 +15,7 @@ import type { ReplacementRule } from '../replace/model.js'
 import type { ImportRule } from '../replace/import-model.js'
 import type { GraphDef, Json, NodeData } from '../format/document.js'
 import { t } from '../i18n/index.js'
-import { widgetValueOf } from './widget-value.js'
+import { BUILT_IN_WIDGETS, widgetValueOf } from './widget-value.js'
 
 export type SchemaSource = 'v3' | 'v1' | 'subgraph'
 
@@ -402,43 +402,14 @@ export interface ResolvedWidgetRepresentation {
 }
 
 /**
- * Ordinary strings and bounded FLOATs support value-compatible views. An
- * explicit representation set takes authority, including a locked set with
- * userSwitchable false or only one representation.
+ * The looks a field offers. An explicit set from the schema takes authority,
+ * including a locked set with userSwitchable false or only one look. Next
+ * come the looks the widget kind registers (`WidgetKind.representations`),
+ * then, for a caller without the registry, the built-in widget table, which
+ * the built-in kinds' own hook reads.
  */
 export function widgetRepresentationsOf(spec: WidgetSpec, registered?: WidgetRepresentationsSpec): WidgetRepresentationsSpec | undefined {
-  if (spec.representations !== undefined) return spec.representations
-  if (registered !== undefined) return registered
-  if (spec.widgetType === 'FLOAT') {
-    const { min, max } = spec.options
-    const finiteMin = typeof min === 'number' && Number.isFinite(min)
-    const finiteMax = typeof max === 'number' && Number.isFinite(max)
-    // Worked-out limits can disappear without removing the declared choice.
-    const workedRange = (spec.looked?.min !== undefined || spec.looked?.max !== undefined) &&
-      (finiteMin || spec.looked?.min !== undefined) && (finiteMax || spec.looked?.max !== undefined)
-    if (!workedRange && (!finiteMin || !finiteMax || max <= min || !Number.isFinite(max - min))) return undefined
-    return {
-      default: spec.options['display'] === 'slider' ? 'slider' : 'number',
-      userSwitchable: true,
-      representations: [
-        { id: 'number', displayName: 'Number', widget: { ...spec, options: { ...spec.options, display: 'number' } } },
-        { id: 'slider', displayName: 'Slider', widget: { ...spec, options: { ...spec.options, display: 'slider' } } },
-      ],
-    }
-  }
-  if (spec.widgetType !== 'STRING') return undefined
-  const descriptor = (multiline: boolean): WidgetDescriptorSpec => ({
-    ...spec,
-    options: { ...spec.options, multiline },
-  })
-  return {
-    default: spec.options['multiline'] === true ? 'multiline' : 'single-line',
-    userSwitchable: true,
-    representations: [
-      { id: 'single-line', displayName: 'Single line', widget: descriptor(false) },
-      { id: 'multiline', displayName: 'Multiline', widget: descriptor(true) },
-    ],
-  }
+  return spec.representations ?? registered ?? BUILT_IN_WIDGETS.get(spec.widgetType)?.representations?.(spec)
 }
 
 /**
