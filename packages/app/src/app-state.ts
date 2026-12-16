@@ -5023,7 +5023,7 @@ export class AppState {
     const list = this.backends.get();
     const entry = list.find((b) => b.id === id);
     if (!entry || entry === list[0]) return; // default is not removable
-    this.releaseModelDownloads(entry);
+    for (const piece of this.backendPieces) piece.backendRemoved?.(entry);
     this.supervisorPolls.get(id)?.();
     entry.connection.disconnect();
     entry.dispose();
@@ -5565,6 +5565,10 @@ export class AppState {
       );
     },
   };
+  /** A removed backend's model downloads stop before its connection closes. */
+  private readonly modelDownloadRelease: BackendLifecycle = {
+    backendRemoved: (backend) => this.releaseModelDownloads(backend),
+  };
   /** The pieces that keep per-backend state, in the order they hear connection events. */
   private readonly backendPieces: readonly BackendLifecycle[] = [
     this.projectNeeds,
@@ -5573,6 +5577,7 @@ export class AppState {
     this.problemFixes,
     this.extensionEventDelivery,
     this.workspaceExecutionFeed,
+    this.modelDownloadRelease,
   ];
   private readonly keptNumberFixes = new WeakMap<
     DocumentSession,
@@ -16494,7 +16499,8 @@ export class AppState {
     const state = this.store.executions.get().get(executionKey(ref));
     const snapshot = state?.artifact?.snapshot;
     return (
-      (snapshot && this.liveTabFor(snapshot.lineage)?.title) ?? "(external)"
+      (snapshot && this.liveTabFor(snapshot.lineage)?.title) ??
+      t("execution.externalTitle")
     );
   }
 }
