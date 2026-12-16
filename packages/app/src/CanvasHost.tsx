@@ -216,9 +216,9 @@ export function CanvasHost(props: {
     defaultTokens.detailMinScale,
   );
   const extensionRevision = useSignal(props.app.extensionRevision);
-  const selectionScopesChanged = useSignal(props.app.selectionScopesChanged);
+  const selectionScopesChanged = useSignal(props.app.compilePreviews.selectionScopesChanged);
   const comparisonCompilesChanged = useSignal(
-    props.app.comparisonCompilesChanged,
+    props.app.compilePreviews.comparisonCompilesChanged,
   );
   const collabTabs = useSignal(props.app.collabTabs);
   const modalPanel = useSignal(props.app.modalPanel);
@@ -2091,7 +2091,7 @@ export function CanvasHost(props: {
       if (tab === undefined || tab.execution !== undefined) return undefined;
       const execution = props.app.executionForTab(tab);
       if (execution?.artifact === undefined) return undefined;
-      const live = props.app.previewComparisonCompile(tab);
+      const live = props.app.compilePreviews.previewComparisonCompile(tab);
       return lastRunListCounts(live?.ok ? live.artifact : undefined, execution);
     },
     undefined,
@@ -2109,7 +2109,7 @@ export function CanvasHost(props: {
     // Without a last run there is nothing to fall back to, so the workflow is not compiled to find that out.
     const execution = props.app.executionForTab(tab);
     if (execution?.artifact === undefined) return undefined;
-    const live = props.app.previewComparisonCompile(tab);
+    const live = props.app.compilePreviews.previewComparisonCompile(tab);
     return lastRunListCountChoices(
       live?.ok ? live.artifact : undefined,
       execution,
@@ -4578,7 +4578,7 @@ export function CanvasHost(props: {
         subgraphId === undefined ? undefined : tab.store.doc.graphs[subgraphId];
       const scopes =
         source === undefined && menuNodeIds.length > 0
-          ? props.app.previewSelectionExecutionScopes(tab, menuNodeIds)
+          ? props.app.compilePreviews.previewSelectionExecutionScopes(tab, menuNodeIds)
           : undefined;
       const engineOffReason = props.app.engineOffReason(tab, message);
       const modeNodes =
@@ -5038,7 +5038,7 @@ export function CanvasHost(props: {
         : [];
       const scopes =
         hit && !hit.button.disabled && hit.button.reason === undefined && tab
-          ? props.app.previewSelectionExecutionScopes(tab, selected)
+          ? props.app.compilePreviews.previewSelectionExecutionScopes(tab, selected)
           : undefined;
       const scope =
         hit?.button.id === "core.queueUpToHere"
@@ -9299,13 +9299,13 @@ export function CanvasHost(props: {
           ];
         }
         if (method === "input")
-          return props.app.recordedInputFactsForTab(
+          return props.app.compilePreviews.recordedInputFactsForTab(
             tab,
             ...(args as [
               OccurrencePlace,
               string,
               string,
-              ReturnType<AppState["inputFactsForTab"]>,
+              ReturnType<AppState["compilePreviews"]["inputFactsForTab"]>,
             ]),
           );
         if (method === "virtual") {
@@ -9384,7 +9384,7 @@ export function CanvasHost(props: {
                     nodeId: string,
                     inputId: string,
                   ) =>
-                    props.app.inputFactsForTab(tab, at, nodeId, inputId, true),
+                    props.app.compilePreviews.inputFactsForTab(tab, at, nodeId, inputId, true),
                 }),
             graphId,
             resolve,
@@ -10359,20 +10359,20 @@ export function CanvasHost(props: {
         };
       }
       return residentMetadata.has
-        ? props.app.previewAvailabilityDiagnostics(tab)
+        ? props.app.compilePreviews.previewAvailabilityDiagnostics(tab)
         : noAvailabilityDiagnostics;
     };
     const wouldRunFor = (
       tab: Tab,
-    ): ReturnType<AppState["scopeClosureCached"]> =>
-      isFrozenTab(tab) ? undefined : props.app.scopeClosureCached(tab);
+    ): ReturnType<AppState["compilePreviews"]["scopeClosureCached"]> =>
+      isFrozenTab(tab) ? undefined : props.app.compilePreviews.scopeClosureCached(tab);
     const liveCompileFor = (
       tab: Tab,
-    ): ReturnType<AppState["previewComparisonCompile"]> =>
+    ): ReturnType<AppState["compilePreviews"]["previewComparisonCompile"]> =>
       isFrozenTab(tab) ||
       props.app.executionForTab(tab)?.artifact === undefined
         ? undefined
-        : props.app.previewComparisonCompile(tab);
+        : props.app.compilePreviews.previewComparisonCompile(tab);
     const compileReadsUnchanged = (tab: Tab): boolean =>
       compileReadsTab === tab &&
       availabilityRead === availabilityDiagnosticsFor(tab) &&
@@ -10653,7 +10653,7 @@ export function CanvasHost(props: {
             const count =
               held("pick.count") ??
               (incoming?.has("pick.count") ? undefined : 1);
-            const size = props.app.inputFactsForTab(
+            const size = props.app.compilePreviews.inputFactsForTab(
               tab,
               { graphId: scene.graphId, instancePath },
               node.id,
@@ -12120,7 +12120,7 @@ export function CanvasHost(props: {
       // registry, and capability-negotiated graph features (e.g. $typed)
       // all come from one place, so the preview closure can never disagree
       // with the real queue compile on capabilities.
-      const input = props.app.compileInputForTab(tab, scope);
+      const input = props.app.compilePreviews.compileInputForTab(tab, scope);
       const closure = input && scopeClosure(input);
       if (!closure) return undefined;
       // Occurrence keys -> root-graph node ids (a subgraph instance is "in
@@ -12233,7 +12233,7 @@ export function CanvasHost(props: {
         const blockedReason = props.app.engineOffReason(tab, message);
         const scopes =
           blockedReason === undefined
-            ? props.app.previewSelectionExecutionScopes(tab, sel)
+            ? props.app.compilePreviews.previewSelectionExecutionScopes(tab, sel)
             : undefined;
         rows.push(
           partialExecutionButtons(
@@ -16940,7 +16940,7 @@ export function CanvasHost(props: {
                       fileFacts: props.app.backendForTab(at.tab).fileFacts
                         .displayRead,
                       inputFacts: (path) =>
-                        props.app.inputFactsForTab(
+                        props.app.compilePreviews.inputFactsForTab(
                           at.tab,
                           at.target,
                           at.target.nodeId,

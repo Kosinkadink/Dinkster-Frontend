@@ -912,7 +912,7 @@ export function App(props: {
   const workflowDependenciesChanged = useSignal(
     app.workflowDependenciesChanged,
   );
-  const comparisonCompilesChanged = useSignal(app.comparisonCompilesChanged);
+  const comparisonCompilesChanged = useSignal(app.compilePreviews.comparisonCompilesChanged);
   const editFailure = useSignal(app.editFailure);
   const solveDiagnostics = useSignal(app.solveDiagnostics);
   const logs = useSignal(app.logs);

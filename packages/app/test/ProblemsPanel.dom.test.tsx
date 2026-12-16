@@ -88,7 +88,7 @@ function mountPanel(
     runProblems: createSignal(undefined),
     solveDiagnosticsLoading: createSignal(false),
     workflowDependenciesChanged: createSignal(0),
-    comparisonCompilesChanged: createSignal(0),
+    compilePreviews: { comparisonCompilesChanged: createSignal(0) },
     modelDownloadTasks: createSignal(new Map()),
     projectNeeds: { projectNeedsReview: createSignal(undefined) },
     activeTab: () => tab,

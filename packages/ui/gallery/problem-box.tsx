@@ -80,7 +80,7 @@ function problemPanelApp(graphId: string, nodes: readonly NodeData[]): AppState 
     runProblems: coreSignal(undefined),
     solveDiagnosticsLoading: coreSignal(false),
     workflowDependenciesChanged: coreSignal(0),
-    comparisonCompilesChanged: coreSignal(0),
+    compilePreviews: { comparisonCompilesChanged: coreSignal(0) },
     modelDownloadTasks: coreSignal(new Map()),
     projectNeeds: { projectNeedsReview: coreSignal(undefined) },
   } as unknown as AppState

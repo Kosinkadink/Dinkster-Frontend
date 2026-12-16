@@ -85,7 +85,7 @@ describe('session-keyed caches (AP4)', () => {
     vi.stubGlobal('cancelAnimationFrame', () => { frame = undefined })
     const compile = vi.spyOn(app, 'compileTab')
     try {
-      expect(app.previewComparisonCompile(tab)).toBeUndefined()
+      expect(app.compilePreviews.previewComparisonCompile(tab)).toBeUndefined()
       expect(compile).not.toHaveBeenCalled()
       frame!(0)
       await vi.advanceTimersByTimeAsync(99)
@@ -93,21 +93,21 @@ describe('session-keyed caches (AP4)', () => {
       expect((await app.dispatchTo(tab, { command: 'node.setValue', params: {
         graphId: 'g0', nodeId: 'n0', inputId: 'a', value: 19,
       } })).ok).toBe(true)
-      expect(app.previewComparisonCompile(tab)).toBeUndefined()
+      expect(app.compilePreviews.previewComparisonCompile(tab)).toBeUndefined()
       frame!(100)
       await vi.advanceTimersByTimeAsync(100)
       expect(compile).toHaveBeenCalledTimes(1)
-      const ready = app.previewComparisonCompile(tab)
+      const ready = app.compilePreviews.previewComparisonCompile(tab)
       expect(ready).toEqual(app.compileTab(tab))
       expect(ready).toBeDefined()
       expect((await app.dispatchTo(tab, { command: 'node.move', params: {
         graphId: 'g0', positions: { n0: { x: 197, y: 83 } },
       } })).ok).toBe(true)
-      expect(app.previewComparisonCompile(tab)).toBe(ready)
+      expect(app.compilePreviews.previewComparisonCompile(tab)).toBe(ready)
       expect((await app.dispatchTo(tab, { command: 'node.setValue', params: {
         graphId: 'g0', nodeId: 'n0', inputId: 'a', value: 31,
       } })).ok).toBe(true)
-      expect(app.previewComparisonCompile(tab)).toBeUndefined()
+      expect(app.compilePreviews.previewComparisonCompile(tab)).toBeUndefined()
       // Teardown must not publish a comparison from the retired app.
       app.dispose()
       await vi.runAllTimersAsync()
@@ -131,27 +131,27 @@ describe('session-keyed caches (AP4)', () => {
       await vi.advanceTimersByTimeAsync(100)
     }
     try {
-      expect(app.previewAvailabilityDiagnostics(tab)).toBeUndefined()
+      expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toBeUndefined()
       await settle()
-      const initial = app.previewAvailabilityDiagnostics(tab)
+      const initial = app.compilePreviews.previewAvailabilityDiagnostics(tab)
       expect(initial).toEqual([])
-      const originalCompile = app.compileTabCached(tab)
+      const originalCompile = app.compilePreviews.compileTabCached(tab)
       for (const title of ['First title', 'Second title', null]) {
         expect((await app.dispatchTo(tab, { command: 'node.setTitle', params: {
           graphId: 'g0', nodeId: 'n0', title,
         } })).ok).toBe(true)
-        expect(app.previewAvailabilityDiagnostics(tab)).toBe(initial)
+        expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toBe(initial)
         expect((await app.dispatchTo(tab, { command: 'node.move', params: {
           graphId: 'g0', positions: { n0: { x: title?.length ?? 0, y: 83 } },
         } })).ok).toBe(true)
-        expect(app.previewAvailabilityDiagnostics(tab)).toBe(initial)
+        expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toBe(initial)
       }
       expect(tab.store.undo()).toBe(true)
-      expect(app.previewAvailabilityDiagnostics(tab)).toBe(initial)
+      expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toBe(initial)
       expect(tab.store.undo()).toBe(true)
-      expect(app.previewAvailabilityDiagnostics(tab)).toBe(initial)
+      expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toBe(initial)
       expect(tab.store.doc.graphs.g0!.nodes.n0!.title).toBe('Second title')
-      const renamedCompile = app.compileTabCached(tab)
+      const renamedCompile = app.compilePreviews.compileTabCached(tab)
       expect(renamedCompile).toEqual(app.compileTab(tab))
       expect(renamedCompile).not.toBe(originalCompile)
       if (!renamedCompile?.ok) throw new Error('renamed workflow did not compile')
@@ -159,38 +159,38 @@ describe('session-keyed caches (AP4)', () => {
       expect(renamedCompile.artifact.revision).toBe(tab.store.revision)
       expect(renamedCompile.artifact.snapshot.graphs.g0!.nodes.n0!.title).toBe('Second title')
       expect(tab.store.redo()).toBe(true)
-      expect(app.previewAvailabilityDiagnostics(tab)).toBe(initial)
+      expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toBe(initial)
       expect((await app.dispatchTo(tab, { command: 'node.setValue', params: {
         graphId: 'g0', nodeId: 'n0', inputId: 'a', value: 29,
       } })).ok).toBe(true)
-      expect(app.previewAvailabilityDiagnostics(tab)).toBeUndefined()
+      expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toBeUndefined()
       await settle()
-      expect(app.previewAvailabilityDiagnostics(tab)).toEqual([])
+      expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toEqual([])
       backend.registry.set(buildDinksterRegistry(backend.id, { ...nodesPayload, nodes: {
         ...nodesPayload.nodes,
         'std.math.add_ints': { ...nodesPayload.nodes['std.math.add_ints']!, unavailableReason: 'Host refused this node' },
       } }))
-      expect(app.previewAvailabilityDiagnostics(tab)).toBeUndefined()
+      expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toBeUndefined()
       await settle()
-      expect(app.previewAvailabilityDiagnostics(tab)).toEqual(expect.arrayContaining([
+      expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toEqual(expect.arrayContaining([
         expect.objectContaining({ code: 'dinksterGraph.nodeUnavailable' }),
       ]))
       app.extensionRevision.update((revision) => revision + 1)
-      expect(app.previewAvailabilityDiagnostics(tab)).toBeUndefined()
+      expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toBeUndefined()
       await settle()
-      expect(app.previewAvailabilityDiagnostics(tab)).toEqual(expect.arrayContaining([
+      expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toEqual(expect.arrayContaining([
         expect.objectContaining({ code: 'dinksterGraph.nodeUnavailable' }),
       ]))
       const other = app.addBackend('http://other:8000', 'Other', false, 'dinkster')!
       other.registry.set(buildDinksterRegistry(other.id, nodesPayload))
       app.setTabTarget(tab.id, other.id)
-      expect(app.previewAvailabilityDiagnostics(tab)).toBeUndefined()
+      expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toBeUndefined()
       await settle()
-      expect(app.previewAvailabilityDiagnostics(tab)).toEqual([])
+      expect(app.compilePreviews.previewAvailabilityDiagnostics(tab)).toEqual([])
       expect(await app.openDocument(chainDoc(999), 'Replacement')).toEqual([])
       const replacement = app.activeTab()!
       app.setTabTarget(replacement.id, other.id)
-      expect(app.previewAvailabilityDiagnostics(replacement)).toBeUndefined()
+      expect(app.compilePreviews.previewAvailabilityDiagnostics(replacement)).toBeUndefined()
     } finally {
       app.dispose()
       vi.restoreAllMocks()
@@ -201,10 +201,10 @@ describe('session-keyed caches (AP4)', () => {
 
   it('compileTabCached never answers a same-lineage replacement with the old session compile', async () => {
     const { backend, tab } = (await nativeSetup())
-    const first = app.compileTabCached(tab)
+    const first = app.compilePreviews.compileTabCached(tab)
     expect(first).toBeDefined()
     // Cache hit for the SAME session at the same revision.
-    expect(app.compileTabCached(tab)).toBe(first)
+    expect(app.compilePreviews.compileTabCached(tab)).toBe(first)
 
     // Replace with a same-lineage document whose content differs; the new
     // session restarts at the same revision the entry was cached at - the
@@ -215,7 +215,7 @@ describe('session-keyed caches (AP4)', () => {
     expect(replacement.store.revision).toBe(tab.store.revision)
     app.setTabTarget(replacement.id, backend.id)
 
-    const second = app.compileTabCached(replacement)
+    const second = app.compilePreviews.compileTabCached(replacement)
     expect(second).toBeDefined()
     expect(second).not.toBe(first) // fresh compile, not the old session's
   })

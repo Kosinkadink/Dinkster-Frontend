@@ -430,7 +430,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   let commitOwner = 0
   createEffect(() => { activeTabId(); commitOwner++ })
   const backendsTick = useSignal(props.app.backendsTick)
-  const comparisonCompilesChanged = useSignal(props.app.comparisonCompilesChanged)
+  const comparisonCompilesChanged = useSignal(props.app.compilePreviews.comparisonCompilesChanged)
   const tabTargets = useSignal(props.app.tabTargets)
   const extensionsTick = useSignal(props.app.extensions.changed)
   const settingsTick = useSignal(props.app.settings.changed)
@@ -671,7 +671,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const boundExec = props.app.executionForTab(tab)
     const live = isFrozenTab(tab) || boundExec?.artifact === undefined
       ? undefined
-      : props.app.previewComparisonCompile(tab)
+      : props.app.compilePreviews.previewComparisonCompile(tab)
     const liveArtifact = live?.ok ? live.artifact : undefined
     const retained = !isFrozenTab(tab) && boundExec !== undefined && props.app.overlayModeForTab(tab) === 'latest'
       ? retainProvenExecution(boundExec, props.app.executionList(), liveArtifact, [], registry()?.resolve)

@@ -953,7 +953,7 @@ it("bounds decoded crop previews and releases late results", async () => {
     registryForTab: () => ({ resolve: (type: string) => (type === schema.type ? schema : undefined) }),
     store: { executions: createSignal(new Map()) },
     executionForTab: () => execution,
-    compileTabCached: () => ({ ok: true, artifact }),
+    compilePreviews: { compileTabCached: () => ({ ok: true, artifact }) },
     backendForTab: () => backend,
   } as unknown as AppState;
   const context = {

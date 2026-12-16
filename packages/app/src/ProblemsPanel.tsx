@@ -90,7 +90,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const diagnosticsLoading = useSignal(props.app.solveDiagnosticsLoading)
   const runRequest = useSignal(props.app.runProblems)
   const dependenciesChanged = useSignal(props.app.workflowDependenciesChanged)
-  const comparisonChanged = useSignal(props.app.comparisonCompilesChanged)
+  const comparisonChanged = useSignal(props.app.compilePreviews.comparisonCompilesChanged)
   const modelDownloadsChanged = useSignal(props.app.modelDownloadTasks)
   const projectNeeds = useSignal(props.app.projectNeeds.projectNeedsReview)
   const nativeProject = () => {

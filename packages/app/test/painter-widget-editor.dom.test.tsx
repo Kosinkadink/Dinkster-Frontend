@@ -44,7 +44,7 @@ it.each(['live', 'refused', 'closed', 'edited', 'paint-edited', 'disconnected', 
       status: 'completed', artifact: art, nodes: {}, outputs: { source: {} },
     } as unknown as ExecutionState
     vi.spyOn(app, 'executionForTab').mockReturnValue(execution)
-    vi.spyOn(app, 'compileTabCached').mockReturnValue({ ok: true, artifact: art })
+    vi.spyOn(app.compilePreviews, 'compileTabCached').mockReturnValue({ ok: true, artifact: art })
     let renditions = 0
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       if (!new URL(String(url), 'http://fixture').searchParams.has('rendition')) return Response.json(scenario === 'refused' ? { available: false } : {
