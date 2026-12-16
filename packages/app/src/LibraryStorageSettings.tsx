@@ -340,11 +340,12 @@ export function LibraryStorageSettings(props: {
     "adoptedBytes",
     "reclaimableBytes",
   ] as const;
+  const readingSettingId = "library-storage-reading";
   return (
     <section class="dinkster-stack" data-testid="library-storage-settings">
       <ProductSettingsSection title={message("storageSettings.folderReading")}>
         <ProductSettingRow
-          id="library-storage-reading"
+          id={readingSettingId}
           controlKind="switch"
           label={message("storageSettings.readFoldersWhileRunning")}
           description={message("storageSettings.readingDescription")}
@@ -356,19 +357,8 @@ export function LibraryStorageSettings(props: {
           })}
           copyIdLabel={message("runtimeSettings.page.copyId")}
           onReset={() => {}}
-          onCopyId={() => props.onCopyId?.("library-storage-reading")}
-          menuItems={
-            props.onCopyId
-              ? [
-                  {
-                    label: message("runtimeSettings.page.copyId"),
-                    description: "library-storage-reading",
-                    copy: true,
-                    onSelect: () => props.onCopyId?.("library-storage-reading"),
-                  },
-                ]
-              : []
-          }
+          onCopyId={() => props.onCopyId?.(readingSettingId)}
+          menuItems={props.onCopyId ? undefined : []}
         >
           <ProductReservedControl
             visible={false}
@@ -390,7 +380,7 @@ export function LibraryStorageSettings(props: {
                       when={modelSettings()?.changesAllowed}
                       fallback={
                         <output
-                          id="library-storage-reading"
+                          id={readingSettingId}
                           class="dinkster-setting-locked"
                         >
                           {message(
@@ -402,11 +392,11 @@ export function LibraryStorageSettings(props: {
                       }
                     >
                       <ProductSwitch
-                        id="library-storage-reading"
+                        id={readingSettingId}
                         label={message(
                           "storageSettings.readFoldersWhileRunning",
                         )}
-                        aria-describedby={`library-storage-reading-description${readingError() ? " library-storage-reading-error" : ""}`}
+                        aria-describedby={`${readingSettingId}-description${readingError() ? ` ${readingSettingId}-error` : ""}`}
                         disabled={
                           load().readingPage.pending() ||
                           !!load().readingPage.error()
@@ -556,20 +546,7 @@ export function LibraryStorageSettings(props: {
                           copyIdLabel={message("runtimeSettings.page.copyId")}
                           onReset={() => {}}
                           onCopyId={() => props.onCopyId?.(id)}
-                          menuItems={
-                            props.onCopyId
-                              ? [
-                                  {
-                                    label: message(
-                                      "runtimeSettings.page.copyId",
-                                    ),
-                                    description: id,
-                                    copy: true,
-                                    onSelect: () => props.onCopyId?.(id),
-                                  },
-                                ]
-                              : []
-                          }
+                          menuItems={props.onCopyId ? undefined : []}
                         >
                           <Show when={loaded().policyAvailable}>
                             <Show
