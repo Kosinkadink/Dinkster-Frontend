@@ -758,6 +758,7 @@ export function NodeModel3dOverlay(props: {
   readonly onActiveChange?: (active: boolean) => void;
 }) {
   const [active, setActive] = createSolidSignal(false);
+  const message = useAppMessage();
   const [failed, setFailed] = createSolidSignal(false);
   let container: HTMLDivElement | undefined;
   let viewer: { dispose(): void } | undefined;
@@ -824,7 +825,7 @@ export function NodeModel3dOverlay(props: {
                   <PreviewDownload
                     class="node-output-download"
                     download={download()}
-                    label="Download"
+                    label={message("preview.download")}
                   />
                 )}
               </Show>
@@ -833,10 +834,10 @@ export function NodeModel3dOverlay(props: {
                 size="compact"
                 type="button"
                 class="node-model3d-open"
-                aria-label="Open 3D orbit view"
+                aria-label={message("preview.openOrbit")}
                 onClick={() => void open()}
               >
-                Orbit
+                {message("preview.orbit")}
               </ProductButton>
             </div>
           }
@@ -848,24 +849,24 @@ export function NodeModel3dOverlay(props: {
             }}
           >
             <Show when={failed()}>
-              <div class="node-media-failed">3D viewer unavailable</div>
+              <div class="node-media-failed">{message("preview.modelUnavailable")}</div>
             </Show>
             <ProductButton
               icon={X}
               size="compact"
               type="button"
               class="node-model3d-close"
-              aria-label="Close 3D orbit view"
+              aria-label={message("preview.closeOrbit")}
               onClick={close}
             >
-              Close
+              {message("common.close")}
             </ProductButton>
             <Show when={props.media.download}>
               {(download) => (
                 <PreviewDownload
                   class="node-output-download"
                   download={download()}
-                  label="Download"
+                  label={message("preview.download")}
                 />
               )}
             </Show>

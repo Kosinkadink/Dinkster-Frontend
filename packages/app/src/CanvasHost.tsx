@@ -18322,7 +18322,7 @@ export function CanvasHost(props: {
         <div
           class="canvas-widget-a11y"
           role="group"
-          aria-label="Canvas widget controls"
+          aria-label={message("canvas.widgetControls")}
         >
           <For each={widgetA11yTargets().map((item) => item.id)}>
             {(id) => {
@@ -18635,8 +18635,7 @@ export function CanvasHost(props: {
                     class="frozen-schema-warning"
                     data-testid="frozen-schema-missing"
                   >
-                    schemas from this run are unavailable - nodes render without
-                    definitions
+                    {message("canvas.schemasUnavailable")}
                   </span>
                 </Show>
               </span>
@@ -18775,7 +18774,7 @@ export function CanvasHost(props: {
                   if (linkMenu.valid()) void insertRerouteAt(linkMenu.context);
                 }}
               >
-                Add reroute
+                {message("canvas.addReroute")}
               </ProductButton>
               <Show when={linkMenu.context.boundary !== true}>
                 <ProductButton
@@ -18788,7 +18787,7 @@ export function CanvasHost(props: {
                     if (linkMenu.valid()) openSplicePalette(linkMenu.context);
                   }}
                 >
-                  Insert node...
+                  {message("canvas.insertNode")}
                 </ProductButton>
               </Show>
             </div>
@@ -19094,7 +19093,7 @@ export function CanvasHost(props: {
             y={p.y * editorViewport().scale + editorViewport().y}
             title={{ ...p.title, scale: editorViewport().scale }}
             testid="group-prompt"
-            placeholder="Group title..."
+            placeholder={message("canvas.groupTitle")}
             initial={p.initial}
             onCommit={groupPromptCommit}
             onCancel={() => setGroupPrompt(undefined)}
@@ -19109,7 +19108,7 @@ export function CanvasHost(props: {
             y={p.y * editorViewport().scale + editorViewport().y}
             title={{ ...p.title, scale: editorViewport().scale }}
             testid="node-prompt"
-            placeholder="Node title..."
+            placeholder={message("canvas.nodeTitle")}
             initial={p.initial}
             onCommit={nodePromptCommit}
             onCancel={() => setNodePrompt(undefined)}

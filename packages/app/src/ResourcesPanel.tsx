@@ -24,6 +24,8 @@ interface ResourceBackend {
   readonly connection: DinksterConnection
 }
 
+/** System memory in use, from the reading the engine's RAM thresholds apply to. */
+const ramUsed = (status: MemoryStatus): number | undefined => status.ramHeadroom ? Math.max(0, status.ramHeadroom.totalBytes - status.ramHeadroom.availableBytes) : undefined
 const cardUsed = (device: MemoryGovernorDevice): number | undefined => device.measured === null ? undefined : Math.max(0, device.measured.totalBytes - (device.measured.driverFreeBytes ?? device.measured.freeBytes))
 
 export function ResourcesPanel(props: { readonly backends: readonly ResourceBackend[]; readonly activeBackendId: string; readonly focusBackend?: { readonly id: string } | undefined }) {
@@ -118,8 +120,8 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     setReceivedAt(receivedAt)
     setClock(Date.now())
     if (connectionState() !== 'connected') return
-    setHistory((previous) => Object.fromEntries(Object.entries(next.memoryGovernor ?? {}).flatMap(([device, row]) => {
-      const used = cardUsed(row)
+    setHistory((previous) => Object.fromEntries(Object.entries({ ...(next.memoryGovernor ?? {}), ram: undefined }).flatMap(([device, row]) => {
+      const used = row === undefined ? ramUsed(next) : cardUsed(row)
       if (used === undefined) return []
       const samples = (previous[device] ?? []).filter((sample) => sample.timestamp > Date.now() - 120_000)
       if (Date.now() - (samples.at(-1)?.timestamp ?? 0) >= 1000) samples.push({ timestamp: Date.now(), used })
@@ -202,6 +204,60 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
   const unload = () => Object.keys(status()?.memoryGovernor ?? {}).filter((device) => Object.keys(status()!.memoryGovernor![device]!.consumers).length > 0)
   const hasLimits = () => settings() !== undefined && ['memory-budgets', 'memory-headroom', 'aimdo-policy'].some((category) => settings()!.settings[category] !== undefined)
   const reserveCards = () => props.multiple || hasLimits()
+  const LoadedModels = (modelProps: { readonly device: string; readonly heading: string; readonly feedback: boolean }) =>
+    <ProductPageLoad page={detailPage} read={readDetails} reserve="list" reserveKey={{ owner: connection(), key: JSON.stringify(['loaded-models', principalGeneration(), modelProps.device]) }} presentation="inline" feedback={modelProps.feedback} arrival="none" loadingLabel={message('resources.modelDetailsLoading')}
+      initialReservation={<div class="dinkster-resource-models"><div class="dinkster-resource-models-heading">{modelProps.heading}</div><For each={Array.from({ length: 5 }, () => ({}))}>{() => <div class="dinkster-resource-model"><span>{message('resources.models')}</span><span>{formatByteSize(0)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><ProductButton density="panel" icon={MemoryStick} disabled>{message('resources.unload')}</ProductButton></span></div>}</For></div>}>
+    <Show when={details() !== undefined && models(modelProps.device).length > 0}>
+      <div class="dinkster-resource-models">
+      <div class="dinkster-resource-models-heading">{modelProps.heading}</div>
+      <For each={models(modelProps.device).map((model) => model.key)}>{(key) => {
+        const model = () => models(modelProps.device).find((entry) => entry.key === key)!
+        return <div class="dinkster-resource-model"><span data-tooltip-label={model().item.displayName} data-tooltip-visible-label>{model().item.displayName}</span><span>{formatByteSize(model().bytes)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><Show when={model().item.inUse === true} fallback={<ProductButton density="panel" icon={MemoryStick} disabled={pending() || stale() || detailPage.pending() || !!detailPage.error()} aria-label={message('memory.action.unloadModel', { model: model().item.displayName })} onClick={(event) => {
+          if (detailPage.pending() || detailPage.error()) return
+          const selected = model()
+          void act(() => connection().api.memory.trim(modelProps.device, selected.consumer, selected.item.itemId), event.currentTarget)
+        }}>{message('resources.unload')}</ProductButton>}><span>{message('resources.inUse')}</span></Show></span></div>
+      }}</For>
+      </div>
+    </Show>
+    </ProductPageLoad>
+  const cache = () => status()?.executionCache
+  const ramSegments = (used: number): readonly ProductResourceSegment[] => {
+    const loaded = details() === undefined ? undefined : models('ram').reduce((sum, model) => sum + model.bytes, 0)
+    const known: ProductResourceSegment[] = [
+      ...(loaded === undefined ? [] : [{ label: message('resources.models'), value: loaded, tone: 'models' as const }]),
+      ...(cache() === undefined ? [] : [{ label: message('resources.cached'), value: cache()!.ramBytes, tone: 'held' as const }]),
+    ]
+    const accounted = known.reduce((sum, part) => sum + part.value!, 0)
+    if (known.length === 0 || accounted > used) return [{ label: message('resources.used'), value: used, tone: 'other' }]
+    return [...known, { label: message('resources.otherMemory'), value: used - accounted, tone: 'other' }]
+  }
+  const size = (bytes: number | null | undefined, empty: string) => bytes === null || bytes === undefined ? message(empty) : formatByteSize(bytes)
+  const diskUsed = (disk: NonNullable<MemoryStatus['executionCache']>['disk']) => disk.budgetBytes === null ? size(disk.usedBytes, 'resources.notKnown')
+    // A small disk cache under a large budget keeps its own unit instead of rounding to 0.
+    : <span class="dinkster-resource-total"><strong>{formatByteSize(disk.usedBytes ?? 0)}</strong> <span>{message('resources.ofTotal', { total: formatByteSize(disk.budgetBytes) })}</span></span>
+  const SystemMemory = () => <section class="dinkster-resource-card" aria-label={message('resources.systemMemory')}>
+    <header class="dinkster-resource-card-heading"><div class="dinkster-read-heading"><strong>{message('resources.systemMemory')}</strong></div>
+      <Show when={status()?.ramHeadroom}>{usedOfTotal(ramUsed(status()!)!, status()!.ramHeadroom!.totalBytes)}</Show>
+    </header>
+    <Show when={status()?.ramHeadroom}>{(reading) => <ProductResourceUsage label={message('resources.systemMemory')} total={reading().totalBytes} used={ramUsed(status()!)!} segments={ramSegments(ramUsed(status()!)!)}
+      samples={history()['ram'] ?? []} now={clock()} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={cards().length > 0} />}</Show>
+    <ProductFacts label={message('resources.resultCache')} items={[
+      // With a reading, the usage bar already shows the cached results.
+      ...(cache() === undefined || status()?.ramHeadroom ? [] : [{ label: message('resources.cachedResults'), value: formatByteSize(cache()!.ramBytes) }]),
+      ...(cache() === undefined ? [] : [{ label: message('resources.cacheLimit'), value: size(cache()!.capBytes, 'resources.noLimit') }]),
+      ...(status()?.ramHeadroom ? [
+        { label: message('resources.dropRunningBelow'), value: formatByteSize(status()!.ramHeadroom!.activeBytes) },
+        { label: message('resources.dropIdleBelow'), value: formatByteSize(status()!.ramHeadroom!.inactiveBytes) },
+        { label: message('resources.freeNow'), value: formatByteSize(status()!.ramHeadroom!.availableBytes) },
+      ] : []),
+      ...(cache() === undefined ? [] : [
+        { label: message('resources.diskCache'), value: message(cache()!.disk.enabled ? 'runtimeSettings.page.on' : 'runtimeSettings.page.off') },
+        { label: message('resources.diskCacheUsed'), value: diskUsed(cache()!.disk) },
+      ]),
+    ]} />
+    <LoadedModels device="ram" heading={message('resources.loadedInSystemMemory')} feedback={false} />
+  </section>
   const ResourceCards = (cardProps: { readonly sizing?: boolean }) => <div class="dinkster-stack">
         <For each={cardProps.sizing ? ['sizing'] : cards()}>{(device, index) => {
           const row = (): MemoryGovernorDevice => cardProps.sizing ? {
@@ -223,22 +279,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
               <Show when={row().measured?.gpuTemperatureCelsius !== undefined}><div><dt>{message('resources.temperatureLabel')}</dt><dd>{message('resources.temperature', { value: row().measured!.gpuTemperatureCelsius! })}</dd></div></Show>
               <Show when={row().measured?.gpuPowerMilliwatts !== undefined}><div><dt>{message('resources.powerLabel')}</dt><dd>{message('resources.power', { value: (row().measured!.gpuPowerMilliwatts! / 1000).toFixed(0) })}</dd></div></Show>
             </dl>
-            <ProductPageLoad page={detailPage} read={readDetails} reserve="list" reserveKey={{ owner: connection(), key: JSON.stringify(['loaded-models', principalGeneration(), device]) }} presentation="inline" feedback={index() === 0 && detailPage.value() === undefined} arrival="none" loadingLabel={message('resources.modelDetailsLoading')}
-              initialReservation={<div class="dinkster-resource-models"><div class="dinkster-resource-models-heading">{message('resources.loadedOnCard')}</div><For each={Array.from({ length: 5 }, () => ({}))}>{() => <div class="dinkster-resource-model"><span>{message('resources.models')}</span><span>{formatByteSize(0)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><ProductButton density="panel" icon={MemoryStick} disabled>{message('resources.unload')}</ProductButton></span></div>}</For></div>}>
-            <Show when={details() !== undefined && models(device).length > 0}>
-              <div class="dinkster-resource-models">
-              <div class="dinkster-resource-models-heading">{message('resources.loadedOnCard')}</div>
-              <For each={models(device).map((model) => model.key)}>{(key) => {
-                const model = () => models(device).find((entry) => entry.key === key)!
-                return <div class="dinkster-resource-model"><span data-tooltip-label={model().item.displayName} data-tooltip-visible-label>{model().item.displayName}</span><span>{formatByteSize(model().bytes)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><Show when={model().item.inUse === true} fallback={<ProductButton density="panel" icon={MemoryStick} disabled={pending() || stale() || detailPage.pending() || !!detailPage.error()} aria-label={message('memory.action.unloadModel', { model: model().item.displayName })} onClick={(event) => {
-                  if (detailPage.pending() || detailPage.error()) return
-                  const selected = model()
-                  void act(() => connection().api.memory.trim(device, selected.consumer, selected.item.itemId), event.currentTarget)
-                }}>{message('resources.unload')}</ProductButton>}><span>{message('resources.inUse')}</span></Show></span></div>
-              }}</For>
-              </div>
-            </Show>
-            </ProductPageLoad>
+            <LoadedModels device={device} heading={message('resources.loadedOnCard')} feedback={index() === 0 && detailPage.value() === undefined} />
           </section>
         }}</For>
       </div>
@@ -254,6 +295,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
       <div class="dinkster-stack">
         <Show when={cards().length > 0}><ResourceCards /></Show>
         <Show when={status() && cards().length === 0}><div class="dinkster-resource-work"><ProductFacts label={message('resources.work')} items={[{ label: message('resources.running'), value: status()!.queue.running.length }, { label: message('resources.queued'), value: status()!.queue.queued }]} /></div></Show>
+        <Show when={status()?.ramHeadroom || cache()}><SystemMemory /></Show>
         <Show when={error()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
         <unloadFailure.Notice />
         <Show when={status() && stale()}><ProductPanelMessage tone="warning" message={message('resources.stale')} /></Show>

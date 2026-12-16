@@ -464,3 +464,40 @@ it('preserves focused model rows across snapshots and immediately unloads the se
   expect(root.textContent).toContain('Server refused the memory limit.')
   unmount()
 })
+
+it('lists system memory with the result cache on a host where no worker measures RAM', async () => {
+  let push!: (value: MemoryStatus) => void
+  const cache = { ramBytes: 2 * 1024 ** 3, capBytes: null, disk: { enabled: true, budgetBytes: 10 * 1024 ** 3, usedBytes: 15 * 1024 ** 2 } }
+  const status: MemoryStatus = {
+    ...payload,
+    memoryGovernor: { ram: { budgetBytes: null, reservedBytes: 0, consumerFootprintBytes: 2 * 1024 ** 3, availableBytes: null, measured: null, consumers: { 'execution-cache': 2 * 1024 ** 3 } } },
+    consumerDetails: { models: [{ itemId: 'm1', displayName: 'Flux model', bytesByResidency: { ram: 1024 ** 3 } }] },
+    executionCache: cache,
+    ramHeadroom: { activeBytes: 4 * 1024 ** 3, inactiveBytes: 32 * 1024 ** 3, availableBytes: 24 * 1024 ** 3, totalBytes: 32 * 1024 ** 3 },
+  }
+  const connection = {
+    principalGeneration: coreSignal(0),
+    status: coreSignal<ConnectionStatus>('connected'),
+    api: { memory: { status: async () => status }, runtimeSettings: { settings: async () => ({ categories: { granted: [], available: [] }, settings: {} }) } },
+    onMemoryStatus: (listener: (value: MemoryStatus) => void) => { push = listener; return () => {} },
+  } as unknown as DinksterConnection
+  const root = document.createElement('div'); document.body.append(root)
+  const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
+  await flush()
+  const ram = root.querySelector('[aria-label="System memory"]')!
+  const fact = (label: string) => [...ram.querySelectorAll('.dinkster-fact')].find((row) => row.querySelector('dt')?.textContent === label)?.querySelector('dd')?.textContent
+  expect(ram.querySelector('header')!.textContent).toContain('8 of 32 GB')
+  expect([...ram.querySelectorAll('[data-part] dd')].map((part) => part.textContent)).toEqual(['1 GB', '2 GB', '5 GB'])
+  expect(fact('Cached results limit')).toBe('None')
+  expect(fact('Drop running jobs\' results below')).toBe('4 GB')
+  expect(fact('Free now')).toBe('24 GB')
+  expect(fact('Disk cache')).toBe('On')
+  expect(fact('Disk cache used')).toBe('15 MB of 10 GB')
+  expect(ram.textContent).toContain('Loaded in system memory')
+  expect(ram.textContent).toContain('Flux model')
+  push({ ...status, executionCache: { ...cache, capBytes: 3 * 1024 ** 3, disk: { ...cache.disk, enabled: false, usedBytes: 0 } } }); await flush()
+  expect(fact('Cached results limit')).toBe('3 GB')
+  expect(fact('Disk cache')).toBe('Off')
+  expect(fact('Disk cache used')).toBe('0 B of 10 GB')
+  unmount()
+})

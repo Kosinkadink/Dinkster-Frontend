@@ -57,17 +57,17 @@ export function BadgePopover(props: {
           const title = kind === 'error' ? 'Errors' : 'Warnings'
           return <>
             <div class="badge-popover-title">{title}: {props.anchor.nodeId}</div>
-            <For each={props.problems(props.anchor.nodeId, kind)} fallback={<ProductEmptyState title="No problem details recorded." />}>
+            <For each={props.problems(props.anchor.nodeId, kind)} fallback={<ProductEmptyState title={message('badge.noDetails')} />}>
               {(message) => <p class="badge-popover-line badge-problem" data-testid="badge-problem-detail">{message}</p>}
             </For>
           </>
         })()}
       </Show>
       <Show when={props.anchor.badge.id === 'core.subgraph'}>
-        <Show when={props.subgraphInfo(props.anchor.nodeId)} fallback={<ProductEmptyState title="Definition missing." />}>
+        <Show when={props.subgraphInfo(props.anchor.nodeId)} fallback={<ProductEmptyState title={message('badge.definitionMissing')} />}>
           {(info) => (
             <>
-              <div class="badge-popover-title">Subgraph: {info().name}</div>
+              <div class="badge-popover-title">{message('badge.subgraph.title', { name: info().name })}</div>
               <p class="badge-popover-line">
                 {message(info().nodeCount === 1 ? 'badge.subgraph.oneNode' : 'badge.subgraph.nodes', { count: info().nodeCount })}
               </p>
@@ -86,7 +86,7 @@ export function BadgePopover(props: {
         </Show>
       </Show>
       <Show when={props.anchor.badge.id === 'core.deprecated' || props.anchor.badge.id === 'core.conversionReview'}>
-        <Show when={props.deprecationInfo(props.anchor.nodeId)} fallback={<ProductEmptyState title="Node missing." />}>
+        <Show when={props.deprecationInfo(props.anchor.nodeId)} fallback={<ProductEmptyState title={message('badge.nodeMissing')} />}>
           {(info) => (
             <>
               <div class="badge-popover-title">{info().name}</div>
@@ -124,9 +124,10 @@ export function BadgePopover(props: {
                 <p class="badge-popover-line" data-testid="badge-replace-pointer">
                   <Show when={info().pointer} fallback={message('conversion.noReplacement')}>{(pointer) =>
                     <Show when={pointer().status === 'ok' || pointer().status === 'dangling'} fallback={<>
-                      Successor: '{pointer().terminal}'
-                      {pointer().path.length > 1 ? ` (via ${pointer().path.slice(0, -1).join(' -> ')})` : ''}
-                      {' - successor chain is unresolved - no automatic migration.'}
+                      {message(pointer().path.length > 1 ? 'badge.successorVia' : 'badge.successor', {
+                        name: pointer().terminal,
+                        path: pointer().path.slice(0, -1).join(' -> '),
+                      })}
                     </>}>
                       {message(pointer().status === 'dangling' ? 'conversion.notInstalled' : 'conversion.manual', { name: info().pointerName! })}
                     </Show>

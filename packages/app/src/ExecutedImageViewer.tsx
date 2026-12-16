@@ -94,6 +94,7 @@ export function ViewerImage(props: {
   readonly onLoad?: (element: HTMLImageElement) => void
   readonly onError: (message?: string) => void
 }) {
+  const message = useAppMessage()
   const [url, setUrl] = createSolidSignal(props.image.load === undefined ? props.image.url : '')
   const [color, setColor] = createSolidSignal<string>()
   const [ready, setReady] = createSolidSignal(false)
@@ -146,7 +147,7 @@ export function ViewerImage(props: {
         loading="eager" draggable fallback={<></>}
         onLoad={(event) => { setReady(true); props.onLoad?.(event.currentTarget) }} onError={() => props.onError()} />
     </Show>
-    <Show when={color()}>{(label) => <span class="output-preview-color">Preview color: {label()} (display only)</span>}</Show>
+    <Show when={color()}>{(label) => <span class="output-preview-color">{message('preview.displayColor', { color: label() })}</span>}</Show>
   </>
 }
 
@@ -945,7 +946,7 @@ export function ViewerBody(props: ViewerResults & {
               <div><dt>{message('viewer.fact.kind')}</dt><dd>{kindOf(image().mediaType) === 'video' && format(image(), inspections().get(image().key)) === ''
                 ? message('assets.kind.video')
                 : message(`viewer.kind.${kindOf(image().mediaType)}`, { format: format(image(), inspections().get(image().key)) }).trim()}</dd></div>
-              <Show when={kindOf(image().mediaType) === 'sound' ? undefined : sizes().get(image().key)}>{(size) => <div><dt>{message('assets.fact.size')}</dt><dd>{size().width} x {size().height}</dd></div>}</Show>
+              <Show when={kindOf(image().mediaType) === 'sound' ? undefined : sizes().get(image().key)}>{(size) => <div><dt>{message('assets.fact.size')}</dt><dd>{message('preview.dimensions', { width: size().width, height: size().height })}</dd></div>}</Show>
               <Show when={kindOf(image().mediaType) !== 'picture' && (lengths().get(image().key) ?? 0) > 0}><div><dt>{message('outputs.media.length')}</dt><dd>{clock(lengths().get(image().key)!)}</dd></div></Show>
               <Show when={image().virtualPath ? savedIn(image().virtualPath!, message) : ''}>{(place) => <div><dt>{message('viewer.fact.savedIn')}</dt><dd>{place()}</dd></div>}</Show>
               <Show when={props.provenance.nodeTitle(image().runtimeId)}>{(node) => <div><dt>{message('viewer.fact.madeBy')}</dt><dd>{node()}</dd></div>}</Show>

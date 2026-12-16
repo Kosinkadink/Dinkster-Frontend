@@ -228,7 +228,7 @@ export function WorkflowQueueControl(props: {
               }}
             >
               <Show when={rows().pending.length > 0}>
-                <div class="run-rows dinkster-list-rows" role="list" aria-label="Workflow jobs">
+                <div class="run-rows dinkster-list-rows" role="list" aria-label={message('queue.workflowJobs')}>
                   <For each={rows().pending}>{(entry) => <Row entry={entry} />}</For>
                 </div>
               </Show>

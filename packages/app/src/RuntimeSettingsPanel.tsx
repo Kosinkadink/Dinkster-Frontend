@@ -3,7 +3,9 @@ import LockKeyhole from 'lucide-solid/icons/lock-keyhole'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import Plus from 'lucide-solid/icons/plus'
 import Check from 'lucide-solid/icons/check'
-import { createPageLoad, retainedPageValue, ProductPageLoad, ProductPageRefreshProblem, ProductIcon, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton } from '@dinkster/ui'
+import { createPageLoad, retainedPageValue, ProductByteSizeInput, ProductConfirmationDialog, ProductPageLoad, ProductPageRefreshProblem, ProductIcon, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton } from '@dinkster/ui'
+import { formatByteSize } from '@dinkster/core'
+import HardDrive from 'lucide-solid/icons/hard-drive'
 import { dataRead, dataChanged } from './data-invalidation.js'
 import {
   createSerialMutation,
@@ -104,12 +106,20 @@ function EngineSettingRows(props: {
     setLoggersDraft(Object.entries(asRecord(asRecord(value())['overrides'])).map(([name, level]) => ({ id: ++loggingRowId, name, level: String(level) })))
     setEditing(true)
   }
-  const definitions = props.category === 'dtype-policy'
+  const definitions: readonly { readonly part: string; readonly label: string; readonly kind: string; readonly empty?: string }[] = props.category === 'dtype-policy'
     ? [
         { part: 'diffusion', label: 'runtimeSettings.page.diffusion', kind: 'precision' },
         { part: 'textEncoder', label: 'runtimeSettings.page.textEncoder', kind: 'precision' },
         { part: 'vae', label: 'runtimeSettings.page.vae', kind: 'precision' },
       ]
+    : props.category === 'execution-cache-ram'
+      ? [
+          { part: 'activeHeadroomBytes', label: 'resources.dropRunningBelow', kind: 'size', empty: 'runtimeSettings.page.auto' },
+          { part: 'inactiveHeadroomBytes', label: 'resources.dropIdleBelow', kind: 'size', empty: 'runtimeSettings.page.auto' },
+          { part: 'capBytes', label: 'resources.cacheLimit', kind: 'size', empty: 'resources.noLimit' },
+        ]
+    : props.category === 'execution-cache-disk'
+      ? [{ part: 'enabled', label: 'resources.diskCache', kind: 'switch' }, { part: 'budgetBytes', label: 'runtimeSettings.cache.diskLimit', kind: 'size' }]
     : props.category === 'logging'
       ? [{ part: 'level', label: 'runtimeSettings.logging.defaultLogLevel', kind: 'level' }, { part: 'overrides', label: 'runtimeSettings.page.loggerOverrides', kind: 'list' }]
       : [{ part: '', label: props.category === 'fp8-matmul' ? 'runtimeSettings.fp8.native' : props.category === 'jobs' ? 'runtimeSettings.jobs.maximumRunning' : props.category === 'worker-comfy-args' ? 'runtimeSettings.category.workerComfyArgs' : CATEGORY_LABELS[props.category] ?? props.category,
@@ -126,10 +136,17 @@ function EngineSettingRows(props: {
     const optionLabel = (item: string): string => definition.kind === 'precision'
       ? ({ auto: message('runtimeSettings.dtype.auto'), float16: 'FP16', bfloat16: 'BF16', float32: 'FP32' }[item] ?? item)
       : ['debug', 'info', 'warning', 'error', 'critical'].includes(item) ? message(`runtimeSettings.logging.${item}`) : item
-    const shown = (): string => definition.kind === 'list' ? count() === 0 ? message('settingsPage.noneShortcut') : message(count() === 1 ? 'runtimeSettings.page.oneItem' : 'runtimeSettings.page.itemCount', { count: count() })
+    const shown = (): string => definition.kind === 'size' ? typeof current() === 'number' ? formatByteSize(current() as number) : message(definition.empty ?? 'runtimeSettings.page.unavailable')
+      : definition.kind === 'list' ? count() === 0 ? message('settingsPage.noneShortcut') : message(count() === 1 ? 'runtimeSettings.page.oneItem' : 'runtimeSettings.page.itemCount', { count: count() })
       : definition.kind === 'precision' || definition.kind === 'level' ? optionLabel(String(current()))
       : typeof current() === 'boolean' ? message(current() ? 'runtimeSettings.page.on' : 'runtimeSettings.page.off') : typeof current() === 'string' || typeof current() === 'number' ? String(current()) : JSON.stringify(current()) ?? message('runtimeSettings.page.unavailable')
     const description = (): string => props.section.source === 'runtime' && (!props.section.persistence.available || !props.section.persistence.persisted) ? message('runtimeSettings.page.memoryOnly') : ''
+    // Turning the disk cache off deletes what it wrote, so it asks first.
+    const [confirmOff, setConfirmOff] = createSignal<() => void>()
+    const confirmed = (item: unknown, apply: () => void): void => {
+      if (props.category === 'execution-cache-disk' && definition.part === 'enabled' && current() === true && item !== true) setConfirmOff(() => apply)
+      else apply()
+    }
     const finishList = async (): Promise<void> => {
       const argumentsAtSubmit = argumentsDraft()
       const loggersAtSubmit = loggersDraft()
@@ -141,12 +158,15 @@ function EngineSettingRows(props: {
     return <ProductSettingRow id={id} controlId={controlId} label={message(definition.label)} description={description() || undefined}
       error={error()?.id === id ? error()?.text : undefined} fullWidth={definition.kind === 'list' && editing()}
       modified={props.editable && modified()} resetLabel={defaultValue() === undefined ? '' : message('runtimeSettings.action.reset')} menuLabel={message('settingsPage.actions', { name: message(definition.label) })} copyIdLabel={message('runtimeSettings.page.copyId')}
-      onReset={() => { void save(id, next(defaultValue()), true, definition.part || undefined).then((saved) => { if (saved) setEditing(false) }) }} onCopyId={() => props.onCopyId(id)} menuItems={[{ label: message('runtimeSettings.page.copyId'), description: id, copy: true, onSelect: () => props.onCopyId(id) }]}>
+      onReset={() => confirmed(defaultValue(), () => { void save(id, next(defaultValue()), true, definition.part || undefined).then((saved) => { if (saved) setEditing(false) }) })} onCopyId={() => props.onCopyId(id)} menuItems={[{ label: message('runtimeSettings.page.copyId'), description: id, copy: true, onSelect: () => props.onCopyId(id) }]}>
       <Show when={props.editable && definition.kind !== 'locked'} fallback={<output id={controlId} class="dinkster-setting-locked">{shown()}</output>}>
         <Show when={definition.kind === 'precision' || definition.kind === 'level'}><SharedProductSelect id={controlId} aria-label={message(definition.label)} aria-describedby={error()?.id === id ? `${controlId}-error` : undefined} value={String(current())}
           options={(definition.kind === 'precision' ? ['auto', 'float16', 'bfloat16', 'float32'] : ['debug', 'info', 'warning', 'error', 'critical']).map((item) => ({ value: item, label: optionLabel(item) }))}
           onChange={(value) => { void save(id, next(value)) }} /></Show>
-        <Show when={definition.kind === 'switch'}><ProductSwitch id={controlId} label={message(definition.label)} checked={current() === true} onChange={(item) => { void save(id, next(item)) }} /></Show>
+        <Show when={definition.kind === 'switch'}><ProductSwitch id={controlId} label={message(definition.label)} checked={current() === true} onChange={(item) => confirmed(item, () => { void save(id, next(item)) })} /></Show>
+        <Show when={definition.kind === 'size'}><Show when={definition.empty} fallback={<ProductByteSizeInput id={controlId} aria-label={message(definition.label)} value={Number(current())} minimum={1} onCommit={(bytes) => { void save(id, next(bytes)) }} />}>
+          <ProductByteSizeInput id={controlId} aria-label={message(definition.label)} placeholder={message(definition.empty!)} allowExpressions value={typeof current() === 'number' ? current() as number : undefined} onCommit={(item) => { void save(id, next(item ?? null)) }} />
+        </Show></Show>
         <Show when={definition.kind === 'number'}><ProductNumberInput id={controlId} ariaLabel={message(definition.label)} ariaDescribedBy={error()?.id === id ? `${controlId}-error` : undefined} value={Number(current())} min={1} integer onCommit={(raw) => { void save(id, next(Number(raw))) }} /></Show>
         <Show when={definition.kind === 'list'}><Show when={editing()} fallback={<><span class="dinkster-setting-none">{shown()}</span><SharedButton density="panel" icon={Pencil} id={controlId} aria-label={message('runtimeSettings.page.editList', { name: message(definition.label) })} onClick={beginList}>{message('runtimeSettings.page.edit')}</SharedButton></>}>
           <div class="dinkster-stack">
@@ -166,6 +186,8 @@ function EngineSettingRows(props: {
           </div></div>
         </Show></Show>
       </Show>
+      <Show when={confirmOff()}>{(confirm) => <ProductConfirmationDialog title={message('runtimeSettings.cache.diskOffTitle')} consequence={message('runtimeSettings.cache.diskOffConsequence')}
+        actionIcon={HardDrive} actionLabel={message('runtimeSettings.cache.diskOffAction')} intent="remove" onCancel={() => setConfirmOff(undefined)} onConfirm={() => { const apply = confirm(); setConfirmOff(undefined); apply() }} />}</Show>
     </ProductSettingRow>
   }}</For>
 }
@@ -225,7 +247,7 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
   }
   const editable = (category: string, section: RuntimeSettingSection): boolean =>
     (data()?.categories.granted.length ?? 0) > 0 && data()!.categories.granted.includes(category) && section.writable
-  const knownEditor = (category: string): boolean => ['memory-budgets', 'memory-headroom', 'aimdo-policy', 'dtype-policy', 'fp8-matmul', 'worker-comfy-args', 'jobs', 'logging'].includes(category)
+  const knownEditor = (category: string): boolean => ['memory-budgets', 'memory-headroom', 'aimdo-policy', 'dtype-policy', 'fp8-matmul', 'worker-comfy-args', 'jobs', 'logging', 'execution-cache-ram', 'execution-cache-disk'].includes(category)
   const replace = (category: string, section: RuntimeSettingSection): void => {
     const current = data()
     if (current) setData({ ...current, settings: { ...current.settings, [category]: section } })

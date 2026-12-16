@@ -7,6 +7,7 @@ import { Icon } from '../Icon.js'
 import { ProductButton, ProductTextInput } from '../ProductControls.js'
 import { InRowColorImplementation } from './InRowColorEditor.js'
 import { ProductActionFooter, ProductField, productFieldIds } from '../ProductForm.js'
+import { useAppMessage } from '../locale.js'
 import {
   WidgetEditorController,
   type WidgetEditorImplementationProps,
@@ -14,6 +15,7 @@ import {
 } from '../WidgetEditorController.js'
 
 const ColorImplementation: Component<WidgetEditorImplementationProps> = (props) => {
+  const message = useAppMessage()
   const ed = props.editor.ed
   const integer = ed.spec?.widgetType === intKind.type
   const initial = integer
@@ -62,12 +64,12 @@ const ColorImplementation: Component<WidgetEditorImplementationProps> = (props) 
     <div data-editor-interactive>
       <CanvasColorPicker point={{ ...(hexToHsv(text()) ?? { s: 0, v: 1 }), h: hue(), a: 255 }} opacity={false} hex={hsvToHex} swatches={[]} onPick={(point) => pick(point.h, point.s, point.v)} />
     </div>
-    <ProductField controlId="color-editor-value" label="Color value" layout="compact" message={error()} messageTestId="color-error" invalid={error() !== undefined}>
+    <ProductField controlId="color-editor-value" label={message('widgetEditor.colorValue')} layout="compact" message={error()} messageTestId="color-error" invalid={error() !== undefined}>
       <ProductTextInput id="color-editor-value" spellcheck={false} data-testid="color-text" aria-labelledby={fieldIds.label} aria-describedby={error() === undefined ? undefined : fieldIds.message} aria-invalid={error() === undefined ? undefined : 'true'} value={text()} ref={(el) => queueMicrotask(() => { el.focus(); el.select() })} onInput={(event) => { setText(event.currentTarget.value); setError(undefined) }} onKeyDown={(event) => { if (event.key === 'Enter') { if (event.isComposing) return; event.preventDefault(); commit() } }} />
     </ProductField>
     <ProductActionFooter>
-      <ProductButton size="compact" onPointerDown={(event) => event.preventDefault()} onClick={props.close}><Icon icon={X} /> Cancel</ProductButton>
-      <ProductButton size="compact" variant="accent" onPointerDown={(event) => event.preventDefault()} onClick={commit}><Icon icon={Check} /> Commit</ProductButton>
+      <ProductButton size="compact" onPointerDown={(event) => event.preventDefault()} onClick={props.close}><Icon icon={X} /> {message('common.cancel')}</ProductButton>
+      <ProductButton size="compact" variant="accent" onPointerDown={(event) => event.preventDefault()} onClick={commit}><Icon icon={Check} /> {message('widgetEditor.commit')}</ProductButton>
     </ProductActionFooter>
     <ProductScrollbar inside />
   </div>
