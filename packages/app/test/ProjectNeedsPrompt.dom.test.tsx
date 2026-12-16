@@ -24,9 +24,9 @@ it.each(['browser', 'remote', 'other-project'] as const)('keeps %s installation 
     expiresAt: performance.now() + 900_000, affectedProjects: [{ name: 'Other project' }], scope,
   }))
   let installations = 0
-  const app = { reviewProjectPackInstallation: prepare, applyReviewedProjectPacks: async () => {
+  const app = { projectNeeds: { reviewProjectPackInstallation: prepare, applyReviewedProjectPacks: async () => {
     installations++
-  }, projectPackInstallations: new Map(), projectNeedsReview: { get: () => review } } as unknown as AppState
+  }, projectPackInstallations: new Map(), projectNeedsReview: { get: () => review } } } as unknown as AppState
   const root = document.createElement('div')
   document.body.append(root)
   dispose = render(() => <ProjectNeedsPrompt app={app} review={review} />, root)

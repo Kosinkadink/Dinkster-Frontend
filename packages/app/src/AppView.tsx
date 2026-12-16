@@ -330,11 +330,11 @@ function isComboParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
 }
 
 export function isBooleanParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
-  return row.spec?.widgetType === 'BOOLEAN'
+  return widgetValueOf(row.spec) === 'toggle'
 }
 
 function isListParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
-  return row.spec?.widgetType === 'LIST'
+  return widgetValueOf(row.spec) === 'list'
 }
 
 export function ExposedParameterRow(props: {
@@ -409,7 +409,7 @@ export function ExposedParameterInput(props: {
         ariaLabel={message('appView.control.toggle', { label: props.row.label })} checked={props.row.value === true}
         disabled={booleanPending()} onChange={(checked) => void commitBoolean(checked)} />
     </Match>
-    <Match when={spec().widgetType === 'COLOR'}>
+    <Match when={widgetValueOf(spec()) === 'color'}>
       <AppViewColorPicker value={stringValue()} draftScopeId={props.draftScopeId} label={props.row.label} onCommit={props.onCommit} />
     </Match>
     <Match when={isComboParameter(props.row)}>{props.combo}</Match>
