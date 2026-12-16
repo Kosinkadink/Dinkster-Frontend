@@ -685,6 +685,31 @@ describe('native open-time replacement', () => {
     expect(tab.store.doc.graphs.g0!.links.lost).toEqual(document().graphs.g0.links.lost)
   })
 
+  it('reports no missing node while an open-time replacement is still upgrading when the catalog is republished', async () => {
+    await app.openDocument(document(), 'Historical document')
+    const tab = app.activeTab()!
+    let release!: () => void
+    let began!: () => void
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const prepare = tab.store.prepareDispatchAsync!.bind(tab.store)
+    let hold = true
+    vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+      prepare(invocation, async (...args) => {
+        if (hold && invocation.command !== 'dynamic.storeStartState') { hold = false; began(); await blocked }
+        return evaluate(...args)
+      }))
+    loadSchemas(app)
+    await started
+    // A localized or refetched catalog publishes a new registry for the same nodes.
+    loadSchemas(app)
+    const missing = () => app.problems.get().filter((problem) => problem.owner === tab.id && problem.code === 'schema.unresolvedType')
+    expect(missing()).toEqual([])
+    release()
+    await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Current'))
+    expect(missing()).toEqual([])
+  })
+
   it('corrects stored numbers on open once schemas arrive and preserves recorded Undo and Redo', async () => {
     const backend = app.backends.get()[0]!
     const numbers = { ...payload, nodes: { Current: { body: [
