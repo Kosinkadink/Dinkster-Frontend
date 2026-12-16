@@ -1,0 +1,428 @@
+
+import { canonicalJson, regionOutputMetadataOf, automaticValuesOfJob, compile, loadDocument, nodeStatesFromDinksterJob, type NodeOutputSummary, type NodeProgress, type WorkflowDocument } from "@dinkster/core"
+import { hydrateDinksterTerminalExecution, type ExecutionStore, type ExecutionState, type PrepareExecutionHydration, type SchemaRegistry } from "@dinkster/client"
+import { activeProjectId } from "./projects.js"
+import { loadExecutionResults, persistedCompileProof, removeExecutionResult, type ExecutionResultBackendIdentity, type PersistedExecutionResult } from "./execution-result-persistence.js"
+import { workspaceRecord, LIBRARY_SCOPE } from "./app-state-workspace-events.js"
+import { type Backend } from "./app-state-persistence.js"
+import type { AppState } from "./app-state.js";
+import { AppStatePiece } from "./app-state-piece.js";
+
+type ExecutionResultsHost = Pick<
+  AppState,
+  | "store"
+  | "disposed"
+  | "backends"
+  | "backendClientId"
+  | "packLocaleSources"
+  | "assetConnectionGenerations"
+  | "retainedRegistries"
+  | "backendFor"
+>;
+
+/**
+ * Finished runs brought back into the execution store: the results this
+ * browser saved for a backend, restored after a reload once the engine's
+ * history and the run's document still prove them, and the outputs of
+ * finished runs that come back from a reconnect without them.
+ */
+export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
+  executionResultIdentity(
+    backend: Backend,
+    registry: SchemaRegistry | undefined = backend.registry.get(),
+  ): ExecutionResultBackendIdentity | undefined {
+    if (backend.protocol !== "dinkster" || registry?.server === undefined)
+      return undefined;
+    return {
+      connection: backend.id,
+      baseUrl: backend.baseUrl,
+      clientId: `${this.app.backendClientId}:${backend.id}`,
+      serverVersion: registry.server.version,
+      schemaWire: registry.server.schemaWire,
+    };
+  }
+
+  private async validatedExecutionResult(
+    backend: Backend & { readonly protocol: "dinkster" },
+    registry: SchemaRegistry,
+    result: PersistedExecutionResult,
+    stillCurrent: () => boolean,
+    document: WorkflowDocument,
+  ): Promise<
+    Parameters<ExecutionStore["restoreCompleted"]>[0] | null | undefined
+  > {
+    if (
+      result.ref.connection !== backend.id ||
+      result.proof.connection !== backend.id ||
+      result.proof.schemaHash !== registry.hash
+    )
+      return undefined;
+    const history = await backend.connection.getHistoryRun(
+      result.jobRef,
+      LIBRARY_SCOPE,
+    );
+    if (
+      history === undefined ||
+      history.state !== "completed" ||
+      history.jobRef !== result.jobRef ||
+      history.clientId !== result.backend.clientId ||
+      history.jobId !== result.ref.prompt ||
+      history.sourceDocument !== result.sourceDocument ||
+      history.principalId !== result.submittedBy?.principalId ||
+      history.principalKind !== result.submittedBy?.kind
+    )
+      return undefined;
+    if (!stillCurrent()) return null;
+    const job = await backend.connection.fetchJob(result.ref.prompt);
+    if (
+      job === undefined ||
+      job.state !== "completed" ||
+      job.jobRef !== result.jobRef ||
+      job.sourceDocument !== result.sourceDocument ||
+      job.submittedBy?.principalId !== result.submittedBy?.principalId ||
+      job.submittedBy?.kind !== result.submittedBy?.kind
+    )
+      return undefined;
+    if (!stillCurrent()) return null;
+    const choices = new Map(
+      (result.proof.choices ?? []).map((choice) => [
+        JSON.stringify([choice.graph, choice.selector]),
+        choice.candidate,
+      ]),
+    );
+    const compiled = compile({
+      document,
+      revision: result.proof.revision,
+      resolve: registry.resolve,
+      scope: result.proof.scope,
+      connection: backend.id,
+      schemaHash: registry.hash,
+      listCountChoices: result.proof.listCountChoices ?? {},
+      candidateOverride: ({ graph, selector, candidates }) => {
+        const choice = choices.get(JSON.stringify([graph, selector]));
+        return choice !== undefined && candidates.includes(choice)
+          ? choice
+          : undefined;
+      },
+      pickCandidate: () => 0,
+      ...(registry.graphFeatures === undefined
+        ? {}
+        : { graphFeatures: registry.graphFeatures }),
+    });
+    if (
+      !compiled.ok ||
+      canonicalJson(persistedCompileProof(compiled.artifact)) !==
+        canonicalJson(result.proof)
+    ) {
+      return undefined;
+    }
+
+    const queries = new Map<string, Set<string>>();
+    const addQueries = (
+      byNode: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+    ): void => {
+      for (const [nodeId, outputs] of Object.entries(byNode)) {
+        let ids = queries.get(nodeId);
+        if (!ids) queries.set(nodeId, (ids = new Set()));
+        for (const outputId of Object.keys(outputs)) ids.add(outputId);
+      }
+    };
+    addQueries(result.outputs);
+    addQueries(
+      Object.fromEntries(
+        Object.entries(result.nodes).map(([nodeId, progress]) => [
+          nodeId,
+          progress.outputs ?? {},
+        ]),
+      ),
+    );
+    if (workspaceRecord(job.outputs))
+      addQueries(
+        job.outputs as Readonly<
+          Record<string, Readonly<Record<string, unknown>>>
+        >,
+      );
+    if ([...queries.values()].reduce((total, ids) => total + ids.size, 0) > 512)
+      return undefined;
+
+    const jobNodes = nodeStatesFromDinksterJob(job);
+    const nodes: Record<string, NodeProgress> = {};
+    const outputs: Record<string, Record<string, unknown>> = {};
+    for (const [nodeId, outputIds] of queries) {
+      const progress = jobNodes[nodeId];
+      if (progress?.state !== "done" && progress?.state !== "cached") continue;
+      if (progress.unmadeOutputs?.length)
+        nodes[nodeId] = {
+          state: progress.state,
+          unmadeOutputs: progress.unmadeOutputs,
+        };
+      for (const outputId of outputIds) {
+        if (!stillCurrent() || !this.app.store.canRestoreCompleted(result.ref))
+          return null;
+        const peek = await backend.connection
+          .values()
+          .peek({ jobId: result.ref.prompt, nodeId, outputId });
+        if (!stillCurrent() || !this.app.store.canRestoreCompleted(result.ref))
+          return null;
+        if (!peek.available) {
+          if (
+            peek.status === 0 ||
+            peek.status === 408 ||
+            peek.status === 429 ||
+            peek.status >= 500 ||
+            peek.reason === "malformed-response"
+          )
+            return null;
+          continue;
+        }
+        const descriptor = peek.descriptor;
+        const meta =
+          descriptor.typeId === "REGION"
+            ? regionOutputMetadataOf(descriptor.meta)
+            : undefined;
+        const summary: NodeOutputSummary = {
+          typeId: descriptor.typeId,
+          ...(descriptor.length === undefined
+            ? {}
+            : { length: descriptor.length }),
+          ...(descriptor.value === undefined
+            ? {}
+            : { value: descriptor.value }),
+          ...(meta === undefined ? {} : { meta }),
+        };
+        nodes[nodeId] = {
+          ...progress,
+          outputs: { ...nodes[nodeId]?.outputs, [outputId]: summary },
+        };
+        outputs[nodeId] = { ...outputs[nodeId], [outputId]: descriptor };
+      }
+    }
+    for (const artifact of job.artifacts ?? []) {
+      const progress = jobNodes[artifact.nodeId];
+      if (
+        (progress?.state === "done" || progress?.state === "cached") &&
+        nodes[artifact.nodeId] === undefined
+      ) {
+        nodes[artifact.nodeId] = progress;
+      }
+    }
+    if (Object.keys(nodes).length === 0) return undefined;
+    return {
+      ref: result.ref,
+      artifact: compiled.artifact,
+      nodes,
+      outputs,
+      artifacts: job.artifacts ?? [],
+      ...(result.submittedBy === undefined
+        ? {}
+        : { submittedBy: result.submittedBy }),
+      automaticValues: automaticValuesOfJob(job),
+      jobRef: result.jobRef,
+      sourceDocument: result.sourceDocument,
+      ...(history.workflowName === undefined
+        ? {}
+        : { workflowName: history.workflowName }),
+      queuedAt: result.queuedAt,
+      endedAt: result.endedAt,
+    };
+  }
+
+  private readonly resultRestorations = new WeakMap<
+    Backend,
+    { dirty: boolean }
+  >();
+
+  private pendingResultRestorations = 0;
+
+  refreshPersistedExecutionResults(): void {
+    for (const backend of this.app.backends.get()) {
+      if (backend.protocol !== "dinkster") continue;
+      const pending = this.resultRestorations.get(backend);
+      if (pending !== undefined) {
+        pending.dirty = true;
+        continue;
+      }
+      const request = { dirty: true };
+      this.resultRestorations.set(backend, request);
+      void (async () => {
+        try {
+          while (
+            request.dirty &&
+            !this.app.disposed &&
+            this.app.backends.get().includes(backend)
+          ) {
+            request.dirty = false;
+            const registry = backend.registry.get();
+            if (
+              registry === undefined ||
+              backend.schemaState.get().status !== "ready"
+            )
+              return;
+            await this.restoreExecutionResults(
+              backend,
+              registry,
+              () => backend.schemaState.get().status === "ready",
+            );
+          }
+        } finally {
+          this.resultRestorations.delete(backend);
+        }
+      })();
+    }
+  }
+
+  async restoreExecutionResults(
+    backend: Backend & { readonly protocol: "dinkster" },
+    registry: SchemaRegistry,
+    schemasCurrent: () => boolean,
+  ): Promise<void> {
+    const identity = this.executionResultIdentity(backend, registry);
+    if (identity === undefined || !schemasCurrent()) return;
+    const project = activeProjectId();
+    let connectionChanged = false;
+    const unsubscribe = backend.connection.status.subscribe(() => {
+      connectionChanged = true;
+    });
+    const current = (): boolean => {
+      const held = backend.registry.get();
+      return (
+        !this.app.disposed &&
+        !connectionChanged &&
+        activeProjectId() === project &&
+        this.app.backends.get().includes(backend) &&
+        schemasCurrent() &&
+        (held === registry ||
+          (held !== undefined && this.app.packLocaleSources.get(held) === registry))
+      );
+    };
+    this.pendingResultRestorations += 1;
+    try {
+      for (const result of loadExecutionResults(identity)) {
+        if (!current()) return;
+        if (!this.app.store.canRestoreCompleted(result.ref)) continue;
+        let held = this.app.store.get(result.ref);
+        const resultCurrent = (): boolean =>
+          current() && this.app.store.get(result.ref) === held;
+        try {
+          const source = await backend.connection.fetchAssetText(
+            result.sourceDocument,
+          );
+          if (!current()) return;
+          if (source === undefined) {
+            removeExecutionResult(result);
+            continue;
+          }
+          let document: WorkflowDocument;
+          try {
+            const loaded = loadDocument(JSON.parse(source) as unknown).document;
+            if (loaded === undefined) {
+              removeExecutionResult(result);
+              continue;
+            }
+            document = loaded;
+          } catch {
+            removeExecutionResult(result);
+            continue;
+          }
+          const restored = await this.validatedExecutionResult(
+            backend,
+            registry,
+            result,
+            resultCurrent,
+            document,
+          );
+          if (restored === null || !resultCurrent()) continue;
+          if (restored === undefined) removeExecutionResult(result);
+          else if (this.app.store.canRestoreCompleted(restored.ref)) {
+            this.app.retainedRegistries.set(restored.artifact, registry);
+            this.app.store.restoreCompleted(restored);
+            held = this.app.store.get(restored.ref);
+            // Hydrated results do not enter reconnect reconciliation; recover
+            // their coded warnings from the optional durable journal here.
+            void backend.connection
+              .backfillRunLog(restored.jobRef, LIBRARY_SCOPE)
+              .catch(() => {});
+          }
+        } catch {
+          // A transport failure proves nothing; retry the persisted result on a later reload.
+        }
+      }
+    } finally {
+      this.pendingResultRestorations -= 1;
+      unsubscribe();
+    }
+  }
+
+  /** Keys already hydrated (or being hydrated) from /history. */
+  readonly hydrated = new Set<string>();
+
+  private pendingExecutionHydrations = 0;
+
+  prepareExecutionHydration(
+    backend: Backend,
+  ): PrepareExecutionHydration {
+    const connection = backend.connection;
+    return (ref) => {
+      const generation = this.app.assetConnectionGenerations.get(connection);
+      const held = this.app.store.get(ref);
+      if (held === undefined) return async () => false;
+      const project = activeProjectId();
+      const current = (): boolean => {
+        const state = this.app.store.get(ref);
+        return (
+          !this.app.disposed &&
+          activeProjectId() === project &&
+          generation === this.app.assetConnectionGenerations.get(connection) &&
+          this.app.backendFor(backend.id) === backend &&
+          state !== undefined &&
+          state.artifact === held.artifact &&
+          state.jobRef === held.jobRef &&
+          state.sourceDocument === held.sourceDocument
+        );
+      };
+      return async (job) => {
+        if (!current()) return false;
+        if (job === undefined) return true;
+        if (held.jobRef !== undefined && job.jobRef !== held.jobRef)
+          return false;
+        if (job.sourceDocument !== held.sourceDocument) return false;
+        return current();
+      };
+    };
+  }
+
+  /** Cached runs fetch their output descriptors after reconnect. */
+  hydrateCachedOutputs(
+    execs: ReadonlyMap<string, ExecutionState>,
+  ): void {
+    if (this.app.disposed) return;
+    for (const state of execs.values()) {
+      if (
+        !["completed", "error", "cancelled"].includes(state.status) ||
+        state.artifactsHydrated
+      )
+        continue;
+      if (this.hydrated.has(state.key)) continue;
+      // Route by the execution's OWN connection; a removed backend's runs
+      // simply stay unhydrated (retried if it is ever re-added).
+      const backend = this.app.backendFor(state.ref.connection);
+      if (!backend) continue;
+      this.hydrated.add(state.key);
+      this.pendingExecutionHydrations += 1;
+      void hydrateDinksterTerminalExecution(
+        backend.connection,
+        this.app.store,
+        state.ref,
+        this.prepareExecutionHydration(backend),
+      )
+        .then(() => {
+          if (!this.app.store.get(state.ref)?.artifactsHydrated)
+            this.hydrated.delete(state.key);
+        })
+        .catch(() => this.hydrated.delete(state.key))
+        .finally(() => {
+          this.pendingExecutionHydrations -= 1;
+        });
+    }
+  }
+}
