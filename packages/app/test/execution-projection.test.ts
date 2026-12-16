@@ -16,7 +16,7 @@ import {
 // Projection only consumes scene node identity and subgraph-ness. Keeping the
 // fixture intentionally narrow makes these tests describe attribution rather
 // than duplicating the sizeable renderer layout contract.
-const scene = (...nodes: Array<{ id: string; isSubgraph: boolean; regionKind?: 'map' | 'fold' | 'while' | 'repeat' }>): Scene => ({ nodes }) as unknown as Scene
+const scene = (...nodes: Array<{ id: string; isSubgraph: boolean; regionKind?: 'repeat' }>): Scene => ({ nodes }) as unknown as Scene
 const states = (...entries: Array<[string, NodeProgress]>): Record<string, NodeProgress> =>
   Object.fromEntries(entries)
 
@@ -74,7 +74,7 @@ describe('execution occurrence projection', () => {
         ['r[0]/body', { state: 'running', value: 0.25 }],
         ['r[1]/body', { state: 'running', value: 0.75 }],
       ),
-      scene: scene({ id: 'r', isSubgraph: true, regionKind: 'map' }),
+      scene: scene({ id: 'r', isSubgraph: true, regionKind: 'repeat' }),
       instancePath: [],
     })
     expect(projected).toEqual({ r: { state: 'running', value: 0.5 } })
@@ -116,8 +116,8 @@ describe('region iteration counter projection', () => {
       scene: opened, instancePath: [], toSource })).toEqual({ 'opened-value': { state: 'error' } })
   })
 
-  const regionScene = (kind: 'map' | 'fold' | 'while'): Scene =>
-    scene({ id: 'r', isSubgraph: true, regionKind: kind })
+  const regionScene = (): Scene =>
+    scene({ id: 'r', isSubgraph: true, regionKind: 'repeat' })
 
   it('keeps the selected iteration visible after either native Until stop', () => {
     for (const stoppedAtLimit of [true, false]) {
@@ -141,24 +141,24 @@ describe('region iteration counter projection', () => {
     }
   })
 
-  it('shows a fixed map count and selects the highest running iteration', () => {
+  it('shows a fixed count and selects the highest running iteration', () => {
     expect(projectRegionIterationLabels({
-      regions: { r: { kind: 'map', binding: 'zip', iterations: 4 } },
+      regions: { r: { kind: 'repeat', binding: 'zip', iterations: 4 } },
       states: states(
         ['r[1]/early', { state: 'running' }],
         ['r[3]/late', { state: 'running' }],
         ['r[2]/done', { state: 'done' }],
       ),
-      scene: regionScene('map'),
+      scene: regionScene(),
       instancePath: [],
     })).toEqual({ r: 'iteration 4 of 4' })
   })
 
-  it('shows an unbounded while iteration without a total', () => {
+  it('shows an iteration without a total when the count is not known', () => {
     expect(projectRegionIterationLabels({
-      regions: { r: { kind: 'while', binding: 'zip', iterations: null } },
+      regions: { r: { kind: 'repeat', binding: 'zip', iterations: null } },
       states: states(['r[2]/body', { state: 'running' }]),
-      scene: regionScene('while'),
+      scene: regionScene(),
       instancePath: [],
     })).toEqual({ r: 'iteration 3' })
   })
@@ -166,10 +166,10 @@ describe('region iteration counter projection', () => {
   it('keeps the terminal iteration visible after running body states finish', () => {
     expect(projectRegionIterationLabels({
       regions: {
-        r: { kind: 'fold', binding: 'zip', iterations: 3, finishedIterations: 3 },
+        r: { kind: 'repeat', binding: 'zip', iterations: 3, finishedIterations: 3 },
       },
       states: states(['r[2]/body', { state: 'done' }]),
-      scene: regionScene('fold'),
+      scene: regionScene(),
       instancePath: [],
     })).toEqual({ r: 'iteration 3 of 3' })
   })
@@ -177,11 +177,11 @@ describe('region iteration counter projection', () => {
   it('never borrows a finished nested region count for the outer occurrence', () => {
     expect(projectRegionIterationLabels({
       regions: {
-        outer: { kind: 'map', binding: 'zip', iterations: 3 },
-        'outer[0]/inner': { kind: 'map', binding: 'zip', iterations: 2, finishedIterations: 2 },
+        outer: { kind: 'repeat', binding: 'zip', iterations: 3 },
+        'outer[0]/inner': { kind: 'repeat', binding: 'zip', iterations: 2, finishedIterations: 2 },
       },
       states: states(['outer[0]/inner[1]/body', { state: 'done' }]),
-      scene: scene({ id: 'outer', isSubgraph: true, regionKind: 'map' }),
+      scene: scene({ id: 'outer', isSubgraph: true, regionKind: 'repeat' }),
       instancePath: [],
     })).toEqual({})
   })
