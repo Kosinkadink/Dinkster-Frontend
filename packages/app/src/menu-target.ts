@@ -7,6 +7,7 @@
  */
 
 import { sceneNodeTarget, type Hit, type OccurrenceMutationPlanner, type Scene } from '@dinkster/canvas'
+import { t } from '@dinkster/core'
 import { boundaryItems, catalogTypesCompatible, constructsOf, coreCommandRegistry, createTransactionBuilder, deriveBoundarySchema, effectiveOccurrenceTopology, elabInputsOf, elabOutputsOf, elaborateInterface, executeCommand, isPortEndpoint, occurrenceDynamicView, subgraphDefIdOf, typesCompatible, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetLooks, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 
 /** Where and on what the menu opened; anchored in canvas-pane CSS px. */
@@ -193,7 +194,7 @@ export function ancestorPromotionMenuGroup(
       !candidates.some((item) => item.id.startsWith('core.widget.subgraphNode.')) &&
       boundaryItems(doc.graphs[graphId]?.boundary, 'inputs').some((item) => item.promoted === true &&
         [item.binds, ...(item.alsoBinds ?? [])].some((binding) => binding.kind === 'port' && binding.node === target.nodeId && binding.port === target.address!.port))) {
-    candidates.push({ id: 'core.widget.subgraphNode.show', label: 'Show on subgraph node', action: {
+    candidates.push({ id: 'core.widget.subgraphNode.show', label: t('canvas.menu.showOnSubgraphNode'), action: {
       kind: 'command', invocation: { command: 'boundary.showOnSubgraphNode', params: { graphId, node: target.nodeId, port: target.address.port } },
     } })
   }
@@ -239,7 +240,7 @@ export function widgetRepresentationMenuGroup(input: {
     group: '45-widget-representation',
     items: [{
       id: 'core.widget.representation',
-      label: 'Display',
+      label: t('canvas.menu.display'),
       ...(input.disabled === undefined ? {} : { disabled: input.disabled }),
       children: set.representations.map((representation) => ({
         id: `core.widget.representation.${representation.id}`,
@@ -317,7 +318,7 @@ export function carriedPairMenuGroup(input: {
     command: 'region.setCarriedPair', params: { graphId: input.graphId, nodeId: input.nodeId, inputId, outputId, carried },
   } })
   const unpair = existing?.[1].kind === 'state' ? {
-    id: 'core.repeat.carry', label: 'Carry to next round', checked: true, disabled: input.disabled,
+    id: 'core.repeat.carry', label: t('canvas.menu.carryToNextRound'), checked: true, disabled: input.disabled,
     action: action(existing[1].statePort, existing[0], false),
   } : undefined
   const target = (input.side === 'in' ? inputs : outputs).find((pin) => pin.id === input.port)
@@ -336,7 +337,7 @@ export function carriedPairMenuGroup(input: {
   if (unpair !== undefined && (candidates.length <= 1 || !candidates.some((pin) => pin.checked)))
     return { group: '41-repeat-carry', items: [unpair] }
   if (candidates.length === 0) return undefined
-  return { group: '41-repeat-carry', items: [{ id: 'core.repeat.carry', label: 'Carry to next round', disabled: input.disabled,
+  return { group: '41-repeat-carry', items: [{ id: 'core.repeat.carry', label: t('canvas.menu.carryToNextRound'), disabled: input.disabled,
     ...(candidates.length === 1 ? { action: candidates[0]!.action! } : { children: candidates }),
   }] }
 }
@@ -359,7 +360,7 @@ export function regionControlMenuGroup(input: {
   })
   if (planned === undefined || !planned.ok) return undefined
   return { group: '30-region-control', items: [{
-    id: 'core.region.until.disconnect', label: 'Disconnect', disabled: input.disabled,
+    id: 'core.region.until.disconnect', label: t('canvas.menu.disconnect'), disabled: input.disabled,
     action: { kind: 'command', invocation: planned.invocation },
   }] }
 }
@@ -428,7 +429,7 @@ export function curveHistogramMenuGroup(input: {
   return {
     group: '45-curve-histogram',
     items: [{
-      id: 'core.widget.histogramVisibility', label: shown ? 'Hide histogram input' : 'Show histogram input',
+      id: 'core.widget.histogramVisibility', label: t(shown ? 'canvas.menu.hideHistogramInput' : 'canvas.menu.showHistogramInput'),
       disabled: input.disabled || disabledReason !== undefined,
       ...(disabledReason === undefined ? {} : { disabledReason }),
       action: { kind: 'command', invocation: invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations: invocations as unknown as Json } } },
