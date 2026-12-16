@@ -10,9 +10,8 @@ import { isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from 
 import { buildAssetMissing, installBuildAssetFailureListeners } from "./shell-route.js"
 import { dataChanged, attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
 import { backendAuthority, engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
-import { appFailure, AppFailureError, failureDiagnostic, failureMessage, failureReason, schemaLoadFailure, type AppFailure, type SchemaFailureReason } from "./request-failure.js"
+import { appFailure, AppFailureError, failureDiagnostic, failureMessage, failureReason, schemaLoadFailure, type AppFailure, type AppToastItem, type SchemaFailureReason } from "./request-failure.js"
 import { createAppPageTabs } from "./app-page-tabs.js"
-import type { ProductToastItem, ProductToastNotification } from "@dinkster/ui"
 import Workflow from "lucide-solid/icons/workflow"
 import { isPageTab, type PageTab } from "./page-tabs.js"
 import { CORE_VIRTUAL_NODE_KINDS, activeLocale, applyOps, asConnectionId, asLineageId, blueprintFromSubgraph, asNodeId, asPortId, uuidv4, canonicalJson, formatDate, supportsFormulaMirror, compile, documentResolver, coreCommandRegistry, ownJson, predictAllocatedId, initializeBoundaryViews, coreMenuContributions, createMenuRegistry, createTransactionBuilder, createReplacementRegistry, createSearchRegistry, createSignal, effectiveOccurrenceTopology, planClearUnusedSlots, type OccurrenceSolveOptions, effectiveTopologyDrivesPort, effectiveWidgetDefault, elaborateInterface, type ElaborateOptions, elabInputsOf, elabOutputsOf, buildGraphConnectivity, documentNodeResolver, detectFormat, diag, createLocalSession, connectSharedSession, type PreparedDocumentDispatch, replayHistoryOps, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, type SessionConflict, type NumericCorrection, environmentDrift, executionKey, ExtensionHost, type ExtensionHostOptions, type ExtensionEditorKind, type EditorBinding, type ExtensionPanelContributionV1, type CanvasLayerContribution, type NodeDecorationContribution, type FrontendPrivilege, t, importLitegraphAsync, INCOMPLETE_IMPORT_EXT_KEY, type ImportLitegraphResult, type ComfyTranslation, loadDocument, inputsOf, isPortEndpoint, occurrenceDynamicView, occurrenceKey, EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, planFreshSubgraphCreate, parseOccurrenceKey, projectWorkspaceCompileArtifact, registerSchemaRules, attachReplacementRules, documentNeedsReplacementRules, litegraphNeedsReplacementRules, isImportRule, isSameTypeMigration, planReplacement, replacementInvocation, scanReplacements, defaultNumberProblems, storedNumberFixes, storedSaveTargetFixes, type StoredSaveTargetFix, storedRuleFixes, applyStoredProblemFixes, onEditParts, runSteps, type StoredNumberFix, type StoredProblemFix, type PressOutcome, type StepPlace, subgraphDefIdOf, resetMenuContributions, schemaForEditorRole, resolvePreviewPolicy, semanticHashOf, type CommandInvocation, type CommandOutcome, type CompileInput, type CompileResult, type ConnectionId, type ControllerInputProvenance, inGoneMember, wiresFromNode, type Diagnostic, type ExecutionRef, type ExecutionScope, type JsonObject, type Json, type LineageId, type NodeData, type NodeId, type NodeSchema, type SchemaResolver, type NormalizedEvent, type ReadonlySignal, type ReplacementRegistry, type ReplacementRule, type RemovedNode, type ReplacementScanItem, type SelectorChoice, type GraphDef, type Signal, type WorkflowDocument, type VirtualNodeKind, type Vec2, type CompileArtifact } from "@dinkster/core"
@@ -241,7 +240,7 @@ export class AppState {
       this.executionLogFocus.set(undefined);
   }
   readonly placementStatus = createSignal<string | undefined>(undefined);
-  readonly toastNotifications = createSignal<readonly ProductToastItem[]>([]);
+  readonly toastNotifications = createSignal<readonly AppToastItem[]>([]);
   private toastSequence = 0;
   readonly settingsOpenRequest = createSignal<
     { readonly category: string; readonly id: string } | undefined
@@ -686,15 +685,11 @@ export class AppState {
     this.selectedExtensionWorld = next;
     try {
       next?.select(true);
+      this.problems.clearAction("extension.projection-failed");
     } catch (error) {
       this.selectedExtensionWorld = undefined;
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-        diag(
-          "error",
-          "extension",
-          "extension.projection-failed",
-          String(error),
-        ),
+        failureDiagnostic(appFailure(error, "action.extensionProjection"), "extension.projection-failed"),
       ]);
     } finally {
       finish(true);
@@ -2206,17 +2201,13 @@ export class AppState {
         this.syncWorkspaceTabs();
         void this.promoteWorkspaceTabs();
       });
+      this.problems.clearAction("workspace.tabs.failed");
     } catch (error) {
       this.workspaceAuthorityEnabled = false;
       this.pendingEditRecoveryDeferred = false;
       this.resumePendingEdits();
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-        diag(
-          "error",
-          "command",
-          "workspace.tabs.failed",
-          failureMessage(error, "Shared tab workspace unavailable."),
-        ),
+        failureDiagnostic(appFailure(error, "action.workspaceOpen"), "workspace.tabs.failed"),
       ]);
       throw error;
     }
@@ -2384,6 +2375,7 @@ export class AppState {
       .then(
         (snapshot) => {
           if (this.workspaceTabConnection === connection) {
+            this.problems.clearAction("workspace.tabs.mutationFailed");
             this.workspaceAcknowledgedOperations.set(
               mutation.opId,
               snapshot.revision,
@@ -2399,12 +2391,7 @@ export class AppState {
         (error: unknown) => {
           if (this.workspaceTabConnection === connection)
             this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-              diag(
-                "error",
-                "command",
-                "workspace.tabs.mutationFailed",
-                failureMessage(error, "Shared tab change failed."),
-              ),
+              failureDiagnostic(appFailure(error, "action.workspaceChange"), "workspace.tabs.mutationFailed"),
             ]);
         },
       )
@@ -3724,17 +3711,9 @@ export class AppState {
     ): (() => void) => {
       const reconcileConnected = (): void => {
         if (connection.status.get() !== "connected") return;
-        reconcile().catch((e: unknown) => {
+        reconcile().then(() => this.problems.clearAction("reconcile.failed", id)).catch((e: unknown) => {
           this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-            diag(
-              "error",
-              "runtime",
-              "reconcile.failed",
-              failureMessage(
-                e,
-                `Executions for ${label} could not be reloaded after reconnecting.`,
-              ),
-            ),
+            failureDiagnostic(appFailure(e, "action.reconcile", { machine: label }), "reconcile.failed", id),
           ]);
         });
       };
@@ -4378,17 +4357,9 @@ export class AppState {
           this.store,
           ref,
           prepareHydration,
-        ).catch((error: unknown) => {
+        ).then(() => this.problems.clearAction("execution.artifactHydrationFailed", executionKey(ref))).catch((error: unknown) => {
           this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-            diag(
-              "error",
-              "runtime",
-              "execution.artifactHydrationFailed",
-              failureMessage(
-                error,
-                `Outputs for ${label} could not be loaded.`,
-              ),
-            ),
+            failureDiagnostic(appFailure(error, "action.hydrate", { machine: label }), "execution.artifactHydrationFailed", executionKey(ref)),
           ]);
         });
       });
@@ -4439,12 +4410,7 @@ export class AppState {
     const id = asConnectionId(trimmed || "local");
     if (this.backends.get().some((b) => b.id === id)) {
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-        diag(
-          "error",
-          "schema",
-          "backend.duplicate",
-          `machine '${trimmed}' is already connected`,
-        ),
+        failureDiagnostic({ key: "action.duplicateMachine", params: { machine: trimmed }, retryable: false }, "backend.duplicate", id),
       ]);
       return undefined;
     }
@@ -4456,6 +4422,7 @@ export class AppState {
     );
     this.retiredBackends.delete(id); // re-adding revives the live entry
     this.backends.update((list) => [...list, entry]);
+    this.problems.clearAction("backend.duplicate", id);
     this.log("info", "Machines", `machine added: ${entry.label}`);
     this.backendsTick.update((v) => v + 1);
     if (persist) this.persistBackendAdd(entry);
@@ -10223,8 +10190,8 @@ export class AppState {
 
   /** Toasts own their visible lifetime, including pointer and keyboard holds. */
   showTransientStatus(
-    message: string,
-    options: Omit<ProductToastNotification, "message"> = {},
+    message: string | AppFailure,
+    options: Omit<AppToastItem, "id" | "message"> = {},
     replace?: string,
   ): string {
     const notification = {
@@ -10519,7 +10486,8 @@ export class AppState {
     if (!loaded.document) {
       // No tab exists to own a failed load; the errors are app-scoped
       // operation feedback (visible regardless of the active canvas).
-      this.problems.report(GLOBAL_PROBLEMS_OWNER, loaded.diagnostics);
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [failureDiagnostic({ key: "action.documentOpen", retryable: false,
+        detail: loaded.diagnostics.map((diagnostic) => diagnostic.message).join("\n") }, "workflow.openFailed", title)]);
       return { ok: false, diagnostics: loaded.diagnostics };
     }
     let document = loaded.document;
@@ -10529,7 +10497,8 @@ export class AppState {
         ext: { ...document.ext, "importer.comfyPrompt": originalPrompt },
       });
       if (!retained.document) {
-        this.problems.report(GLOBAL_PROBLEMS_OWNER, retained.diagnostics);
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [failureDiagnostic({ key: "action.documentOpen", retryable: false,
+          detail: retained.diagnostics.map((diagnostic) => diagnostic.message).join("\n") }, "workflow.openFailed", title)]);
         return { ok: false, diagnostics: retained.diagnostics };
       }
       if (!workspaceRecord(retained.document.ext?.["importer.comfyPrompt"])) {
@@ -10541,7 +10510,8 @@ export class AppState {
             "original PNG prompt must be a JSON object",
           ),
         ];
-        this.problems.report(GLOBAL_PROBLEMS_OWNER, diagnostics);
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [failureDiagnostic({ key: "action.documentOpen", retryable: false,
+          detail: diagnostics.map((diagnostic) => diagnostic.message).join("\n") }, "workflow.openFailed", title)]);
         return { ok: false, diagnostics };
       }
       document = retained.document;
@@ -10564,6 +10534,7 @@ export class AppState {
       ok: true,
       document,
       publish: async (target, replaceFrozen) => {
+        this.problems.clearAction("workflow.openFailed", title);
         const replacesExisting = this.tabs
           .get()
           .some(
@@ -10983,6 +10954,7 @@ export class AppState {
         this.showTransientStatus("Saved", {
           subject: { icon: Workflow, name: result.name },
         });
+        this.problems.clearAction("workflow.exportFailed", tabId);
         return true;
       }
       const blob = new Blob([text], {
@@ -11000,18 +10972,15 @@ export class AppState {
       this.showTransientStatus("Download started", {
         subject: { icon: Workflow, name: filename },
       });
+      this.problems.clearAction("workflow.exportFailed", tabId);
       return true;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const failure = { ...appFailure(error, "action.export", { name: filename }),
+        ...(error instanceof Error ? { detail: error.message } : {}) };
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-        diag(
-          "error",
-          "validation",
-          "workflow.exportFailed",
-          `failed to export workflow: ${message}`,
-        ),
+        failureDiagnostic(failure, "workflow.exportFailed", tabId),
       ]);
-      this.showTransientStatus(`Could not export ${filename}: ${message}`, {
+      this.showTransientStatus(failure, {
         tone: "error",
         persistent: true,
       });
@@ -11076,19 +11045,16 @@ export class AppState {
         this.showTransientStatus("Dropped in", {
           subject: { icon: Workflow, name: opened.title },
         });
+      this.problems.clearAction("workflow.importFailed", file.name);
       return true;
     } catch (error) {
       if (!stillWanted()) return false;
-      const message = error instanceof Error ? error.message : String(error);
+      const failure = { ...appFailure(error, "action.import", { name: file.name }),
+        ...(error instanceof Error ? { detail: error.message } : {}) };
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-        diag(
-          "error",
-          "validation",
-          "workflow.importFailed",
-          `failed to import workflow file: ${message}`,
-        ),
+        failureDiagnostic(failure, "workflow.importFailed", file.name),
       ]);
-      this.showTransientStatus(`Could not import ${file.name}: ${message}`, {
+      this.showTransientStatus(failure, {
         tone: "error",
         persistent: true,
       });
@@ -11169,7 +11135,7 @@ export class AppState {
       );
     this.showTransientStatus(
       classification.kind === "rejected"
-        ? classification.message
+        ? classification.failure
         : "Drop a workflow file to open it.",
       { tone: "error", persistent: true },
     );
@@ -11205,19 +11171,16 @@ export class AppState {
     window.addEventListener("focus", removeAfterFocus, { once: true });
     try {
       input.click();
+      this.problems.clearAction("workflow.pickerFailed");
     } catch (error) {
       remove();
-      const message = error instanceof Error ? error.message : String(error);
+      const failure = { ...appFailure(error, "action.filePicker"),
+        ...(error instanceof Error ? { detail: error.message } : {}) };
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-        diag(
-          "error",
-          "validation",
-          "workflow.importFailed",
-          `failed to open workflow file picker: ${message}`,
-        ),
+        failureDiagnostic(failure, "workflow.pickerFailed"),
       ]);
       this.showTransientStatus(
-        `Could not open workflow file picker: ${message}`,
+        failure,
         { tone: "error", persistent: true },
       );
     }
@@ -11470,15 +11433,12 @@ export class AppState {
     owner: string,
   ): Extract<Backend, { protocol: "dinkster" }> | undefined {
     const backend = this.backends.get().find((b) => b.id === owner);
-    if (backend !== undefined && backend.protocol === "dinkster")
+    if (backend !== undefined && backend.protocol === "dinkster") {
+      this.problems.clearAction("library.ownerGone", owner);
       return backend;
+    }
     this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-      diag(
-        "error",
-        "validation",
-        "library.ownerGone",
-        "the machine this entry came from is no longer connected",
-      ),
+      failureDiagnostic({ key: "action.ownerGone", retryable: false }, "library.ownerGone", owner),
     ]);
     return undefined;
   }
@@ -11495,14 +11455,12 @@ export class AppState {
    * Reports library.ownerGone when the object was retired.
    */
   private ownerStillLive(backend: Backend): boolean {
-    if (this.backends.get().includes(backend)) return true;
+    if (this.backends.get().includes(backend)) {
+      this.problems.clearAction("library.ownerGone", backend.id);
+      return true;
+    }
     this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-      diag(
-        "error",
-        "validation",
-        "library.ownerGone",
-        "the machine this entry came from is no longer connected",
-      ),
+      failureDiagnostic({ key: "action.ownerGone", retryable: false }, "library.ownerGone", backend.id),
     ]);
     return false;
   }
@@ -12020,6 +11978,7 @@ export class AppState {
         sourceDigest,
         record.name,
       );
+      this.problems.clearAction("library.openFailed", JSON.stringify([owner, recordId]));
       return (
         !this.disposed &&
         this.ownerStillLive(backend) &&
@@ -12035,12 +11994,7 @@ export class AppState {
       // an ownership loss, not a transport diagnosis worth surfacing.
       if (this.ownerStillLive(backend) && stillWanted()) {
         this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-          diag(
-            "error",
-            "validation",
-            "library.openFailed",
-            failureMessage(e, "The library workflow could not be opened."),
-          ),
+          failureDiagnostic(appFailure(e, "action.libraryOpen"), "library.openFailed", JSON.stringify([owner, recordId])),
         ]);
       }
       return false;
@@ -12082,12 +12036,7 @@ export class AppState {
       if (!tab) {
         if (stillWanted())
           this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-            diag(
-              "error",
-              "validation",
-              "template.openFailed",
-              `template ${packId}/${templateId} was not opened - see Problems`,
-            ),
+            failureDiagnostic({ key: "action.templateOpen", retryable: false }, "template.openFailed", JSON.stringify([owner, packId, templateId])),
           ]);
         return false;
       }
@@ -12095,16 +12044,12 @@ export class AppState {
       if (replacePage && !this.pages.replaceWithWorkflow(replacePage, tab))
         return false;
       void this.resolveImportedAssets(tab, backend, [], false);
+      this.problems.clearAction("template.openFailed", JSON.stringify([owner, packId, templateId]));
       return true;
     } catch (e) {
       if (this.ownerStillLive(backend)) {
         this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-          diag(
-            "error",
-            "validation",
-            "template.openFailed",
-            failureMessage(e, "The template could not be opened."),
-          ),
+          failureDiagnostic(appFailure(e, "action.templateOpen"), "template.openFailed", JSON.stringify([owner, packId, templateId])),
         ]);
       }
       return false;
@@ -12140,16 +12085,12 @@ export class AppState {
       if (replacePage && !this.pages.replaceWithWorkflow(replacePage, tab))
         return false;
       void this.resolveImportedAssets(tab, backend, [], false);
+      this.problems.clearAction("template.openFailed", JSON.stringify([owner, template.pack, template.id]));
       return true;
     } catch (error) {
       if (this.ownerStillLive(backend)) {
         this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-          diag(
-            "error",
-            "validation",
-            "template.openFailed",
-            failureMessage(error, "The remote template could not be opened."),
-          ),
+          failureDiagnostic(appFailure(error, "action.templateOpen"), "template.openFailed", JSON.stringify([owner, template.pack, template.id])),
         ]);
       }
       return false;
@@ -12212,6 +12153,8 @@ export class AppState {
         backend,
         stillWanted,
       );
+      if (tab !== undefined && this.ownerStillLive(backend) && this.tabs.get().includes(tab))
+        this.problems.clearAction("history.openFailed", JSON.stringify([owner, runId]));
       return (
         this.ownerStillLive(backend) &&
         tab !== undefined &&
@@ -12220,12 +12163,7 @@ export class AppState {
     } catch (e) {
       if (this.ownerStillLive(backend) && stillWanted()) {
         this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-          diag(
-            "error",
-            "validation",
-            "history.openFailed",
-            failureMessage(e, "The run workflow could not be opened."),
-          ),
+          failureDiagnostic(appFailure(e, "action.runOpen"), "history.openFailed", JSON.stringify([owner, runId])),
         ]);
       }
       return false;
@@ -12302,13 +12240,14 @@ export class AppState {
       if (deleted) {
         clearExecutionResultJobRef(backend.id, runId);
       }
+      this.problems.clearAction("history.deleteFailed", JSON.stringify([owner, runId]));
       return deleted;
     } catch (e) {
       const failure = appFailure(e, "history.deleteFailed");
       if (failure.key === "request.reason.access") dataChanged(backend.connection, "authority");
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         failureDiagnostic(failure.key === "request.reason.access"
-          ? { ...failure, key: "history.permissionDenied" } : failure, "history.deleteFailed"),
+          ? { ...failure, key: "history.permissionDenied" } : failure, "history.deleteFailed", JSON.stringify([owner, runId])),
       ]);
       throw e;
     } finally {
@@ -12333,13 +12272,14 @@ export class AppState {
         scope: LIBRARY_SCOPE,
       });
       clearExecutionResults(backend.id);
+      this.problems.clearAction("history.clearFailed", owner);
       return deleted;
     } catch (e) {
       const failure = appFailure(e, "history.clearFailed");
       if (failure.key === "request.reason.access") dataChanged(backend.connection, "authority");
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         failureDiagnostic(failure.key === "request.reason.access"
-          ? { ...failure, key: "history.permissionDenied" } : failure, "history.clearFailed"),
+          ? { ...failure, key: "history.permissionDenied" } : failure, "history.clearFailed", owner),
       ]);
       throw e;
     } finally {
@@ -13334,16 +13274,12 @@ export class AppState {
         `engine restart failed: ${result.error}`,
       );
       this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-        diag(
-          "error",
-          "runtime",
-          "supervisor.restartFailed",
-          `[${backend.label}] engine restart failed: ${result.error}`,
-        ),
+        failureDiagnostic({ key: "action.restart", params: { machine: backend.label }, retryable: true, detail: result.error }, "supervisor.restartFailed", backend.id),
       ]);
       return false;
     }
     this.superviseBackend(backend);
+    this.problems.clearAction("supervisor.restartFailed", backend.id);
     return true;
   }
 
@@ -14112,9 +14048,7 @@ export class AppState {
           previous.width !== dimensions.width ||
           (dimensions.width !== 0 && previous.height !== dimensions.height)
         ) {
-          throw new Error(
-            "Cameras sharing a saved frame require matching dimensions; promote their image inputs separately.",
-          );
+          throw new AppFailureError({ key: "capture.matchDimensions", retryable: false });
         }
         continue;
       }
@@ -14145,9 +14079,7 @@ export class AppState {
       const current = (): void => {
         signal.throwIfAborted();
         if (!owner.current()) {
-          throw new Error(
-            "Workflow or machine changed while capturing; queue again.",
-          );
+          throw new AppFailureError({ key: "capture.ownerChanged", retryable: true });
         }
       };
       for (const { owner, width, height } of captures) {
@@ -14653,9 +14585,7 @@ export class AppState {
                 params: { invocations } as unknown as Json,
               });
               if (!outcome.ok)
-                throw new Error(
-                  "Could not save the pictures taken for the run.",
-                );
+                throw new AppFailureError({ key: "capture.saveFailed", retryable: true });
               return outcome.doc;
             },
           },
@@ -14669,19 +14599,13 @@ export class AppState {
           this.backendForTab(tab) !== captureBackend ||
           captureBackend.registry.get() !== captureRegistry
         ) {
-          throw new Error(
-            "Workflow or machine changed while capturing; queue again.",
-          );
+          throw new AppFailureError({ key: "capture.ownerChanged", retryable: true });
         }
       } catch (error) {
         if (!lease.signal.aborted && this.tabs.get().includes(tab)) {
           this.refuseQueue(tab, [
-            diag(
-              "error",
-              "validation",
-              "submit.webcamCaptureFailed",
-              webcamError(error),
-            ),
+            failureDiagnostic({ ...appFailure(error, "capture.failed"),
+              ...(error instanceof AppFailureError ? {} : { detail: webcamError(error) }) }, "submit.webcamCaptureFailed", tab.id),
           ]);
         }
         return;

@@ -13,7 +13,7 @@ import { type EditorHostContext } from "./editors.js"
 import { classifyDroppedFile, dropFolderLoader, dropLoader, dropLoaderInvocation, watchFileDropGraphOwner, type DropLoader } from "./file-drop.js"
 import { ASSET_DRAG_TYPE, activeAssetDrag, readAssetDrag } from "./asset-browser/drag.js"
 import { importAssetFile } from "./asset-browser/import-file.js"
-import { failureMessage } from "./request-failure.js"
+import { appFailure, type AppFailure } from "./request-failure.js"
 import { assetUploadPolicy, mediaAcceptsFile } from "./asset-browser/helpers.js"
 import { desktopFileBridge, FileImportError, resolveDroppedAsset } from "./desktop-bridge.js"
 import { activeProjectId } from "./projects.js"
@@ -96,17 +96,17 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
     document.querySelector('[aria-modal="true"]') !== null ||
     document.querySelector(".widget-editor[data-dismiss-blocked]") !== null;
 
-  const fileDropDisabledReason = (): string | undefined => {
-    if (externallyModalLocked()) return message("fileDrop.closeDialog");
+  const fileDropDisabledReason = (): AppFailure | undefined => {
+    if (externallyModalLocked()) return { key: "fileDrop.closeDialog", retryable: false };
     const tab = activeTab();
-    if (tab === undefined) return message("fileDrop.noWorkflow");
-    if (isFrozenTab(tab)) return message("fileDrop.returnToWorkflow");
+    if (tab === undefined) return { key: "fileDrop.noWorkflow", retryable: false };
+    if (isFrozenTab(tab)) return { key: "fileDrop.returnToWorkflow", retryable: false };
     const shared = sharedReadOnlyReason(tab);
-    return shared === undefined ? undefined : message(shared);
+    return shared === undefined ? undefined : { key: shared, retryable: false };
   };
 
-  const dropRefused = (name: string, reason: string): void => {
-    props.app.showTransientStatus(message("fileDrop.notAdded", { name }), {
+  const dropRefused = (name: string, reason: string | AppFailure): void => {
+    props.app.showTransientStatus({ key: "fileDrop.notAdded", params: { name }, retryable: false }, {
       tone: "error",
       detail: reason,
       detailBelow: true,
@@ -117,7 +117,7 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
     file: File,
     kind: string,
     tab: Tab,
-  ): string | undefined => {
+  ): AppFailure | undefined => {
     if (desktopFileBridge()?.importFile) return undefined;
     const policy = assetUploadPolicy(
       kind,
@@ -125,10 +125,10 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
     );
     return policy.maxBytes === undefined || file.size <= policy.maxBytes
       ? undefined
-      : message("fileDrop.tooLarge", {
+      : { key: "fileDrop.tooLarge", retryable: false, params: {
           size: formatByteSize(file.size),
           limit: policy.label ?? formatByteSize(policy.maxBytes),
-        });
+        } };
   };
 
   const fileKind = (
@@ -445,7 +445,7 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
       const tab = drop.tab;
       const name = p.files[0]!.name;
       if (drop.backend.protocol !== "dinkster") {
-        dropRefused(name, message("fileDrop.needsEngine"));
+        dropRefused(name, { key: "fileDrop.needsEngine", retryable: false });
         return;
       }
       const connection = drop.backend.connection;
@@ -459,7 +459,7 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
           .importMount;
         if (!drop.live()) return;
         if (mount === undefined) {
-          dropRefused(name, message("fileDrop.noImportFolder"));
+          dropRefused(name, { key: "fileDrop.noImportFolder", retryable: false });
           return;
         }
         const now = new Date();
@@ -609,7 +609,8 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
       if (!outcome.ok) {
         dropRefused(
           name,
-          outcome.diagnostics.map((item) => item.message).join(" "),
+          { key: "fileDrop.insertFailed", retryable: false,
+            detail: outcome.diagnostics.map((item) => item.message).join(" ") },
         );
         return;
       }
@@ -621,9 +622,7 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
       if (!own.signal.aborted && drop.live())
         dropRefused(
           p.files[0]!.name,
-          error instanceof FileImportError
-            ? error.message
-            : failureMessage(error),
+          error instanceof FileImportError ? error.message : appFailure(error, "fileDrop.readFailed"),
         );
     } finally {
       drop.signal.removeEventListener("abort", stop);
@@ -690,7 +689,8 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
               drop.live,
             );
           } catch (error) {
-            if (drop.live()) dropRefused(file.name, (error as Error).message);
+            if (drop.live()) dropRefused(file.name,
+              error instanceof FileImportError ? error.message : appFailure(error, "fileDrop.readFailed"));
             continue;
           }
         }
@@ -705,8 +705,8 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
           dropRefused(
             file.name,
             classification.code === "fileDrop.unsupported"
-              ? message("fileDrop.noLoader")
-              : classification.message,
+              ? { key: "fileDrop.noLoader", retryable: false }
+              : classification.failure,
           );
         else if (classification.kind === "workflow") {
           if (files.length === 1)
@@ -717,7 +717,7 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
               undefined,
               origin,
             );
-          else dropRefused(file.name, message("fileDrop.workflowAlone"));
+          else dropRefused(file.name, { key: "fileDrop.workflowAlone", retryable: false });
         } else if (classification.kind === "latent") {
           if (
             classification.metadata.workflow !== undefined &&
@@ -757,7 +757,7 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
       ): DropLoader | undefined => {
         const loader = dropLoader(schemas, item.mediaType, item.file.name);
         if (loader === undefined)
-          dropRefused(item.file.name, message("fileDrop.noLoader"));
+          dropRefused(item.file.name, { key: "fileDrop.noLoader", retryable: false });
         return loader;
       };
       const admitted = classified.filter((item) => {
@@ -875,7 +875,7 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
     })()
       .catch(() => {
         if (drop.live())
-          dropRefused(files[0]!.name, message("fileDrop.readFailed"));
+          dropRefused(files[0]!.name, { key: "fileDrop.readFailed", retryable: true });
       })
       .finally(drop.release);
   };
@@ -903,7 +903,7 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
         ) {
           dropRefused(
             data.asset.name,
-            "The file must come from this workflow's project and engine.",
+            { key: "fileDrop.wrongOwner", retryable: false },
           );
           return;
         }
@@ -945,7 +945,7 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
           data.asset.name,
         );
         if (!loader) {
-          dropRefused(data.asset.name, message("fileDrop.noLoader"));
+          dropRefused(data.asset.name, { key: "fileDrop.noLoader", retryable: false });
           return;
         }
         const rect = canvasEl.getBoundingClientRect();
@@ -963,7 +963,7 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
           ),
         );
       } catch (error) {
-        dropRefused("Asset", failureMessage(error));
+        dropRefused(message("fileDrop.asset"), appFailure(error, "fileDrop.readFailed"));
       }
       return;
     }

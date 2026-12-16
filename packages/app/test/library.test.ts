@@ -1002,7 +1002,7 @@ describe("sourceDocument stamp on queue", () => {
         () => true,
         prompt,
       );
-      expect(opened, app.toastNotifications.get().at(-1)?.message).toBe(true);
+      expect(opened, JSON.stringify(app.toastNotifications.get().at(-1)?.message)).toBe(true);
       const imported = app.activeTab()!;
       app.setTabTarget(imported.id, backend.id);
       expect(

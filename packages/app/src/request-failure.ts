@@ -1,6 +1,6 @@
 import { PackSnapshotError, RequestFailure, RuntimeSettingsError, SchemaVersionMismatchError, requestFailureReason } from '@dinkster/client'
 import { diag, t, type Diagnostic, type MessageParams } from '@dinkster/core'
-import { PageLoadError } from '@dinkster/ui'
+import { PageLoadError, type ProductToastItem } from '@dinkster/ui'
 import type { AppMessageKey } from './locale.js'
 
 export interface AppFailure {
@@ -11,6 +11,11 @@ export interface AppFailure {
   readonly cause?: unknown
 }
 
+export type AppToastItem = Omit<ProductToastItem, 'message' | 'detail'> & {
+  readonly message: string | AppFailure
+  readonly detail?: string | AppFailure
+}
+
 export class AppFailureError extends Error {
   constructor(readonly failure: AppFailure) {
     super(failure.key, { cause: failure.cause })
@@ -19,9 +24,9 @@ export class AppFailureError extends Error {
 }
 
 /** Problems keeps the keyed explanation after its owner and dedupe fields are copied. */
-export function failureDiagnostic(failure: AppFailure, code: string): Diagnostic {
+export function failureDiagnostic(failure: AppFailure, code: string, scope = ''): Diagnostic {
   const { cause: _cause, ...display } = failure
-  return diag('error', 'validation', code, t(failure.key, failure.params), { data: { appFailure: display } })
+  return diag('error', 'action', code, t(failure.key, failure.params), { data: { appFailure: display, actionScope: scope } })
 }
 
 /** Keep application meaning until rendering; transport failures already enter the request Log. */
