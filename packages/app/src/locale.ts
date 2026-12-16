@@ -9,7 +9,7 @@ export const LOCALE_SETTING_ID = 'dinkster.locale'
 registerCatalog('en', english satisfies MessageCatalog)
 registerCatalog('zh', chinese satisfies MessageCatalog)
 
-type AppMessageKey = keyof typeof english
+export type AppMessageKey = keyof typeof english
 type MessageGroupKey<Prefix extends string> = Extract<AppMessageKey, `${Prefix}.${string}`> extends `${Prefix}.${infer Key}` ? Key : never
 
 export function useAppMessage(): (key: string, params?: MessageParams) => string {

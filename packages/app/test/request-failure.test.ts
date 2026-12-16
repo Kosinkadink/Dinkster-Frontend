@@ -1,8 +1,40 @@
 import { expect, it } from 'vitest'
-import { RequestFailure } from '@dinkster/client'
-import { registerCatalog } from '@dinkster/core'
+import { RequestFailure, RuntimeSettingsError } from '@dinkster/client'
+import { registerCatalog, setLocale, t } from '@dinkster/core'
 import english from '../src/locales/en.json'
-import { failureMessage, pageLoadFailure } from '../src/request-failure.js'
+import chinese from '../src/locales/zh.json'
+import { appFailure, AppFailureError, failureMessage, pageLoadFailure, type AppFailure } from '../src/request-failure.js'
+
+it('retains keyed failures and classifies request authority before remote prose without exposing response bodies', () => {
+  const cause = new Error('technical recording diagnostic')
+  const refusal: AppFailure = { key: 'storagePanel.delete.usedBy', params: { projects: 'Studio' }, retryable: false, cause }
+  const thrown = new AppFailureError(refusal)
+  expect(thrown.cause).toBe(cause)
+  expect(appFailure(thrown)).toBe(refusal)
+  const classified = appFailure(cause, 'storagePanel.delete.usedBy', { projects: 'Studio' })
+  expect(classified).toEqual({ ...refusal, retryable: true })
+  registerCatalog('zh', chinese)
+  setLocale('zh')
+  try { expect(t(classified.key, classified.params)).toBe(chinese['storagePanel.delete.usedBy'].replace('{projects}', 'Studio')) }
+  finally { setLocale('en') }
+
+  for (const [status, code, key, retryable] of [
+    [401, undefined, 'request.reason.access', false],
+    [403, 'capability-required', 'request.reason.access', false],
+    [409, 'capability-required', 'request.reason.access', false],
+    [404, undefined, 'request.failure', false],
+    [409, undefined, 'request.failure', false],
+    [429, undefined, 'request.failure', true],
+    [503, undefined, 'request.reason.server', true],
+    [undefined, undefined, 'request.reason.unanswered', true],
+  ] as const) {
+    const error = new RequestFailure('DELETE', '/api/mounts/outputs', status, 'private remote diagnostic', undefined, code, { secret: 'not for display' })
+    expect(appFailure(error)).toEqual({ key, retryable, detail: error.message, cause: error })
+    expect(appFailure(error).detail).not.toContain('private')
+  }
+  expect(appFailure(new RuntimeSettingsError(403, undefined))).toMatchObject({ key: 'request.reason.access', retryable: false })
+  expect(appFailure(new DOMException('timeout diagnostic', 'TimeoutError'))).toMatchObject({ key: 'request.reason.unanswered', retryable: true })
+})
 
 it('separates a failure summary from its reason without doubling punctuation or standalone reasons', () => {
   registerCatalog('en', english)
