@@ -29,6 +29,8 @@ export interface PackLocaleCatalog {
   readonly blueprints?: Readonly<Record<string, { readonly name?: string; readonly description?: string }>>
   readonly guides?: Readonly<Record<string, { readonly title: string }>>
   readonly searchTerms?: Readonly<Record<string, readonly string[]>>
+  /** Translated notes for the pack's removed node types, by node type. */
+  readonly removed?: Readonly<Record<string, string>>
 }
 
 const asRecord = (value: unknown, where: string): Record<string, unknown> => {
@@ -75,7 +77,7 @@ const decodeTable = <T>(
 /** Strictly decode the closed pack catalog vocabulary. */
 export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
   const root = asRecord(value, 'catalog')
-  rejectUnknownFields(root, ['nodes', 'blueprints', 'guides', 'searchTerms'], 'catalog')
+  rejectUnknownFields(root, ['nodes', 'blueprints', 'guides', 'searchTerms', 'removed'], 'catalog')
 
   const decodePort = (value: unknown, where: string): PackLocalePort => {
     const port = asRecord(value, where)
@@ -146,11 +148,19 @@ export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
     return value.map((entry, index) => text(entry, `${where}[${index}]`))
   })
 
+  const removed = root['removed'] === undefined ? undefined : Object.fromEntries(
+    Object.entries(asRecord(root['removed'], 'catalog.removed')).map(([nodeType, note]) => {
+      text(nodeType, 'catalog.removed key')
+      return [nodeType, text(note, `catalog.removed.${nodeType}`)]
+    }),
+  )
+
   return {
     ...(nodes !== undefined ? { nodes } : {}),
     ...(blueprints !== undefined ? { blueprints } : {}),
     ...(guides !== undefined ? { guides } : {}),
     ...(searchTerms !== undefined ? { searchTerms } : {}),
+    ...(removed !== undefined ? { removed } : {}),
   }
 }
 
@@ -314,6 +324,13 @@ const translateSchema = (
     ...(searchTerms.length > 0 ? { searchTerms } : {}),
   }
 }
+
+/** A removed node type's note from the first catalog that translates it, else the pack's own note. */
+export const removedNoteIn = (
+  catalogs: readonly PackLocaleCatalog[] | undefined,
+  nodeType: string,
+  note: string,
+): string => first(catalogs ?? [], (catalog) => catalog.removed?.[nodeType]) ?? note
 
 /** Overlay presentation only; registry and document identity remain unchanged. */
 export function overlayPackLocales(

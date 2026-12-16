@@ -46,7 +46,7 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
     const registry = await connection.fetchSchemas()
     const replacementRules = registry.replacements
       ? await connection.fetchReplacementRules(registry.replacements.hash)
-      : { byTarget: new Map(), diagnostics: [] }
+      : { byTarget: new Map(), removed: new Map(), diagnostics: [] }
     const schemas = [...attachReplacementRules(registry.schemas, replacementRules).values()]
     const translations = schemas.flatMap((schema) => (schema.replacements ?? []).map((rule) => ({ rule, schema, interfaces: schemas })))
     const raw = {

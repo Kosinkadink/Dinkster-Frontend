@@ -15,7 +15,7 @@ import { createAppPageTabs } from "./app-page-tabs.js"
 import type { ProductToastItem, ProductToastNotification } from "@dinkster/ui"
 import Workflow from "lucide-solid/icons/workflow"
 import { isPageTab, type PageTab } from "./page-tabs.js"
-import { CORE_VIRTUAL_NODE_KINDS, activeLocale, applyOps, asConnectionId, asLineageId, blueprintFromSubgraph, asNodeId, asPortId, uuidv4, canonicalJson, formatDate, regionOutputMetadataOf, automaticValuesOfJob, supportsFormulaMirror, compile, documentResolver, coreCommandRegistry, ownJson, predictAllocatedId, initializeBoundaryViews, coreMenuContributions, createMenuRegistry, createTransactionBuilder, createReplacementRegistry, createSearchRegistry, createSignal, effectiveOccurrenceTopology, planClearUnusedSlots, type OccurrenceSolveOptions, effectiveTopologyDrivesPort, effectiveWidgetDefault, elaborateInterface, type ElaborateOptions, elabInputsOf, elabOutputsOf, buildGraphConnectivity, documentNodeResolver, detectFormat, diag, createLocalSession, connectSharedSession, type HistorySnapshotRecord, type PreparedDocumentDispatch, type PatchOp, replayHistoryOps, jsonSameValue, invertOps, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, type SessionConflict, type SessionOp, type NumericCorrection, environmentDrift, executionKey, ExtensionHost, type ExtensionHostOptions, type ExtensionEditorKind, type EditorBinding, type ExtensionPanelContributionV1, type CanvasLayerContribution, type NodeDecorationContribution, type FrontendPrivilege, t, importLitegraphAsync, INCOMPLETE_IMPORT_EXT_KEY, type ImportLitegraphResult, type ComfyTranslation, loadDocument, inputsOf, isPortEndpoint, nodeStatesFromDinksterJob, occurrenceDynamicView, occurrenceKey, EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, planFreshSubgraphCreate, parseOccurrenceKey, projectWorkspaceCompileArtifact, registerSchemaRules, attachReplacementRules, documentNeedsReplacementRules, litegraphNeedsReplacementRules, isImportRule, isSameTypeMigration, planReplacement, replacementInvocation, scanReplacements, defaultNumberProblems, storedNumberFixes, storedSaveTargetFixes, type StoredSaveTargetFix, storedRuleFixes, applyStoredProblemFixes, onEditParts, runSteps, type StoredNumberFix, type StoredProblemFix, type PressOutcome, type StepPlace, subgraphDefIdOf, resetMenuContributions, schemaForEditorRole, resolvePreviewPolicy, semanticHashOf, type CommandInvocation, type CommandOutcome, type CompileInput, type CompileResult, type ConnectionId, type ControllerInputProvenance, inGoneMember, wiresFromNode, type Diagnostic, type ExecutionRef, type ExecutionScope, type JsonObject, type Json, type LineageId, type NodeData, type NodeId, type NodeOutputSummary, type NodeProgress, type NodeSchema, type SchemaResolver, type NormalizedEvent, type ReadonlySignal, type ReplacementRegistry, type ReplacementRule, type ReplacementScanItem, type SelectorChoice, type GraphDef, type Signal, type WorkflowDocument, type VirtualNodeKind, type Vec2, type CompileArtifact } from "@dinkster/core"
+import { CORE_VIRTUAL_NODE_KINDS, activeLocale, applyOps, asConnectionId, asLineageId, blueprintFromSubgraph, asNodeId, asPortId, uuidv4, canonicalJson, formatDate, regionOutputMetadataOf, automaticValuesOfJob, supportsFormulaMirror, compile, documentResolver, coreCommandRegistry, ownJson, predictAllocatedId, initializeBoundaryViews, coreMenuContributions, createMenuRegistry, createTransactionBuilder, createReplacementRegistry, createSearchRegistry, createSignal, effectiveOccurrenceTopology, planClearUnusedSlots, type OccurrenceSolveOptions, effectiveTopologyDrivesPort, effectiveWidgetDefault, elaborateInterface, type ElaborateOptions, elabInputsOf, elabOutputsOf, buildGraphConnectivity, documentNodeResolver, detectFormat, diag, createLocalSession, connectSharedSession, type HistorySnapshotRecord, type PreparedDocumentDispatch, type PatchOp, replayHistoryOps, jsonSameValue, invertOps, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, type SessionConflict, type SessionOp, type NumericCorrection, environmentDrift, executionKey, ExtensionHost, type ExtensionHostOptions, type ExtensionEditorKind, type EditorBinding, type ExtensionPanelContributionV1, type CanvasLayerContribution, type NodeDecorationContribution, type FrontendPrivilege, t, importLitegraphAsync, INCOMPLETE_IMPORT_EXT_KEY, type ImportLitegraphResult, type ComfyTranslation, loadDocument, inputsOf, isPortEndpoint, nodeStatesFromDinksterJob, occurrenceDynamicView, occurrenceKey, EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, planFreshSubgraphCreate, parseOccurrenceKey, projectWorkspaceCompileArtifact, registerSchemaRules, attachReplacementRules, documentNeedsReplacementRules, litegraphNeedsReplacementRules, isImportRule, isSameTypeMigration, planReplacement, replacementInvocation, scanReplacements, defaultNumberProblems, storedNumberFixes, storedSaveTargetFixes, type StoredSaveTargetFix, storedRuleFixes, applyStoredProblemFixes, onEditParts, runSteps, type StoredNumberFix, type StoredProblemFix, type PressOutcome, type StepPlace, subgraphDefIdOf, resetMenuContributions, schemaForEditorRole, resolvePreviewPolicy, semanticHashOf, type CommandInvocation, type CommandOutcome, type CompileInput, type CompileResult, type ConnectionId, type ControllerInputProvenance, inGoneMember, wiresFromNode, type Diagnostic, type ExecutionRef, type ExecutionScope, type JsonObject, type Json, type LineageId, type NodeData, type NodeId, type NodeOutputSummary, type NodeProgress, type NodeSchema, type SchemaResolver, type NormalizedEvent, type ReadonlySignal, type ReplacementRegistry, type ReplacementRule, type RemovedNode, type ReplacementScanItem, type SelectorChoice, type GraphDef, type Signal, type WorkflowDocument, type VirtualNodeKind, type Vec2, type CompileArtifact } from "@dinkster/core"
 import { lookupAnswersOf, recordRunAnswers } from "./lookup-demand.js"
 import { FileFacts } from "./file-facts.js"
 import { VideoPlaybackMemory } from "./video-preview.js"
@@ -47,7 +47,7 @@ import { registerAppSettings } from "./app-settings.js"
 import { runClock } from "./execution-activity.js"
 import { ModelDownloadsController, type ModelDownloadState, type ModelDownloadTask } from "./model-downloads.js"
 import { assetGuessCandidateToRef, installAssetConsent, type AssetConsentRequest, type ImportAssetReference } from "./dialog-requests.js"
-import { decodePackLocaleCatalog, overlayPackLocales, preferredPackLocaleKeys, type PackLocaleCatalog } from "./pack-locales.js"
+import { decodePackLocaleCatalog, overlayPackLocales, preferredPackLocaleKeys, removedNoteIn, type PackLocaleCatalog } from "./pack-locales.js"
 import { importAssetBasenamesForNames, importAssetDigestHintsForNames, isAbsoluteImportAssetPath, planImportAssetAutoresolution, type ImportAssetDigestHint } from "./import-asset-autoresolve.js"
 import { createCoreLensRegistry } from "./lenses.js"
 import { APP_EDITOR_KIND, EditorBindingRegistry, EditorRegistry, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, isFrozenTab, isReadOnlyTab, type EditorBindingContext, type EditorKindDescriptor } from "./editors.js"
@@ -5331,6 +5331,7 @@ export class AppState {
     {
       readonly schemas: ReadonlyMap<string, NodeSchema>;
       readonly resolve: SchemaResolver;
+      readonly removed: ReadonlyMap<string, RemovedNode>;
     }
   >();
   private readonly pendingReplacementRules = new WeakMap<
@@ -5378,7 +5379,7 @@ export class AppState {
     const request = (
       typeof backend.connection.fetchReplacementRules === "function"
         ? backend.connection.fetchReplacementRules(registry.replacements.hash)
-        : Promise.resolve({ byTarget: new Map(), diagnostics: [] })
+        : Promise.resolve({ byTarget: new Map(), removed: new Map(), diagnostics: [] })
     )
       .then((decoded) => {
         if (decoded.diagnostics.length > 0)
@@ -5395,7 +5396,7 @@ export class AppState {
               : { typeAcceptance: registry.resolve.typeAcceptance }),
           },
         );
-        this.loadedReplacementRules.set(registry, { schemas, resolve });
+        this.loadedReplacementRules.set(registry, { schemas, resolve, removed: decoded.removed });
         this.replacementRegistries.delete(registry);
         this.extraRulesVersion++;
         this.backendsTick.update((v) => v + 1);
@@ -5407,6 +5408,13 @@ export class AppState {
       });
     this.pendingReplacementRules.set(registry, request);
     return request;
+  }
+
+  /** What an enabled pack says to use instead of a node type it removed, translated when its catalog has it. */
+  removedNodeNote(tab: Tab, nodeType: string): string | undefined {
+    const registry = this.registryForTab(tab);
+    const removed = registry && this.loadedReplacementRules.get(registry)?.removed.get(nodeType);
+    return removed && removedNoteIn(this.packLocaleCatalogs.get(registry!)?.get(removed.pack), nodeType, removed.note);
   }
 
   registerReplacementRule(
@@ -13694,6 +13702,11 @@ export class AppState {
     SchemaRegistry,
     SchemaRegistry
   >();
+  /** The catalogs, by pack, behind each localized registry. */
+  private readonly packLocaleCatalogs = new WeakMap<
+    SchemaRegistry,
+    ReadonlyMap<string, readonly PackLocaleCatalog[]>
+  >();
   private readonly packLocaleOverlays = new WeakMap<
     SchemaRegistry,
     Map<string, SchemaRegistry>
@@ -13808,6 +13821,7 @@ export class AppState {
         ? source
         : overlayPackLocales(source, catalogsByPack);
     if (localized !== source) this.packLocaleSources.set(localized, source);
+    this.packLocaleCatalogs.set(localized, catalogsByPack);
     if (!catalogFailed)
       this.rememberPackLocaleOverlay(source, locale, localized);
     // No presentation changed; publishing would reload unrelated backend data.

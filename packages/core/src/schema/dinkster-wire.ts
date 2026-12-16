@@ -2865,9 +2865,39 @@ export interface DecodedSchemaReplacements {
   readonly importRules?: readonly ImportRule[]
 }
 
+/** A node type an enabled pack no longer serves, with the pack's note saying what to use instead. */
+export interface RemovedNode {
+  readonly pack: string
+  readonly note: string
+}
+
 export interface DecodedReplacementRules {
   readonly byTarget: ReadonlyMap<string, DecodedSchemaReplacements>
+  /** Removed node types by name, from the table's `pack:<id>` entries. */
+  readonly removed: ReadonlyMap<string, RemovedNode>
   readonly diagnostics: readonly Diagnostic[]
+}
+
+/**
+ * A pack's `[[pack.removed]]` entries ride the replacement table under
+ * `pack:<id>` as rules without cases. No node type starts with `pack:`,
+ * because pack claims never contain a colon, so the prefix is read only here.
+ */
+const REMOVED_PREFIX = 'pack:'
+
+function decodeRemovedNodes(key: string, wire: unknown, removed: Map<string, RemovedNode>, diags: Diagnostic[]): void {
+  const pack = key.slice(REMOVED_PREFIX.length)
+  const rules = Array.isArray(wire) ? wire : []
+  if (!Array.isArray(wire)) diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${key}: removed nodes is not an array`))
+  for (const [i, rule] of rules.entries()) {
+    const entry = typeof rule === 'object' && rule !== null && !Array.isArray(rule) ? rule as Record<string, unknown> : {}
+    const { from, note, cases } = entry
+    if (typeof from !== 'string' || from === '' || typeof note !== 'string' || note.trim() === '' || !Array.isArray(cases) || cases.length > 0) {
+      diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${key}: removed[${i}] is malformed`))
+      continue
+    }
+    if (!removed.has(from)) removed.set(from, { pack, note })
+  }
 }
 
 /** Malformed migration advice must not hide an otherwise valid current node. */
@@ -2904,17 +2934,22 @@ function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]
 export function decodeReplacementRulesPayload(raw: unknown): DecodedReplacementRules {
   const diagnostics: Diagnostic[] = []
   const byTarget = new Map<string, DecodedSchemaReplacements>()
+  const removed = new Map<string, RemovedNode>()
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     diagnostics.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', 'replacements payload is not an object'))
-    return { byTarget, diagnostics }
+    return { byTarget, removed, diagnostics }
   }
   for (const [nodeType, wire] of Object.entries(raw)) {
+    if (nodeType.startsWith(REMOVED_PREFIX)) {
+      decodeRemovedNodes(nodeType, wire, removed, diagnostics)
+      continue
+    }
     const decoded = decodeReplacements(nodeType, wire, diagnostics)
     if (decoded.replacements !== undefined || decoded.importRules !== undefined) {
       byTarget.set(nodeType, decoded)
     }
   }
-  return { byTarget, diagnostics }
+  return { byTarget, removed, diagnostics }
 }
 
 /** Merge decoded external replacement rules onto an existing schema map. */
