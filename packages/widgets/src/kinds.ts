@@ -820,6 +820,7 @@ export const textView: WidgetView<string> = {
 /** Custom toggle labels (wire v10): labelOn/labelOff replace true/false. */
 export const toggleView: WidgetView<boolean> = {
   ...makeCompactView<boolean>('core.toggle', 'BOOLEAN'),
+  clickValue: (value) => value !== true,
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     const custom = spec.options[value ? 'labelOn' : 'labelOff']
@@ -962,6 +963,8 @@ export const curveView: WidgetView<Json> = {
 export const compositorView: WidgetView<Json> = {
   id: 'core.compositor',
   kind: 'COMPOSITOR',
+  // The image document editor edits the recipe.
+  opensNoEditor: true,
   isCompatible: () => true,
   measure: () => ({ rows: 2 }),
   drawCompact(ctx, value, spec) {

@@ -118,6 +118,13 @@ export interface WidgetView<V extends Json = Json> {
    * The view stores a whole number or a decimal.
    */
   readonly numberField?: true
+  /**
+   * A click on the closed row stores the value this returns, in place,
+   * instead of opening an editor: a switch flips.
+   */
+  clickValue?(value: V | undefined, spec: WidgetSpec): V
+  /** A click on the closed row opens nothing: the widget is edited elsewhere. */
+  readonly opensNoEditor?: true
 }
 
 // ---------------------------------------------------------------------------

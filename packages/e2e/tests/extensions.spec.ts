@@ -366,6 +366,80 @@ test('fixture WidgetView opens a bounded host-rendered editor and dispatches dec
   await expect(editor).toHaveCount(0)
 })
 
+test('a pack view stores its click value in place, and a view edited elsewhere opens nothing', async ({ page }) => {
+  expect(await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const kind = (type: string) => ({
+      type,
+      valueSchema: { version: 1, validate: (v: unknown) => typeof v === 'string' },
+      defaultValue: () => '',
+      validate: () => [],
+      defaultView: () => `${type}.view`,
+    })
+    const view = (kind: string, hooks: object) => ({
+      id: `${kind}.view`, kind, isCompatible: () => true, measure: () => ({ rows: 1 }),
+      drawCompact(builder: {
+        text(x: number, y: number, text: string, style: object): void
+        hitRegion(x: number, y: number, width: number, height: number, action: string): void
+      }, value: unknown) {
+        builder.text(0, 0, String(value), { role: 'value' })
+        builder.hitRegion(0, 0, 1, 1, 'widget.edit')
+      },
+      ...hooks,
+    })
+    const result = app.extensions.register({
+      id: 'coin',
+      displayName: 'Coin Pack',
+      contributions: ['side', 'board', 'note'].flatMap((name) => [
+        { id: `coin.${name}`, category: 'widgetKind', label: name },
+        { id: `coin.${name}.view`, category: 'widgetView', label: `${name} view` },
+      ]),
+    }, (api) => {
+      for (const name of ['side', 'board', 'note']) api.widgetKind(`coin.${name}`, kind(`coin.${name}`))
+      api.widgetView('coin.side.view', view('coin.side', { clickValue: (value: unknown) => value === 'tails' ? 'heads' : 'tails' }))
+      api.widgetView('coin.board.view', view('coin.board', { opensNoEditor: true }))
+      api.widgetView('coin.note.view', view('coin.note', {}))
+    })
+    app.registerSchemas([{
+      type: 'coinTest', displayName: 'Coin test', category: 'test', source: 'v3', isOutputNode: false,
+      body: ['side', 'board', 'note'].map((name) => ({
+        kind: 'input', id: name, type: { kind: 'concrete', name: `coin.${name}` }, optional: false,
+        widget: { widgetType: `coin.${name}`, options: {}, default: '' },
+      })),
+    }])
+    return result
+  })).toEqual([])
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'coin-test', root: 'g0',
+      graphs: { g0: {
+        id: 'g0', name: 'root', nodes: { c0: { id: 'c0', type: 'coinTest', values: {} } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      } },
+      view: { graphs: { g0: { nodes: { c0: { position: { x: 180, y: 160 } } } } } },
+    }, 'Coin test')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) =>
+    node.id === 'c0' && node.layout.rows.some((row) => row.kind === 'widget' && row.viewId === 'coin.note.view')))
+  const stored = (inputId: string) => page.evaluate((inputId) =>
+    window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.c0!.values[inputId], inputId)
+  const editor = page.getByTestId('widget-editor')
+
+  await page.mouse.click(...xy(await widgetPoint(page, 'c0', 'side')))
+  await expect.poll(() => stored('side')).toBe('tails')
+  await page.mouse.click(...xy(await widgetPoint(page, 'c0', 'side')))
+  await expect.poll(() => stored('side')).toBe('heads')
+  await expect(editor).toHaveCount(0)
+
+  await page.mouse.click(...xy(await widgetPoint(page, 'c0', 'board')))
+  await page.mouse.click(...xy(await widgetPoint(page, 'c0', 'note')))
+  await expect(editor).toBeVisible()
+  await expect(editor).toHaveAttribute('aria-label', /note/)
+  expect(await stored('board')).toBeUndefined()
+})
+
 test('toggling one contribution removes exactly that feature and restores it', async ({ page }) => {
   await installDemoPack(page)
   const menuToggle = page
