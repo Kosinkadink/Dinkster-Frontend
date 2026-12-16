@@ -13,7 +13,7 @@ import { activeProjectId } from "./projects.js"
 import { type Tab } from "./app-state-navigation.js"
 import { FRONTEND_VERSION, type Backend } from "./app-state-persistence.js"
 import { sameExecutionDocument, type AppState } from "./app-state.js";
-import { AppStatePiece } from "./app-state-piece.js";
+import { AppStatePiece, type TabLifecycle } from "./app-state-piece.js";
 
 type WorkflowChecksHost = Pick<
   AppState,
@@ -36,7 +36,10 @@ type WorkflowChecksHost = Pick<
  * found, the source and stamped documents built from them, and the
  * dependencies worker that tells the checks when to look again.
  */
-export class WorkflowChecks extends AppStatePiece<WorkflowChecksHost> {
+export class WorkflowChecks
+  extends AppStatePiece<WorkflowChecksHost>
+  implements TabLifecycle
+{
   private readonly workflowAssetChecks = new Map<
     DocumentSession,
     {
@@ -76,7 +79,7 @@ export class WorkflowChecks extends AppStatePiece<WorkflowChecksHost> {
 
   readonly workflowDependenciesChanged = createSignal(0);
 
-  readonly workflowDependenciesWorker = new WorkflowViewWorker<
+  private readonly workflowDependenciesWorker = new WorkflowViewWorker<
     WorkflowDependenciesInput,
     WorkflowDependencies
   >(
@@ -1182,16 +1185,25 @@ export class WorkflowChecks extends AppStatePiece<WorkflowChecksHost> {
     }
   }
 
+  sessionReleased(id: string, tab: Tab): void {
+    this.workflowDependenciesWorker.release(id);
+    this.forgetTab(tab);
+  }
+
+  principalChanged(tab: Tab): void {
+    this.forgetTab(tab);
+  }
+
   /** A tab whose session is gone, or whose backend now answers for another signed-in person, keeps no asset or model check. */
-  forgetTab(tab: Tab): void {
+  private forgetTab(tab: Tab): void {
     this.workflowAssetChecks.get(tab.store)?.controller.abort();
     this.workflowAssetChecks.delete(tab.store);
     this.workflowModelChecks.get(tab.store)?.controller.abort();
     this.workflowModelChecks.delete(tab.store);
   }
 
-  /** The backend's files changed: the tab's running checks stop so the next refresh reads them again. */
-  abortTab(tab: Tab): void {
+  /** The tab's running checks stop so the next refresh reads the files again. */
+  filesChanged(tab: Tab): void {
     this.workflowAssetChecks.get(tab.store)?.controller.abort();
     this.workflowModelChecks.get(tab.store)?.controller.abort();
   }
@@ -1204,6 +1216,7 @@ export class WorkflowChecks extends AppStatePiece<WorkflowChecksHost> {
   }
 
   dispose(): void {
+    this.workflowDependenciesWorker.dispose();
     for (const check of this.workflowAssetChecks.values())
       check.controller.abort();
     this.workflowAssetChecks.clear();

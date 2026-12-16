@@ -63,6 +63,7 @@ import { createProblemsStore } from "./problems.js"
 import { ProjectNeedsController } from "./project-needs.js"
 import { CompilePreviews } from "./compile-previews.js"
 import { WorkflowChecks } from "./workflow-checks.js"
+import type { TabLifecycle } from "./app-state-piece.js"
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from "./list-input-repairs.js"
 import { extractInvocation, importedRepeatGeometry, repeatExtractInvocation } from "./subgraph-lifecycle.js"
 import { ShellLayout } from "./shell-layout.js"
@@ -2294,13 +2295,12 @@ export class AppState {
     this.workspaceAuthorityDesired = false;
     this.workflowPersistenceCodec.dispose();
     this.workflowCommandWorker.dispose();
-    this.workflowChecks.workflowDependenciesWorker.dispose();
+    this.workflowChecks.dispose();
     this.disableWorkspaceAuthority(false);
     if (this.persistTimer !== undefined) clearTimeout(this.persistTimer);
     this.persistTimer = undefined;
     for (const watcher of this.persistWatchers.values()) watcher.unsubscribe();
     this.persistWatchers.clear();
-    this.workflowChecks.dispose();
     this.modelReview?.abort();
     this.workspaceEvents?.removeEventListener?.(
       "message",
@@ -3021,7 +3021,8 @@ export class AppState {
       const current = live;
       const backend = this.backendForTab(current);
       const replacement: Tab = { ...current, store: session };
-      this.compilePreviews.continueTab(current, replacement, session, sameDocument, backend);
+      for (const piece of this.tabPieces)
+        piece.sessionContinued?.(current, replacement, session, sameDocument, backend);
       // The swap strands in-flight advancement plans keyed to the old store
       // identity (combo refresh responses, queued run completions); record
       // the continuation so they follow the live session instead of dying,
@@ -3384,15 +3385,13 @@ export class AppState {
     for (const [id, watcher] of this.persistWatchers) {
       if (live.get(id) === watcher.tab) continue; // same session, still good
       watcher.unsubscribe();
-      this.workflowChecks.workflowDependenciesWorker.release(id);
-      this.compilePreviews.releaseTab(id, watcher.tab);
+      for (const piece of this.tabPieces) piece.sessionReleased?.(id, watcher.tab);
       const lineage = watcher.tab.store.doc.lineage;
       if (
         ![...live.values()].some((tab) => tab.store.doc.lineage === lineage)
       ) {
         this.workflowCommandWorker.release(lineage);
       }
-      this.workflowChecks.forgetTab(watcher.tab);
       this.persistWatchers.delete(id);
     }
     for (const [id, tab] of live) {
@@ -4752,8 +4751,7 @@ export class AppState {
           base.invalidateRemoteChoices();
           for (const tab of this.tabs.get()) {
             if (this.backendForTab(tab) !== nativeBackend) continue;
-            this.compilePreviews.forgetTab(tab);
-            this.workflowChecks.forgetTab(tab);
+            for (const piece of this.tabPieces) piece.principalChanged?.(tab);
             this.problems.update((problems) =>
               problems.filter(
                 (problem) =>
@@ -4785,7 +4783,7 @@ export class AppState {
         for (const tab of this.tabs.get()) {
           if (isFrozenTab(tab) || this.backendForTab(tab) !== nativeBackend)
             continue;
-          this.workflowChecks.abortTab(tab);
+          for (const piece of this.tabPieces) piece.filesChanged?.(tab);
         }
         this.backendsTick.update((value) => value + 1);
       };
@@ -10400,8 +10398,9 @@ export class AppState {
     this.dropTabTarget(id);
     this.schemaDiagnosticsPending.delete(id);
     this.storedValueMigrationPending.delete(id);
-    // comparisonCompiles / sourceDocCache / hashCache are WeakMaps keyed by
-    // the Tab object itself: dropping the tab drops its cache entries.
+    // hashCache, CompilePreviews' comparisonCompiles and WorkflowChecks'
+    // sourceDocCache are WeakMaps keyed by the Tab object itself: dropping
+    // the tab drops its cache entries.
     this.libraryLinks.delete(id);
     this.savedWorkflows.delete(id);
     this.savedWorkflowRevisions.delete(id);
@@ -14586,6 +14585,11 @@ export class AppState {
   }
 
   readonly compilePreviews: CompilePreviews = new CompilePreviews(this);
+  /** The pieces that keep per-tab state, in the order they hear tab events. */
+  private readonly tabPieces: readonly TabLifecycle[] = [
+    this.compilePreviews,
+    this.workflowChecks,
+  ];
   /** Compile against the tab's TARGET backend: its registry, its identity. */
   compileTab(
     tab: Tab,
