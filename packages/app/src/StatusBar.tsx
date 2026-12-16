@@ -212,14 +212,13 @@ function MemoryItem(props: {
     connection() === "connected" &&
     now() - received() > 6000;
   const label = () =>
-    `${message("shell.panel.memory.title")}: ${cards()
-      .map(
-        (card) =>
-          `${card.name}: ${formatByteSize(card.used)} / ${formatByteSize(card.total)}`,
-      )
-      .join(
-        "; ",
-      )}${stale() ? ` (${message("shell.status.memoryStale")})` : ""}`;
+    message(stale() ? "shell.status.memorySummaryStale" : "shell.status.memorySummary", {
+      cards: cards().map((card) => message("shell.status.memoryCard", {
+        name: card.name,
+        used: formatByteSize(card.used),
+        total: formatByteSize(card.total),
+      })).join("; "),
+    });
   return (
     <Show
       when={props.connected() && connection() === "connected" && cards()[0]}
@@ -358,7 +357,13 @@ export function StatusBar(props: {
         ? props.tab()!.title
         : message("shell.status.idle");
   const runLabel = () =>
-    `${props.tab()?.title}: ${busy() ? activityLabel() : message("shell.status.noActivity")}${props.tab()?.execution === undefined ? "" : ` - ${message("shell.status.frozen")}`}${runWords() === "" ? "" : ` - ${runWords()}`}`;
+    message(props.tab()?.execution === undefined
+      ? runWords() === "" ? "shell.status.runLabel" : "shell.status.runLabelProgress"
+      : runWords() === "" ? "shell.status.runLabelFrozen" : "shell.status.runLabelFrozenProgress", {
+      title: String(props.tab()?.title),
+      activity: busy() ? activityLabel() : message("shell.status.noActivity"),
+      progress: runWords(),
+    });
   const libraryPause = () => {
     backendTick();
     const own = props.backend().supervisor.get()?.libraryPause;
@@ -448,11 +453,11 @@ export function StatusBar(props: {
       : props.backend().label;
   const connectionLabel = () =>
     isUpdating()
-      ? `${backendName()} - ${message("shell.status.updating")}`
-      : `${backendName()}: ${connectionWords()}`;
+      ? message("shell.status.backendUpdating", { backend: backendName() })
+      : message("shell.status.backendConnection", { backend: backendName(), connection: connectionWords() });
   const backgroundLabel = () =>
     allTasks()
-      .map((task) => `${task.backend}: ${task.text}`)
+      .map((task) => message("shell.status.backendTask", { backend: task.backend, task: task.text }))
       .join("; ");
   let footer!: HTMLElement;
   let row!: HTMLDivElement;
@@ -534,7 +539,7 @@ export function StatusBar(props: {
             <span class="status-connection-dot" aria-hidden="true" />
             <span class="status-connection-name">
               {isUpdating()
-                ? `${backendName()} - ${message("shell.status.updating")}`
+                ? message("shell.status.backendUpdating", { backend: backendName() })
                 : backendName()}
             </span>
             <Show

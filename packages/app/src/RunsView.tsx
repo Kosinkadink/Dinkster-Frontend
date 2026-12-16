@@ -25,6 +25,7 @@ import {
   executionKey,
   nodeStatesFromDinksterJob,
   parseDinksterRuntimePath,
+  t,
   type CollectionEntry,
   type CollectionSource,
   type MessageParams,
@@ -1130,7 +1131,7 @@ export function createRunsView(host: RunsViewHost) {
                             role="list"
                             aria-label={
                               group().backend?.label ??
-                              `${id} removed machine executions`
+                              message("runs.machine.removedExecutions", { id })
                             }
                           >
                             <Show
@@ -1152,7 +1153,10 @@ export function createRunsView(host: RunsViewHost) {
                                 }
                               >
                                 {group().backend?.label ??
-                                  `${id} - machine removed or disconnected`}
+                                  message(
+                                    "runs.machine.removedOrDisconnected",
+                                    { id },
+                                  )}
                               </h3>
                             </Show>
                             <RunList
@@ -1198,7 +1202,12 @@ function outputIterationGroup(
   return {
     key: JSON.stringify(iterations),
     label: iterations
-      .map((segment) => `${segment.nodeId} - item ${segment.iteration + 1}`)
+      .map((segment) =>
+        t("runs.outputs.iteration", {
+          node: segment.nodeId,
+          index: segment.iteration + 1,
+        }),
+      )
       .join(" / "),
   };
 }
@@ -1289,7 +1298,7 @@ function Outputs(props: {
     for (const [index, image] of images().slice(0, 4).entries()) {
       const { key, label } = outputIterationGroup(
         image.runtimeId,
-        "Workflow outputs",
+        message("runs.outputs.workflow"),
       );
       const group = groups.get(key) ?? { label, images: [] };
       group.images.push({ image, index });
@@ -1357,7 +1366,9 @@ function Outputs(props: {
       <div
         class="outputs runs-output-thumbnails"
         data-chosen="true"
-        aria-label={`${images().length} execution images`}
+        aria-label={message("runs.outputs.imageCount", {
+          count: images().length,
+        })}
       >
         <For
           each={imageGroups()}
@@ -1395,7 +1406,13 @@ function Outputs(props: {
                       <ProductButton
                         type="button"
                         class="output-thumbnail"
-                        aria-label={`Open ${executedImageLabel(image, index, images().length)}`}
+                        aria-label={message("runs.outputs.openImage", {
+                          image: executedImageLabel(
+                            image,
+                            index,
+                            images().length,
+                          ),
+                        })}
                         onClick={(event) => {
                           event.stopPropagation();
                           setViewerIndex(index);

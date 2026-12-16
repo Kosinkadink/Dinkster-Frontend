@@ -31,7 +31,7 @@
  * (settings dialog, another shell instance) changes the stored value first,
  * so the tick pulls it into the live signal.
  */
-import { createSignal, type Signal } from '@dinkster/core'
+import { createSignal, t, type Signal } from '@dinkster/core'
 import { REMOVED_CORE_PANEL_IDS, type PanelPlacement } from './panels.js'
 import type { SettingsRegistry } from './settings.js'
 import { parseLayoutEnvelope } from './editor-layout.js'
@@ -436,7 +436,7 @@ export class DockLayout {
   ) {
     settings.register({
       id: DOCK_LAYOUT_SETTING,
-      name: 'Dock layout',
+      get name() { return t('settings.dockLayout.name') },
       category: 'shell',
       type: 'string',
       defaultValue: '',

@@ -26,11 +26,11 @@ export const WIDGET_READOUT_ITEMS = 20
  * a long list never runs off screen. Empty when the row has no value of its
  * own to read.
  */
-function widgetValueLines(readout: readonly string[], context: CanvasTooltipContext, room: number, prefix: string): readonly string[] {
+function widgetValueLines(readout: readonly string[], context: CanvasTooltipContext, room: number, messageKey: string | undefined): readonly string[] {
   const measure = context.measureLine ?? (() => 1)
   const [head, ...items] = readout
   if (head === undefined) return []
-  const heading = `${prefix}${head}`
+  const heading = messageKey === undefined ? head : translate(messageKey, { value: head })
   let used = measure(heading)
   if (used > room) return []
   let shown = 0
@@ -50,7 +50,7 @@ function repeatMarkTooltip(pin: PinLayout): TooltipContent | undefined {
   const choice = pin.repeatChoice
   if (choice === undefined) return undefined
   return {
-    title: `${pin.label ?? pin.portId}: ${choice.choices.find((item) => item.value === choice.value)?.label ?? choice.value}`,
+    title: translate('canvas.repeat.markTitle', { pin: pin.label ?? pin.portId, choice: choice.choices.find((item) => item.value === choice.value)?.label ?? choice.value }),
     lines: [
       translate(`canvas.repeat.markHelp.${choice.value}`),
       ...(pin.direction === 'out' && (choice.value === 'gather' || choice.value === 'compact' || choice.value === 'flatten') &&
@@ -181,7 +181,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     }))
     return {
       title: recordTypeLabel(record),
-      lines: record.fields.map((field, index) => `${field.name}: ${fields[index]!.tooltip}`),
+      lines: record.fields.map((field, index) => translate('canvas.hover.recordField', { name: field.name, type: fields[index]!.tooltip })),
       ...(Object.keys(lineEnds).length === 0 ? {} : { lineEnds }),
     }
   }
@@ -273,18 +273,17 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const state = t.companion?.state ?? (t.companion?.stale ? 'stale' : t.companion ? 'expected' : undefined)
     const absence = state === 'nothing' ? translate('canvas.hover.widget.nothing')
       : state === 'unknown' ? translate('canvas.hover.widget.unknown') : undefined
-    const prefix = absence !== undefined || saveTarget && !t.connected ? '' : state === 'expected'
-      ? translate('canvas.hover.widget.arriving')
+    const messageKey = absence !== undefined || saveTarget && !t.connected ? undefined : state === 'expected'
+      ? 'canvas.hover.widget.arriving'
       : state === 'cached'
-        ? translate('canvas.hover.widget.cached')
+        ? 'canvas.hover.widget.cached'
         : state === 'stale'
-          ? translate('canvas.hover.widget.stale')
+          ? 'canvas.hover.widget.stale'
           : state === 'estimate'
-            ? translate('canvas.hover.widget.estimate')
+            ? 'canvas.hover.widget.estimate'
             : t.connected
-              ? translate('canvas.hover.widget.stored')
-              : translate('canvas.hover.widget.value')
-    const storedPrefix = translate('canvas.hover.widget.stored')
+              ? 'canvas.hover.widget.stored'
+              : 'canvas.hover.widget.value'
     const incomingValue = t.companion?.value ?? value
     const readout = (value: Json): readonly string[] =>
       isNumberWidget(row.spec)
@@ -295,14 +294,14 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const storedReadout = t.companion && t.connected
       ? readout(value)
         .map((text, index) => index === 0 ? translate('canvas.hover.widget.reused', { value: text }) : text) : []
-    const storedMinimum = storedReadout.length === 0 ? 0 : measure(`${storedPrefix}${storedReadout[0]}`) +
+    const storedMinimum = storedReadout.length === 0 ? 0 : measure(translate('canvas.hover.widget.stored', { value: storedReadout[0]! })) +
       (storedReadout.length > 1 ? measure(translate('widgetSummary.more', { count: storedReadout.length - 1 })) : 0)
-    const incomingMinimum = incomingReadout.length === 0 ? 0 : measure(`${prefix}${incomingReadout[0]}`)
+    const incomingMinimum = incomingReadout.length === 0 ? 0 : measure(messageKey === undefined ? incomingReadout[0]! : translate(messageKey, { value: incomingReadout[0]! }))
     // Reserve the stored summary and remainder before spending room on incoming items.
     const storedRoom = Math.min(storedMinimum, Math.max(0, room - incomingMinimum))
-    const incoming = widgetValueLines(incomingReadout, context, room - storedRoom, prefix)
+    const incoming = widgetValueLines(incomingReadout, context, room - storedRoom, messageKey)
     const stored = t.companion && t.connected
-      ? widgetValueLines(storedReadout, context, room - incoming.reduce((sum, line) => sum + measure(line), 0), storedPrefix) : []
+      ? widgetValueLines(storedReadout, context, room - incoming.reduce((sum, line) => sum + measure(line), 0), 'canvas.hover.widget.stored') : []
     return {
       title: row.name ?? row.label,
       ...(note === undefined ? {} : { note }),

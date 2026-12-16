@@ -92,7 +92,7 @@ it('counts only the focused workflow and opens its explanatory panels without to
   ] as const) {
     status.set(state)
     app.backendsTick.update((value) => value + 1)
-    expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('aria-label')).toBe(`\u672c\u5730: ${words}`)
+    expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('aria-label')).toBe(`\u672c\u5730\uff1a${words}`)
     if (state !== 'connected') expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain(words)
   }
   status.set('reconnecting')
