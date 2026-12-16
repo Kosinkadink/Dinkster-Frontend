@@ -237,6 +237,10 @@ alongside the server-stamped agent identity. Activity is ephemeral, untrusted
 display state, never authorization or an operation. A lost/revoked connection
 cannot promise delivery of a final activity frame. Unknown or invalid activity
 is ignored. The op envelope, revision model and `protocolVersion: 1` are unchanged.
+An agent sends presence through the same `PresenceChannel` (`@dinkster/client`)
+a browser uses, so a change of activity alone is sent at once, the heartbeat
+repeats the latest activity, and blurring the canvas keeps it; the headless
+example (`docs/examples/headless-collaboration`) reports each edit this way.
 
 ## Checkpoint publication
 
