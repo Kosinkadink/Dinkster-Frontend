@@ -7,16 +7,16 @@ import { Icon } from './Icon.js'
 import { useAppMessage } from './locale.js'
 
 const STATUS_LABELS: Readonly<Record<ExecutionState['status'], string>> = {
-  queued: 'Queued',
-  running: 'Running',
-  completed: 'Completed',
-  error: 'Failed',
-  interrupted: 'Interrupted',
-  cancelled: 'Cancelled',
+  queued: 'execution.status.queued',
+  running: 'execution.status.running',
+  completed: 'execution.status.completed',
+  error: 'execution.status.error',
+  interrupted: 'execution.status.interrupted',
+  cancelled: 'execution.cancel.cancelled',
 }
 
 export const executionStatusLabel = (status: ExecutionState['status']): string =>
-  status === 'cancelled' ? t('execution.cancel.cancelled') : STATUS_LABELS[status]
+  t(STATUS_LABELS[status])
 
 export interface ExecutionProgress {
   readonly finished: number
@@ -77,8 +77,8 @@ export function ExecutionOpenButton(props: {
 }) {
   const message = useAppMessage()
   const label = () => props.entry.artifact
-    ? `Open ${props.title}, execution ${props.entry.ref.prompt}, ${executionStatusLabel(props.entry.status).toLocaleLowerCase()}`
-    : 'Snapshot unavailable - submitted by another client'
+    ? message('execution.openNamed', { title: props.title, prompt: props.entry.ref.prompt, status: executionStatusLabel(props.entry.status).toLocaleLowerCase() })
+    : message('execution.snapshotUnavailable')
   return <ProductButton type="button" variant="ghost" size="compact" class="execution-open"
     aria-label={label()}
     data-tooltip-label={props.entry.artifact ? message('execution.openFrozenView') : label()}

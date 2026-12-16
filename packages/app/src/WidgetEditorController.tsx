@@ -536,7 +536,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       data-editor-mode={ed.spec?.widgetType ?? 'raw'}
       data-editor-surface="popover"
       role="dialog"
-      aria-label={`Edit ${ed.label} ${modalDisplayType()}`}
+      aria-label={message('widgetEditor.editTyped', { label: ed.label, type: modalDisplayType() })}
       tabIndex={-1}
       use:productGeometry={hostUiPopoverStyle()}
     >
@@ -549,7 +549,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
           surface="widget-editor"
           commands={props.app.commands}
           replaceProblems={(owner, diagnostics) => props.app.replaceProblems(owner, diagnostics)}
-          errorText="Unable to render extension widget editor."
+          errorText={message('widgetEditor.extensionUnavailable')}
         />
       </div>
       <ProductScrollbar />
@@ -589,12 +589,14 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
           }
         >
           <ModalSurface
-                title={props.modal?.title ?? `${ed.label} ${modalDisplayType()}`}
-                ariaLabel={props.modal?.title ?? `Edit ${ed.label} ${modalDisplayType()}`}
+                title={props.modal?.title ?? message('widgetEditor.typedTitle', { label: ed.label, type: modalDisplayType() })}
+                ariaLabel={props.modal?.title ?? message('widgetEditor.editTyped', { label: ed.label, type: modalDisplayType() })}
                 {...(props.modal?.help ? { describedBy: 'widget-editor-description' } : {})}
                 modalId={modalId}
                 testId="widget-modal-surface"
-                closeLabel={`Close ${props.modal?.title ?? `${ed.label} ${modalDisplayType()} editor`}`}
+                closeLabel={props.modal?.title === undefined
+                  ? message('widgetEditor.closeTyped', { label: ed.label, type: modalDisplayType() })
+                  : message('widgetEditor.closeNamed', { title: props.modal.title })}
                 dismissBlocked={props.modal?.dismissBlocked?.() === true}
                 onRequestClose={() => {
                   if (props.modal?.onRequestClose !== undefined) {

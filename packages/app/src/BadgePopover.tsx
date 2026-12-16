@@ -54,9 +54,8 @@ export function BadgePopover(props: {
       <Show when={props.anchor.badge.id.startsWith('core.problem.')}>
         {(() => {
           const kind = props.anchor.badge.id.slice('core.problem.'.length) as NodeProblemKind
-          const title = kind === 'error' ? 'Errors' : 'Warnings'
           return <>
-            <div class="badge-popover-title">{title}: {props.anchor.nodeId}</div>
+            <div class="badge-popover-title">{message(kind === 'error' ? 'badge.errorsForNode' : 'badge.warningsForNode', { node: props.anchor.nodeId })}</div>
             <For each={props.problems(props.anchor.nodeId, kind)} fallback={<ProductEmptyState title={message('badge.noDetails')} />}>
               {(message) => <p class="badge-popover-line badge-problem" data-testid="badge-problem-detail">{message}</p>}
             </For>
@@ -97,7 +96,7 @@ export function BadgePopover(props: {
                 {(dep) => (
                   <p class="badge-popover-line" data-testid="badge-deprecation-message">
                     {dep().message}
-                    {dep().since ? ` (since ${dep().since})` : ''}
+                    {dep().since ? message('badge.since', { since: dep().since! }) : ''}
                   </p>
                 )}
               </Show>
