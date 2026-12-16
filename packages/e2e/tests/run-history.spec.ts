@@ -297,7 +297,10 @@ test("a durable stamped record: click selects, the open action reopens the produ
   // Details is a few plain lines; diagnostic values are copied, never shown.
   await chosenRunMenu(page, entry, "Details");
   const details = entry.getByTestId("chosen-run-details");
-  await expect(details).toContainText(/\d+ nodes ran, \d+ from cache/);
+  // The one gradient node ran here, or an earlier run on this backend cached it.
+  await expect(details).toContainText(
+    /1 node ran, 0 from cache|0 nodes ran, 1 from cache/,
+  );
   await expect(details).not.toContainText(jobId);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await chosenRunMenu(page, entry, "Copy details");
