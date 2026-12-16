@@ -15,7 +15,7 @@ async function openProjects(page: Page): Promise<void> {
     const { ProjectsView, processSource } = await import(componentPath)
     const { render } = await import(rendererPath)
     const connection = window.__dinksterTest!.app.backends.get()[0]!.connection
-    const status = await connection.accountStatus() as AccountStatus
+    const status = await connection.api.identity.account() as AccountStatus
     const host = document.createElement('section')
     host.style.cssText = 'position:fixed;inset:0;z-index:100;background:var(--dinkster-surface-panel)'
     host.dataset['testid'] = 'projects-fixture'

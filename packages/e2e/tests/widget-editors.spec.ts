@@ -376,7 +376,7 @@ catalogTest('secret rows save and remove through the selected connection without
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    await app.backends.get()[0]!.connection.accountStatus()
+    await app.backends.get()[0]!.connection.api.identity.account()
     app.registerSchemas([{
       type: 'SecretCaption', displayName: 'Caption image', source: 'v3', category: 'test', isOutputNode: false,
       body: [{ kind: 'section', id: 'access', displayName: 'Access', rows: [
@@ -526,7 +526,7 @@ catalogTest('secret rows save and remove through the selected connection without
   await dialog.getByLabel('Secret value', { exact: true }).fill('unsaved-account-a-credential')
   source = null
   principal = 'account-b'
-  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.connection.accountStatus())
+  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.connection.api.identity.account())
   await expect(dialog).toHaveCount(0)
   await expect(missing).toContainText('Secret "caption-service" is not set.')
   expect(writes).toEqual(['save', 'remove'])
@@ -598,7 +598,7 @@ catalogTest('secret rows save and remove through the selected connection without
   principal = 'account-a'
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    await app.backends.get()[0]!.connection.accountStatus()
+    await app.backends.get()[0]!.connection.api.identity.account()
     await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'caption', inputId: 'credential', value: 'caption-service',
     } })
@@ -693,7 +693,7 @@ async function openUntrustedSecretRun(page: Page, offersTrust: boolean) {
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    await app.backends.get()[0]!.connection.accountStatus()
+    await app.backends.get()[0]!.connection.api.identity.account()
     await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'untrusted-machine', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'Publish', nextOrdinal: 2,
         nodes: { upload: { id: 'upload', type: 'PublishImage', values: { credential: 'image-host' } } },

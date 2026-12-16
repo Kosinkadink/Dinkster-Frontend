@@ -26,6 +26,10 @@ export type RouteRequest<P extends string> = {
   readonly query?: Readonly<Record<string, string>>
   readonly body?: unknown
   readonly signal?: AbortSignal
+  readonly cache?: RequestCache
+  readonly redirect?: RequestRedirect
+  readonly errorDetail?: false
+  readonly onResponse?: (response: Response) => Promise<void>
 } & ([ParamNames<P>] extends [never]
   ? { readonly params?: undefined }
   : { readonly params: Readonly<Record<ParamNames<P>, string>> })
@@ -70,8 +74,11 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
             body: JSON.stringify(request.body),
           }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
+      ...(request.cache === undefined ? {} : { cache: request.cache }),
+      ...(request.redirect === undefined ? {} : { redirect: request.redirect }),
     },
   )
-  if (!response.ok) throw await requestFailure(response, 'envelope')
+  await request.onResponse?.(response)
+  if (!response.ok) throw await requestFailure(response, request.errorDetail ?? 'envelope')
   return response
 }

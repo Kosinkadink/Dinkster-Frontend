@@ -54,6 +54,7 @@ import type {
 } from '@dinkster/core'
 import type { FetchLike } from './connection-contract.js'
 import { credentialFetch, type CollabCredentials } from './credentials.js'
+import { IdentityRoutes } from './routes/identity.js'
 import { fetchRequest, RequestFailure, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
 import {
   ReconnectingSocket,
@@ -350,9 +351,8 @@ export class CollabHttpConnection implements CollabConnection {
       ...((config.token !== undefined || config.actorKind === 'agent') && {
         resolveUrl: async () => {
           if (config.token === undefined && config.actorKind !== 'agent') return wsUrl
-          const response = await this.fetchFn(`${this.baseUrl}/api/auth/ws-ticket`, { method: 'POST' })
-          await this.checkAuthorization(response, 'ws-ticket')
-          const body = await jsonOrThrow(response) as { ticket: string }
+          const body = await new IdentityRoutes({ baseUrl: this.baseUrl, fetchFn: this.fetchFn })
+            .wsTicket((response) => this.checkAuthorization(response, 'ws-ticket'))
           return `${wsUrl}${wsUrl.includes('?') ? '&' : '?'}ticket=${encodeURIComponent(body.ticket)}`
         },
       }),

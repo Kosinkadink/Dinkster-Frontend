@@ -194,11 +194,11 @@ describe('default backend', () => {
     })
     const backend = app.backends.get()[0]!
     if (backend.protocol !== 'dinkster') throw new Error('native backend expected')
-    await backend.connection.accountStatus()
+    await backend.connection.api.identity.account()
     const initial = app.refreshBackendSchemas(backend)
     await vi.waitFor(() => expect(finishCatalog).toBeTypeOf('function'))
     principalRevision = 'another-account'
-    await backend.connection.accountStatus()
+    await backend.connection.api.identity.account()
     finishCatalog(Response.json(nodesPayload))
     await initial
     expect(backend.registry.get()).toBeUndefined()
@@ -228,13 +228,13 @@ describe('default backend', () => {
     })
     const backend = app.backends.get()[0]!
     if (backend.protocol !== 'dinkster') throw new Error('native backend expected')
-    await backend.connection.accountStatus()
+    await backend.connection.api.identity.account()
     const call = { nodeType: 'test.node', node: 'test', function: 'pack.list', args: [] }
     expect(await backend.lookups.request(call)).toEqual({ state: 'ready', answer: 'account-a' })
     expect(await backend.scopedClient.remoteChoices('/api/choices/test')).toEqual(['account-a'])
     expect(await backend.scopedClient.query('/api/test', {})).toEqual({ owner: 'account-a' })
     principal = 'account-b'
-    await backend.connection.accountStatus()
+    await backend.connection.api.identity.account()
     expect(backend.lookups.entry(call)).toBeUndefined()
     expect(await backend.lookups.request(call)).toEqual({ state: 'ready', answer: 'account-b' })
     expect(await backend.scopedClient.remoteChoices('/api/choices/test')).toEqual(['account-b'])
@@ -298,13 +298,13 @@ describe('addBackend / removeBackend', () => {
     let stopInventory = () => {}
     let stopState = () => {}
     try {
-      await backend.connection.accountStatus()
+      await backend.connection.api.identity.account()
       stopInventory = inventory.subscribe((jobs) => { if (jobs.length === 0) stopInventory() })
       stopState = state.subscribe(() => {})
       await vi.advanceTimersByTimeAsync(0)
       expect(inventory.get().map((job) => job.jobId)).toEqual(['first'])
       principal = 'live-observer'
-      await backend.connection.accountStatus()
+      await backend.connection.api.identity.account()
       await vi.advanceTimersByTimeAsync(0)
       expect(state.get()?.job?.jobId).toBe(principal)
       const liveReads = reads
@@ -320,7 +320,7 @@ describe('addBackend / removeBackend', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(inventory.get().map((job) => job.jobId)).toEqual(['live-observer'])
       principal = 'last-unsubscribe'
-      await backend.connection.accountStatus()
+      await backend.connection.api.identity.account()
       await vi.advanceTimersByTimeAsync(0)
       const resetReads = reads
       await vi.advanceTimersByTimeAsync(5000)
@@ -340,7 +340,7 @@ describe('addBackend / removeBackend', () => {
       expect(inventory.get()).toEqual([])
       const removedReads = reads
       principal = 'removed'
-      await backend.connection.accountStatus()
+      await backend.connection.api.identity.account()
       await vi.advanceTimersByTimeAsync(5000)
       expect(reads).toBe(removedReads)
     } finally {

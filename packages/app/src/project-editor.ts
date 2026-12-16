@@ -22,7 +22,7 @@ export async function recoverBrowserProjectId(
 export async function currentProjectPerson(
   connection: DinksterConnection = sharedShellSession().connection,
 ): Promise<string> {
-  const principal = (await connection.fetchPrincipals()).find((candidate) => candidate.self)
+  const principal = (await connection.api.identity.principals()).find((candidate) => candidate.self)
   if (principal === undefined) throw new Error('The current person could not be identified')
   return principal.principalId
 }

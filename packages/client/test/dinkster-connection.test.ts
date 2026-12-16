@@ -274,10 +274,10 @@ it("retires account caches and the event stream on verified identity changes, ne
   });
   connection.connect();
   sockets.at(-1)!.onopen?.({});
-  await connection.accountStatus();
+  await connection.api.identity.account();
   sockets.at(-1)!.onopen?.({});
   const localGeneration = connection.principalGeneration.get();
-  await connection.accountStatus();
+  await connection.api.identity.account();
   expect(connection.principalGeneration.get()).toBe(localGeneration);
   expect(await connection.fetchDocsPage("test", "digest")).toBe("local");
   const events: NormalizedEvent[] = [];
@@ -296,7 +296,7 @@ it("retires account caches and the event stream on verified identity changes, ne
   expect(requestSignal?.aborted).toBe(false);
   delayed = undefined;
   status = { ...signedOut, signedIn: true, principalRevision: "verified-a" };
-  await connection.accountStatus();
+  await connection.api.identity.account();
   expect(requestSignal?.aborted).toBe(true);
   finishNeeds(jsonResponse(200, { packs: [], extra: [], unknown: [] }));
   await needsRefused;
@@ -335,11 +335,11 @@ it("retires account caches and the event stream on verified identity changes, ne
   delayed = new Promise((resolve) => {
     release = resolve;
   });
-  const old = connection.accountStatus();
+  const old = connection.api.identity.account();
   const refused = expect(old).rejects.toThrow("Account changed");
   delayed = undefined;
   status = signedOut;
-  await connection.signOutAccount();
+  await connection.api.identity.signOutAccount();
   sockets.at(-1)!.onopen?.({});
   release(
     jsonResponse(200, {
@@ -351,7 +351,7 @@ it("retires account caches and the event stream on verified identity changes, ne
   await refused;
   expect(connection.principalGeneration.get()).toBe(localGeneration + 2);
   status = { ...signedOut, signedIn: true, principalRevision: "verified-b" };
-  await connection.accountStatus();
+  await connection.api.identity.account();
   expect(connection.principalGeneration.get()).toBe(localGeneration + 3);
   connection.disconnect();
 });
@@ -384,20 +384,20 @@ it("reads a machine sign-in and its code only through the code route", async () 
         : jsonResponse(200, status);
     },
   });
-  expect(await connection.accountStatus()).toMatchObject({
+  expect(await connection.api.identity.account()).toMatchObject({
     signIn: "pending",
     machineSignIn: { computerName: "studio-pc" },
   });
   expect(requests).toEqual(["GET /api/account"]);
-  expect(await connection.accountSignInCode()).toBe("KQ7M-2XPD");
+  expect(await connection.api.identity.accountSignInCode()).toBe("KQ7M-2XPD");
   expect(requests.at(-1)).toBe("POST /api/account/sign-in/code");
   status = { ...base, signIn: { state: "pending" } };
-  expect(await connection.accountStatus()).not.toHaveProperty("machineSignIn");
+  expect(await connection.api.identity.account()).not.toHaveProperty("machineSignIn");
   status = {
     ...base,
     signIn: { state: "failed", error: "account-sign-in-expired" },
   };
-  expect(await connection.accountStatus()).toMatchObject({
+  expect(await connection.api.identity.account()).toMatchObject({
     signIn: "failed",
     signInError: "account-sign-in-expired",
   });
@@ -452,7 +452,7 @@ it("rejects a progress upload retired by an account change and accepts a new upl
       baseUrl: "http://native",
       clientId: "browser",
     });
-    await connection.accountStatus();
+    await connection.api.identity.account();
     const file = new File(["png"], "picked.png", { type: "image/png" });
     const options = {
       scope: "local",
@@ -464,7 +464,7 @@ it("rejects a progress upload retired by an account change and accepts a new upl
     const refused = expect(old).rejects.toThrow("Account changed");
     const late = requests[0]!.onload!;
     revision = "verified-a";
-    await connection.accountStatus();
+    await connection.api.identity.account();
     late();
     await refused;
     const next = connection.uploadMediaAsset(file, options);
@@ -2016,13 +2016,13 @@ describe("named secrets", () => {
         return jsonResponse(200, presence);
       },
     });
-    expect(await connection.fetchSecretNames()).toEqual({
+    expect(await connection.api.identity.secretNames()).toEqual({
       names: ["service_key", "work-key"],
       canManageDeployment: false,
     });
-    expect(await connection.fetchSecretPresence("service_key")).toEqual(absent);
+    expect(await connection.api.identity.secret("service_key")).toEqual(absent);
     expect(
-      await connection.saveSecret("service_key", "synthetic credential"),
+      await connection.api.identity.writeSecret("service_key", "synthetic credential"),
     ).toEqual(own);
     expect(mutations).toEqual([
       {
@@ -2030,13 +2030,13 @@ describe("named secrets", () => {
         body: { value: "synthetic credential", scope: "account" },
       },
     ]);
-    expect(await connection.removeSecret("service_key")).toEqual(deployment);
+    expect(await connection.api.identity.deleteSecret("service_key")).toEqual(deployment);
     presence = absent;
-    expect(await connection.fetchSecretPresence("service_key")).toEqual(absent);
+    expect(await connection.api.identity.secret("service_key")).toEqual(absent);
     expect(mutations).toHaveLength(2);
     presence = { ...absent, canManageDeployment: true };
     expect(
-      (await connection.fetchSecretPresence("service_key")).canManageDeployment,
+      (await connection.api.identity.secret("service_key")).canManageDeployment,
     ).toBe(true);
     // A host that has not added the permission field must never expose deployment writes.
     presence = {
@@ -2046,10 +2046,10 @@ describe("named secrets", () => {
       fallback: false,
     };
     expect(
-      (await connection.fetchSecretPresence("service_key")).canManageDeployment,
+      (await connection.api.identity.secret("service_key")).canManageDeployment,
     ).toBe(false);
     presence = { ...absent, canManageDeployment: "true" };
-    await expect(connection.fetchSecretPresence("service_key")).rejects.toEqual(
+    await expect(connection.api.identity.secret("service_key")).rejects.toEqual(
       new Error("Cannot access secret. Try again"),
     );
   });
@@ -2079,17 +2079,17 @@ describe("named secrets", () => {
         return jsonResponse(status, body);
       },
     });
-    await expect(connection.fetchSecretPresence("service_key")).rejects.toEqual(
+    await expect(connection.api.identity.secret("service_key")).rejects.toEqual(
       new Error("Cannot access secret. Try again"),
     );
     status = 403;
     body = { error: secret };
-    await expect(connection.saveSecret("service_key", secret)).rejects.toEqual(
+    await expect(connection.api.identity.writeSecret("service_key", secret)).rejects.toEqual(
       new Error("Cannot access secret. Try again"),
     );
     expect(writes).toBe(1);
     networkFailure = true;
-    await expect(connection.saveSecret("service_key", secret)).rejects.toEqual(
+    await expect(connection.api.identity.writeSecret("service_key", secret)).rejects.toEqual(
       new Error("Cannot access secret. Try again"),
     );
     expect(writes).toBe(2);
@@ -2101,7 +2101,7 @@ describe("named secrets", () => {
       source: "account",
       fallback: false,
     };
-    await expect(connection.fetchSecretPresence("service_key")).rejects.toEqual(
+    await expect(connection.api.identity.secret("service_key")).rejects.toEqual(
       new Error("Cannot access secret. Try again"),
     );
     body = {
@@ -2110,14 +2110,14 @@ describe("named secrets", () => {
       source: "deployment",
       fallback: true,
     };
-    await expect(connection.fetchSecretPresence("service_key")).rejects.toEqual(
+    await expect(connection.api.identity.secret("service_key")).rejects.toEqual(
       new Error("Cannot access secret. Try again"),
     );
-    await expect(connection.fetchSecretPresence("../secrets")).rejects.toThrow(
+    await expect(connection.api.identity.secret("../secrets")).rejects.toThrow(
       "Choose a secret name",
     );
     await expect(
-      connection.fetchSecretPresence("service_key\n"),
+      connection.api.identity.secret("service_key\n"),
     ).rejects.toThrow("Choose a secret name");
     body = {
       name: "service_key",
@@ -2127,7 +2127,7 @@ describe("named secrets", () => {
     };
     cancel = new AbortController();
     await expect(
-      connection.fetchSecretPresence("service_key", cancel.signal),
+      connection.api.identity.secret("service_key", cancel.signal),
     ).rejects.toEqual(new Error("Cannot access secret. Try again"));
   });
 });
@@ -3490,11 +3490,11 @@ describe("principal permissions transport", () => {
       baseUrl: "",
       clientId: "test",
       webSocketFactory: () => ({}) as WebSocketLike,
-      fetchFn: async () => jsonResponse(403, { error: "forbidden" }),
+      fetchFn: async () => jsonResponse(403, { error: "forbidden", message: "Operator required" }),
     });
-    await expect(connection.fetchPrincipals()).rejects.toMatchObject({
+    await expect(connection.api.identity.principals()).rejects.toMatchObject({
       status: 403,
-      message: "principals request failed: 403",
+      serverMessage: "Operator required",
     });
   });
 
@@ -3504,14 +3504,14 @@ describe("principal permissions transport", () => {
       baseUrl: "",
       clientId: "test",
       webSocketFactory: () => ({}) as WebSocketLike,
-      fetchFn: async () => jsonResponse(404, { error: "unknown-principal" }),
+      fetchFn: async () => jsonResponse(404, { error: "unknown-principal", message: "Unknown principal" }),
     });
     await expect(
-      connection.updatePrincipalPermissions("missing", { edit: true }),
+      connection.api.identity.permissions("missing", { edit: true }),
     ).rejects.toMatchObject({
       status: 404,
-      serverError: "unknown-principal",
-      message: "unknown-principal",
+      code: "unknown-principal",
+      serverMessage: "Unknown principal",
     });
   });
 });
@@ -7631,13 +7631,13 @@ describe("workflow library wire", () => {
       });
       try {
         conn.connect();
-        await conn.accountStatus();
+        await conn.api.identity.account();
         const pending = conn.fetchSchemas();
         await entered;
         if (cancel === "disconnect") conn.disconnect();
         else {
           revision = "verified-account";
-          await conn.accountStatus();
+          await conn.api.identity.account();
         }
         release(
           jsonResponse(200, { capability: "stale-capability", expiresIn: 300 }),
@@ -8489,7 +8489,7 @@ describe("workflow library wire", () => {
       });
     });
     const controller = new AbortController();
-    expect(await conn.accountProjects(controller.signal)).toEqual({
+    expect(await conn.api.identity.accountProjects(controller.signal)).toEqual({
       issuer,
       projects: [
         { id: accountId, displayName: "Film cloud" },
@@ -8501,7 +8501,7 @@ describe("workflow library wire", () => {
       init: { method: "GET", cache: "no-store", signal: controller.signal },
     });
     expect(
-      await conn.setProjectAccountLink(
+      await conn.api.identity.linkAccountProject(
         "p-film",
         accountId,
         7,
@@ -8516,7 +8516,7 @@ describe("workflow library wire", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ revision: 7, accountProject: accountId }),
     });
-    expect(await conn.setProjectAccountLink("p-film", null, 8)).toEqual({
+    expect(await conn.api.identity.linkAccountProject("p-film", null, 8)).toEqual({
       ...project,
       accountProject: null,
     });
@@ -8533,7 +8533,7 @@ describe("workflow library wire", () => {
         jsonResponse(status, { error }),
       );
       await expect(
-        refused.setProjectAccountLink("p-film", accountId, 7),
+        refused.api.identity.linkAccountProject("p-film", accountId, 7),
       ).rejects.toMatchObject({ status });
       expect(attempts).toHaveLength(1);
     }
@@ -8543,7 +8543,7 @@ describe("workflow library wire", () => {
       }),
     );
     await expect(
-      wrongProject.setProjectAccountLink("p-film", null, 8),
+      wrongProject.api.identity.linkAccountProject("p-film", null, 8),
     ).rejects.toThrow("another project");
     for (const accountProject of [
       undefined,
@@ -8554,13 +8554,13 @@ describe("workflow library wire", () => {
         jsonResponse(200, { project: { ...project, accountProject } }),
       );
       await expect(
-        wrongLink.setProjectAccountLink("p-film", accountId, 7),
+        wrongLink.api.identity.linkAccountProject("p-film", accountId, 7),
       ).rejects.toThrow("another account link");
     }
     const { conn: empty } = submitHarness(() =>
       jsonResponse(200, { issuer, projects: [] }),
     );
-    expect(await empty.accountProjects()).toEqual({ issuer, projects: [] });
+    expect(await empty.api.identity.accountProjects()).toEqual({ issuer, projects: [] });
   });
 
   it.each([
@@ -8581,7 +8581,7 @@ describe("workflow library wire", () => {
     "refuses malformed account choices rather than offering an invalid link",
     async (body) => {
       const { conn } = submitHarness(() => jsonResponse(200, body));
-      await expect(conn.accountProjects()).rejects.toThrow(
+      await expect(conn.api.identity.accountProjects()).rejects.toThrow(
         "Malformed account project choices",
       );
     },

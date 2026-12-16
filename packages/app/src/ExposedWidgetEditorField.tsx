@@ -133,8 +133,8 @@ export function ExposedWidgetEditorField(props: {
       name === ""
     )
       return;
-    void backend.connection
-      .fetchSecretPresence(name, request.signal)
+    void backend.connection.api.identity
+      .secret(name, request.signal)
       .then((presence) => {
         if (
           !request.signal.aborted &&
@@ -671,24 +671,24 @@ function ExposedSecretEditor(props: {
       contextKey={`${props.owner.tab.id}:${backend.id}:${generation}`}
       onRead={async (chosen) => {
         requireCurrent();
-        return backend.connection.fetchSecretPresence(chosen);
+        return backend.connection.api.identity.secret(chosen);
       }}
       onUse={async (chosen) => {
         requireCurrent();
-        if (!(await backend.connection.fetchSecretPresence(chosen)).set)
+        if (!(await backend.connection.api.identity.secret(chosen)).set)
           throw new Error("Secret is not set");
         await chooseName(chosen);
       }}
       onSave={async (value, scope, chosen) => {
         requireCurrent();
-        await backend.connection.saveSecret(chosen, value, scope);
+        await backend.connection.api.identity.writeSecret(chosen, value, scope);
         await chooseName(chosen);
         if (chosen === name && current())
           props.app.store.resolveSecretErrors(backend.id, chosen);
       }}
       onRemove={async (chosen) => {
         requireCurrent();
-        await backend.connection.removeSecret(chosen);
+        await backend.connection.api.identity.deleteSecret(chosen);
       }}
       onCancel={props.close}
       onSaved={props.onSaved}

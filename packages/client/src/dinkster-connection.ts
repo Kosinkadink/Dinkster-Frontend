@@ -25,10 +25,7 @@
 
 import {
   credentialFetch,
-  mintDelegation,
   type CollabCredentials,
-  type Delegation,
-  type MintDelegation,
 } from "./credentials.js";
 import { requestWithDeadline } from "./request-deadline.js";
 import { engineApi, type EngineApi } from "./routes/index.js";
@@ -166,7 +163,6 @@ import {
   SchemaVersionMismatchError,
   PackSnapshotError,
   RuntimeSettingsError,
-  PrincipalsError,
   ExecutionRequestError,
   runJournalIdentity,
   PackInstallError,
@@ -190,7 +186,6 @@ import {
   decodeJobArtifacts,
   responseDiagnostic,
   responsePayload,
-  decodeMachine,
   decodeWorkers,
   decodeExecutionSubmitter,
   RUN_JOURNAL_PAGE_LIMIT,
@@ -205,7 +200,6 @@ import {
   decodeRemovalFolder,
   decodeAssetCatalogEntry,
   decodeLibraryProject,
-  decodeAccountStatus,
   imageDocumentDependencies,
   adoptedImageDocument,
   renderedImageDocument,
@@ -314,7 +308,6 @@ export {
   SchemaVersionMismatchError,
   PackSnapshotError,
   RuntimeSettingsError,
-  PrincipalsError,
   ExecutionRequestError,
   runJournalIdentity,
   PackInstallError,
@@ -551,7 +544,6 @@ export class DinksterConnection {
   readonly secretRevision: ReadonlySignal<number> = this.secretChanges;
   private principalRevision: string | undefined;
   private principalRequests = new AbortController();
-  private accountRequestGeneration = 0;
   private readonly mountErrors = createSignal<string | undefined>(undefined);
   readonly mountError: ReadonlySignal<string | undefined> = this.mountErrors;
   private readonly folderReads = new Map<
@@ -604,6 +596,8 @@ export class DinksterConnection {
     this.api = engineApi(
       { baseUrl: this.baseUrl, fetchFn: this.fetchFn },
       () => this.principalRequests.signal,
+      (status) => this.acceptAccountStatus(status),
+      () => this.secretChanges.update((revision) => revision + 1),
     );
     this.localUpload = new LocalUploadCapabilityController(
       this.baseUrl,
@@ -635,17 +629,10 @@ export class DinksterConnection {
           if (preflight.status === 401 || preflight.status === 403) {
             throw await this.failExecutionRequest(preflight, "events");
           }
-          const response = await this.fetchFn(
-            `${this.baseUrl}/api/auth/ws-ticket`,
-            { method: "POST" },
-          );
-          if (response.status === 401 || response.status === 403) {
-            throw await this.failExecutionRequest(response, "ws-ticket");
-          }
-          if (!response.ok) throw await requestFailure(response);
-          const body = (await response.json()) as { ticket?: unknown };
-          if (typeof body.ticket !== "string")
-            throw new Error("WebSocket authentication returned no ticket");
+          const body = await this.api.identity.wsTicket(async (response) => {
+            if (response.status === 401 || response.status === 403)
+              throw await this.failExecutionRequest(response, "ws-ticket");
+          });
           return `${wsUrl}${wsUrl.includes("?") ? "&" : "?"}ticket=${encodeURIComponent(body.ticket)}`;
         },
       }),
@@ -1201,76 +1188,6 @@ export class DinksterConnection {
     return workers;
   }
 
-  /** The machines this engine can run on, this engine first, with this account's trust in each. */
-  async fetchMachines(): Promise<readonly MachineInfo[]> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/machines`, {
-      cache: "no-store",
-    });
-    if (!res.ok) throw await requestFailure(res, "error");
-    const raw: unknown = await res.json();
-    const machines =
-      record(raw) && Array.isArray(raw["machines"])
-        ? raw["machines"].map(decodeMachine)
-        : undefined;
-    if (
-      machines === undefined ||
-      machines.some((machine) => machine === undefined)
-    ) {
-      throw new Error("GET /api/machines: malformed response");
-    }
-    return machines as MachineInfo[];
-  }
-
-  /**
-   * Trust or stop trusting a machine for this account's secrets. `machineId`
-   * is the identity the person was shown; the engine answers 409 when the
-   * machine under that name has changed since.
-   */
-  async setMachineTrust(
-    name: string,
-    machineId: string,
-    trusted: boolean,
-  ): Promise<MachineInfo> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/machines/${encodeURIComponent(name)}/trust`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ machineId, trusted }),
-      },
-    );
-    if (!res.ok) throw await requestFailure(res, "error");
-    const machine = decodeMachine(await res.json());
-    if (machine === undefined)
-      throw new Error("PUT /api/machines trust: malformed response");
-    return machine;
-  }
-
-  /**
-   * Stop trusting a machine signed in to this person's own account: the engine
-   * revokes that machine's sign-in at the account service. Answers the
-   * machine as it is afterwards; 409 when the machine changed or is no longer
-   * signed in to the account.
-   */
-  async stopMachineTrust(
-    name: string,
-    machineId: string,
-  ): Promise<MachineInfo> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/machines/${encodeURIComponent(name)}/stop-trust`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ machineId }),
-      },
-    );
-    if (!res.ok) throw await requestFailure(res, "error");
-    const machine = decodeMachine(await res.json());
-    if (machine === undefined)
-      throw new Error("POST /api/machines stop-trust: malformed response");
-    return machine;
-  }
-
   /** A connected transition starts a new server lifetime; old extension authority is invalid immediately. */
   invalidateExtensionSnapshotPair(): void {
     // A fetch issued under the previous server lifetime may still resolve.
@@ -1385,136 +1302,6 @@ export class DinksterConnection {
     }
   }
 
-  async fetchSecretNames(): Promise<{
-    names: readonly string[];
-    canManageDeployment: boolean;
-  }> {
-    try {
-      const response = await this.fetchFn(`${this.baseUrl}/api/secrets`, {
-        cache: "no-store",
-        redirect: "error",
-      });
-      if (!response.ok) throw new Error();
-      const raw: unknown = await response.json();
-      if (
-        !record(raw) ||
-        !requiredAndOptionalKeys(raw, ["names", "canManageDeployment"], []) ||
-        typeof raw["canManageDeployment"] !== "boolean" ||
-        !Array.isArray(raw["names"]) ||
-        !raw["names"].every(
-          (name: unknown) =>
-            typeof name === "string" &&
-            name.length <= 128 &&
-            /^[A-Za-z_]/.test(name) &&
-            !/[^A-Za-z0-9_.-]/.test(name),
-        )
-      )
-        throw new Error();
-      return {
-        names: raw["names"] as string[],
-        canManageDeployment: raw["canManageDeployment"],
-      };
-    } catch {
-      throw new Error("Cannot access secret. Try again");
-    }
-  }
-
-  /** Presence is never cached: it belongs to the current host and signed-in account. */
-  async fetchSecretPresence(
-    name: string,
-    signal?: AbortSignal,
-  ): Promise<SecretPresence> {
-    return this.requestSecret(name, "", {
-      method: "GET",
-      ...(signal === undefined ? {} : { signal }),
-    });
-  }
-
-  async saveSecret(
-    name: string,
-    value: string,
-    scope: SecretScope = "account",
-  ): Promise<SecretPresence> {
-    const presence = await this.requestSecret(name, "", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ value, scope }),
-    });
-    this.secretChanges.update((revision) => revision + 1);
-    return presence;
-  }
-
-  async removeSecret(
-    name: string,
-    scope: SecretScope = "account",
-  ): Promise<SecretPresence> {
-    const presence = await this.requestSecret(
-      name,
-      `?scope=${encodeURIComponent(scope)}`,
-      { method: "DELETE" },
-    );
-    this.secretChanges.update((revision) => revision + 1);
-    return presence;
-  }
-
-  private async requestSecret(
-    name: string,
-    query: string,
-    init: RequestInit,
-  ): Promise<SecretPresence> {
-    if (
-      name.length > 128 ||
-      !/^[A-Za-z_]/.test(name) ||
-      /[^A-Za-z0-9_.-]/.test(name)
-    ) {
-      throw new Error("Choose a secret name");
-    }
-    try {
-      init.signal?.throwIfAborted();
-      const response = await this.fetchFn(
-        `${this.baseUrl}/api/secrets/${encodeURIComponent(name)}${query}`,
-        {
-          ...init,
-          cache: "no-store",
-          redirect: "error",
-        },
-      );
-      if (!response.ok) throw new Error();
-      const raw: unknown = await response.json();
-      init.signal?.throwIfAborted();
-      if (
-        !record(raw) ||
-        !requiredAndOptionalKeys(
-          raw,
-          ["name", "set", "source", "fallback"],
-          ["canManageDeployment"],
-        ) ||
-        (raw["canManageDeployment"] !== undefined &&
-          typeof raw["canManageDeployment"] !== "boolean") ||
-        raw["name"] !== name ||
-        typeof raw["set"] !== "boolean" ||
-        typeof raw["fallback"] !== "boolean" ||
-        (raw["source"] !== null &&
-          raw["source"] !== "account" &&
-          raw["source"] !== "deployment") ||
-        raw["set"] !== (raw["source"] !== null) ||
-        (raw["fallback"] && raw["source"] !== "account")
-      ) {
-        throw new Error();
-      }
-      return {
-        name,
-        set: raw["set"],
-        source: raw["source"],
-        fallback: raw["fallback"],
-        canManageDeployment: raw["canManageDeployment"] === true,
-      };
-    } catch {
-      // Neither backend error bodies nor transport exceptions may reflect a submitted value.
-      throw new Error("Cannot access secret. Try again");
-    }
-  }
-
   async fetchPackSettings(packId: string): Promise<PackSettings> {
     const res = await this.fetchFn(
       `${this.baseUrl}/api/packs/${encodeURIComponent(packId)}/settings`,
@@ -1543,64 +1330,6 @@ export class DinksterConnection {
     if (decoded === undefined)
       throw new Error("pack settings response is malformed");
     return decoded;
-  }
-
-  async fetchPrincipals(): Promise<readonly PrincipalSummary[]> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/principals`);
-    if (!res.ok) throw new PrincipalsError(res.status);
-    const value: unknown = await res.json();
-    return Array.isArray(value)
-      ? value
-          .map(decodePrincipalSummary)
-          .filter(
-            (principal): principal is PrincipalSummary =>
-              principal !== undefined,
-          )
-      : [];
-  }
-
-  mintDelegation(options: MintDelegation): ReturnType<typeof mintDelegation> {
-    return mintDelegation(this.baseUrl, options, this.fetchFn);
-  }
-
-  async fetchDelegations(): Promise<readonly Delegation[]> {
-    const response = await this.fetchFn(`${this.baseUrl}/api/auth/delegations`);
-    if (!response.ok) throw new PrincipalsError(response.status);
-    return response.json();
-  }
-
-  async revokeDelegation(id: string): Promise<void> {
-    const response = await this.fetchFn(
-      `${this.baseUrl}/api/auth/delegations/${encodeURIComponent(id)}`,
-      { method: "DELETE" },
-    );
-    if (!response.ok) throw new PrincipalsError(response.status);
-  }
-
-  async updatePrincipalPermissions(
-    principalId: string,
-    changes: Readonly<Record<string, boolean>>,
-  ): Promise<Readonly<Record<string, boolean>>> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/principals/${encodeURIComponent(principalId)}/permissions`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(changes),
-      },
-    );
-    if (!res.ok) {
-      const value: unknown = await res.json().catch(() => undefined);
-      const serverError =
-        typeof value === "object" &&
-        value !== null &&
-        !Array.isArray(value) &&
-        typeof (value as Record<string, unknown>)["error"] === "string"
-          ? (value as Record<string, string>)["error"]
-          : undefined;
-      throw new PrincipalsError(res.status, serverError);
-    }
-    return decodePermissionCategories(await res.json());
   }
 
   // -- Job submission -----------------------------------------------------------
@@ -4743,13 +4472,7 @@ export class DinksterConnection {
     };
   }
 
-  private acceptAccountStatus(
-    payload: unknown,
-    generation: number,
-  ): AccountStatus {
-    if (generation !== this.accountRequestGeneration)
-      throw new DOMException("Account request superseded", "AbortError");
-    const status = decodeAccountStatus(payload);
+  private acceptAccountStatus(status: AccountStatus): void {
     // The first status identifies the current account; it does not change it.
     if (this.principalRevision === undefined)
       this.principalRevision = status.principalRevision;
@@ -4781,150 +4504,6 @@ export class DinksterConnection {
       this.socket.disconnect();
       if (reconnect) this.socket.connect();
     }
-    return status;
-  }
-
-  async accountStatus(signal?: AbortSignal): Promise<AccountStatus> {
-    const generation = ++this.accountRequestGeneration;
-    return this.acceptAccountStatus(
-      await this.accountRequest("GET", "/api/account", signal),
-      generation,
-    );
-  }
-
-  /** Starts native sign-in; the browser on the engine's machine opens `authorizationUrl`. */
-  async startAccountSignIn(
-    signal?: AbortSignal,
-  ): Promise<AccountStatus & { readonly authorizationUrl: string }> {
-    const generation = ++this.accountRequestGeneration;
-    const payload = (await this.accountRequest(
-      "POST",
-      "/api/account/sign-in",
-      signal,
-    )) as Record<string, unknown> | null;
-    const url = payload?.["authorizationUrl"];
-    if (typeof url !== "string" || !/^https?:\/\//.test(url))
-      throw new Error("Malformed account sign-in");
-    return {
-      ...this.acceptAccountStatus(payload, generation),
-      authorizationUrl: url,
-    };
-  }
-
-  async cancelAccountSignIn(signal?: AbortSignal): Promise<AccountStatus> {
-    const generation = ++this.accountRequestGeneration;
-    return this.acceptAccountStatus(
-      await this.accountRequest("DELETE", "/api/account/sign-in", signal),
-      generation,
-    );
-  }
-
-  /**
-   * The single-use code a machine sign-in's browser page may ask for. Read
-   * only when the person says the page asks for it; status never carries it.
-   */
-  async accountSignInCode(signal?: AbortSignal): Promise<string> {
-    const payload = (await this.accountRequest(
-      "POST",
-      "/api/account/sign-in/code",
-      signal,
-    )) as Record<string, unknown> | null;
-    const code = payload?.["code"];
-    if (typeof code !== "string" || !/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(code))
-      throw new Error("Malformed account sign-in code");
-    return code;
-  }
-
-  async signOutAccount(signal?: AbortSignal): Promise<AccountStatus> {
-    const generation = ++this.accountRequestGeneration;
-    return this.acceptAccountStatus(
-      await this.accountRequest("POST", "/api/account/sign-out", signal),
-      generation,
-    );
-  }
-
-  async accountProjects(signal?: AbortSignal): Promise<AccountProjectChoices> {
-    const raw = await this.accountRequest(
-      "GET",
-      "/api/account/projects",
-      signal,
-    );
-    const invalid = () => new Error("Malformed account project choices");
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw))
-      throw invalid();
-    const row = raw as Record<string, unknown>;
-    if (
-      typeof row["issuer"] !== "string" ||
-      !/^https?:\/\/[^\s]+$/.test(row["issuer"]) ||
-      !Array.isArray(row["projects"])
-    )
-      throw invalid();
-    const projects = row["projects"].map((raw: unknown) => {
-      if (typeof raw !== "object" || raw === null || Array.isArray(raw))
-        throw invalid();
-      const project = raw as Record<string, unknown>;
-      if (
-        typeof project["id"] !== "string" ||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
-          project["id"],
-        ) ||
-        !(
-          project["displayName"] === null ||
-          (typeof project["displayName"] === "string" &&
-            project["displayName"].trim().length > 0)
-        )
-      )
-        throw invalid();
-      return { id: project["id"], displayName: project["displayName"] };
-    });
-    return { issuer: row["issuer"], projects };
-  }
-
-  async setProjectAccountLink(
-    id: string,
-    accountProject: string | null,
-    revision: number,
-    signal?: AbortSignal,
-  ): Promise<LibraryProject> {
-    const payload = (await this.accountRequest(
-      "PUT",
-      `/api/account/projects/${encodeURIComponent(id)}`,
-      signal,
-      { revision, accountProject },
-    )) as { project?: unknown } | null;
-    const project = decodeLibraryProject(payload?.project);
-    if (project.id !== id) throw new Error("Library returned another project");
-    if (project.deleted) throw new Error("Project is unavailable");
-    if (
-      project.accountProject === undefined ||
-      (accountProject === null
-        ? project.accountProject !== null
-        : project.accountProject?.id !== accountProject)
-    ) {
-      throw new Error("Library returned another account link");
-    }
-    return project;
-  }
-
-  private async accountRequest(
-    method: "GET" | "POST" | "DELETE" | "PUT",
-    path: string,
-    signal?: AbortSignal,
-    body: Readonly<Record<string, unknown>> = {},
-  ): Promise<unknown> {
-    const res = await this.fetchFn(`${this.baseUrl}${path}`, {
-      method,
-      cache: "no-store",
-      ...(method === "POST" || method === "PUT"
-        ? {
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          }
-        : {}),
-      ...(signal === undefined ? {} : { signal }),
-    });
-    if (!res.ok) throw await requestFailure(res);
-    return (await res.json().catch(() => undefined)) as unknown;
   }
 
   renameProject(

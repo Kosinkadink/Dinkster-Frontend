@@ -8,7 +8,7 @@ import { pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 import { dataRead, dataChanged } from './data-invalidation.js'
 
-type AccountProjectConnection = Pick<DinksterConnection, 'getProject' | 'accountStatus' | 'accountProjects' | 'setProjectAccountLink' | 'principalGeneration'>
+type AccountProjectConnection = Pick<DinksterConnection, 'getProject' | 'principalGeneration'> & { readonly api: { readonly identity: Pick<DinksterConnection['api']['identity'], 'account' | 'accountProjects' | 'linkAccountProject'> } }
 
 export function ProjectAccountLink(props: {
   readonly connection: AccountProjectConnection
@@ -27,9 +27,9 @@ export function ProjectAccountLink(props: {
     onCleanup(() => controller.abort())
     const read = dataRead(connection, 'project', ['account-link', ...params], async () => {
       try {
-        const [project, status] = await Promise.all([connection.getProject(id, controller.signal), connection.accountStatus(controller.signal)])
+        const [project, status] = await Promise.all([connection.getProject(id, controller.signal), connection.api.identity.account(controller.signal)])
         const choices = status.available && status.signedIn && status.signIn !== 'pending'
-          ? await connection.accountProjects(controller.signal) : undefined
+          ? await connection.api.identity.accountProjects(controller.signal) : undefined
         const refreshed = choices && project.accountProject
           ? await connection.getProject(id, controller.signal) : project
         controller.signal.throwIfAborted()
@@ -86,7 +86,7 @@ export function ProjectAccountLink(props: {
         setProject(current)
         throw new Error('Project changed')
       }
-      const saved = await connection.setProjectAccountLink(record.id, accountProject, record.revision, controller.signal)
+      const saved = await connection.api.identity.linkAccountProject(record.id, accountProject, record.revision, controller.signal)
       dataChanged(connection, 'projects', 'project')
       if (!controller.signal.aborted) props.onSaved(saved)
     } catch {

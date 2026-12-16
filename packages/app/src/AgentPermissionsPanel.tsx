@@ -7,9 +7,8 @@ import { ProductField, ProductNotice } from './ProductForm.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
-import { engineRead } from './engine-reads.js'
 
-type PermissionsConnection = Pick<DinksterConnection, 'principalGeneration' | 'fetchPrincipals' | 'updatePrincipalPermissions' | 'mintDelegation' | 'fetchDelegations' | 'revokeDelegation'>
+type PermissionsConnection = Pick<DinksterConnection, 'principalGeneration'> & { readonly api: { readonly identity: Pick<DinksterConnection['api']['identity'], 'principals' | 'permissions' | 'createDelegation' | 'delegations' | 'revokeDelegation'> } }
 
 const KNOWN_CATEGORIES = ['edit', 'execute', 'read', 'assets', 'settings', 'queue'] as const
 const CATEGORY_LABELS: Readonly<Record<string, string>> = {
@@ -46,13 +45,11 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     principal()()
     const connection = props.connection
     const page = createPageLoad<readonly PrincipalSummary[]>()
-    const principalsRead = engineRead(connection, 'fetchPrincipals')
-    const delegationsRead = engineRead(connection, 'fetchDelegations')
     let answerRevision = permissionRevision
     const read = dataRead(connection, 'principals', [principal()()], async () => {
       const revision = permissionRevision
       try {
-        const principals = await principalsRead()
+        const principals = await connection.api.identity.principals()
         answerRevision = revision
         return principals
       } catch (cause) {
@@ -61,7 +58,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     }, { live: false, cacheable: () => answerRevision === permissionRevision && activeWrites === 0 })
     const delegationsPage = createPageLoad<readonly Delegation[]>()
     const readDelegations = dataRead(connection, 'delegations', [principal()()], async () => {
-      try { return await delegationsRead() }
+      try { return await connection.api.identity.delegations() }
       catch (cause) { throw pageLoadFailure(cause, message('agentPermissions.loadFailed'), message('agentPermissions.accessDenied')) }
     }, { live: false })
     return { connection, page, read, delegationsPage, readDelegations, answerRevision: () => answerRevision }
@@ -118,7 +115,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     setNotice('')
     setToken('')
     try {
-      const result = await owner.connection.mintDelegation({
+      const result = await owner.connection.api.identity.createDelegation({
         scope: scope(), displayName: name(),
         ...(sessionId().trim() ? { sessionId: sessionId().trim() } : {}),
       })
@@ -138,7 +135,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     setBusy(true)
     setToken('')
     try {
-      await owner.connection.revokeDelegation(id)
+      await owner.connection.api.identity.revokeDelegation(id)
       if (current === generation) await owner.delegationsPage.load(owner.readDelegations)
     }
     catch (error) { if (current === generation) setNotice(failureMessage(error, message('request.revokeFailed'))) }
@@ -161,7 +158,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     state.pending = state.pending.then(async () => {
       if (current !== generation) return
       try {
-        const stored = await connection.updatePrincipalPermissions(id, { [category]: value })
+        const stored = await connection.api.identity.permissions(id, { [category]: value })
         if (current !== generation) return
         state.stored = stored
         state.errors.delete(category)

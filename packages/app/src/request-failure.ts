@@ -1,4 +1,4 @@
-import { PackSnapshotError, PrincipalsError, RequestFailure, RuntimeSettingsError, SchemaVersionMismatchError, requestFailureReason } from '@dinkster/client'
+import { PackSnapshotError, RequestFailure, RuntimeSettingsError, SchemaVersionMismatchError, requestFailureReason } from '@dinkster/client'
 import { t } from '@dinkster/core'
 import { PageLoadError } from '@dinkster/ui'
 
@@ -25,7 +25,7 @@ export function schemaLoadFailure(error: unknown): { readonly reason: SchemaFail
 }
 
 export function pageLoadFailure(error: unknown, sentence: string, accessDeniedSentence = t('request.reason.access')): PageLoadError {
-  const accessDenied = (error instanceof RequestFailure || error instanceof PrincipalsError || error instanceof RuntimeSettingsError) && (error.status === 401 || error.status === 403)
+  const accessDenied = (error instanceof RequestFailure || error instanceof RuntimeSettingsError) && (error.status === 401 || error.status === 403)
   return new PageLoadError(accessDenied ? accessDeniedSentence : sentence, !accessDenied)
 }
 

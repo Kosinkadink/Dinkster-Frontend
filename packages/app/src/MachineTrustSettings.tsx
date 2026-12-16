@@ -13,7 +13,7 @@ import { useSignal } from './solid-adapter.js'
  * always trusted, and a machine without a verified identity never is.
  */
 export function MachineTrustSettings(props: {
-  readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust' | 'principalGeneration'>
+  readonly connection: Pick<DinksterConnection, 'principalGeneration'> & { readonly api: { readonly identity: Pick<DinksterConnection['api']['identity'], 'machines' | 'trustMachine' | 'stopMachineTrust'> } }
   readonly accountMachinesUrl?: string | undefined
   /** The machine whose trust control takes the keyboard once the list arrives. */
   readonly focusMachine?: string | undefined
@@ -28,7 +28,7 @@ export function MachineTrustSettings(props: {
   const read = createMemo(() => {
     const connection = props.connection
     return dataRead(connection, 'machine-trust', [principal()()], async () => {
-      try { return await connection.fetchMachines() }
+      try { return await connection.api.identity.machines() }
       catch (cause) { throw pageLoadFailure(cause, message('machineSettings.loadFailed')) }
     }, { live: false })
   })
@@ -61,7 +61,7 @@ export function MachineTrustSettings(props: {
     setError(undefined)
     dataChanged(props.connection, 'machine-trust')
     try {
-      const next = await props.connection.setMachineTrust(machine.name, machine.machineId, trusted)
+      const next = await props.connection.api.identity.trustMachine(machine.name, machine.machineId, trusted)
       if (owner !== generation) return
       await acceptMachine(next)
       if (owner !== generation) return
@@ -83,7 +83,7 @@ export function MachineTrustSettings(props: {
     setError(undefined)
     dataChanged(props.connection, 'machine-trust')
     try {
-      const next = await props.connection.stopMachineTrust(machine.name, machine.machineId)
+      const next = await props.connection.api.identity.stopMachineTrust(machine.name, machine.machineId)
       if (owner !== generation) return
       await acceptMachine(next)
       if (owner !== generation) return

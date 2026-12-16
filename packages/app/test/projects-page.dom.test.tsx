@@ -3106,7 +3106,8 @@ it("offers the selected project window and account actions and omits unavailable
   const connection = {
     principalGeneration: createCoreSignal(0),
     getProject,
-    accountStatus: async () => ({
+    api: { identity: {
+    account: async () => ({
       available: true,
       signedIn: false,
       canStartSignIn: true,
@@ -3118,7 +3119,8 @@ it("offers the selected project window and account actions and omits unavailable
       issuer: "https://identity.test",
       projects: [],
     }),
-    setProjectAccountLink: vi.fn(),
+    linkAccountProject: vi.fn(),
+    } },
   };
   const [available, setAvailable] = createSignal(true);
   const openWindow = vi.fn();

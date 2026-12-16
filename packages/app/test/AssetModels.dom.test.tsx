@@ -261,7 +261,7 @@ describe('Models in the Assets panel', () => {
     const backend = app.backends.get()[0]!
     if (backend.protocol !== 'dinkster') throw new Error('Expected native backend')
     const connection = backend.connection
-    await connection.accountStatus()
+    await connection.api.identity.account()
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => <AssetModels connection={connection} kinds={<></>} downloadJobs={app.modelDownloadJobsFor(backend)} />, root)
@@ -276,7 +276,7 @@ describe('Models in the Assets panel', () => {
       const latePrevious = previousController.refresh()
       await vi.waitFor(() => expect(finishPrevious).toBeDefined())
       principal = 'current'
-      await connection.accountStatus()
+      await connection.api.identity.account()
       await vi.waitFor(() => expect(root.textContent).toContain('current.safetensors'))
       expect(root.textContent).not.toContain('previous')
       expect(currentReads).toBeGreaterThan(0)
