@@ -786,8 +786,8 @@ describe('addBackend / removeBackend', () => {
       })
       // A pack without a translation gives its own note; another pack's catalog does not translate it.
       expect(said('Lost')).toBe('Lost was removed. Use Found.')
-      // A name no enabled pack declares keeps the app's own sentence.
-      expect(said('PerpNeg')).toBe(t('problemBox.removedPerpNeg'))
+      // A name no enabled pack declares is only unavailable; the app names no node types itself.
+      expect(said('PerpNeg')).toBe(t('problemBox.nodeUnavailable'))
     } finally {
       setLocale('en')
     }

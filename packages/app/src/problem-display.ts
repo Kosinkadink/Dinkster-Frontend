@@ -1204,22 +1204,6 @@ export function compilerProblemMessage(
     // An enabled pack that removed the type says what to use instead.
     const note = typeof nodeType === 'string' ? removedNote?.(nodeType) : undefined
     if (note !== undefined) return [note]
-    const removed: Readonly<Record<string, string>> = {
-      CheckpointLoader: 'problemBox.removedCheckpointConfig',
-      'dinkster.models.checkpoint_loader': 'problemBox.removedCheckpointConfig',
-      DiffusersLoader: 'problemBox.removedDiffusers',
-      'dinkster.models.diffusers_loader': 'problemBox.removedDiffusers',
-      Preview3D: 'problemBox.removedPreview3d',
-      'dinkster.3d.preview3_d': 'problemBox.removedPreview3d',
-      PerpNeg: 'problemBox.removedPerpNeg',
-      'dinkster.sampling.perp_neg': 'problemBox.removedPerpNeg',
-      ControlNetApply: 'problemBox.removedControlNet',
-      'dinkster.conditioning.control_net_apply': 'problemBox.removedControlNet',
-      wanBlockSwap: 'problemBox.removedBlockSwap',
-      'dinkster.wan.wan_block_swap': 'problemBox.removedBlockSwap',
-    }
-    const key = typeof nodeType === 'string' ? removed[nodeType] : undefined
-    if (key !== undefined) return tNames(key)
   }
   if (diagnostic.severity === 'warning') {
     const workflowSentences: Readonly<Record<string, string>> = {
