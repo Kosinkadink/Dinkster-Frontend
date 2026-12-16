@@ -28,6 +28,7 @@ export {
 } from './request-failure.js'
 export * from './reconnecting-socket.js'
 export { routeFailure } from './http-endpoint.js'
+export { PERSON_ONLY_ROUTES } from './http-routes.generated.js'
 export * from './routes/index.js'
 export type { ResultAssetOffer } from './result-asset-offer.js'
 export * from './scoped-client.js'
