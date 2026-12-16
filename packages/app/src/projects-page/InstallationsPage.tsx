@@ -27,7 +27,7 @@ import {
   useProductStrings,
 } from '@dinkster/ui'
 import { activeLocale, formatByteSize } from '@dinkster/core'
-import { controlSupervisorEngine, requestSupervisorJson, sendSupervisorMutation } from '@dinkster/client'
+import { controlSupervisorEngine, requestSupervisorJson, supervisorApi } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
 import { dataRead, dataChanged } from '../data-invalidation.js'
 import { useSignal } from '../solid-adapter.js'
@@ -67,9 +67,8 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
   const read = createMemo(() => dataRead('', 'installation-usage', [props.root], async () => {
     const root = props.root
     try {
-      return await requestSupervisorJson<{ readonly projects: number | null }>(
-        `installations/usage?${new URLSearchParams({ root })}`,
-        undefined,
+      return await supervisorApi('').installations.usage<{ readonly projects: number | null }>(
+        root,
         { logDetail: true },
       )
     } catch (failure) {
@@ -107,9 +106,7 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   const page = createPageLoad<InstallationHistory>()
   const read = createMemo(() => dataRead('', 'installation-history', [props.root], async () => {
     try {
-      return await requestSupervisorJson<InstallationHistory>(
-        `installations/history?${new URLSearchParams({ root: props.root })}`,
-      )
+      return await supervisorApi('').installations.history<InstallationHistory>(props.root)
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.history.readFailed'))
     }
@@ -156,15 +153,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   const openFolder = async () => {
     setOpeningFolder(true)
     try {
-      await sendSupervisorMutation(
-        'installations/folder',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ root: props.root }),
-        },
-        { logDetail: true },
-      )
+      await supervisorApi('').installations.openFolder(props.root, { logDetail: true })
       setFolderError(undefined)
     } catch {
       setFolderError(message('installations.folderFailed'))
@@ -174,18 +163,15 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   }
   const read = createMemo(() => dataRead('', 'installation-facts', [props.root], async () => {
     try {
-      return await requestSupervisorJson<InstallationFacts>(
-        `installations/facts?${new URLSearchParams({ root: props.root })}`,
-      )
+      return await supervisorApi('').installations.facts<InstallationFacts>(props.root)
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.factsReadFailed'))
     }
   }, { live: false }))
   const readSpace = createMemo(() => dataRead('', 'installation-space', [props.root], async () => {
     try {
-      return await requestSupervisorJson<InstallationSpace>(
-        `installations/space?${new URLSearchParams({ root: props.root })}`,
-        undefined,
+      return await supervisorApi('').installations.space<InstallationSpace>(
+        { root: props.root },
         { logDetail: true },
       )
     } catch (failure) {
@@ -467,9 +453,7 @@ export function InstallationsView(props: {
         onDismiss={() => setRemoving(undefined)} />}</Show>
       <Show when={renaming()} keyed>{(target) => <RenameDialog title={message('installations.rename.title')} name={target.name}
         onDismiss={() => setRenaming(undefined)} onSave={async (name) => {
-          await sendSupervisorMutation('installations/name', {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: target.root, name }),
-          })
+          await supervisorApi('').installations.rename(target.root, name)
           dataChanged(source().readIdentity?.().owner ?? source(), 'installations')
           await refresh()
         }} />}</Show>

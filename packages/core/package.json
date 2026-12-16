@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./tokens": "./src/ui/tokens.ts",
+    "./display-tokens": "./src/ui/display-tokens.ts",
     "./floating-surface": "./src/ui/floating-surface.ts"
   },
   "scripts": {

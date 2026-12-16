@@ -587,14 +587,10 @@ export function CollabPanel(props: {
                             aria-live="polite"
                           >
                             <span aria-hidden="true" />
-                            {status() === "catching-up"
-                              ? "Receiving changes"
-                              : "Shared"}
-                            ,{" "}
                             {message(
-                              remotes()?.size
-                                ? "sharing.peopleHere"
-                                : "sharing.personHere",
+                              status() === "catching-up"
+                                ? remotes()?.size ? "sharing.receivingPeople" : "sharing.receivingPerson"
+                                : remotes()?.size ? "sharing.sharedPeople" : "sharing.sharedPerson",
                               { count: (remotes()?.size ?? 0) + 1 },
                             )}
                           </span>
@@ -852,7 +848,7 @@ export function CollabPanel(props: {
                                     </header>
                                     <span class="collab-proposal-setting">
                                       {definition()?.name ??
-                                        "Unavailable setting"}
+                                        message("sharing.unavailableSetting")}
                                       : {settingValueLabel(proposal.value)}
                                       <Show when={definition() !== undefined}>
                                         {" "}
@@ -1065,7 +1061,7 @@ export function CollabPanel(props: {
                                         )
                                       }
                                     >
-                                      {isPending(key) ? "Joining..." : "Join"}
+                                      {message(isPending(key) ? "sharing.joining" : "sharing.join")}
                                     </ProductButton>
                                   }
                                 />

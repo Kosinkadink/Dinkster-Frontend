@@ -87,12 +87,11 @@ function mountPanel(
     problemReveal: createSignal<Diagnostic | undefined>(undefined),
     runProblems: createSignal(undefined),
     solveDiagnosticsLoading: createSignal(false),
-    workflowDependenciesChanged: createSignal(0),
+    workflowChecks: { workflowDependenciesChanged: createSignal(0), missingWorkflowModels: () => undefined },
     compilePreviews: { comparisonCompilesChanged: createSignal(0) },
     modelDownloadTasks: createSignal(new Map()),
     projectNeeds: { projectNeedsReview: createSignal(undefined) },
     activeTab: () => tab,
-    missingWorkflowModels: () => undefined,
     registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
   } as unknown as AppState
   const root = document.createElement('div')
@@ -304,7 +303,7 @@ describe('ProblemsPanel browser interactions', () => {
     } } } }, 'Image starter')
     const tab = app.activeTab()!
     app.setTabTarget(tab.id, backend.id)
-    await vi.waitFor(() => expect(app.missingWorkflowModels(tab)?.models).toHaveLength(3))
+    await vi.waitFor(() => expect(app.workflowChecks.missingWorkflowModels(tab)?.models).toHaveLength(3))
     const root = document.createElement('div')
     document.body.append(root)
     const unmount = render(() => {

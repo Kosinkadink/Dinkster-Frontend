@@ -87,6 +87,11 @@ export const ENGINE_ROUTES = {
 } as const
 
 export const SUPERVISOR_ROUTES = {
+  folders: {
+    create: { method: 'POST', path: '/supervisor/folders/create' },
+    listing: { method: 'GET', path: '/supervisor/folders' },
+    places: { method: 'GET', path: '/supervisor/folders/places' },
+  },
   home: {
     engineLog: { method: 'GET', path: '/supervisor/engine/log' },
     openEngine: { method: 'POST', path: '/supervisor/engine' },
@@ -95,6 +100,15 @@ export const SUPERVISOR_ROUTES = {
     provisionalNodes: { method: 'GET', path: '/api/nodes/provisional' },
     setProjectInstallation: { method: 'PUT', path: '/supervisor/projects/{project}/installation' },
     stopEngine: { method: 'POST', path: '/supervisor/engine/stop' },
+  },
+  installations: {
+    facts: { method: 'GET', path: '/supervisor/installations/facts' },
+    history: { method: 'GET', path: '/supervisor/installations/history' },
+    listInstallations: { method: 'GET', path: '/supervisor/installations' },
+    openFolder: { method: 'POST', path: '/supervisor/installations/folder' },
+    rename: { method: 'PUT', path: '/supervisor/installations/name' },
+    space: { method: 'GET', path: '/supervisor/installations/space' },
+    usage: { method: 'GET', path: '/supervisor/installations/usage' },
   },
   supervisor: {
     restartEngine: { method: 'POST', path: '/supervisor/engine/restart' },

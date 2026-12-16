@@ -21,6 +21,7 @@ import { createMemo, createUniqueId, For, Match, onCleanup, Show, Switch } from 
 import { ProductButton } from './ProductControls.js'
 import { declaredButtonIcon, ProductScrollbar } from '@dinkster/ui'
 import type { CommandRegistry } from './settings.js'
+import { useAppMessage } from './locale.js'
 
 const HOST_UI_CONTRIBUTION_ID = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/
 
@@ -144,6 +145,7 @@ export interface HostUiProviderHostProps {
 }
 
 export function HostUiProviderHost(props: HostUiProviderHostProps) {
+  const message = useAppMessage()
   onCleanup(() => props.replaceProblems(props.owner, []))
   const result = createMemo(() => {
     try {
@@ -166,7 +168,7 @@ export function HostUiProviderHost(props: HostUiProviderHostProps) {
       return undefined
     }
   })
-  return <Show when={result()} fallback={<span class="host-ui-error" role="alert">{props.errorText ?? 'Unable to render extension status.'}</span>}>
+  return <Show when={result()} fallback={<span class="host-ui-error" role="alert">{props.errorText ?? message('hostUi.renderFailed')}</span>}>
     {(contribution) => <HostUiRenderer contribution={contribution()} commands={props.commands} core={props.core === true} />}
   </Show>
 }

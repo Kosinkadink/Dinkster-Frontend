@@ -168,7 +168,7 @@ export function AppPreviewSurface(props: {
                   class="app-preview-download"
                   testId="app-preview-download"
                   download={download()}
-                  label={download().previewOnly === true || preview().colorTransform !== undefined ? 'Download preview' : 'Download output'}
+                  label={message(download().previewOnly === true || preview().colorTransform !== undefined ? 'preview.downloadPreview' : 'preview.downloadOutput')}
                 />
               )}
             </Show>
