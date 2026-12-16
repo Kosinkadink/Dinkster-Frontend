@@ -10,7 +10,7 @@ import { isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from 
 import { buildAssetMissing, installBuildAssetFailureListeners } from "./shell-route.js"
 import { dataChanged, attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
 import { engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
-import { failureMessage, failureReason, schemaLoadFailure, type SchemaFailureReason } from "./request-failure.js"
+import { failureMessage, failureReason, schemaLoadFailure, type AppFailure, type SchemaFailureReason } from "./request-failure.js"
 import { createAppPageTabs } from "./app-page-tabs.js"
 import type { ProductToastItem, ProductToastNotification } from "@dinkster/ui"
 import Workflow from "lucide-solid/icons/workflow"
@@ -101,7 +101,7 @@ export type {
 export { isFrozenTab, isReadOnlyTab, sharedReadOnlyReason } from "./editors.js";
 export { LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename } from "./app-state-workspace-events.js"
 export { comboRefreshAdvancementPlan, comboRefreshAdvancement, controllerAdvancement, advancementInvocation, controllerAdvancementPlan, EMPTY_CANVAS_SELECTION, toggledSelectionMode, toggledSelectionCollapsed, GLOBAL_PROBLEMS_OWNER, visibleProblems, firstOccurrencePaths, currentGraphId, editedSubgraphDefinition, pushGraph, truncateGraphStack, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, diagnosticFocusPlan, diagnosticFocusTarget, type AdvancementStep, type AdvancementPlan, type ComboRefreshStep, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type NodeMode, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState, type DiagnosticFocusPlan } from "./app-state-navigation.js"
-export { projectUnsavedWorkflowCount, orderWorkspaceOperations, BACKENDS_KEY, canonicalBackendUrl, rebaseBackendLists, backendConnectionStatus, backendMetadataError, type PersistedBackend, type BackendListRebase, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
+export { projectUnsavedWorkflowCount, orderWorkspaceOperations, BACKENDS_KEY, canonicalBackendUrl, rebaseBackendLists, backendConnectionStatus, type PersistedBackend, type BackendListRebase, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
 
 export class AppState {
   /** Default backend's connection (single-backend code path; always exists). */
@@ -4107,7 +4107,7 @@ export class AppState {
         | { readonly status: "idle" | "loading" | "waiting" | "ready" }
         | {
             readonly status: "error";
-            readonly message: string;
+            readonly failure: AppFailure;
             readonly reason?: SchemaFailureReason;
           }
       >({ status: "idle" }),

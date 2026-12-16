@@ -1536,7 +1536,9 @@ test("Library Assets and Runs use shared empty and loading states", async ({
       );
     if (state === "error") {
       const error = presentation.getByRole("alert");
-      await expect(error).toHaveText("Could not load workflows. Retry");
+      await expect(error).toHaveText(
+        "Could not load workflows.GET /collection-visual/api/library failed: 503 Retry",
+      );
       await expect(error.getByTestId("collection-retry")).toBeEnabled();
     }
     if (state === "empty") {
@@ -1598,7 +1600,7 @@ test("Library Assets and Runs use shared empty and loading states", async ({
   await chooseRunScope(page, "all");
   const runs = page.getByTestId("runs-panel");
   await expect(runs.getByRole("alert")).toHaveText(
-    "Could not load runs. Retry",
+    "Could not load runs.GET /collection-visual/api/history failed: 503 Retry",
   );
   for (const [width, height] of [
     [1440, 900],

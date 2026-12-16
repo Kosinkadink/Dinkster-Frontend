@@ -213,6 +213,7 @@ export function ProductPointerChoice(props: Omit<JSX.HTMLAttributes<HTMLDivEleme
 
 export function ProductPanelMessage(props: {
   message: JSX.Element
+  detail?: JSX.Element
   tone?: 'empty' | 'info' | 'warning' | 'error' | 'loading' | undefined
   action?: JSX.Element
   testId?: string | undefined
@@ -226,7 +227,7 @@ export function ProductPanelMessage(props: {
     <Show when={props.tone === 'info' || props.tone === 'warning' || props.tone === 'error'}>
       <ProductIcon icon={props.tone === 'info' ? Info : props.tone === 'error' ? CircleAlert : TriangleAlert} />
     </Show>
-    <span class="dinkster-panel-message-copy" data-message-copy>{props.message}</span>
+    <span class="dinkster-panel-message-copy" data-message-copy>{props.message}<Show when={props.detail}><span class="dinkster-message-detail">{props.detail}</span></Show></span>
     <Show when={props.action}>{' '}<span class="dinkster-message-actions" data-message-actions>{props.action}</span></Show>
   </div>
 }
@@ -239,6 +240,7 @@ export function ProductPanelMessage(props: {
  */
 export function ProductInlineProblem(props: {
   message: string | undefined
+  detail?: string | undefined
   compact?: boolean
   retryPresentation?: 'text' | 'icon' | undefined
   onRetry?: (() => unknown) | undefined
@@ -248,9 +250,9 @@ export function ProductInlineProblem(props: {
   return (
     <span class="dinkster-inline-problem" role={props.message ? 'alert' : undefined}
       aria-hidden={props.message ? undefined : true} data-empty={props.message ? undefined : ''}
-      data-tooltip-label={props.compact ? props.message : undefined}>
+      data-tooltip-label={props.compact ? props.message : undefined} data-tooltip-detail={props.compact ? props.detail : undefined}>
       <ProductIcon icon={CircleAlert} />
-      <span class={props.compact ? 'dinkster-visually-hidden' : ''} data-tooltip-label={props.message} data-tooltip-visible-label>{props.message}</span>
+      <span class={props.compact ? 'dinkster-visually-hidden' : ''} data-tooltip-label={props.message} data-tooltip-detail={props.detail} data-tooltip-visible-label>{props.message}</span>
       <Show when={props.onRetry}>
         {(retry) => <ProductRetryButton iconOnly={props.retryPresentation === 'icon'}
           disabled={props.retryDisabled} pending={props.retryPending} onClick={() => retry()()} />}

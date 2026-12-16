@@ -184,7 +184,7 @@ describe('BackendsPanel', () => {
     const app = new AppState()
     const backend = app.addBackend('http://studio.test:8188', 'Studio', false, 'dinkster')!
     ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
-    backend.schemaState.set({ status: 'error', reason: 'server', message: '502 Bad Gateway' })
+    backend.schemaState.set({ status: 'error', reason: 'server', failure: { key: 'request.reason.server', retryable: true } })
     vi.spyOn(app, 'refreshBackendSchemas').mockImplementation(async () => {
       backend.schemaState.set({ status: 'ready' })
     })
@@ -257,7 +257,7 @@ describe('BackendsPanel', () => {
     const label = 'A backend with a deliberately long descriptive name'
     const extra = app.addBackend('http://example.test/a/long/backend/path', label, false, 'dinkster')!
     ;(extra.connection.status as Signal<ConnectionStatus>).set('reconnecting')
-    extra.schemaState.set({ status: 'error', message: 'catalog decode refused at node 418' })
+    extra.schemaState.set({ status: 'error', failure: { key: 'catalog.nodesUnavailable', retryable: true, cause: new Error('catalog decode refused at node 418') } })
     extra.supervisor.set({ protocol: 1, state: 'failed', detail: 'worker exited', engine: { exitCode: 2 } })
 
     expect(root.querySelectorAll('[data-testid="backend-row"]')).toHaveLength(2)
@@ -340,7 +340,7 @@ describe('BackendsPanel', () => {
     const app = new AppState()
     const backend = app.addBackend('http://raw.example.test:9000/path', 'Raw backend label', false, 'dinkster')!
     ;(backend.connection.status as Signal<ConnectionStatus>).set('reconnecting')
-    backend.schemaState.set({ status: 'error', message: 'raw.schema.failure' })
+    backend.schemaState.set({ status: 'error', failure: { key: 'catalog.nodesUnavailable', retryable: true, cause: new Error('raw.schema.failure') } })
     backend.supervisor.set({ protocol: 1, state: 'failed', detail: 'raw.engine.detail', engine: { exitCode: 2 } })
     let finish!: () => void
     vi.spyOn(app, 'restartEngine').mockImplementation(() => new Promise((resolve) => { finish = () => resolve(true) }))
