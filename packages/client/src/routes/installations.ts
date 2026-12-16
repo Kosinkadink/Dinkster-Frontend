@@ -10,6 +10,8 @@ type Read = {
   readonly logDetail?: true
 }
 
+type PackRef = { readonly root: string; readonly engine: string; readonly pack: string }
+
 const read = (options: Read) => ({
   cache: 'no-store' as const,
   ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -60,6 +62,64 @@ export class InstallationsRoutes implements RouteMethods<'installations'> {
   async history<T>(root: string, options: Read = {}): Promise<T> {
     const response = await callRoute(this.transport, 'installations', 'history', {
       query: { root },
+      ...read(options),
+    })
+    return (await response.json()) as T
+  }
+
+  /** The packs of an installation's engine, with their sandbox grants. */
+  async packs<T>(query: { readonly root: string; readonly engine: string }, options: Read = {}): Promise<T> {
+    const response = await callRoute(this.transport, 'installations', 'packs', { query, ...read(options) })
+    return (await response.json()) as T
+  }
+
+  async sandbox<T>(root: string, options: Read = {}): Promise<T> {
+    const response = await callRoute(this.transport, 'installations', 'sandbox', {
+      query: { root },
+      ...read(options),
+    })
+    return (await response.json()) as T
+  }
+
+  /** The sandbox switch with whether this machine can run sandboxed packs. */
+  async sandboxReadiness<T>(root: string, options: Read = {}): Promise<T> {
+    const response = await callRoute(this.transport, 'installations', 'sandboxReadiness', {
+      query: { root },
+      ...read(options),
+    })
+    return (await response.json()) as T
+  }
+
+  async setSandbox(root: string, sandboxPacks: boolean): Promise<void> {
+    await callRoute(this.transport, 'installations', 'setSandbox', { body: { root, sandboxPacks } })
+  }
+
+  /** A pack's internet addresses. */
+  async packInternet<T>(pack: PackRef, options: Read = {}): Promise<T> {
+    const response = await callRoute(this.transport, 'installations', 'packInternet', {
+      query: { ...pack },
+      ...read(options),
+    })
+    return (await response.json()) as T
+  }
+
+  async allowPackInternet(pack: PackRef, address: string): Promise<void> {
+    await callRoute(this.transport, 'installations', 'allowPackInternet', {
+      body: { ...pack, address },
+    })
+  }
+
+  /** Remove an address; a declared DELETE carries its fields in the query. */
+  async removePackInternet(pack: PackRef, address: string): Promise<void> {
+    await callRoute(this.transport, 'installations', 'removePackInternet', {
+      query: { ...pack, address },
+    })
+  }
+
+  /** The branches and tags at a git address; a refusal is part of the answer. */
+  async gitRefs<T>(address: string, options: Read = {}): Promise<T> {
+    const response = await callRoute(this.transport, 'installations', 'gitRefs', {
+      query: { address },
       ...read(options),
     })
     return (await response.json()) as T

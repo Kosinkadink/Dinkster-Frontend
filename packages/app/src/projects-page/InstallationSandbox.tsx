@@ -7,7 +7,7 @@ import {
   ProductField, ProductList, ProductListRow, ProductNotice, ProductPageLoad, ProductPageRefreshProblem, ProductPanel,
   ProductProjectSection, ProductSwitch, ProductTable, ProductTextInput, ProductToast,
 } from '@dinkster/ui'
-import { RequestFailure, requestSupervisorJson, sendSupervisorMutation, supervisorApi } from '@dinkster/client'
+import { RequestFailure, supervisorApi } from '@dinkster/client'
 import { dataRead, dataChanged } from '../data-invalidation.js'
 import { useAppMessage } from '../locale.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
@@ -55,21 +55,17 @@ export function InstallationSandbox(props: {
   const addressButtons = new Map<string, HTMLButtonElement>()
   let retired = false
   onCleanup(() => { retired = true })
-  const query = () => new URLSearchParams({ root: props.root, engine: props.engine })
-
-  async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    return requestSupervisorJson<T>(`installations/${path}`, init)
-  }
+  const installations = supervisorApi('').installations
   const readReadiness = dataRead('', 'installation-sandbox', [props.root, props.engine, Boolean(props.onRestart)], async () => {
-    return request<Readiness>(`sandbox/readiness?${new URLSearchParams({ root: props.root })}`)
+    return installations.sandboxReadiness<Readiness>(props.root)
       .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.readFailed')) })
   }, { live: false })
   const readRunning = dataRead('', 'installation-sandbox-running', [props.root, props.engine], async () => {
-    return supervisorApi('').installations.facts<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>(props.root)
+    return installations.facts<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>(props.root)
       .catch((failure) => { throw pageLoadFailure(failure, message('installations.factsReadFailed')) })
   }, { live: false })
   const readPacks = dataRead('', 'installation-sandbox-packs', [props.root, props.engine], async () => {
-    const result = await request<{ available: boolean; packs: readonly Pack[] | null; message?: string }>(`packs?${query()}`)
+    const result = await installations.packs<{ available: boolean; packs: readonly Pack[] | null; message?: string }>({ root: props.root, engine: props.engine })
       .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.packsUnavailable')) })
     if (!result.available || result.packs === null) throw new Error(message('installations.sandbox.packsUnavailable'))
     return result.packs
@@ -96,10 +92,7 @@ export function InstallationSandbox(props: {
     setChanging(true)
     setError(undefined)
     try {
-      await request('sandbox', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ root: props.root, sandboxPacks: enabled }),
-      })
+      await installations.setSandbox(props.root, enabled)
       setNotification({ message: message('installations.sandbox.saved') })
     } catch (failure) {
       setError(failureMessage(failure))
@@ -230,11 +223,11 @@ function InternetAddresses(props: {
   const [error, setError] = createSignal<string>()
   const [fieldError, setFieldError] = createSignal<string>()
   let addressInput!: HTMLInputElement
-  const subpath = `installations/packs/internet?${new URLSearchParams({ root: props.root, engine: props.engine, pack: props.pack })}`
-  const path = `/supervisor/${subpath}`
-  const read = dataRead('', 'installation-addresses', [path], async () => {
+  const installations = supervisorApi('').installations
+  const pack = { root: props.root, engine: props.engine, pack: props.pack }
+  const read = dataRead('', 'installation-addresses', [props.root, props.engine, props.pack], async () => {
     try {
-      return (await requestSupervisorJson<{ internetAddresses: readonly Address[] }>(subpath)).internetAddresses
+      return (await installations.packInternet<{ internetAddresses: readonly Address[] }>(pack)).internetAddresses
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.sandbox.addressReadFailed'))
     }
@@ -247,10 +240,9 @@ function InternetAddresses(props: {
     setError(undefined)
     setFieldError(undefined)
     try {
-      await sendSupervisorMutation('installations/packs/internet', {
-        method, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ root: props.root, engine: props.engine, pack: props.pack, address: value }),
-      })
+      await (method === 'POST'
+        ? installations.allowPackInternet(pack, value)
+        : installations.removePackInternet(pack, value))
       if (method === 'POST') setAddress('')
       props.onSaved()
     } catch (failure) {
