@@ -2,7 +2,7 @@ import { expect, nativeTest as test, mockProjectPacks, setShellRegion } from './
 
 test('opening and resizing panels preserves their neighbours and restores sizes when room returns', async ({ page }, info) => {
   await page.route('**/api/**', (route) => route.fulfill({ status: 404 }))
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('**/api/assets/catalog*', (route) => route.fulfill({ json: { assets: [] } }))
   await page.route('**/api/docs?*', (route) => route.fulfill({ json: { docs: [] } }))
   await mockProjectPacks(page)
@@ -106,7 +106,7 @@ test('opening and resizing panels preserves their neighbours and restores sizes 
 
 test('panel sizes use available window space without changing the opposite panel or stored preferences', async ({ page }, info) => {
   await page.route('**/api/**', (route) => route.fulfill({ status: 404 }))
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('**/api/assets/catalog*', (route) => route.fulfill({ json: { assets: [] } }))
   await page.route('**/api/docs?*', (route) => route.fulfill({ json: { docs: [] } }))
   await mockProjectPacks(page)

@@ -26,7 +26,7 @@ import { measureNumbers } from '../../canvas/test/number-row.js'
 // nodes/outputs/previews/artifact, and schema type/pack/deprecation;
 // fixtures carry exactly those (cast through unknown - full scenes would
 // drag in layout/link state irrelevant to overlay content).
-const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionKind?: 'map' | 'fold' | 'while' | 'repeat'; frame?: Scene['nodes'][number]['frame']; mode?: 'active' | 'muted' | 'bypassed' }[]): Scene =>
+const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionKind?: 'repeat'; frame?: Scene['nodes'][number]['frame']; mode?: 'active' | 'muted' | 'bypassed' }[]): Scene =>
   ({
     graphId: 'g0',
     nodes: nodes.map((n) => ({
@@ -82,7 +82,7 @@ const base = {
 }
 
 const scalarExpressionRegistry = () => parseDinksterNodes({
-  schemaVersion: 2,
+  dinkster: { version: 'test', schemaWire: 2 },
   nodes: {
     'e2e.identity.int': {
       schemaVersion: 2,
@@ -613,10 +613,10 @@ describe('region execution feedback overlay', () => {
   it('keeps running and stale iteration counters non-interactive', () => {
     const model = deriveSceneOverlays({
       ...base,
-      scene: scene([{ id: 'r', isSubgraph: true, regionKind: 'map' }]),
+      scene: scene([{ id: 'r', isSubgraph: true, regionKind: 'repeat' }]),
       exec: exec({
         status: 'running',
-        regions: { r: { kind: 'map', binding: 'zip', iterations: 3 } },
+        regions: { r: { kind: 'repeat', binding: 'zip', iterations: 3 } },
         nodes: { 'r[1]/body': { state: 'running', value: 0.5 } },
       }),
     })
@@ -1498,8 +1498,8 @@ describe('deriveSceneOverlays', () => {
     const wire = (nodeType: string, body: unknown[]) =>
       [nodeType, { schemaVersion: 2, nodeType, version: 1, displayName: nodeType, category: 'test', body }]
     const { schemas } = parseDinksterNodes({
-      schemaVersion: 2,
-      dinkster: { schemaWire: 2 },
+      dinkster: {
+        version: 'test', schemaWire: 2 },
       nodes: Object.fromEntries([
         wire('test.primitive', [
           { kind: 'input', id: 'value', type: variable, required: true },
@@ -1574,8 +1574,8 @@ describe('deriveSceneOverlays', () => {
     const wire = (nodeType: string, body: unknown[]) =>
       [nodeType, { schemaVersion: 2, nodeType, version: 1, displayName: nodeType, category: 'test', body }]
     const { schemas } = parseDinksterNodes({
-      schemaVersion: 2,
-      dinkster: { schemaWire: 2 },
+      dinkster: {
+        version: 'test', schemaWire: 2 },
       nodes: Object.fromEntries([
         // fps declares 24 and works out to rate / 4 = 12 while nothing is stored.
         wire('test.retime', [number('rate', { default: 48 }), number('fps', { default: 24, automatic: { formula: 'rate / 4' } }),
@@ -2611,7 +2611,7 @@ describe('last run automatic warnings', () => {
     const number = (id: string, extra: Record<string, unknown>) =>
       ({ kind: 'input', id, type: { kind: 'concrete', types: ['FLOAT'] }, required: true,
         widget: { type: 'NUMBER', min: 0, max: 1000 }, ...extra })
-    const registry = parseDinksterNodes({ schemaVersion: 2, dinkster: { schemaWire: 2 }, nodes: {
+    const registry = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
       Source: { schemaVersion: 2, nodeType: 'Source', version: 1, displayName: 'Source', category: 'test',
         body: [number('rate', { default: 48 }), number('fps', { default: 24, automatic: { formula: 'rate / 4' } }),
           { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['FLOAT'] } }] },

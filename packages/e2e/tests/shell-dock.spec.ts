@@ -22,7 +22,7 @@ test.beforeEach(async ({ page }) => {
 
 test('phone side sheets keep their content and controls inside both edges', async ({ page }) => {
   const mount = 'photography-studio-numbered-render-library'
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { outputMount: 'output', mounts: [
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, outputMount: 'output', mounts: [
     { id: 'output', mode: 'readwrite', state: 'ready', entryCount: 0 },
     { id: mount, mode: 'read', state: 'ready', entryCount: 0 },
   ] } }))
@@ -438,7 +438,7 @@ test('a panel floated and docked back finishes loading and keeps reacting', asyn
     dinkster: { version: 'shell-dock-e2e', schemaWire: 2 },
     nodes: {},
   } }))
-  await page.route('**/api/mounts', (route) => void route.fulfill({ json: { mounts: [
+  await page.route('**/api/mounts', (route) => void route.fulfill({ json: { mountChangesAllowed: false, mounts: [
     { id: 'alpha', mode: 'read', state: 'ready' },
   ] } }))
   await page.route('**/api/mounts/*/entries?*', (route) => void route.fulfill({ json: { entries: [

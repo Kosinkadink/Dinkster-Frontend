@@ -2987,11 +2987,10 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
 } {
   const schemas = new Map<string, NodeSchema>()
   const diagnostics: Diagnostic[] = []
-  // Wire-format version: current backends carry it in the dinkster header
-  // (schemaWire) and per node entry; TOP-LEVEL schemaVersion there is the
-  // API surface version (1, a different axis). Payloads without the header
-  // (older shape / fixtures) carried the wire version top-level instead.
-  const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion
+  // Wire-format version: the dinkster header (schemaWire) and each node entry
+  // carry it; TOP-LEVEL schemaVersion is the API surface version (1, a
+  // different axis).
+  const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire
   if (wireVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
     diagnostics.push(
       diag(
@@ -3052,7 +3051,7 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
  */
 export function packsFromDinksterWire(payload: DinksterNodesPayload): ReadonlyMap<string, PackInfo> {
   const out = new Map<string, PackInfo>()
-  const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion
+  const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire
   const table = typeof payload.packs === 'object' && payload.packs !== null && !Array.isArray(payload.packs) ? (payload.packs as Record<string, unknown>) : {}
   for (const [packId, raw] of Object.entries(table)) {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue

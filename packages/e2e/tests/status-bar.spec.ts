@@ -11,7 +11,7 @@ test('status readings follow workflow state and open their explanatory panels', 
     if (route.request().method() === 'GET' && path === '/api/library') return route.fallback()
     if (path.includes('/library/retention')) return route.fallback()
     if (path === '/api/nodes') return route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'status-fixture', schemaWire: 2 }, nodes: {}, packs: {} } })
-    if (path === '/api/mounts') return route.fulfill({ json: { mounts: [] } })
+    if (path === '/api/mounts') return route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } })
     if (path === '/api/models/downloads') return route.fulfill({ json: { instance: 'status-fixture', jobs: [] } })
     if (path === '/api/history/runs') return route.fulfill({ json: { records: [] } })
     if (path === '/api/docs') return route.fulfill({ json: { docs: [] } })

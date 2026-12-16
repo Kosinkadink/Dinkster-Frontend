@@ -603,5 +603,8 @@
       "version": 1
     }
   },
-  "schemaVersion": 2
+  "dinkster": {
+    "version": "test",
+    "schemaWire": 2
+  }
 }

@@ -68,7 +68,7 @@ async function installFixture(page: Page): Promise<{
 
   await page.routeWebSocket("**/api/events*", () => {});
   await page.route("/api/mounts", (route) =>
-    route.fulfill({ json: { mounts: [] } }),
+    route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }),
   );
   await page.route("/api/assets/guess", (route) => {
     const request = route.request().postDataJSON() as { names: string[] };

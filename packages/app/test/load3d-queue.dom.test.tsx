@@ -61,7 +61,7 @@ async function queueSetup(options: { wiredModel?: boolean } = {}) {
   const type = "dinkster.3d.load3_d";
   backend.registry.set(
     buildDinksterRegistry(backend.id, {
-      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      dinkster: { version: "test", schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
       nodes: {
         [type]: {
           body: [

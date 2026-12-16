@@ -61,7 +61,6 @@ it("keeps the workflow import menu usable across same-backend project refreshes 
     });
     owner.registry.set(
       buildDinksterRegistry(owner.id, {
-        schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
         dinkster: {
           version: "1.0.0",
           schemaWire: DINKSTER_SCHEMA_WIRE_VERSION,
@@ -162,7 +161,6 @@ it("retains the loaded Library page and the Assets models search through dock re
   );
   backend.registry.set(
     buildDinksterRegistry(backend.id, {
-      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
       dinkster: { version: "1.0.0", schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
       packs: Object.fromEntries(ids.map((id) => [id, { displayName: id }])),
       nodes: Object.fromEntries(

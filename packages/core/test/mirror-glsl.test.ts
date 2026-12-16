@@ -26,7 +26,7 @@ const vendoredSchema = (type: string, wire: unknown): (() => NodeSchema) => {
   let schema: NodeSchema | undefined
   return () => {
     if (schema !== undefined) return schema
-    const parsed = parseDinksterNodes({ schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodes: { [type]: wire } })
+    const parsed = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION }, nodes: { [type]: wire } })
     expect(parsed.diagnostics.filter((d) => d.severity === 'error')).toEqual([])
     schema = parsed.schemas.get(type)
     expect(schema).toBeDefined()

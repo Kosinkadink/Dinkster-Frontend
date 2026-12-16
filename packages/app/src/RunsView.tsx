@@ -617,7 +617,7 @@ export function createRunsView(host: RunsViewHost) {
         if (
           run === undefined ||
           run.scope !== LIBRARY_SCOPE ||
-          (run.jobRef ?? run.runId) !== runId
+          run.jobRef !== runId
         )
           throw new Error("Stored run is no longer available");
         const job = await backend.connection.fetchHistoryJob(run);

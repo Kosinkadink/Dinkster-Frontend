@@ -11,7 +11,7 @@ it('captures a regions field without an open picture, with the switch and captur
   const app = createWorkflowApp(null)
   try {
     const backend = app.backends.get()[0]!
-    backend.registry.set(buildDinksterRegistry(backend.id, { schemaVersion: 2, nodes: {
+    backend.registry.set(buildDinksterRegistry(backend.id, { dinkster: { version: 'test', schemaWire: 2 }, nodes: {
       'test.source': { schemaVersion: 2, nodeType: 'test.source', displayName: 'Source', body: [
         { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['REGION'] }, required: false },
       ] },
@@ -63,7 +63,7 @@ it('adds the command a registered editor kind it has never seen returns for an e
   })
   try {
     const backend = app.backends.get()[0]!
-    backend.registry.set(buildDinksterRegistry(backend.id, { schemaVersion: 2, nodes: {
+    backend.registry.set(buildDinksterRegistry(backend.id, { dinkster: { version: 'test', schemaWire: 2 }, nodes: {
       'test.stamped': { schemaVersion: 2, nodeType: 'test.stamped', displayName: 'Stamped', body: [
         { kind: 'input', id: 'mode', type: { kind: 'concrete', types: ['STRING'] }, default: 'off' },
         { kind: 'state', id: 'stamp', type: { kind: 'concrete', types: ['STRING'] }, default: '' },

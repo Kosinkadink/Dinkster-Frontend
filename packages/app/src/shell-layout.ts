@@ -14,7 +14,7 @@
  * commits ONCE at drag end - previews never touch settings or `seen`, so an
  * unrelated settings change mid-drag cannot clobber the preview.
  */
-import { createSignal, type Signal } from '@dinkster/core'
+import { createSignal, t, type Signal } from '@dinkster/core'
 import type { SettingsRegistry } from './settings.js'
 
 export type ShellRegion = 'left' | 'right' | 'bottom'
@@ -54,13 +54,13 @@ export class ShellLayout {
   private readonly seen = new Map<string, string | number | boolean>()
 
   constructor(private readonly settings: SettingsRegistry) {
-    settings.register({ id: SHELL_ACTIVITY_BAR_VISIBLE, name: 'Activity bar visible', category: 'shell', type: 'boolean', defaultValue: true, projectScoped: true })
-    settings.register({ id: SHELL_STATUS_BAR_VISIBLE, name: 'Status bar visible', category: 'shell', type: 'boolean', defaultValue: true, projectScoped: true })
+    settings.register({ id: SHELL_ACTIVITY_BAR_VISIBLE, get name() { return t('shell.layout.activityBarVisible') }, category: 'shell', type: 'boolean', defaultValue: true, projectScoped: true })
+    settings.register({ id: SHELL_STATUS_BAR_VISIBLE, get name() { return t('shell.layout.statusBarVisible') }, category: 'shell', type: 'boolean', defaultValue: true, projectScoped: true })
     for (const region of ['left', 'right', 'bottom'] as const) {
       const bounds = REGION_SIZE_BOUNDS[region]
       settings.register({
         id: sizeKey(region),
-        name: `${region[0]!.toUpperCase()}${region.slice(1)} panel size`,
+        get name() { return t(`shell.layout.${region}PanelSize`) },
         category: 'shell',
         type: 'number',
         defaultValue: bounds.fallback,

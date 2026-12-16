@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "dinkster": { "version": "test", "schemaWire": 2 },
   "nodes": {
     "dinkster.image.create_bounding_boxes": {
       "schemaVersion": 2,
