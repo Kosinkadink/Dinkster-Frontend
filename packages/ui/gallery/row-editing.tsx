@@ -11,6 +11,7 @@ import {
   formatWidgetValue,
   numericStepConstraints,
   t,
+  widgetLooksOf,
   widgetRepresentationChoices,
   type Json,
   type NodeSchema,
@@ -563,7 +564,7 @@ export function RowEditingExample(props: {
     const looks =
       props.example.representation === undefined
         ? undefined
-        : widgetRepresentationChoices(row.spec, row.representationId)
+        : widgetRepresentationChoices(row.spec, row.representationId, widgetLooksOf(props.registry))
     const representation =
       looks === undefined
         ? {}

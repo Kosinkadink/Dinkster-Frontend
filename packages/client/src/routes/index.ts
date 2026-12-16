@@ -15,6 +15,7 @@ import { SupervisorRoutes } from './supervisor.js'
 import { HomeRoutes } from './home.js'
 import { FoldersRoutes } from './folders.js'
 import { InstallationsRoutes } from './installations.js'
+import { SetupRoutes } from './setup.js'
 import type { AccountStatus } from '../dinkster-wire.js'
 import type { FetchLike } from '../connection-contract.js'
 import { fetchRequest, requestFetch } from '../request-failure.js'
@@ -31,6 +32,7 @@ export {
   HomeRoutes,
   FoldersRoutes,
   InstallationsRoutes,
+  SetupRoutes,
 }
 
 /** One client per area of the engine's frontend-audience routes. */
@@ -67,6 +69,7 @@ export interface SupervisorApi {
   readonly folders: FoldersRoutes
   readonly home: HomeRoutes
   readonly installations: InstallationsRoutes
+  readonly setup: SetupRoutes
   readonly supervisor: SupervisorRoutes
 }
 
@@ -87,6 +90,7 @@ export function supervisorApi(
     folders: new FoldersRoutes(transport),
     home: new HomeRoutes(transport),
     installations: new InstallationsRoutes(transport),
+    setup: new SetupRoutes(transport),
     supervisor: new SupervisorRoutes(transport),
   } satisfies { readonly [A in SupervisorArea]: RouteMethods<A> }
 }

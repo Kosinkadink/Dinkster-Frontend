@@ -1500,31 +1500,40 @@ export function StorageFolders(props: {
     ...deleteItems(mount.id, placeLabel(message, location?.id ?? mount)),
   ];
   const modelRow = (
-    location: ModelLocation,
-    mount: MountDescriptor | undefined,
-    color: string | undefined,
+    location: () => ModelLocation,
+    mount: () => MountDescriptor | undefined,
+    color: () => string | undefined,
     used: boolean,
   ): JSX.Element => {
-    const place: Place = mount ? { location, mount } : { location };
-    const opened = () => openedModels().includes(location.id);
+    const place = (): Place => {
+      const row = mount();
+      return row
+        ? { location: location(), mount: row }
+        : { location: location() };
+    };
+    // The question asks for a choice; a reading's progress must not rebuild it.
+    const removalId = createMemo(() => mount()?.id);
+    const removalName = createMemo(() => placeName(place()));
+    const opened = () => openedModels().includes(location().id);
     const setOpened = (value: boolean) =>
       setOpenedModels((ids) =>
         value
-          ? [...new Set([...ids, location.id])]
-          : ids.filter((id) => id !== location.id),
+          ? [...new Set([...ids, location().id])]
+          : ids.filter((id) => id !== location().id),
       );
-    const observationKey = JSON.stringify([location.id, location.path]);
+    const observationKey = () =>
+      JSON.stringify([location().id, location().path]);
     const childPage = createPageLoad<ModelLocationChildren>();
     const children = childPage.value;
     const childrenError = childPage.error;
     const [discoveryRead, setDiscoveryRead] = createSignal(0);
-    const nested = () => nestedOf(location);
-    const modelMounts = () => modelMountsOf(location);
+    const nested = () => nestedOf(location());
+    const modelMounts = () => modelMountsOf(location());
     createEffect(() => {
       const state = models();
       const connection = props.connection;
       discoveryRead();
-      if (!opened() || !state || location.kind) return;
+      if (!opened() || !state || location().kind) return;
       const controller = new AbortController();
       onCleanup(() => controller.abort());
       untrack(() => {
@@ -1532,10 +1541,10 @@ export function StorageFolders(props: {
           dataRead(
             connection,
             "model-location-children",
-            [principal()(), location.id, location.path, state.revision],
+            [principal()(), location().id, location().path, state.revision],
             async () => {
               const result = await connection.api.models.locationChildren(
-                location.id,
+                location().id,
                 state.revision,
                 controller.signal,
               );
@@ -1564,7 +1573,7 @@ export function StorageFolders(props: {
       nested().find(
         (row) =>
           normalizedPath(row.path) ===
-          `${normalizedPath(location.path)}/${name}`,
+          `${normalizedPath(location().path)}/${name}`,
       );
     const assign = (name: string, kind: string) => {
       const state = models();
@@ -1577,7 +1586,7 @@ export function StorageFolders(props: {
         /[/\\]/.test(name)
       )
         return;
-      let id = `${location.id}-${name.toLowerCase().replace(/[^a-z0-9-]/g, "-")}`;
+      let id = `${location().id}-${name.toLowerCase().replace(/[^a-z0-9-]/g, "-")}`;
       const base = id;
       for (
         let suffix = 2;
@@ -1594,10 +1603,10 @@ export function StorageFolders(props: {
                 ...state.settings.locations,
                 {
                   id,
-                  path: `${normalizedPath(location.path)}/${name}`,
+                  path: `${normalizedPath(location().path)}/${name}`,
                   kind,
-                  mode: location.mode,
-                  visibility: location.visibility,
+                  mode: location().mode,
+                  visibility: location().visibility,
                 },
               ],
             },
@@ -1629,14 +1638,14 @@ export function StorageFolders(props: {
       );
     };
     createEffect(() => {
-      if (props.focus?.modelLocationId === location.id) setOpened(true);
+      if (props.focus?.modelLocationId === location().id) setOpened(true);
     });
     const failures = createMemo(() => {
       const groups = new Map<
         string,
         { folders: string[]; ids: string[]; error: MountDescriptor["error"] }
       >();
-      const base = location.path.replaceAll("\\", "/").replace(/\/+$/, "");
+      const base = location().path.replaceAll("\\", "/").replace(/\/+$/, "");
       for (const mount of counts(modelMounts()).filter(
         (row) => row.state === "failed",
       )) {
@@ -1669,7 +1678,7 @@ export function StorageFolders(props: {
     });
     const disclosure = createMemo(() =>
       modelCount(modelMounts()) !== 0 ||
-      (!location.kind &&
+      (!location().kind &&
         (!children() ||
           childrenError() ||
           children()?.children.status === "unavailable" ||
@@ -1683,25 +1692,25 @@ export function StorageFolders(props: {
         : {},
     );
     const progress = () =>
-      reading([...counts(modelMounts()), ...(mount ? [mount] : [])]);
-    const size = () => placeBytes(place);
+      reading([...counts(modelMounts()), ...(mount() ? [mount()!] : [])]);
+    const size = () => placeBytes(place());
     const showModels = () => (
       <Show when={props.onOpenModels && modelCount(modelMounts()) !== 0}>
         <ProductButton
           density="panel"
           icon={Boxes}
-          onClick={() => props.onOpenModels?.(location.id)}
+          onClick={() => props.onOpenModels?.(location().id)}
         >
           {message("storagePanel.showModels")}
         </ProductButton>
       </Show>
     );
     const modelItems = (): MenuEntry[] => [
-      ...(mount && used
+      ...(mount() && used
         ? [
             {
               label: message("storagePanel.openAssets"),
-              onSelect: () => props.onOpenAssets(mount.id),
+              onSelect: () => props.onOpenAssets(mount()!.id),
             },
           ]
         : []),
@@ -1709,7 +1718,7 @@ export function StorageFolders(props: {
         label: message("modelSettings.edit"),
         disabled: busy() || models()?.changesAllowed !== true,
         onSelect: () => {
-          setEditModel(location.id);
+          setEditModel(location().id);
           setEditing("model");
         },
       },
@@ -1722,12 +1731,12 @@ export function StorageFolders(props: {
               onSelect: () => {
                 void perform(async () => {
                   await props.connection.api.models.projectLocation(
-                    location.id,
+                    location().id,
                     true,
                   );
-                  if (mount && !used)
+                  if (mount() && !used)
                     await props.connection.api.mounts.project(
-                      [...selected().map((row) => row.id), mount.id],
+                      [...selected().map((row) => row.id), mount()!.id],
                       settings()?.outputMount ?? null,
                     );
                 });
@@ -1735,8 +1744,8 @@ export function StorageFolders(props: {
             },
           ]
         : []),
-      ...(location.mode === "readwrite" &&
-      models()?.settings.downloadLocation !== location.id
+      ...(location().mode === "readwrite" &&
+      models()?.settings.downloadLocation !== location().id
         ? [
             {
               label: message("storagePanel.downloadHere"),
@@ -1745,7 +1754,7 @@ export function StorageFolders(props: {
                 const state = models()!;
                 void perform(() =>
                   props.connection.api.models.saveSettings(
-                    { ...state.settings, downloadLocation: location.id },
+                    { ...state.settings, downloadLocation: location().id },
                     state.revision,
                   ),
                 );
@@ -1755,56 +1764,61 @@ export function StorageFolders(props: {
         : []),
     ];
     const items = (): MenuEntry[] =>
-      mount
+      mount()
         ? [
             ...modelItems(),
             ...(used
-              ? mountItems(mount, location)
-              : deleteItems(mount.id, placeName(place), true, location.id)),
+              ? mountItems(mount()!, location())
+              : deleteItems(
+                  mount()!.id,
+                  placeName(place()),
+                  true,
+                  location().id,
+                )),
           ]
         : [
             ...modelItems(),
-            ...(location.enabled && location.visibility !== "always-on"
+            ...(location().enabled && location().visibility !== "always-on"
               ? [
                   "separator" as const,
                   {
                     label: message("projectFolders.remove"),
                     disabled: disabled(),
                     onSelect: () =>
-                      setLeaving({ id: location.id, model: true }),
+                      setLeaving({ id: location().id, model: true }),
                   },
                 ]
               : []),
-            ...(!location.enabled
+            ...(!location().enabled
               ? deleteItems(
-                  `model:${location.id}`,
-                  placeName(place),
+                  `model:${location().id}`,
+                  placeName(place()),
                   true,
-                  location.id,
+                  location().id,
                 )
               : []),
           ];
     const leavingHere = () =>
-      mount
+      mount()
         ? leaving()?.model === false &&
-          leaving()?.id === mount.id &&
+          leaving()?.id === mount()!.id &&
           !leaving()?.saving
-        : leaving()?.model === true && leaving()?.id === location.id;
+        : leaving()?.model === true && leaving()?.id === location().id;
     const savingHere = () =>
-      mount !== undefined &&
+      mount() !== undefined &&
       leaving()?.saving === true &&
-      leaving()?.id === mount.id;
+      leaving()?.id === mount()!.id;
     return (
       <Show
         when={leavingHere() || savingHere()}
         fallback={
           <ProductListRow
             dataAttributes={{
-              "data-model-location": location.id,
-              "data-mount-id": mount?.id,
+              "data-model-location": location().id,
+              "data-mount-id": mount()?.id,
             }}
-            title={placeTitle(place, color)}
-            description={placeDescription(() => place)}
+            title={placeTitle(place(), color())}
+            description={placeDescription(place)}
             descriptionOutsideAction
             trailing={
               <Show
@@ -1820,17 +1834,17 @@ export function StorageFolders(props: {
             }
             {...disclosure()}
             status={
-              location.readError !== undefined ||
+              location().readError !== undefined ||
               progress() ||
               counts(modelMounts()).some((row) => row.state === "failed") ||
-              mount?.state === "failed" ||
-              mount?.saveError ? (
+              mount()?.state === "failed" ||
+              mount()?.saveError ? (
                 <>
                   <Show when={progress()}>
                     {(current) => <>{scan(current())}</>}
                   </Show>
                   <Show
-                    when={location.readError !== undefined}
+                    when={location().readError !== undefined}
                     fallback={
                       <For each={failures()}>
                         {(group) =>
@@ -1841,11 +1855,11 @@ export function StorageFolders(props: {
                   >
                     {readFailure(
                       [],
-                      folderFailureMessage(location.readError),
-                      location.mounts,
+                      folderFailureMessage(location().readError),
+                      location().mounts,
                     )}
                   </Show>
-                  <Show when={mount}>{(row) => mountStatus(row())}</Show>
+                  <Show when={mount()}>{(row) => mountStatus(row())}</Show>
                 </>
               ) : undefined
             }
@@ -1855,23 +1869,25 @@ export function StorageFolders(props: {
                 iconOnly
                 fill="quiet"
                 label={message("storagePanel.actions", {
-                  folder: placeName(place),
+                  folder: placeName(place()),
                 })}
                 items={items()}
               />
             }
           >
-            <Show when={location.kind}>
-              <span class="dinkster-metadata">{kindLabel(location.kind!)}</span>
+            <Show when={location().kind}>
+              <span class="dinkster-metadata">
+                {kindLabel(location().kind!)}
+              </span>
             </Show>
             <ProductCountStrip
               label={message("storagePanel.kinds")}
               segments={kinds(modelMounts())}
             />
-            <Show when={!location.kind}>
+            <Show when={!location().kind}>
               <Show
                 when={
-                  location.readError === undefined &&
+                  location().readError === undefined &&
                   failures().length === 0 &&
                   (childrenError() ||
                     children()?.children.status === "unavailable")
@@ -1900,7 +1916,7 @@ export function StorageFolders(props: {
                 when={
                   otherChildren().length > 0 &&
                   !childrenError() &&
-                  location.readError === undefined
+                  location().readError === undefined
                 }
               >
                 <section
@@ -1915,12 +1931,14 @@ export function StorageFolders(props: {
                       title={message("storagePanel.unrecognizedChildren", {
                         count: otherChildren().length,
                       })}
-                      expanded={openedOtherChildren().includes(observationKey)}
+                      expanded={openedOtherChildren().includes(
+                        observationKey(),
+                      )}
                       onToggle={(expanded) =>
                         setOpenedOtherChildren((keys) =>
                           expanded
-                            ? [...keys, observationKey]
-                            : keys.filter((key) => key !== observationKey),
+                            ? [...keys, observationKey()]
+                            : keys.filter((key) => key !== observationKey()),
                         )
                       }
                     >
@@ -1995,7 +2013,7 @@ export function StorageFolders(props: {
               when={
                 otherChildren().length === 0 ||
                 childrenError() ||
-                location.readError !== undefined
+                location().readError !== undefined
               }
             >
               {showModels()}
@@ -2003,10 +2021,10 @@ export function StorageFolders(props: {
           </ProductListRow>
         }
       >
-        <li class="dinkster-row" data-model-location={location.id}>
-          {mount
-            ? removalQuestion(mount.id, false, placeName(place))
-            : removalQuestion(location.id, true, placeName(place))}
+        <li class="dinkster-row" data-model-location={location().id}>
+          {removalId() === undefined
+            ? removalQuestion(location().id, true, removalName())
+            : removalQuestion(removalId()!, false, removalName())}
         </li>
       </Show>
     );
@@ -2099,21 +2117,23 @@ export function StorageFolders(props: {
   ) => {
     // Every read returns new place objects, about once a second while a folder
     // is being read. Rebuilding an unchanged row would close its open menu.
-    const current = createMemo(lookup, undefined, {
-      equals: (previous, next) =>
-        JSON.stringify(previous) === JSON.stringify(next),
+    const sameJson = (previous: unknown, next: unknown) =>
+      JSON.stringify(previous) === JSON.stringify(next);
+    const current = createMemo(lookup, undefined, { equals: sameJson });
+    const location = createMemo(() => current()?.location, undefined, {
+      equals: sameJson,
     });
-    const hasLocation = createMemo(() => current()?.location !== undefined);
+    const mount = createMemo(() => current()?.mount, undefined, {
+      equals: sameJson,
+    });
+    const hasLocation = createMemo(() => location() !== undefined);
     return (
       <Show when={current()}>
         <Show
           when={hasLocation()}
           fallback={folderRow(() => current()!.mount!, used, color)}
         >
-          {(() => {
-            const place = current()!;
-            return modelRow(place.location!, place.mount, color(), used);
-          })()}
+          {untrack(() => modelRow(() => location()!, mount, color, used))}
         </Show>
       </Show>
     );

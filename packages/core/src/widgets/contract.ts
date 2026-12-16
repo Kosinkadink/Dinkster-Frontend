@@ -11,7 +11,7 @@
 
 import type { Diagnostic } from '../diagnostics.js'
 import type { Json } from '../format/document.js'
-import type { WidgetRepresentationsSpec, WidgetSpec } from '../schema/model.js'
+import type { WidgetLooks, WidgetRepresentationsSpec, WidgetSpec } from '../schema/model.js'
 import type { HostUiProviderV1 } from '../ui/contribution.js'
 
 // ---------------------------------------------------------------------------
@@ -164,6 +164,11 @@ export interface PreviewRenderer {
 // ---------------------------------------------------------------------------
 // Registries (open to core and packs identically)
 // ---------------------------------------------------------------------------
+
+/** The looks a registry's widget kinds offer, for `widgetRepresentationsOf`. */
+export function widgetLooksOf(registry: Pick<WidgetRegistry, 'kind'>): WidgetLooks {
+  return (spec) => registry.kind(spec.widgetType)?.representations?.(spec)
+}
 
 export interface WidgetRegistry {
   /** Register; returns an unregister function (gating/multi-window need clean removal). */

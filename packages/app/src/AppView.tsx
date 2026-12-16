@@ -616,8 +616,9 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const resolve = reg ? (type: string) => reg.resolve(type) : undefined
     lookupTick()
     const backend = props.app.backendForTab(tab)
-    return buildParamRows(tab.store.doc, resolve, !isFrozenTab(tab) ? lookupAnswersOf(backend.lookups) : undefined,
-      !isFrozenTab(tab) ? backend.fileFacts.read : undefined, true, props.app.widgetRegistryForTab(tab))
+    return buildParamRows(tab.store.doc, resolve, props.app.widgetRegistryForTab(tab),
+      !isFrozenTab(tab) ? lookupAnswersOf(backend.lookups) : undefined,
+      !isFrozenTab(tab) ? backend.fileFacts.read : undefined, true)
   })
   const rows = createMemo(() => resolvedRows().filter((row) => row.kind !== 'live' || row.item.spec.hidden !== true))
 

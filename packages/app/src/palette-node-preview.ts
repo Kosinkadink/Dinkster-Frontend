@@ -7,6 +7,7 @@ import {
   type WidgetRegistry,
   type TypeDisplayNames,
   typeExprFromTypeId,
+  widgetLooksOf,
 } from '@dinkster/core'
 import {
   CanvasRenderer,
@@ -86,6 +87,7 @@ export function paintSchemaPreview(canvas: HTMLCanvasElement, schema: NodeSchema
     const view = widgets.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
     return view ? viewMeasure(view, spec) : undefined
   }
+  widgetMeasure.representations = widgetLooksOf(widgets)
   widgetMeasure.unavailable = (spec) => widgets.kind(spec.widgetType) === undefined
   const { node, layout } = palettePreviewLayout(schema, tokens, measure, widgetMeasure)
   const paint = canvasPaintTokens.preview.palette

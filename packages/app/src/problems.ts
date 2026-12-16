@@ -51,7 +51,12 @@ export function createProblemsStore() {
       });
     },
 
+    /**
+     * Drop an owner's Problems entries. Like `keep`, the list stays the same
+     * object when the owner has none.
+     */
     clear(owner: ProblemOwner): void {
+      if (!problems.get().some((problem) => problem.owner === owner)) return;
       problems.update((problems) =>
         problems.filter((problem) => problem.owner !== owner),
       );
@@ -67,12 +72,6 @@ export function createProblemsStore() {
       problems.update((problems) =>
         problems.every(keep) ? problems : problems.filter(keep),
       );
-    },
-
-    /** Drop an owner's Problems entries (tab close/replace). */
-    drop(owner: ProblemOwner): void {
-      if (!problems.get().some((d) => d.owner === owner)) return;
-      problems.update((p) => p.filter((d) => d.owner !== owner));
     },
   });
 }

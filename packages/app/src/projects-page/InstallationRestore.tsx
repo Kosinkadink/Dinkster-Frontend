@@ -5,7 +5,7 @@ import {
   createPageLoad, ProductButton, ProductDialog, ProductPageLoad, ProductPanelMessage, ProductSelect, ProductTable, ProductTableNote,
 } from '@dinkster/ui'
 import { activeLocale } from '@dinkster/core'
-import { RequestFailure, requestSupervisorJson } from '@dinkster/client'
+import { RequestFailure, supervisorApi } from '@dinkster/client'
 import type { SetupJob } from '../setup-job.js'
 import { setupJobActive } from '../setup-job.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
@@ -35,21 +35,32 @@ interface PlanRefusals {
   readonly refusals?: Readonly<Record<string, InstallationRefusal>>
 }
 
-async function request<T>(path: string, init?: RequestInit, onRefusal?: (refused: PlanRefusals) => void): Promise<T> {
+const setup = supervisorApi('').setup
+const log = { logDetail: true } as const
+
+async function request<T>(send: () => Promise<T>, onRefusal?: (refused: PlanRefusals) => void): Promise<T> {
   try {
-    return await requestSupervisorJson<T>(path, init, {
-      logDetail: true,
-      ...(onRefusal === undefined
-        ? {}
-        : {
-            onConflictBody: (raw) => {
-              const body = raw as PlanRefusals | undefined
-              if (typeof body?.refusal?.code === 'string' || body?.refusals) onRefusal(body)
-            },
-          }),
-    })
+    return await send()
   } catch (failure) {
+    if (onRefusal && failure instanceof RequestFailure && failure.status === 409) {
+      const body = failure.body as PlanRefusals | undefined
+      if (typeof body?.refusal?.code === 'string' || body?.refusals) onRefusal(body)
+    }
     throw new Error(failureMessage(failure), { cause: failure })
+  }
+}
+
+type Operation = 'restore' | 'remove' | 'update' | 'check' | 'cleanup' | 'move' | 'development'
+
+function startJob(operation: Operation, planId: string): Promise<SetupJob> {
+  switch (operation) {
+    case 'restore': return setup.startRestore(planId, log)
+    case 'remove': return setup.startRemove(planId, log)
+    case 'update': return setup.startUpdate(planId, log)
+    case 'check': return setup.startCheck(planId, log)
+    case 'cleanup': return setup.startCleanup(planId, log)
+    case 'move': return setup.startMove(planId, log)
+    case 'development': return setup.startDevelopment(planId, log)
   }
 }
 
@@ -75,7 +86,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
     const tracked = page.value()
     if (setupJobActive(tracked)) {
       try {
-        return await request<SetupJob>(`installations/jobs/${encodeURIComponent(tracked!.id)}`)
+        return await request(() => setup.installationJob<SetupJob>(tracked!.id, log))
       } catch (failure) {
         const cause = (failure as Error).cause
         if (!(cause instanceof RequestFailure) || cause.status !== 404) throw failure
@@ -84,13 +95,13 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
       }
     }
     if (unresolved()) discoveryAttempts--
-    const { activeJob } = await request<{ activeJob: SetupJob | null }>('setup/active')
+    const { activeJob } = await request(() => setup.activeJob<{ activeJob: SetupJob | null }>(log))
     if (unresolved()) {
       if (activeJob && activeJob.id !== previousId) { setUnresolved(false); discoveryAttempts = 0 }
       else if (discoveryAttempts <= 0) throw new Error(message('installations.jobs.unresolved'))
     }
     return setupJobActive(activeJob)
-      ? request<SetupJob>(`installations/jobs/${encodeURIComponent(activeJob!.id)}`) : activeJob
+      ? request(() => setup.installationJob<SetupJob>(activeJob!.id, log)) : activeJob
   }
   const refresh = () => page.load(async () => {
     try {
@@ -118,16 +129,19 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
       let planId: string
       if ('planId' in target) planId = target.planId
       else {
-        const postedPlan = target.operation === 'move' || target.operation === 'development'
-        const { operation, ...inputs } = target
-        const review = await request<{ plan: { id: string } & PlanRefusals; activeJob: SetupJob | null }>(
-          postedPlan ? `installations/${operation}/plan`
-            : `installations/${target.operation}?${new URLSearchParams({ root: target.root })}`,
-          postedPlan ? {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(inputs),
-          } : undefined,
-        )
+        type Review = { plan: { id: string } & PlanRefusals; activeJob: SetupJob | null }
+        const review = await request((): Promise<Review> => {
+          switch (target.operation) {
+            case 'move': return setup.planMove({ root: target.root, destination: target.destination }, log)
+            case 'development': {
+              const { operation: _, ...form } = target
+              return setup.planDevelopment(form, log)
+            }
+            case 'update': return setup.planUpdate(target.root, log)
+            case 'check': return setup.planCheck(target.root, log)
+            case 'cleanup': return setup.planCleanup(target.root, log)
+          }
+        })
         if (disposed) return false
         if (setupJobActive(review.activeJob)) {
           await page.load(async () => review.activeJob)
@@ -140,9 +154,8 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
         planId = review.plan.id
       }
       submitted = true
-      const job = await request<SetupJob>(`installations/${target.operation}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ planId }),
-      }, target.operation === 'move' || target.operation === 'development' || target.operation === 'remove' ? receiveRefusals : undefined)
+      const job = await request(() => startJob(target.operation, planId),
+        target.operation === 'move' || target.operation === 'development' || target.operation === 'remove' ? receiveRefusals : undefined)
       if (!disposed) await page.load(async () => job)
       return true
     } catch (failure) {
@@ -168,7 +181,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
     setChanging(true)
     setError(undefined)
     try {
-      const result = await request<SetupJob>(`installations/jobs/${encodeURIComponent(job.id)}`, { method: 'DELETE' })
+      const result = await request(() => setup.cancelInstallationJob<SetupJob>(job.id, log))
       if (!disposed) await page.load(async () => result)
     } catch (failure) {
       if (!disposed) {
@@ -271,11 +284,10 @@ export function InstallationRestore(props: {
   const [choice, setChoice] = createSignal('')
   const [outcome, setOutcome] = createSignal<'refused' | 'changed' | 'unconfirmed'>()
   const read = async (): Promise<RestoreCheck> => {
-    const root = new URLSearchParams({ root: props.root })
     try {
       const [{ plan }, record] = await Promise.all([
-        request<{ plan: RestorePlan }>(`installations/restore?${new URLSearchParams({ root: props.root, entry: String(props.entry) })}`),
-        request<{ current: number | null; history: readonly { id: number; kind?: string; generation: number; snapshot: Snapshot }[] }>(`installations/history?${root}`),
+        request(() => setup.planRestore<{ plan: RestorePlan }>(props.root, props.entry, log)),
+        request(() => supervisorApi('').installations.history<{ current: number | null; history: readonly { id: number; kind?: string; generation: number; snapshot: Snapshot }[] }>(props.root, log)),
       ])
       return {
         plan,
@@ -355,7 +367,7 @@ export function InstallationRestore(props: {
   }
   void page.load(read)
   const [projects, setProjects] = createSignal<number | null>(null)
-  void request<{ projects: number | null }>(`installations/usage?${new URLSearchParams({ root: props.root })}`)
+  void request(() => supervisorApi('').installations.usage<{ projects: number | null }>(props.root, log))
     .then((usage) => setProjects(usage.projects), () => undefined)
   const time = () => new Date(props.time).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })
   const button = () => <ProductButton icon={ArchiveRestore} fill="solid" disabled={disabled()} onClick={() => { void restore() }}>{message('installations.restore.apply')}</ProductButton>

@@ -146,6 +146,10 @@ describe('problems ownership', () => {
     expect(app.problems.get().some((entry) => entry.owner === appOwner)).toBe(false)
     expect(app.problems.get().some((entry) => entry.owner === otherOwner)).toBe(true)
     expect(app.problems.get().some((entry) => entry.owner === tab.id)).toBe(true)
+
+    const settled = app.problems.get()
+    app.problems.clear(appOwner)
+    expect(app.problems.get()).toBe(settled)
   })
 
   it('publishes node decoration failures only when their result changes', () => {
@@ -718,7 +722,7 @@ describe('workflow asset presence', () => {
     const tab = app.activeTab()!
     app.setTabTarget(tab.id, backend.id)
     const width = () => {
-      const row = buildParamRows(tab.store.doc, backend.registry.get()!.resolve, undefined, backend.fileFacts.read)[0]!
+      const row = buildParamRows(tab.store.doc, backend.registry.get()!.resolve, app.widgetRegistryForTab(tab), undefined, backend.fileFacts.read)[0]!
       if (row.kind !== 'live') throw new Error('expected live width row')
       return row.value
     }
