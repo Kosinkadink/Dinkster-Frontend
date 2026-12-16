@@ -55,6 +55,9 @@ export const ENGINE_ROUTES = {
     writeSecret: { method: 'PUT', path: '/api/secrets/{name}' },
     wsTicket: { method: 'POST', path: '/api/auth/ws-ticket' },
   },
+  libraryBrowse: {
+    listRecords: { method: 'GET', path: '/api/library' },
+  },
   memory: {
     resetPeak: { method: 'POST', path: '/memory/reset-peak' },
     status: { method: 'GET', path: '/memory/status' },
@@ -102,6 +105,21 @@ export const ENGINE_ROUTES = {
     remove: { method: 'DELETE', path: '/api/mounts/{mountId}' },
     resolvePath: { method: 'POST', path: '/api/mounts/resolve-path' },
     retry: { method: 'POST', path: '/api/mounts/{mountId}/retry' },
+  },
+  projectEnvironment: {
+    active: { method: 'GET', path: '/api/environment' },
+  },
+  projects: {
+    delete: { method: 'DELETE', path: '/api/projects/{project}' },
+    getProject: { method: 'GET', path: '/api/projects/{project}' },
+    listProjects: { method: 'GET', path: '/api/projects' },
+    needs: { method: 'GET', path: '/api/projects/{project}/needs' },
+    opened: { method: 'POST', path: '/api/projects/{project}/opened' },
+    outputs: { method: 'GET', path: '/api/projects/{project}/outputs' },
+    patch: { method: 'PATCH', path: '/api/projects/{project}' },
+    register: { method: 'POST', path: '/api/projects' },
+    removal: { method: 'GET', path: '/api/projects/{project}/removal' },
+    usage: { method: 'GET', path: '/api/projects/{project}/usage' },
   },
   runtimeSettings: {
     clear: { method: 'DELETE', path: '/api/settings/{category}' },
@@ -175,3 +193,22 @@ export const SUPERVISOR_ROUTES = {
     status: { method: 'GET', path: '/supervisor/status' },
   },
 } as const
+
+// Routes that refuse every agent, whatever its owner switched on,
+// named as area.route; some have no frontend audience.
+export const PERSON_ONLY_ROUTES = [
+  'identity.accountSignInCode',
+  'identity.cancelAccountSignIn',
+  'identity.deleteSecret',
+  'identity.signOutAccount',
+  'identity.startAccountSignIn',
+  'identity.stopMachineTrust',
+  'identity.trustMachine',
+  'identity.writeSecret',
+  'models.cancelProviderSignIn',
+  'models.clearProviderCredentials',
+  'models.pollProviderSignIn',
+  'models.saveProviderCredentials',
+  'models.startProviderSignIn',
+  'runtimeSettings.answerSecurity',
+] as const

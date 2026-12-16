@@ -8538,7 +8538,7 @@ describe("workflow library wire", () => {
     );
     expect(requests[0]).toEqual({
       url: "http://test/api/environment",
-      init: { cache: "no-store", signal: controller.signal },
+      init: { method: "GET", cache: "no-store", signal: controller.signal },
     });
     const { conn: standalone } = submitHarness(() =>
       jsonResponse(200, { environment: null }),
@@ -8665,10 +8665,13 @@ describe("workflow library wire", () => {
         patch: { name: "Renamed" },
       });
       const { conn: stale } = submitHarness(() =>
-        jsonResponse(409, { error: "stale" }),
+        jsonResponse(409, {
+          error: "stale",
+          message: "Read the current revision first.",
+        }),
       );
       await expect(stale.renameProject("p-film", "Other", 6)).rejects.toThrow(
-        "changed elsewhere",
+        "Project changed elsewhere. Refresh before saving. Read the current revision first.",
       );
     },
   );
@@ -9179,11 +9182,18 @@ describe("workflow library wire", () => {
 
   it("listLibrary throws on a rejected cursor (restart from page one)", async () => {
     const { conn } = submitHarness(() =>
-      jsonResponse(400, { error: "cursor-query-mismatch" }),
+      jsonResponse(400, {
+        error: "invalid",
+        message: "Cursor does not match this query.",
+      }),
     );
     await expect(
       conn.listLibrary({ scope: "local", cursor: "stale" }),
-    ).rejects.toThrow("400");
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "invalid",
+      serverMessage: "Cursor does not match this query.",
+    });
   });
 
   it("pages catalog templates with every filter and keeps only decoded descriptors", async () => {
