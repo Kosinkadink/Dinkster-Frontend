@@ -70,7 +70,7 @@ describe('peek: refusals', () => {
     [410, 'evicted'],
     [406, 'type-not-loadable'],
   ])('maps %i %s to structured data', async (status, reason) => {
-    const { client } = harness(() => jsonResponse(status, { available: false, reason, error: `msg ${reason}` }))
+    const { client } = harness(() => jsonResponse(status, { available: false, reason, error: reason, message: `msg ${reason}` }))
     const res = await client.peek(Q)
     expect(res).toEqual({ available: false, reason, status, error: `msg ${reason}` })
   })
@@ -288,8 +288,8 @@ describe('rendition: bytes and immutable cache', () => {
     [406, 'unavailable-rendition'],
     [404, 'bad-element'],
   ])('preserves published rendition refusal %i %s', async (status, reason) => {
-    const { client } = harness(() => jsonResponse(status, { available: false, reason, error: reason }))
-    expect(await client.rendition(Q, 'pack-kind')).toEqual({ available: false, reason, status, error: reason })
+    const { client } = harness(() => jsonResponse(status, { available: false, reason, error: reason, message: `msg ${reason}` }))
+    expect(await client.rendition(Q, 'pack-kind')).toEqual({ available: false, reason, status, error: `msg ${reason}` })
   })
 
   it('passes signals to fetch and structures fetch aborts and failures', async () => {
