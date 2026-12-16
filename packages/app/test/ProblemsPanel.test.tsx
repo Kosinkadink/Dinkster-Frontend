@@ -25,7 +25,7 @@ const app = {
   workflowDependenciesChanged: createSignal(0),
   comparisonCompilesChanged: createSignal(0),
   modelDownloadTasks: createSignal(new Map()),
-  projectNeedsReview: createSignal(undefined),
+  projectNeeds: { projectNeedsReview: createSignal(undefined) },
   activeTab: () => tab, registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
   missingWorkflowModels: () => undefined,
 } as unknown as AppState

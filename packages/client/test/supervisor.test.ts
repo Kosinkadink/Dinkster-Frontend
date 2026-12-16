@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { asConnectionId } from '@dinkster/core'
-import { classifySupervisorError, classifySupervisorResponse, DinksterConnection, EngineNotReadyError, fetchSupervisorEngineLog, noEngineOpen, parseSupervisorStatus, RequestFailure, restartSupervisorEngine, type FetchLike } from '../src/index.js'
+import { classifySupervisorError, classifySupervisorResponse, DinksterConnection, EngineNotReadyError, fetchSupervisorEngineLog, fetchSupervisorStatusResponse, noEngineOpen, parseSupervisorStatus, RequestFailure, restartSupervisorEngine, type FetchLike } from '../src/index.js'
 
 const jsonResponse = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -48,6 +48,23 @@ describe('parseSupervisorStatus from the always-on process', () => {
     expect(home).toEqual({ protocol: 1, state: 'stopped', role: 'home', installations: 0 })
     expect(noEngineOpen(home)).toBe(true)
     expect(noEngineOpen(parseSupervisorStatus({ protocol: 1, state: 'stopped' }))).toBe(false)
+  })
+})
+
+describe('fetchSupervisorStatusResponse', () => {
+  it('returns a standalone engine 404 for classification and throws other refusals', async () => {
+    const sent: { url: string; build: string | null }[] = []
+    const answer = (status: number): FetchLike => async (url, init) => {
+      sent.push({ url, build: new Headers(init?.headers).get('X-Dinkster-Build') })
+      return jsonResponse(status, { error: 'engine-not-ready' })
+    }
+    const absent = await fetchSupervisorStatusResponse('http://test/', {
+      headers: { 'X-Dinkster-Build': 'b1' },
+      fetchFn: answer(404),
+    })
+    expect(await classifySupervisorResponse(absent)).toEqual({ kind: 'absent' })
+    expect(sent).toEqual([{ url: 'http://test/supervisor/status', build: 'b1' }])
+    await expect(fetchSupervisorStatusResponse('http://test', { fetchFn: answer(503) })).rejects.toMatchObject({ status: 503 })
   })
 })
 

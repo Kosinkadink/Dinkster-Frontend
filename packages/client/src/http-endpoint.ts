@@ -1,17 +1,26 @@
 import type { FetchLike } from './connection-contract.js'
-import { ENGINE_ROUTES } from './http-routes.generated.js'
+import { ENGINE_ROUTES, SUPERVISOR_ROUTES } from './http-routes.generated.js'
 import { requestFailure } from './request-failure.js'
 
 /**
- * The one way the client calls a declared engine route. Route names, methods,
- * and path templates come from the engine's route catalog
- * (`http-routes.generated.ts`), so a request can only name a route the
- * engine declares, and each area's client must implement every
- * frontend-audience route of its area (`RouteMethods`).
+ * The one way the client calls a declared route. Route names, methods, and
+ * path templates come from the route catalog (`http-routes.generated.ts`),
+ * so a request can only name a declared route, and each area's client must
+ * implement every frontend-audience route of its area (`RouteMethods`).
+ *
+ * Each area belongs to one listener at the address a client holds: the
+ * engine, or the supervisor in front of it. The generated table an area sits
+ * in decides which transport its client is built on, so a caller never
+ * chooses the listener.
  */
 
-type Routes = typeof ENGINE_ROUTES
+type EngineTable = typeof ENGINE_ROUTES
+type SupervisorTable = typeof SUPERVISOR_ROUTES
+type Routes = EngineTable & SupervisorTable
+const ROUTES: Routes = { ...ENGINE_ROUTES, ...SUPERVISOR_ROUTES }
 export type RouteArea = keyof Routes
+export type EngineArea = keyof EngineTable
+export type SupervisorArea = keyof SupervisorTable
 export type RouteName<A extends RouteArea> = keyof Routes[A] & string
 type RoutePath<
   A extends RouteArea,
@@ -45,10 +54,23 @@ export type RouteMethods<A extends RouteArea> = {
   readonly [N in RouteName<A>]: (...args: never[]) => Promise<unknown>
 }
 
+/** Reaches the engine, through the connection's signed-in fetch. */
 export interface RouteTransport {
   readonly baseUrl: string
   readonly fetchFn: FetchLike
+  readonly listener?: 'engine'
 }
+
+/** Reaches the supervisor in front of the engine, which has no principal sign-in. */
+export interface SupervisorTransport {
+  readonly baseUrl: string
+  readonly fetchFn: FetchLike
+  readonly listener: 'supervisor'
+}
+
+type TransportFor<A extends RouteArea> = A extends SupervisorArea
+  ? SupervisorTransport
+  : RouteTransport
 
 /** Build a declared route URL for HTTP requests, sockets, and cache identity. */
 export function routeUrl<A extends RouteArea, N extends RouteName<A>>(
@@ -57,9 +79,7 @@ export function routeUrl<A extends RouteArea, N extends RouteName<A>>(
   name: N,
   request: RouteLocation<RoutePath<A, N>>,
 ): string {
-  const route = ENGINE_ROUTES[area][name] as {
-    readonly path: string
-  }
+  const route = (ROUTES[area] as Readonly<Record<string, { readonly path: string }>>)[name]!
   const params = (request.params ?? {}) as Readonly<Record<string, string>>
   const path = route.path.replace(/\{([^}]+)\}/g, (_, key: string) =>
     encodeURIComponent(params[key]!),
@@ -73,23 +93,27 @@ export function routeUrl<A extends RouteArea, N extends RouteName<A>>(
  * `RequestFailure` carrying the engine's error code and message.
  */
 export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
-  transport: RouteTransport,
+  transport: TransportFor<A>,
   area: A,
   name: N,
   request: RouteRequest<RoutePath<A, N>>,
 ): Promise<Response> {
-  const route = ENGINE_ROUTES[area][name] as { readonly method: string }
+  const route = (ROUTES[area] as Readonly<Record<string, { readonly method: string }>>)[name]!
   const response = await transport.fetchFn(
     routeUrl(transport.baseUrl, area, name, request),
     {
       method: route.method,
-      ...(request.headers === undefined ? {} : { headers: request.headers }),
-      ...(request.body === undefined
+      ...(request.body === undefined && request.headers === undefined
         ? {}
         : {
-            headers: { ...request.headers, 'Content-Type': 'application/json' },
-            body: JSON.stringify(request.body),
+            headers: {
+              ...request.headers,
+              ...(request.body === undefined
+                ? {}
+                : { 'Content-Type': 'application/json' }),
+            },
           }),
+      ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       ...(request.cache === undefined ? {} : { cache: request.cache }),
       ...(request.redirect === undefined ? {} : { redirect: request.redirect }),
