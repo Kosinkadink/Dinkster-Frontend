@@ -97,7 +97,7 @@ export type {
   AssetConsentRequest,
   ImportAssetReference,
 } from "./dialog-requests.js";
-export { isFrozenTab, isReadOnlyTab } from "./editors.js";
+export { isFrozenTab, isReadOnlyTab, sharedReadOnlyReason } from "./editors.js";
 export { LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename, type RegionKind } from "./app-state-workspace-events.js"
 export { comboRefreshAdvancementPlan, comboRefreshAdvancement, controllerAdvancement, advancementInvocation, controllerAdvancementPlan, EMPTY_CANVAS_SELECTION, toggledSelectionMode, toggledSelectionCollapsed, GLOBAL_PROBLEMS_OWNER, visibleProblems, firstOccurrencePaths, currentGraphId, editedSubgraphDefinition, pushGraph, truncateGraphStack, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, diagnosticFocusPlan, diagnosticFocusTarget, type AdvancementStep, type AdvancementPlan, type ComboRefreshStep, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type NodeMode, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState, type DiagnosticFocusPlan } from "./app-state-navigation.js"
 export { projectUnsavedWorkflowCount, orderWorkspaceOperations, BACKENDS_KEY, canonicalBackendUrl, rebaseBackendLists, backendConnectionStatus, backendMetadataError, type PersistedBackend, type BackendListRebase, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
@@ -12089,7 +12089,9 @@ export class AppState {
           // the probe/connect is in flight (another membership adopting, an
           // unrelated tab closing, even a crash before this settles) must keep
           // writing this record - it has no live entry yet to represent it.
+          // Its tab refuses edits meanwhile: rejoining replaces the document.
           this.collabRejoinPending.hold(record);
+          this.markAwaitingRejoin(restored, true);
           const descriptor = await this.collabTransport.get(
             record.baseUrl,
             record.sessionId,
@@ -12137,6 +12139,8 @@ export class AppState {
           }
         } finally {
           this.collabPending.delete(flight);
+          if (restored !== undefined && !this.collabRejoinPending.holdsDocument(record.documentId))
+            this.markAwaitingRejoin(restored, false);
         }
       }),
     );
@@ -12145,6 +12149,17 @@ export class AppState {
       this.collabRejoinPending.watch(this.backends.get(), () => {
         void this.rejoinCollabSessions();
       });
+  }
+
+  /** Sets whether the tab holding ``restored``'s document waits to rejoin its session. */
+  private markAwaitingRejoin(restored: Tab, awaiting: boolean): void {
+    this.tabs.update((tabs) =>
+      tabs.map((tab) => {
+        if (tab.store !== restored.store || (tab.awaitingRejoin === true) === awaiting) return tab;
+        const { awaitingRejoin: _awaiting, ...rest } = tab;
+        return awaiting ? { ...rest, awaitingRejoin: true } : rest;
+      }),
+    );
   }
 
   private dropTabTarget(tabId: string): void {
