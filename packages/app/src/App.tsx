@@ -92,13 +92,10 @@ import {
   resolveDeepLinkBackend,
 } from "./connection-profiles.js";
 import { libraryPanel } from "./LibraryPanel.js";
-import { assetsPanel } from "./AssetsBody.js";
 import { logsPanel } from "./LogPanel.js";
-import { storagePanel } from "./StoragePanel.js";
-import { backendsPanel } from "./BackendsPanel.js";
-import { memoryPanel } from "./ResourcesPanel.js";
 import { runsPanel } from "./RunControls.js";
 import { createRunsView } from "./RunsView.js";
+import { createBackendPanels } from "./BackendPanels.js";
 import { extensionsPanel } from "./ExtensionsPanel.js";
 import { boundaryPanel } from "./BoundaryPanel.js";
 import { nodeHelpPanel } from "./help/NodeHelpPanel.js";
@@ -195,7 +192,6 @@ import {
 } from "./settings.js";
 import { SettingsDialog, type SettingsViewState } from "./SettingsDialog.js";
 import { ModelReviewDialogs } from "./ModelReviewDialogs.js";
-import { AssetsBody } from "./AssetsBody.js";
 import { ProductModalSurface as ModalSurface } from "@dinkster/ui";
 import {
   attachDomTooltips,
@@ -2231,126 +2227,20 @@ export function App(props: {
       />
     );
   };
-  const [storageFocus, setStorageFocus] = createSolidSignal<{
-    readonly id: string;
-    readonly hiddenModels?: boolean;
-    readonly modelLocationId?: string;
-    readonly addModelFolder?: boolean;
-  }>();
-  const openStorage = (backend = activeBackend()): void => {
-    setStorageFocus({ id: backend.id });
-    app.modalPanel.set("");
-    setPanelOpen(app.panels, app.dock, "storage", "left", true);
-  };
-  const storageRequest = useSignal(app.storageOpenRequest);
-  createEffect(() => {
-    const request = storageRequest();
-    if (request === undefined) return;
-    const backend = backends().find((backend) => backend.id === request.id);
-    if (backend !== undefined) {
-      openStorage(backend);
-      setStorageFocus(request);
-    }
-    app.storageOpenRequest.set(undefined);
+  const {
+    openStorage,
+    setResourcesBackend,
+    setBackendsFocus,
+    panels: backendPanels,
+  } = createBackendPanels({
+    app,
+    message,
+    backends,
+    activeBackend,
+    // Declared further down; the panels call them only once shown.
+    zoneOpen: (zone) => zoneOpen(zone),
+    zoneHasActive: (zone, id) => zoneHasActive(zone, id),
   });
-  const openBackendSettings = (backend: Backend): void => {
-    app.openSettings({ category: `backend:${backend.id}`, id: "" });
-  };
-  const unregisterStorageCommand = app.frontendDoors.command("storage.open", {
-    get label() {
-      return message("storagePanel.title");
-    },
-    run: () => openStorage(),
-  });
-  onCleanup(unregisterStorageCommand);
-  const [assetsBackendId, setAssetsBackendId] = createSolidSignal<string>();
-  const [assetsMountFocus, setAssetsMountFocus] = createSolidSignal<{
-    readonly mountId: string;
-  }>();
-  const [assetsModelsFocus, setAssetsModelsFocus] = createSolidSignal<{
-    readonly modelLocationId: string;
-  }>();
-  const activeAssetsBackendId = createMemo(() => activeBackend().id);
-  createEffect(() => {
-    activeAssetsBackendId();
-    setAssetsBackendId(undefined);
-    setAssetsMountFocus(undefined);
-    setAssetsModelsFocus(undefined);
-  });
-  let assetsKindId: string | undefined;
-  const AssetsPanelBody = () => {
-    onCleanup(() => setAssetsModelsFocus(undefined));
-    return (
-      <Show
-        when={
-          backends().find((backend) => backend.id === assetsBackendId()) ??
-          activeBackend()
-        }
-        keyed
-      >
-        {(backend) => {
-          const project = activeProjectId();
-          return backend.protocol === "dinkster" ? (
-            <AssetsBody
-              connection={backend.connection}
-              backendId={String(backend.id)}
-              baseUrl={backend.baseUrl}
-              backendLabel={backend.label}
-              initialKindId={assetsKindId}
-              onKindChange={(id) => {
-                assetsKindId = id;
-              }}
-              mountFocus={assetsMountFocus()}
-              modelsFocus={assetsModelsFocus()}
-              onOpenStorage={() => openStorage(backend)}
-              onAddModelFolder={() => {
-                openStorage(backend);
-                setStorageFocus({ id: backend.id, addModelFolder: true });
-              }}
-              modelDownloads={app.modelDownloadJobsFor(backend, project)}
-              onModelDownload={(job) => {
-                const requirement = {
-                  name: job.name,
-                  kind: job.kind,
-                  ...(job.digest === undefined
-                    ? {}
-                    : {
-                        asset: {
-                          digest: job.digest,
-                          name: job.name,
-                          size: job.size,
-                          mediaType: "application/octet-stream",
-                          virtualPath: job.file,
-                        },
-                      }),
-                };
-                app.openModelDownloads(
-                  backend,
-                  [{ ...requirement, source: job.source }],
-                  {
-                    focusedModel: requirement,
-                    stillCurrent: () =>
-                      backends().includes(backend) &&
-                      activeProjectId() === project,
-                  },
-                );
-              }}
-            />
-          ) : (
-            <ProductEmptyState
-              title={message("shell.backend.assetsRequireNative")}
-            />
-          );
-        }}
-      </Show>
-    );
-  };
-  const [resourcesBackend, setResourcesBackend] = createSolidSignal<{
-    readonly id: string;
-  }>();
-  const [backendsFocus, setBackendsFocus] = createSolidSignal<{
-    readonly id: string;
-  }>();
   const selectionContext = useSelectionContext(app);
   createEffect(() => {
     const view = selectionContext();
@@ -2628,79 +2518,11 @@ export function App(props: {
   );
   const unregisterPanels = [
     registerBuiltinPanel(libraryPanel({ message, component: LibraryBody })),
-    registerBuiltinPanel(assetsPanel({ message, component: AssetsPanelBody })),
+    registerBuiltinPanel(backendPanels.assets),
     registerBuiltinPanel(logsPanel({ message, component: LogsBody })),
-    registerBuiltinPanel(
-      storagePanel({
-        message,
-        props: (surface) => ({
-          app,
-          get focusBackend() {
-            return storageFocus();
-          },
-          activeBackend,
-          get visible() {
-            return (
-              surface.placement === "floating" ||
-              surface.placement === "window" ||
-              DOCK_ZONE_IDS.some(
-                (zone) => zoneOpen(zone) && zoneHasActive(zone, "storage"),
-              )
-            );
-          },
-          onOpenModels: (backend, modelLocationId) => {
-            setAssetsBackendId(backend.id);
-            setAssetsMountFocus(undefined);
-            setAssetsModelsFocus({ modelLocationId });
-            app.modalPanel.set("");
-            setPanelOpen(app.panels, app.dock, "assets", "left", true);
-          },
-          onOpenAssets: (backend, mountId) => {
-            setAssetsBackendId(backend.id);
-            setAssetsMountFocus(
-              mountId === undefined ? undefined : { mountId },
-            );
-            setPanelOpen(app.panels, app.dock, "assets", "left", true);
-          },
-        }),
-      }),
-    ),
-    registerBuiltinPanel(
-      backendsPanel({
-        message,
-        props: () => ({
-          app,
-          get activeBackendId() {
-            return activeBackend().id;
-          },
-          get focusBackend() {
-            return backendsFocus();
-          },
-          onOpenStorage: openStorage,
-          onOpenSettings: openBackendSettings,
-          onOpenResources: (backend) => {
-            setResourcesBackend({ id: backend.id });
-            setPanelOpen(app.panels, app.dock, "memory", "left", true);
-          },
-        }),
-      }),
-    ),
-    registerBuiltinPanel(
-      memoryPanel({
-        message,
-        props: () => ({
-          get backends() {
-            return backends();
-          },
-          get activeBackendId() {
-            return activeBackend().id;
-          },
-          get focusBackend() {
-            return resourcesBackend();
-          },
-        }),
-      }),
-    ),
+    registerBuiltinPanel(backendPanels.storage),
+    registerBuiltinPanel(backendPanels.backends),
+    registerBuiltinPanel(backendPanels.memory),
     registerBuiltinPanel(runsPanel({ message, component: RunsPanel })),
     registerBuiltinPanel(
       extensionsPanel({
