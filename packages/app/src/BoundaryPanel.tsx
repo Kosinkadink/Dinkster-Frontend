@@ -8,6 +8,7 @@
  */
 
 import type { PanelDescriptor } from './panels.js'
+import { ZIP } from '@dinkster/core/display-tokens'
 import { createEffect, createMemo, createSignal as createSolidSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import Plus from 'lucide-solid/icons/plus'
 import { Crosshair, Eraser, Group } from 'lucide-solid'
@@ -1588,7 +1589,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                     <p class="boundary-eyebrow">{message('boundary.region.occurrenceSettings')}</p>
                     <h3>{message(`canvas.hover.region.${region().region.kind}Title`)}</h3>
                   </div>
-                  <span class="boundary-state-badge">{region().region.binding ?? 'zip'}</span>
+                  <span class="boundary-state-badge">{region().region.binding ?? ZIP}</span>
                 </div>
                 <div class="region-control" role="group" aria-label={message('boundary.region.bindingAria')}>
                   <span class="region-control-label">{message('boundary.region.binding')}</span>

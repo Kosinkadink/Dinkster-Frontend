@@ -16154,7 +16154,7 @@ export function CanvasHost(props: {
                       <ProductLoading
                         label={
                           currentItem().media.statusMessage ??
-                          "Loading preview..."
+                          message("preview.loading")
                         }
                       />
                     </NodeMediaWorld>
@@ -19082,7 +19082,7 @@ export function CanvasHost(props: {
               : { title: { ...p.title, scale: editorViewport().scale } })}
             testid="net-prompt"
             placeholder={
-              p.mode === "create" ? "Net name..." : "New net name..."
+              message(p.mode === "create" ? "canvas.net.namePlaceholder" : "canvas.net.newNamePlaceholder")
             }
             initial={p.initial}
             onCommit={netPromptCommit}
