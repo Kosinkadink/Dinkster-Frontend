@@ -6,6 +6,7 @@ import {
 } from "./credentials.js";
 import { requestWithDeadline } from "./request-deadline.js";
 import { registryFetch } from "./registry-fetch.js";
+import { routeLabel } from "./http-endpoint.js";
 import {
   fetchRequest,
   RequestFailure,
@@ -2199,19 +2200,19 @@ export function parseAssetGuessMatches(value: unknown): readonly AssetGuessMatch
     value === null ||
     !Array.isArray((value as Record<string, unknown>)["matches"])
   )
-    throw new Error("POST /api/assets/guess: malformed response");
+    throw new Error(`${routeLabel("assetGuess", "guess")}: malformed response`);
   return (value as { matches: unknown[] }).matches.map((raw) => {
     if (typeof raw !== "object" || raw === null)
-      throw new Error("POST /api/assets/guess: malformed match");
+      throw new Error(`${routeLabel("assetGuess", "guess")}: malformed match`);
     const match = raw as Record<string, unknown>;
     if (
       typeof match["query"] !== "string" ||
       !Array.isArray(match["candidates"])
     )
-      throw new Error("POST /api/assets/guess: malformed match");
+      throw new Error(`${routeLabel("assetGuess", "guess")}: malformed match`);
     const candidates = match["candidates"].map((entry): AssetGuessCandidate => {
       if (typeof entry !== "object" || entry === null)
-        throw new Error("POST /api/assets/guess: malformed candidate");
+        throw new Error(`${routeLabel("assetGuess", "guess")}: malformed candidate`);
       const c = entry as Record<string, unknown>;
       if (
         typeof c["digest"] !== "string" ||
@@ -2219,7 +2220,7 @@ export function parseAssetGuessMatches(value: unknown): readonly AssetGuessMatch
         typeof c["confidence"] !== "string" ||
         typeof c["held"] !== "boolean"
       )
-        throw new Error("POST /api/assets/guess: malformed candidate");
+        throw new Error(`${routeLabel("assetGuess", "guess")}: malformed candidate`);
       const optionalString = (key: string) =>
         c[key] === undefined || typeof c[key] === "string";
       if (
@@ -2235,7 +2236,7 @@ export function parseAssetGuessMatches(value: unknown): readonly AssetGuessMatch
           (!Array.isArray(c["declaredBy"]) ||
             !c["declaredBy"].every((id) => typeof id === "string")))
       )
-        throw new Error("POST /api/assets/guess: malformed candidate");
+        throw new Error(`${routeLabel("assetGuess", "guess")}: malformed candidate`);
       return {
         digest: c["digest"],
         name: c["name"],

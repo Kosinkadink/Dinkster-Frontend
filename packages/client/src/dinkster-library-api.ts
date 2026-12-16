@@ -2,6 +2,7 @@ import { loadDocument, sha256Hex, type WorkflowDocument } from "@dinkster/core";
 import type { FetchLike } from "./connection-contract.js";
 import { requestFailure } from "./request-failure.js";
 import { ExecutionRoutes } from "./routes/execution.js";
+import { routeLabel } from "./http-endpoint.js";
 import { LibraryBrowseRoutes } from "./routes/library-browse.js";
 import { LibraryRecordsRoutes } from "./routes/library-records.js";
 import { CatalogRoutes } from "./routes/catalog.js";
@@ -217,7 +218,7 @@ export async function getLibraryRecordApi(
   if (!res.ok) throw await requestFailure(res);
   const payload: unknown = await res.json();
   if (!isLibraryRecord(payload))
-    throw new Error("GET /api/library: malformed response");
+    throw new Error(`${routeLabel("libraryRecords", "get")}: malformed response`);
   return payload;
 }
 
@@ -239,7 +240,7 @@ export async function createLibraryRecordApi(
   });
   const payload: unknown = await res.json();
   if (!isLibraryRecord(payload))
-    throw new Error("POST /api/library: malformed response");
+    throw new Error(`${routeLabel("libraryRecords", "create")}: malformed response`);
   return payload;
 }
 
@@ -264,7 +265,7 @@ export async function patchLibraryRecordApi(
   if (res.status === 409) return { ok: false, conflict: true };
   const payload: unknown = await res.json();
   if (!isLibraryRecord(payload))
-    throw new Error("PATCH /api/library: malformed response");
+    throw new Error(`${routeLabel("libraryRecords", "update")}: malformed response`);
   return { ok: true, record: payload };
 }
 
@@ -276,7 +277,7 @@ export async function deleteLibraryRecordApi(
   const res = await new LibraryRecordsRoutes(ctx).delete(id, scope);
   if (res.status === 404) return false;
   if (!res.ok)
-    throw new Error(`DELETE /api/library/${id} failed: ${res.status}`);
+    throw new Error(`${routeLabel("libraryRecords", "delete")} failed: ${res.status}`);
   return true;
 }
 
@@ -315,7 +316,7 @@ export async function getHistoryRunApi(
   const payload: unknown = await res.json();
   const decoded = decodeHistoryRun(payload);
   if (decoded === undefined)
-    throw new Error("GET /api/history: malformed response");
+    throw new Error(`${routeLabel("execution", "historyRecord")}: malformed response`);
   return decoded;
 }
 
