@@ -1679,7 +1679,7 @@ export function App(props: {
   let suppressTabClick: string | undefined;
   let suppressTabClickTimer: ReturnType<typeof setTimeout> | undefined;
   const activateTab = (
-    event: MouseEvent,
+    event: MouseEvent | KeyboardEvent,
     id: string,
     groupId: string,
   ): void => {

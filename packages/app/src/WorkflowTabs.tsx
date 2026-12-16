@@ -1,7 +1,8 @@
 import {
   createEffect,
+  createRoot,
   createSignal,
-  For,
+  getOwner,
   onCleanup,
   Show,
   type JSX,
@@ -20,7 +21,8 @@ import {
   ProductIconButton,
   ProductRefusal,
   ProductRunIcon,
-  scrollTabRow,
+  ProductTabs,
+  type ProductTab,
   type ProductMenuItem,
 } from "@dinkster/ui";
 import Workflow from "lucide-solid/icons/workflow";
@@ -82,7 +84,7 @@ export interface WorkflowTabsProps<T extends WorkflowTabItem> {
   readonly isShared: (tab: T) => boolean;
   readonly renderLeading?: (tab: T) => JSX.Element;
   readonly setRoot: (root: HTMLElement) => void;
-  readonly onActivate: (event: MouseEvent, tab: T) => void;
+  readonly onActivate: (event: MouseEvent | KeyboardEvent, tab: T) => void;
   readonly onClose: (tab: T) => void;
   readonly onRename?:
     | ((tab: T, title: string) => void | string | Promise<void | string>)
@@ -505,47 +507,45 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
     ]
       .filter((value) => value !== undefined)
       .join(", ");
-  const focusAndActivate = (
-    from: T,
-    direction: -1 | 1 | "first" | "last",
-  ): void => {
-    if (props.tabs.length === 0) return;
-    const current = props.tabs.findIndex((tab) => tab.id === from.id);
-    const next =
-      direction === "first"
-        ? props.tabs[0]
-        : direction === "last"
-          ? props.tabs.at(-1)
-          : props.tabs[
-              (current + direction + props.tabs.length) % props.tabs.length
-            ];
-    if (!next) return;
-    const trigger = document.getElementById(
-      workflowTabDomId(next.id),
-    ) as HTMLButtonElement | null;
-    trigger?.focus();
-    props.onActivate(new MouseEvent("click"), next);
+  const eventTab = (event: Event): T | undefined => {
+    const id =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>(".tab")?.dataset["tabId"]
+        : undefined;
+    return props.tabs.find((tab) => tab.id === id);
   };
-  const onTabKeyDown = (event: KeyboardEvent, tab: T): void => {
-    const direction =
-      event.key === "ArrowRight"
-        ? 1
-        : event.key === "ArrowLeft"
-          ? -1
-          : event.key === "Home"
-            ? "first"
-            : event.key === "End"
-              ? "last"
-              : undefined;
-    if (direction !== undefined) {
-      event.preventDefault();
-      focusAndActivate(tab, direction);
-      return;
+  // Keep title nodes mounted across activation so native double clicks reach them.
+  const owner = getOwner();
+  const entries = new Map<string, { tab: ProductTab; dispose: () => void }>();
+  onCleanup(() => {
+    for (const entry of entries.values()) entry.dispose();
+  });
+  const documentTabs = (
+    describeTab: (tab: () => T) => ProductTab,
+  ): ProductTab[] => {
+    const current = new Set(props.tabs.map((tab) => tab.id));
+    for (const [tab, entry] of entries) {
+      if (current.has(tab)) continue;
+      entry.dispose();
+      entries.delete(tab);
     }
-    if (event.key === "Delete") {
-      event.preventDefault();
-      props.onClose(tab);
-    }
+    return props.tabs.map((tab) => {
+      let entry = entries.get(tab.id);
+      if (!entry) {
+        entry = createRoot(
+          (dispose) => ({
+            dispose,
+            tab: describeTab(
+              () =>
+                props.tabs.find((candidate) => candidate.id === tab.id) ?? tab,
+            ),
+          }),
+          owner,
+        );
+        entries.set(tab.id, entry);
+      }
+      return entry.tab;
+    });
   };
   return (
     <nav
@@ -553,260 +553,268 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
       class="workflow-tabs"
       data-testid="tab-bar"
       aria-label={props.label ?? message("shell.workflowTabs.documents")}
+      onPointerDown={(event) => {
+        const tab = eventTab(event);
+        if (tab) props.onPointerDown(event, tab);
+      }}
+      onContextMenu={(event) => {
+        const tab = eventTab(event);
+        if (!tab) return;
+        event.preventDefault();
+        props.onActivate(event, tab);
+        if (event.clientX === 0 && event.clientY === 0) {
+          const rect = document
+            .getElementById(workflowTabDomId(tab.id))
+            ?.getBoundingClientRect();
+          setMenu({
+            tab,
+            x: (rect?.left ?? 0) + 8,
+            y: (rect?.bottom ?? 0) - 2,
+          });
+        } else setMenu({ tab, x: event.clientX, y: event.clientY });
+      }}
+      onAuxClick={(event) => {
+        const tab = eventTab(event);
+        if (!tab || event.button !== 1) return;
+        event.preventDefault();
+        props.onClose(tab);
+      }}
+      onKeyDown={(event) => {
+        const tab = eventTab(event);
+        if (
+          !tab ||
+          event.key !== "Delete" ||
+          !(event.target instanceof Element) ||
+          !event.target.closest('[role="tab"]')
+        )
+          return;
+        event.preventDefault();
+        props.onClose(tab);
+      }}
     >
-      {/* Keep close/new buttons outside the tablist without changing visual scroll order. */}
-      <div
-        class="visually-hidden"
-        role="tablist"
-        aria-label={props.label ?? message("shell.workflowTabs.openWorkflows")}
-        aria-owns={props.tabs.map((tab) => workflowTabDomId(tab.id)).join(" ")}
-      />
-      <div
-        class="workflow-tablist"
-        data-tooltip-session="workflow-tabs"
-        data-tooltip-session-return
-        on:wheel={scrollTabRow}
-      >
-        <For each={props.tabs}>
-          {(tab, index) => (
-            <>
-              <Show when={props.dropIndex === index()}>
-                <div class="tab-drop-slot" aria-hidden="true" />
-              </Show>
-              <div
-                classList={{
-                  tab: true,
-                  active: tab.id === props.activeId,
-                  dragging: props.draggedId === tab.id,
-                }}
-                data-frozen={props.isFrozen(tab) ? "true" : undefined}
-                data-shared={props.isShared(tab) ? "true" : undefined}
-                data-tab-id={tab.id}
-                data-drop-index={
-                  props.draggedId === tab.id ? props.insertionIndex : undefined
-                }
-                onPointerDown={(event) => props.onPointerDown(event, tab)}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  props.onActivate(event, tab);
-                  if (event.clientX === 0 && event.clientY === 0) {
-                    // Keyboard-initiated menu (ContextMenu key / Shift+F10): anchor to the tab.
-                    const rect = document
-                      .getElementById(workflowTabDomId(tab.id))
-                      ?.getBoundingClientRect();
-                    setMenu({
-                      tab,
-                      x: (rect?.left ?? 0) + 8,
-                      y: (rect?.bottom ?? 0) - 2,
-                    });
-                    return;
-                  }
-                  setMenu({ tab, x: event.clientX, y: event.clientY });
-                }}
-                onAuxClick={(event) => {
-                  if (event.button !== 1) return;
-                  event.preventDefault();
-                  props.onClose(tab);
-                }}
-              >
-                {props.renderLeading?.(tab)}
-                <Show
-                  when={renaming() !== tab.id}
-                  fallback={
-                    <span class="tab-select">
-                      <ProductRunIcon
-                        icon={workflowTabIcon(tab, props.isFrozen(tab))}
-                        running={props.runState?.(tab) === "running"}
-                        queued={props.runState?.(tab) === "queued"}
-                        result={
-                          props.runState?.(tab) === "finished"
-                            ? "finished"
-                            : props.runState?.(tab) === "failed"
-                              ? "failed"
-                              : undefined
-                        }
-                      />
-                      <ProductTextInput
-                        class="tab-rename"
-                        aria-label={
-                          savingAs()
-                            ? message("command.workflow.saveAs")
-                            : message("shell.workflowTabs.rename")
-                        }
-                        value={renameValue()}
-                        invalid={renameError() !== undefined}
-                        aria-describedby={
-                          renameError() ? `rename-error-${tab.id}` : undefined
-                        }
-                        readOnly={renamePending()}
-                        placeholder={tab.title}
-                        onInput={(event) => {
-                          setRenameValue(event.currentTarget.value);
-                          setRenameError(undefined);
-                        }}
-                        ref={(input) => {
-                          renameInput = input;
-                          queueMicrotask(() => {
-                            input.focus();
-                            input.select();
-                          });
-                        }}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onBlur={(event) => {
-                          const input = event.currentTarget;
-                          queueMicrotask(() => {
-                            // Replacing a tab's shared snapshot can replace its input without leaving the edit.
-                            if (!input.isConnected) return;
-                            // Leaving a Save As name cancels it rather than adding a workflow.
-                            if (renameError() || renamePending() || savingAs())
-                              setRenaming(undefined);
-                            else void finishRename(tab, input.value, false);
-                          });
-                        }}
-                        onKeyDown={(event) => {
-                          event.stopPropagation();
-                          if (event.key === "Escape") {
-                            event.preventDefault();
-                            setRenaming(undefined);
-                            focusTab(tab);
-                          } else if (event.key === "Enter") {
-                            event.preventDefault();
-                            finishRename(tab, event.currentTarget.value);
-                          }
-                        }}
-                      />
-                      <Show when={renameError()}>
-                        {(error) => (
-                          <Portal>
-                            <ProductRefusal
-                              id={`rename-error-${tab.id}`}
-                              balanced
-                              ref={(element) => {
-                                const place = (): void => {
-                                  if (!renameInput) return;
-                                  element.style.maxWidth = `${window.innerWidth - 16}px`;
-                                  const placement = placeFloatingSurface({
-                                    surface: element.getBoundingClientRect(),
-                                    anchor: renameInput.getBoundingClientRect(),
-                                    bounds: {
-                                      left: 0,
-                                      top: 0,
-                                      right: window.innerWidth,
-                                      bottom: window.innerHeight,
-                                    },
-                                    direction: "block",
-                                    margin: 8,
-                                    gap: 6,
-                                  });
-                                  element.style.left = `${placement.left}px`;
-                                  element.style.top = `${placement.top}px`;
-                                };
-                                queueMicrotask(place);
-                                window.addEventListener("resize", place);
-                                window.addEventListener("scroll", place, true);
-                                onCleanup(() => {
-                                  window.removeEventListener("resize", place);
-                                  window.removeEventListener(
-                                    "scroll",
-                                    place,
-                                    true,
-                                  );
-                                });
-                              }}
-                            >
-                              {error()}
-                            </ProductRefusal>
-                          </Portal>
-                        )}
-                      </Show>
-                    </span>
-                  }
-                >
-                  <button
-                    id={workflowTabDomId(tab.id)}
-                    class="tab-select"
-                    role="tab"
-                    data-tooltip-label={props.tooltip?.(tab) ?? tab.title}
-                    data-tooltip-picture={
-                      tab.editorKind === "graph" ? "" : undefined
+      <ProductTabs
+        appearance="document"
+        ariaLabel={props.label ?? message("shell.workflowTabs.openWorkflows")}
+        selectedId={props.activeId}
+        onSelect={(id, event) =>
+          props.onActivate(
+            event ?? new MouseEvent("click"),
+            props.tabs.find((tab) => tab.id === id)!,
+          )
+        }
+        draggedId={props.draggedId}
+        dropSlot={
+          props.dropIndex === undefined
+            ? undefined
+            : { beforeId: props.tabs[props.dropIndex]?.id }
+        }
+        tabs={documentTabs(
+          (tab): ProductTab => ({
+            id: tab().id,
+            domId: workflowTabDomId(tab().id),
+            get panelId() {
+              return props.panelId ?? "workflow-editor-panel";
+            },
+            get accessibleName() {
+              return label(tab());
+            },
+            get dataAttributes() {
+              return {
+                "data-frozen": props.isFrozen(tab()) ? "true" : undefined,
+                "data-shared": props.isShared(tab()) ? "true" : undefined,
+                "data-drop-index":
+                  props.draggedId === tab().id &&
+                  props.insertionIndex !== undefined
+                    ? String(props.insertionIndex)
+                    : undefined,
+                "data-tooltip-label": props.tooltip?.(tab()) ?? tab().title,
+                "data-tooltip-picture":
+                  tab().editorKind === "graph" ? "" : undefined,
+              };
+            },
+            get leading() {
+              return props.renderLeading?.(tab());
+            },
+            get editor() {
+              return renaming() === tab().id ? (
+                <>
+                  <ProductRunIcon
+                    icon={workflowTabIcon(tab(), props.isFrozen(tab()))}
+                    running={props.runState?.(tab()) === "running"}
+                    queued={props.runState?.(tab()) === "queued"}
+                    result={
+                      props.runState?.(tab()) === "finished"
+                        ? "finished"
+                        : props.runState?.(tab()) === "failed"
+                          ? "failed"
+                          : undefined
                     }
-                    aria-label={label(tab)}
-                    aria-selected={tab.id === props.activeId}
-                    aria-controls={props.panelId ?? "workflow-editor-panel"}
-                    tabindex={tab.id === props.activeId ? 0 : -1}
-                    onClick={(event) => props.onActivate(event, tab)}
-                    onKeyDown={(event) => onTabKeyDown(event, tab)}
-                  >
-                    <ProductRunIcon
-                      icon={workflowTabIcon(tab, props.isFrozen(tab))}
-                      running={props.runState?.(tab) === "running"}
-                      queued={props.runState?.(tab) === "queued"}
-                      result={
-                        props.runState?.(tab) === "finished"
-                          ? "finished"
-                          : props.runState?.(tab) === "failed"
-                            ? "failed"
-                            : undefined
+                  />
+                  <ProductTextInput
+                    class="tab-rename"
+                    aria-label={
+                      savingAs()
+                        ? message("command.workflow.saveAs")
+                        : message("shell.workflowTabs.rename")
+                    }
+                    value={renameValue()}
+                    invalid={renameError() !== undefined}
+                    aria-describedby={
+                      renameError() ? `rename-error-${tab().id}` : undefined
+                    }
+                    readOnly={renamePending()}
+                    placeholder={tab().title}
+                    onInput={(event) => {
+                      setRenameValue(event.currentTarget.value);
+                      setRenameError(undefined);
+                    }}
+                    ref={(input) => {
+                      renameInput = input;
+                      queueMicrotask(() => {
+                        input.focus();
+                        input.select();
+                      });
+                    }}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onBlur={(event) => {
+                      const input = event.currentTarget;
+                      queueMicrotask(() => {
+                        // Replacing a tab's shared snapshot can replace its input without leaving the edit.
+                        if (!input.isConnected) return;
+                        // Leaving a Save As name cancels it rather than adding a workflow.
+                        if (renameError() || renamePending() || savingAs())
+                          setRenaming(undefined);
+                        else void finishRename(tab(), input.value, false);
+                      });
+                    }}
+                    onKeyDown={(event) => {
+                      event.stopPropagation();
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        setRenaming(undefined);
+                        focusTab(tab());
+                      } else if (event.key === "Enter") {
+                        event.preventDefault();
+                        finishRename(tab(), event.currentTarget.value);
                       }
-                    />
-                    <span
-                      class="tab-title"
-                      data-tooltip-visible-label
-                      onDblClick={() => startRename(tab)}
-                    >
-                      {tab.title}
-                    </span>
-                  </button>
-                </Show>
+                    }}
+                  />
+                  <Show when={renameError()}>
+                    {(error) => (
+                      <Portal>
+                        <ProductRefusal
+                          id={`rename-error-${tab().id}`}
+                          balanced
+                          ref={(element) => {
+                            const place = (): void => {
+                              if (!renameInput) return;
+                              element.style.maxWidth = `${window.innerWidth - 16}px`;
+                              const placement = placeFloatingSurface({
+                                surface: element.getBoundingClientRect(),
+                                anchor: renameInput.getBoundingClientRect(),
+                                bounds: {
+                                  left: 0,
+                                  top: 0,
+                                  right: window.innerWidth,
+                                  bottom: window.innerHeight,
+                                },
+                                direction: "block",
+                                margin: 8,
+                                gap: 6,
+                              });
+                              element.style.left = `${placement.left}px`;
+                              element.style.top = `${placement.top}px`;
+                            };
+                            queueMicrotask(place);
+                            window.addEventListener("resize", place);
+                            window.addEventListener("scroll", place, true);
+                            onCleanup(() => {
+                              window.removeEventListener("resize", place);
+                              window.removeEventListener("scroll", place, true);
+                            });
+                          }}
+                        >
+                          {error()}
+                        </ProductRefusal>
+                      </Portal>
+                    )}
+                  </Show>
+                </>
+              ) : undefined;
+            },
+            label: (
+              <>
+                <ProductRunIcon
+                  icon={workflowTabIcon(tab(), props.isFrozen(tab()))}
+                  running={props.runState?.(tab()) === "running"}
+                  queued={props.runState?.(tab()) === "queued"}
+                  result={
+                    props.runState?.(tab()) === "finished"
+                      ? "finished"
+                      : props.runState?.(tab()) === "failed"
+                        ? "failed"
+                        : undefined
+                  }
+                />
+                <span
+                  class="tab-title"
+                  data-tooltip-visible-label
+                  onDblClick={() => startRename(tab())}
+                >
+                  {tab().title}
+                </span>
+              </>
+            ),
+            get trailing() {
+              return (
                 <span class="tab-affordance">
-                  <Show when={props.isDirty(tab)}>
+                  <Show when={props.isDirty(tab())}>
                     <span class="tab-dirty" aria-hidden="true" />
                   </Show>
                   <ProductIconButton
                     icon={X}
                     data-testid="tab-close"
                     label={message("shell.workflowTabs.close", {
-                      title: tab.title,
+                      title: tab().title,
                     })}
-                    tabindex={tab.id === props.activeId ? 0 : -1}
+                    tabindex={tab().id === props.activeId ? 0 : -1}
                     onClick={(event) => {
                       event.stopPropagation();
-                      props.onClose(tab);
+                      props.onClose(tab());
                     }}
                   />
                 </span>
-              </div>
-            </>
-          )}
-        </For>
-        <Show when={props.dropIndex === props.tabs.length}>
-          <div class="tab-drop-slot" aria-hidden="true" />
-        </Show>
-        <Show when={props.showNew !== false}>
-          <Show
-            when={newItems().length > 0}
-            fallback={
-              <ProductIconButton
-                icon={Plus}
-                data-testid="new-tab"
-                data-tooltip-label={message("shell.workflow.new")}
-                label={message("shell.workflow.new")}
-                onClick={props.onNew}
-              />
-            }
-          >
-            <span class="tab-new-menu" data-testid="new-tab">
-              <ProductMenu
-                label={message("templatesEntry.newTab")}
-                items={newItems()}
-                icon={Plus}
-                iconOnly
-                fill="quiet"
-              />
-            </span>
+              );
+            },
+          }),
+        )}
+        trailing={
+          <Show when={props.showNew !== false}>
+            <Show
+              when={newItems().length > 0}
+              fallback={
+                <ProductIconButton
+                  icon={Plus}
+                  data-testid="new-tab"
+                  data-tooltip-label={message("shell.workflow.new")}
+                  label={message("shell.workflow.new")}
+                  onClick={props.onNew}
+                />
+              }
+            >
+              <span class="tab-new-menu" data-testid="new-tab">
+                <ProductMenu
+                  label={message("templatesEntry.newTab")}
+                  items={newItems()}
+                  icon={Plus}
+                  iconOnly
+                  fill="quiet"
+                />
+              </span>
+            </Show>
           </Show>
-        </Show>
-      </div>
+        }
+      />
       <Show when={menuPresence.value()} keyed>
         {(current) => (
           <ProductCascadingMenu
