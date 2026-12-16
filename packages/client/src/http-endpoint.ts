@@ -41,10 +41,10 @@ type RouteLocation<P extends string> = {
 
 export type RouteRequest<P extends string> = RouteLocation<P> & {
   readonly body?: unknown
+  readonly headers?: Readonly<Record<string, string>>
   readonly signal?: AbortSignal
   readonly cache?: RequestCache
   readonly redirect?: RequestRedirect
-  readonly headers?: Readonly<Record<string, string>>
   readonly expectedStatuses?: readonly number[]
   readonly errorDetail?: false
 }

@@ -8,6 +8,7 @@ import { MemoryRoutes } from './memory.js'
 import { RuntimeSettingsRoutes } from './runtime-settings.js'
 import { IdentityRoutes } from './identity.js'
 import { ExecutionRoutes } from './execution.js'
+import { ModelsRoutes, type ModelsContext } from './models.js'
 import { SupervisorRoutes } from './supervisor.js'
 import type { AccountStatus } from '../dinkster-wire.js'
 import type { FetchLike } from '../connection-contract.js'
@@ -18,6 +19,7 @@ export {
   RuntimeSettingsRoutes,
   IdentityRoutes,
   ExecutionRoutes,
+  ModelsRoutes,
   SupervisorRoutes,
 }
 
@@ -26,6 +28,7 @@ export interface EngineApi {
   readonly execution: ExecutionRoutes
   readonly identity: IdentityRoutes
   readonly memory: MemoryRoutes
+  readonly models: ModelsRoutes
   readonly runtimeSettings: RuntimeSettingsRoutes
 }
 
@@ -34,11 +37,13 @@ export function engineApi(
   principal: () => AbortSignal,
   onAccountStatus: (status: AccountStatus) => void,
   onSecretChanged: () => void,
+  models: () => ModelsContext,
 ): EngineApi {
   return {
     execution: new ExecutionRoutes(transport),
     identity: new IdentityRoutes(transport, onAccountStatus, onSecretChanged),
     memory: new MemoryRoutes(transport, principal),
+    models: new ModelsRoutes(models),
     runtimeSettings: new RuntimeSettingsRoutes(transport),
   } satisfies { readonly [A in EngineArea]: RouteMethods<A> }
 }

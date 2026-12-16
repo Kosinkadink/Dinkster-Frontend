@@ -392,7 +392,9 @@ it("reads a machine sign-in and its code only through the code route", async () 
   expect(await connection.api.identity.accountSignInCode()).toBe("KQ7M-2XPD");
   expect(requests.at(-1)).toBe("POST /api/account/sign-in/code");
   status = { ...base, signIn: { state: "pending" } };
-  expect(await connection.api.identity.account()).not.toHaveProperty("machineSignIn");
+  expect(await connection.api.identity.account()).not.toHaveProperty(
+    "machineSignIn",
+  );
   status = {
     ...base,
     signIn: { state: "failed", error: "account-sign-in-expired" },
@@ -1498,7 +1500,7 @@ describe("model provider credentials", () => {
     await connection.cancelModelProviderSignIn("owned / flow");
     expect(calls.at(-1)?.method).toBe("DELETE");
     status = 409;
-    payload = { error: "private-canary" };
+    payload = { error: "provider-sign-in-refused", message: "private-canary" };
     await expect(
       connection.saveModelProviderToken("private-canary"),
     ).rejects.toMatchObject({ status: 409, serverMessage: undefined });
@@ -1529,6 +1531,7 @@ describe("model provider credentials", () => {
       fetchFn: async () =>
         jsonResponse(409, {
           error,
+          message: "The selected source is unavailable.",
           provider,
           source,
           requirementId: "opaque",
@@ -1564,13 +1567,17 @@ describe("model provider credentials", () => {
         kind: "model/checkpoint",
       }),
     ).rejects.toThrow("Malformed model download provider");
-    error = "unrecognized-private-message";
+    error = "model-source-unavailable";
     await expect(
       connection.planModelDownload({
         name: "gated.safetensors",
         kind: "model/checkpoint",
       }),
-    ).rejects.toMatchObject({ status: 409, serverMessage: undefined });
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "model-source-unavailable",
+      serverMessage: "The selected source is unavailable.",
+    });
   });
 });
 
@@ -2022,7 +2029,10 @@ describe("named secrets", () => {
     });
     expect(await connection.api.identity.secret("service_key")).toEqual(absent);
     expect(
-      await connection.api.identity.writeSecret("service_key", "synthetic credential"),
+      await connection.api.identity.writeSecret(
+        "service_key",
+        "synthetic credential",
+      ),
     ).toEqual(own);
     expect(mutations).toEqual([
       {
@@ -2030,7 +2040,9 @@ describe("named secrets", () => {
         body: { value: "synthetic credential", scope: "account" },
       },
     ]);
-    expect(await connection.api.identity.deleteSecret("service_key")).toEqual(deployment);
+    expect(await connection.api.identity.deleteSecret("service_key")).toEqual(
+      deployment,
+    );
     presence = absent;
     expect(await connection.api.identity.secret("service_key")).toEqual(absent);
     expect(mutations).toHaveLength(2);
@@ -2084,14 +2096,14 @@ describe("named secrets", () => {
     );
     status = 403;
     body = { error: secret };
-    await expect(connection.api.identity.writeSecret("service_key", secret)).rejects.toEqual(
-      new Error("Cannot access secret. Try again"),
-    );
+    await expect(
+      connection.api.identity.writeSecret("service_key", secret),
+    ).rejects.toEqual(new Error("Cannot access secret. Try again"));
     expect(writes).toBe(1);
     networkFailure = true;
-    await expect(connection.api.identity.writeSecret("service_key", secret)).rejects.toEqual(
-      new Error("Cannot access secret. Try again"),
-    );
+    await expect(
+      connection.api.identity.writeSecret("service_key", secret),
+    ).rejects.toEqual(new Error("Cannot access secret. Try again"));
     expect(writes).toBe(2);
     networkFailure = false;
     status = 200;
@@ -2162,6 +2174,83 @@ describe("shared model management", () => {
     pendingRemovals: [],
     hiddenModels: [],
   };
+
+  it("revalidates cached model settings through the declared route", async () => {
+    const connection = new DinksterConnection({
+      id: C0,
+      baseUrl: "/engine",
+      clientId: "test",
+      project: state.project,
+      webSocketFactory: () => ({}) as WebSocketLike,
+      fetchFn: async (url, init) => {
+        expect(url).toBe("/engine/api/models/settings?project=work+%2F+client");
+        if (new Headers(init?.headers).get("If-None-Match") === '"models-one"')
+          return new Response(null, {
+            status: 304,
+            headers: { etag: '"models-two"' },
+          });
+        const response = jsonResponse(200, state);
+        response.headers.set("etag", '"models-one"');
+        return response;
+      },
+    });
+    const cached = await connection.fetchModelSettings();
+    expect(connection.modelSettingsEtag).toBe('"models-one"');
+    expect(
+      await connection.fetchModelSettings({
+        ifNoneMatch: connection.modelSettingsEtag,
+        cached,
+      }),
+    ).toBe(cached);
+    expect(connection.modelSettingsEtag).toBe('"models-two"');
+  });
+
+  it("reports unreadable license requests separately from stale license rules without replay", async () => {
+    let status = 400;
+    let code = "invalid-request";
+    let message = "The license revision must be an integer.";
+    const calls: unknown[] = [];
+    const connection = new DinksterConnection({
+      id: C0,
+      baseUrl: "/engine",
+      clientId: "test",
+      webSocketFactory: () => ({}) as WebSocketLike,
+      fetchFn: async (url, init) => {
+        expect(url).toBe("/engine/api/models/licenses?scope=local");
+        expect(init?.method).toBe("PUT");
+        calls.push(JSON.parse(String(init?.body)));
+        return jsonResponse(status, { error: code, message });
+      },
+    });
+    const settings = {
+      revision: 7,
+      rules: {
+        commercial: "allow",
+        "non-commercial": "refuse",
+        unknown: "refuse",
+      } as const,
+      sourceListVersion: "fixture-one",
+    };
+    await expect(
+      connection.updateModelLicenseSettings(settings),
+    ).rejects.toMatchObject({
+      status: 400,
+      code,
+      serverMessage: message,
+    });
+    status = 409;
+    code = "model-license-rules-refused";
+    message = "The license rules changed. Refresh before saving.";
+    await expect(
+      connection.updateModelLicenseSettings(settings),
+    ).rejects.toMatchObject({
+      status: 409,
+      code,
+      serverMessage: message,
+    });
+    const body = { revision: 7, rules: settings.rules };
+    expect(calls).toEqual([body, body]);
+  });
 
   it("keeps discovery incomplete and unavailable facts distinct and rejects mismatched or malformed observations", async () => {
     const fixtures = JSON.parse(
@@ -2427,7 +2516,10 @@ describe("shared model management", () => {
       connection.updateModelSettings(state.settings, state.revision),
     ).rejects.toMatchObject({ status: 409 });
     status = 400;
-    payload = { error: "not a directory: /archive/models" };
+    payload = {
+      error: "invalid-request",
+      message: "not a directory: /archive/models",
+    };
     await expect(
       connection.updateModelSettings(state.settings, state.revision),
     ).rejects.toMatchObject({
@@ -2495,7 +2587,10 @@ describe("shared model management", () => {
       project: "isolated",
       webSocketFactory: () => ({}) as WebSocketLike,
       fetchFn: async (url, init) => {
-        const body = JSON.parse(String(init?.body)) as unknown;
+        const body =
+          init?.body === undefined
+            ? undefined
+            : (JSON.parse(String(init.body)) as unknown);
         calls.push({ url, method: init?.method, body });
         return jsonResponse(
           status,
@@ -2522,9 +2617,9 @@ describe("shared model management", () => {
         body: { asset, kind: hidden.kind },
       },
       {
-        url: "/engine/api/models/hidden/isolated",
+        url: `/engine/api/models/hidden/isolated?identity=${encodeURIComponent(asset.digest)}`,
         method: "DELETE",
-        body: { identity: asset.digest },
+        body: undefined,
       },
     ]);
     await connection.guessAssets(["a.safetensors"]);
@@ -3295,25 +3390,52 @@ describe("runtime settings transport", () => {
     const requests: { url: string; init?: RequestInit }[] = [];
     const section = { value: 17, writable: true };
     const connection = new DinksterConnection({
-      id: C0, baseUrl: "http://engine.test", clientId: "test",
+      id: C0,
+      baseUrl: "http://engine.test",
+      clientId: "test",
       webSocketFactory: () => ({}) as WebSocketLike,
       fetchFn: async (url, init) => {
-        requests.push({ url: String(url), ...(init === undefined ? {} : { init }) });
+        requests.push({
+          url: String(url),
+          ...(init === undefined ? {} : { init }),
+        });
         return requests.length === 4
-          ? jsonResponse(409, { error: "settings-stale", message: "Refresh before saving." })
-          : jsonResponse(200, requests.length === 1 ? { settings: { jobs: section } } : section);
+          ? jsonResponse(409, {
+              error: "settings-stale",
+              message: "Refresh before saving.",
+            })
+          : jsonResponse(
+              200,
+              requests.length === 1 ? { settings: { jobs: section } } : section,
+            );
       },
     });
-    expect(await connection.api.runtimeSettings.settings()).toEqual({ settings: { jobs: section } });
-    expect(await connection.api.runtimeSettings.update("memory headroom", 17)).toEqual(section);
-    expect(await connection.api.runtimeSettings.clear("logging", "pack/a+b")).toEqual(section);
-    expect(requests.map(({ url, init }) => [url, init?.method, init?.body])).toEqual([
+    expect(await connection.api.runtimeSettings.settings()).toEqual({
+      settings: { jobs: section },
+    });
+    expect(
+      await connection.api.runtimeSettings.update("memory headroom", 17),
+    ).toEqual(section);
+    expect(
+      await connection.api.runtimeSettings.clear("logging", "pack/a+b"),
+    ).toEqual(section);
+    expect(
+      requests.map(({ url, init }) => [url, init?.method, init?.body]),
+    ).toEqual([
       ["http://engine.test/api/settings", "GET", undefined],
       ["http://engine.test/api/settings/memory%20headroom", "PUT", "17"],
-      ["http://engine.test/api/settings/logging?field=pack%2Fa%2Bb", "DELETE", undefined],
+      [
+        "http://engine.test/api/settings/logging?field=pack%2Fa%2Bb",
+        "DELETE",
+        undefined,
+      ],
     ]);
-    await expect(connection.api.runtimeSettings.update("jobs", {})).rejects.toMatchObject({
-      status: 409, code: "settings-stale", serverMessage: "Refresh before saving.",
+    await expect(
+      connection.api.runtimeSettings.update("jobs", {}),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "settings-stale",
+      serverMessage: "Refresh before saving.",
     });
   });
 
@@ -3359,7 +3481,10 @@ describe("runtime settings transport", () => {
       fetchFn: async () => replies.shift()!,
     });
     await expect(
-      connection.api.runtimeSettings.update("worker-comfy-args", ["--port", "8188"]),
+      connection.api.runtimeSettings.update("worker-comfy-args", [
+        "--port",
+        "8188",
+      ]),
     ).rejects.toMatchObject({
       status: 400,
       body: expect.objectContaining({
@@ -3371,9 +3496,12 @@ describe("runtime settings transport", () => {
       offendingFlag: "--port",
       owner: "Dinkster server",
     });
-    const withoutExtendedFields = connection.api.runtimeSettings.update("jobs", {
-      maxRunningJobs: 0,
-    });
+    const withoutExtendedFields = connection.api.runtimeSettings.update(
+      "jobs",
+      {
+        maxRunningJobs: 0,
+      },
+    );
     await expect(withoutExtendedFields).rejects.toMatchObject({
       status: 400,
       body: expect.objectContaining({ error: "invalid-settings" }),
@@ -3490,7 +3618,8 @@ describe("principal permissions transport", () => {
       baseUrl: "",
       clientId: "test",
       webSocketFactory: () => ({}) as WebSocketLike,
-      fetchFn: async () => jsonResponse(403, { error: "forbidden", message: "Operator required" }),
+      fetchFn: async () =>
+        jsonResponse(403, { error: "forbidden", message: "Operator required" }),
     });
     await expect(connection.api.identity.principals()).rejects.toMatchObject({
       status: 403,
@@ -3504,7 +3633,11 @@ describe("principal permissions transport", () => {
       baseUrl: "",
       clientId: "test",
       webSocketFactory: () => ({}) as WebSocketLike,
-      fetchFn: async () => jsonResponse(404, { error: "unknown-principal", message: "Unknown principal" }),
+      fetchFn: async () =>
+        jsonResponse(404, {
+          error: "unknown-principal",
+          message: "Unknown principal",
+        }),
     });
     await expect(
       connection.api.identity.permissions("missing", { edit: true }),
@@ -8568,7 +8701,9 @@ describe("workflow library wire", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ revision: 7, accountProject: accountId }),
     });
-    expect(await conn.api.identity.linkAccountProject("p-film", null, 8)).toEqual({
+    expect(
+      await conn.api.identity.linkAccountProject("p-film", null, 8),
+    ).toEqual({
       ...project,
       accountProject: null,
     });
@@ -8612,7 +8747,10 @@ describe("workflow library wire", () => {
     const { conn: empty } = submitHarness(() =>
       jsonResponse(200, { issuer, projects: [] }),
     );
-    expect(await empty.api.identity.accountProjects()).toEqual({ issuer, projects: [] });
+    expect(await empty.api.identity.accountProjects()).toEqual({
+      issuer,
+      projects: [],
+    });
   });
 
   it.each([
@@ -9533,18 +9671,31 @@ describe("memory telemetry transport", () => {
         requests.push({
           url: String(url),
           ...(init?.method === undefined ? {} : { method: init.method }),
-          ...(typeof init?.body === "string" ? { body: JSON.parse(init.body) } : {}),
+          ...(typeof init?.body === "string"
+            ? { body: JSON.parse(init.body) }
+            : {}),
         });
         return String(url).endsWith("/memory/reset-peak")
-          ? jsonResponse(404, { error: "unknown-device", message: "Device is not reported" })
-          : jsonResponse(200, { device: "ram", requestedBytes: 5, freedBytes: 3 });
+          ? jsonResponse(404, {
+              error: "unknown-device",
+              message: "Device is not reported",
+            })
+          : jsonResponse(200, {
+              device: "ram",
+              requestedBytes: 5,
+              freedBytes: 3,
+            });
       },
     });
-    await expect(connection.api.memory.trim("ram", "models", "m1")).resolves.toEqual({
+    await expect(
+      connection.api.memory.trim("ram", "models", "m1"),
+    ).resolves.toEqual({
       requestedBytes: 5,
       freedBytes: 3,
     });
-    const failure = await connection.api.memory.resetPeak("vram:cuda:9").catch((error: unknown) => error);
+    const failure = await connection.api.memory
+      .resetPeak("vram:cuda:9")
+      .catch((error: unknown) => error);
     expect(failure).toMatchObject({
       name: "RequestFailure",
       status: 404,
@@ -9557,7 +9708,11 @@ describe("memory telemetry transport", () => {
         method: "POST",
         body: { device: "ram", consumers: ["models"], items: ["m1"] },
       },
-      { url: "http://test/memory/reset-peak", method: "POST", body: { device: "vram:cuda:9" } },
+      {
+        url: "http://test/memory/reset-peak",
+        method: "POST",
+        body: { device: "vram:cuda:9" },
+      },
     ]);
   });
 });
