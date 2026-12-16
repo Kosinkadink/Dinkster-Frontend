@@ -27,6 +27,7 @@ import '../src/locale.js'
 // drag in layout/link state irrelevant to overlay content).
 const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionKind?: 'map' | 'fold' | 'while' | 'repeat'; frame?: Scene['nodes'][number]['frame']; mode?: 'active' | 'muted' | 'bypassed' }[]): Scene =>
   ({
+    graphId: 'g0',
     nodes: nodes.map((n) => ({
       id: n.id,
       isSubgraph: n.isSubgraph ?? false,
@@ -2207,7 +2208,7 @@ describe('glsl image estimate overlay', () => {
       nodeType: 'test.adjust',
       binding: {
         source: GLSL_SOURCE,
-        images: [{ name: 'u_image', inputId: 'image', driver: { node: 'src', output: 'out' } }],
+        images: [{ name: 'u_image', inputId: 'image', driver: { graphId: 'g0', instancePath: [], node: 'src', output: 'out' } }],
         scalars: [{ name: 'factor', glslType: 'float', value: 1.5 }],
       },
       image: decodedUpstream.image,
@@ -2220,7 +2221,7 @@ describe('glsl image estimate overlay', () => {
       nodeType: 'test.adjust',
       binding: {
         source: GLSL_SOURCE,
-        images: [{ name: 'u_image', inputId: 'image', driver: { node: 'a1', output: 'image' } }],
+        images: [{ name: 'u_image', inputId: 'image', driver: { graphId: 'g0', instancePath: [], node: 'a1', output: 'image' } }],
         scalars: [{ name: 'factor', glslType: 'float', value: 1.5 }],
       },
       image: estimateBitmap,
@@ -2299,6 +2300,53 @@ describe('glsl image estimate overlay', () => {
     const frozen = deriveSceneOverlays({ ...mirrorBase(), frozen: true, imageEstimator: estimator })
     expect(frozen.previews['a1']).toBeUndefined()
     expect(estimate).not.toHaveBeenCalled()
+  })
+
+  it('estimates a mirrored node inside a subgraph shown in its own tab from the still or recorded picture outside', () => {
+    const digest = `blake3:${'c'.repeat(64)}`
+    const stillSchema = {
+      ...imageProducerSchema,
+      type: 'StillSource',
+      body: [
+        { kind: 'input', id: 'image', type: { kind: 'asset', element: { kind: 'concrete', name: 'IMAGE' } }, optional: false, widget: { widgetType: 'ASSET', options: {}, default: null } },
+        { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'IMAGE' }, represents: { input: 'image', rendition: 'decoded-image' } },
+      ],
+    } as unknown as NodeSchema
+    const body = {
+      ...chainDef, id: asGraphDefId('body'), nodes: { a1: chainDef.nodes.a1! }, links: {},
+      boundary: { body: [{ kind: 'input', id: 'picture', binds: { kind: 'port', node: 'a1', port: 'image' } }] },
+    } as unknown as GraphDef
+    const root = {
+      ...chainDef,
+      nodes: { src: { ...defNode('src', 'StillSource'), values: { image: { digest, name: 'still.png', size: 10, mediaType: 'image/png', virtualPath: 'still.png' } } }, use: defNode('use', '#body') },
+      links: { l1: { id: asLinkId('l1'), from: { node: asNodeId('src'), port: asPortId('out') }, to: { node: asNodeId('use'), port: asPortId('picture') } } },
+    } as unknown as GraphDef
+    const still: PreviewSource = { key: `asset:${digest}`, mediaKind: 'image', load: () => Promise.reject(new Error('unused')) }
+    const decodedStill = { image: {} as CanvasImageSource, width: 6, height: 5 }
+    const inOwnTab = (over: Partial<Parameters<typeof deriveSceneOverlays>[0]>) => {
+      const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
+      const m = deriveSceneOverlays({
+        ...mirrorBase(),
+        scene: { ...scene([{ id: 'a1', type: 'test.adjust' }]), graphId: 'body' },
+        graphId: 'body',
+        instancePath: ['use'],
+        def: body,
+        doc: { format: 'dinkster-workflow', formatVersion: 1, lineage: 'mirror-wall', root: 'g0', graphs: { g0: root, body },
+          view: { graphs: {} } } as unknown as WorkflowDocument,
+        resolveSchema: (type) => type === 'StillSource' ? stillSchema : resolveMirrorSchemas(type),
+        imageEstimator: { estimate, dispose: () => {} },
+        ...over,
+      })
+      return { estimate, m }
+    }
+    const binding = expect.objectContaining({ images: [{ name: 'u_image', inputId: 'image', driver: { graphId: 'g0', instancePath: [], node: 'src', output: 'out' } }] })
+    // Before a run: the still the outside producer stands for.
+    const before = inOwnTab({ exec: undefined, loader: { ...noLoader, inputAssetSource: () => still, resolve: (source) => source.key === still.key ? decodedStill : undefined } })
+    expect(before.estimate).toHaveBeenCalledWith(expect.objectContaining({ nodeId: 'a1', binding, image: decodedStill.image, imageKey: still.key, width: 6, height: 5 }))
+    expect(before.m.previews['a1']).toEqual(expect.objectContaining({ image: estimateBitmap, state: 'estimate' }))
+    // After a run: the output it recorded.
+    const after = inOwnTab({ exactProducer: (id) => id === 'src' })
+    expect(after.estimate).toHaveBeenCalledWith(expect.objectContaining({ nodeId: 'a1', binding, image: decodedUpstream.image, imageKey: srcSource.key }))
   })
 
   it('yields to current-proof imagery on the mirrored node itself', () => {

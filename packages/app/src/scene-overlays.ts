@@ -84,6 +84,7 @@ import {
   type TypeDisplayNames,
   type ValueDiagnostic,
   type WidgetRegistry,
+  type GlslMirrorBinding,
   type OccurrencePlace,
   type OccurrenceWalker,
   type WorkflowDocument,
@@ -852,21 +853,17 @@ const recordedNonInlineSummary = (
   return exact ? { text } : { text, stale: true }
 }
 
-/** Mirrored nodes in dependency order; cyclic mirror components are omitted. */
-function orderedMirrorNodeIds(bindings: ReturnType<typeof deriveGlslMirrorBindings>): readonly string[] {
+/** Mirrored nodes in dependency order, by scene id; cyclic mirror components are omitted. */
+function orderedMirrorNodeIds(mirrored: ReadonlyMap<string, { readonly driverId: string | undefined }>): readonly string[] {
   const indegree = new Map<string, number>()
   const downstream = new Map<string, string[]>()
-  for (const nodeId of bindings.keys()) indegree.set(nodeId, 0)
-  for (const [nodeId, binding] of bindings) {
-    const dependencies = new Set(
-      binding.images.map((image) => image.driver.node).filter((driver) => bindings.has(driver)),
-    )
-    indegree.set(nodeId, dependencies.size)
-    for (const driver of dependencies) {
-      const dependents = downstream.get(driver) ?? []
-      dependents.push(nodeId)
-      downstream.set(driver, dependents)
-    }
+  for (const nodeId of mirrored.keys()) indegree.set(nodeId, 0)
+  for (const [nodeId, { driverId }] of mirrored) {
+    if (driverId === undefined || !mirrored.has(driverId)) continue
+    indegree.set(nodeId, 1)
+    const dependents = downstream.get(driverId) ?? []
+    dependents.push(nodeId)
+    downstream.set(driverId, dependents)
   }
   const ordered = [...indegree].filter(([, degree]) => degree === 0).map(([nodeId]) => nodeId)
   for (let index = 0; index < ordered.length; index++) {
@@ -877,6 +874,30 @@ function orderedMirrorNodeIds(bindings: ReturnType<typeof deriveGlslMirrorBindin
     }
   }
   return ordered
+}
+
+/**
+ * The picture a producer output holds before a run, attributed to that
+ * output on the same terms as the producer's own panel: a file the output
+ * represents as a decoded image, or a file the producer's preview output
+ * shows edited. Read through the walker, so it does not matter where the
+ * producer is drawn, or whether it is.
+ */
+function tracedMirrorInput(
+  walker: OccurrenceWalker,
+  driver: GlslMirrorBinding['images'][number]['driver'],
+  previewRendererFor: WidgetRegistry['previewRendererFor'],
+  loader: PreviewLoader,
+): { readonly preview: NodePreview | undefined; readonly source: PreviewSource } | undefined {
+  const media = mediaBeforeRun(walker, { graphId: driver.graphId, instancePath: driver.instancePath, nodeId: driver.node, outputId: driver.output })
+  const producer = walker.nodeOf({ ...driver, nodeId: driver.node })
+  const shown = producer === undefined ? undefined
+    : elabOutputsOf(elaborateInterface(producer.schema, producer.node)).find((output) => output.address.port === driver.output)?.spec
+  // 'decoded-image' is the rendition supportsOutputRepresentation accepts for a drawn producer.
+  if (media === undefined || !(media.rendition === 'decoded-image' || media.edits.length > 0 && shown?.preview === true)) return undefined
+  const chosen = selectedPreviewAssetForRows({ asset: media.asset as unknown as Json }, [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+  const source = chosen?.mediaKind === 'image' ? loader.inputAssetSource?.(chosen.digest, chosen.mediaType, 'image', media.edits) : undefined
+  return source === undefined ? undefined : { preview: loader.resolve(source), source: { ...source, outputId: driver.output } }
 }
 
 /** Exact output a node-level image mirror represents, when unambiguous. */
@@ -1597,29 +1618,35 @@ export function deriveSceneOverlays(args: {
   // suffix in the same pass. Same gating as expression estimates. An
   // estimate applies only where no current-proof preview exists (absent or
   // retained-'cached' panels).
-  if (
-    args.imageEstimator !== undefined && mirrorsOn && !args.frozen &&
-    args.def !== undefined && args.resolveSchema !== undefined
-  ) {
-    const bindings = deriveGlslMirrorBindings(args.def, args.resolveSchema)
+  if (args.imageEstimator !== undefined && walker !== undefined && args.resolveSchema !== undefined) {
+    // Bindings are worked out for every occurrence the scene draws, the shown
+    // graph and the body of each subgraph open in place, and named by scene id.
+    const sceneIdOf = new Map<string, string>()
+    const places = new Map<string, OccurrencePlace>()
+    for (const node of scene.nodes) {
+      const { graphId, nodeId, instancePath: path } = sceneNodeTarget(scene, node, instancePath)
+      sceneIdOf.set(JSON.stringify([graphId, path, nodeId]), node.id)
+      places.set(JSON.stringify([graphId, path]), { graphId, instancePath: path })
+    }
+    const mirrored = new Map<string, { readonly binding: GlslMirrorBinding; readonly driverId: string | undefined }>()
+    for (const place of places.values()) {
+      for (const [nodeId, binding] of deriveGlslMirrorBindings(walker, place)) {
+        const id = sceneIdOf.get(JSON.stringify([place.graphId, place.instancePath, nodeId]))
+        const driver = binding.images[0]?.driver
+        if (id !== undefined && driver !== undefined) mirrored.set(id, { binding,
+          driverId: sceneIdOf.get(JSON.stringify([driver.graphId, driver.instancePath, driver.node])) })
+      }
+    }
     const sceneNodes = new Map(scene.nodes.map((node) => [node.id, node]))
-    for (const nodeId of orderedMirrorNodeIds(bindings)) {
+    for (const nodeId of orderedMirrorNodeIds(mirrored)) {
       const n = sceneNodes.get(nodeId)
       if (n === undefined) continue
       if (n.isSubgraph) continue
       const existing = previews[n.id]
       if (existing !== undefined && existing.state !== 'cached' && !pendingCompanionPreviews.has(n.id)) continue
-      const binding = bindings.get(n.id)
-      if (binding === undefined || binding.images.length !== 1) continue
-      const driverNode = binding.images[0]!.driver.node
-      const upstream = previews[driverNode]
-      const upstreamSource = previewSources[driverNode]
-      if (
-        upstream === undefined || upstreamSource === undefined ||
-        (upstream.kind !== undefined && upstream.kind !== 'image') ||
-        upstream.image === undefined || upstream.animation !== undefined ||
-        upstream.status !== undefined
-      ) continue
+      const { binding, driverId } = mirrored.get(n.id)!
+      if (binding.images.length !== 1) continue
+      const driver = binding.images[0]!.driver
       // The binding names the exact producer output, but the producer's
       // panel shows node-wide imagery. Only a source attributed to exactly
       // the driven output may feed the estimate; unattributed imagery
@@ -1627,8 +1654,24 @@ export function deriveSceneOverlays(args: {
       // carries no output-level provenance, so it fails closed. Output
       // cardinality is no proof: a one-output node's panel can show its
       // selected input asset, which is not the produced output.
-      if (upstreamSource.outputId !== binding.images[0]!.driver.output) continue
-      if (upstreamSource.runtimeId !== undefined && args.exactProducer?.(upstreamSource.runtimeId) !== true) continue
+      const usable = (picture: { readonly preview: NodePreview | undefined; readonly source: PreviewSource | undefined } | undefined) => {
+        const { preview, source } = picture ?? {}
+        return preview !== undefined && source !== undefined && (preview.kind === undefined || preview.kind === 'image') &&
+          preview.image !== undefined && preview.animation === undefined && preview.status === undefined &&
+          source.outputId === driver.output && (source.runtimeId === undefined || args.exactProducer?.(source.runtimeId) === true)
+          ? { upstream: preview, upstreamSource: source, image: preview.image } : undefined
+      }
+      // The producer's drawn picture; else, when this scene does not draw it
+      // (it is outside a subgraph shown in its own tab), its recorded output;
+      // else the picture the walker finds it gives before a run, which its
+      // own panel shows wherever it is drawn.
+      const recorded = driverId === undefined && exec !== undefined
+        ? args.loader.sourceFor(exec, recordedProducerArgs.runtimeIdsOf(driver.node, driver.instancePath), false) : undefined
+      const picked = usable(driverId === undefined ? undefined : { preview: previews[driverId], source: previewSources[driverId] }) ??
+        usable(recorded === undefined ? undefined : { preview: args.loader.resolve(recorded), source: recorded }) ??
+        usable(tracedMirrorInput(walker, driver, args.previewRendererFor, args.loader))
+      if (picked === undefined) continue
+      const { upstream, upstreamSource, image } = picked
       const width = upstream.width ?? 0
       const height = upstream.height ?? 0
       if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) continue
@@ -1639,7 +1682,7 @@ export function deriveSceneOverlays(args: {
         nodeId: n.id,
         nodeType: n.node.type,
         binding,
-        image: upstream.image,
+        image,
         imageKey: upstreamSource.key,
         width,
         height,

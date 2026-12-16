@@ -1,7 +1,8 @@
 
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import type { GraphDef } from '../src/format/document.js'
+import { occurrenceWalker } from '../src/companion.js'
+import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
 import { asGraphDefId, asLinkId, asNodeId, asPortId } from '../src/ids.js'
 import { deriveGlslMirrorBindings } from '../src/mirror/glsl.js'
 import { DINKSTER_SCHEMA_WIRE_VERSION, parseDinksterNodes } from '../src/schema/dinkster-wire.js'
@@ -148,7 +149,15 @@ function graph(partial: Omit<Partial<GraphDef>, 'id'> & { id: string }): GraphDe
   }
 }
 
-const bindingOf = (def: GraphDef, nodeId = 'a1') => deriveGlslMirrorBindings(def, resolve).get(nodeId)
+/** A workflow of `graphs`, the first being its root. */
+const documentOf = (...graphs: readonly GraphDef[]): WorkflowDocument => ({
+  format: 'dinkster-workflow', formatVersion: 1, lineage: 'mirror-glsl', root: graphs[0]!.id,
+  graphs: Object.fromEntries(graphs.map((g) => [g.id, g])), view: { graphs: {} },
+}) as unknown as WorkflowDocument
+
+const bindingsOf = (def: GraphDef, resolveSchema: (type: string) => NodeSchema | undefined = resolve) =>
+  deriveGlslMirrorBindings(occurrenceWalker(documentOf(def), resolveSchema), { graphId: def.id, instancePath: [] })
+const bindingOf = (def: GraphDef, nodeId = 'a1') => bindingsOf(def).get(nodeId)
 
 /** Choice keys stored on a node, as the editor stores them. */
 const chosen = (keys: Record<string, string>) =>
@@ -176,7 +185,7 @@ describe('deriveGlslMirrorBindings', () => {
     const def = adjustGraph('contrast', { 'operation.factor': 2.5 })
     expect(bindingOf(def)).toEqual({
       source: adjustSchema().mirror!.source,
-      images: [{ name: 'u_image', inputId: 'image', driver: { node: 'src', output: 'out' } }],
+      images: [{ name: 'u_image', inputId: 'image', driver: { graphId: 'g0', instancePath: [], node: 'src', output: 'out' } }],
       scalars: [
         { name: 'operation', glslType: 'int', value: 3 },
         { name: 'factor', glslType: 'float', value: 2.5 },
@@ -227,7 +236,7 @@ describe('deriveGlslMirrorBindings', () => {
       } as unknown as GraphDef['nets'],
     })
     expect(bindingOf(def)?.images).toEqual([
-      { name: 'u_image', inputId: 'image', driver: { node: 'src', output: 'out' } },
+      { name: 'u_image', inputId: 'image', driver: { graphId: 'g0', instancePath: [], node: 'src', output: 'out' } },
     ])
   })
 
@@ -242,8 +251,41 @@ describe('deriveGlslMirrorBindings', () => {
       },
     })
     expect(bindingOf(def)?.images).toEqual([
-      { name: 'u_image', inputId: 'image', driver: { node: 'src', output: 'out' } },
+      { name: 'u_image', inputId: 'image', driver: { graphId: 'g0', instancePath: [], node: 'src', output: 'out' } },
     ])
+  })
+
+  it('binds a node inside a subgraph to the still and the value each use receives from outside', () => {
+    // One subgraph used twice: each use is fed its own picture, and only the first a factor.
+    const body = graph({
+      id: 'body',
+      nodes: { a1: adjustNode('brightness') },
+      boundary: { body: [
+        { kind: 'input', id: 'picture', binds: { kind: 'port', node: 'a1', port: 'image' } },
+        { kind: 'input', id: 'level', binds: { kind: 'port', node: 'a1', port: 'operation.factor' } },
+      ] },
+    } as unknown as Partial<GraphDef> & { id: string })
+    const root = graph({
+      id: 'g0',
+      nodes: {
+        first: node('first', 'ImageSource', { level: 0.2 }), second: node('second', 'ImageSource'),
+        useA: node('useA', '#body'), useB: node('useB', '#body'),
+      },
+      links: {
+        l1: link('l1', port('first', 'out'), port('useA', 'picture')),
+        l2: link('l2', tap('first', 'level'), port('useA', 'level')),
+        l3: link('l3', port('second', 'out'), port('useB', 'picture')),
+      },
+    })
+    const walker = occurrenceWalker(documentOf(root, body), resolve)
+    const inUse = (use: string) => deriveGlslMirrorBindings(walker, { graphId: 'body', instancePath: [use] }).get('a1')
+    expect(inUse('useA')).toEqual({
+      source: adjustSchema().mirror!.source,
+      images: [{ name: 'u_image', inputId: 'image', driver: { graphId: 'g0', instancePath: [], node: 'first', output: 'out' } }],
+      scalars: [{ name: 'operation', glslType: 'int', value: 2 }, { name: 'factor', glslType: 'float', value: 0.2 }],
+    })
+    expect(inUse('useB')?.images[0]?.driver).toEqual({ graphId: 'g0', instancePath: [], node: 'second', output: 'out' })
+    expect(inUse('useB')?.scalars).not.toContainEqual(expect.objectContaining({ name: 'factor', value: 0.2 }))
   })
 
   it('yields no binding when a scalar is fed through a graph net', () => {
@@ -358,11 +400,11 @@ describe('applies-scoped binding derivation', () => {
       },
       links: { l1: link('l1', port('src', 'out'), port('a1', 'image')) },
     })
-    expect(deriveGlslMirrorBindings(scopedGraph('blur', { 'operation.radius': 3 }), local).get('a1')?.scalars).toEqual([
+    expect(bindingsOf(scopedGraph('blur', { 'operation.radius': 3 }), local).get('a1')?.scalars).toEqual([
       { name: 'operation', glslType: 'int', value: 0 },
       { name: 'radius', glslType: 'int', value: 3 },
     ])
-    expect(deriveGlslMirrorBindings(scopedGraph('noise', { 'operation.strength': 0.25 }), local).get('a1')).toBeUndefined()
+    expect(bindingsOf(scopedGraph('noise', { 'operation.strength': 0.25 }), local).get('a1')).toBeUndefined()
 
     // An optional choice on "none" would read as the first option, so it
     // binds nothing; on an option it binds that option's index.
@@ -382,19 +424,19 @@ describe('applies-scoped binding derivation', () => {
       nodes: { src: node('src', 'ImageSource'), a1: node('a1', 'test.scoped') },
       links: { l1: link('l1', port('src', 'out'), port('a1', 'image')) },
     })
-    expect(deriveGlslMirrorBindings(none, withOptional).get('a1')).toBeUndefined()
-    expect(deriveGlslMirrorBindings(scopedGraph('noise', { 'operation.strength': 0.25 }), withOptional).get('a1')?.scalars).toEqual([
+    expect(bindingsOf(none, withOptional).get('a1')).toBeUndefined()
+    expect(bindingsOf(scopedGraph('noise', { 'operation.strength': 0.25 }), withOptional).get('a1')?.scalars).toEqual([
       { name: 'operation', glslType: 'int', value: 1 },
       { name: 'strength', glslType: 'float', value: 0.25 },
     ])
   })
 
   it('binds a covered operation from dynamic state and stored branch values', () => {
-    const binding = deriveGlslMirrorBindings(
+    const binding = bindingsOf(
       filterGraph('gaussian_blur', { 'operation.radius': 2, 'operation.sigma': 1.5 }), resolve).get('f1')
     expect(binding).toEqual({
       source: filterSchema().mirror!.source,
-      images: [{ name: 'u_image', inputId: 'image', driver: { node: 'src', output: 'out' } }],
+      images: [{ name: 'u_image', inputId: 'image', driver: { graphId: 'g0', instancePath: [], node: 'src', output: 'out' } }],
       scalars: [
         { name: 'operation', glslType: 'int', value: 0 },
         { name: 'radius', glslType: 'int', value: 2 },
@@ -404,7 +446,7 @@ describe('applies-scoped binding derivation', () => {
   })
 
   it('binds the second covered operation with its extra input', () => {
-    const binding = deriveGlslMirrorBindings(filterGraph('sharpen'), resolve).get('f1')
+    const binding = bindingsOf(filterGraph('sharpen'), resolve).get('f1')
     expect(binding?.scalars).toEqual([
       { name: 'operation', glslType: 'int', value: 1 },
       { name: 'radius', glslType: 'int', value: 1 },
@@ -417,7 +459,7 @@ describe('applies-scoped binding derivation', () => {
     // Without the applies gate, noise would derive a binding (its strength
     // and seed inputs resolve fine) and the shader would run its sharpen
     // else-branch: a wrong estimate, not a missing one.
-    expect(deriveGlslMirrorBindings(filterGraph(operation), resolve).get('f1')).toBeUndefined()
+    expect(bindingsOf(filterGraph(operation), resolve).get('f1')).toBeUndefined()
   })
 
   it('yields no binding when an applies key names no choice of the node', () => {
@@ -429,7 +471,7 @@ describe('applies-scoped binding derivation', () => {
       nodes: { src: node('src', 'ImageSource'), a1: node('a1', 'test.gate', { mode: 'soft' }) },
       links: { l1: link('l1', port('src', 'out'), port('a1', 'image')) },
     })
-    expect(deriveGlslMirrorBindings(def, (t) => local.get(t)).get('a1')).toBeUndefined()
+    expect(bindingsOf(def, (t) => local.get(t)).get('a1')).toBeUndefined()
   })
 
   it('yields no binding when an applies key names an input rather than a choice', () => {
@@ -441,6 +483,6 @@ describe('applies-scoped binding derivation', () => {
       nodes: { src: node('src', 'ImageSource'), a1: node('a1', 'test.gate', {}) },
       links: { l1: link('l1', port('src', 'out'), port('a1', 'image')) },
     })
-    expect(deriveGlslMirrorBindings(def, (t) => local.get(t)).get('a1')).toBeUndefined()
+    expect(bindingsOf(def, (t) => local.get(t)).get('a1')).toBeUndefined()
   })
 })

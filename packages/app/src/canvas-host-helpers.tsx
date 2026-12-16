@@ -8,6 +8,7 @@ import type { PaletteAnchor } from "./NodePalette.js"
 import { unresolvedAssetBasename } from "./WidgetEditor.js"
 import { extractInvocation, flattenInvocation, type LifecycleSelectionSnapshot } from "./subgraph-lifecycle.js"
 import { boundaryItems, widgetValueOf } from "@dinkster/core"
+import { useAppMessage } from "./locale.js"
 
 export type WidgetLayoutRow = Extract<Hit, { kind: "widget" }>["row"];
 
@@ -188,12 +189,13 @@ export function selectedInputPreviewA11yTargets(
 export function CanvasPreviewA11y(props: {
   readonly targets: readonly CanvasPreviewA11yTarget[];
 }) {
+  const message = useAppMessage();
   return (
     <Show when={props.targets.length > 0}>
       <div
         class="canvas-widget-a11y"
         role="group"
-        aria-label="Selected input previews"
+        aria-label={message("canvas.selectedInputPreviews")}
       >
         <For each={props.targets}>
           {(item) => (
@@ -1482,4 +1484,3 @@ export function selectionDeleteInvocation(args: {
         params: { invocations },
       } as unknown as CommandInvocation);
 }
-

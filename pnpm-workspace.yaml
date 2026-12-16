@@ -1,6 +1,7 @@
 packages:
   - branding/*
   - packages/*
+  - docs/examples/*
 allowBuilds:
   electron: true
   esbuild: true
