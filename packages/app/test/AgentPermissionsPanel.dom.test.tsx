@@ -251,6 +251,11 @@ describe('AgentPermissionsPanel', () => {
     expect([...root.querySelectorAll('[data-testid="agent-permissions-row"]')[0]!.querySelectorAll('[data-testid="agent-permission-toggle"]')].map((item) => item.getAttribute('data-category'))).toEqual(['edit', 'read', 'queue', 'future'])
     expect(root.textContent).toContain('Edit documents')
     expect(root.textContent).toContain('future')
+    // Worded once per action, including a person-only route the frontend never calls.
+    expect([...root.querySelectorAll('[data-testid="agent-permissions-person-only"] li')].map((item) => item.textContent)).toEqual([
+      'Sign in to or out of your account', 'Save or delete secrets', 'Trust a machine or stop trusting it',
+      'Sign in to Hugging Face or change its token', 'Answer security questions',
+    ])
   })
 
   it('keeps permission toggles usable during saves and stores the last category choices', async () => {
