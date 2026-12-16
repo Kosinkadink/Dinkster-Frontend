@@ -175,8 +175,7 @@
 }
 .body > .rail > .dock-zone { align-self: flex-end; }
 
-.shell-panel-header-action:not(.product-button),
-.shell-panel-close {
+.shell-panel-header-action:not(.product-button) {
   min-height: var(--dinkster-control-compact-height);
   color: var(--dinkster-text-secondary);
   background: transparent;
@@ -186,11 +185,8 @@
 }
 
 .shell-panel-header-action:not(.product-button) { padding: var(--dinkster-space-4) var(--dinkster-space-8); font: inherit; }
-.shell-panel-close { display: inline-flex; align-items: center; justify-content: center; width: var(--dinkster-control-compact-height); padding: 0; }
-.shell-panel-header-action:not(.product-button):hover,
-.shell-panel-close:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
-.shell-panel-header-action:not(.product-button):focus-visible,
-.shell-panel-close:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: -1px; }
+.shell-panel-header-action:not(.product-button):hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
+.shell-panel-header-action:not(.product-button):focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: -1px; }
 
 .rail-panel-body { min-height: 0; padding: var(--dinkster-space-12); }
 

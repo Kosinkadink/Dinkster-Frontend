@@ -18,17 +18,15 @@ export function ProductChoiceField(props: Omit<JSX.ButtonHTMLAttributes<HTMLButt
 export function ProductButton(props: JSX.ButtonHTMLAttributes<HTMLButtonElement> & {
   readonly variant?: ProductButtonVariant
   readonly size?: ProductControlSize
-  /** Tabs and dock chrome own their tokenized shape and interaction states. */
-  readonly surface?: 'host'
   readonly loading?: boolean
   readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[] | undefined
 }) {
-  const [local, button] = splitProps(props, ['variant', 'size', 'surface', 'loading', 'icon', 'class', 'children', 'disabled', 'labels'])
+  const [local, button] = splitProps(props, ['variant', 'size', 'loading', 'icon', 'class', 'children', 'disabled', 'labels'])
   return (
     <button
       {...button}
-      class={`${local.surface === 'host' ? 'product-host-button' : 'product-button'}${local.class ? ` ${local.class}` : ''}`}
+      class={`product-button${local.class ? ` ${local.class}` : ''}`}
       data-variant={local.variant ?? 'secondary'}
       data-size={local.size ?? 'control'}
       aria-busy={local.loading === true ? 'true' : button['aria-busy']}
@@ -61,9 +59,9 @@ export function ProductTextInput(props: Omit<JSX.InputHTMLAttributes<HTMLInputEl
 export function ProductTextArea(props: JSX.TextareaHTMLAttributes<HTMLTextAreaElement> & {
   readonly invalid?: boolean
   /** Canvas and code hosts already own their scrollbar and resize geometry. */
-  readonly surface?: 'host'
+  readonly withoutResizeWrapper?: boolean
 }) {
-  const [local, textarea] = splitProps(props, ['class', 'invalid', 'ref', 'surface'])
+  const [local, textarea] = splitProps(props, ['class', 'invalid', 'ref', 'withoutResizeWrapper'])
   const spellcheck = useProductSpellcheck()
   const message = useAppMessage()
   let control!: HTMLTextAreaElement
@@ -79,7 +77,7 @@ export function ProductTextArea(props: JSX.TextareaHTMLAttributes<HTMLTextAreaEl
         aria-invalid={local.invalid === true ? 'true' : textarea['aria-invalid']}
       />
   )
-  if (local.surface === 'host') return field()
+  if (local.withoutResizeWrapper) return field()
   return (
     <div class="product-text-area-surface">
       {field()}

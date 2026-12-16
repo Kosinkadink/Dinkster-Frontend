@@ -4,7 +4,6 @@ const measurements = [
   'left', 'top', 'right', 'bottom', 'width', 'height',
   'min-width', 'min-height', 'max-width', 'max-height', 'margin-left', 'margin-right',
   'padding-left', 'transform', 'transform-origin', 'clip-path',
-  'grid-column', 'grid-row', 'flex', 'opacity',
 ] as const satisfies readonly (keyof JSX.CSSProperties)[]
 
 const variables = [
@@ -46,6 +45,7 @@ export function productGeometry(element: HTMLElement, value: Accessor<ProductGeo
     }
     for (const [key, measurement] of Object.entries(next)) {
       if (!allowed.has(key)) throw new Error(`Not a product geometry measurement: ${key}`)
+      if (measurement === previous[key as keyof ProductGeometry]) continue
       if (measurement === undefined) element.style.removeProperty(key)
       else element.style.setProperty(key, String(measurement))
     }

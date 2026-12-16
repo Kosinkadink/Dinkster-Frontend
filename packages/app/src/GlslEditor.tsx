@@ -227,7 +227,7 @@ export function GlslEditor(props: {
           <label class="glsl-source-panel">
             <span>{message('glsl.fragment')}</span>
             <ProductTextArea
-              surface="host"
+              withoutResizeWrapper
               data-testid="glsl-source"
               aria-label={message('glsl.source')}
               value={draft()}

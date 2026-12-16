@@ -301,7 +301,8 @@ export function NodeEditorSpaceOverlay(props: {
       data-view-id={props.item.row.viewId}
       inert={props.item.departing === true}
       aria-hidden={props.item.departing === true ? true : undefined}
-      use:productGeometry={{ ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
+      style={{ opacity: props.item.opacity ?? 1 }}
+      use:productGeometry={{ ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()) }}
       ref={(element) => {
         element.addEventListener('wheel', forwardWheel, { capture: true, passive: false })
         element.addEventListener('pointerdown', press, { capture: true })

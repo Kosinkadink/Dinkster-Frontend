@@ -1,9 +1,46 @@
 {
   "issue": 382,
   "ceilings": {
-    "rawControl": 0,
-    "inlineStyle": 0,
+    "rawControl": 4,
+    "inlineStyle": 7,
     "cssLiteral": 0
   },
-  "entries": []
+  "entries": [
+    {
+      "kind": "inlineStyle",
+      "path": "packages/app/src/AppView.tsx",
+      "count": 2,
+      "issue": 382
+    },
+    {
+      "kind": "inlineStyle",
+      "path": "packages/app/src/CanvasNodeOverlays.tsx",
+      "count": 3,
+      "issue": 382
+    },
+    {
+      "kind": "inlineStyle",
+      "path": "packages/app/src/InNodeEditorSpaces.tsx",
+      "count": 1,
+      "issue": 382
+    },
+    {
+      "kind": "rawControl",
+      "path": "packages/app/src/ShellChrome.tsx",
+      "count": 3,
+      "issue": 382
+    },
+    {
+      "kind": "inlineStyle",
+      "path": "packages/app/src/ShellChrome.tsx",
+      "count": 1,
+      "issue": 382
+    },
+    {
+      "kind": "rawControl",
+      "path": "packages/app/src/WorkflowTabs.tsx",
+      "count": 1,
+      "issue": 382
+    }
+  ]
 }

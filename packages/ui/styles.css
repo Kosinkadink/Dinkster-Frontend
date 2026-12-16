@@ -1031,8 +1031,7 @@ button.dinkster-row-main { cursor: pointer; }
   padding-inline-start: calc(var(--dinkster-border-width) + var(--dinkster-radius-control));
 }
 
-.tab,
-.tab-new {
+.tab {
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
@@ -1049,8 +1048,7 @@ button.dinkster-row-main { cursor: pointer; }
   white-space: nowrap;
 }
 
-.tab:hover,
-.tab-new:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
+.tab:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
 
 /* A crowded tab reserves the kind icon, about three title letters plus
    ellipsis, and the close button before the strip scrolls horizontally. */
@@ -1122,9 +1120,7 @@ button.dinkster-row-main { cursor: pointer; }
 .tab .tab-rename { min-width: 0; width: 100%; flex: 1; min-height: var(--dinkster-control-compact-height); padding-block: 0; }
 .tab:has(.tab-rename) { padding-block: 0; }
 
-.tab-select:focus-visible,
-.tab-close:focus-visible,
-.tab-new:focus-visible {
+.tab-select:focus-visible {
   outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus);
   outline-offset: -1px;
 }
@@ -1140,25 +1136,15 @@ button.dinkster-row-main { cursor: pointer; }
   margin-left: var(--dinkster-space-4);
 }
 
-.tab-close {
+.tab-affordance > .dinkster-button {
   position: absolute;
   inset: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   opacity: 0;
-  padding: 0;
-  color: var(--dinkster-text-muted);
-  background: transparent;
-  border: 0;
-  border-radius: var(--dinkster-radius-small);
-  cursor: pointer;
 }
 
-.tab:hover .tab-close,
-.tab:focus-within .tab-close,
-.tab-close:focus-visible { opacity: 1; }
-.tab-close:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
+.tab:hover .tab-affordance > .dinkster-button,
+.tab:focus-within .tab-affordance > .dinkster-button,
+.tab-affordance > .dinkster-button:focus-visible { opacity: 1; }
 
 .tab-dirty {
   width: var(--dinkster-space-8);
@@ -1177,11 +1163,8 @@ button.dinkster-row-main { cursor: pointer; }
 .tab:hover .tab-dirty,
 .tab:focus-within .tab-dirty { display: none; }
 
-.tab-new {
-  min-width: var(--dinkster-control-compact-height);
+.workflow-tablist > .dinkster-button {
   flex: none;
-  justify-content: center;
-  padding-inline: var(--dinkster-space-8);
 }
 
 .dinkster-workflow-tabs-preview { overflow: hidden; padding-bottom: var(--dinkster-space-32); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-canvas); color: var(--dinkster-text-primary); }
@@ -2678,7 +2661,7 @@ button.dinkster-row-main { cursor: pointer; }
 .product-button[data-variant='secondary'][aria-expanded='true']:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-action-neutral-pressed); }
 .product-button[data-variant='ghost']:where([aria-haspopup]:not([aria-haspopup='false']))[aria-expanded='true']:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-interaction-pressed); }
 .product-button[data-variant='primary']:is(:hover, :active):not(:disabled, [aria-disabled='true']) { color: var(--dinkster-action-primary-text); background: var(--dinkster-action-primary-bg); }
-:is(.product-button, .product-host-button):is(:disabled, [aria-disabled='true']) { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
+.product-button:is(:disabled, [aria-disabled='true']) { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 
 @container templates (max-width: 840px) {
   .dinkster-templates { grid-template-columns: minmax(172px, min-content) minmax(0, 1fr); }
