@@ -167,6 +167,8 @@ export function CanvasHost(props: {
   const [pendingDropNodes, setPendingDropNodes] = createSolidSignal<
     readonly PendingDropNode[]
   >([]);
+  /** Moves each first-file reading onto its tab's replacement; see the scene build. */
+  const firstFileFollowers = new Set<(tab: Tab) => void>();
   const [readingFirstFiles, setReadingFirstFiles] = createSolidSignal<
     readonly {
       readonly tab: Tab;
@@ -241,6 +243,12 @@ export function CanvasHost(props: {
 
   const activeTab = (): Tab | undefined =>
     tabs().find((t) => t.id === activeTabId());
+  // A Tab object is replaced whenever one of its fields changes (the startup
+  // session swap, view-only, waiting to rejoin); `captured` still names `tab`
+  // when `tab` is the live continuation of its store.
+  const continuesAs = (captured: Tab, tab: Tab | undefined): tab is Tab =>
+    tab !== undefined &&
+    (captured === tab || props.app.liveTabContinuing(captured.store) === tab);
   const diagnosticsKey = (tab: Tab) => {
     const backend = props.app.backendForTab(tab);
     return {
@@ -1802,7 +1810,7 @@ export function CanvasHost(props: {
     const path = controller.tab.instancePath.get();
     const isCurrent = () =>
       controllerMenu()?.lifetime === controller.lifetime &&
-      activeTab() === controller.tab &&
+      continuesAs(controller.tab, activeTab()) &&
       controller.tab.store === store &&
       controller.tab.graphStack.get() === stack &&
       controller.tab.instancePath.get() === path;
@@ -2778,6 +2786,18 @@ export function CanvasHost(props: {
     readonly unsubscribe: () => void;
   }
   let armedPlacement: ArmedPlacement | undefined;
+  const watchPlacementGraph = (
+    tab: Tab,
+    graphId: string,
+  ): Pick<ArmedPlacement, "graphRetired" | "unsubscribe"> => {
+    const [graphRetired, setGraphRetired] = createSolidSignal(
+      tab.store.doc.graphs[graphId] === undefined,
+    );
+    const unsubscribe = tab.store.document.subscribe((document) => {
+      if (document.graphs[graphId] === undefined) setGraphRetired(true);
+    });
+    return { graphRetired, unsubscribe };
+  };
   let armPaletteEntry: (
     entry: PaletteEntry,
     anchor?: PaletteAnchor,
@@ -3402,7 +3422,10 @@ export function CanvasHost(props: {
         };
       }
       for (const pending of readingFirstFiles()) {
-        if (pending.tab !== tab || pending.graphId !== currentGraphId(tab))
+        if (
+          !continuesAs(pending.tab, tab) ||
+          pending.graphId !== currentGraphId(tab)
+        )
           continue;
         for (const key of pending.keys)
           summaries[pending.nodeId] = {
@@ -3918,7 +3941,7 @@ export function CanvasHost(props: {
         !changedTab &&
         select !== undefined &&
         lifecycleSelectNodes === select &&
-        activeTab() === tab &&
+        continuesAs(tab, activeTab()) &&
         tab.store === store &&
         tab.graphStack.get() === stack &&
         tab.instancePath.get() === path &&
@@ -8213,7 +8236,8 @@ export function CanvasHost(props: {
         };
         const touched = new Set<string>();
         let retired = false;
-        const stop = store.document.subscribe((document) => {
+        let live = tab;
+        const watch = (document: WorkflowDocument): void => {
           const node = document.graphs[graphId]?.nodes[expectedId];
           if (node === undefined) retired = true;
           for (const key of pending.keys)
@@ -8228,7 +8252,16 @@ export function CanvasHost(props: {
                 : item,
             ),
           );
-        });
+        };
+        let stop = store.document.subscribe(watch);
+        const follow = (next: Tab): void => {
+          if (next === live || !continuesAs(live, next)) return;
+          stop();
+          live = next;
+          stop = live.store.document.subscribe(watch);
+          watch(live.store.doc);
+        };
+        firstFileFollowers.add(follow);
         setReadingFirstFiles((items) => [...items, pending]);
         try {
           const refs = await Promise.all(
@@ -8257,9 +8290,9 @@ export function CanvasHost(props: {
             tab.store !== store ||
             !target.isCurrent() ||
             activeProjectId() !== project ||
-            props.app.backendForTab(tab) !== backend ||
+            props.app.backendForTab(live) !== backend ||
             backend.connection.principalGeneration.get() !== principal ||
-            isReadOnlyTab(tab)
+            isReadOnlyTab(live)
           )
             return;
           const filled = Object.fromEntries(
@@ -8271,7 +8304,7 @@ export function CanvasHost(props: {
           );
           if (Object.keys(filled).length > 0) {
             await props.app.dispatchEditTo(
-              tab,
+              live,
               {
                 command: "node.setValues",
                 params: {
@@ -8285,10 +8318,11 @@ export function CanvasHost(props: {
             );
           }
         } finally {
+          firstFileFollowers.delete(follow);
           stop();
           const hasFile = pending.keys.some((key) => {
             const value =
-              store.doc.graphs[graphId]?.nodes[expectedId]?.values[key];
+              live.store.doc.graphs[graphId]?.nodes[expectedId]?.values[key];
             return value !== undefined && value !== null;
           });
           setReadingFirstFiles((items) =>
@@ -8803,7 +8837,6 @@ export function CanvasHost(props: {
           .nodes.find((candidate) => candidate.id === nodeId);
         if (!tab || !node || refuseFrozenEdit()) return;
         const graphId = currentGraphId(tab);
-        const store = tab.store;
         const path = JSON.stringify(viewInstancePath(tab));
         let cancelled = false;
         let unsubscribe: (() => void) | undefined;
@@ -8845,10 +8878,10 @@ export function CanvasHost(props: {
                   ? []
                   : [folded]);
           for (const sectionId of sections) {
+            const current = activeTab();
             if (
-              activeTab() !== tab ||
-              tab.store !== store ||
-              currentGraphId(tab) !== graphId
+              !continuesAs(tab, current) ||
+              currentGraphId(current) !== graphId
             )
               return;
             const closed = renderer
@@ -8856,20 +8889,20 @@ export function CanvasHost(props: {
               .nodes.find((candidate) => candidate.id === nodeId)
               ?.layout.boxes?.some((box) => box.id === sectionId && box.closed);
             if (closed)
-              await props.app.dispatchTo(tab, {
+              await props.app.dispatchTo(current, {
                 command: "view.setSectionCollapsed",
                 params: { graphId, nodeId, sectionId, collapsed: false },
               });
           }
-          const document = store.doc;
+          const document = activeTab()?.store.doc;
           const openShownField = (): void => {
             if (cancelled) return;
+            const current = activeTab();
             if (
-              activeTab() !== tab ||
-              tab.store !== store ||
-              store.doc !== document ||
-              currentGraphId(tab) !== graphId ||
-              JSON.stringify(viewInstancePath(tab)) !== path
+              !continuesAs(tab, current) ||
+              current.store.doc !== document ||
+              currentGraphId(current) !== graphId ||
+              JSON.stringify(viewInstancePath(current)) !== path
             ) {
               cancel();
               return;
@@ -10049,6 +10082,20 @@ export function CanvasHost(props: {
         else if (openController.tab !== tab)
           setControllerMenu({ ...openController, tab });
       }
+      const placement = armedPlacement;
+      if (
+        placement !== undefined &&
+        placement.tab !== tab &&
+        continuesAs(placement.tab, tab)
+      ) {
+        placement.unsubscribe();
+        armedPlacement = {
+          ...placement,
+          tab,
+          ...watchPlacementGraph(tab, placement.graphId),
+        };
+      }
+      for (const follow of firstFileFollowers) follow(tab);
 
       if (key !== sceneKey) {
         sceneKey = key;
@@ -11689,7 +11736,7 @@ export function CanvasHost(props: {
       );
       const finishedFirstFiles = new Set<string>();
       for (const pending of readingFirstFiles()) {
-        if (pending.tab !== tab || pending.graphId !== gid) continue;
+        if (!continuesAs(pending.tab, tab) || pending.graphId !== gid) continue;
         const node = scene.nodes.find((node) => node.id === pending.nodeId);
         const preview = previews[pending.nodeId];
         if (
@@ -11725,7 +11772,9 @@ export function CanvasHost(props: {
       if (finishedFirstFiles.size > 0)
         setReadingFirstFiles((items) =>
           items.filter(
-            (item) => item.tab !== tab || !finishedFirstFiles.has(item.nodeId),
+            (item) =>
+              !continuesAs(item.tab, tab) ||
+              !finishedFirstFiles.has(item.nodeId),
           ),
         );
       renderer.setNodePreviews(previews);
@@ -12982,8 +13031,7 @@ export function CanvasHost(props: {
         );
       if (
         ed.target.kind !== "input" ||
-        tab === undefined ||
-        tab !== ed.tab ||
+        !continuesAs(ed.tab, tab) ||
         currentGraphId(tab) !== ed.graphId ||
         JSON.stringify(viewInstancePath(tab) ?? []) !==
           JSON.stringify(ed.instancePath ?? [])
@@ -13695,7 +13743,7 @@ export function CanvasHost(props: {
     const armedPlacementIsCurrent = (placement: ArmedPlacement): boolean => {
       const tab = activeTab();
       if (
-        tab !== placement.tab ||
+        !continuesAs(placement.tab, tab) ||
         currentGraphId(tab) !== placement.graphId ||
         props.app.backendForTab(tab).id !== placement.backendId ||
         tab.execution !== placement.frozenState ||
@@ -13728,12 +13776,6 @@ export function CanvasHost(props: {
       delete canvasEl.dataset.placementGhost;
       props.app.placementStatus.set(undefined);
       const graphId = currentGraphId(tab);
-      const [graphRetired, setGraphRetired] = createSolidSignal(
-        tab.store.doc.graphs[graphId] === undefined,
-      );
-      const unsubscribe = tab.store.document.subscribe((document) => {
-        if (document.graphs[graphId] === undefined) setGraphRetired(true);
-      });
       const geometry = placementGeometryForEntry(entry);
       const drop = anchor?.linkDrop;
       const target =
@@ -13768,8 +13810,7 @@ export function CanvasHost(props: {
             }
           : undefined,
         schemaKey: entrySchemaKey(entry),
-        graphRetired,
-        unsubscribe,
+        ...watchPlacementGraph(tab, graphId),
       };
       // Zero mouse movement required: seed the ghost from the last
       // window-level pointer position when the canvas has not heard a
@@ -15823,7 +15864,10 @@ export function CanvasHost(props: {
         {(item) => {
           const rect = () => {
             const tab = activeTab();
-            if (tab !== item.tab || currentGraphId(tab) !== item.graphId)
+            if (
+              !continuesAs(item.tab, tab) ||
+              currentGraphId(tab) !== item.graphId
+            )
               return undefined;
             const box = {
               x: item.x,
@@ -17683,7 +17727,7 @@ export function CanvasHost(props: {
             ): CommandInvocation | undefined => {
               // A deleted node keeps nothing; writing to it would refuse the whole delete.
               if (
-                tab !== at.tab ||
+                !continuesAs(at.tab, tab) ||
                 after.graphs[graphId]?.nodes[nodeId] === undefined ||
                 !edits(invocation)
               )

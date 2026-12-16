@@ -293,6 +293,41 @@ test('a file that cannot be added, dropped onto a node, leaves its field and his
   expect(await snapshot()).toEqual(before)
 })
 
+test('a file still uploading when its tab is replaced keeps its placeholder and selects its new node', async ({ page }) => {
+  await installImageDropBackend(page, `blake3:${'a'.repeat(64)}`)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const connection = (app as unknown as {
+      backendForTab: (tab: unknown) => { connection: { uploadMediaAsset: (...args: unknown[]) => Promise<unknown> } }
+    }).backendForTab(app.activeTab()!).connection
+    const upload = connection.uploadMediaAsset
+    const state = window as unknown as { __releaseUpload?: () => void }
+    connection.uploadMediaAsset = (...args) => new Promise((resolve) => {
+      state.__releaseUpload = () => resolve(upload(...args))
+    })
+  })
+  await dropBytes(page, pngBytes(), 'held.png', 'image/png')
+  const placeholder = page.getByTestId('canvas-pending-drop')
+  await expect(placeholder).toBeVisible()
+  await expect.poll(() => page.evaluate(() => typeof (window as unknown as { __releaseUpload?: () => void }).__releaseUpload)).toBe('function')
+  // Renaming replaces the Tab object while its document and store stay the same.
+  const replaced = await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const before = app.activeTab()!
+    await app.renameTab(before.id, 'Renamed during upload')
+    const after = app.activeTab()!
+    return after !== before && after.store === before.store && after.title === 'Renamed during upload'
+  })
+  expect(replaced).toBe(true)
+  await expect(placeholder).toBeVisible()
+  await page.evaluate(() => (window as unknown as { __releaseUpload: () => void }).__releaseUpload())
+  await expect(placeholder).toBeHidden()
+  await expect.poll(() => page.evaluate(() => {
+    const nodes = window.__dinksterTest!.renderer!.getScene().nodes
+    return nodes.length === 1 && JSON.stringify([...window.__dinksterTest!.controller!.getSelection()]) === JSON.stringify([nodes[0]!.id])
+  })).toBe(true)
+})
+
 test('latent workflow metadata uses normal workflow recovery without upload or execution', async ({ page }) => {
   await installLatentDropBackend(page)
   const workflow = emptyWorkflow('latent-recovered-workflow')
