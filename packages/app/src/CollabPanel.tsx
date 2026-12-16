@@ -587,8 +587,8 @@ export function CollabPanel(props: {
                             aria-live="polite"
                           >
                             <span aria-hidden="true" />
-                            {status() === "reconnecting"
-                              ? message("sharing.reconnecting")
+                            {status() === "connecting"
+                              ? message("sharing.connecting")
                               : message(
                                   status() === "catching-up"
                                     ? remotes()?.size ? "sharing.receivingPeople" : "sharing.receivingPerson"

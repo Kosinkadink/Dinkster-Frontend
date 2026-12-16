@@ -247,7 +247,7 @@ describe('delegation transport', () => {
       expect(session.status.get()).toBe('live')
       refuse = true
       ws.onclose?.({})
-      expect(session.status.get()).toBe('reconnecting')
+      expect(session.status.get()).toBe('connecting')
       for (const callback of scheduled.splice(0)) callback()
       await vi.waitFor(() => expect(connection.denial).toBeDefined())
       await expect(session.settle()).rejects.toMatchObject({ diagnostic: { status: 403, code: 'session-role', operation: 'events' } })
