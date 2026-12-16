@@ -4062,7 +4062,7 @@ export class AppState {
           this.workflowChecks.refreshWorkflowAssets(tab);
           if (isReadOnlyTab(tab)) continue;
           // Only a new external cause follows Apply; existing personal Ask me problems stay offered.
-          void this.applyNewExternalNumberFixes(
+          void this.problemFixes.applyNewExternalNumberFixes(
             tab,
             { lookupAnswers: previousAnswers },
             { lookupAnswers: currentAnswers },
@@ -4134,6 +4134,7 @@ export class AppState {
       refreshAfterGap: () => void,
       refreshForEpoch?: (epoch: number) => void,
       onStatusChange?: (status: ConnectionStatus) => void,
+      onSchemasLoaded?: (before: SchemaRegistry | undefined) => void,
     ): (() => void) => {
       const reconcileConnected = (): void => {
         if (connection.status.get() !== "connected") return;
@@ -4267,24 +4268,7 @@ export class AppState {
                 message: `[${label}] ${problem.message}`,
               })),
           );
-          for (const tab of this.tabs.get()) {
-            if (
-              isFrozenTab(tab) ||
-              this.backendForTab(tab).id !== id ||
-              this.schemaDiagnosticsPending.has(tab.id)
-            )
-              continue;
-            this.reportEnvironmentDrift(tab);
-            // Open-time processing still upgrading this document reports
-            // its unresolved types once the upgrade lands.
-            if (!this.pendingSchemaProcessing.has(tab.id))
-              this.reportUnresolvedTypes(tab);
-            if (beforeRegistry !== undefined && !isReadOnlyTab(tab)) {
-              void this.applyNewExternalNumberFixes(tab, {
-                resolve: beforeRegistry.resolve,
-              });
-            }
-          }
+          onSchemasLoaded?.(beforeRegistry);
           this.backendsTick.update((v) => v + 1);
           this.flushWorkspaceRegistrations(id);
           // Schema refresh can invalidate an in-flight reconnect read. The
@@ -4380,7 +4364,7 @@ export class AppState {
               ) !== "apply"
             )
               continue;
-            void this.applyNewExternalNumberFixes(
+            void this.problemFixes.applyNewExternalNumberFixes(
               tab,
               { fileFacts: beforeFacts },
               { fileFacts: currentFacts },
@@ -4730,6 +4714,10 @@ export class AppState {
         },
         refreshForEpoch,
         handleStatusChange,
+        (before) => {
+          for (const piece of this.backendPieces)
+            piece.backendSchemasLoaded?.(nativeBackend, before);
+        },
       );
       const disposePrincipal = connection.principalGeneration.subscribe(
         (generation) => {
@@ -5544,10 +5532,29 @@ export class AppState {
   }
 
   readonly problemFixes = new ProblemFixes(this);
+  /** Open documents report what a backend's new node types leave missing, drifted or unresolved. */
+  private readonly documentSchemaChecks: BackendLifecycle = {
+    backendSchemasLoaded: (backend) => {
+      for (const tab of this.tabs.get()) {
+        if (
+          isFrozenTab(tab) ||
+          this.backendForTab(tab).id !== backend.id ||
+          this.schemaDiagnosticsPending.has(tab.id)
+        )
+          continue;
+        this.reportEnvironmentDrift(tab);
+        // Open-time processing still upgrading this document reports
+        // its unresolved types once the upgrade lands.
+        if (!this.pendingSchemaProcessing.has(tab.id))
+          this.reportUnresolvedTypes(tab);
+      }
+    },
+  };
   /** The pieces that keep per-backend state, in the order they hear connection events. */
   private readonly backendPieces: readonly BackendLifecycle[] = [
     this.projectNeeds,
     this.workflowChecks,
+    this.documentSchemaChecks,
     this.problemFixes,
   ];
   private readonly keptNumberFixes = new WeakMap<
@@ -5627,68 +5634,6 @@ export class AppState {
             false,
           ),
         };
-  }
-
-  private async applyNewExternalNumberFixes(
-    tab: Tab,
-    beforeOptions: NonNullable<Parameters<AppState["scanTabProblemFixes"]>[2]>,
-    afterOptions: NonNullable<
-      Parameters<AppState["scanTabProblemFixes"]>[2]
-    > = {},
-  ): Promise<void> {
-    const store = tab.store;
-    const backend = this.backendForTab(tab);
-    try {
-      while (
-        !this.disposed &&
-        tab.store === store &&
-        this.tabs.get().includes(tab) &&
-        this.backendForTab(tab) === backend
-      ) {
-        const document = store.doc;
-        const registry = this.registryForTab(tab);
-        const generation = backend.lookupGeneration.get();
-        const [before, after] = await Promise.all([
-          this.scanTabProblemsInBackground(tab, document, {
-            ...beforeOptions,
-            numbersOnly: true,
-          }),
-          this.scanTabProblemsInBackground(tab, document, {
-            ...afterOptions,
-            numbersOnly: true,
-          }),
-        ]);
-        if (
-          this.disposed ||
-          tab.store !== store ||
-          !this.tabs.get().includes(tab) ||
-          this.backendForTab(tab) !== backend
-        )
-          return;
-        // Keep the original cause when another edit or fact arrives while checking.
-        if (
-          this.registryForTab(tab) !== registry ||
-          backend.lookupGeneration.get() !== generation
-        ) {
-          afterOptions = {};
-          continue;
-        }
-        if (store.doc !== document) continue;
-        const fixes = after.fixes.filter(
-          (fix) =>
-            fix.kind === "number" &&
-            !before.fixes.some(
-              (old) =>
-                problemFixKey(old) === problemFixKey(fix) &&
-                old.stamp === fix.stamp,
-            ),
-        );
-        await this.applyProblemFixes(tab, fixes, true);
-        return;
-      }
-    } catch (error) {
-      if (!this.disposed) console.warn("Automatic number check failed", error);
-    }
   }
 
   scanTabNumberFixes(
@@ -7036,7 +6981,7 @@ export class AppState {
   private readonly incompleteImportSessions = new WeakSet<DocumentSession>();
 
   /** Tabs awaiting diagnostics from their target backend's first registry. */
-  private readonly schemaDiagnosticsPending = new Set<string>();
+  readonly schemaDiagnosticsPending = new Set<string>();
 
   /**
    * Tabs awaiting a stored-value migration pass, followed by storing the
