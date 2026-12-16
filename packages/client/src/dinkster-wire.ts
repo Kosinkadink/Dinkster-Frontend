@@ -1604,11 +1604,9 @@ export class PackInstallError extends Error {
     readonly body: Readonly<Record<string, unknown>> | undefined,
   ) {
     super(
-      typeof body?.["detail"] === "string" && body["detail"] !== ""
-        ? body["detail"]
-        : typeof body?.["error"] === "string"
-          ? body["error"]
-          : `Pack installation request failed: ${status}`,
+      typeof body?.["message"] === "string" && body["message"] !== ""
+        ? body["message"]
+        : `Pack installation request failed: ${status}`,
     );
   }
 }

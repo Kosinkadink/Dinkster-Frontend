@@ -516,7 +516,7 @@ export class ProjectNeedsController implements BackendLifecycle {
       pack,
       version: version!,
     }));
-    const plan = await review.backend.connection.planPackInstall(
+    const plan = await review.backend.connection.api.packs.planInstall(
       packs,
       signal,
       (progress) => {
@@ -657,7 +657,7 @@ export class ProjectNeedsController implements BackendLifecycle {
     let acknowledged = false;
     this.projectPackInstallations.set(backend, "applying");
     try {
-      const result = await backend.connection.applyPackInstall(
+      const result = await backend.connection.api.packs.apply(
         prepared.installation.confirmation,
       );
       acknowledged = true;

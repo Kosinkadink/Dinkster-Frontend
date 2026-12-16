@@ -1195,6 +1195,7 @@
   "agentPermissions.personOnly.secrets": "保存或删除密钥",
   "agentPermissions.personOnly.machines": "信任某台机器或停止信任它",
   "agentPermissions.personOnly.huggingFace": "登录 Hugging Face 或更改其令牌",
+  "agentPermissions.personOnly.packs": "审核并确认节点包安装",
   "agentPermissions.personOnly.security": "回答安全问题",
   "agentPermissions.revoke": "撤销",
   "agentPermissions.scope": "范围",
