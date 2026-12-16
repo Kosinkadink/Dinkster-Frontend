@@ -4,6 +4,7 @@ const measurements = [
   'left', 'top', 'right', 'bottom', 'width', 'height',
   'min-width', 'min-height', 'max-width', 'max-height', 'margin-left', 'margin-right',
   'padding-left', 'transform', 'transform-origin', 'clip-path',
+  'grid-column', 'grid-row', 'flex', 'opacity',
 ] as const satisfies readonly (keyof JSX.CSSProperties)[]
 
 const variables = [
@@ -21,7 +22,10 @@ const variables = [
   '--dinkster-canvas-text-size', '--canvas-line-height', '--canvas-text-padding', '--canvas-radius',
 ] as const
 
-/** Screen measurements and canvas projections, never host colors or decoration. */
+/**
+ * Runtime values from screen measurements, canvas projections (tokens times
+ * zoom), or animation progress. Never colors or fixed design values.
+ */
 export type ProductGeometry = Pick<JSX.CSSProperties, typeof measurements[number]>
   & Partial<Record<typeof variables[number], string | number | undefined>>
 
