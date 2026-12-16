@@ -155,8 +155,8 @@ export function allAssetsCollectionSource(
           ? item : previousItem
         const facts = [
           ...(previous?.details ?? []), ...(entry.details ?? []),
-          { label: 'Observed name', text: item.name },
-          { label: 'Location', text: `${item.source.label}: ${item.virtualPath ?? ''}` },
+          { label: t('assets.fact.observedName'), text: item.name },
+          { label: t('assets.fact.location'), text: t('assets.fact.sourceLocation', { source: item.source.label, path: item.virtualPath ?? '' }) },
         ]
         const details = [...new Map(facts.map((fact) => [JSON.stringify(fact), fact])).values()]
         const merged = assetEntryOf({ ...chosen, id: `all-assets:${item.digest}`, details }, assetUrl)

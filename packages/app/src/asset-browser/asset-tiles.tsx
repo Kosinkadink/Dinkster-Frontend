@@ -7,8 +7,7 @@
  */
 
 import { children, createEffect, createSignal, Match, onCleanup, Show, Switch, type JSX } from 'solid-js'
-import { formatByteSize, type CollectionEntry } from '@dinkster/core'
-import { CLOCK_HOURS, CLOCK_MINUTES } from '@dinkster/core/display-tokens'
+import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
 import {
   createMediaPreviewStore,
   fetchAssetTextPreview,
@@ -168,9 +167,7 @@ export function formatAssetLength(seconds: number): string {
   const minutes = Math.floor(whole / 60) % 60
   const hours = Math.floor(whole / 3600)
   const rest = `${String(whole % 60).padStart(2, '0')}`
-  return hours > 0
-    ? CLOCK_HOURS.replace('{hours}', String(hours)).replace('{minutes}', String(minutes).padStart(2, '0')).replace('{seconds}', rest)
-    : CLOCK_MINUTES.replace('{minutes}', String(minutes)).replace('{seconds}', rest)
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`
 }
 
 /** "Checkpoint" for model/checkpoint; the plain word "Model" when the type is unknown. */
@@ -183,7 +180,7 @@ export function assetFacts(entry: CollectionEntry, preview: AssetPreview | undef
   const family = assetFamilyOf(entry)
   const item = assetItemOf(entry)
   const size = item?.size !== undefined ? formatByteSize(item.size) : undefined
-  const pixels = preview?.width !== undefined && preview.height !== undefined ? `${preview.width} x ${preview.height}` : undefined
+  const pixels = preview?.width !== undefined && preview.height !== undefined ? t('assets.selection.dimensions', { width: String(preview.width), height: String(preview.height) }) : undefined
   const length = preview?.duration !== undefined ? formatAssetLength(preview.duration) : undefined
   const facts = family === 'image' ? [pixels]
     : family === 'video' ? [pixels, length]

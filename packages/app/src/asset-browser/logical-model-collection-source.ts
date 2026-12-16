@@ -8,9 +8,8 @@ import {
   type SearchField,
 } from '@dinkster/core'
 import type { LogicalModel, LogicalModelVariant } from './logical-model.js'
-import { ELLIPSIS } from '@dinkster/core/display-tokens'
 
-const shortDigest = (digest: string): string => digest.slice(0, 15) + ELLIPSIS
+const shortDigest = (digest: string): string => `${digest.slice(0, 15)}...`
 
 const digestLike = (value: string): boolean => /^(blake3:)?[0-9a-f]{64}$/i.test(value)
 
@@ -75,7 +74,7 @@ const logicalModelEntryRef = (entry: CollectionEntry | undefined): LogicalModelE
 const variantEntry = (model: LogicalModel, variant: LogicalModelVariant, grouped: boolean): CollectionEntry => ({
   id: `logical-model-variant:${JSON.stringify([model.logicalId, variant.variantId, variant.digest ?? null])}`,
   title: grouped ? logicalModelVariantName(variant) : model.displayName,
-  badges: [variant.availability, ...(variant.size !== undefined ? [formatByteSize(variant.size)] : [])],
+  badges: [t(`assets.logicalModel.state.${variant.availability}`), ...(variant.size !== undefined ? [formatByteSize(variant.size)] : [])],
   ref: {
     kind: 'logical-model-variant',
     detail: { modelName: model.displayName, aliases: model.aliases, variant },
@@ -123,7 +122,7 @@ const searchFields = (entry: CollectionEntry): readonly SearchField[] => {
 export function logicalModelCollectionSource(models: () => readonly LogicalModel[]): CollectionSource {
   return localCollectionSource({
     id: 'logical-models',
-    label: 'Models',
+    label: t('assets.kind.models'),
     corpus: () => logicalModelEntries(models()),
     fieldsOf: searchFields,
   })

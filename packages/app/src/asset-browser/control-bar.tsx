@@ -18,7 +18,6 @@ import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import List from 'lucide-solid/icons/list'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import type { CollectionPageRequest } from '@dinkster/core'
-import { ELLIPSIS } from '@dinkster/core/display-tokens'
 import { safeLocalStorage, type CollectionViewMode } from '../collections.js'
 import { Icon } from '../Icon.js'
 import { ProductButton } from '../ProductControls.js'
@@ -168,7 +167,7 @@ export function AssetPlaceMenu(props: {
     <ProductButton class="asset-place-name asset-place-word" variant="ghost" size="compact" data-testid="asset-place-word"
       onClick={() => props.onFolder(entry.path)}>{entry.label}</ProductButton>
   const up = () => <><ProductButton class="asset-place-name asset-place-word" variant="ghost" size="compact" data-testid="asset-place-up" aria-label={message('assets.place.up')}
-    onClick={() => props.onFolder(words().at(-2)!.path)}>{ELLIPSIS}</ProductButton><Icon icon={ChevronRight} /></>
+    onClick={() => props.onFolder(words().at(-2)!.path)}>...</ProductButton><Icon icon={ChevronRight} /></>
   return <div ref={element} class="asset-place" data-tooltip-label={cut() ? words().map((entry) => entry.label).join(' > ') : undefined}>
     <Show when={props.placeIcon !== false ? current() : undefined} keyed>{(place) => <Icon icon={icon(place)} />}</Show>
     <Show when={words().length > 1} fallback={<span class="asset-place-name" data-open="">{words()[0]!.label}</span>}>

@@ -55,10 +55,10 @@ export function AssetSelectionEditor(props: {
   }
   createEffect(() => { void refresh() })
   const sources = createMemo(() => [{ ...localCollectionSource({
-    id: 'source-selections', label: 'Source options',
+    id: 'source-selections', label: message('assetSelection.sourceOptions'),
     corpus: () => (options() ?? []).map((option) => ({
       id: option.name, title: option.name,
-      badges: [option.shape === 'literal' ? 'No file' : option.shape === 'pair' ? 'File pair' : option.shape === 'directory' ? 'Directory' : 'File'],
+      badges: [message(option.shape === 'literal' ? 'assetSelection.noFile' : option.shape === 'pair' ? 'assetSelection.filePair' : option.shape === 'directory' ? 'assetSelection.directory' : 'assetSelection.file')],
     })),
   }), readIdentity: () => ({ owner: props.connection, key: JSON.stringify(['source-selection-rows', props.kind, props.project, props.authority?.()]) }) }])
   const displayed = () => options()?.find((option) => option.name === selected())

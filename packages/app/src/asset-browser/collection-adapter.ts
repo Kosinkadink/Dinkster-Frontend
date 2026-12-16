@@ -10,7 +10,6 @@
  */
 
 import { formatByteSize, t, type CollectionEntry, type CollectionSource } from '@dinkster/core'
-import { IMAGE_KIND, VIDEO_KIND, AUDIO_KIND, MODEL_KIND } from '@dinkster/core/display-tokens'
 import { fetchMediaBlob } from '@dinkster/client'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
 import { committableAssetRef, isBrowserPreviewable, isCompatible } from './helpers.js'
@@ -18,10 +17,19 @@ import { isModel3dMime } from '../model3d-mime.js'
 import { activeProjectId } from '../projects.js'
 
 const EXTENSION_KINDS: Readonly<Record<string, string>> = {
-  png: IMAGE_KIND, jpg: IMAGE_KIND, jpeg: IMAGE_KIND, webp: IMAGE_KIND, gif: IMAGE_KIND, bmp: IMAGE_KIND,
-  mp4: VIDEO_KIND, webm: VIDEO_KIND, mov: VIDEO_KIND, avi: VIDEO_KIND,
-  wav: AUDIO_KIND, mp3: AUDIO_KIND, flac: AUDIO_KIND, ogg: AUDIO_KIND,
-  safetensors: MODEL_KIND, ckpt: MODEL_KIND, pt: MODEL_KIND, gguf: MODEL_KIND,
+  png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image', bmp: 'image',
+  mp4: 'video', webm: 'video', mov: 'video', avi: 'video',
+  wav: 'audio', mp3: 'audio', flac: 'audio', ogg: 'audio',
+  safetensors: 'model', ckpt: 'model', pt: 'model', gguf: 'model',
+}
+
+const KIND_LABEL_KEYS: Readonly<Record<string, string>> = {
+  image: 'assets.filter.kind.image', video: 'assets.filter.kind.video',
+  audio: 'assets.filter.kind.audio', model: 'assets.filter.kind.model',
+}
+
+export function assetKindLabel(kind: string): string {
+  return Object.hasOwn(KIND_LABEL_KEYS, kind) ? t(KIND_LABEL_KEYS[kind]!) : kind
 }
 
 /** Best-effort display kind for mount entries whose backend omitted one. */
@@ -148,7 +156,7 @@ export function assetCollectionSource(
           filters: [{
             id: 'kind',
             label: t('assets.kinds'),
-            options: () => [...seenKinds].sort().map((value) => ({ value, label: value })),
+            options: () => [...seenKinds].sort().map((value) => ({ value, label: assetKindLabel(value) })),
           }],
         }
       : {}),

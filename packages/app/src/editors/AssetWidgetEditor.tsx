@@ -1,6 +1,5 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { activeLocale, assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
-import { NATIVE_PATH } from '@dinkster/core/display-tokens'
 import { ProductFullPath, ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductPath, ProductProgress, ProductSearchInput, ProductSelect, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
@@ -722,7 +721,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     const root = parts === null ? undefined : mounts().find((mount) => mount.id === parts[1])?.path
     if (parts === null || root === undefined) return ref.virtualPath || undefined
     const separator = root.includes('\\') && !root.includes('/') ? '\\' : '/'
-    return NATIVE_PATH.replace('{root}', () => root.replace(/[\\/]$/u, '')).replace('{separator}', separator).replace('{path}', () => parts[2]!.split('/').join(separator))
+    return `${root.replace(/[\\/]$/u, '')}${separator}${parts[2]!.split('/').join(separator)}`
   }
 
   // Models: the rows of every model of the field's type, from every model folder.

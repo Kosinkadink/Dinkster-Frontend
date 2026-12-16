@@ -138,10 +138,10 @@ export function AssetModels(props: {
     const selected = chosen(modelId, versionId)
     if (!selected) return
     return copyText(selected.variants.map((variant) => [
-      `${message('assets.fact.name')}: ${selected.model.displayName}`,
-      `${message('library.models.file')}: ${models.filePaths(selected.model, variant).join(', ') || message('assets.logicalModel.notDownloaded')}`,
-      `${message('library.models.folder')}: ${models.providersFor(variant).map((location) => location.id).join(', ')}`,
-      `${message('assets.fact.digest')}: ${variant.digest ?? ''}`,
+      message('assets.models.copyName', { name: selected.model.displayName }),
+      message('assets.models.copyFile', { file: models.filePaths(selected.model, variant).join(', ') || message('assets.logicalModel.notDownloaded') }),
+      message('assets.models.copyFolder', { folder: models.providersFor(variant).map((location) => location.id).join(', ') }),
+      message('assets.models.copyChecksum', { checksum: variant.digest ?? '' }),
     ].join('\n')).join('\n\n'))
   }
   const menu = (modelId: string, versionId: string | undefined) => modelId.startsWith(HIDDEN_PREFIX)
