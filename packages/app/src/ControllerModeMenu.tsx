@@ -22,10 +22,10 @@ export function ControllerModeMenu(props: {
     role="menu" aria-busy={props.pending}>
     <div class="dinkster-menu-note">{message(props.trigger === 'after_refresh' ? 'controller.afterRefresh' : 'product.fieldAfterRun')}</div>
     <For each={[
-      { mode: 'fixed' as const, label: 'Fixed' },
-      { mode: 'increment' as const, label: props.choice ? 'Next' : 'Increment' },
-      { mode: 'decrement' as const, label: props.choice ? 'Previous' : 'Decrement' },
-      { mode: 'randomize' as const, label: 'Randomize' },
+      { mode: 'fixed' as const, label: message('canvas.hover.controller.fixed') },
+      { mode: 'increment' as const, label: message(props.choice ? 'controller.next' : 'canvas.hover.controller.increment') },
+      { mode: 'decrement' as const, label: message(props.choice ? 'controller.previous' : 'canvas.hover.controller.decrement') },
+      { mode: 'randomize' as const, label: message('canvas.hover.controller.randomize') },
     ]}>{(option) => <ProductButton variant="ghost" type="button" role="menuitemradio"
       aria-checked={props.mode === option.mode} class="dinkster-menu-item seed-controller-option"
       data-testid={`seed-controller-${option.mode}`} disabled={props.pending} onClick={() => props.onMode(option.mode)}>

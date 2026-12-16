@@ -178,7 +178,7 @@ export function WorkflowQueueControl(props: {
         <Show when={progress()}>
           {(current) => (
             <RunProgress class="workflow-queue-line" testId="workflow-progress" progress={current()}
-              label={message('queue.workflowProgress', { title: props.owner.title })} nodeLabel={`${props.owner.title} node progress`} />
+              label={message('queue.workflowProgress', { title: props.owner.title })} nodeLabel={message('queue.nodeProgress', { title: props.owner.title })} />
           )}
         </Show>
       </div>

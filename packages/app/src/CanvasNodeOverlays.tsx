@@ -6,7 +6,7 @@ import { videoInspectionOf, type VideoPlaybackState, type VideoPreferences } fro
 import { AudioTransport } from "./AudioTransport.js"
 import { PreviewDownload } from "./PreviewDownload.js"
 import { copyText, CanvasItemStrip, CanvasRegionsPicture, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductPath } from "@dinkster/ui"
-import { documentResolver, effectiveOccurrenceTopology, subgraphDefIdOf, diag, canonicalJson, isPortEndpoint, planOccurrenceLinkMutation, type CommandInvocation, type CommandOutcome, type Diagnostic, type EffectiveLink, type GraphDef, type Json, type WorkflowDocument } from "@dinkster/core"
+import { documentResolver, effectiveOccurrenceTopology, subgraphDefIdOf, diag, canonicalJson, isPortEndpoint, planOccurrenceLinkMutation, t, type CommandInvocation, type CommandOutcome, type Diagnostic, type EffectiveLink, type GraphDef, type Json, type WorkflowDocument } from "@dinkster/core"
 import { ChevronLeft, ChevronRight, Download, ExternalLink, Images, Maximize2, Pause, Play, Rotate3d } from "lucide-solid"
 import X from "lucide-solid/icons/x"
 import type { Tab } from "./app-state.js"
@@ -1136,7 +1136,7 @@ export function NodeOutputPager(props: {
           <div
             class="node-output-heading"
             role="group"
-            aria-label={`${props.title} execution images`}
+            aria-label={message("preview.execution.image", { title: props.title })}
             data-tooltip-label={[
               heading().state,
               props.count > 1 ? `${props.index + 1}/${props.count}` : undefined,
@@ -1195,8 +1195,8 @@ export function NodeOutputPager(props: {
                 data-tooltip-label={message("appView.images.openImage")}
                 aria-label={
                   props.count > 1
-                    ? `Open image ${props.index + 1} of ${props.count} for ${props.title}`
-                    : `Open image for ${props.title}`
+                    ? message("preview.openImageAt", { index: props.index + 1, count: props.count, title: props.title })
+                    : message("preview.openImageFor", { title: props.title })
                 }
                 onClick={() => props.onOpen?.()}
               />
@@ -1225,13 +1225,13 @@ export function NodeOutputPager(props: {
                 size="compact"
                 type="button"
                 class="node-output-page-previous"
-                aria-label={`Previous image for ${props.title}`}
+                aria-label={message("preview.previous.image", { title: props.title })}
                 onClick={() => step(props.onPrevious)}
               />
               <span
                 class="node-output-count"
                 aria-live="polite"
-                aria-label={`Image ${props.index + 1} of ${props.count} for ${props.title}`}
+                aria-label={message("preview.imageAt", { index: props.index + 1, count: props.count, title: props.title })}
               >
                 {props.index + 1}/{props.count}
               </span>
@@ -1240,7 +1240,7 @@ export function NodeOutputPager(props: {
                 size="compact"
                 type="button"
                 class="node-output-page-next"
-                aria-label={`Next image for ${props.title}`}
+                aria-label={message("preview.next.image", { title: props.title })}
                 onClick={() => step(props.onNext)}
               />
             </Show>
@@ -1280,7 +1280,7 @@ export function NodeOutputPager(props: {
           <div
             class="node-output-pager-controls"
             role="group"
-            aria-label={`${props.title} execution ${mediaKind()}s`}
+            aria-label={message(`preview.execution.${mediaKind()}`, { title: props.title })}
           >
             <Show when={props.count > 1}>
               <ProductButton
@@ -1288,13 +1288,13 @@ export function NodeOutputPager(props: {
                 size="compact"
                 type="button"
                 class="node-output-page-previous"
-                aria-label={`Previous ${mediaKind()} for ${props.title}`}
+                aria-label={message(`preview.previous.${mediaKind()}`, { title: props.title })}
                 disabled={props.index <= 0}
                 onClick={() => page(props.onPrevious)}
               />
               <span
                 class="node-output-position node-output-label"
-                aria-label={`${mediaKind()} ${props.index + 1} of ${props.count} for ${props.title}`}
+                aria-label={message(`preview.position.${mediaKind()}`, { index: props.index + 1, count: props.count, title: props.title })}
               >
                 <span>
                   {props.index + 1}/{props.count}
@@ -1305,7 +1305,7 @@ export function NodeOutputPager(props: {
                 size="compact"
                 type="button"
                 class="node-output-page-next"
-                aria-label={`Next ${mediaKind()} for ${props.title}`}
+                aria-label={message(`preview.next.${mediaKind()}`, { title: props.title })}
                 disabled={props.index >= props.count - 1}
                 onClick={() => page(props.onNext)}
               />
@@ -1485,7 +1485,7 @@ function pictureHeadingFit(
     width - rest.start - rest.width - spacing.gap - spacing.detailMargin * 2;
   const full = [
     ...facts,
-    color === undefined ? undefined : `Preview color: ${color}`,
+    color === undefined ? undefined : t('preview.color', { color }),
   ].filter((text) => text !== undefined);
   const fits = (space: number) => {
     const parts = [...full];
