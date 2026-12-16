@@ -1,4 +1,4 @@
-import { allRowsOf, asNodeId, asPortId, buildRerouteIndex, companionSourceOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, type AssetRef, type ElaboratedEditor, type GraphDef, type Json, type NodeSchema, valueKeyOf } from '@dinkster/core'
+import { allRowsOf, asNodeId, asPortId, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, type AssetRef, type CompanionSource, type ElaboratedEditor, type Json, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, outputsOf, valueKeyOf } from '@dinkster/core'
 
 /**
  * The picture of a file chosen upstream, before any run: a node whose output
@@ -90,45 +90,42 @@ registerMediaPassThrough('CROP', {
   },
 })
 
+/** Where a picture is read: a node's input or output in one occurrence of its graph. */
+export type MediaPlace = OccurrencePlace & { readonly nodeId: string } & ({ readonly inputId: string } | { readonly outputId: string })
+
 /**
  * The chosen file whose picture reaches a node's input or output, with the
- * edits on the way; undefined when only a run knows what arrives there.
+ * edits on the way; undefined when only a run knows what arrives there. The
+ * trace crosses subgraph walls, so a node shows the same picture whether its
+ * subgraph is open in place, open in its own tab, or closed.
  */
-export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined,
-  at: { readonly nodeId: string } & ({ readonly inputId: string } | { readonly outputId: string })): MediaBeforeRun | undefined {
-  const index = buildRerouteIndex(graph)
-  // An unwired field with nothing stored holds what the node shows for it: an
-  // automatic field's value in use, else its widget's default, in the scope
-  // the node's choices make active.
-  const defaultValue = (id: string, tap: string): Json | undefined => {
-    const node = graph.nodes[id]
-    const schema = node === undefined ? undefined : resolve(node.type)
-    const input = schema === undefined ? undefined : elabInputsOf(elaborateInterface(schema, node!)).find((item) => valueKeyOf(item) === tap)
-    if (input === undefined) return undefined
-    return input.derivedValue ?? input.automatic?.value ?? (input.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget))
-  }
-  const literal = (nodeId: string, tap: string): Json | undefined => {
-    const source = companionSourceOf(graph, { node: asNodeId(nodeId), tap: asPortId(tap) }, index, defaultValue, resolve)
+export function mediaBeforeRun(walker: OccurrenceWalker, at: MediaPlace): MediaBeforeRun | undefined {
+  const literal = (place: OccurrencePlace, nodeId: string, tap: string): Json | undefined => {
+    const source = walker.sourceOf({ ...place, endpoint: { node: asNodeId(nodeId), tap: asPortId(tap) } })
     return source?.kind === 'literal' ? (parseTypedLiteralWire(source.value)?.value ?? source.value) as Json : undefined
   }
   const edits: MediaEdit[] = []
   const visited = new Set<string>()
-  let current = at
+  let place: OccurrencePlace = { graphId: at.graphId, instancePath: at.instancePath }
+  let current: { readonly nodeId: string } & ({ readonly inputId: string } | { readonly outputId: string }) = at
   for (;;) {
-    const source = 'inputId' in current
-      ? companionSourceOf(graph, { node: asNodeId(current.nodeId), tap: asPortId(current.inputId) }, index, defaultValue, resolve)
-      : { kind: 'producer' as const, node: asNodeId(current.nodeId), output: asPortId(current.outputId) }
+    const source = walker.sourceOf({ ...place, endpoint: 'inputId' in current
+      ? { node: asNodeId(current.nodeId), tap: asPortId(current.inputId) }
+      : { node: asNodeId(current.nodeId), port: asPortId(current.outputId) } })
     if (source?.kind === 'literal') {
       const value = parseTypedLiteralWire(source.value)?.value ?? source.value
       return isAssetRefValue(value) && (value.mediaType.startsWith('image/') || value.mediaType.startsWith('video/'))
         ? { asset: value as unknown as AssetRef, rendition: value.mediaType.startsWith('video/') ? 'video' : 'image', edits: edits.reverse() }
         : undefined
     }
-    if (source?.kind !== 'producer' || visited.has(source.node)) return undefined
-    visited.add(source.node)
-    const producer = graph.nodes[source.node]
-    const schema = producer === undefined ? undefined : resolve(producer.type)
-    if (producer === undefined || schema === undefined) return undefined
+    if (source?.kind !== 'producer') return undefined
+    const at = { graphId: source.graphId ?? place.graphId, instancePath: source.instancePath ?? place.instancePath }
+    const key = JSON.stringify([at.graphId, at.instancePath, source.node])
+    if (visited.has(key)) return undefined
+    visited.add(key)
+    const found = walker.nodeOf({ ...at, nodeId: source.node })
+    if (found === undefined) return undefined
+    const { node: producer, schema } = found
     const rows = allRowsOf(schema.body)
     const passesMedia = rows.some(row => row.kind === 'editor' && passThroughs.has(row.widget.widgetType))
     // A generated picture has no chosen file to trace, regardless of its active rows.
@@ -147,7 +144,7 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     const row = (part: string): string | undefined => editor!.parts.writes[part] ?? editor!.parts.reads[part]
     const edit = through?.edit({
       params: editor!.widget.options,
-      field: (part) => { const id = row(part); return id === undefined ? undefined : literal(producer.id, id) },
+      field: (part) => { const id = row(part); return id === undefined ? undefined : literal(at, producer.id, id) },
       choice,
     })
     if (through !== undefined && edit === undefined) return undefined
@@ -157,16 +154,34 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
       if (represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
         choices.includes(choice(id) ?? ''))) return undefined
       // The node that holds the file adds its own edit; its file input is not followed as a wire.
-      const value = literal(producer.id, represents.input)
+      const value = literal(at, producer.id, represents.input)
       return isAssetRefValue(value) ? { asset: value as unknown as AssetRef, rendition: represents.rendition, edits: edits.reverse() } : undefined
     }
     const input = through === undefined ? undefined : editor!.parts.reads[through.source]
     if (input === undefined) return undefined
-    const value = literal(producer.id, input)
+    const value = literal(at, producer.id, input)
     if (isAssetRefValue(value)) return { asset: value as unknown as AssetRef,
       rendition: value.mediaType.startsWith('video/') ? 'video' : 'image', edits: edits.reverse() }
+    place = at
     current = { nodeId: producer.id, inputId: input }
   }
+}
+
+/**
+ * The file a producer's output stands for, such as Load Image's chosen file,
+ * read in the producer's own occurrence; undefined when the output stands for
+ * no file under the choices the node is set to, or only a run knows it.
+ */
+export function representedFileOf(walker: OccurrenceWalker, source: Extract<CompanionSource, { kind: 'producer' }>, at: OccurrencePlace):
+  { readonly value: Json; readonly represents: OutputRepresents } | undefined {
+  const place = { graphId: source.graphId ?? at.graphId, instancePath: source.instancePath ?? at.instancePath }
+  const found = walker.nodeOf({ ...place, nodeId: source.node })
+  const represents = found === undefined ? undefined : outputsOf(found.schema).find((output) => output.id === source.output)?.represents
+  if (found === undefined || represents === undefined) return undefined
+  if (represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
+    choices.includes(found.node.dynamic?.[id]?.selected ?? ''))) return undefined
+  const chosen = walker.sourceOf({ ...place, endpoint: { node: asNodeId(found.node.id), tap: asPortId(represents.input) } })
+  return chosen?.kind === 'literal' ? { value: (parseTypedLiteralWire(chosen.value)?.value ?? chosen.value) as Json, represents } : undefined
 }
 
 /** What a file looks like after its edits. */
@@ -483,27 +498,27 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
   return { width: size.width, height: size.height, box, frames, fps, ...rendition }
 }
 
-/** Where a wired Points value comes from: a value known now, or the node to read it from after a run. */
-export type PointsBeforeRun = { readonly value: Json } | { readonly producer: string; readonly output: string }
+/** Where a wired Points value comes from: a value known now, or the node output a finished run holds. */
+export type PointsBeforeRun = { readonly value: Json } | { readonly producer: Extract<CompanionSource, { kind: 'producer' }> }
 
 /**
  * A Points value wired into `at`, known before a run when it was placed in a
  * Points node's picture (or is a stored value); otherwise the node that gives
  * it, whose output a finished run holds.
  */
-export function pointsBeforeRun(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined, at: { readonly nodeId: string; readonly inputId: string }): PointsBeforeRun | undefined {
-  const source = companionSourceOf(graph, { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) }, undefined, undefined, resolve)
+export function pointsBeforeRun(walker: OccurrenceWalker, at: OccurrencePlace & { readonly nodeId: string; readonly inputId: string }): PointsBeforeRun | undefined {
+  const source = walker.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) } })
   if (source?.kind === 'literal') return { value: (parseTypedLiteralWire(source.value)?.value ?? source.value) as Json }
   if (source?.kind !== 'producer') return undefined
-  const producer = graph.nodes[source.node]
-  const schema = producer === undefined ? undefined : resolve(producer.type)
-  if (producer === undefined || schema === undefined) return undefined
+  const found = walker.nodeOf({ graphId: source.graphId ?? at.graphId, instancePath: source.instancePath ?? at.instancePath, nodeId: source.node })
+  if (found === undefined) return undefined
+  const { node: producer, schema } = found
   const elaborated = elaborateInterface(schema, producer)
   // A picture that places points alone writes them to its "points" part.
   const editor = elaborated.items.find((item): item is ElaboratedEditor => item.kind === 'editor' && item.inactiveOption !== true
     && item.widget.options['points'] === true)
   const row = editor?.parts.writes['points']
-  if (row === undefined) return { producer: source.node, output: source.output }
+  if (row === undefined) return { producer: source }
   const input = elabInputsOf(elaborated).find((item) => valueKeyOf(item) === row)
   const value = producer.values[row] ?? input?.spec.ext?.['default']
   return value === undefined ? undefined : { value: value as Json }

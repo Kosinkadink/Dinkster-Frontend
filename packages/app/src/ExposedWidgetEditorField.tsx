@@ -28,6 +28,7 @@ import {
   ProductSecretDialog,
 } from "@dinkster/ui";
 import {
+  firstOccurrencePaths,
   viewInstancePath,
   type AppState,
   type Backend,
@@ -242,6 +243,10 @@ export function ExposedWidgetEditorField(props: {
                 ed: {
                   tab: owner.tab,
                   graphId: row.entry.graphId,
+                  instancePath:
+                    firstOccurrencePaths(owner.tab.store.doc).get(
+                      row.entry.graphId,
+                    ) ?? [],
                   label: row.label,
                   target: {
                     kind: "input",
@@ -421,6 +426,11 @@ function ExposedImageCompare(props: {
   readonly tab: Tab;
 }) {
   const document = useSignal(props.tab.store.document);
+  // An exposed field names a definition's node and shows its first occurrence.
+  const place = () => ({
+    ...props.row.entry,
+    instancePath: firstOccurrencePaths(document()).get(props.row.entry.graphId) ?? [],
+  });
   const executions = useSignal(props.app.store.executions);
   const tick = useSignal(props.app.backendsTick);
   const backend = props.app.backendForTab(props.tab);
@@ -444,7 +454,7 @@ function ExposedImageCompare(props: {
       void readImageCompareInput(
         props.app,
         props.tab,
-        { ...props.row.entry, inputId },
+        { ...place(), inputId },
         abort.signal,
       )
         .then((frames) => {
@@ -460,7 +470,7 @@ function ExposedImageCompare(props: {
     tick();
     principal();
     const streamed = imageCompareFrames(props.app, props.tab, {
-      ...props.row.entry,
+      ...place(),
       parts: props.row.item.parts,
     });
     return {
@@ -967,7 +977,12 @@ function ExposedEditorSpace(props: {
                   openLoad3dSource(
                     props.app,
                     props.owner.tab,
-                    { ...props.row.entry, parts: props.row.item.parts },
+                    {
+                      ...props.row.entry,
+                      instancePath:
+                        firstOccurrencePaths(document()).get(props.row.entry.graphId) ?? [],
+                      parts: props.row.item.parts,
+                    },
                     signal,
                   ),
                 upload:

@@ -10,7 +10,7 @@
  * reconciled executions that have no locally retained artifact.
  */
 
-import { nodeStatesForGraph, type Scene } from '@dinkster/canvas'
+import { nodeStatesForGraph, sceneNodeTarget, type Scene } from '@dinkster/canvas'
 import {
   occurrencesForView,
   parseDinksterRuntimePath,
@@ -41,11 +41,12 @@ export function projectExecutionNodeStates(args: {
   const sceneNodes = new Map(args.scene.nodes.map((node) => [node.id, node]))
   return nodeStatesForGraph(args.states, args.scene, (id, isSubgraph) => {
     const node = sceneNodes.get(id)
-    const source = node?.source
-    const viewed = source === undefined ? occurrences : occurrencesForView({
-      instancePath: source.instancePath, runtimeIds: Object.keys(args.states), toSource,
+    const target = node === undefined ? undefined : sceneNodeTarget(args.scene, node)
+    // A node opened in place ran in its own occurrence.
+    const viewed = node?.source === undefined ? occurrences : occurrencesForView({
+      instancePath: target!.instancePath, runtimeIds: Object.keys(args.states), toSource,
     })
-    const ownId = source?.nodeId ?? id
+    const ownId = target?.nodeId ?? id
     return node?.regionKind !== undefined || !isSubgraph
       ? (viewed.own.get(ownId) ?? []) : (viewed.inner.get(ownId) ?? [])
   })
@@ -98,13 +99,15 @@ export function projectRegionIterationLabels(args: {
 }
 
 export function regionRuntimeIdForNode(node: Scene['nodes'][number], args: {
+  readonly scene: Scene
   readonly regions: Readonly<Record<string, RegionProgress>>
   readonly instancePath: readonly string[] | undefined
   readonly toSource?: Readonly<Record<string, string>> | undefined
 }): string | undefined {
-  const path = node.source?.instancePath ?? args.instancePath
-  if (path === undefined) return undefined
-  const occurrences = occurrencesForView({ instancePath: path, runtimeIds: Object.keys(args.regions), toSource: args.toSource })
-  return (occurrences.own.get(node.source?.nodeId ?? node.id) ?? [])
+  // Undefined means navigation provenance is untrustworthy: never guess.
+  if (node.source === undefined && args.instancePath === undefined) return undefined
+  const target = sceneNodeTarget(args.scene, node)
+  const occurrences = occurrencesForView({ instancePath: target.instancePath, runtimeIds: Object.keys(args.regions), toSource: args.toSource })
+  return (occurrences.own.get(target.nodeId) ?? [])
     .find((id) => !/\[\d+\]$/.test(id))
 }

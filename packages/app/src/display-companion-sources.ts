@@ -1,8 +1,8 @@
 import {
   buildGraphConnectivity, companionSourcesOf, deriveMirrorEstimates, documentPrimitiveResolver,
-  effectiveWidgetDefault, elabInputsOf, elabOutputsOf, elaborateInterface, hasPreviewSurface, primitiveOf,
+  effectiveWidgetDefault, elabInputsOf, elabOutputsOf, elaborateInterface, hasPreviewSurface, occurrenceWalker, primitiveOf,
   valueKeyOf, withPrimitiveValue,
-  type CompanionSourceMap, type ElaborateOptions, type GraphDef, type Json, type MirrorEstimateMap, type NodeId,
+  type CompanionPreparedGraphs, type CompanionSourceMap, type ElaborateOptions, type GraphDef, type Json, type MirrorEstimateMap, type NodeId,
   type NodeSchema, type WorkflowDocument,
 } from '@dinkster/core'
 import { sameExecutionDocument, type ViewRead } from './workflow-view-worker.js'
@@ -76,7 +76,10 @@ export function displayCompanionSources(input: DisplayCompanionInput, read?: (qu
     }
     return defaults.get(inputId)
   }
-  const occurrence = document === undefined || instancePath === undefined ? undefined : { document, instancePath }
+  const prepared: CompanionPreparedGraphs = new WeakMap()
+  const occurrence = document === undefined || instancePath === undefined ? undefined : { document, instancePath, prepared }
+  const walker = document === undefined ? undefined : occurrenceWalker(document, resolveSchema, { prepared })
+  const place = { graphId: def.id, instancePath: instancePath ?? [] }
   const sources = companionSourcesOf(def, undefined, automaticValues === undefined ? undefined : tapValueOf, resolveSchema, occurrence)
   const fileFacts: ElaborateOptions['fileFacts'] = read === undefined ? undefined : (digest) =>
     read({ key: JSON.stringify(['file', digest]), method: 'file', args: [digest] }) as ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
@@ -84,7 +87,9 @@ export function displayCompanionSources(input: DisplayCompanionInput, read?: (qu
     ? deriveMirrorEstimates(def, resolveSchema, {
         ...(fileFacts === undefined ? {} : {
           fileFacts,
-          inputFacts: (nodeId, inputId) => videoInputFacts(def, resolveSchema, fileFacts, nodeId, inputId),
+          ...(walker === undefined ? {} : {
+            inputFacts: (nodeId: string, inputId: string) => videoInputFacts(walker, fileFacts, { ...place, nodeId, inputId }),
+          }),
         }),
         ...(input.hasExecution && read !== undefined ? {
           producerValue: (nodeId, outputId, path) => read({
@@ -97,17 +102,17 @@ export function displayCompanionSources(input: DisplayCompanionInput, read?: (qu
       })
     : undefined
   const media = new Map<string, { outputs: Map<string, MediaBeforeRun>; input?: MediaBeforeRun }>()
-  if (input.mirrorPreviews === true) for (const node of Object.values(def.nodes)) {
+  if (input.mirrorPreviews === true && walker !== undefined) for (const node of Object.values(def.nodes)) {
     const schema = resolveSchema(node.type)
     if (schema === undefined || !hasPreviewSurface(schema)) continue
     const outputs = new Map<string, MediaBeforeRun>()
     for (const output of elabOutputsOf(elaborateInterface(schema, node))) {
       if (output.spec.preview !== true) continue
-      const value = mediaBeforeRun(def, resolveSchema, { nodeId: node.id, outputId: output.address.port })
+      const value = mediaBeforeRun(walker, { ...place, nodeId: node.id, outputId: output.address.port })
       if (value !== undefined) outputs.set(output.address.port, value)
     }
     const inputId = anyKindPreviewInput(schema)
-    const value = inputId === undefined ? undefined : mediaBeforeRun(def, resolveSchema, { nodeId: node.id, inputId })
+    const value = inputId === undefined ? undefined : mediaBeforeRun(walker, { ...place, nodeId: node.id, inputId })
     media.set(node.id, { outputs, ...(value === undefined ? {} : { input: value }) })
   }
   return { sources, ...(estimates === undefined ? {} : { estimates }), media }

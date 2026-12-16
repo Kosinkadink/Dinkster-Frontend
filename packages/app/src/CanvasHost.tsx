@@ -1,7 +1,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack, type JSX } from "solid-js"
 import { classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from "@dinkster/client"
 import { engineMountSettingsRead } from "./engine-reads.js"
-import { autoSpecialization, frameCrossing, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, layoutNode, withPreviewRegion, type NodeLayout, projectNodeLayoutWidth, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
+import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, layoutNode, withPreviewRegion, type NodeLayout, projectNodeLayoutWidth, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
 import { executionAtIterations } from "./region-iteration.js"
 import { buttonKey, createButtonPresses, type ButtonBox, type ButtonPlace, type ButtonState } from "./button-presses.js"
@@ -65,7 +65,7 @@ import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from "./minimap
 import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCornerMenu } from "./CanvasChrome.js"
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from "./NodePalette.js"
 import { replacementSearchRequirements, replacementSelectionInvocation, replacementSlotMappings } from "./replacement-selection.js"
-import { fileRowLiteralType } from "@dinkster/core"
+import { fileRowLiteralType, occurrenceWalker } from "@dinkster/core"
 import { NodeCatalogRecovery } from "./NodeCatalogRecovery.js"
 import { ProductCascadingMenu } from "@dinkster/ui"
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, selectionSurfaces, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from "./menu-target.js"
@@ -100,8 +100,8 @@ import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type Im
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
 import { RegionsSpace } from "./InNodeRegionsSpace.js"
-import { mediaBeforeRun, applyMediaEdits, pointsBeforeRun } from "./media-before-run.js"
-import { openEditorPicture, readEditorCurve, readEditorRegions } from "./in-node-editor-source.js"
+import { mediaBeforeRun, applyMediaEdits, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
+import { openEditorPicture, producerValue, readEditorCurve, readEditorRegions } from "./in-node-editor-source.js"
 import { openLoad3dSource } from "./load3d-source.js"
 import { boundedVisibleOverlayKeys, mediaScreenRect, retainActiveOverlayKeys, type EditorWorldRect } from "./widget-editor-position.js"
 import { bindFocusedCanvasTestBridge } from "./test-bridge.js"
@@ -1607,7 +1607,7 @@ export function CanvasHost(props: {
       lastEditor.target.cancel();
     lastEditor = current;
   });
-  let buttonSceneNodes = (): readonly SceneNode[] => [];
+  let buttonScene = (): Scene | undefined => undefined;
   const buttonPlaceOf = (
     tab: Tab,
     nodeId: string,
@@ -1615,19 +1615,20 @@ export function CanvasHost(props: {
     menu = false,
     label?: string,
   ): ButtonPlace => {
-    const source = buttonSceneNodes().find(
-      (node) => node.id === nodeId,
-    )?.source;
-    const instancePath = source?.instancePath ?? viewInstancePath(tab);
+    const scene = buttonScene();
+    const target = sceneNodeTarget(
+      scene ?? { graphId: currentGraphId(tab) },
+      scene?.nodes.find((node) => node.id === nodeId) ?? { id: nodeId },
+    );
     return {
       tab,
-      graphId: source?.graphId ?? currentGraphId(tab),
-      nodeId: source?.nodeId ?? nodeId,
+      graphId: target.graphId,
+      nodeId: target.nodeId,
       button,
       ...(label !== undefined ? { label } : {}),
       ...(menu ? { menu: true as const } : {}),
-      ...(instancePath !== undefined && instancePath.length > 0
-        ? { instancePath }
+      ...(target.instancePath.length > 0
+        ? { instancePath: target.instancePath }
         : {}),
     };
   };
@@ -1652,14 +1653,16 @@ export function CanvasHost(props: {
         props.app.liveTabContinuing(place.tab.store) !== tab)
     )
       return undefined;
-    return buttonSceneNodes().find(
-      (node) =>
-        (node.source?.graphId ?? currentGraphId(tab)) === place.graphId &&
-        (node.source?.nodeId ?? node.id) === place.nodeId &&
-        JSON.stringify(
-          node.source?.instancePath ?? viewInstancePath(tab) ?? [],
-        ) === JSON.stringify(place.instancePath ?? []),
-    );
+    const scene = buttonScene();
+    return scene?.nodes.find((node) => {
+      const target = sceneNodeTarget(scene, node);
+      return (
+        target.graphId === place.graphId &&
+        target.nodeId === place.nodeId &&
+        JSON.stringify(target.instancePath) ===
+          JSON.stringify(place.instancePath ?? [])
+      );
+    });
   };
   const shownOnThisGraph = (place: ButtonPlace): boolean =>
     buttonNodeOf(place) !== undefined;
@@ -3679,124 +3682,6 @@ export function CanvasHost(props: {
     zoomCanvasTo = zoomTo;
     const fitView = () => renderer.fitToScene();
     fitCanvas = fitView;
-    const endpointPin = (end: unknown, direction: "in" | "out") => {
-      if (typeof end !== "object" || end === null || Array.isArray(end))
-        return undefined;
-      const e = end as JsonObject;
-      if (typeof e["node"] !== "string" || typeof e["port"] !== "string")
-        return undefined;
-      const node = renderer
-        .getScene()
-        .nodes.find((node) => node.id === e["node"]);
-      const pin = node?.layout.pins.find(
-        (pin) =>
-          pin.direction === direction &&
-          pin.address.port === e["port"] &&
-          pin.widgetTap !== true,
-      );
-      return pin === undefined ? undefined : { pin, nodeId: node!.id };
-    };
-    const selectConnectedKind = (
-      invocation: CommandInvocation,
-    ): CommandInvocation => {
-      const params = invocation.params as JsonObject;
-      const invocations =
-        invocation.command === "batch" && Array.isArray(params["invocations"])
-          ? (params["invocations"] as JsonObject[])
-          : [invocation as unknown as JsonObject];
-      const connectIndex = invocations.findIndex(
-        (entry) =>
-          entry["command"] === "link.connect" ||
-          entry["command"] === "link.rewire",
-      );
-      if (connectIndex < 0) return invocation;
-      const connect = invocations[connectIndex]!;
-      const connectParams = connect["params"] as JsonObject;
-      const to = connectParams["to"] as JsonObject;
-      const oldLink =
-        connect["command"] === "link.rewire"
-          ? renderer
-              .getScene()
-              .links.find((link) => link.id === connectParams["linkId"])
-          : undefined;
-      const from =
-        oldLink?.from.kind === "port" ? oldLink.from : connectParams["from"];
-      const producer = endpointPin(from, "out");
-      const target = endpointPin(to, "in");
-      let slot = target?.pin.dynamicSlot;
-      if (!producer || !target || !slot) return invocation;
-      const releasesBinding = invocations
-        .slice(0, connectIndex)
-        .some((entry) => {
-          const params = entry["params"] as JsonObject;
-          return (
-            entry["command"] === "boundary.unbind" &&
-            params["side"] === "inputs" &&
-            params["graphId"] === connectParams["graphId"] &&
-            params["node"] === to["node"] &&
-            params["port"] === to["port"]
-          );
-        });
-      if (releasesBinding) {
-        // The boundary no longer owns the slot after this batch unbinds it.
-        const node = renderer
-          .getScene()
-          .nodes.find((node) => node.id === target.nodeId);
-        const origin =
-          node?.elaborated &&
-          elabInputsOf(node.elaborated).find(
-            (input) => input.address.port === target.pin.address.port,
-          )?.origin;
-        if (origin?.kind === "slot" && origin.variants !== undefined)
-          slot = { construct: origin.construct, variants: origin.variants };
-      }
-      let type = frameCrossing(
-        renderer.getScene(),
-        { node: producer.nodeId, port: producer.pin.address.port },
-        { node: target.nodeId, port: target.pin.address.port },
-        oldLink?.fromType ?? producer.pin.type,
-      ).type;
-      const region = renderer
-        .getScene()
-        .nodes.find((node) => node.id === target.nodeId)?.node.region;
-      const repeatInput =
-        region?.kind === "repeat" &&
-        region.countPort !== target.pin.portId &&
-        target.pin.repeatControl === undefined &&
-        !region.statePorts?.includes(target.pin.portId);
-      if (repeatInput && type.kind === "list") type = type.element;
-      const variants =
-        repeatInput && region.elementPorts?.includes(target.pin.portId)
-          ? slot.variants.map((variant) => ({
-              ...variant,
-              type:
-                variant.type.kind === "list"
-                  ? variant.type.element
-                  : variant.type,
-            }))
-          : slot.variants;
-      const variant = autoSpecialization(type, variants, undefined);
-      if (variant === undefined) return invocation;
-      const specialization = {
-        command: "dynamic.specializeSlot",
-        params: {
-          graphId: slot.owner?.graphId ?? connectParams["graphId"],
-          nodeId: slot.owner?.nodeId ?? to["node"],
-          construct: slot.construct,
-          variant,
-        },
-      };
-      return {
-        command: "batch",
-        params: {
-          invocations: [
-            ...invocations.slice(0, connectIndex),
-            specialization,
-            ...invocations.slice(connectIndex),
-          ],
-        },
-      } as CommandInvocation;
-    };
     createEffect(() => {
       settingsTick();
       renderer.setGridVisible(props.app.settings.get("canvas.grid.visible"));
@@ -3934,7 +3819,7 @@ export function CanvasHost(props: {
           .filter((node) => node.source?.frameId === frameId)
           .map((node) => ({
             ...node,
-            id: node.source?.nodeId ?? node.id,
+            id: sceneNodeTarget(scene, node).nodeId,
             x: node.x - (node.source?.offsetX ?? 0),
             y: node.y - (node.source?.offsetY ?? 0),
           })),
@@ -3963,7 +3848,7 @@ export function CanvasHost(props: {
           frame?.instancePath ??
           (tab === undefined ? [] : (viewInstancePath(tab) ?? [])),
         nodeIds:
-          surface?.nodes.map((node) => node.source?.nodeId ?? node.id) ??
+          surface?.nodes.map((node) => sceneNodeTarget(scene, node).nodeId) ??
           [...controller.getSelection()].filter((id) =>
             scene.nodes.some((node) => node.id === id),
           ),
@@ -4206,13 +4091,13 @@ export function CanvasHost(props: {
         if (plan === undefined) return;
         restoreNavigation(tab, plan.graphStack, plan.instancePath);
       }
-      pushGraph(tab, defId, node.source?.nodeId ?? node.node.id);
+      pushGraph(tab, defId, sceneNodeTarget(renderer.getScene(), node).nodeId);
     };
     const repeatInvocation = (node: SceneNode): CommandInvocation => ({
       command: "region.setRepeat",
       params: {
-        graphId: node.source?.graphId ?? renderer.getScene().graphId,
-        nodeId: node.source?.nodeId ?? node.id,
+        graphId: sceneNodeTarget(renderer.getScene(), node).graphId,
+        nodeId: sceneNodeTarget(renderer.getScene(), node).nodeId,
         enabled: node.node.region?.kind !== "repeat",
         elementPorts: [
           ...new Set(
@@ -4270,9 +4155,13 @@ export function CanvasHost(props: {
           if (link.fromType?.kind !== "list" || link.to.kind !== "port")
             return [];
           const to = link.to;
-          const target = scene.nodes.find((node) => node.id === to.node);
-          if ((target?.source?.graphId ?? scene.graphId) !== graphId) return [];
-          return [{ node: target?.source?.nodeId ?? to.node, port: to.port }];
+          const node = scene.nodes.find((node) => node.id === to.node);
+          const target =
+            node === undefined
+              ? { graphId: scene.graphId, nodeId: to.node }
+              : sceneNodeTarget(scene, node);
+          if (target.graphId !== graphId) return [];
+          return [{ node: target.nodeId, port: to.port }];
         });
         const planned = repeatExtractInvocation(
           tab.store.doc,
@@ -4548,6 +4437,10 @@ export function CanvasHost(props: {
           ? menuScene.nodes.find((node) => node.id === target.nodeId)
           : undefined;
       const source = targetSceneNode?.source;
+      const drawn =
+        targetSceneNode === undefined
+          ? undefined
+          : sceneNodeTarget(menuScene, targetSceneNode);
       const groupSource =
         target.kind === "group"
           ? menuScene.groups.find((group) => group.id === target.groupId)
@@ -4563,14 +4456,14 @@ export function CanvasHost(props: {
           ? menuScene.links.find((link) => link.id === target.linkId)?.source
           : undefined;
       const editGraphId =
-        source?.graphId ??
+        drawn?.graphId ??
         groupSource?.graphId ??
         rerouteSource?.graphId ??
         netLinkSource?.graphId ??
         currentGraphId(tab);
       let editTarget =
-        source !== undefined && "nodeId" in target
-          ? { ...target, nodeId: source.nodeId }
+        drawn !== undefined && "nodeId" in target
+          ? { ...target, nodeId: drawn.nodeId }
           : groupSource !== undefined && target.kind === "group"
             ? { ...target, groupId: groupSource.id }
             : rerouteSource !== undefined && target.kind === "reroute"
@@ -4585,9 +4478,12 @@ export function CanvasHost(props: {
             "node" in to
               ? {
                   ...to,
-                  node:
-                    menuScene.nodes.find((node) => node.id === to.node)?.source
-                      ?.nodeId ?? to.node,
+                  node: sceneNodeTarget(
+                    menuScene,
+                    menuScene.nodes.find((node) => node.id === to.node) ?? {
+                      id: to.node,
+                    },
+                  ).nodeId,
                 }
               : to,
         };
@@ -4649,10 +4545,8 @@ export function CanvasHost(props: {
             ...new Set(
               [...controller.getSelection()].flatMap((id) => {
                 const node = menuScene.nodes.find((node) => node.id === id);
-                return (node?.source?.graphId ?? currentGraphId(tab)) ===
-                  editGraphId
-                  ? [node?.source?.nodeId ?? id]
-                  : [];
+                const target = sceneNodeTarget(menuScene, node ?? { id });
+                return target.graphId === editGraphId ? [target.nodeId] : [];
               }),
             ),
           ],
@@ -4745,7 +4639,7 @@ export function CanvasHost(props: {
             (scopes === undefined
               ? message("execution.scopes.checking")
               : (scopes.upToReason ?? message("canvas.hover.scope.noTargets"))),
-          selectionGroupInvocation(menuScene, currentGraphId(tab), {
+          selectionGroupInvocation(menuScene, {
             nodes: controller.getSelection(),
             reroutes: controller.getRerouteSelection(),
             groups: controller.getGroupSelection(),
@@ -4832,11 +4726,14 @@ export function CanvasHost(props: {
                           return {
                             ...child,
                             checked: modeNodes.every(
-                              (node) =>
-                                (tab.store.doc.graphs[
-                                  node.source?.graphId ?? currentGraphId(tab)
-                                ]?.nodes[node.source?.nodeId ?? node.id]
-                                  ?.mode ?? "active") === params.mode,
+                              (node) => {
+                                const drawn = sceneNodeTarget(menuScene, node);
+                                return (
+                                  (tab.store.doc.graphs[drawn.graphId]?.nodes[
+                                    drawn.nodeId
+                                  ]?.mode ?? "active") === params.mode
+                                );
+                              },
                             ),
                             action: {
                               kind: "command" as const,
@@ -5047,15 +4944,11 @@ export function CanvasHost(props: {
         editGraphId,
         editPath:
           menuSubgraph && targetSceneNode
-            ? [
-                ...(targetSceneNode.source?.instancePath ??
-                  tab.instancePath.get()),
-                targetSceneNode.source?.nodeId ?? targetSceneNode.id,
-              ]
+            ? [...drawn!.instancePath, drawn!.nodeId]
             : (menuScene.nodes.find(
                 (node) => node.id === deletedLink?.source?.frameId,
               )?.frame?.instancePath ??
-              targetSceneNode?.source?.instancePath ??
+              drawn?.instancePath ??
               tab.instancePath.get()),
         ...(targetSceneNode === undefined
           ? {}
@@ -5351,12 +5244,7 @@ export function CanvasHost(props: {
         dispatch: (invocation, pin) => {
           const tab = activeTab();
           if (!tab) return { ok: false };
-          return dispatchGesture(
-            tab,
-            selectConnectedKind(invocation),
-            undefined,
-            pin,
-          );
+          return dispatchGesture(tab, invocation, undefined, pin);
         },
         onLinkDropRefused: (code, pin, types) => {
           if (refuseFrozenEdit()) return;
@@ -5501,73 +5389,66 @@ export function CanvasHost(props: {
         sectionCollapsed: (hit) => {
           const tab = activeTab();
           if (tab === undefined) return undefined;
-          const graph =
-            tab.store.doc.view.graphs[
-              hit.node.source?.graphId ?? scene.graphId
-            ];
+          const drawn = sceneNodeTarget(scene, hit.node);
+          const graph = tab.store.doc.view.graphs[drawn.graphId];
           const view =
             hit.bnode !== undefined
               ? graph?.inputsPanel
-              : graph?.nodes[hit.node.source?.nodeId ?? hit.node.id];
+              : graph?.nodes[drawn.nodeId];
           return view?.sections?.[hit.row.sectionId]?.collapsed;
         },
         lastEditedNumberField: (node, rows) => {
           const tab = activeTab();
           if (tab === undefined) return undefined;
-          const order = (row: (typeof rows)[number]) =>
-            props.app.numberEditOrder(
+          const order = (row: (typeof rows)[number]) => {
+            const owner = row.familyOwner ?? sceneNodeTarget(scene, node);
+            return props.app.numberEditOrder(
               tab,
-              row.familyOwner?.graphId ?? node.source?.graphId ?? scene.graphId,
-              row.familyOwner?.nodeId ?? node.source?.nodeId ?? node.id,
+              owner.graphId,
+              owner.nodeId,
               row.familyOwner?.valueKey ?? row.valueKey,
             );
+          };
           return rows.reduce((last, row) =>
             order(row) > order(last) ? row : last,
           ).valueKey;
         },
         lastTypedNumberValue: (node, row) => {
           const tab = activeTab();
+          const owner = row.familyOwner ?? sceneNodeTarget(scene, node);
           return tab === undefined
             ? undefined
             : props.app.lastTypedNumberValue(
                 tab,
-                row.familyOwner?.graphId ??
-                  node.source?.graphId ??
-                  scene.graphId,
-                row.familyOwner?.nodeId ?? node.source?.nodeId ?? node.id,
+                owner.graphId,
+                owner.nodeId,
                 row.familyOwner?.valueKey ?? row.valueKey,
               );
         },
         storedWidgetValue: (node, row) => {
           const tab = activeTab();
           if (tab === undefined || isReadOnlyTab(tab)) return undefined;
-          const owner = row.familyOwner;
-          const stored =
-            tab.store.doc.graphs[
-              owner?.graphId ?? node.source?.graphId ?? scene.graphId
-            ]?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id];
+          const owner = row.familyOwner ?? sceneNodeTarget(scene, node);
+          const stored = tab.store.doc.graphs[owner.graphId]?.nodes[owner.nodeId];
           return stored === undefined
             ? undefined
             : {
                 value: props.app.pendingStoredValue(
                   tab,
-                  owner?.graphId ?? node.source?.graphId ?? scene.graphId,
-                  owner?.nodeId ?? node.source?.nodeId ?? node.id,
-                  owner?.valueKey ?? row.valueKey,
+                  owner.graphId,
+                  owner.nodeId,
+                  row.familyOwner?.valueKey ?? row.valueKey,
                 ),
               };
         },
         numberChainClosed: (node, row) => {
           const tab = activeTab();
           if (tab === undefined || isReadOnlyTab(tab)) return undefined;
-          const owner = row.familyOwner;
-          const stored =
-            tab.store.doc.graphs[
-              owner?.graphId ?? node.source?.graphId ?? scene.graphId
-            ]?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id];
+          const owner = row.familyOwner ?? sceneNodeTarget(scene, node);
+          const stored = tab.store.doc.graphs[owner.graphId]?.nodes[owner.nodeId];
           return stored === undefined
             ? undefined
-            : stored.numberChains?.[owner?.valueKey ?? row.valueKey] !==
+            : stored.numberChains?.[row.familyOwner?.valueKey ?? row.valueKey] !==
                 undefined;
         },
         onSelectionChange: (nodes, links, reroutes, groups) => {
@@ -5781,8 +5662,8 @@ export function CanvasHost(props: {
             tab.store.dispatch({
               command: "view.setSubgraphFrame",
               params: {
-                graphId: node.source?.graphId ?? currentGraphId(tab),
-                nodeId: node.source?.nodeId ?? node.id,
+                graphId: sceneNodeTarget(renderer.getScene(), node).graphId,
+                nodeId: sceneNodeTarget(renderer.getScene(), node).nodeId,
                 open: false,
               },
             });
@@ -5864,17 +5745,16 @@ export function CanvasHost(props: {
             return void beginExtractSubgraph(true);
           if (b.id === "core.flattenSubgraph")
             return void flattenSelectedSubgraph();
-          const selected = renderer
-            .getScene()
-            .nodes.filter((node) => controller.getSelection().has(node.id));
-          const graphId = selected[0]?.source?.graphId ?? currentGraphId(tab);
+          const scene = renderer.getScene();
+          const selected = scene.nodes.filter((node) =>
+            controller.getSelection().has(node.id),
+          );
+          const targets = selected.map((node) => sceneNodeTarget(scene, node));
+          const graphId = targets[0]?.graphId ?? currentGraphId(tab);
           const def = tab.store.doc.graphs[graphId];
-          const nodeIds = selected
-            .filter(
-              (node) =>
-                (node.source?.graphId ?? currentGraphId(tab)) === graphId,
-            )
-            .map((node) => node.source?.nodeId ?? node.id)
+          const nodeIds = targets
+            .filter((target) => target.graphId === graphId)
+            .map((target) => target.nodeId)
             .filter((id) => def?.nodes[id]);
           if (nodeIds.length === 0) return;
           const menuRequest = toolboxMenuRequest(
@@ -6491,10 +6371,7 @@ export function CanvasHost(props: {
                 }
               : repeatPin !== undefined && "node" in hit
                 ? {
-                    graphId: hit.node.source?.graphId ?? currentGraphId(tab),
-                    nodeId: hit.node.source?.nodeId ?? hit.node.id,
-                    instancePath:
-                      hit.node.source?.instancePath ?? tab.instancePath.get(),
+                    ...sceneNodeTarget(scene, hit.node),
                     side: repeatPin.direction,
                     port: repeatPin.portId,
                   }
@@ -6547,19 +6424,8 @@ export function CanvasHost(props: {
             hit.pin.dynamicSlot !== undefined
           ) {
             const slot = hit.pin.dynamicSlot;
-            const selectKind = (variant: string): CommandInvocation => ({
-              command: "dynamic.specializeSlot",
-              params: {
-                graphId:
-                  slot.owner?.graphId ??
-                  hit.node.source?.graphId ??
-                  currentGraphId(tab),
-                nodeId:
-                  slot.owner?.nodeId ?? hit.node.source?.nodeId ?? hit.node.id,
-                construct: slot.construct,
-                variant,
-              },
-            });
+            const selectKind = (variant: string): CommandInvocation =>
+              slotSpecialization(scene, hit.node, slot, variant);
             additionalGroups.push({
               group: "45-dynamic-slot",
               items: [
@@ -7797,7 +7663,6 @@ export function CanvasHost(props: {
         if (!tab) return;
         const invocation = selectionGroupInvocation(
           renderer.getScene(),
-          currentGraphId(tab),
           {
             nodes: controller.getSelection(),
             reroutes: controller.getRerouteSelection(),
@@ -8617,7 +8482,7 @@ export function CanvasHost(props: {
       boundaryNodes: [],
       diagnostics: [],
     };
-    buttonSceneNodes = () => scene.nodes;
+    buttonScene = () => scene;
     clientRectToWorld = (rect) => {
       const canvas = canvasEl.getBoundingClientRect();
       const start = renderer.toWorld(
@@ -11884,8 +11749,7 @@ export function CanvasHost(props: {
           nodeOutputTexts,
         ).nodes[0]!;
         if (measured.layout.preview === undefined) continue;
-        const graphId = node.source?.graphId ?? gid;
-        const nodeId = node.source?.nodeId ?? node.id;
+        const { graphId, nodeId } = sceneNodeTarget(scene, node);
         const position =
           tab.store.doc.view.graphs[graphId]?.nodes[nodeId]?.position;
         props.app.dispatchTo(
@@ -12197,8 +12061,8 @@ export function CanvasHost(props: {
                                 void props.app.dispatchEditTo(tab, {
                                   command: "node.setValue",
                                   params: {
-                                    graphId: node.source?.graphId ?? gid,
-                                    nodeId: node.source?.nodeId ?? node.id,
+                                    graphId: sceneNodeTarget(scene, node).graphId,
+                                    nodeId: sceneNodeTarget(scene, node).nodeId,
                                     inputId: rateKey,
                                     value: frameRate,
                                   },
@@ -12329,22 +12193,21 @@ export function CanvasHost(props: {
       sceneVersion();
       selectionScopesChanged();
       const tab = activeTab();
-      const selected = renderer
-        .getScene()
-        .nodes.filter((node) => controller.getSelection().has(node.id));
+      const scene = renderer.getScene();
+      const selected = scene.nodes.filter((node) =>
+        controller.getSelection().has(node.id),
+      );
+      const targets = selected.map((node) => sceneNodeTarget(scene, node));
       const graphId =
-        selected[0]?.source?.graphId ?? (tab ? currentGraphId(tab) : undefined);
+        targets[0]?.graphId ?? (tab ? currentGraphId(tab) : undefined);
       const def =
         tab && graphId !== undefined
           ? tab.store.doc.graphs[graphId]
           : undefined;
       const sel = def
-        ? selected
-            .filter(
-              (node) =>
-                (node.source?.graphId ?? currentGraphId(tab!)) === graphId,
-            )
-            .map((node) => node.source?.nodeId ?? node.id)
+        ? targets
+            .filter((target) => target.graphId === graphId)
+            .map((target) => target.nodeId)
             .filter((id) => def.nodes[id])
         : [];
       if (!tab || isReadOnlyTab(tab) || !def || sel.length === 0) {
@@ -12519,8 +12382,7 @@ export function CanvasHost(props: {
       // own folds apart from the subgraph node outside. Such an editor has
       // no other place to open.
       if (IN_NODE_EDITORS[hit.row.viewId] !== undefined) {
-        const graphId = hit.node.source?.graphId ?? currentGraphId(tab);
-        const nodeId = hit.node.source?.nodeId ?? hit.node.id;
+        const { graphId, nodeId } = sceneNodeTarget(renderer.getScene(), hit.node);
         const owner =
           hit.bnode !== undefined
             ? { inputsPanel: true }
@@ -12543,10 +12405,14 @@ export function CanvasHost(props: {
       if (refuseFrozenEdit()) return;
       const graphId = currentGraphId(tab);
       const nodeId = hit.node.id;
-      const valueGraphId =
-        hit.row.familyOwner?.graphId ?? hit.node.source?.graphId ?? graphId;
-      const valueNodeId =
-        hit.row.familyOwner?.nodeId ?? hit.node.source?.nodeId ?? nodeId;
+      const valueOwner = sceneValueTarget(
+        tab.store.doc,
+        renderer.getScene(),
+        hit.node,
+        hit.row.familyOwner,
+      );
+      const valueGraphId = valueOwner.graphId;
+      const valueNodeId = valueOwner.nodeId;
       const valueKey = hit.row.familyOwner?.valueKey ?? hit.row.valueKey;
       const spec = hit.row.spec;
       if (hit.row.secret === true) {
@@ -12799,6 +12665,7 @@ export function CanvasHost(props: {
       setEditor({
         tab,
         graphId,
+        instancePath: valueOwner.instancePath,
         // An editor row has no label of its own; its editor is titled by its node.
         label:
           hit.row.editor === true
@@ -13715,8 +13582,9 @@ export function CanvasHost(props: {
         const node = hoveredNodeAt(renderer.getScene(), world.x, world.y);
         pointerDownPath =
           node?.frame?.instancePath ??
-          node?.source?.instancePath ??
-          activeTab()?.instancePath.get();
+          (node?.source === undefined
+            ? activeTab()?.instancePath.get()
+            : sceneNodeTarget(renderer.getScene(), node).instancePath);
       }
       // Over the canvas or a preview's own controls, the pointer can be over a preview.
       setPreviewPointer(
@@ -15024,7 +14892,7 @@ export function CanvasHost(props: {
                     ? {}
                     : { instancePath: surfaceInstancePath }),
                   nodes: surface.nodes.map(
-                    (node) => node.source?.nodeId ?? node.id,
+                    (node) => sceneNodeTarget(scene, node).nodeId,
                   ),
                   reroutes: surface.reroutes.map(
                     (point) => point.source?.id ?? point.id,
@@ -15051,7 +14919,7 @@ export function CanvasHost(props: {
                         nodes: new Map(
                           nodes.map((node) => [
                             node.id,
-                            node.source?.nodeId ?? node.id,
+                            sceneNodeTarget(scene, node).nodeId,
                           ]),
                         ),
                         reroutes: new Map(
@@ -15452,10 +15320,13 @@ export function CanvasHost(props: {
             ? "active"
             : toggledSelectionMode(
                 selected.map(
-                  (node) =>
-                    tab.store.doc.graphs[
-                      node.source?.graphId ?? currentGraphId(tab)
-                    ]?.nodes[node.source?.nodeId ?? node.id]?.mode ?? "active",
+                  (node) => {
+                    const drawn = sceneNodeTarget(renderer.getScene(), node);
+                    return (
+                      tab.store.doc.graphs[drawn.graphId]?.nodes[drawn.nodeId]
+                        ?.mode ?? "active"
+                    );
+                  },
                 ),
                 mode,
               );
@@ -16607,11 +16478,15 @@ export function CanvasHost(props: {
             const current = editorSpaces().find((item) => item.key === key);
             const tab = activeTab();
             if (current === undefined || tab === undefined) return undefined;
-            const graphId = currentGraphId(tab);
+            const scene = canvasRenderer?.getScene();
+            const sceneNode = scene?.nodes.find(
+              (node) => node.id === current.nodeId,
+            );
+            if (scene === undefined || sceneNode === undefined) return undefined;
+            const drawn = sceneNodeTarget(scene, sceneNode);
             const owner = current.field.familyOwner;
             const target = {
-              graphId: owner?.graphId ?? graphId,
-              nodeId: owner?.nodeId ?? current.nodeId,
+              ...sceneValueTarget(tab.store.doc, scene, sceneNode, owner),
               inputId: owner?.valueKey ?? current.valueKey,
             };
             const commit = async (value: Json): Promise<boolean> => {
@@ -16647,7 +16522,7 @@ export function CanvasHost(props: {
               );
               return outcome.ok;
             };
-            return { tab, graphId, current, target, commit };
+            return { tab, drawn, current, target, commit };
           };
           const [arrivingCurve, setArrivingCurve] = createSolidSignal<Json>();
           const [arrivingImages, setArrivingImages] = createSolidSignal<
@@ -16725,7 +16600,7 @@ export function CanvasHost(props: {
             const native =
               backend.protocol === "dinkster" ? backend.connection : undefined;
             return audioRecorders.get(
-              `${at.tab.id}:${at.graphId}:${at.current.key}`,
+              `${at.tab.id}:${at.drawn.graphId}:${at.current.key}`,
               {
                 upload:
                   native === undefined
@@ -17005,6 +16880,7 @@ export function CanvasHost(props: {
                     at.tab,
                     {
                       graphId: at.target.graphId,
+                      instancePath: at.target.instancePath,
                       nodeId: at.target.nodeId,
                       parts,
                     },
@@ -17025,8 +16901,8 @@ export function CanvasHost(props: {
                   void props.app.dispatchTo(at.tab, {
                     command: "view.setSectionCollapsed",
                     params: {
-                      graphId: at.graphId,
-                      nodeId: at.current.nodeId,
+                      graphId: at.drawn.graphId,
+                      nodeId: at.drawn.nodeId,
                       sectionId: `${at.current.row.valueKey}.${id}`,
                       collapsed: open ? false : null,
                     },
@@ -17099,6 +16975,7 @@ export function CanvasHost(props: {
               at.tab,
               {
                 graphId: at.target.graphId,
+                instancePath: at.target.instancePath,
                 nodeId: at.target.nodeId,
                 parts,
                 edit,
@@ -17122,6 +16999,7 @@ export function CanvasHost(props: {
             executions();
             const streamed = imageCompareFrames(props.app, at.tab, {
               graphId: at.target.graphId,
+              instancePath: at.target.instancePath,
               nodeId: at.target.nodeId,
               parts: at.current.field.parts,
             });
@@ -17182,53 +17060,21 @@ export function CanvasHost(props: {
             setCropRegions(undefined);
             const at = valueTarget();
             if (!at || at.current.row.viewId !== "core.crop") return;
-            const backend = props.app.backendForTab(at.tab);
             const execution = props.app.executionForTab(at.tab);
-            const compiled =
-              execution?.artifact &&
-              props.app.compileTab(at.tab, execution.artifact.scope);
-            const path = viewInstancePath(at.tab);
-            const depth = at.tab.graphStack
-              .get()
-              .lastIndexOf(at.target.graphId);
-            if (
-              backend.protocol !== "dinkster" ||
-              execution?.status !== "completed" ||
-              !execution.artifact ||
-              !compiled?.ok ||
-              !path ||
-              depth < 0 ||
-              execution.ref.connection !== backend.id ||
-              compiled.artifact.connection !== backend.id ||
-              execution.artifact.snapshot.lineage !== at.tab.store.doc.lineage
-            )
-              return;
-            const ids =
-              occurrencesForView({
-                instancePath: path.slice(0, depth),
-                runtimeIds: Object.keys(execution.outputs),
-                toSource: execution.artifact.provenance.toSource,
-              }).own.get(at.target.nodeId) ?? [];
-            const runtimeId = ids.length === 1 ? ids[0] : undefined;
-            if (
-              !runtimeId ||
-              liveExactnessFor(
-                compiled.artifact,
-                execution.artifact,
-              )?.(runtimeId) !== true
-            )
-              return;
             const controller = new AbortController();
             onCleanup(() => controller.abort());
-            const values = backend.connection.values();
-            const query = {
-              jobId: execution.ref.prompt,
-              nodeId: runtimeId,
-              outputId:
-                execution.artifact.provenance.outputAliases?.[runtimeId]?.[
-                  "regions"
-                ] ?? "regions",
-            };
+            const own = producerValue(
+              props.app,
+              at.tab,
+              { kind: "producer", node: at.target.nodeId, output: "regions" },
+              at.target,
+              controller.signal,
+              () =>
+                execution?.artifact &&
+                props.app.compileTab(at.tab, execution.artifact.scope),
+            );
+            if (own === undefined) return;
+            const { values, query } = own;
             void (async () => {
               const peek = await values.peek(query, {
                 signal: controller.signal,
@@ -17346,77 +17192,44 @@ export function CanvasHost(props: {
               setShapeWired({});
               return;
             }
-            const graph = at.tab.store.doc.graphs[at.target.graphId];
             const resolve = props.app.registryForTab(at.tab)?.resolve;
-            const backend = props.app.backendForTab(at.tab);
+            const walker =
+              resolve === undefined
+                ? undefined
+                : occurrenceWalker(at.tab.store.doc, resolve);
             const known: Record<string, Json> = {};
             const later: [
               string,
-              { readonly producer: string; readonly output: string },
+              Extract<PointsBeforeRun, { readonly producer: unknown }>["producer"],
             ][] = [];
             for (const part of ["points", "position"]) {
               const inputId =
                 at.current.field.parts?.writes[part] ??
                 at.current.field.parts?.reads[part];
-              if (
-                !graph ||
-                !resolve ||
-                !inputId ||
-                !at.current.wiredParts.has(part)
-              )
+              if (!walker || !inputId || !at.current.wiredParts.has(part))
                 continue;
-              const source = pointsBeforeRun(graph, resolve, {
-                nodeId: at.target.nodeId,
+              const source = pointsBeforeRun(walker, {
+                ...at.target,
                 inputId,
               });
               if (source && "value" in source) known[part] = source.value;
-              else if (source) later.push([part, source]);
+              else if (source) later.push([part, source.producer]);
             }
             if (JSON.stringify(untrack(shapeWired)) !== JSON.stringify(known))
               setShapeWired(known);
-            const execution = props.app.executionForTab(at.tab);
-            const compiled = props.app.compileTabCached(at.tab);
-            const path = viewInstancePath(at.tab);
-            const depth = at.tab.graphStack
-              .get()
-              .lastIndexOf(at.target.graphId);
-            if (
-              !later.length ||
-              backend.protocol !== "dinkster" ||
-              execution?.status !== "completed" ||
-              !execution.artifact ||
-              !compiled?.ok ||
-              !path ||
-              depth < 0 ||
-              execution.ref.connection !== backend.id ||
-              compiled.artifact.connection !== backend.id ||
-              execution.artifact.snapshot.lineage !== at.tab.store.doc.lineage
-            )
-              return;
-            const own = occurrencesForView({
-              instancePath: path.slice(0, depth),
-              runtimeIds: Object.keys(execution.outputs),
-              toSource: execution.artifact.provenance.toSource,
-            }).own;
-            const exact = liveExactnessFor(
-              compiled.artifact,
-              execution.artifact,
-            );
+            if (!later.length) return;
             const controller = new AbortController();
             onCleanup(() => controller.abort());
-            const values = backend.connection.values();
             for (const [part, source] of later) {
-              const ids = own.get(source.producer) ?? [];
-              const runtimeId = ids.length === 1 ? ids[0] : undefined;
-              if (!runtimeId || exact?.(runtimeId) !== true) continue;
-              const query = {
-                jobId: execution.ref.prompt,
-                nodeId: runtimeId,
-                outputId:
-                  execution.artifact.provenance.outputAliases?.[runtimeId]?.[
-                    source.output
-                  ] ?? source.output,
-              };
+              const produced = producerValue(
+                props.app,
+                at.tab,
+                source,
+                at.target,
+                controller.signal,
+              );
+              if (produced === undefined) continue;
+              const { values, query } = produced;
               void (async () => {
                 const peek = await values.peek(query, {
                   signal: controller.signal,
@@ -17477,7 +17290,6 @@ export function CanvasHost(props: {
               ].includes(at.current.row.viewId)
             )
               return;
-            const graph = at.tab.store.doc.graphs[at.target.graphId];
             const resolve = props.app.registryForTab(at.tab)?.resolve;
             const inputId =
               at.current.field.parts?.reads[
@@ -17488,17 +17300,12 @@ export function CanvasHost(props: {
                 }[at.current.row.viewId] ?? "video"
               ];
             const backend = props.app.backendForTab(at.tab);
-            if (
-              !graph ||
-              !resolve ||
-              !inputId ||
-              backend.protocol !== "dinkster"
-            )
+            if (!resolve || !inputId || backend.protocol !== "dinkster")
               return;
-            const source = mediaBeforeRun(graph, resolve, {
-              nodeId: at.target.nodeId,
-              inputId,
-            });
+            const source = mediaBeforeRun(
+              occurrenceWalker(at.tab.store.doc, resolve),
+              { ...at.target, inputId },
+            );
             const owner = pictureOwner()!;
             const runtime = !source
               ? props.app.executionForTab(at.tab)

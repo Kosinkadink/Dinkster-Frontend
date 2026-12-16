@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildScene, defaultTokens, CONVERSION_REVIEW_BADGE, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, occurrenceWalker, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { ExecutionStore } from '@dinkster/client'
 import { DinksterNormalizer, asPromptId } from '@dinkster/core'
@@ -271,6 +271,10 @@ describe('represented output previews', () => {
     },
   })
 
+  const walkerOf = (def: GraphDef, resolve: (type: string) => NodeSchema | undefined) =>
+    occurrenceWalker({ root: def.id, graphs: { [def.id]: def }, view: { graphs: {} } } as unknown as WorkflowDocument, resolve)
+  const at = (nodeId: string) => ({ graphId: 'g0', instancePath: [], nodeId, inputId: 'input' })
+
   it('finds the file chosen on the node wired into an input only through an output standing for it', () => {
     const def = {
       id: 'g0',
@@ -289,8 +293,9 @@ describe('represented output previews', () => {
       nextOrdinal: 4,
     } as unknown as GraphDef
     const resolve = (type: string) => type === 'test.loader' ? representedSchema() : undefined
-    expect(chosenUpstreamAsset(def, 'shown', 'input', resolve, previewRegistry.previewRendererFor)?.digest).toBe(digest)
-    expect(chosenUpstreamAsset(def, 'other', 'input', resolve, previewRegistry.previewRendererFor)).toBeUndefined()
+    const walker = walkerOf(def, resolve)
+    expect(chosenUpstreamAsset(walker, at('shown'), previewRegistry.previewRendererFor)?.digest).toBe(digest)
+    expect(chosenUpstreamAsset(walker, at('other'), previewRegistry.previewRendererFor)).toBeUndefined()
   })
 
   it('finds the regions drawn upstream at the node\'s typed size, only while nothing replaces them', () => {
@@ -319,9 +324,9 @@ describe('represented output previews', () => {
     }) as unknown as GraphDef
     const resolve = (type: string) => type === 'test.boxes' ? boxes : undefined
     // The frame is the node's current size: 640 typed, 1024 by default.
-    expect(drawnUpstreamRegions(def(false), 'shown', 'input', resolve, previewRegistry.previewRendererFor))
+    expect(drawnUpstreamRegions(walkerOf(def(false), resolve), at('shown'), previewRegistry.previewRendererFor))
       .toEqual({ ...drawn, image_size: [1024, 640] })
-    expect(drawnUpstreamRegions(def(true), 'shown', 'input', resolve, previewRegistry.previewRendererFor)).toBeUndefined()
+    expect(drawnUpstreamRegions(walkerOf(def(true), resolve), at('shown'), previewRegistry.previewRendererFor)).toBeUndefined()
   })
 
   it('requires a supported rendition and every stored applies selection', () => {

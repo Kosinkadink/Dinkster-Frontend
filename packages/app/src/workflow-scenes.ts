@@ -1,5 +1,6 @@
 import { buildSceneKept, defaultTokens, structuralEqual, type BuildSceneInput, type OutputTextMap, type Scene, type SceneKeep, type WidgetMeasure } from '@dinkster/canvas'
 import {
+  occurrenceWalker, type OccurrenceWalker,
   asNodeId, changedAroundUses, changedWorkflowParts, documentResolver, occurrenceDynamicView, occurrenceTypeSolver, setLocale, type OccurrenceSolveKeep, subgraphDefIdOf,
   uncounted, type NodeSchema, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
@@ -187,6 +188,7 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
   }
   let nextFacts = keeping === undefined ? undefined : new Map<string, KeptInputFact>(standingFacts)
   const inputFacts = new Map<string, ReturnType<NonNullable<BuildSceneInput['inputFacts']>>>()
+  let walker: OccurrenceWalker | undefined
   const computeInputFacts = (graphId: string, nodeId: string, field: string, remember: boolean): ReturnType<NonNullable<BuildSceneInput['inputFacts']>> => {
     const key = JSON.stringify([graphId, nodeId, field])
     const graph = input.document.graphs[graphId]
@@ -199,7 +201,7 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
       return found
     }
     const chosen = remember && factCache.has(key) ? factCache.get(key)
-      : graph && videoInputFacts(graph, base, trackedFileFacts, nodeId, field)
+      : graph && videoInputFacts(walker ??= occurrenceWalker(input.document, base), trackedFileFacts, { graphId, instancePath: [], nodeId, inputId: field })
     if (remember) factCache.set(key, chosen)
     const askedHost = Boolean(input.recordedInputFacts && !(chosen && !chosen.pending?.length))
     const answer = !askedHost ? chosen

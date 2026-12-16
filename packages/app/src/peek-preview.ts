@@ -528,10 +528,11 @@ export function peekCandidatesFor(args: {
   readonly execOutputs: Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined
   readonly nodeId: string
   /**
-   * Runtime ids a document node of the CURRENT view owns (occurrence
-   * mapping). Undefined = unknown instance path: abstain.
+   * Runtime ids a document node owns (occurrence mapping): in the CURRENT
+   * view, or in `instancePath` for a producer read across a subgraph wall.
+   * Undefined = unknown instance path: abstain.
    */
-  readonly runtimeIdsOf: ((nodeId: string) => readonly string[]) | undefined
+  readonly runtimeIdsOf: ((nodeId: string, instancePath?: readonly string[]) => readonly string[]) | undefined
   /** Runtime region id -> visible output id -> backend state-port output id. */
   readonly outputAliases?: Readonly<Record<string, Readonly<Record<string, string>>>>
   /** Schema/interface output order. Unknown output ids follow in event order. */
@@ -570,7 +571,7 @@ export function peekCandidatesFor(args: {
   if (!ports) return out
   for (const [, source] of [...ports.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     if (source.kind !== 'producer') continue
-    for (const rid of resolve(source.node)) {
+    for (const rid of resolve(source.node, source.instancePath)) {
       const output = args.outputAliases?.[rid]?.[source.output] ?? source.output
       const produced =
         args.execNodes?.[rid]?.outputs?.[output] ?? args.execOutputs?.[rid]?.[output]

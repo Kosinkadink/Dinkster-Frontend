@@ -84,6 +84,7 @@ const BACKEND_SERIAL_SPECS = [
   "browser-mount-live.spec.ts",
   "local-assets-live.spec.ts",
   "crop-input-live.spec.ts",
+  "subgraph-modes-live.spec.ts",
 ];
 
 const NATIVE_STARTUP_SPECS = [

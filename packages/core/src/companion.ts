@@ -19,13 +19,13 @@
  * dynamic member endpoints need an address-keyed row contract.
  */
 
-import { boundaryItems, type GraphDef, type Json, type WorkflowDocument } from './format/document.js'
+import { boundaryItems, type GraphDef, type Json, type NodeData, type WorkflowDocument } from './format/document.js'
 import { asLinkId, asNodeId, asPortId, isPortEndpoint, isRerouteRef, isWidgetTapRef, portRefKey, sameEndpoint, type LinkEndpoint } from './ids.js'
 import { effectiveOccurrenceTopology } from './compile/effective-topology.js'
 import { occurrenceDynamicView } from './compile/occurrence-view.js'
 import { documentNodeResolver } from './compile/compile.js'
 import { innerConstructAddress, matchBoundaryItem } from './compile/crossing.js'
-import { subgraphDefIdOf } from './invariants.js'
+import { occurrenceGraphDepth, subgraphDefIdOf } from './invariants.js'
 import { buildRerouteIndex, traceEndpoint, type RerouteIndex } from './reroute.js'
 import { noteWork } from './work-counts.js'
 import { outputsOf, type NodeSchema } from './schema/model.js'
@@ -90,6 +90,138 @@ export function companionSourceOf(
   return companionResolver(def, index, resolveTapValue, resolveSchema, occurrence)(from)
 }
 
+/** One concrete occurrence of a graph: the subgraph nodes entered from the root to reach it. */
+export interface OccurrencePlace {
+  readonly graphId: string
+  readonly instancePath: readonly string[]
+}
+
+/**
+ * The occurrence of `graphId` that encloses `place`, such as the subgraph
+ * node's graph for a value that node owns and an inner node shows; `place`
+ * itself when its path does not pass through that graph.
+ */
+export function enclosingOccurrence(document: WorkflowDocument, place: OccurrencePlace, graphId: string): OccurrencePlace {
+  if (place.graphId === graphId) return place
+  const depth = occurrenceGraphDepth(document, { instancePath: place.instancePath.map(asNodeId), node: asNodeId('') }, graphId)
+  return depth === undefined || depth > place.instancePath.length ? place : { graphId, instancePath: place.instancePath.slice(0, depth) }
+}
+
+/** A node as one occurrence holds it: the values and choices it has there, and its schema there. */
+export interface OccurrenceNode {
+  readonly graph: GraphDef
+  readonly node: NodeData
+  readonly schema: NodeSchema
+}
+
+/**
+ * Traces values through the concrete occurrences of one document. A wire
+ * into a subgraph's input continues in the occurrence that holds the
+ * subgraph node, and a wire from a subgraph node's output continues inside
+ * that node's body, to any depth, so a node reads the same source however its
+ * subgraph is shown. Every display that follows a value across a subgraph
+ * wall goes through this walker.
+ */
+export interface OccurrenceWalker {
+  /** Where the value at `endpoint` in one occurrence comes from. */
+  readonly sourceOf: (at: OccurrencePlace & { readonly endpoint: LinkEndpoint }) => CompanionSource | undefined
+  /** One node with its values, choices and schema in one occurrence. */
+  readonly nodeOf: (at: OccurrencePlace & { readonly nodeId: string }) => OccurrenceNode | undefined
+}
+
+export function occurrenceWalker(
+  document: WorkflowDocument,
+  resolveSchema: (nodeType: string) => NodeSchema | undefined,
+  options: {
+    readonly prepared?: CompanionPreparedGraphs
+    /** Effective value of an unstored field the walker cannot work out from the schema alone. */
+    readonly tapValue?: (place: OccurrencePlace, nodeId: string, inputId: string) => Json | undefined
+  } = {},
+): OccurrenceWalker {
+  const shared = withPrepared({ document, instancePath: [], ...(options.prepared === undefined ? {} : { prepared: options.prepared }) })
+  const resolveNode = documentNodeResolver(document, resolveSchema)
+  const nodeOf = (graph: GraphDef, path: readonly string[], nodeId: string) => {
+    const prepared = preparedOccurrenceGraph(graph, resolveSchema, shared, path)
+    const node = prepared.def.nodes[nodeId]
+    const schema = node && resolveNode(graph.id, node, path.map(asNodeId))
+    return node === undefined || schema === undefined ? undefined : { prepared, node, schema }
+  }
+  const resolve = (graph: GraphDef, path: readonly string[], endpoint: LinkEndpoint, visited: ReadonlySet<string>): CompanionSource | undefined => {
+    const key = JSON.stringify([graph.id, path, endpoint])
+    if (visited.has(key)) return undefined
+    const next = new Set([...visited, key])
+    const { def: effective, topology, index: idx } = preparedOccurrenceGraph(graph, resolveSchema, shared, path)
+    const target = isWidgetTapRef(endpoint) ? { node: endpoint.node, port: endpoint.tap } : endpoint
+    const projected = isWidgetTapRef(endpoint) || isRerouteRef(endpoint)
+      ? topology?.projectedParentLinks.find((link) => link.to.graphId === graph.id &&
+        JSON.stringify(link.to.instancePath) === JSON.stringify(path) && sameEndpoint(link.to.endpoint, target))
+      : undefined
+    if (projected !== undefined) {
+      const parent = document.graphs[projected.from.graphId]
+      return parent === undefined ? undefined : resolve(parent, projected.from.instancePath, projected.from.endpoint, next)
+    }
+    if (isRerouteRef(endpoint)) {
+      const driver = idx.driverOf.get(endpoint.reroute)
+      return driver === undefined ? undefined : resolve(graph, path, driver.from, next)
+    }
+    if (isWidgetTapRef(endpoint)) {
+      // A wired input reads its wire, whatever the node it feeds is.
+      const port = portRefKey({ node: endpoint.node, port: endpoint.tap })
+      const driver = idx.inputDriverOf.get(port)?.from ?? idx.netSourceOf.get(port)
+      if (driver !== undefined) return resolve(graph, path, driver, next)
+    }
+    const node = effective.nodes[endpoint.node]
+    if (node === undefined) return undefined
+    if (isWidgetTapRef(endpoint)) {
+      const schema = nodeOf(graph, path, endpoint.node)?.schema
+      if (schema === undefined) return undefined
+      const input = elabInputsOf(elaborateInterface(schema, node, buildGraphConnectivity(effective)(node.id), { promoteGhosts: false }))
+        .find((item) => item.address.port === endpoint.tap)
+      if (input === undefined) return undefined
+      const fallback = options.tapValue?.({ graphId: graph.id, instancePath: path }, node.id, endpoint.tap)
+      const stored = node.values[valueKeyOf(input)]
+      const value = stored !== undefined ? stored : input.derivedValue !== undefined ? input.derivedValue : fallback !== undefined ? fallback
+        : input.automatic !== undefined ? input.automatic.value
+        : input.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget)
+      return value === undefined ? undefined : { kind: 'literal', value }
+    }
+    const childId = subgraphDefIdOf(node.type)
+    const child = childId === undefined ? undefined : document.graphs[childId]
+    if (child !== undefined && node.region === undefined && node.mode !== 'muted' && node.mode !== 'bypassed') {
+      const match = matchBoundaryItem(boundaryItems(child.boundary, 'outputs'), { port: endpoint.port })
+      if (!match.ok) return undefined
+      const binding = match.item.binds
+      let inner: LinkEndpoint | undefined = binding.viaReroute !== undefined ? { reroute: binding.viaReroute }
+        : binding.kind === 'widgetTap' ? { node: binding.node, tap: binding.tap }
+        : binding.kind === 'port' ? { node: binding.node, port: binding.port }
+        : undefined
+      if (binding.kind === 'construct') {
+        const port = innerConstructAddress(child, binding, match.item.id, endpoint.port,
+          (inner) => resolveNode(child.id, inner, [...path, node.id].map(asNodeId)))
+        if (port !== undefined) inner = { node: binding.node, port: asPortId(port) }
+      }
+      return inner === undefined ? undefined : resolve(child, [...path, node.id], inner, next)
+    }
+    // An output of a node whose schema is unknown is still that node's own value.
+    const schema = nodeOf(graph, path, endpoint.node)?.schema
+    const knownInput = schema === undefined ? undefined : outputsOf(schema).find((output) => output.id === endpoint.port)?.knownValue?.input
+    return knownInput === undefined
+      ? { kind: 'producer', node: endpoint.node, output: endpoint.port, graphId: graph.id, instancePath: path }
+      : resolve(graph, path, { node: endpoint.node, tap: asPortId(knownInput) }, next)
+  }
+  return {
+    sourceOf: ({ graphId, instancePath, endpoint }) => {
+      const graph = document.graphs[graphId]
+      return graph === undefined ? undefined : resolve(graph, instancePath, endpoint, new Set())
+    },
+    nodeOf: ({ graphId, instancePath, nodeId }) => {
+      const graph = document.graphs[graphId]
+      const found = graph === undefined ? undefined : nodeOf(graph, instancePath, nodeId)
+      return found === undefined ? undefined : { graph: found.prepared.def, node: found.node, schema: found.schema }
+    },
+  }
+}
+
 function companionResolver(
   def: GraphDef,
   index?: RerouteIndex,
@@ -98,67 +230,13 @@ function companionResolver(
   occurrence?: CompanionOccurrence,
 ): (from: LinkEndpoint) => CompanionSource | undefined {
   if (occurrence !== undefined && resolveSchema !== undefined) {
-    const shared = withPrepared(occurrence)
-    const resolveNode = documentNodeResolver(occurrence.document, resolveSchema)
-    const resolve = (graph: GraphDef, path: readonly string[], endpoint: LinkEndpoint, visited: ReadonlySet<string>): CompanionSource | undefined => {
-      const key = JSON.stringify([graph.id, path, endpoint])
-      if (visited.has(key)) return undefined
-      const next = new Set([...visited, key])
-      const { def: effective, topology, index: idx } = preparedOccurrenceGraph(graph, resolveSchema, shared, path)
-      const target = isWidgetTapRef(endpoint) ? { node: endpoint.node, port: endpoint.tap } : endpoint
-      const projected = isWidgetTapRef(endpoint) || isRerouteRef(endpoint)
-        ? topology?.projectedParentLinks.find((link) => link.to.graphId === graph.id &&
-          JSON.stringify(link.to.instancePath) === JSON.stringify(path) && sameEndpoint(link.to.endpoint, target))
-        : undefined
-      if (projected !== undefined) {
-        const parent = occurrence.document.graphs[projected.from.graphId]
-        return parent === undefined ? undefined : resolve(parent, projected.from.instancePath, projected.from.endpoint, next)
-      }
-      if (isRerouteRef(endpoint)) {
-        const driver = idx.driverOf.get(endpoint.reroute)
-        return driver === undefined ? undefined : resolve(graph, path, driver.from, next)
-      }
-      const node = effective.nodes[endpoint.node]
-      const schema = node && resolveNode(graph.id, node, path.map(asNodeId))
-      if (node === undefined || schema === undefined) return undefined
-      if (isWidgetTapRef(endpoint)) {
-        const port = portRefKey({ node: endpoint.node, port: endpoint.tap })
-        const driver = idx.inputDriverOf.get(port)?.from ?? idx.netSourceOf.get(port)
-        if (driver !== undefined) return resolve(graph, path, driver, next)
-        const input = elabInputsOf(elaborateInterface(schema, node, buildGraphConnectivity(effective)(node.id), { promoteGhosts: false }))
-          .find((item) => item.address.port === endpoint.tap)
-        if (input === undefined) return undefined
-        const fallback = graph.id === def.id && JSON.stringify(path) === JSON.stringify(occurrence.instancePath)
-          ? resolveTapValue?.(node.id, endpoint.tap) : undefined
-        const stored = node.values[valueKeyOf(input)]
-        const value = stored !== undefined ? stored : input.derivedValue !== undefined ? input.derivedValue : fallback !== undefined ? fallback
-          : input.automatic !== undefined ? input.automatic.value
-          : input.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget)
-        return value === undefined ? undefined : { kind: 'literal', value }
-      }
-      const childId = subgraphDefIdOf(node.type)
-      const child = childId === undefined ? undefined : occurrence.document.graphs[childId]
-      if (child !== undefined && node.region === undefined && node.mode !== 'muted' && node.mode !== 'bypassed') {
-        const match = matchBoundaryItem(boundaryItems(child.boundary, 'outputs'), { port: endpoint.port })
-        if (!match.ok) return undefined
-        const binding = match.item.binds
-        let inner: LinkEndpoint | undefined = binding.viaReroute !== undefined ? { reroute: binding.viaReroute }
-          : binding.kind === 'widgetTap' ? { node: binding.node, tap: binding.tap }
-          : binding.kind === 'port' ? { node: binding.node, port: binding.port }
-          : undefined
-        if (binding.kind === 'construct') {
-          const port = innerConstructAddress(child, binding, match.item.id, endpoint.port,
-            (inner) => resolveNode(child.id, inner, [...path, node.id].map(asNodeId)))
-          if (port !== undefined) inner = { node: binding.node, port: asPortId(port) }
-        }
-        return inner === undefined ? undefined : resolve(child, [...path, node.id], inner, next)
-      }
-      const knownInput = outputsOf(schema).find((output) => output.id === endpoint.port)?.knownValue?.input
-      return knownInput === undefined
-        ? { kind: 'producer', node: endpoint.node, output: endpoint.port, graphId: graph.id, instancePath: path }
-        : resolve(graph, path, { node: endpoint.node, tap: asPortId(knownInput) }, next)
-    }
-    return (from) => resolve(def, occurrence.instancePath, from, new Set())
+    const samePath = (path: readonly string[]) => JSON.stringify(path) === JSON.stringify(occurrence.instancePath)
+    const walker = occurrenceWalker(occurrence.document, resolveSchema, {
+      ...(occurrence.prepared === undefined ? {} : { prepared: occurrence.prepared }),
+      ...(resolveTapValue === undefined ? {} : { tapValue: (place, nodeId, inputId) =>
+        place.graphId === def.id && samePath(place.instancePath) ? resolveTapValue(nodeId, inputId) : undefined }),
+    })
+    return (endpoint) => walker.sourceOf({ graphId: def.id, instancePath: occurrence.instancePath, endpoint })
   }
   const idx = index ?? buildRerouteIndex(def)
   const resolve = (endpoint: LinkEndpoint, visited: Set<string>): CompanionSource | undefined => {
