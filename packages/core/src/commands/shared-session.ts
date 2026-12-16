@@ -131,10 +131,10 @@ const sessionPatchCommand: CommandDefinition = {
 
 /**
  * 'live' = the event socket is open and the session holds the server's head;
- * 'reconnecting' = the socket is not open (edits stay pending and are still
- * submitted over HTTP); 'catching-up' = fetching ops the socket announced.
+ * 'connecting' = the socket is not open yet or again (edits stay pending and
+ * are still submitted over HTTP); 'catching-up' = fetching ops the socket announced.
  */
-export type SharedSessionStatus = 'live' | 'reconnecting' | 'catching-up' | 'closed' | 'error'
+export type SharedSessionStatus = 'live' | 'connecting' | 'catching-up' | 'closed' | 'error'
 
 /** A pending intention dropped because it no longer applies or the server refused it. */
 export interface SessionConflict {
@@ -411,7 +411,7 @@ class SharedDocumentSession implements DocumentSession {
     // rebases as forward-op intentions, per the undo-as-forward-op pin.
     this.store = this.createStore(this.confirmed)
     this.docSignal = createSignal<WorkflowDocument>(this.store.doc)
-    this.statusSignal = createSignal<SharedSessionStatus>('reconnecting')
+    this.statusSignal = createSignal<SharedSessionStatus>('connecting')
     this.status = this.statusSignal
     this.titleSignal = createSignal<string | undefined>(options?.descriptor?.title)
     this.title = this.titleSignal
@@ -1121,7 +1121,7 @@ class SharedDocumentSession implements DocumentSession {
           break
         }
         this.connected = true
-        if (this.statusSignal.get() === 'reconnecting') this.statusSignal.set('live')
+        if (this.statusSignal.get() === 'connecting') this.statusSignal.set('live')
         if (event.descriptor.title !== undefined) this.titleSignal.set(event.descriptor.title)
         this.canEditSignal.set(event.descriptor.canEdit ?? true)
         // Descriptor revision is the WS replay baseline: everything after it
@@ -1136,7 +1136,7 @@ class SharedDocumentSession implements DocumentSession {
       case 'disconnected':
         // Reconnection is the transport's job; catch-up happens on 'connected'.
         this.connected = false
-        if (this.statusSignal.get() === 'live') this.statusSignal.set('reconnecting')
+        if (this.statusSignal.get() === 'live') this.statusSignal.set('connecting')
         break
       case 'session-title':
         this.titleFrames++
@@ -1583,7 +1583,7 @@ class SharedDocumentSession implements DocumentSession {
       .finally(() => {
         this.syncPromise = undefined
         this.syncing = false
-        if (this.statusSignal.get() === 'catching-up') this.statusSignal.set(this.connected ? 'live' : 'reconnecting')
+        if (this.statusSignal.get() === 'catching-up') this.statusSignal.set(this.connected ? 'live' : 'connecting')
         // Lost-wakeup guard: a request that raced the loop's exit check saw
         // `syncing` still true and returned. Re-enter rather than strand it.
         if (
@@ -1725,7 +1725,7 @@ class SharedDocumentSession implements DocumentSession {
   /** Pending intentions are submitted over HTTP whether or not the socket is open. */
   private submitting(): boolean {
     const status = this.statusSignal.get()
-    return status === 'live' || status === 'reconnecting'
+    return status === 'live' || status === 'connecting'
   }
 
   private fail(message: string): void {

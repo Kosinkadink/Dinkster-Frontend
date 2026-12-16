@@ -5682,7 +5682,7 @@ export function App(props: {
 /**
  * A shared tab's strip indicator. Its OWN subscription to the session's
  * status signal: membership changes replace the collabTabs map, but status
- * transitions (connected -> reconnecting -> closed) mutate the session in
+ * transitions (connecting -> live -> closed) mutate the session in
  * place and would otherwise never rerender the dot.
  */
 function TabCollabDot(props: {
