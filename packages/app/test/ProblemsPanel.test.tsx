@@ -24,7 +24,7 @@ const app = {
   solveDiagnosticsLoading: createSignal(false),
   workflowChecks: { workflowDependenciesChanged: createSignal(0), missingWorkflowModels: () => undefined },
   compilePreviews: { comparisonCompilesChanged: createSignal(0) },
-  modelDownloadTasks: createSignal(new Map()),
+  modelDownloads: { modelDownloadTasks: createSignal(new Map()) },
   projectNeeds: { projectNeedsReview: createSignal(undefined) },
   activeTab: () => tab, registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
 } as unknown as AppState

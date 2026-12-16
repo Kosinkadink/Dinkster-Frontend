@@ -183,7 +183,7 @@ it('combines connected backend work, opens App log and withdraws stale work on d
     jobs[0] = { ...jobs[0]!, status: 'cancelled' }
     return jobs[0]
   })
-  const controller = app.modelDownloadsFor(backend, 'studio')
+  const controller = app.modelDownloads.modelDownloadsFor(backend, 'studio')
   installAssetConsent({ models: requirements, slot: app.assetConsent,
     modelDownloads: { controller, connection: backend.connection, project: 'studio' } })
   await app.assetConsent.get()!.reviewModel!(0)
@@ -200,7 +200,7 @@ it('combines connected backend work, opens App log and withdraws stale work on d
   expect(background()?.getAttribute('aria-label')).toContain('Downloading first.safetensors, 3 of 8 KB')
   expect(controller.rows.get()[0]?.job?.received).toBe(3072)
   jobs[0] = { ...jobs[0]!, received: 8192 }
-  await app.modelDownloadsFor(backend, 'another-project').refresh()
+  await app.modelDownloads.modelDownloadsFor(backend, 'another-project').refresh()
   expect(background()?.getAttribute('aria-label')).toContain('Downloading first.safetensors, 8 of 8 KB')
   await controller.cancel(requirements[1]!)
   expect(background()?.textContent).toContain('3 tasks')
@@ -217,7 +217,7 @@ it('combines connected backend work, opens App log and withdraws stale work on d
   expect(background()?.getAttribute('aria-label')).toContain('composing packs 2/7')
   expect(background()?.getAttribute('aria-label')).not.toContain('Other backend')
   jobs[1] = { ...jobs[1]!, status: 'completed' }
-  await app.modelDownloadsFor(backend, 'another-project').refresh()
+  await app.modelDownloads.modelDownloadsFor(backend, 'another-project').refresh()
   expect(background()?.getAttribute('aria-label')).not.toContain('external.safetensors')
   expect(background()?.getAttribute('aria-label')).toContain('composing packs 2/7')
   ;(backend.connection.status as Signal<ConnectionStatus>).set('disconnected')

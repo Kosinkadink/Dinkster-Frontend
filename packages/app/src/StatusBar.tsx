@@ -72,7 +72,7 @@ function BackendTasks(props: {
   const composition = useSignal(props.backend.composition);
   const supervisor = useSignal(props.backend.supervisor);
   const connection = useSignal(props.backend.connection.status);
-  const downloadTasks = useSignal(props.app.modelDownloadTasks);
+  const downloadTasks = useSignal(props.app.modelDownloads.modelDownloadTasks);
   const downloads = () =>
     connection() !== "connected"
       ? []
@@ -94,7 +94,7 @@ function BackendTasks(props: {
   const mountsPage = createPageLoad<MountSettings>();
   createEffect(() => {
     if (connection() !== "connected") return;
-    void props.app.modelDownloadsFor(props.backend).refresh();
+    void props.app.modelDownloads.modelDownloadsFor(props.backend).refresh();
     if (props.backend.protocol === "dinkster") {
       void mountsPage.load(engineMountSettingsRead(props.backend.connection), {
         loading: false,

@@ -91,7 +91,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const runRequest = useSignal(props.app.runProblems)
   const dependenciesChanged = useSignal(props.app.workflowChecks.workflowDependenciesChanged)
   const comparisonChanged = useSignal(props.app.compilePreviews.comparisonCompilesChanged)
-  const modelDownloadsChanged = useSignal(props.app.modelDownloadTasks)
+  const modelDownloadsChanged = useSignal(props.app.modelDownloads.modelDownloadTasks)
   const projectNeeds = useSignal(props.app.projectNeeds.projectNeedsReview)
   const nativeProject = () => {
     const tab = props.app.activeTab()
@@ -405,7 +405,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           const requirement = missingModels?.find((model) =>
             model.name === data?.['name'] && model.kind === data?.['kind'] && model.asset?.digest === data?.['digest'])
           const state = requirement === undefined ? undefined
-            : props.app.modelDownloadStateFor(props.app.backendForTab(tab), requirement).get()
+            : props.app.modelDownloads.modelDownloadStateFor(props.app.backendForTab(tab), requirement).get()
           const source = state?.source ?? (state?.plan !== undefined && 'source' in state.plan ? state.plan.source : undefined) ?? state?.job?.source
           const action = line.actions.find((action) => action.id === (source === undefined ? 'locate-asset' : 'review-model'))
           return { ...line, actions: action === undefined ? line.actions : [{ ...action,
@@ -586,8 +586,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             if (group.nodeId !== undefined) props.app.clearUnusedSlots(tab, group.graphId, [group.nodeId], group.instancePath)
           } else if (action === 'repeat-items' || action === 'use-one-item' || action === 'put-in-list') props.app.repairListInput(tab, diagnostic, action)
           else if (action === 'remove-wires') props.app.removeProblemWires(tab, diagnostic)
-          else if (action === 'review-model') props.app.reviewModelDownload(tab, problem.diagnostic)
-          else if (action === 'model-management' || action === 'model-storage') props.app.openModelStorage(tab, diagnostic)
+          else if (action === 'review-model') props.app.modelDownloads.reviewModelDownload(tab, problem.diagnostic)
+          else if (action === 'model-management' || action === 'model-storage') props.app.modelDownloads.openModelStorage(tab, diagnostic)
           else if (action === 'edit-field' || action === 'set-secret' || action === 'replace-secret') {
             activateProblem(props.app, diagnostic, line.row === undefined ? {} : { openField: line.row })
           } else {

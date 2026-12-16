@@ -1262,7 +1262,7 @@ export const AssetWidgetEditor: Component<WidgetEditorProps> = (props) => {
       backendTick()
       return props.app.backendForTab(ed.tab)
     }
-    const downloadJobs = props.app.modelDownloadJobsFor(backend)
+    const downloadJobs = props.app.modelDownloads.modelDownloadJobsFor(backend)
     const bounds = visibleCanvas(props.boundary)
     const inRow = ed.inRow
     const quickList = inRow === undefined ? undefined : {
