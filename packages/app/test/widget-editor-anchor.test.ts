@@ -37,6 +37,7 @@ function editorState(overrides: Partial<WidgetEditorState> = {}): WidgetEditorSt
     target: { kind: 'input', nodeId: 'n0', valueKey: 'files' },
     label: 'Files',
     spec: assetSpec,
+    ...('spec' in overrides ? {} : { filePicker: true as const }),
     declaredType: assetType,
     multiline: false,
     rect: { x: 0, y: 0, width: 100, height: 24 },
