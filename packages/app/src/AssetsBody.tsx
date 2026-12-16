@@ -200,9 +200,9 @@ export function AssetsBody(props: {
         ? <ProductRetryButton pending={discovery.pending()} data-testid="assets-retry" onClick={() => { setRetryTick((tick) => tick + 1) }} /> : undefined} />
     }</Show>
     <For each={mounts().filter((mount) => mount.state === 'scanning')}>{(mount) => {
-      const label = `${placeLabel(mount.id)}: ${mount.scanProgress
-        ? message('projectFolders.scanning', { done: mount.scanProgress.filesDone, total: mount.scanProgress.filesTotal })
-        : message('assets.readingFolder')}`
+      const label = mount.scanProgress
+        ? message('assets.place.scanning', { place: placeLabel(mount.id), done: mount.scanProgress.filesDone, total: mount.scanProgress.filesTotal })
+        : message('assets.place.reading', { place: placeLabel(mount.id) })
       return <div class="asset-scan-progress" data-testid="assets-reading-folder" role="status">
         <span>{label}</span>
         <ProductProgress label={label} value={mount.scanProgress && mount.scanProgress.filesTotal > 0

@@ -358,18 +358,7 @@ export function LibraryStorageSettings(props: {
           copyIdLabel={message("runtimeSettings.page.copyId")}
           onReset={() => {}}
           onCopyId={() => props.onCopyId?.(readingSettingId)}
-          menuItems={
-            props.onCopyId
-              ? [
-                  {
-                    label: message("runtimeSettings.page.copyId"),
-                    description: readingSettingId,
-                    copy: true,
-                    onSelect: () => props.onCopyId?.(readingSettingId),
-                  },
-                ]
-              : []
-          }
+          menuItems={props.onCopyId ? undefined : []}
         >
           <ProductReservedControl
             visible={false}
@@ -557,20 +546,7 @@ export function LibraryStorageSettings(props: {
                           copyIdLabel={message("runtimeSettings.page.copyId")}
                           onReset={() => {}}
                           onCopyId={() => props.onCopyId?.(id)}
-                          menuItems={
-                            props.onCopyId
-                              ? [
-                                  {
-                                    label: message(
-                                      "runtimeSettings.page.copyId",
-                                    ),
-                                    description: id,
-                                    copy: true,
-                                    onSelect: () => props.onCopyId?.(id),
-                                  },
-                                ]
-                              : []
-                          }
+                          menuItems={props.onCopyId ? undefined : []}
                         >
                           <Show when={loaded().policyAvailable}>
                             <Show

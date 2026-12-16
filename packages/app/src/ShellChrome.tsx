@@ -59,6 +59,7 @@ export function ActivityBarButton(props: {
   readonly testId?: string | undefined
   readonly onActivate: () => void
 }) {
+  const message = useAppMessage()
   const tooltip = () => props.tooltip !== props.label
     ? `${props.label}\n${props.tooltip}`
     : props.tooltip
@@ -70,7 +71,7 @@ export function ActivityBarButton(props: {
       data-tooltip-label={tooltip()}
       data-tooltip-shortcut={props.tooltipShortcut}
       data-tooltip-immediate="true"
-      label={props.accessibleName === props.label ? props.label : `${props.label}: ${props.accessibleName}`}
+      label={props.accessibleName === props.label ? props.label : message('shell.panel.accessibleName', { label: props.label, name: props.accessibleName })}
       aria-pressed={props.pressed}
       onClick={props.onActivate}
     />
