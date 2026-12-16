@@ -2,6 +2,7 @@ import {
   For,
   Index,
   Show,
+  children,
   createEffect,
   createSignal,
   createUniqueId,
@@ -345,6 +346,9 @@ export function CanvasRowFrame(
   // Made once: the row's content keeps its own bindings, and an input made
   // again on every change would lose its cursor.
   const content = untrack(() => props.children)
+  // Resize observers must not construct controls outside their provider.
+  const sideContent = children(() => props.side)
+  const panelContent = children(() => props.panel)
   let root!: HTMLDivElement
   let row!: HTMLDivElement
   let side: HTMLDivElement | undefined
@@ -353,7 +357,7 @@ export function CanvasRowFrame(
   let openingFrame: number | undefined
   const [rowHeight, setRowHeight] = createSignal(0)
   const [panelHeight, setPanelHeight] = createSignal(0)
-  const separatePanel = () => (props.rowScale ?? 1) > 1 && props.panel !== undefined && props.panelWidth !== undefined
+  const separatePanel = () => (props.rowScale ?? 1) > 1 && panelContent() !== undefined && props.panelWidth !== undefined
   const [sideSize, setSideSize] = createSignal<{
     width: number
     height: number
@@ -379,7 +383,7 @@ export function CanvasRowFrame(
     } else setPanelHeight(0)
     root.style.height = `${rowHeight() + (props.panelPlace === 'above' ? 0 : panelHeight())}px`
     if (panel) panel.style.top = props.panelPlace === 'above' ? '' : `${rowHeight()}px`
-    if (!side || !props.side) {
+    if (!side || !sideContent()) {
       opening = undefined
       setSideSize(undefined)
       return
@@ -397,7 +401,7 @@ export function CanvasRowFrame(
         : props.sideFullWidth ? 'calc(var(--dinkster-space-32) * 8)' : ''
     const size = { width: side.offsetWidth, height: side.offsetHeight }
     // Detached scalar facts already include their current height in sideTop.
-    const above = (props.sideLeft === undefined || props.panel !== undefined) &&
+    const above = (props.sideLeft === undefined || panelContent() !== undefined) &&
       (props.place === 'above-node' || props.place === 'above-field')
     const heightAtOpen = opening === undefined ? size.height : Math.min(opening.height, props.sideMaxHeight ?? Infinity)
     const sideTop = (props.sideTop ?? 0) - (above ? size.height - heightAtOpen : 0)
@@ -436,8 +440,8 @@ export function CanvasRowFrame(
       props.sideMaxWidth,
       props.sideFullWidth,
       props.sideHidden,
-      props.side,
-      props.panel,
+      sideContent(),
+      panelContent(),
       props.panelWidth,
       props.panelPlace,
       props.panelMaxHeight,
@@ -469,11 +473,11 @@ export function CanvasRowFrame(
       }}
       class="dinkster-canvas-field"
       data-place={props.place}
-      data-side={props.side !== undefined}
+      data-side={sideContent() !== undefined}
       data-detached={props.sideLeft !== undefined}
       data-side-hidden={props.sideHidden === true}
-      data-side-joined={props.panel !== undefined && props.place === 'below-field' && props.sideLeft === undefined}
-      data-panel={props.panel === undefined ? 'none' : (props.panelPlace ?? 'below')}
+      data-side-joined={panelContent() !== undefined && props.place === 'below-field' && props.sideLeft === undefined}
+      data-panel={panelContent() === undefined ? 'none' : (props.panelPlace ?? 'below')}
       data-look={props.look ?? 'original'}
       data-focus={props.focus === true}
       data-overlay={content === undefined}
@@ -489,17 +493,17 @@ export function CanvasRowFrame(
       >
         {content}
       </div>
-      <Show when={props.panel}>
+      <Show when={panelContent()}>
         <div
           ref={(element) => (panel = element)}
           class="dinkster-canvas-field-panel"
           data-place={props.panelPlace ?? 'below'}
         >
-          {props.panel}
+          {panelContent()}
         </div>
         <ProductScrollbar target={() => panel} />
       </Show>
-      <Show when={props.side}>
+      <Show when={sideContent()}>
         <div
           ref={(element) => {
             side = element
@@ -525,7 +529,7 @@ export function CanvasRowFrame(
           inert={props.sideHidden === true}
           aria-hidden={props.sideHidden === true}
         >
-          {props.side}
+          {sideContent()}
         </div>
         <ProductScrollbar target={() => side} />
       </Show>
